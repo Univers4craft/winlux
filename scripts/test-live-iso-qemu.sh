@@ -4,7 +4,11 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 iso=${1:-"$root/build/winlux-live-test.iso"}
 mode=${2:-bios}
-timeout_seconds=${WINLUX_QEMU_TIMEOUT:-180}
+# Borne sous TCG (#3427) : les validations réussies prennent 159 à 178 s
+# en bios, 162 à 178 s en uefi (runs du 23 novembre) ; 180 s ne laissait
+# que 2 s de marge et le hasard du runner décidait de la release. 300 s,
+# soit environ 70 % de marge ; la durée de chaque passage est journalisée.
+timeout_seconds=${WINLUX_QEMU_TIMEOUT:-300}
 log=${WINLUX_QEMU_LOG:-"$root/build/qemu-$mode.log"}
 
 command -v qemu-system-x86_64 >/dev/null 2>&1 || {
@@ -62,6 +66,7 @@ echo "Test QEMU $mode de $iso"
 # Diagnostic de #3199 (panique uefi32 en CI, jamais vue en QEMU 8.2) : version
 # de QEMU et processeur émulé réellement utilisés. À retirer avec le diagnostic.
 echo "QEMU : $(qemu-system-x86_64 --version | head -n 1) ; -cpu ${WINLUX_QEMU_CPU:-max} ; -accel tcg"
+started=$(date +%s)
 set +e
 # Select GRUB's diagnostic hotkey while the hidden menu is waiting. Repeating
 # covers BIOS and slower UEFI firmware without changing the delivered ISO;
@@ -71,6 +76,7 @@ set +e
 ) | timeout "$timeout_seconds" "$@" >"$log" 2>&1
 qemu_status=$?
 set -e
+echo "Durée QEMU ($mode) : $(( $(date +%s) - started )) s sur $timeout_seconds s"
 
 if [ "$qemu_status" -ne 0 ]; then
     echo "QEMU a échoué (code $qemu_status), journal : $log" >&2
