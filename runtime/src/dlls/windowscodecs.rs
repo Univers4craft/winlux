@@ -13,7 +13,7 @@
 
 use super::audio_com::dll_get_class_object;
 use super::audio_com::{
-    guid, put, Com, VTable, E_INVALIDARG, E_NOINTERFACE, E_POINTER, IID_IUNKNOWN, S_OK,
+    guid, put, Com, VTable, E_INVALIDARG, E_NOINTERFACE, E_POINTER, IID_IUNKNOWN, S_FALSE, S_OK,
 };
 use super::ole32::Guid;
 use std::ffi::c_void;
@@ -1005,7 +1005,7 @@ static FACTORY_VT: VTable<29> = VTable([
     create_bitmap_from_memory as *const (),
     unsupported!("CreateBitmapFromHBITMAP"),
     unsupported!("CreateBitmapFromHICON"),
-    unsupported!("CreateComponentEnumerator"),
+    create_component_enumerator as *const (),
     unsupported!("CreateFastMetadataEncoderFromDecoder"),
     unsupported!("CreateFastMetadataEncoderFromFrameDecode"),
     unsupported!("CreateQueryWriter"),
@@ -1039,7 +1039,7 @@ static COMPONENT_FACTORY_VT: VTable<35> = VTable([
     create_bitmap_from_memory as *const (),
     unsupported!("CreateBitmapFromHBITMAP"),
     unsupported!("CreateBitmapFromHICON"),
-    unsupported!("CreateComponentEnumerator"),
+    create_component_enumerator as *const (),
     unsupported!("CreateFastMetadataEncoderFromDecoder"),
     unsupported!("CreateFastMetadataEncoderFromFrameDecode"),
     unsupported!("CreateQueryWriter"),
@@ -2358,6 +2358,152 @@ unsafe extern "win64" fn create_component_info(
     }
 }
 
+// --- Énumération des composants (IEnumUnknown) ---------------------------------
+//
+// Learn, « IWICImagingFactory::CreateComponentEnumerator » : un IEnumUnknown
+// des composants des types demandés (WICComponentType). PhotoSauce
+// MagicScaler, dont Paint.NET se sert pour mettre ses vignettes à
+// l'échelle, énumère ainsi les formats de pixel ; sans énumérateur,
+// l'enregistrement au format .pdn plantait (#3456). Sont énumérés les
+// décodeurs et encodeurs intégrés et les formats de pixel ; il n'y a ni
+// convertisseur de format ni lecteur ou écrivain de métadonnées déclarés
+// comme composants, ces types donnent une liste vide.
+
+const IID_ENUM_UNKNOWN: Guid = guid(0x00000100, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Component {
+    Decoder(usize),
+    Encoder(usize),
+    PixelFormat(usize),
+}
+
+struct ComponentList {
+    items: Vec<Component>,
+    pos: usize,
+}
+
+type EnumObj = Com<Mutex<ComponentList>>;
+
+/// Composants des types `types` (masque WICComponentType), dans l'ordre :
+/// décodeurs, encodeurs, formats de pixel.
+fn components(types: u32) -> Vec<Component> {
+    let mut v = Vec::new();
+    if types & WIC_DECODER != 0 {
+        v.extend((0..CODECS.len()).map(Component::Decoder));
+    }
+    if types & WIC_ENCODER != 0 {
+        v.extend((0..ENCODER_CODECS.len()).map(Component::Encoder));
+    }
+    if types & WIC_PIXEL_FORMAT != 0 {
+        v.extend((0..PIXEL_FORMATS.len()).map(Component::PixelFormat));
+    }
+    v
+}
+
+/// Nouvel objet d'information (IWICComponentInfo) pour un composant.
+unsafe fn component_object(c: Component) -> *mut c_void {
+    let mut out = std::ptr::null_mut();
+    let _ = match c {
+        Component::Decoder(i) => new_codec_info(i, &mut out),
+        Component::Encoder(i) => encoder_info_for_container(&ENCODER_CODECS[i].container, &mut out),
+        Component::PixelFormat(i) => put(&mut out, Com::create(PIXEL_FORMAT_INFO_VT.ptr(), i)),
+    };
+    out
+}
+
+unsafe extern "win64" fn create_component_enumerator(
+    _this: *mut c_void,
+    types: u32,
+    _options: u32,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let list = ComponentList {
+        items: components(types),
+        pos: 0,
+    };
+    put(out, Com::create(ENUM_UNKNOWN_VT.ptr(), Mutex::new(list)))
+}
+
+unsafe extern "win64" fn enum_qi(
+    this: *mut EnumObj,
+    riid: *const Guid,
+    out: *mut *mut c_void,
+) -> i32 {
+    qi_list(this, riid, out, &[IID_ENUM_UNKNOWN])
+}
+
+/// IEnumUnknown::Next : S_OK si `celt` éléments sont rendus, S_FALSE sinon ;
+/// `fetched` ne peut être nul que pour un seul élément (Learn,
+/// « IEnumUnknown::Next »).
+unsafe extern "win64" fn enum_next(
+    this: *mut EnumObj,
+    celt: u32,
+    rgelt: *mut *mut c_void,
+    fetched: *mut u32,
+) -> i32 {
+    if rgelt.is_null() || (fetched.is_null() && celt != 1) {
+        return E_INVALIDARG;
+    }
+    let mut list = Com::get(this).lock().unwrap_or_else(|e| e.into_inner());
+    let mut n = 0u32;
+    while n < celt && list.pos < list.items.len() {
+        *rgelt.add(n as usize) = component_object(list.items[list.pos]);
+        list.pos += 1;
+        n += 1;
+    }
+    if !fetched.is_null() {
+        *fetched = n;
+    }
+    if n == celt {
+        S_OK
+    } else {
+        S_FALSE
+    }
+}
+
+unsafe extern "win64" fn enum_skip(this: *mut EnumObj, celt: u32) -> i32 {
+    let mut list = Com::get(this).lock().unwrap_or_else(|e| e.into_inner());
+    let left = list.items.len() - list.pos;
+    let step = (celt as usize).min(left);
+    list.pos += step;
+    if step == celt as usize {
+        S_OK
+    } else {
+        S_FALSE
+    }
+}
+
+unsafe extern "win64" fn enum_reset(this: *mut EnumObj) -> i32 {
+    Com::get(this).lock().unwrap_or_else(|e| e.into_inner()).pos = 0;
+    S_OK
+}
+
+unsafe extern "win64" fn enum_clone(this: *mut EnumObj, out: *mut *mut c_void) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let list = Com::get(this).lock().unwrap_or_else(|e| e.into_inner());
+    let copy = ComponentList {
+        items: list.items.clone(),
+        pos: list.pos,
+    };
+    put(out, Com::create(ENUM_UNKNOWN_VT.ptr(), Mutex::new(copy)))
+}
+
+static ENUM_UNKNOWN_VT: VTable<7> = VTable([
+    enum_qi as *const (),
+    add_ref::<Mutex<ComponentList>> as *const (),
+    release::<Mutex<ComponentList>> as *const (),
+    enum_next as *const (),
+    enum_skip as *const (),
+    enum_reset as *const (),
+    enum_clone as *const (),
+]);
+
 // --- Palette (IWICPalette) ------------------------------------------------------
 //
 // WPF crée une palette pour chaque vignette d'image décodée
@@ -3560,6 +3706,87 @@ mod tests {
         let mut f = std::ptr::null_mut();
         assert_eq!(create_factory(&IID_IMAGING_FACTORY, &mut f), S_OK);
         f
+    }
+
+    /// #3456 : CreateComponentEnumerator(WICPixelFormat) rend un
+    /// IEnumUnknown de tous les formats de pixel, chacun lisible en
+    /// IWICPixelFormatInfo ; Next, Skip, Reset et Clone suivent Learn.
+    #[test]
+    fn enumeration_des_formats_de_pixel_3456() {
+        type CreateEnum = unsafe extern "win64" fn(*mut c_void, u32, u32, *mut *mut c_void) -> i32;
+        type Next = unsafe extern "win64" fn(*mut c_void, u32, *mut *mut c_void, *mut u32) -> i32;
+        type Skip = unsafe extern "win64" fn(*mut c_void, u32) -> i32;
+        type Qi = unsafe extern "win64" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32;
+        type GetGuid = unsafe extern "win64" fn(*mut c_void, *mut Guid) -> i32;
+        type GetU32 = unsafe extern "win64" fn(*mut c_void, *mut u32) -> i32;
+        unsafe {
+            let f = factory();
+            let mut e = std::ptr::null_mut();
+            assert_eq!(method::<CreateEnum>(f, 23)(f, 0x20, 0, &mut e), S_OK);
+            let mut seen = Vec::new();
+            loop {
+                let mut items = [std::ptr::null_mut(); 3];
+                let mut n = 0u32;
+                let hr = method::<Next>(e, 3)(e, 3, items.as_mut_ptr(), &mut n);
+                for &it in &items[..n as usize] {
+                    let mut pfi = std::ptr::null_mut();
+                    assert_eq!(
+                        method::<Qi>(it, 0)(it, &IID_PIXEL_FORMAT_INFO, &mut pfi),
+                        S_OK
+                    );
+                    let mut t = 0;
+                    assert_eq!(method::<GetU32>(pfi, 3)(pfi, &mut t), S_OK);
+                    assert_eq!(t, WIC_PIXEL_FORMAT);
+                    let mut g = Guid::default();
+                    assert_eq!(method::<GetGuid>(pfi, 11)(pfi, &mut g), S_OK);
+                    seen.push(g);
+                    release_obj(pfi);
+                    release_obj(it);
+                }
+                if hr == S_FALSE {
+                    break;
+                }
+                assert_eq!(hr, S_OK);
+            }
+            let all: Vec<Guid> = PIXEL_FORMATS.iter().map(|p| p.guid).collect();
+            assert_eq!(seen, all, "tous les formats, dans l'ordre");
+            // Reset puis Skip au-delà de la fin : S_FALSE, plus rien à lire.
+            assert_eq!(method::<Unary>(e, 5)(e), S_OK as u32);
+            assert_eq!(method::<Skip>(e, 4)(e, 1), S_OK);
+            let mut c = std::ptr::null_mut();
+            assert_eq!(method::<Create>(e, 6)(e, &mut c), S_OK);
+            assert_eq!(method::<Skip>(e, 4)(e, u32::MAX), S_FALSE);
+            let mut one = std::ptr::null_mut();
+            assert_eq!(
+                method::<Next>(e, 3)(e, 1, &mut one, std::ptr::null_mut()),
+                S_FALSE
+            );
+            // Le clone garde sa position : son premier élément est le 2e format.
+            assert_eq!(
+                method::<Next>(c, 3)(c, 1, &mut one, std::ptr::null_mut()),
+                S_OK
+            );
+            let mut g = Guid::default();
+            assert_eq!(method::<GetGuid>(one, 11)(one, &mut g), S_OK);
+            assert_eq!(g, all[1]);
+            release_obj(one);
+            // Décodeurs et encodeurs : une entrée par codec intégré.
+            let mut d = std::ptr::null_mut();
+            assert_eq!(method::<CreateEnum>(f, 23)(f, 0x3, 0, &mut d), S_OK);
+            let mut items = vec![std::ptr::null_mut(); 32];
+            let mut n = 0u32;
+            assert_eq!(
+                method::<Next>(d, 3)(d, 32, items.as_mut_ptr(), &mut n),
+                S_FALSE
+            );
+            assert_eq!(n as usize, CODECS.len() + ENCODER_CODECS.len());
+            for &it in &items[..n as usize] {
+                release_obj(it);
+            }
+            for o in [d, c, e, f] {
+                release_obj(o);
+            }
+        }
     }
 
     /// Paint.NET (WicHelpers.GetLoadExtensions) : CreateDecoder(format)
