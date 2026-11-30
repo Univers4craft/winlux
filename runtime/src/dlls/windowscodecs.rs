@@ -1554,24 +1554,88 @@ const CODECS: [CodecDesc; 8] = [
     },
 ];
 
-/// Encodeurs intégrés (#1868). Paint.NET demande les informations de
+/// Encodeurs intégrés : PNG (#1868). Paint.NET demande les informations de
 /// l'encodeur PNG (IWICBitmapEncoderInfo) avant de copier une image dans
-/// le presse-papiers ; leur indice suit ceux des décodeurs.
-const ENCODER_CODECS: [CodecDesc; 1] = [CodecDesc {
-    container: CONTAINER_PNG,
-    clsid: guid(
-        0x27949969,
-        0x876a,
-        0x41d7,
-        [0x94, 0x47, 0x56, 0x8f, 0x6a, 0x35, 0xa4, 0xdc],
-    ),
-    name: "PNG Encoder",
-    mimes: "image/png",
-    exts: ".png",
-    multiframe: false,
-    animation: false,
-    lossless: true,
-}];
+/// le presse-papiers ; leur indice suit ceux des décodeurs. BMP, JPEG,
+/// GIF et TIFF s'y ajoutent (#3457) ; CLSID tirés des métadonnées de
+/// windows-rs (MIT), wincodec.rdl.
+const ENCODER_CODECS: [CodecDesc; 5] = [
+    CodecDesc {
+        container: CONTAINER_PNG,
+        clsid: guid(
+            0x27949969,
+            0x876a,
+            0x41d7,
+            [0x94, 0x47, 0x56, 0x8f, 0x6a, 0x35, 0xa4, 0xdc],
+        ),
+        name: "PNG Encoder",
+        mimes: "image/png",
+        exts: ".png",
+        multiframe: false,
+        animation: false,
+        lossless: true,
+    },
+    CodecDesc {
+        container: CONTAINER_BMP,
+        clsid: guid(
+            0x69be8bb4,
+            0xd66d,
+            0x47c8,
+            [0x86, 0x5a, 0xed, 0x15, 0x89, 0x43, 0x37, 0x82],
+        ),
+        name: "BMP Encoder",
+        mimes: "image/bmp",
+        exts: ".bmp,.dib,.rle",
+        multiframe: false,
+        animation: false,
+        lossless: true,
+    },
+    CodecDesc {
+        container: CONTAINER_JPEG,
+        clsid: guid(
+            0x1a34f5c1,
+            0x4a5a,
+            0x46dc,
+            [0xb6, 0x44, 0x1f, 0x45, 0x67, 0xe7, 0xa6, 0x76],
+        ),
+        name: "JPEG Encoder",
+        mimes: "image/jpeg,image/jpe,image/jpg",
+        exts: ".jpeg,.jpe,.jpg,.jfif,.exif",
+        multiframe: false,
+        animation: false,
+        lossless: false,
+    },
+    CodecDesc {
+        container: CONTAINER_GIF,
+        clsid: guid(
+            0x114f5598,
+            0x0b22,
+            0x40a0,
+            [0x86, 0xa1, 0xc8, 0x3e, 0xa4, 0x95, 0xad, 0xbd],
+        ),
+        name: "GIF Encoder",
+        mimes: "image/gif",
+        exts: ".gif",
+        multiframe: false,
+        animation: false,
+        lossless: true,
+    },
+    CodecDesc {
+        container: CONTAINER_TIFF,
+        clsid: guid(
+            0x0131be10,
+            0x2001,
+            0x4c5f,
+            [0xa9, 0xb0, 0xcc, 0x88, 0xfa, 0xb6, 0x4c, 0xe8],
+        ),
+        name: "TIFF Encoder",
+        mimes: "image/tiff,image/tif",
+        exts: ".tiff,.tif",
+        multiframe: false,
+        animation: false,
+        lossless: true,
+    },
+];
 
 type InfoObj = Com<usize>;
 
