@@ -2332,6 +2332,7 @@ class ParentalPanel:
     def __init__(self, host):
         import gi
         gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
         from gi.repository import GLib, Gtk
         self.Gtk, self.GLib, self.host = Gtk, GLib, host
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)

@@ -337,6 +337,7 @@ def run_daemon():
 def run_ring(title, text, alarm_id):
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import GLib, Gtk
 
     rings = []
@@ -414,6 +415,7 @@ def run_ring(title, text, alarm_id):
 def run_app():
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gio, GLib, Gtk
 
     class Clock(Gtk.ApplicationWindow):
