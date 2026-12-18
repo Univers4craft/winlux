@@ -114,11 +114,17 @@ impl<'a> Cabinet<'a> {
         })
     }
 
-    /// Décompresse un dossier entier du cabinet.
-    fn folder(&self, index: usize, needed: usize) -> Result<Vec<u8>, String> {
+    /// Décompresse un dossier du cabinet jusqu'à `needed` octets et passe
+    /// les données à `sink` au fil des blocs, sans garder le dossier entier :
+    /// seul l'historique utile reste en mémoire (#178).
+    fn folder_with(
+        &self,
+        index: usize,
+        needed: usize,
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
         let f = self.folders.get(index).ok_or("dossier de cabinet absent")?;
         let bad = || "bloc de cabinet endommagé".to_string();
-        let mut out: Vec<u8> = Vec::new();
         let mut at = f.start;
         let kind = f.compression & 0x0F;
         if kind == 2 {
@@ -127,10 +133,13 @@ impl<'a> Cabinet<'a> {
         if kind > 3 {
             return Err("compression de cabinet inconnue".into());
         }
+        // MSZIP : chaque bloc peut renvoyer aux 32 derniers Kio du précédent.
+        let mut history: Vec<u8> = Vec::new();
+        let mut produced = 0usize;
         let mut packed_all = Vec::new();
         let mut plain_total = 0usize;
         for _ in 0..f.blocks {
-            if out.len() >= needed || plain_total >= needed {
+            if produced >= needed || plain_total >= needed {
                 break;
             }
             let packed = u16_at(self.data, at + 4).ok_or_else(bad)? as usize;
@@ -144,58 +153,90 @@ impl<'a> Cabinet<'a> {
             let block = self.data.get(start..start + packed).ok_or_else(bad)?;
             at = start + packed;
             match kind {
-                0 => out.extend_from_slice(block),
+                0 => {
+                    sink(block)?;
+                    produced += block.len();
+                }
                 1 => {
                     if block.get(..2) != Some(b"CK") {
                         return Err(bad());
                     }
-                    let history_from = out.len().saturating_sub(32 * 1024);
-                    let mut inf = Inflater::with_history(&block[2..], &out[history_from..]);
+                    let mut inf = Inflater::with_history(&block[2..], &history);
                     let mut chunk = Vec::with_capacity(plain);
                     inf.read_to_end(&mut chunk).map_err(|e| e.to_string())?;
                     if chunk.len() != plain {
                         return Err(bad());
                     }
-                    out.extend_from_slice(&chunk);
+                    sink(&chunk)?;
+                    produced += chunk.len();
+                    history.extend_from_slice(&chunk);
+                    let keep = history.len().saturating_sub(32 * 1024);
+                    history.drain(..keep);
                 }
                 _ => {
                     packed_all.extend_from_slice(block);
                     plain_total += plain;
                 }
             }
-            if out.len() > MAX_FOLDER || plain_total > MAX_FOLDER {
+            if produced > MAX_FOLDER || plain_total > MAX_FOLDER {
                 return Err("cabinet trop volumineux".into());
             }
         }
         if kind == 3 {
             let lzx = super::lzx::Lzx::new(((f.compression >> 8) & 0x1F) as u32)?;
-            out = lzx.decompress(&packed_all, plain_total)?;
+            lzx.decompress_with(&packed_all, plain_total, sink)?;
         }
-        Ok(out)
+        Ok(())
     }
 
-    /// Extrait chaque fichier et appelle `f(nom, contenu)`.
+    /// Extrait chaque fichier et appelle `f(nom, contenu)`. Les fichiers
+    /// d'un dossier sont rendus dans l'ordre de leur position, dès que leurs
+    /// octets sont décompressés.
     pub fn extract(
         &self,
         f: &mut dyn FnMut(&str, &[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
         for index in 0..self.folders.len() {
-            let needed = self
-                .files
-                .iter()
-                .filter(|c| c.folder == index)
-                .map(|c| c.offset + c.size)
-                .max()
-                .unwrap_or(0);
+            let mut files: Vec<&CabFile> =
+                self.files.iter().filter(|c| c.folder == index).collect();
+            files.sort_by_key(|c| c.offset);
+            let needed = files.iter().map(|c| c.offset + c.size).max().unwrap_or(0);
             if needed == 0 {
+                // Dossier vide ou fait de fichiers vides.
+                for c in &files {
+                    f(&c.name, &[])?;
+                }
                 continue;
             }
-            let data = self.folder(index, needed)?;
-            for c in self.files.iter().filter(|c| c.folder == index) {
-                let bytes = data
-                    .get(c.offset..c.offset + c.size)
-                    .ok_or("fichier de cabinet tronqué")?;
-                f(&c.name, bytes)?;
+            // `buf` tient les octets du dossier à partir de la position `base`.
+            let mut buf: Vec<u8> = Vec::new();
+            let mut base = 0usize;
+            let mut next = 0usize;
+            self.folder_with(index, needed, &mut |chunk| {
+                buf.extend_from_slice(chunk);
+                while let Some(c) = files.get(next) {
+                    let end = c.offset + c.size;
+                    if end > base + buf.len() {
+                        break;
+                    }
+                    let from = c
+                        .offset
+                        .checked_sub(base)
+                        .ok_or("fichier de cabinet tronqué")?;
+                    f(&c.name, &buf[from..end - base])?;
+                    next += 1;
+                }
+                // Les octets avant le prochain fichier ne servent plus.
+                let keep = files.get(next).map_or(base + buf.len(), |c| c.offset);
+                if keep > base {
+                    let cut = (keep - base).min(buf.len());
+                    buf.drain(..cut);
+                    base += cut;
+                }
+                Ok(())
+            })?;
+            if next < files.len() {
+                return Err("fichier de cabinet tronqué".into());
             }
         }
         Ok(())
