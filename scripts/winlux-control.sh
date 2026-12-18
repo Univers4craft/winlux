@@ -632,6 +632,17 @@ perform() {
                 if test "$(sed -n 's/^SEARCH=//p' "$taskbar_conf" 2>/dev/null | head -n 1)" = hidden; then search=; fi
                 floating=0
                 if test "$(sed -n 's/^STYLE=//p' "$taskbar_conf" 2>/dev/null | head -n 1)" = floating; then floating=1; fi
+                # Position de la barre (#110) : en bas (par défaut), en haut, ou
+                # verticale à gauche ou à droite. Verticale, elle est toujours
+                # classique (pas de capsule).
+                side=$(sed -n 's/^POSITION=//p' "$taskbar_conf" 2>/dev/null | head -n 1)
+                case "$side" in left|right) floating=0 ;; top) ;; *) side=bottom ;; esac
+                vertical=0
+                case "$side" in left|right) vertical=1 ;; esac
+                # Taille choisie dans Personnalisation, pour revenir d'une barre
+                # verticale, dont la largeur est fixe (76 px).
+                chosen=$(sed -n 's/.*"panel-size": *"\([0-9]*\)".*/\1/p' "${XDG_CONFIG_HOME:-$HOME/.config}/winlux/appearance.json" 2>/dev/null | head -n 1)
+                case "$chosen" in 32|40|48|56|64) ;; *) chosen= ;; esac
                 buttons="${search:+$search }${taskview:+$taskview }"
                 # Bloc de droite (#703) : réseau, son et batterie réunis dans le
                 # genmon 4 ; 5 et 6 ne restent que sur un compte pas encore
@@ -669,7 +680,7 @@ perform() {
                             fi
                         done
                     done
-                elif test "$alignment" = center; then
+                elif test "$alignment" = center && test "$vertical" = 0; then
                     ids="${widgets:+11 }3 13 1 ${buttons}2 8 46 ${assistant:+$assistant }${tray:+10 }${keyboard:+12 }$right"
                 else
                     # Même ordre qu'au centre (#920) : la bascule ne change que
@@ -682,12 +693,22 @@ perform() {
                 panels=$(xfconf-query -c xfce4-panel -p /panels 2>/dev/null | grep -E '^[0-9]+$' | tr '\n' ' ' || true)
                 status_current=
                 case " $panels" in *' 2 '*) status_current=$(xfconf-query -c xfce4-panel -p /panels/panel-2/plugin-ids 2>/dev/null | grep -E '^[0-9]+$' | tr '\n' ' ' || true) ;; esac
+                # Coin de la zone de notification (#110) : en bas à droite (p=4),
+                # en haut à droite (p=2) avec la barre en haut. Passer de l'un à
+                # l'autre ne change pas l'ordre des greffons : déplacé ici, à chaud.
+                corner='p=4;x=0;y=0'
+                test "$side" != top || corner='p=2;x=0;y=0'
+                if test -n "$status_ids" && test -n "$status_current" &&
+                    test "$(xfconf-query -c xfce4-panel -p /panels/panel-2/position 2>/dev/null)" != "$corner"; then
+                    xfconf-query -c xfce4-panel -p /panels/panel-2/position -s "$corner" || return
+                fi
                 if test "$current" != "$ids " || test "$status_current" != "${status_ids:+$status_ids }"; then
                     if test -n "$status_ids"; then
                         # Panneau 2 : longueur ajustée à son contenu, ancré en bas
                         # à droite (p=4), même hauteur que la barre.
                         size=$(xfconf-query -c xfce4-panel -p /panels/panel-1/size 2>/dev/null || echo 40)
-                        for spec in "position:string:p=4;x=0;y=0" "position-locked:bool:true" "length:uint:1" \
+                        test "$size" != 76 || size=${chosen:-40}
+                        for spec in "position:string:$corner" "position-locked:bool:true" "length:uint:1" \
                             "length-adjust:bool:true" "size:uint:$size" "nrows:uint:1" "mode:uint:0"; do
                             property=${spec%%:*}; rest=${spec#*:}; kind=${rest%%:*}; setting=${rest#*:}
                             xfconf-query -c xfce4-panel -p "/panels/panel-2/$property" -s "$setting" 2>/dev/null ||
@@ -744,13 +765,40 @@ perform() {
                 # Longueur et ancrage de la barre : capsule à la longueur de son
                 # contenu (au centre, ou en bas à gauche) en flottant, toute la
                 # largeur sinon. Réécrits seulement s'ils changent.
-                if test "$floating" = 1; then
+                mode=0
+                if test "$floating" = 1 && test "$side" = top; then
+                    # Capsule en haut (#110) : au centre (p=9) ou en haut à gauche (p=6).
+                    length=1 adjust=true position='p=9;x=0;y=0'
+                    test "$alignment" = center || position='p=6;x=0;y=0'
+                elif test "$floating" = 1; then
                     length=1 adjust=true position='p=10;x=0;y=0'
                     test "$alignment" = center || position='p=8;x=0;y=0'
+                elif test "$side" = top; then
+                    # Barre classique en haut de l'écran (#110), sur toute la largeur.
+                    length=100 adjust=false position='p=6;x=0;y=0'
+                elif test "$vertical" = 1; then
+                    # Barre verticale (#110) : mode « barre de bureau » (2), sur
+                    # toute la hauteur, à gauche (p=5) ou à droite (p=1).
+                    length=100 adjust=false mode=2 position='p=5;x=0;y=0'
+                    test "$side" = left || position='p=1;x=0;y=0'
                 else
                     length=100 adjust=false position='p=10;x=0;y=0'
                 fi
-                for spec in "length:uint:$length" "length-adjust:bool:$adjust" "position:string:$position"; do
+                # Épaisseur : verticale, largeur fixe où l'heure et la date
+                # tiennent en entier, la taille choisie allant aux icônes ; en
+                # bas, la taille choisie (appearance.json) et des icônes à la
+                # taille de la barre (0).
+                if test "$vertical" = 1; then
+                    thickness=76
+                    case "${chosen:-40}" in 32) icons=24 ;; 48) icons=32 ;; 56) icons=36 ;; 64) icons=40 ;; *) icons=28 ;; esac
+                else
+                    thickness=$(xfconf-query -c xfce4-panel -p /panels/panel-1/size 2>/dev/null || true)
+                    # Retour de la barre verticale : sa largeur fixe ne reste pas.
+                    case "$thickness" in ''|76) thickness=${chosen:-40} ;; esac
+                    icons=0
+                fi
+                for spec in "length:uint:$length" "length-adjust:bool:$adjust" "position:string:$position" "mode:uint:$mode" \
+                    "size:uint:$thickness" "icon-size:uint:$icons"; do
                     property=${spec%%:*}; rest=${spec#*:}; kind=${rest%%:*}; setting=${rest#*:}
                     if test "$(xfconf-query -c xfce4-panel -p "/panels/panel-1/$property" 2>/dev/null || true)" != "$setting"; then
                         xfconf-query -c xfce4-panel -p "/panels/panel-1/$property" -s "$setting" 2>/dev/null ||

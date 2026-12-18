@@ -84,17 +84,24 @@ def palette(dark):
 TASKBAR=HOME/".config/winlux/taskbar.conf"
 TASKBAR_STYLES=("classic","floating")
 SEARCH_MODES=("box","icon","hidden")
+TASKBAR_POSITIONS=("bottom","top","left","right")
+# Barre verticale (#110) : largeur fixe, où l'heure et la date tiennent en
+# entier ; la taille choisie règle alors celle des icônes.
+VERTICAL_WIDTH=76
+VERTICAL_ICONS={"32":24,"40":28,"48":32,"56":36,"64":40}
 FLOAT_RADIUS=8  # coins des capsules de la barre flottante (rayon visible)
 FLOAT_MARGIN=(3,8,6)  # vide transparent autour de chaque capsule : haut, côtés, bas (px)
 
 def taskbar_preferences():
-    """STYLE (classic|floating) et SEARCH (box|icon|hidden) de la barre du compte."""
-    values={"STYLE":"classic","SEARCH":"box"}
+    """STYLE (classic|floating), SEARCH (box|icon|hidden) et POSITION
+    (bottom|top|left|right, #110) de la barre du compte."""
+    values={"STYLE":"classic","SEARCH":"box","POSITION":"bottom"}
     try:
         for line in TASKBAR.read_text(encoding="utf-8").splitlines():
             key,_,value=line.partition("=")
             if key=="STYLE" and value in TASKBAR_STYLES: values[key]=value
             if key=="SEARCH" and value in SEARCH_MODES: values[key]=value
+            if key=="POSITION" and value in TASKBAR_POSITIONS: values[key]=value
     except (OSError,UnicodeDecodeError): pass
     return values
 
@@ -102,9 +109,9 @@ def save_taskbar_preferences(values):
     TASKBAR.parent.mkdir(parents=True,exist_ok=True)
     temp=TASKBAR.with_suffix(".tmp")
     # Les autres clés du fichier (ALIGN, écrit par winlux-control, #32) restent.
-    try: others=[line for line in TASKBAR.read_text(encoding="utf-8").splitlines() if line.partition("=")[0] not in ("STYLE","SEARCH") and line]
+    try: others=[line for line in TASKBAR.read_text(encoding="utf-8").splitlines() if line.partition("=")[0] not in ("STYLE","SEARCH","POSITION") and line]
     except (OSError,UnicodeDecodeError): others=[]
-    temp.write_text("".join(f"{key}={values[key]}\n" for key in ("STYLE","SEARCH"))+"".join(line+"\n" for line in others),encoding="utf-8")
+    temp.write_text("".join(f"{key}={values[key]}\n" for key in ("STYLE","SEARCH","POSITION"))+"".join(line+"\n" for line in others),encoding="utf-8")
     temp.replace(TASKBAR)
 
 def mix(color,other,amount):
@@ -112,7 +119,7 @@ def mix(color,other,amount):
     a=[int(color[i:i+2],16) for i in (1,3,5)];b=[int(other[i:i+2],16) for i in (1,3,5)]
     return "#"+"".join(f"{round(x+(y-x)*amount):02x}" for x,y in zip(a,b))
 
-def panel_css(dark,accent,floating=False):
+def panel_css(dark,accent,floating=False,position="bottom"):
     """Barre des tâches (#703) : suit le thème clair/sombre et l'accent.
 
     Dans le thème GTK du compte, rechargé par la barre dès que xsettings
@@ -123,7 +130,10 @@ def panel_css(dark,accent,floating=False):
     if dark: bar,fg,hover,active,dot,line=("#1c1a26","#f3f0fa","rgba(255,255,255,0.08)","rgba(255,255,255,0.12)","#9a93ad","rgba(255,255,255,0.09)")
     else: bar,fg,hover,active,dot,line=("#f3f0f9","#1d1a24","rgba(0,0,0,0.05)","rgba(255,255,255,0.95)","#8c8698","rgba(0,0,0,0.10)")
     mark=mix(accent,"#ffffff",0.45) if dark else accent
-    css=(f".xfce4-panel {{background-color:{bar}; background-image:none; color:{fg}; border-top:1px solid {line};}} "
+    # Filet de séparation du côté du bureau (#110) : au-dessus d'une barre en
+    # bas, dessous en haut, sur le bord intérieur d'une barre verticale.
+    edge={"top":"bottom","left":"right","right":"left"}.get(position,"top")
+    css=(f".xfce4-panel {{background-color:{bar}; background-image:none; color:{fg}; border-{edge}:1px solid {line};}} "
          f".xfce4-panel label, .xfce4-panel button, .xfce4-panel button label {{color:{fg}; text-shadow:none;}} "
          f".xfce4-panel box, .xfce4-panel button {{background-color:transparent;}} "
          f".xfce4-panel button:hover {{background-color:{hover};}} "
@@ -144,6 +154,8 @@ def panel_css(dark,accent,floating=False):
         # bas, pour qu'ils ne débordent pas de la capsule. Les boutons
         # gardent la même marge (survol et repères dans la capsule).
         top,side,bottom=FLOAT_MARGIN
+        # Capsule en haut de l'écran (#110) : le plus grand vide côté bureau.
+        if position=="top": top,bottom=bottom,top
         css+=(f"#XfcePanelWindow.xfce4-panel {{background-color:{bar}; background-image:none; background-clip:padding-box; "
               f"border-style:solid; border-color:transparent; border-width:{top}px {side}px {bottom}px {side}px; "
               f"border-radius:{FLOAT_RADIUS+side}px / {FLOAT_RADIUS+top}px {FLOAT_RADIUS+top}px {FLOAT_RADIUS+bottom}px {FLOAT_RADIUS+bottom}px; "
@@ -158,11 +170,14 @@ def panel_css(dark,accent,floating=False):
 def appearance_css(dark,accent,floating=None):
     """gtk.css commun à toutes les applications GTK (priorité « utilisateur »)."""
     bg,fg,surface=palette(dark)
-    if floating is None: floating=taskbar_preferences()["STYLE"]=="floating"
+    # Barre verticale (#110) : toujours classique, sans capsule.
+    taskbar=taskbar_preferences()
+    if floating is None:
+        floating=taskbar["STYLE"]=="floating" and taskbar["POSITION"] in ("bottom","top")
     # Pas de « window box » : les fenêtres qui ont leurs propres couleurs (UAC,
     # autorisations, signalement) gardaient des boîtes repeintes sous leur texte.
     on_accent=text_on(accent)
-    return f"window, list, viewport {{background-color:{bg}; color:{fg};}} #sidebar, #sidebar list {{background-color:{surface}; color:{fg};}} #sidebar row:selected, #sidebar row:selected label, selection {{background-color:{accent}; color:{on_accent};}} button {{background:{surface}; color:{fg}; border-color:{accent};}} entry {{background:{surface}; color:{fg};}} .card {{background:{surface};color:{fg};}} "+panel_css(dark,accent,floating)
+    return f"window, list, viewport {{background-color:{bg}; color:{fg};}} #sidebar, #sidebar list {{background-color:{surface}; color:{fg};}} #sidebar row:selected, #sidebar row:selected label, selection {{background-color:{accent}; color:{on_accent};}} button {{background:{surface}; color:{fg}; border-color:{accent};}} entry {{background:{surface}; color:{fg};}} .card {{background:{surface};color:{fg};}} "+panel_css(dark,accent,floating,taskbar["POSITION"])
 
 THEMES=HOME/".local/share/themes"
 MARKER="/* Winlux appearance */"
@@ -211,7 +226,8 @@ def apply(kind,value):
     if kind=="panel-size" and value not in ("32","40","48","56","64"): raise ValueError(_t("Taille invalide"))
     if kind=="taskbar-style" and value not in TASKBAR_STYLES: raise ValueError(_t("Réglage inconnu"))
     if kind=="search" and value not in SEARCH_MODES: raise ValueError(_t("Réglage inconnu"))
-    if kind not in ("theme","accent","wallpaper","panel-size","start-icon","taskbar-style","search"): raise ValueError(_t("Réglage inconnu"))
+    if kind=="taskbar-position" and value not in TASKBAR_POSITIONS: raise ValueError(_t("Réglage inconnu"))
+    if kind not in ("theme","accent","wallpaper","panel-size","start-icon","taskbar-style","search","taskbar-position"): raise ValueError(_t("Réglage inconnu"))
     def query(channel,prop,value,typ):
         args=["xfconf-query","-c",channel,"-p",prop]
         exists=subprocess.run(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
@@ -239,16 +255,16 @@ def apply(kind,value):
         # sur un autre fond ; rien n'est lancé s'il est désactivé.
         if shutil.which("winlux-fond-anime"):
             subprocess.run(["winlux-fond-anime","ensure"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=False)
-    elif kind in ("taskbar-style","search"):
+    elif kind in ("taskbar-style","search","taskbar-position"):
         # Barre des tâches (#703) : réglage du compte dans taskbar.conf, lu par
         # winlux-tray (recherche) et winlux-control align-* (ordre, séparateurs).
         values=taskbar_preferences()
         before=dict(values)
-        values["STYLE" if kind=="taskbar-style" else "SEARCH"]=value
+        values[{"taskbar-style":"STYLE","search":"SEARCH","taskbar-position":"POSITION"}[kind]]=value
         save_taskbar_preferences(values)
         # Longueur, ancrage et second panneau de la barre flottante : posés
         # par winlux-control align-* ci-dessous, au même endroit que l'ordre.
-        if kind=="taskbar-style" or "hidden" in (before["SEARCH"],values["SEARCH"]):
+        if kind in ("taskbar-style","taskbar-position") or "hidden" in (before["SEARCH"],values["SEARCH"]):
             # Séparateurs extensibles et présence de la recherche : winlux-control
             # remet l'ordre en place (et relance la barre seulement s'il change).
             # Alignement du compte (#32), à défaut celui du système, remis
@@ -270,7 +286,11 @@ def apply(kind,value):
             print(_t("Préférence appliquée."))
             return
     elif kind=="panel-size":
-        query("xfce4-panel","/panels/panel-1/size",value,"uint")
+        if taskbar_preferences()["POSITION"] in ("bottom","top"):
+            query("xfce4-panel","/panels/panel-1/size",value,"uint")
+        else:
+            # Barre verticale (#110) : largeur fixe, la taille va aux icônes.
+            query("xfce4-panel","/panels/panel-1/icon-size",str(VERTICAL_ICONS[value]),"uint")
         # Barre flottante : le panneau 2 (état, heure) garde la même hauteur.
         try:
             panels=subprocess.run(["xfconf-query","-c","xfce4-panel","-p","/panels"],capture_output=True,text=True,timeout=5).stdout
@@ -419,7 +439,7 @@ if __name__=="__main__":
     try:
         if len(sys.argv)!=3: raise ValueError(_t("usage : winlux-personalize theme|accent|wallpaper|panel-size VALEUR"))
         if sys.argv[1] == "reset" and sys.argv[2] == "default":
-            for kind, value in (("taskbar-style", "classic"), ("search", "box"), ("theme", "dark"), ("accent", "#6a3df0"), ("panel-size", "40"),
+            for kind, value in (("taskbar-position", "bottom"), ("taskbar-style", "classic"), ("search", "box"), ("theme", "dark"), ("accent", "#6a3df0"), ("panel-size", "40"),
                                 ("start-icon", "default"), ("wallpaper", "/usr/share/winlux/wallpapers/winlux-prisme-aurore.png")):
                 apply(kind, value)
         else: apply(sys.argv[1],sys.argv[2])

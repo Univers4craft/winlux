@@ -373,7 +373,11 @@ def toast_position(workarea, geometry, width, height):
     tâches). Sans réservation de la barre (zone de travail = écran entier),
     48 px sont laissés en bas pour ne pas la recouvrir."""
     bottom = workarea.y + workarea.height
-    if bottom >= geometry.y + geometry.height:
+    # Barre en haut ou sur un côté (#110) : elle réserve sa place ailleurs,
+    # le bas reste libre.
+    elsewhere = (workarea.y > geometry.y or workarea.x > geometry.x
+                 or workarea.x + workarea.width < geometry.x + geometry.width)
+    if bottom >= geometry.y + geometry.height and not elsewhere:
         bottom = geometry.y + geometry.height - 48
     right = workarea.x + workarea.width
     return right - width - TOAST_MARGIN, bottom - height - TOAST_MARGIN

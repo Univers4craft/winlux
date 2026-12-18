@@ -491,6 +491,9 @@ _TR = {
     "Masquée": ("Hidden", "Oculta", "Ausgeblendet"),
     "Windows + S ouvre toujours la recherche, même masquée.": ("Windows + S always opens search, even when hidden.", "Windows + S siempre abre la búsqueda, aunque esté oculta.", "Windows + S öffnet die Suche immer, auch wenn sie ausgeblendet ist."),
     "À gauche": ("Left", "A la izquierda", "Links"),
+    "À gauche de l’écran": ("Left of the screen", "Izquierda de la pantalla", "Links am Bildschirm"),
+    "À droite de l’écran": ("Right of the screen", "Derecha de la pantalla", "Rechts am Bildschirm"),
+    "Barre verticale : toujours classique. « Centré » place ses boutons au milieu de la hauteur, « À gauche » en haut.": ("Vertical taskbar: always classic. “Centered” puts its buttons in the middle of its height, “Left” at the top.", "Barra vertical: siempre clásica. «Centrada» coloca sus botones a media altura; «A la izquierda», arriba.", "Senkrechte Taskleiste: immer klassisch. „Zentriert“ setzt die Schaltflächen in die Mitte der Höhe, „Links“ nach oben."),
     "Icône du menu Démarrer": ("Start menu icon", "Icono del menú Inicio", "Startmenü-Symbol"),
     "Choisir une image…": ("Choose an image…", "Elegir una imagen…", "Bild auswählen…"),
     "Icône Winlux": ("Winlux icon", "Icono de Winlux", "Winlux-Symbol"),
@@ -833,13 +836,15 @@ START_STATE = HOME / ".config/winlux/start.json"
 
 
 def taskbar_preferences():
-    """STYLE (classic|floating) et SEARCH (box|icon|hidden) de la barre (#703)."""
-    values = {"STYLE": "classic", "SEARCH": "box"}
+    """STYLE (classic|floating), SEARCH (box|icon|hidden) et POSITION
+    (bottom|top|left|right, #110) de la barre (#703)."""
+    values = {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom"}
     path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
             key, _, value = line.partition("=")
-            if (key, value) in (("STYLE", "classic"), ("STYLE", "floating"), ("SEARCH", "box"), ("SEARCH", "icon"), ("SEARCH", "hidden")):
+            if (key, value) in (("STYLE", "classic"), ("STYLE", "floating"), ("SEARCH", "box"), ("SEARCH", "icon"), ("SEARCH", "hidden"),
+                                ("POSITION", "bottom"), ("POSITION", "top"), ("POSITION", "left"), ("POSITION", "right")):
                 values[key] = value
     except (OSError, UnicodeDecodeError):
         pass
@@ -2383,11 +2388,17 @@ class ExtraPages:
         self.body.pack_start(palette, False, False, 0)
         self.section(_t("Barre des tâches"))
         box = self.card()
-        sizes = [("32", _t("Petite")), ("40", _t("Moyenne")), ("48", _t("Grande")), ("56", _t("Très grande"))]
-        size = xfconf_get("xfce4-panel", "/panels/panel-1/size") or prefs.get("panel-size", "40")
-        self.combo(box, _t("Taille"), sizes, size, lambda value: self.tool(["winlux-personalize", "panel-size", value]))
-        # Style et recherche de la barre (#703), réglage propre au compte.
+        # Style, recherche et position de la barre (#703, #110), réglages du compte.
         taskbar = taskbar_preferences()
+        vertical = taskbar["POSITION"] in ("left", "right")
+        self.combo(box, _t("Position"), [("bottom", _t("En bas de l’écran")), ("top", _t("En haut de l’écran")), ("left", _t("À gauche de l’écran")),
+                                         ("right", _t("À droite de l’écran"))],
+                   taskbar["POSITION"], lambda value: self.tool(["winlux-personalize", "taskbar-position", value]),
+                   _t("Barre verticale : toujours classique. « Centré » place ses boutons au milieu de la hauteur, « À gauche » en haut.") if vertical else None)
+        sizes = [("32", _t("Petite")), ("40", _t("Moyenne")), ("48", _t("Grande")), ("56", _t("Très grande"))]
+        # Barre verticale : largeur fixe (76 px), la taille choisie va aux icônes.
+        size = prefs.get("panel-size", "40") if vertical else xfconf_get("xfce4-panel", "/panels/panel-1/size") or prefs.get("panel-size", "40")
+        self.combo(box, _t("Taille"), sizes, size, lambda value: self.tool(["winlux-personalize", "panel-size", value]))
         self.combo(box, _t("Style"), [("classic", _t("Classique, sur toute la largeur")), ("floating", _t("Flottante, au centre"))],
                    taskbar["STYLE"], lambda value: self.tool(["winlux-personalize", "taskbar-style", value]),
                    _t("Flottante : la barre prend la largeur de ses boutons, au centre, coins arrondis.") if taskbar["STYLE"] == "floating" else None)

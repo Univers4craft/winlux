@@ -374,9 +374,10 @@ directory = tray_directory()
 
 
 def taskbar_preferences():
-    """Réglages de la barre du compte (Personnalisation) : STYLE et SEARCH."""
+    """Réglages de la barre du compte (Personnalisation) : STYLE, SEARCH et
+    POSITION (bottom, top, left ou right, #110)."""
     path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
-    values = {"STYLE": "classic", "SEARCH": "box"}
+    values = {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom"}
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
             key, _, value = line.partition("=")
@@ -683,7 +684,9 @@ def render(kind, parent=None):
         accent = "#b69cff" if DARK else "#6a3df0"
         glass = (f'<circle cx="10" cy="10" r="5.6" fill="none" stroke="{color}" stroke-width="1.7"/>'
                  f'<path d="M14.2 14.2 19 19" stroke="{accent}" stroke-width="2" stroke-linecap="round"/>')
-        if taskbar_preferences()["SEARCH"] == "icon" or screen_width() < 1500:
+        # Barre verticale (#110) : la zone ne tient pas dans sa largeur, loupe seule.
+        taskbar = taskbar_preferences()
+        if taskbar["SEARCH"] == "icon" or taskbar["POSITION"] in ("left", "right") or screen_width() < 1500:
             icon = svg_file("search-icon", 24, 24, glass)
         else:
             fill, stroke, text = ("#ffffff14", "#ffffff1f", "#c9c2da") if DARK else ("#ffffffd9", "#0000001a", "#5d566c")
@@ -710,6 +713,10 @@ def render(kind, parent=None):
         # (#920). winlux-control enregistre l'alignement avant de rafraîchir ce
         # greffon, puis seulement étire ou non le séparateur 3.
         if taskbar_alignment() == "left":
+            floating = True
+        # Barre verticale (#110) : le calcul compte en largeur, il n'a pas de
+        # sens en hauteur ; un pixel, comme à gauche.
+        if taskbar_preferences()["POSITION"] in ("left", "right"):
             floating = True
         sides = None if floating else balance_sides(ids)
         if sides:
