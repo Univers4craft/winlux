@@ -27,6 +27,7 @@
 - [ ] **Centre de réglages rapides plus complet** (#12) : réseau, volume, batterie, luminosité et « Ethernet virtuel » livrés ; reste un vrai panneau (tuiles et curseurs, Windows+A) à la place de la liste de boutons.
 
 
+- [x] Own wording for the administrator permission window (#226): `winlux-uac` no longer reuses the sentences and the feature name of the Windows prompt (AGENTS.md, clean room, "Texts"); new French source and en/es/de translations, buttons "Autoriser"/"Refuser". Test: `scripts/test-uac.py`.
 ### État actuel
 
 - [x] Applis .NET autonomes et WinForms, suite (#269) : `SuspendThread`/`ResumeThread` par signal temps réel avec le compteur de Windows, `GetThreadContext`/`SetThreadContext` sur un thread suspendu (`runtime/src/dlls/thread_ctl.rs`), racine de pile déroulable pour chaque thread (#954), VEH et `RaiseException` déroulables (#955), `ContextPointers` de `RtlVirtualUnwind` (#956), vrai handle par `DuplicateHandle(GetCurrentThread())` (#957), `CoRegisterMessageFilter` (#960), réservations mémoire compactes (#961), `WaitMessage` qui dort et `WM_TIMER` en `PM_NOREMOVE` (#963), page de garde de pile vue par `VirtualQuery` (le « Stack overflow. » de #666). Test : `scripts/test-thread-control.sh` (`threadctl_msvc.exe`).
