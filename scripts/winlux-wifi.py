@@ -390,6 +390,10 @@ def profiles():
         lines = ssid_result.stdout.rstrip("\n").split("\n") if ssid_result.returncode == 0 else []
         ssid = split_terse(lines[0])[0] if lines else ""
         mode = lines[1].strip() if len(lines) > 1 else ""
+        if mode == "ap":
+            # Point d'accès partagé (page Point d'accès sans fil mobile) : ni
+            # réseau enregistré, ni réseau connecté, ni oublié par erreur (#3489).
+            continue
         found.append({"uuid": fields[0], "ssid": ssid or fields[4], "name": fields[4],
                       "autoconnect": fields[2] == "yes", "active": fields[3] == "yes", "mode": mode})
     return found
@@ -870,7 +874,7 @@ def status():
         # Un point d'accès partagé par une autre carte (mode « ap ») est aussi
         # un profil Wi-Fi actif : ce n'est pas le réseau auquel on est connecté
         # (#3489). Le repli par la liste ne lit que la carte cliente.
-        current = next((p["ssid"] for p in profiles() if p["active"] and p.get("mode") != "ap"), "")
+        current = next((p["ssid"] for p in profiles() if p["active"]), "")
         if not current and device not in ap_devices():
             for network in scan(False, device):
                 if network["in_use"]:
@@ -891,7 +895,7 @@ def backend_main(argv):
         rescan = "--rescan" in rest
         device = wifi_device()
         networks = scan(rescan, device)
-        known = {p["ssid"] for p in profiles() if p.get("mode") != "ap"}
+        known = {p["ssid"] for p in profiles()}
         wps_names = wps_bsses(device) if device else None
         for network in networks:
             network["known"] = network["ssid"] in known

@@ -374,6 +374,8 @@ def test_backend():
     saved = json.loads(state_file.read_text()); saved["ap_on"] = True; state_file.write_text(json.dumps(saved))
     ap_state = backend(env, "status")
     ok(ap_state.get("connected") == "", f"état : le point d'accès de l'autre carte n'est pas « connecté » ({ap_state})")
+    ap_known = [n["ssid"] for n in backend(env, "known").get("networks", [])]
+    ok("Partage" not in ap_known, f"réseaux enregistrés : le point d'accès partagé n'y figure pas ({ap_known})")
     (connections / "partage.nmconnection").unlink()
     airplane = backend(env, "airplane", "on")
     ok(airplane.get("ok") and (sys_root / "sys/class/rfkill/rfkill1/soft").read_text().strip() == "1"
