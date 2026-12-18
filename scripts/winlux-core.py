@@ -67,7 +67,9 @@ def environ(pid):
 
 
 def program(pid, path_arg):
-    """Chemin du programme : l'exécutable, ou le script d'un interpréteur."""
+    """Chemin du programme et, pour un interpréteur, le script candidat
+    (vérifié plus tard, sous l'identité du compte : en root, tester un
+    chemin choisi par le programme dirait si un fichier protégé existe)."""
     try:
         exe = os.readlink(PROC / str(pid) / "exe")
     except OSError:
@@ -89,10 +91,10 @@ def program(pid, path_arg):
                 if arg in ("-c", "-e", "-m", "--eval", "--command") or arg.startswith(("-c", "-e")):
                     break
                 continue
-            if arg.startswith("/") and os.path.isfile(arg):
+            if arg.startswith("/"):
                 return exe, arg
             break
-    return exe, exe
+    return exe, None
 
 
 def app_name(script, lang):
@@ -188,7 +190,24 @@ def repeated(directory, key, now):
     return False
 
 
-def as_account(uid, directory, entry, key, env, since):
+def describe(exe, candidate, pid, sig, ts, env):
+    """Entrée du journal ; appelé sous l'identité du compte."""
+    script = candidate if candidate and os.path.isfile(candidate) else exe
+    try:
+        name = signal.Signals(sig).name
+    except ValueError:
+        name = f"SIG{sig}"
+    base = clean(os.path.basename(script), 60)
+    app = clean(app_name(script, env.get("LC_ALL") or env.get("LC_MESSAGES") or env.get("LANG", "")), 80)
+    entry = (f"[CRASH] ts={ts} sig={sig} stop=APPLICATION_FAILURE exception=LINUX_SIGNAL "
+             f"code=0x{sig:X} exe={base.replace(' ', '_')} module={base.replace(' ', '_')} pid={pid}\n"
+             f"  path={clean(script, 300)}\n"
+             f"  detail=signal={name}\n"
+             f"  detail=app={app}\n")
+    return script, entry
+
+
+def as_account(uid, directory, crash, env, since):
     """Tout ce qui suit se fait sous l'identité du compte, jamais en root :
     le dossier du journal est à lui, il peut le remplacer à tout moment
     (par un lien vers un dossier système, par exemple) ; écrire dedans en
@@ -205,6 +224,7 @@ def as_account(uid, directory, entry, key, env, since):
             os.initgroups(account.pw_name, account.pw_gid)
             os.setgid(account.pw_gid)
             os.setuid(uid)
+        key, entry = describe(*crash, env)
         record(directory, entry)
         if repeated(directory, key, since):
             os._exit(0)
@@ -232,24 +252,13 @@ def main(argv):
     env = environ(pid)
     if not env.get("DISPLAY"):
         return 0
-    exe, script = program(pid, path_arg)
+    exe, candidate = program(pid, path_arg)
     if exe in RUNTIME:
         return 0
     directory = journal_dir(uid)
     if directory is None:
         return 0
-    try:
-        name = signal.Signals(sig).name
-    except ValueError:
-        name = f"SIG{sig}"
-    base = clean(os.path.basename(script), 60)
-    app = clean(app_name(script, env.get("LC_ALL") or env.get("LC_MESSAGES") or env.get("LANG", "")), 80)
-    entry = (f"[CRASH] ts={ts} sig={sig} stop=APPLICATION_FAILURE exception=LINUX_SIGNAL "
-             f"code=0x{sig:X} exe={base.replace(' ', '_')} module={base.replace(' ', '_')} pid={pid}\n"
-             f"  path={clean(script, 300)}\n"
-             f"  detail=signal={name}\n"
-             f"  detail=app={app}\n")
-    as_account(uid, directory, entry, script, env, ts)
+    as_account(uid, directory, (exe, candidate, pid, sig, ts), env, ts)
     return 0
 
 
