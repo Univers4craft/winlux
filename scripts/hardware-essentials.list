@@ -34,6 +34,7 @@ module pata_atiixp
 module sata_nv
 module nvme
 module vmd
+module ufshcd_pci
 module usb_storage
 module uas
 module mmc_block
@@ -180,3 +181,5 @@ module vboxguest
 module vmxnet3
 module vmw_pvscsi
 module virtiofs
+module kvm_intel
+module kvm_amd

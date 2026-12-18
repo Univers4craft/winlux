@@ -138,6 +138,21 @@ drivers/leds
 drivers/cpufreq
 drivers/powercap
 
+# Processeur : virtualisation (/dev/kvm pour les machines virtuelles, #3487),
+# compteurs d'énergie (RAPL) et états d'inactivité, registres MSR et CPUID.
+arch/x86/kvm
+arch/x86/events
+arch/x86/kernel/msr.ko
+arch/x86/kernel/cpuid.ko
+
+# Stockage UFS de certains portables : sans lui, le disque interne est
+# invisible et l'installation impossible (#3488).
+drivers/ufs
+
+# NPU des Intel Core Ultra et AMD Ryzen AI (#3488).
+drivers/accel/ivpu
+drivers/accel/amdxdna
+
 # Cartes graphiques supplémentaires : anciens Atom (gma500), DisplayLink
 # (udl, gud), écrans des serveurs (ast, mgag200), machines virtuelles
 # (Hyper-V, VirtualBox, Cirrus de QEMU), barre tactile des Mac.
@@ -153,6 +168,8 @@ drivers/media/v4l2-core
 drivers/media/mc
 drivers/media/common/videobuf2
 drivers/media/common/uvc.ko
+# Webcams des portables AMD Ryzen AI 300 (ISP4, #3488).
+drivers/media/platform/amd
 
 # Divers PC : Intel ME (MEI), lecteurs de cartes Realtek/Alcor, mémoire
 # (SPD), accéléromètres HP, ntsync (primitives de synchronisation de Windows).

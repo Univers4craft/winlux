@@ -103,6 +103,14 @@ modules compressés manquants.
 compressés.** L'ISO passe d'environ 1,27 Go à environ 1,32 Go, et à moins de
 1,4 Go avec le Wi-Fi de #398.
 
+Ajouts du 18 décembre 2026 (#3487, #3488) : `arch/x86/kvm` (`/dev/kvm`
+pour les machines virtuelles), compteurs RAPL et états du processeur, `msr`,
+`cpuid`, stockage UFS (`drivers/ufs`, sans lequel le disque de certains
+portables est invisible), webcams AMD Ryzen AI 300 (`amd_isp4_capture`) et
+NPU Intel et AMD (`intel_vpu`, `amdxdna`). Environ 1 Mio compressé. Restent
+hors de l'image : boîtiers d'acquisition vidéo, tuners TV, infrarouge et NFC
+(#3488).
+
 ## Après l'installation
 
 - **Pilotes complets du noyau** (`winlux-drivers install modules`, installé
