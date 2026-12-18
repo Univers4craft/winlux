@@ -68,6 +68,19 @@ def check_pure():
        "programme de Téléchargements recopié seul")
     placement = sb["program_inside"](home / "setup.exe", home, common["profile"], known)[1]
     ok(placement[0] == "copy", "programme du dossier personnel recopié seul")
+    for path, label in ((Path("/home/setup.exe"), "/home"), (Path("/tmp/setup.exe"), "/tmp"), (Path("/setup.exe"), "/"),
+                        (home / ".cache/x/setup.exe", "dossier caché"), (home / "Bureau/setup.exe", "Bureau")):
+        cmd = sb["build_command"](path, [], **common)
+        ok(not any(src in ("/", "/home", "/tmp", str(home / ".cache/x"), str(home / "Bureau")) for src, _ in pairs(cmd, "--ro-bind")[1:]),
+           f"programme dans {label} : dossier jamais montré, fichier recopié seul")
+    outside = sb["program_inside"](Path("/tmp/setup.exe"), home, common["profile"], known)
+    ok(outside == (home / "setup.exe", ("copy", Path("/tmp/setup.exe"), common["profile"] / "setup.exe")),
+       "programme hors du dossier personnel : recopié à la racine du profil")
+    sans_xdg = sb["program_inside"](home / "Downloads/setup.exe", home, common["profile"], {})
+    ok(sans_xdg[1][0] == "copy", "sans user-dirs.dirs : dossier juste sous le dossier personnel jamais montré")
+    cle = sb["program_inside"](Path("/media/camille/CLE/setup.exe"), home, common["profile"], known,
+                               ismount=lambda p: p == "/media/camille/CLE")
+    ok(cle[1][0] == "copy", "programme à la racine d'une clé USB : la clé n'est pas montrée")
     jeu = home / "Jeux/Démo/demo.exe"
     cmd = sb["build_command"](jeu, [], **common)
     ok((str(jeu.parent), str(jeu.parent)) in pairs(cmd, "--ro-bind") and cmd.index(str(jeu.parent)) > cmd.index("--bind"),

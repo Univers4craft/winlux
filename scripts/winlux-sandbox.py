@@ -12,9 +12,10 @@ Isolation (bubblewrap, déjà présent dans l'ISO avec flatpak) :
 - /run est vide sauf le son (PipeWire, PulseAudio) et le fichier DNS : ni bus
   de session, ni relais root de Winlux, ni imprimante ;
 - seuls /dev/dri (carte graphique) et /dev/snd sont repris de /dev ;
-- le dossier du programme est visible en lecture seule, sauf s'il s'agit du
-  dossier personnel ou d'un de ses dossiers connus (Téléchargements, Bureau…) :
-  alors seul le fichier est recopié dans le profil.
+- le dossier du programme est visible en lecture seule s'il est rangé à part
+  (~/Jeux/Démo, /opt/x…) ; dans le dossier personnel, un dossier juste
+  dessous (Téléchargements, Bureau…), un dossier caché, /tmp ou la racine
+  d'une clé, seul le fichier est recopié dans le profil.
 
 Ce n'est pas une machine virtuelle : le programme partage le serveur X (il
 voit les autres fenêtres) et le noyau. Si l'isolation est impossible, le
@@ -94,23 +95,39 @@ def user_dirs(home, text):
     return found
 
 
-def program_inside(program, home, profile, known):
+def _within(child, parent):
+    return child == parent or parent in child.parents
+
+
+def program_inside(program, home, profile, known, ismount=os.path.ismount, realpath=os.path.realpath):
     """Chemin du programme vu dans le bac à sable, et ce qu'il faut monter ou
-    copier : ("copy", source, destination dans le profil) ou ("bind", dossier)."""
+    copier : ("copy", source, destination dans le profil) ou ("bind", dossier).
+
+    Le dossier du programme n'est montré (en lecture seule) que s'il ne
+    contient rien de ce qui doit rester caché : ni la racine, ni /home, /tmp…,
+    ni le dossier personnel ou un de ses dossiers connus, ni un dossier
+    caché, ni la racine d'un disque ou d'un lecteur réseau. Sinon le fichier
+    est recopié seul dans le profil."""
     program = Path(os.path.normpath(program))
-    folder = program.parent
+    real = Path(realpath(program))
+    folder = real.parent
     home = Path(os.path.normpath(home))
-    if folder == home or folder in known.values():
-        relative = folder.relative_to(home)
-        return program, ("copy", program, Path(profile) / relative / program.name)
-    return program, ("bind", folder)
+    guarded = [home, Path(profile), *known.values(), *(Path(h) for h in HIDDEN)]
+    hidden_part = _within(folder, home) and any(part.startswith(".") for part in folder.relative_to(home).parts)
+    # Dossier directement sous le dossier personnel (Téléchargements, Bureau…,
+    # même sans user-dirs.dirs) : fichier seul.
+    top_level = folder.parent == home
+    if any(_within(g, folder) for g in guarded) or folder in known.values() or top_level or hidden_part or ismount(str(folder)):
+        relative = folder.relative_to(home) if _within(folder, home) else Path()
+        return home / relative / program.name, ("copy", real, Path(profile) / relative / program.name)
+    return real, ("bind", folder)
 
 
 def build_command(program, args, *, home, profile, runtime_dir, opener, network=True,
-                  exists=os.path.exists, realpath=os.path.realpath, known=None):
-    """Ligne de commande bwrap. Pure (tests) : exists/realpath sont injectables."""
+                  exists=os.path.exists, realpath=os.path.realpath, known=None, ismount=lambda _path: False):
+    """Ligne de commande bwrap. Pure (tests) : exists/realpath/ismount sont injectables."""
     known = known or {}
-    inside, placement = program_inside(program, home, profile, known)
+    inside, placement = program_inside(program, home, profile, known, ismount=ismount)
     cmd = ["bwrap", "--ro-bind", "/", "/",
            "--dev", "/dev", "--proc", "/proc",
            "--unshare-pid", "--unshare-uts", "--unshare-cgroup-try",
@@ -150,14 +167,17 @@ def sandbox_env(env, home, runtime_dir, xauthority=None):
 def remove_tree(path):
     def writable(function, name, _error):
         try:
-            os.chmod(name, stat.S_IRWXU)
-            if os.path.isdir(name) and not os.path.islink(name): os.chmod(os.path.dirname(name), stat.S_IRWXU)
+            # Jamais à travers un lien : il pourrait viser un fichier hors du profil.
+            os.chmod(os.path.dirname(name), stat.S_IRWXU)
+            if not os.path.islink(name): os.chmod(name, stat.S_IRWXU)
             function(name)
         except OSError:
             pass
     for root, folders, _files in os.walk(path):
         for folder in folders:
-            try: os.chmod(os.path.join(root, folder), stat.S_IRWXU)
+            target = os.path.join(root, folder)
+            if os.path.islink(target): continue
+            try: os.chmod(target, stat.S_IRWXU)
             except OSError: pass
     shutil.rmtree(path, onerror=writable)
 
@@ -197,6 +217,19 @@ def message(text, error=True):
     print(text, file=sys.stderr)
     if os.environ.get("WINLUX_SANDBOX_QUIET") or not os.environ.get("DISPLAY"): return
     if not error:
+        # Notification par D-Bus (winlux-notifications), envoyée avant
+        # l'entrée dans le bac à sable ; notify-send n'est pas dans l'ISO.
+        try:
+            import gi
+            from gi.repository import Gio, GLib
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                          "org.freedesktop.Notifications", "Notify",
+                          GLib.Variant("(susssasa{sv}i)", ("Winlux", 0, "security-high", _t("Bac à sable"), text, [], {}, -1)),
+                          None, Gio.DBusCallFlags.NONE, 2000, None)
+            return
+        except Exception:  # pas de bus, pas de serveur, pas de PyGObject
+            pass
         if shutil.which("notify-send"):
             subprocess.run(["notify-send", "-i", "security-high", _t("Bac à sable"), text], check=False,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -212,6 +245,20 @@ def message(text, error=True):
         dialog.destroy()
     except (ImportError, ValueError):
         pass
+
+
+def x_cookie(env, home, target):
+    """Cookie X de la session recopié dans le profil, s'il y en a un.
+
+    Pas de cookie « non fiable » (extension SECURITY) : les serveurs X de
+    Winlux acceptent aussi le compte par son identité (xhost si:localuser),
+    un programme pourrait donc s'en passer. Seul un serveur X imbriqué
+    isolerait vraiment l'affichage."""
+    source = env.get("XAUTHORITY") or str(home / ".Xauthority")
+    if os.path.isfile(source):
+        shutil.copyfile(source, target)
+        return True
+    return False
 
 
 def isolation_works(bwrap):
@@ -250,18 +297,14 @@ def main(argv):
     clean_stale(root)
     profile = make_profile(root, home, dirs_text, known)
     runtime_dir = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    xauthority = None
-    source_auth = env.get("XAUTHORITY") or str(home / ".Xauthority")
-    if os.path.isfile(source_auth):
-        shutil.copyfile(source_auth, profile / ".Xauthority")
-        xauthority = str(home / ".Xauthority")
+    xauthority = str(home / ".Xauthority") if x_cookie(env, home, profile / ".Xauthority") else None
     opener = env.get("WINLUX_SANDBOX_OPEN") or "/usr/bin/winlux-open"
     _inside, placement = program_inside(program, home, profile, known)
     if placement[0] == "copy":
         placement[2].parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(placement[1], placement[2])
     cmd = build_command(program, argv[1:], home=home, profile=profile, runtime_dir=runtime_dir,
-                        opener=opener, network=network, known=known)
+                        opener=opener, network=network, known=known, ismount=os.path.ismount)
     cmd[0] = bwrap
     message(_t("Ce programme s’ouvre dans un bac à sable : il ne voit pas vos fichiers, et tout ce qu’il crée sera effacé à sa fermeture."), error=False)
     child = None
