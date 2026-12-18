@@ -24,7 +24,9 @@ fake_report.chmod(0o755)
     "[Desktop Entry]\nName=Text Editor Settings\nName[fr]=Paramètres de l'éditeur\nExec=mousepad --preferences\nNoDisplay=true\n")
 (apps / "org.xfce.mousepad.desktop").write_text(
     "[Desktop Entry]\nName=Mousepad\nName[fr]=Bloc-notes\nExec=mousepad %U\n[Desktop Action new]\nName=Autre\nExec=other\n")
-(apps / "winlux-alarms.desktop").write_text("[Desktop Entry]\nName=Horloge\nExec=/usr/bin/winlux-alarms\n")
+alarms = work / "winlux-alarms"
+alarms.write_text("#!/usr/bin/python3\n")
+(apps / "winlux-alarms.desktop").write_text(f"[Desktop Entry]\nName=Horloge\nExec={alarms}\n")
 uid = os.geteuid()
 failures = []
 
@@ -71,7 +73,7 @@ core(101, 11, now + 5)
 ok(launched.read_text() == "" and (journal / "crash.log").read_text().count("[CRASH]") == 2,
    "replantage en boucle : noté, mais pas de seconde boîte dans la minute")
 
-fake_process(102, "/usr/bin/python3.14", ["/usr/bin/python3", "/usr/bin/winlux-alarms", "--tray"], session)
+fake_process(102, "/usr/bin/python3.14", ["/usr/bin/python3", "-I", str(alarms), "--tray"], session)
 core(102, 6, now + 10)
 log = (journal / "crash.log").read_text()
 ok("exe=winlux-alarms" in log and "detail=app=Horloge" in log and "detail=signal=SIGABRT" in log,
@@ -102,8 +104,17 @@ env = {**os.environ, "WINLUX_JOURNAL_DIR": str(journal), "WINLUX_RUN_DIR": str(w
 (work / "rrun").mkdir()
 out = subprocess.run([sys.executable, str(HERE / "winlux-report.py"), "--crash", "--since", str(now), "--print"],
                      env=env, capture_output=True, text=True, timeout=120).stdout
+auto = subprocess.run([sys.executable, "-c", "import importlib.util,sys;s=importlib.util.spec_from_file_location('r',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(m.auto_sendable({'exception':'LINUX_SIGNAL'}))", str(HERE / "winlux-report.py")],
+                      env=env, capture_output=True, text=True, timeout=60).stdout.strip()
+ok(auto == "False", "plantage Linux jamais envoyé de lui-même (seulement sur un clic)")
 ok("[Plantage Linux] Horloge : SIGABRT" in out and "L'application Linux « Horloge » a été arrêtée par le signal SIGABRT" in out,
    "winlux-report : titre et cause en clair pour une application Linux")
+
+fake_process(105, "/usr/bin/python3.14", ["/usr/bin/python3", "-c", "import secret; jeton='abc123'"], session)
+core(105, 11, now + 15)
+log = (journal / "crash.log").read_text()
+ok("jeton" not in log and "exe=python3.14" in log,
+   "python3 -c : le code passé en argument n'entre jamais dans le journal")
 
 if failures:
     raise SystemExit(f"{len(failures)} échec(s)")

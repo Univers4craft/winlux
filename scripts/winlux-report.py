@@ -2234,8 +2234,9 @@ def urgency(kind):
 
 # Échecs logiciels d'un programme Windows lancé par la personne (#3183) :
 # exception non gérée, exception C++ jamais rattrapée, échec immédiat
-# (__fastfail, tâche PPL). Ils ne partent jamais d'eux-mêmes.
-NEVER_AUTO = frozenset({"UNHANDLED_EXCEPTION", "CXX_EXCEPTION", "FAST_FAIL"})
+# (__fastfail, tâche PPL). Ils ne partent jamais d'eux-mêmes. De même
+# pour une application Linux du bureau arrêtée par un signal (#57).
+NEVER_AUTO = frozenset({"UNHANDLED_EXCEPTION", "CXX_EXCEPTION", "FAST_FAIL", "LINUX_SIGNAL"})
 
 
 def auto_sendable(crash):

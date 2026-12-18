@@ -78,10 +78,20 @@ def program(pid, path_arg):
     except OSError:
         argv = []
     if INTERPRETERS.match(os.path.basename(exe)):
+        # Le premier argument qui n'est pas une option, s'il désigne un
+        # fichier : jamais le code passé par -c, -e ou -m (il peut contenir
+        # n'importe quoi), qui ne doit pas finir dans le journal.
         for arg in argv[1:]:
             arg = arg.decode("utf-8", "replace")
-            if arg and not arg.startswith("-"):
+            if not arg:
+                continue
+            if arg.startswith("-"):
+                if arg in ("-c", "-e", "-m", "--eval", "--command") or arg.startswith(("-c", "-e")):
+                    break
+                continue
+            if arg.startswith("/") and os.path.isfile(arg):
                 return exe, arg
+            break
     return exe, exe
 
 
@@ -141,7 +151,7 @@ def journal_dir(uid):
     except FileNotFoundError:
         try:
             os.mkdir(path, 0o755 if uid == 0 else 0o700)
-            os.chown(path, uid, -1)
+            os.chown(path, uid, -1, follow_symlinks=False)
             info = os.lstat(path)
         except OSError:
             return None
@@ -152,12 +162,10 @@ def journal_dir(uid):
     return path
 
 
-def record(directory, uid, entry):
+def record(directory, entry):
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
     fd = os.open(directory / "crash.log", flags, 0o600)
     try:
-        if os.fstat(fd).st_uid != uid:
-            os.fchown(fd, uid, -1)
         os.write(fd, entry.encode("utf-8", "replace"))
     finally:
         os.close(fd)
@@ -180,8 +188,12 @@ def repeated(directory, key, now):
     return False
 
 
-def open_dialog(uid, env, since):
-    """Boîte de signalement dans la session du compte, sans les droits root."""
+def as_account(uid, directory, entry, key, env, since):
+    """Tout ce qui suit se fait sous l'identité du compte, jamais en root :
+    le dossier du journal est à lui, il peut le remplacer à tout moment
+    (par un lien vers un dossier système, par exemple) ; écrire dedans en
+    root ouvrirait une course. Le processus est détaché : le noyau
+    n'attend pas la boîte."""
     if os.fork():
         return
     try:
@@ -193,6 +205,9 @@ def open_dialog(uid, env, since):
             os.initgroups(account.pw_name, account.pw_gid)
             os.setgid(account.pw_gid)
             os.setuid(uid)
+        record(directory, entry)
+        if repeated(directory, key, since):
+            os._exit(0)
         session = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": account.pw_dir,
                    "USER": account.pw_name, "LOGNAME": account.pw_name}
         session.update(env)
@@ -234,13 +249,7 @@ def main(argv):
              f"  path={clean(script, 300)}\n"
              f"  detail=signal={name}\n"
              f"  detail=app={app}\n")
-    try:
-        record(directory, uid, entry)
-    except OSError:
-        return 0
-    if repeated(directory, script, ts):
-        return 0
-    open_dialog(uid, env, ts)
+    as_account(uid, directory, entry, script, env, ts)
     return 0
 
 
