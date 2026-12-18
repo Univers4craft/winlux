@@ -2497,6 +2497,12 @@ C	Windows.UI.Core.TouchHitTestingEventArgs	System.Object	Windows.UI.Core.ITouchH
 C	Windows.UI.Core.VisibilityChangedEventArgs	System.Object	Windows.UI.Core.IVisibilityChangedEventArgs	Windows.UI.Core.IVisibilityChangedEventArgs;Windows.UI.Core.ICoreWindowEventArgs			
 C	Windows.UI.Core.WindowActivatedEventArgs	System.Object	Windows.UI.Core.IWindowActivatedEventArgs	Windows.UI.Core.IWindowActivatedEventArgs;Windows.UI.Core.ICoreWindowEventArgs			
 C	Windows.UI.Core.WindowSizeChangedEventArgs	System.Object	Windows.UI.Core.IWindowSizeChangedEventArgs	Windows.UI.Core.IWindowSizeChangedEventArgs;Windows.UI.Core.ICoreWindowEventArgs			
+C	Windows.UI.ViewManagement.AccessibilitySettings	System.Object	Windows.UI.ViewManagement.IAccessibilitySettings	Windows.UI.ViewManagement.IAccessibilitySettings	*		
+I	Windows.UI.ViewManagement.IAccessibilitySettings	{fe0e8147-c4c0-4562-b962-1327b52ad5b9}
+M	get_HighContrast	<b
+M	get_HighContrastScheme	<s
+M	add_HighContrastChanged	>o:Windows.Foundation.TypedEventHandler`2<Windows.UI.ViewManagement.AccessibilitySettings, object>,<t8:Windows.Foundation.EventRegistrationToken
+M	remove_HighContrastChanged	>t8:Windows.Foundation.EventRegistrationToken
 C	Windows.UI.Xaml.AdaptiveTrigger	Windows.UI.Xaml.StateTriggerBase	Windows.UI.Xaml.IAdaptiveTrigger	Windows.UI.Xaml.IAdaptiveTrigger		Windows.UI.Xaml.IAdaptiveTriggerStatics	Windows.UI.Xaml.IAdaptiveTriggerFactory
 C	Windows.UI.Xaml.Application	System.Object	Windows.UI.Xaml.IApplication	Windows.UI.Xaml.IApplication;Windows.UI.Xaml.IApplication2;Windows.UI.Xaml.IApplication3;Windows.UI.Xaml.IApplicationOverrides;Windows.UI.Xaml.IApplicationOverrides2		Windows.UI.Xaml.IApplicationStatics	Windows.UI.Xaml.IApplicationFactory
 D	Windows.UI.Xaml.ApplicationInitializationCallback	{b6351c55-c284-46e4-8310-fb0967fab76f}

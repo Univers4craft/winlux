@@ -451,7 +451,7 @@ pub fn not_served(iface: &str, method: &str, class: &str) {
         seen.push(key);
         crate::log_warn!(
             "xaml",
-            "Windows.UI.Xaml : {iface}.{method} pas encore servie (objet {class}, E_NOTIMPL)"
+            "Windows.UI.Xaml : {iface}.{method} pas encore servie (objet {class})"
         );
     }
 }
@@ -783,6 +783,13 @@ pub fn generic(c: &Call) -> i32 {
             drop(s);
             unsafe { release(h) };
         }
+        return S_OK;
+    }
+    // Méthode sans sortie (InvalidateMeasure, UpdateLayout, Focus…) :
+    // acceptée sans effet, notée une fois. Rendre E_NOTIMPL ferait lever
+    // une exception au programme pour une action sans résultat.
+    if params.iter().all(|p| p.dir == b'>' || p.dir == b'[') {
+        not_served(c.iface.name, name, &format!("{}, acceptée sans effet", c.obj.class));
         return S_OK;
     }
     not_served(c.iface.name, name, &c.obj.class);
@@ -1244,15 +1251,11 @@ fn new_list(iface: &str, elem: &str, src: &Obj) -> usize {
 
 /// Fabrique d'une classe XAML (RoGetActivationFactory).
 pub fn activation_factory(name: &str, iid: *const u8, out: *mut usize) -> Option<i32> {
-    // Microsoft.UI.Xaml.* : les classes WinUI 2 qu'un programme livre avec
-    // lui sont servies ici plutôt que par sa propre DLL, qui a besoin des
-    // données internes des objets de Windows (Forgejo #109).
-    if !name.starts_with("Windows.UI.Xaml")
-        && !name.starts_with("Windows.UI.Core.")
-        && !name.starts_with("Microsoft.UI.Xaml.")
-    {
-        return None;
-    }
+    // Toute classe de la table : Windows.UI.Xaml.*, Windows.UI.Core.*,
+    // AccessibilitySettings, et Microsoft.UI.Xaml.* — les classes WinUI 2
+    // qu'un programme livre avec lui sont servies ici plutôt que par sa
+    // propre DLL, qui a besoin des données internes des objets de Windows
+    // (Forgejo #109).
     let t = table::get();
     let class = t.classes.get(name)?;
     let mut ifaces = Vec::new();

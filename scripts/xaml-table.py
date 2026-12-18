@@ -54,7 +54,9 @@ spec = importlib.util.spec_from_file_location("winmd_dump", os.path.join(here, "
 wd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wd)
 
-SCOPE = ("Windows.UI.Xaml", "Windows.UI.Core.", "Microsoft.UI.Xaml")
+SCOPE = ("Windows.UI.Xaml", "Windows.UI.Core.", "Microsoft.UI.Xaml",
+         "Windows.UI.ViewManagement.AccessibilitySettings",
+         "Windows.UI.ViewManagement.IAccessibilitySettings")
 
 FOUNDATION_STRUCTS = {
     "Windows.Foundation.Point": 8, "Windows.Foundation.Size": 8, "Windows.Foundation.Rect": 16,

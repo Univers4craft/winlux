@@ -23,7 +23,8 @@
   - [x] Microsoft.UI.Xaml.dll (WinUI 2) a besoin d'une interface privée de Windows.UI.Xaml (Forgejo #109) : les classes `Microsoft.UI.Xaml.*` sont servies par Winlux depuis les métadonnées publiques du paquet NuGet Microsoft.UI.Xaml 2.8.2 (accord de damien du 18/12/2026).
   - [x] Compte de références des objets composés (QueryInterface par l'intérieur), IWeakReferenceSource des objets XAML et de DispatcherQueue, file DispatcherQueue d'un thread XAML, ICoreWindowInterop, `__C_specific_handler_noexcept` (Forgejo #111).
   - [x] `DesktopWindowXamlSource` : IDesktopWindowXamlSourceNative(2), fenêtre enfant de l'îlot. OneDrive crée sa vue React Native, son îlot et y place son contenu.
-  - [ ] Suite de OneDrive après `AutomationProperties.LandmarkTypeProperty` (accès mémoire), puis rendu de l'arbre.
+  - [x] Suite après `AutomationProperties.LandmarkTypeProperty` : WebBrowser `file:` avec requête et `get_LocationURL` (Forgejo #116), d2d1 par numéro, `AccessibilitySettings`, événements routés (`AddHandler`, `UIElement.PointerPressedEvent`…), `RectHelper.Empty`, `VisualTreeHelper`, méthodes sans sortie acceptées, `RpcStringBindingComposeW` (Forgejo #172). OneDrive tourne sans planter jusqu'au bout du banc (180 s).
+  - [ ] Rendu de l'arbre XAML dans la fenêtre de l'îlot (mise en page, texte, images), puis saisie.
   - [ ] WebView2 maison (`webview2.rs`, `scripts/winlux-webview.py`) adapté pour la page de connexion de OneDrive (décision de damien du 18/12/2026 : pas de runtime Microsoft).
 - [x] **Localisation multilingue** : Module i18n (locale.rs) avec 150 chaînes en FR/EN/ES/DE. Page Localisation dans Paramètres (langue, clavier, fuseau horaire).
 - [x] **Interface multilingue** : Remplacement des chaînes françaises par `tr()` dans desktop.rs, explorer.rs, wm.rs, settings.rs.

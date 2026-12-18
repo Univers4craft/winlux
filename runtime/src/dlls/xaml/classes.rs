@@ -200,6 +200,34 @@ fn dependency_property(class: &str, name: &str) -> usize {
     })
 }
 
+/// Enfants visuels d'un objet du moteur : sa collection `Children`, ou son
+/// `Content`.
+fn visual_children(p: usize) -> Vec<Val> {
+    let Some(o) = (unsafe { super::obj_of(p) }) else { return Vec::new() };
+    if let Some(Val::Obj(ch)) = o.prop("Children") {
+        if let Some(co) = unsafe { super::obj_of(ch) } {
+            let st = co.state.lock().unwrap_or_else(|e| e.into_inner());
+            return st.items.iter().map(|v| v.clone_val()).collect();
+        }
+    }
+    match o.prop("Content") {
+        Some(v @ Val::Obj(_)) => vec![v],
+        _ => Vec::new(),
+    }
+}
+
+/// Événement routé `Classe.NomEvent` : un objet par nom, gardé.
+fn routed_event(class: &str, name: &str) -> usize {
+    static RE: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+    let mut re = RE.lock().unwrap_or_else(|e| e.into_inner());
+    let re = re.get_or_insert_with(HashMap::new);
+    *re.entry(format!("{class}.{name}")).or_insert_with(|| {
+        let o = new_instance("Windows.UI.Xaml.RoutedEvent", 0);
+        o.set_prop("Name", Val::Str(unsafe { super::new_hstring(name) }));
+        o.default_ptr()
+    })
+}
+
 /// Instance courante de `Windows.UI.Xaml.Application` (pointeur par
 /// défaut, sans référence donnée).
 static CURRENT_APP: Mutex<usize> = Mutex::new(0);
@@ -255,7 +283,15 @@ fn factory_call(c: &Call, class: &str) -> i32 {
         created(class, o, c, n - 1);
         return c.out_obj(n - 1, o.default_ptr());
     }
-    // Statiques.
+    // Statiques : événements routés (UIElement.PointerPressedEvent…), un
+    // objet par nom, comme les propriétés de dépendance.
+    if let Some(ev) = name.strip_prefix("get_").and_then(|p| p.strip_suffix("Event")) {
+        if params.len() == 1 && params[0].ty == "Windows.UI.Xaml.RoutedEvent" {
+            let p = routed_event(class, ev);
+            unsafe { super::add_ref(p) };
+            return c.out_obj(0, p);
+        }
+    }
     if let Some(dp) = name.strip_prefix("get_").and_then(|p| p.strip_suffix("Property")) {
         if params.len() == 1 {
             let p = dependency_property(class, dp);
@@ -355,6 +391,30 @@ fn register_dp(c: &Call, attached: bool) -> i32 {
 
 fn statics(c: &Call, class: &str) -> Option<i32> {
     match (class, c.method.name) {
+        // Rect vide : X et Y à +∞, largeur et hauteur à −∞ (Learn,
+        // RectHelper.Empty).
+        // Arbre visuel : pas encore de parents tenus (l'îlot n'a pas de
+        // rendu) ; les enfants sont ceux de la collection Children.
+        ("Windows.UI.Xaml.Media.VisualTreeHelper", "GetParent") => Some(c.out(1, None)),
+        ("Windows.UI.Xaml.Media.VisualTreeHelper", "GetChildrenCount") => {
+            let n = visual_children(c.raw(0) as usize).len() as u32;
+            Some(c.out_raw(1, &n.to_le_bytes()))
+        }
+        ("Windows.UI.Xaml.Media.VisualTreeHelper", "GetChild") => {
+            let i = c.raw(1) as u32 as usize;
+            match visual_children(c.raw(0) as usize).get(i) {
+                Some(v) => Some(c.out(2, Some(v))),
+                None => Some(c.out(2, None)),
+            }
+        }
+        ("Windows.UI.Xaml.Media.VisualTreeHelper", "DisconnectChildrenRecursive") => Some(S_OK),
+        ("Windows.UI.Xaml.RectHelper", "get_Empty") => {
+            let mut b = Vec::with_capacity(16);
+            for v in [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY] {
+                b.extend_from_slice(&v.to_le_bytes());
+            }
+            Some(c.out_raw(0, &b))
+        }
         ("Windows.UI.Xaml.DependencyProperty", "Register") => Some(register_dp(c, false)),
         ("Windows.UI.Xaml.DependencyProperty", "RegisterAttached") => Some(register_dp(c, true)),
         ("Windows.UI.Xaml.DependencyProperty", "get_UnsetValue") => {
@@ -575,6 +635,28 @@ fn dependency_object(c: &Call) -> Option<i32> {
                 s.events.push((token, key, h));
             }
             Some(c.out_raw(2, &token.to_le_bytes()))
+        }
+        // Gestionnaires d'événements routés, gardés par événement.
+        ("Windows.UI.Xaml.IUIElement", "AddHandler") => {
+            let key = format!("@re:{:x}", unsafe { super::identity(c.raw(0) as usize) });
+            let h = c.raw(1) as usize;
+            if h != 0 {
+                unsafe { super::add_ref(h) };
+                let mut s = o.state.lock().unwrap_or_else(|e| e.into_inner());
+                s.events.push((0, key, h));
+            }
+            Some(S_OK)
+        }
+        ("Windows.UI.Xaml.IUIElement", "RemoveHandler") => {
+            let key = format!("@re:{:x}", unsafe { super::identity(c.raw(0) as usize) });
+            let h = c.raw(1) as usize;
+            let mut s = o.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = s.events.iter().position(|e| e.1 == key && unsafe { super::identity(e.2) == super::identity(h) }) {
+                let (_, _, old) = s.events.remove(i);
+                drop(s);
+                unsafe { super::release(old) };
+            }
+            Some(S_OK)
         }
         ("Windows.UI.Xaml.IDependencyObject2", "UnregisterPropertyChangedCallback") => {
             let token = c.raw(1) as i64;
