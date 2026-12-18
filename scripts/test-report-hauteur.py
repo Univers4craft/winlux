@@ -4,7 +4,10 @@
 Plantage avec vérifications dépliées (un ⚠) et aperçu ouvert : la fenêtre
 mesurait 1 224 px sur un écran 1080p, « Envoyer le rapport » et « Ne pas envoyer » sous le
 bord. Lancé sous Xvfb (1366×768 en CI) : la fenêtre doit tenir dans la
-zone de travail et ses boutons y être visibles."""
+zone de travail et ses boutons y être visibles.
+
+Mode clair (#107) : avec le gtk.css clair du compte, le contenu défilant
+garde le fond sombre de la fenêtre (son texte est blanc)."""
 import faulthandler
 import os
 from pathlib import Path
@@ -66,6 +69,18 @@ def collect():
                 walk(child)
     walk(win)
     found["buttons"] = buttons
+    viewports = []
+    def viewport(widget):
+        if isinstance(widget, Gtk.Viewport): viewports.append(widget)
+        if isinstance(widget, Gtk.Container):
+            for child in widget.get_children(): viewport(child)
+    viewport(win)
+    found["viewports"] = [v.get_style_context().get_property("background-color", Gtk.StateFlags.NORMAL) for v in viewports]
+
+# gtk.css d'un compte en mode clair (winlux-personalize, priorité « utilisateur »).
+light = Gtk.CssProvider()
+light.load_from_data(b"window, list, viewport {background-color:#f3f5fa; color:#202430;}")
+Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), light, Gtk.STYLE_PROVIDER_PRIORITY_USER)
 
 real_main = Gtk.main
 def main():
@@ -86,6 +101,11 @@ for wanted in ("Envoyer", "Ne pas envoyer"):
         failures.append(f"bouton « {wanted} » introuvable ({sorted(l for l in labels if l)})")
     elif win_y + bottom > area_y + area_h:
         failures.append(f"bouton « {wanted} » hors de l'écran (bas à {win_y + bottom} px, écran {area_y + area_h} px)")
+for color in found["viewports"]:
+    if 0.2126 * color.red + 0.7152 * color.green + 0.0722 * color.blue > 0.4:
+        failures.append(f"contenu sur fond clair en mode clair ({color.to_string()}), texte blanc illisible (#107)")
+if not found["viewports"]:
+    failures.append("contenu défilant introuvable")
 if failures:
     raise SystemExit("ÉCHEC : " + " ; ".join(failures))
 print(f"OK: fenêtre {win_h} px dans {area_h} px, boutons visibles")

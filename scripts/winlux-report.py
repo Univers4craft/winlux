@@ -2840,9 +2840,10 @@ def gui(report, conf):
     win.set_position(Gtk.WindowPosition.CENTER)
     win.set_keep_above(True)
     win.connect("destroy", Gtk.main_quit)
+    # viewport : le contenu défilant (#51) prenait le fond clair du compte (#107).
     css = Gtk.CssProvider()
     css.load_from_data(b"""
-      window { background: #1f2230; color: #eceef6; }
+      window, viewport { background: #1f2230; color: #eceef6; }
       textview, textview text, entry { background: #161924; color: #eceef6; }
       #cause { background: #2a2f42; border-radius: 6px; padding: 10px; }
       #diag { padding: 6px 10px; }
