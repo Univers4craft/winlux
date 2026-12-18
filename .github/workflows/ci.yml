@@ -283,6 +283,9 @@ jobs:
       - name: Vérifier le journal et l'état isolés entre comptes (#633)
         run: python3 -B scripts/test-journal-isolation.py
 
+      - name: Vérifier les plantages des applications Linux (winlux-core, #57)
+        run: python3 -B scripts/test-core-linux.py
+
       - name: Vérifier l'écran de verrouillage (mot de passe, inactivité, réveil)
         run: python3 -B scripts/test-lock.py
 
