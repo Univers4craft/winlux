@@ -81,8 +81,19 @@ demand_status() {
 # panneau tienne une seconde, sinon on en lance un.
 restart_panel() {
     uid=$(id -u)
+    # « xfce4-panel -r » envoyé à une barre qui n'a pas encore pris son nom
+    # sur le bus ouvrait la même boîte D-Bus que --plugin-event (#42, #52) :
+    # on attend qu'elle y soit, 10 s au plus (panel_on_bus, plus bas).
+    if have gdbus; then
+        for attempt in $(seq 1 50); do
+            panel_on_bus && break
+            sleep 0.2
+        done
+    fi
     old=" $(pgrep -u "$uid" -x xfce4-panel | tr '\n' ' ') "
-    xfce4-panel -r >/dev/null 2>&1 || true
+    if ! have gdbus || panel_on_bus; then
+        xfce4-panel -r >/dev/null 2>&1 || true
+    fi
     last= stable=0
     for attempt in $(seq 1 50); do
         sleep 0.2
