@@ -81,6 +81,26 @@ def palette(dark):
     """(fond, texte, surface) des fenêtres et de la barre de titre."""
     return ("#181b24","#ecedf5","#242a38") if dark else ("#f3f5fa","#202430","#ffffff")
 
+# Pictogrammes des boutons Réduire, Agrandir et Fermer en mode clair (#103) : ceux
+# du thème sont prévus pour une barre de titre sombre (#e5d7f3 sur blanc : 1,3:1).
+TITLE_BUTTONS_LIGHT={"window.active.button.unpressed.image.color":"#202430",
+                     "window.inactive.button.unpressed.image.color":"#6b6676",
+                     "window.active.button.disabled.image.color":"#a8a2b2",
+                     "window.inactive.button.disabled.image.color":"#c4bfcc"}
+
+def openbox_themerc(text,dark,accent):
+    """Thème openbox du compte : barre de titre aux couleurs du mode et de l'accentuation."""
+    bg,fg,surface=palette(dark)
+    replacements={"window.active.title.bg.color":surface,"window.active.client.color":surface,
+                  "window.active.border.color":accent,"window.active.label.text.color":fg,
+                  "window.inactive.title.bg.color":bg,"window.inactive.label.text.color":fg}
+    if not dark: replacements.update(TITLE_BUTTONS_LIGHT)
+    lines=[]
+    for line in text.splitlines():
+        key=line.split(":",1)[0]
+        lines.append(f"{key}: {replacements[key]}" if key in replacements else line)
+    return "\n".join(lines)+"\n"
+
 TASKBAR=HOME/".config/winlux/taskbar.conf"
 TASKBAR_STYLES=("classic","floating")
 SEARCH_MODES=("box","icon","hidden")
@@ -295,18 +315,10 @@ def apply(kind,value):
     if icons in ("","Winlux","Winlux-Sombre") and (Path(os.environ.get("WINLUX_ICON_ROOT","/usr/share/icons"))/"Winlux-Sombre").is_dir():
         query("xsettings","/Net/IconThemeName","Winlux-Sombre" if dark else "Winlux","string")
     sync_system_theme(dark)
-    bg,fg,surface=palette(dark)
     source=Path("/usr/share/themes/Winlux/openbox-3/themerc")
     if source.is_file():
-        replacements={"window.active.title.bg.color":surface,"window.active.client.color":surface,
-                      "window.active.border.color":accent,"window.active.label.text.color":fg,
-                      "window.inactive.title.bg.color":bg,"window.inactive.label.text.color":fg}
-        lines=[]
-        for line in source.read_text().splitlines():
-            key=line.split(":",1)[0]
-            lines.append(f"{key}: {replacements[key]}" if key in replacements else line)
         target=HOME/".local/share/themes/Winlux-user/openbox-3/themerc"
-        target.parent.mkdir(parents=True,exist_ok=True);target.write_text("\n".join(lines)+"\n")
+        target.parent.mkdir(parents=True,exist_ok=True);target.write_text(openbox_themerc(source.read_text(),dark,accent))
         rc=HOME/".config/openbox/rc.xml"
         if rc.exists():
             ns="http://openbox.org/3.4/rc";ET.register_namespace("",ns)
