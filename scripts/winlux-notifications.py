@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import time
 import gi
 gi.require_version("Gtk", "3.0")
@@ -122,8 +123,14 @@ class Notifications:
             Gio.BusNameOwnerFlags.NONE, self.acquired, None, lambda *_: Gtk.main_quit())
 
     def save(self):
-        private_state()
-        write_private(STATE, json.dumps(self.history[-200:], ensure_ascii=False))
+        # Disque plein : l'historique reste en mémoire et la notification
+        # s'affiche quand même. Avant, l'OSError laissait l'appel D-Bus sans
+        # réponse et l'avis « disque presque plein » ne s'affichait jamais.
+        try:
+            private_state()
+            write_private(STATE, json.dumps(self.history[-200:], ensure_ascii=False))
+        except OSError as error:
+            print(f"Historique des notifications non enregistré : {error}", file=sys.stderr)
         write_unseen(unseen_count(self.history))
 
     def mark_seen(self, identity=None):
