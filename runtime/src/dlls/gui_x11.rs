@@ -2667,26 +2667,7 @@ impl X11Backend {
             if let Some(seuil) = seuil {
                 let ms = (crate::dlls::user32::monotonic_secs() - tc) * 1e3;
                 if ms >= seuil {
-                    let nom = match cmd {
-                        DrawCmd::FillRect { .. } => "FillRect".to_string(),
-                        DrawCmd::FrameRect { .. } => "FrameRect".to_string(),
-                        DrawCmd::Ellipse { .. } => "Ellipse".to_string(),
-                        DrawCmd::PatternRect { .. } => "PatternRect".to_string(),
-                        DrawCmd::Text { text, .. } => {
-                            format!("Text {:?}", text.chars().take(30).collect::<String>())
-                        }
-                        DrawCmd::Blit {
-                            source,
-                            destination,
-                            stretch,
-                            ..
-                        } => format!("Blit {source:?} -> {destination:?} etire {stretch}"),
-                        DrawCmd::Bitmap { rect, pixels, .. } => {
-                            format!("Bitmap {rect:?} {} px", pixels.len())
-                        }
-                        DrawCmd::Line { .. } => "Line".to_string(),
-                        DrawCmd::RoundRect { .. } => "RoundRect".to_string(),
-                    };
+                    let nom = gui::draw_cmd_kind(cmd);
                     eprintln!("winlux[temps]   commande {nom} {ms:.1} ms");
                 }
             }
