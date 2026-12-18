@@ -11,6 +11,11 @@ export WINLUX_BROWSER_CHOOSER
 if test "$(id -u)" = 0; then WINLUX_CONTROL_DEMAND_PE='Z:\run\winlux-control-demande'
 else WINLUX_CONTROL_DEMAND_PE="Z:\\run\\winlux\\control-$(id -u)\\demande"; fi
 export WINLUX_CONTROL_DEMAND_PE
+# Relevé d'état du compte (#74), lu par le bureau, les Paramètres, la
+# visionneuse et le lecteur PE.
+if test "$(id -u)" = 0; then WINLUX_CONTROL_STATUS_PE='Z:\run\winlux\control.txt'
+else WINLUX_CONTROL_STATUS_PE="Z:\\run\\winlux\\control-$(id -u)\\control.txt"; fi
+export WINLUX_CONTROL_STATUS_PE
 # Runtime : celui de WINLUX_RUNTIME quand il est posé (passes « par
 # chemin » avec un binaire frais), comme winlux-open ; sinon l'installé (#2987).
 runtime=${WINLUX_RUNTIME:-/usr/bin/winlux}

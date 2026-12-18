@@ -880,7 +880,11 @@ def run_file(name):
     (/run/winlux/control-<uid>, /run/winlux étant collant), sinon le partagé."""
     mine = RUN / f"control-{os.getuid()}" / name
     return mine if mine.exists() else RUN / name
-CONTROL = RUN / "control.txt"
+def status_file():
+    """Relevé d'état de winlux-control (#74) : celui du compte ; root
+    (session live) garde le fichier unique."""
+    uid = os.getuid()
+    return RUN / f"control-{uid}" / "control.txt" if uid else RUN / "control.txt"
 A11Y_FILE = HOME / ".local/share/winlux/accessibility.ini"
 APPEARANCE = HOME / ".config/winlux/appearance.json"
 WALLPAPERS = Path(os.environ.get("WINLUX_WALLPAPERS", "/usr/share/winlux"))
@@ -1579,7 +1583,7 @@ def wallpapers():
 # ── Disponibilité : une page sans contenu possible n’apparaît pas ───────────
 
 def page_available(page, status=None):
-    status = keyvals(read(CONTROL)) if status is None else status
+    status = keyvals(read(status_file())) if status is None else status
     if page == PAGE_SOUND:
         # Serveur son en marche : la page s'affiche, même sans carte reconnue,
         # pour le dire clairement au lieu d'une « Sortie factice ».
@@ -2027,7 +2031,7 @@ class ExtraPages:
         """Construit la page ; False si elle n’est pas gérée ici."""
         name = self.EXTRA_PAGES.get(page)
         if not name: return False
-        self.status = keyvals(read(CONTROL))
+        self.status = keyvals(read(status_file()))
         getattr(self, name)()
         return True
 

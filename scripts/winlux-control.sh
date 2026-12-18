@@ -111,10 +111,10 @@ trust_desktop() {
 uid=$(id -u)
 if { test -z "$root" || test "${WINLUX_CONTROL_PER_ACCOUNT:-0}" = 1; } && test "$uid" != 0; then
     mine="$run/control-$uid"
-    if ! test -d "$mine"; then
-        mkdir -p "$mine"
-        chmod 755 "$mine" 2>/dev/null || true
-    fi
+    # Relevé d'état, messages et journaux du compte : lus par lui seul (et
+    # root) ; un autre compte n'y voit ni son état ni ses actions (#74).
+    if ! test -d "$mine"; then mkdir -p "$mine"; fi
+    if test -O "$mine"; then chmod 700 "$mine" 2>/dev/null || true; fi
 else
     mine=$run
 fi
@@ -161,8 +161,15 @@ cached() {
     test -z "$cache_tmp" || rm -f "$cache_tmp" 2>/dev/null || true
     "$@" 2>/dev/null || true
 }
+# Relevé d'état (#74) : celui du compte dans control-<uid>, l'unique
+# /run/winlux/control.txt restant celui de root (session live, init).
+# Partagé, il appartenait au premier compte connecté : le second ne pouvait
+# pas le remplacer (dossier collant), et ses fenêtres affichaient l'état du
+# premier (thème, barre, son, écran, navigateur).
+status_file="$run/control.txt"
+if test "$mine" != "$run"; then status_file="$mine/control.txt"; fi
 status() {
-    control_tmp=$(fresh "$run/control.txt") || return
+    control_tmp=$(fresh "$status_file") || return
     # Calculé ici, hors des $(…) : un sous-shell perdrait la valeur.
     if test "${WINLUX_CONTROL_PERIODIC:-0}" = 1; then
         fresh_cache=$(find "$mine/status-cache" -maxdepth 1 -type f -mmin -1 2>/dev/null || true)
@@ -321,7 +328,7 @@ status() {
         if have winlux-display; then winlux-display status 2>/dev/null || true; fi
         if winlux-update --busy 2>/dev/null; then printf 'update_busy=1\n'; else printf 'update_busy=0\n'; fi
     } > "$control_tmp"
-    publish "$control_tmp" "$run/control.txt"
+    publish "$control_tmp" "$status_file"
     cpu_status
     drivers_status
     # --list lit seulement le manifeste deja en cache, sans acces reseau.
