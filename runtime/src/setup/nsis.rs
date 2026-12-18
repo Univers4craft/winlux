@@ -2045,6 +2045,19 @@ fn plugin_call(dll: &str, func: &str, stack: &mut Vec<String>, lang: &str) -> Op
             push.push("603".into()); // processus absent
         }
         ("nsprocess", "_unload") => {}
+        // Greffon UAC (UAC_RunElevated : « UAC::_ 0 ») : Winlux installe
+        // pour l'utilisateur courant, sans élévation. On répond « déjà
+        // administrateur » : $0 = 0 (pas d'erreur), $1 = 0 (pas d'instance
+        // élevée lancée, on continue ici), $2 et $3 = 1 (droits suffisants).
+        // Sans réponse, FileZilla affichait « Could not elevate process »
+        // (#158). Les autres opérations restent inconnues.
+        ("uac", "_") if stack.last().is_some_and(|op| op == "0") => {
+            take(stack, 1);
+            for (var, value) in [(0, "0"), (1, "0"), (2, "1"), (3, "1")] {
+                done.vars.push((var, value.into()));
+            }
+            done.note = Some("élévation UAC demandée : déjà suffisante sous Winlux".into());
+        }
         // System::Call : seules les sorties sont simulées (0) ; « ?e »
         // pose la dernière erreur.
         ("system", "call") => {
@@ -2221,6 +2234,26 @@ mod tests {
         let both = |key: &str| Some(if key.contains("Wow6432Node") { 32 } else { 64 });
         let view = key_in_view(k(npp), 0, true);
         assert_eq!(read_in_view(npp, &view, both), Some(32));
+    }
+
+    #[test]
+    fn greffon_uac_sans_elevation() {
+        let mut stack = vec!["avant".to_string(), "0".to_string()];
+        let done = plugin_call("UAC.dll", "_", &mut stack, "fr").unwrap();
+        assert_eq!(stack, vec!["avant"]);
+        assert_eq!(
+            done.vars,
+            vec![
+                (0, "0".to_string()),
+                (1, "0".to_string()),
+                (2, "1".to_string()),
+                (3, "1".to_string())
+            ]
+        );
+        // Opération inconnue : pile laissée telle quelle.
+        let mut stack = vec!["5".to_string()];
+        assert!(plugin_call("UAC.dll", "_", &mut stack, "fr").is_none());
+        assert_eq!(stack, vec!["5"]);
     }
 
     #[test]
