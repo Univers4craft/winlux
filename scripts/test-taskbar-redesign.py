@@ -220,6 +220,10 @@ print(f"Value is an array with {len(value)} items:\n\n" + "\n".join(value) if is
 for tool in ("pgrep", "xfce4-panel"):
     (fake / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "$FAKE_XFCONF_LOG"\nexit 0\n')
     (fake / tool).chmod(0o755)
+# Barre déjà sur le bus de session : restart_panel n'envoie « xfce4-panel -r »
+# qu'à une barre qui tient org.xfce.Panel (Forgejo #52).
+(fake / "gdbus").write_text('#!/bin/sh\necho "(true,)"\n')
+(fake / "gdbus").chmod(0o755)
 store, log = work / "xfconf.json", work / "xfconf.log"
 
 

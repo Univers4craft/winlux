@@ -143,6 +143,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] `test-taskbar-redesign.py` cassé par le correctif de #52 (Forgejo #79) : le test simulait pgrep et xfce4-panel, mais pas gdbus, donc `restart_panel` ne relançait plus la barre. Il ajoute un faux `gdbus` qui la voit sur le bus.
+- [x] Suite complète dans un conteneur non privilégié (Forgejo #80) : `test-host-install.sh` est sauté quand `/proc/sys/fs/binfmt_misc` n'est pas monté, au lieu d'échouer.
 - [x] `test-avahi-printers.py` échouait selon la machine (Forgejo #76) : les faux démons, lancés en arrière-plan, se notaient dans l'ordre de l'ordonnanceur (cupsd avant avahi sur la CI du 302), et un vrai cups-browsed de l'hôte empêchait de lancer le faux. Le test les lance au premier plan, avec un faux `pgrep`.
 - [x] Même boîte « Impossible d'envoyer un message D-Bus », par l'autre chemin (Forgejo #52, complète #42) : `restart_panel` (winlux-control.sh), `winlux-osk.py` et `winlux-assistant.py` envoyaient `xfce4-panel -r` dès que pgrep trouvait le processus, avant que la barre tienne `org.xfce.Panel`. Ils attendent ce nom (10 s au plus), avec la `panel_on_bus` de #42.
 - [x] Test `espions_d_initialisation_et_fin_d_appartement` : l'objet de test servait aussi d'IApartmentShutdown, et l'identifiant d'appartement (numéro du fil) au-delà de 0x10000 était pris pour un pointeur où écrire 16 octets : faute de segmentation sur une machine allumée depuis longtemps. Table à part pour l'espion d'arrêt (Forgejo #30).
