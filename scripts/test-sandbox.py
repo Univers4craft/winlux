@@ -81,6 +81,12 @@ def check_pure():
     cle = sb["program_inside"](Path("/media/camille/CLE/setup.exe"), home, common["profile"], known,
                                ismount=lambda p: p == "/media/camille/CLE")
     ok(cle[1][0] == "copy", "programme à la racine d'une clé USB : la clé n'est pas montrée")
+    via_link = sb["program_inside"](home / "Jeux/Lien/setup.exe", home, common["profile"], known,
+                                    realpath=lambda p: str(p).replace("/home/camille/Jeux/Lien", "/home"))
+    ok(via_link[1][0] == "copy", "dossier qui est un lien vers /home : jamais monté")
+    moved = sb["program_inside"](Path("/data/camille/Téléchargements/setup.exe"), home, common["profile"], known,
+                                 realpath=lambda p: str(p).replace("/home/camille", "/data/camille"))
+    ok(moved[1][0] == "copy", "dossier personnel derrière un lien : Téléchargements résolu jamais monté")
     jeu = home / "Jeux/Démo/demo.exe"
     cmd = sb["build_command"](jeu, [], **common)
     ok((str(jeu.parent), str(jeu.parent)) in pairs(cmd, "--ro-bind") and cmd.index(str(jeu.parent)) > cmd.index("--bind"),

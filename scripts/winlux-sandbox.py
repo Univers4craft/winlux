@@ -112,13 +112,24 @@ def program_inside(program, home, profile, known, ismount=os.path.ismount, realp
     real = Path(realpath(program))
     folder = real.parent
     home = Path(os.path.normpath(home))
-    guarded = [home, Path(profile), *known.values(), *(Path(h) for h in HIDDEN)]
-    hidden_part = _within(folder, home) and any(part.startswith(".") for part in folder.relative_to(home).parts)
-    # Dossier directement sous le dossier personnel (Téléchargements, Bureau…,
-    # même sans user-dirs.dirs) : fichier seul.
-    top_level = folder.parent == home
-    if any(_within(g, folder) for g in guarded) or folder in known.values() or top_level or hidden_part or ismount(str(folder)):
-        relative = folder.relative_to(home) if _within(folder, home) else Path()
+    # Tout est comparé sous les deux formes, telle quelle et résolue (lien
+    # symbolique vers /home, dossier personnel ailleurs…) : un seul désaccord
+    # suffit pour recopier le fichier au lieu de montrer le dossier.
+    def forms(path):
+        path = Path(os.path.normpath(path))
+        return {path, Path(realpath(path))}
+    folders = forms(program.parent) | {folder}
+    homes = forms(home)
+    guarded = set().union(*(forms(g) for g in (home, profile, *known.values(), *HIDDEN)))
+    known_dirs = set().union(set(), *(forms(k) for k in known.values()))
+    def unsafe(candidate):
+        hidden_part = any(_within(candidate, h) and any(part.startswith(".") for part in candidate.relative_to(h).parts)
+                          for h in homes)
+        return (any(_within(g, candidate) for g in guarded) or candidate in known_dirs
+                or candidate.parent in homes or hidden_part or ismount(str(candidate)))
+    if any(unsafe(candidate) for candidate in folders):
+        base = next((h for h in (home, *homes) if _within(program.parent, h)), None)
+        relative = program.parent.relative_to(base) if base else Path()
         return home / relative / program.name, ("copy", real, Path(profile) / relative / program.name)
     return real, ("bind", folder)
 
