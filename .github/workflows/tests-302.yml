@@ -20,6 +20,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   tests:
+    # Seulement sur le Forgejo : sur GitHub, aucun runner linux302.
+    if: github.server_url != 'https://github.com'
     runs-on: linux302
     timeout-minutes: 120
     steps:

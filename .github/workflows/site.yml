@@ -78,6 +78,9 @@ jobs:
       - name: Conserver les captures du rendu
         if: always() && github.event_name != 'workflow_run'
         uses: actions/upload-artifact@v4
+        # Forgejo ne gère pas upload-artifact@v4 (GHESNotSupportedError) : la
+        # conservation est facultative hors de GitHub.
+        continue-on-error: ${{ github.server_url != 'https://github.com' }}
         with:
           name: site-captures
           path: build/site-captures

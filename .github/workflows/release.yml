@@ -260,6 +260,9 @@ jobs:
       - name: Conserver l'ISO de validation (3 jours)
         if: success() && !startsWith(github.ref, 'refs/tags/') && env.SKIP_ISO == 'false'
         uses: actions/upload-artifact@v4
+        # Forgejo ne gère pas upload-artifact@v4 (GHESNotSupportedError) : la
+        # conservation est facultative hors de GitHub.
+        continue-on-error: ${{ github.server_url != 'https://github.com' }}
         with:
           name: winlux-iso-validation-${{ github.sha }}
           path: build/iso-validation/
@@ -273,6 +276,9 @@ jobs:
       - name: Conserver les journaux de validation
         if: always()
         uses: actions/upload-artifact@v4
+        # Forgejo ne gère pas upload-artifact@v4 (GHESNotSupportedError) : la
+        # conservation est facultative hors de GitHub.
+        continue-on-error: ${{ github.server_url != 'https://github.com' }}
         with:
           name: validation-logs-${{ github.sha }}-${{ github.run_attempt }}
           retention-days: 14

@@ -143,6 +143,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] CI sur le Forgejo : les étapes `upload-artifact@v4` (ci.yml, release.yml, site.yml, apt-base.yml) faisaient échouer la tâche (GHESNotSupportedError) ; hors de GitHub, elles sont facultatives (`continue-on-error`). `tests-302.yml` ne tourne pas sur GitHub (aucun runner linux302).
 - [x] Workflow de la suite du 302 déplacé dans `.github/workflows/tests-302.yml` : un dossier `.forgejo/workflows` fait ignorer `.github/workflows` par Forgejo, ci.yml et release.yml ne tournaient plus sur la branche.
 - [x] Campagne, « Extraire tout » (#3061) : le test passait `/home/damien/…` et attendait `Z:\home\damien\…`, faux sur le poste du compte damien où ce dossier est C: (Forgejo #98). Chemin hors du dossier personnel.
 - [x] `test-taskbar-redesign.py` cassé par le correctif de #52 (Forgejo #79) : le test simulait pgrep et xfce4-panel, mais pas gdbus, donc `restart_panel` ne relançait plus la barre. Il ajoute un faux `gdbus` qui la voit sur le bus.
