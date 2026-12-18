@@ -137,6 +137,14 @@ diagnostic. L'outil liste :
   rotation, Thunderbolt non autorisé, webcam (dont les MIPI non prises en
   charge), disques et mode RAID.
 
+Certains appareils USB n'ont jamais de pilote du noyau : une application
+les sert directement (téléphones et appareils photo en MTP/PTP par gvfs,
+lecteurs de cartes à puce par pcscd, imprimantes IPP sur USB par ipp-usb,
+lecteurs d'empreintes par fprintd, interfaces DFU par fwupd). Le diagnostic
+les compte comme pris en charge quand l'application est là, et nomme
+l'application qui manque sinon ; il ne propose jamais les pilotes complets
+pour eux (#3477).
+
 Le code de sortie vaut 1 s'il y a au moins un problème. Rien n'est modifié.
 
 ### Profil de la machine et éléments à installer (pour l'installateur)
