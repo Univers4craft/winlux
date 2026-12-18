@@ -165,8 +165,25 @@ pub fn probe(head: &[u8]) -> Option<Probe> {
 
 /// btrfs : superbloc à 64 Kio (`sb`, lu à part), « _BHRfS_M » à 0x40,
 /// identifiant du système de fichiers à 0x20, nom à 0x12B.
+/// Dossier sysfs d'un btrfs déjà connu du noyau : une clé qui porterait le
+/// même fsid qu'un volume monté (la racine, une copie de disque) n'est pas
+/// montée, pour ne jamais la confondre avec lui.
+pub fn btrfs_known(serial: &str) -> bool {
+    if serial.len() != 32 {
+        return false;
+    }
+    let s = serial.to_ascii_lowercase();
+    let uuid = format!("{}-{}-{}-{}-{}", &s[..8], &s[8..12], &s[12..16], &s[16..20], &s[20..]);
+    admin::path("sys/fs/btrfs").join(uuid).exists()
+}
+
 pub fn probe_btrfs(sb: &[u8]) -> Option<Probe> {
     if sb.len() < 0x22B || &sb[0x40..0x48] != b"_BHRfS_M" {
+        return None;
+    }
+    // Un volume réparti sur plusieurs disques n'est pas une clé qu'on monte
+    // seule : le noyau irait chercher ses autres membres par leur fsid.
+    if u64::from_le_bytes(sb[0x88..0x90].try_into().ok()?) != 1 {
         return None;
     }
     let name = &sb[0x12B..0x22B];
@@ -975,6 +992,9 @@ fn attach(d: &Device, cfg: &Config, owner: &(String, u32, u32)) -> Option<char> 
     let node = dev_node(&d.name);
     let head = read_at(&node, 0, 4096)?;
     let probe = probe(&head).or_else(|| probe_btrfs(&read_at(&node, 0x10000, 4096)?))?;
+    if probe.fs == Fs::Btrfs && btrfs_known(&probe.serial) {
+        return None;
+    }
     if d.disk != d.name {
         let sector = sector_size(&d.disk);
         let disk = read_at(&dev_node(&d.disk), 0, sector * 34)?;
@@ -1659,6 +1679,9 @@ mod tests {
         sb[0x40..0x48].copy_from_slice(b"_BHRfS_M");
         sb[0x20] = 0xAB;
         sb[0x12B..0x12B + 7].copy_from_slice(b"Fedora ");
+        sb[0x88] = 2;
+        assert!(probe_btrfs(&sb).is_none(), "volume réparti sur deux disques");
+        sb[0x88] = 1;
         let p = probe_btrfs(&sb).unwrap();
         assert_eq!((p.fs, p.label.as_str()), (Fs::Btrfs, "Fedora"));
         assert!(p.serial.starts_with("AB"));
