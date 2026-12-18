@@ -355,6 +355,7 @@ pub mod winrt_wam_objets;
 pub mod winspool;
 pub mod wintab32;
 pub mod wintrust;
+pub mod xmllite;
 pub mod winusb;
 pub mod wldap32;
 pub mod wpf_native;
@@ -1038,6 +1039,11 @@ fn builtins() -> &'static Vec<Builtin> {
             Builtin {
                 name: "wtsapi32",
                 exports: sandbox_dlls::wtsapi32_exports(),
+                handle: 0,
+            },
+            Builtin {
+                name: "xmllite",
+                exports: xmllite::exports(),
                 handle: 0,
             },
             Builtin {
