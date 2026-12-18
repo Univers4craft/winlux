@@ -1391,6 +1391,30 @@ def device_label(device):
     return str(device.get("name") or "?")
 
 
+def distinct_labels(devices, label=None):
+    """Noms affichés d'une liste de sorties ou d'entrées : deux cartes PCI
+    s'appellent toutes deux « Audio interne » chez WirePlumber (#3484). Un nom
+    en double reçoit le nom de sa carte, puis un numéro s'il le faut."""
+    label = label or device_label
+    names = [label(d) for d in devices]
+    original = list(names)
+    for i, device in enumerate(devices):
+        if original.count(original[i]) < 2 or not names[i]:
+            continue
+        props = device.get("properties") or {}
+        for key in ("alsa.card_name", "device.product.name", "alsa.long_card_name"):
+            extra = str(props.get(key) or "").strip()
+            if extra and extra.lower() not in names[i].lower():
+                names[i] = f"{names[i]} ({extra})"
+                break
+    seen = {}
+    for i, name in enumerate(names):
+        seen[name] = seen.get(name, 0) + 1
+        if seen[name] > 1:
+            names[i] = f"{name} {seen[name]}"
+    return names
+
+
 def placeholder_device(device):
     """Sortie ou entrée factice de PipeWire (« auto_null », « Dummy Output ») :
     elle n'existe que quand aucune carte son n'est reliée."""
@@ -2708,7 +2732,7 @@ class ExtraPages:
             if not devices: continue
             self.section(_t(title))
             box = self.card()
-            items = [(d.get("name", ""), device_label(d)) for d in devices]
+            items = list(zip((d.get("name", "") for d in devices), distinct_labels(devices)))
             self.combo(box, _t("Haut-parleurs ou casque") if kind == "sink" else _t("Micro"), items, default,
                        lambda name, k=kind: run(["pactl", f"set-default-{k}", name]) and self.audio_refresh())
             device = next((d for d in devices if d.get("name") == default), devices[0])
