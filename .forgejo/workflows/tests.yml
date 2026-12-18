@@ -4,9 +4,9 @@
 # l'image winlux-ci:24.04 (ci/forgejo/Dockerfile, mêmes paquets que la CI
 # GitHub). L'image est reconstruite quand son Dockerfile change.
 #
-# Le 302 a saturé le 18/12 (charge 124 sur 40 cœurs, Forgejo muet). Les
-# tâches tournent en parallèle (runner ci : capacity 3), mais chaque suite
-# a 16 processeurs, 8 compilations et 7 Go au plus, et ne démarre que si
+# Le 302 a saturé deux fois le 18/12 (charge 124 sur 40 cœurs) : les
+# tâches passent une à une (runner ci : capacity 1) et chaque suite
+# a 8 processeurs, 4 compilations et 7 Go au plus ; elle ne démarre que si
 # la mémoire laisse 3 Go libres au conteneur une fois réservés les 7 Go
 # de chaque suite déjà en cours (demande de damien).
 name: Tests
@@ -58,9 +58,9 @@ jobs:
             exec 9>/tmp/winlux-suite.lock
             flock 9
             if test "$(libre)" -ge $(( borne + marge )); then
-              docker run -d --name "$nom" --init --shm-size=2g --cpus=16 \
+              docker run -d --name "$nom" --init --shm-size=2g --cpus=8 \
                 --memory="${borne}m" --memory-swap="${borne}m" \
-                -e CARGO_BUILD_JOBS=8 -e RUST_TEST_THREADS=8 \
+                -e CARGO_BUILD_JOBS=4 -e RUST_TEST_THREADS=4 \
                 -v "$PWD/src:/src" -v winlux-cargo:/home/ci/.cargo/registry \
                 "$IMAGE" sh -c 'sudo chown -R 1001:1001 /home/ci/.cargo/registry; sh scripts/test-all.sh' >/dev/null
               pret=1
