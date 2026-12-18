@@ -27,6 +27,7 @@
 - [ ] **Centre de réglages rapides plus complet** (#12) : réseau, volume, batterie, luminosité et « Ethernet virtuel » livrés ; reste un vrai panneau (tuiles et curseurs, Windows+A) à la place de la liste de boutons.
 
 
+- [x] Restore points survive a power cut (#223): `winlux-restore create` builds the point in a hidden folder and renames it after `sync`; `list`/`status` skip incomplete points and `restore` refuses them, and any point with an empty account file. Found in the VM stress run: power cut right after an update started left a listed point with empty `/etc/passwd` and `/etc/shadow`. Test: `scripts/test-restore-point.py`.
 ### État actuel
 
 - [x] Applis .NET autonomes et WinForms, suite (#269) : `SuspendThread`/`ResumeThread` par signal temps réel avec le compteur de Windows, `GetThreadContext`/`SetThreadContext` sur un thread suspendu (`runtime/src/dlls/thread_ctl.rs`), racine de pile déroulable pour chaque thread (#954), VEH et `RaiseException` déroulables (#955), `ContextPointers` de `RtlVirtualUnwind` (#956), vrai handle par `DuplicateHandle(GetCurrentThread())` (#957), `CoRegisterMessageFilter` (#960), réservations mémoire compactes (#961), `WaitMessage` qui dort et `WM_TIMER` en `PM_NOREMOVE` (#963), page de garde de pile vue par `VirtualQuery` (le « Stack overflow. » de #666). Test : `scripts/test-thread-control.sh` (`threadctl_msvc.exe`).
