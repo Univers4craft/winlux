@@ -712,6 +712,16 @@ impl<'a, 'b> Vm<'a, 'b> {
     /// Exécute une instruction ; renvoie l'adresse de saut (0 : suivante).
     fn exec(&mut self, e: &[i32; 7]) -> Result<i32, Stop> {
         let p = &e[1..];
+        // Les écritures du registre (WriteRegStr…) sont gardées en attente
+        // et appliquées d'un bloc : réécrire tout registry.tsv à chaque
+        // valeur prenait plusieurs minutes pour VLC (#157). On les applique
+        // avant toute instruction qui lit le registre ou lance du code
+        // (programme, greffon, DLL), puis à la fin de l'installation.
+        if matches!(e[0], 40 | 41 | 44 | 50 | 52 | 53) {
+            if let Some(inst) = self.inst.as_deref_mut() {
+                inst.flush_registry();
+            }
+        }
         match e[0] {
             2 => return Ok(p[0]), // EW_NOP / Goto
             3 => return Err(Stop::Abort),
@@ -1264,7 +1274,6 @@ impl<'a, 'b> Vm<'a, 'b> {
                     .insert((key.to_lowercase(), name.to_lowercase()), text);
                 if let Some(inst) = self.inst.as_deref_mut() {
                     inst.reg_set(&key, &name, kind, bytes, true);
-                    inst.flush_registry();
                 }
             }
             52 => {
