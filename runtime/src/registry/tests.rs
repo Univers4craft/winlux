@@ -1017,3 +1017,54 @@ fn descripteur_d_une_cle_par_son_nom() {
         );
     }
 }
+
+/// #3476 : un programme 64 bits qui ouvre la vue 32 bits (KEY_WOW64_32KEY)
+/// pour y écrire ou supprimer ne retombe pas sur la vue 64 bits ; en
+/// lecture seule, le repli sur une clé posée par Winlux demeure.
+#[test]
+fn vue_32_bits_explicite_en_ecriture() {
+    let _s = Sandbox::new("wow-ecriture");
+    write(|d| {
+        d.set(
+            "hklm\\Software\\Microsoft\\OneDrive",
+            "CurrentVersionPath",
+            REG_SZ,
+            utf16z("C:\\Program Files\\Microsoft OneDrive\\26"),
+        );
+        d.ensure(
+            "hklm\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OneDriveSetup.exe",
+        );
+        Ok(())
+    })
+    .unwrap();
+    let hklm = 0xFFFF_FFFF_8000_0002usize;
+    let mut h = 0usize;
+    unsafe {
+        let key = wide("Software\\Microsoft\\OneDrive");
+        assert_eq!(
+            api::reg_open_key_ex_w(hklm, key.as_ptr(), 0, 0x1020b, &mut h),
+            ERROR_FILE_NOT_FOUND
+        );
+        assert_eq!(
+            api::reg_open_key_ex_w(hklm, key.as_ptr(), 0, 0x20219, &mut h),
+            0
+        );
+        api::reg_close_key(h);
+        let uninstall =
+            wide("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OneDriveSetup.exe");
+        assert_eq!(
+            api::reg_delete_key_ex_w(hklm, uninstall.as_ptr(), 0x200, 0),
+            ERROR_FILE_NOT_FOUND
+        );
+    }
+    read(|d| {
+        assert!(d
+            .get("hklm\\Software\\Microsoft\\OneDrive", "CurrentVersionPath")
+            .is_some());
+        assert!(d
+            .key("hklm\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OneDriveSetup.exe")
+            .is_some());
+        Ok(())
+    })
+    .unwrap();
+}

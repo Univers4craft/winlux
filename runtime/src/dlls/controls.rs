@@ -1348,10 +1348,48 @@ fn paint_static_image(hwnd: usize, p: &Painter, r: Rect, icon: bool, style: u32)
     } else {
         let mem = gdi32::create_compatible_dc(p.hdc);
         let old = gdi32::select_object(mem, image);
-        gdi32::bit_blt(p.hdc, x, y, w, h, mem, 0, 0, 0x00CC_0020);
+        let blend = has_alpha_pixels(image)
+            .then(|| super::lookup("msimg32", "AlphaBlend"))
+            .flatten();
+        match blend {
+            // Learn (STM_SETIMAGE) : une bitmap dont des pixels ont un alpha
+            // non nul est traitée à part par le statique ; elle est posée
+            // en tenant compte de sa transparence, le fond reste visible.
+            // Le logo de l'installeur de OneDrive l'est ainsi (#3479).
+            Some(f) => {
+                type Blend = unsafe extern "win64" fn(
+                    usize,
+                    i32,
+                    i32,
+                    i32,
+                    i32,
+                    usize,
+                    i32,
+                    i32,
+                    i32,
+                    i32,
+                    u32,
+                ) -> i32;
+                // SAFETY : adresse d'AlphaBlend (msimg32), même signature.
+                unsafe {
+                    let f: Blend = std::mem::transmute(f);
+                    // AC_SRC_OVER, opacité 255, AC_SRC_ALPHA.
+                    f(p.hdc, x, y, w, h, mem, 0, 0, w, h, 0x01FF_0000);
+                }
+            }
+            None => {
+                gdi32::bit_blt(p.hdc, x, y, w, h, mem, 0, 0, 0x00CC_0020);
+            }
+        }
         gdi32::select_object(mem, old);
         gdi32::delete_dc(mem);
     }
+}
+
+/// Bitmap DIB 32 bits dont au moins un pixel a un alpha non nul.
+fn has_alpha_pixels(image: usize) -> bool {
+    gui::bitmap_pixels(image)
+        .is_some_and(|(_, _, px, alpha)| alpha && px.iter().any(|c| c >> 24 != 0))
 }
 
 // ---------- EDIT (et partie éditable d'une COMBOBOX) ----------

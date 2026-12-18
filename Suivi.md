@@ -12,6 +12,8 @@
 
 ## À FAIRE (par priorité)
 
+- [ ] OneDrive.exe : `XmlLite.dll` absente (CreateXmlReader, CreateXmlWriter : FileSyncClient, SyncEngine, OneDrive.App…) ; écrire xmllite intégrée.
+
 ### Priorité IMMÉDIATE (★★★★★)
 
 - [x] **Localisation multilingue** : Module i18n (locale.rs) avec 150 chaînes en FR/EN/ES/DE. Page Localisation dans Paramètres (langue, clavier, fuseau horaire).
@@ -143,7 +145,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
-- [x] OneDrive 26.213 : l'installation tous utilisateurs va au bout (code 0). TMP/TEMP, windir, ComSpec, OS et PATHEXT système posés sous `HKLM\…\Session Manager\Environment` et `C:\Windows\Temp` créé au lancement (#2986) ; `SHGetFolderPathAndSubDirA/W` (#3464) ; `SHLoadNonloadedIconOverlayIdentifiers` et `IsWellKnownSid` (#3465) ; `ChangeServiceConfig2W` accepte les niveaux 1 à 9 et 12, `GetNamedSecurityInfo` gère `SE_REGISTRY_KEY` (#3471) ; `SHFlushSFCache` sous son nom et `#526`, numéro lu dans `um/x64/shell32.lib` du SDK public (#3473). Banc sans écran sur damien-pc (profil jetable, Xvfb, `WINLUX_UAC=allow`).
+- [x] OneDrive 26.213 : l'installation tous utilisateurs va au bout (code 0). TMP/TEMP, windir, ComSpec, OS et PATHEXT système posés sous `HKLM\…\Session Manager\Environment` et `C:\Windows\Temp` créé au lancement (#2986) ; `SHGetFolderPathAndSubDirA/W` (#3464) ; `SHLoadNonloadedIconOverlayIdentifiers` et `IsWellKnownSid` (#3465) ; `ChangeServiceConfig2W` accepte les niveaux 1 à 9 et 12, `GetNamedSecurityInfo` gère `SE_REGISTRY_KEY` (#3471) ; `SHFlushSFCache` sous son nom et `#526`, numéro lu dans `um/x64/shell32.lib` du SDK public (#3473). Banc sans écran sur damien-pc (profil jetable, Xvfb, `WINLUX_UAC=allow`). Puis : un programme 64 bits qui ouvre la vue 32 bits (`KEY_WOW64_32KEY`) pour écrire ou supprimer ne retombe plus sur la vue 64 bits, `RegDeleteKeyEx` suit `samDesired` (l'installeur effaçait `CurrentVersionPath`, #3476) ; statique `SS_BITMAP` : DIB 32 bits à alpha posée par `AlphaBlend` (logo de l'installeur sur fond noir, #3479) ; `RegSetValueEx`, `RegDeleteValue`, `RegDeleteKey` et `RegDeleteTree` tracés.
 
 - [x] Fond « Winlux Aurore » animé, désactivé par défaut (Paramètres › Personnalisation › Arrière-plan) : `winlux-fond-anime` (Rust, 3,3 Mo) fait scintiller les étoiles et passer une étoile filante ; aucune image en plein écran, fenêtre agrandie, économiseur actif, écran éteint ou batterie ≤ 20 %, arrêt sur un autre fond ou sans compositeur. Mesuré par le banc 2 sur le PC Winlux de damien (120 s au repos, `mesure-fond-anime.sh`, Xorg + picom + xfdesktop + animation) : 3,241 % d'un cœur coupé, 5,022 % fond visible (surcoût ≈ 1,8 %, surtout dans Xorg), 3,407 % fond caché ; reconnu aussi par son contenu (copie wallpaper.bmp de l'installation) ; `test-fond-anime.py` (#3079).
 - [x] DLL intégrées : image PE construite à la première demande de son HMODULE, dans une case d'adresse fixe par DLL (ntdll et kernel32 d'avance pour le bac à sable de Chromium) ; programme vide x64 14,8 → 10,8 ms, premier pixel de la sonde x64 ~−3 ms, mémoire anonyme −1,5 Mo par programme (#3050).
