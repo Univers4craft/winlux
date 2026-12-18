@@ -29,7 +29,8 @@
 //! - la connexion refusée rend `ProviderError` avec le code E_NOTIMPL ;
 //! - `GetView` des dictionnaires, `WebProviderError.Properties` et
 //!   `InvalidateCacheAsync` ne sont pas encore servis (E_NOTIMPL,
-//!   journalisé une fois) ; les dictionnaires ne servent pas IIterable.
+//!   journalisé une fois) ; les dictionnaires servent
+//!   IIterable<IKeyValuePair<String, String>> (Forgejo #28).
 //!
 //! Sources : la documentation citée ; identifiants d'interface et ordre des
 //! méthodes d'après windows-rs 0.58 (licence MIT,
@@ -432,6 +433,8 @@ static PROVIDER4_VTBL: VTable<7> = VTable(with::<7>(
 #[repr(C)]
 struct StrMap {
     v: &'static VTable<13>,
+    /// IIterable<IKeyValuePair<String, String>> (First), à +8.
+    it: &'static VTable<7>,
     refs: AtomicU32,
     items: Mutex<BTreeMap<Vec<u16>, Vec<u16>>>,
     /// Vue figée (IMapView) rendue par GetView, en lecture seule.
@@ -441,6 +444,7 @@ struct StrMap {
 fn new_str_map() -> usize {
     Box::into_raw(Box::new(StrMap {
         v: &STR_MAP_VTBL,
+        it: &STR_MAP_ITERABLE_VTBL,
         refs: AtomicU32::new(1),
         items: Mutex::new(BTreeMap::new()),
         view: false,
@@ -459,19 +463,24 @@ unsafe fn str_map_qi(base: usize, iid: *const u8, out: *mut usize) -> i32 {
     } else {
         generic().string_map
     };
-    if iid != own && !BASE.contains(&iid) {
+    let target = if iid == kv_iids().iterable {
+        base + 8
+    } else if iid == own || BASE.contains(&iid) {
+        base
+    } else {
         super::comobj::log_no_interface("IMap<String, String>", &iid as *const Guid);
         *out = 0;
         return E_NOINTERFACE;
-    }
+    };
     smap(base).refs.fetch_add(1, Ordering::AcqRel);
-    *out = base;
+    *out = target;
     S_OK
 }
 unsafe fn str_map_drop(base: usize) {
     drop(Box::from_raw(base as *mut StrMap));
 }
 thunks!(StrMap, str_map_qi, str_map_drop, sm_qi, sm_add, sm_rel, 0);
+thunks!(StrMap, str_map_qi, str_map_drop, smi_qi, smi_add, smi_rel, 8);
 unsafe extern "win64" fn str_map_class(this: usize, out: *mut usize) -> i32 {
     if smap(this).view {
         class_out(
@@ -517,6 +526,7 @@ unsafe extern "win64" fn sm_get_view(this: usize, out: *mut usize) -> i32 {
     let items = lock(&smap(this).items).clone();
     *out = Box::into_raw(Box::new(StrMap {
         v: &STR_MAP_VIEW_VTBL,
+        it: &STR_MAP_ITERABLE_VTBL,
         refs: AtomicU32::new(1),
         items: Mutex::new(items),
         view: true,
@@ -577,6 +587,210 @@ static STR_MAP_VIEW_VTBL: VTable<13> = VTable(with::<13>(
         pl_beyond as *const (),
         pl_beyond as *const (),
     ],
+));
+
+/// IIterable<IKeyValuePair<String, String>> et ses compagnons (Forgejo #28 :
+/// OneDrive parcourt `WebProviderError.Properties`).
+pub(crate) struct KvIids {
+    pub iterable: Guid,
+    pub iterator: Guid,
+    pub pair: Guid,
+}
+
+pub(crate) fn kv_iids() -> &'static KvIids {
+    static G: OnceLock<KvIids> = OnceLock::new();
+    G.get_or_init(|| {
+        let pair = "pinterface({02b51929-c1c4-4a7e-8940-0312b5c18500};string;string)";
+        KvIids {
+            iterable: pinterface_iid(&format!(
+                "pinterface({{faa585ea-6214-4217-afda-7f46de5869b3}};{pair})"
+            )),
+            iterator: pinterface_iid(&format!(
+                "pinterface({{6a79e863-4300-459a-9966-cbb660963ee1}};{pair})"
+            )),
+            pair: pinterface_iid(pair),
+        }
+    })
+}
+
+unsafe extern "win64" fn smi_class(_this: usize, out: *mut usize) -> i32 {
+    class_out(
+        "Windows.Foundation.Collections.IIterable`1<Windows.Foundation.Collections.IKeyValuePair`2<String, String>>",
+        out,
+    )
+}
+
+/// IIterable.First : un itérateur sur une copie des entrées, dans l'ordre
+/// des clés.
+unsafe extern "win64" fn smi_first(this: usize, out: *mut usize) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let items: Vec<_> = lock(&smap(this - 8).items)
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    *out = Box::into_raw(Box::new(StrIter {
+        v: &STR_ITER_VTBL,
+        refs: AtomicU32::new(1),
+        items,
+        pos: Mutex::new(0),
+    })) as usize;
+    S_OK
+}
+
+static STR_MAP_ITERABLE_VTBL: VTable<7> = VTable(with::<7>(
+    head!(smi_qi, smi_add, smi_rel, smi_class),
+    &[smi_first as *const ()],
+));
+
+#[repr(C)]
+struct StrIter {
+    v: &'static VTable<10>,
+    refs: AtomicU32,
+    items: Vec<(Vec<u16>, Vec<u16>)>,
+    pos: Mutex<usize>,
+}
+
+unsafe fn str_iter<'a>(this: usize) -> &'a StrIter {
+    &*(this as *const StrIter)
+}
+unsafe fn str_iter_qi(base: usize, iid: *const u8, out: *mut usize) -> i32 {
+    let iid = match read_iid(iid, out) {
+        Ok(g) => g,
+        Err(hr) => return hr,
+    };
+    if iid != kv_iids().iterator && !BASE.contains(&iid) {
+        super::comobj::log_no_interface("IIterator<IKeyValuePair<String, String>>", &iid as *const Guid);
+        *out = 0;
+        return E_NOINTERFACE;
+    }
+    str_iter(base).refs.fetch_add(1, Ordering::AcqRel);
+    *out = base;
+    S_OK
+}
+unsafe fn str_iter_drop(base: usize) {
+    drop(Box::from_raw(base as *mut StrIter));
+}
+thunks!(StrIter, str_iter_qi, str_iter_drop, sit_qi, sit_add, sit_rel, 0);
+unsafe extern "win64" fn sit_class(_this: usize, out: *mut usize) -> i32 {
+    class_out(
+        "Windows.Foundation.Collections.IIterator`1<Windows.Foundation.Collections.IKeyValuePair`2<String, String>>",
+        out,
+    )
+}
+fn new_pair(key: &[u16], value: &[u16]) -> usize {
+    Box::into_raw(Box::new(StrPair {
+        v: &STR_PAIR_VTBL,
+        refs: AtomicU32::new(1),
+        key: key.to_vec(),
+        value: value.to_vec(),
+    })) as usize
+}
+/// Current : la paire courante ; E_BOUNDS au-delà de la fin (Learn).
+unsafe extern "win64" fn sit_current(this: usize, out: *mut usize) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let it = str_iter(this);
+    match it.items.get(*lock(&it.pos)) {
+        Some((k, v)) => {
+            *out = new_pair(k, v);
+            S_OK
+        }
+        None => {
+            *out = 0;
+            E_BOUNDS
+        }
+    }
+}
+unsafe extern "win64" fn sit_has_current(this: usize, out: *mut u8) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let it = str_iter(this);
+    *out = (*lock(&it.pos) < it.items.len()) as u8;
+    S_OK
+}
+unsafe extern "win64" fn sit_move_next(this: usize, out: *mut u8) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let it = str_iter(this);
+    let mut pos = lock(&it.pos);
+    if *pos < it.items.len() {
+        *pos += 1;
+    }
+    *out = (*pos < it.items.len()) as u8;
+    S_OK
+}
+/// GetMany : jusqu'à `capacity` paires à partir de la courante.
+unsafe extern "win64" fn sit_get_many(this: usize, capacity: u32, items: *mut usize, actual: *mut u32) -> i32 {
+    if actual.is_null() || (capacity > 0 && items.is_null()) {
+        return E_POINTER;
+    }
+    let it = str_iter(this);
+    let mut pos = lock(&it.pos);
+    let mut n = 0u32;
+    while n < capacity && *pos < it.items.len() {
+        let (k, v) = &it.items[*pos];
+        *items.add(n as usize) = new_pair(k, v);
+        *pos += 1;
+        n += 1;
+    }
+    *actual = n;
+    S_OK
+}
+static STR_ITER_VTBL: VTable<10> = VTable(with::<10>(
+    head!(sit_qi, sit_add, sit_rel, sit_class),
+    &[
+        sit_current as *const (),
+        sit_has_current as *const (),
+        sit_move_next as *const (),
+        sit_get_many as *const (),
+    ],
+));
+
+#[repr(C)]
+struct StrPair {
+    v: &'static VTable<8>,
+    refs: AtomicU32,
+    key: Vec<u16>,
+    value: Vec<u16>,
+}
+unsafe fn str_pair<'a>(this: usize) -> &'a StrPair {
+    &*(this as *const StrPair)
+}
+unsafe fn str_pair_qi(base: usize, iid: *const u8, out: *mut usize) -> i32 {
+    let iid = match read_iid(iid, out) {
+        Ok(g) => g,
+        Err(hr) => return hr,
+    };
+    if iid != kv_iids().pair && !BASE.contains(&iid) {
+        super::comobj::log_no_interface("IKeyValuePair<String, String>", &iid as *const Guid);
+        *out = 0;
+        return E_NOINTERFACE;
+    }
+    str_pair(base).refs.fetch_add(1, Ordering::AcqRel);
+    *out = base;
+    S_OK
+}
+unsafe fn str_pair_drop(base: usize) {
+    drop(Box::from_raw(base as *mut StrPair));
+}
+thunks!(StrPair, str_pair_qi, str_pair_drop, spr_qi, spr_add, spr_rel, 0);
+unsafe extern "win64" fn spr_class(_this: usize, out: *mut usize) -> i32 {
+    class_out("Windows.Foundation.Collections.IKeyValuePair`2<String, String>", out)
+}
+unsafe extern "win64" fn spr_key(this: usize, out: *mut usize) -> i32 {
+    hstr_out(&str_pair(this).key, out)
+}
+unsafe extern "win64" fn spr_value(this: usize, out: *mut usize) -> i32 {
+    hstr_out(&str_pair(this).value, out)
+}
+static STR_PAIR_VTBL: VTable<8> = VTable(with::<8>(
+    head!(spr_qi, spr_add, spr_rel, spr_class),
+    &[spr_key as *const (), spr_value as *const ()],
 ));
 
 // ============================================================
@@ -1110,10 +1324,23 @@ pub(crate) fn no_accounts() -> usize {
     )
 }
 
+/// Code de `ResponseError` quand une connexion interactive est
+/// nécessaire : HRESULT_FROM_WIN32(ERROR_NO_SUCH_LOGON_SESSION), aucun
+/// compte n'étant connecté (inférence : la documentation ne fixe pas ce
+/// code). OneDrive lit `ResponseError` sans vérifier qu'il est non nul et
+/// plantait sur l'erreur nulle (Forgejo #28).
+pub(crate) const NO_ACCOUNT_ERROR: i32 = 0x8007_0520u32 as i32;
+
 /// WebTokenRequestResult sans jeton, de statut `status`. Avec
-/// `ProviderError`, l'erreur porte le code E_NOTIMPL et `message`.
+/// `ProviderError`, l'erreur porte le code E_NOTIMPL et `message` ; avec
+/// `UserInteractionRequired`, le code NO_ACCOUNT_ERROR et `message`.
 pub(crate) fn token_result(status: i32, message: &str) -> usize {
-    let error = if status == STATUS_PROVIDER_ERROR {
+    let code = match status {
+        STATUS_PROVIDER_ERROR => Some(E_NOTIMPL),
+        STATUS_USER_INTERACTION_REQUIRED => Some(NO_ACCOUNT_ERROR),
+        _ => None,
+    };
+    let error = if let Some(code) = code {
         new_plain(
             PlainArgs {
                 v: &PROVIDER_ERROR_VTBL,
@@ -1122,7 +1349,7 @@ pub(crate) fn token_result(status: i32, message: &str) -> usize {
                 // Properties : dictionnaire vide, gardé par l'erreur.
                 items: new_str_map(),
                 error: 0,
-                status: E_NOTIMPL,
+                status: code,
             },
             message,
         )
@@ -1285,9 +1512,14 @@ mod tests {
             assert_eq!(get_p(all, 8), 0);
             release(all);
 
-            let silent = token_result(STATUS_USER_INTERACTION_REQUIRED, "");
+            // Interaction requise : ResponseError non nul (OneDrive le lit).
+            let silent = token_result(STATUS_USER_INTERACTION_REQUIRED, "aucun compte");
             assert_eq!(get_i(silent, 7), STATUS_USER_INTERACTION_REQUIRED);
-            assert_eq!(get_p(silent, 8), 0);
+            let err = get_p(silent, 8);
+            assert_ne!(err, 0);
+            assert_eq!(get_i(err, 6), NO_ACCOUNT_ERROR);
+            assert_eq!(get_h(err, 7), "aucun compte");
+            release(err);
             release(silent);
 
             let refused = token_result(STATUS_PROVIDER_ERROR, "connexion pas encore servie");
@@ -1312,6 +1544,29 @@ mod tests {
                 ins(map, hs("authority"), hs("https://x/"), &mut replaced),
                 S_OK
             );
+            // IIterable<IKeyValuePair<String, String>> (Forgejo #28).
+            assert_eq!(
+                super::super::comobj::guid_str(&kv_iids().iterable),
+                "{E9BDAAF0-CBF6-5C72-BE90-29CBF3A1319B}"
+            );
+            let iterable = qi(map, &kv_iids().iterable);
+            assert_eq!(iterable, map + 8);
+            let iter = get_p(iterable, 6);
+            assert_eq!(qi(iter, &kv_iids().iterator), iter);
+            release(iter);
+            let pair = get_p(iter, 6);
+            assert_eq!(get_h(pair, 6), "authority");
+            assert_eq!(get_h(pair, 7), "https://x/");
+            release(pair);
+            let next: unsafe extern "win64" fn(usize, *mut u8) -> i32 = std::mem::transmute(slot(iter, 8));
+            let mut more = 9u8;
+            assert_eq!(next(iter, &mut more), S_OK);
+            assert_eq!(more, 0);
+            let cur: unsafe extern "win64" fn(usize, *mut usize) -> i32 = std::mem::transmute(slot(iter, 6));
+            let mut none = 5usize;
+            assert_eq!(cur(iter, &mut none), E_BOUNDS);
+            release(iter);
+            release(iterable);
             let view = get_p(map, 9);
             assert_eq!(qi(view, &generic().string_map_view), view);
             release(view);

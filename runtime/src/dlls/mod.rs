@@ -356,6 +356,10 @@ pub mod winspool;
 pub mod wintab32;
 pub mod wintrust;
 pub mod xmllite;
+pub mod cryptxml;
+pub mod cldapi;
+pub mod kernel32_differe;
+pub mod ntdll_notification;
 pub mod winusb;
 pub mod wldap32;
 pub mod wpf_native;
@@ -523,6 +527,7 @@ fn builtins() -> &'static Vec<Builtin> {
                     e.extend(winfile::exports());
                     e.extend(kernel32_misc::exports());
                     e.extend(kernel32_fold::exports());
+                    e.extend(kernel32_differe::exports());
                     e.extend(kernel32_namespace::exports());
                     e.extend(kernel32_fs::exports());
                     e.extend(kernel32_cpu::exports());
@@ -577,6 +582,7 @@ fn builtins() -> &'static Vec<Builtin> {
                     e.extend(kernel32_node::ntdll_exports());
                     e.extend(ntdll_file::exports());
                     e.extend(ntdll_atoms::exports());
+                    e.extend(ntdll_notification::exports());
                     for (name, addr) in wpf_native::ntdll_exports() {
                         e.entry(name).or_insert(addr);
                     }
@@ -1039,6 +1045,16 @@ fn builtins() -> &'static Vec<Builtin> {
             Builtin {
                 name: "wtsapi32",
                 exports: sandbox_dlls::wtsapi32_exports(),
+                handle: 0,
+            },
+            Builtin {
+                name: "cldapi",
+                exports: cldapi::exports(),
+                handle: 0,
+            },
+            Builtin {
+                name: "cryptxml",
+                exports: cryptxml::exports(),
                 handle: 0,
             },
             Builtin {
@@ -1891,6 +1907,10 @@ pub fn normalize(dll: &str) -> String {
         if base.starts_with(prefix) {
             return dll.into();
         }
+    }
+    // GetFileVersionInfoExW, VerQueryValueW… (Forgejo #38).
+    if base.starts_with("api-ms-win-core-version-l1-") {
+        return "version".into();
     }
     if base.starts_with("api-ms-win-core-com-l1-") {
         return "ole32".into();

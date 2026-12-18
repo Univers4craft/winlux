@@ -270,6 +270,12 @@ fn xmllite_redacteur_ecrit_un_document() {
     // Hors balise ouvrante, un attribut est refusé.
     assert_eq!(x.attribute(None, "a", None, "b"), Err(ecriture::WR_E_INVALIDACTION));
     assert_eq!(x.end_element(), Err(ecriture::WR_E_INVALIDACTION));
+    // Ce qui casserait le balisage est refusé.
+    assert_eq!(x.start_element(None, "a><b", None), Err(ecriture::WC_E_NAMECHARACTER));
+    assert_eq!(x.comment("a--b"), Err(ecriture::E_INVALIDARG));
+    assert_eq!(x.comment("a-"), Err(ecriture::E_INVALIDARG));
+    assert_eq!(x.processing_instruction("pi", "x?>y"), Err(ecriture::E_INVALIDARG));
+    assert_eq!(x.doc_type("d", None, Some("a\"b"), None), Err(ecriture::E_INVALIDARG));
 }
 
 #[test]

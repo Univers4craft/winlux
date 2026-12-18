@@ -59,6 +59,32 @@ impl Default for Writer {
 
 pub type W = Result<(), i32>;
 
+pub const WC_E_NAMECHARACTER: i32 = -1072894420;
+
+/// Nom XML (avec `:` si `qualified`), sinon WC_E_NAMECHARACTER : un nom
+/// fourni par le programme ne doit pas pouvoir casser le balisage.
+fn check_name(name: &str) -> W {
+    let mut chars = name.chars();
+    let start_ok = chars
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == ':');
+    let rest_ok = chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '-' | '.' | '\u{B7}'));
+    if start_ok && rest_ok {
+        Ok(())
+    } else {
+        Err(WC_E_NAMECHARACTER)
+    }
+}
+
+/// Préfixe vide ou nom valide.
+fn check_prefix(prefix: &str) -> W {
+    if prefix.is_empty() {
+        Ok(())
+    } else {
+        check_name(prefix)
+    }
+}
+
 pub fn escape(s: &str, attribute: bool, out: &mut String) {
     for c in s.chars() {
         match c {
@@ -173,6 +199,8 @@ impl Writer {
         if local.is_empty() {
             return Err(E_INVALIDARG);
         }
+        check_name(local)?;
+        check_prefix(prefix.unwrap_or(""))?;
         self.before_node();
         let ns = ns.unwrap_or("");
         let prefix = match prefix {
@@ -214,6 +242,8 @@ impl Writer {
         }
         let ns = ns.unwrap_or("");
         let prefix = prefix.unwrap_or("");
+        check_name(local)?;
+        check_prefix(prefix)?;
         // Déclarations explicites d'espaces de noms.
         if prefix == "xmlns" || (prefix.is_empty() && local == "xmlns") {
             let p = if prefix.is_empty() { "" } else { local };
@@ -309,6 +339,12 @@ impl Writer {
         Ok(())
     }
 
+    /// WriteName et WriteNmToken : un nom, vérifié.
+    pub fn name(&mut self, name: &str) -> W {
+        check_name(name)?;
+        self.raw(name)
+    }
+
     pub fn raw(&mut self, text: &str) -> W {
         self.before_text();
         self.out.push_str(text);
@@ -335,17 +371,22 @@ impl Writer {
     }
 
     pub fn comment(&mut self, text: &str) -> W {
+        // « -- » et un « - » final fermeraient le commentaire : refusés.
+        if text.contains("--") || text.ends_with('-') {
+            return Err(E_INVALIDARG);
+        }
         self.before_node();
         self.out.push_str("<!--");
-        self.out.push_str(&text.replace("--", "- -"));
+        self.out.push_str(text);
         self.out.push_str("-->");
         Ok(())
     }
 
     pub fn processing_instruction(&mut self, name: &str, text: &str) -> W {
-        if name.is_empty() || name.eq_ignore_ascii_case("xml") {
+        if name.is_empty() || name.eq_ignore_ascii_case("xml") || text.contains("?>") {
             return Err(E_INVALIDARG);
         }
+        check_name(name)?;
         self.before_node();
         self.out.push_str("<?");
         self.out.push_str(name);
@@ -360,6 +401,13 @@ impl Writer {
     pub fn doc_type(&mut self, name: &str, pubid: Option<&str>, sysid: Option<&str>, subset: Option<&str>) -> W {
         if name.is_empty() || !self.open.is_empty() {
             return Err(WR_E_INVALIDACTION);
+        }
+        check_name(name)?;
+        if pubid.is_some_and(|p| p.contains('"')) || sysid.is_some_and(|s| s.contains('"')) {
+            return Err(E_INVALIDARG);
+        }
+        if subset.is_some_and(|s| s.contains(']')) {
+            return Err(E_INVALIDARG);
         }
         self.before_node();
         self.out.push_str("<!DOCTYPE ");
@@ -380,6 +428,7 @@ impl Writer {
     }
 
     pub fn entity_ref(&mut self, name: &str) -> W {
+        check_name(name)?;
         self.before_text();
         self.out.push('&');
         self.out.push_str(name);
@@ -408,6 +457,7 @@ impl Writer {
         } else {
             self.prefix_for(ns).ok_or(WR_E_NAMESPACEUNDECLARED)?
         };
+        check_name(local)?;
         self.before_text();
         self.out.push_str(&qualified(&prefix, local));
         Ok(())

@@ -987,7 +987,7 @@ unsafe extern "win64" fn w_write_name(this: *mut XmlWriter, name: *const u16) ->
     let Some(n) = wstr(name).filter(|n| !n.is_empty()) else {
         return E_INVALIDARG;
     };
-    with(this, |w| w.raw(&n))
+    with(this, |w| w.name(&n))
 }
 
 unsafe extern "win64" fn w_write_nm_token(this: *mut XmlWriter, token: *const u16) -> i32 {

@@ -444,7 +444,10 @@ unsafe fn token(call: &str, request: usize, silent: bool, out: *mut usize) -> i3
     use super::winrt_wam_objets as o;
     let result = if silent {
         note(format!("{call} → UserInteractionRequired (aucun compte)"));
-        o::token_result(o::STATUS_USER_INTERACTION_REQUIRED, "")
+        o::token_result(
+            o::STATUS_USER_INTERACTION_REQUIRED,
+            "Aucun compte connecté : une connexion interactive est nécessaire.",
+        )
     } else {
         note(format!(
             "{call} → ProviderError (connexion pas encore servie)"
