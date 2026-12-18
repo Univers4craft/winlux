@@ -4484,6 +4484,9 @@ pub const FRAME_TOOL: u8 = 3;
 /// (barre de titre sans WS_THICKFRAME ni WS_MAXIMIZEBOX, #3011) : le
 /// gestionnaire ne lui pose pas de poignée, son bas est plus fin (#3222).
 pub const FRAME_FIXED: u8 = 4;
+/// Palette (fenêtre outil) sans WS_THICKFRAME : barre de titre d'outil et,
+/// comme FRAME_FIXED, pas de poignée en bas.
+pub const FRAME_TOOL_FIXED: u8 = 5;
 
 /// Fenêtres en cours de destruction : encore dans la table (IsWindow,
 /// GetWindowThreadProcessId…) jusqu'après leur WM_NCDESTROY, comme sous

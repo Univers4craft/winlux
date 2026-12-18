@@ -3658,7 +3658,7 @@ impl X11Backend {
                 );
             }
         }
-        if kind == gui::FRAME_FIXED {
+        if kind == gui::FRAME_FIXED || kind == gui::FRAME_TOOL_FIXED {
             // Les indications que write_mwm_hints pose sur une fenêtre fixe
             // sans Réduire ni Agrandir : fonctions sans RESIZE, cadre
             // complet sans ces deux boutons.
@@ -3678,7 +3678,7 @@ impl X11Backend {
                 );
             }
         }
-        if kind == gui::FRAME_TOOL {
+        if kind == gui::FRAME_TOOL || kind == gui::FRAME_TOOL_FIXED {
             if let (Some(t), Some(v)) = (
                 atom(&self.conn, b"_NET_WM_WINDOW_TYPE"),
                 atom(&self.conn, b"_NET_WM_WINDOW_TYPE_TOOLBAR"),
