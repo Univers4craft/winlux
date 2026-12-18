@@ -897,9 +897,9 @@ try:
 except (OSError, UnicodeDecodeError):
     pass
 # Actions Thunar livrées après coup (#279 renommage, #280 texte d'une image,
-# « Extraire tout… » des archives) :
+# « Extraire tout… » des archives, #3474 bac à sable des .exe) :
 # ajoutées une fois aux actions déjà copiées, sans toucher aux actions personnelles.
-UCA_ADDED = ("winlux-rename", "winlux-ocr", "winlux-shell-app explorer --extraire")
+UCA_ADDED = ("winlux-rename", "winlux-ocr", "winlux-shell-app explorer --extraire", "winlux-sandbox %f")
 def migrate_uca(uca, shipped_file):
     if not uca.is_file(): return
     try:
