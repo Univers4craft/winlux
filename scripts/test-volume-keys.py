@@ -139,7 +139,14 @@ if os.environ.get("DISPLAY") and shutil.which("openbox") and shutil.which("xdoto
     use("wpctl")
     reset(50)
     (tmp / "home").mkdir()
-    shown = dict(env, PATH=f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}", HOME=str(tmp / "home"))
+    # Seuls openbox et le mixeur factice : jamais le pactl ou le wpctl de la
+    # machine qui lance le test, qui régleraient son vrai son.
+    tools = tmp / "tools"
+    tools.mkdir()
+    (tools / "openbox").symlink_to(shutil.which("openbox"))
+    (tmp / "runtime").mkdir(mode=0o700)
+    shown = dict(env, PATH=f"{bin_dir}:{tools}", HOME=str(tmp / "home"), XDG_RUNTIME_DIR=str(tmp / "runtime"),
+                 PULSE_SERVER="unix:/nonexistent", PIPEWIRE_REMOTE="/nonexistent")
     shown.pop("WINLUX_VOLUME_NO_OSD")
     wm = subprocess.Popen(["openbox", "--config-file", str(ROOT / "integration/native/config/openbox/rc.xml")], env=shown,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
