@@ -143,6 +143,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Campagne, « Extraire tout » (#3061) : le test passait `/home/damien/…` et attendait `Z:\home\damien\…`, faux sur le poste du compte damien où ce dossier est C: (Forgejo #98). Chemin hors du dossier personnel.
 - [x] `test-taskbar-redesign.py` cassé par le correctif de #52 (Forgejo #79) : le test simulait pgrep et xfce4-panel, mais pas gdbus, donc `restart_panel` ne relançait plus la barre. Il ajoute un faux `gdbus` qui la voit sur le bus.
 - [x] Suite complète dans un conteneur non privilégié (Forgejo #80) : `test-host-install.sh` est sauté quand `/proc/sys/fs/binfmt_misc` n'est pas monté, au lieu d'échouer.
 - [x] `test-avahi-printers.py` échouait selon la machine (Forgejo #76) : les faux démons, lancés en arrière-plan, se notaient dans l'ordre de l'ordonnanceur (cupsd avant avahi sur la CI du 302), et un vrai cups-browsed de l'hôte empêchait de lancer le faux. Le test les lance au premier plan, avec un faux `pgrep`.
