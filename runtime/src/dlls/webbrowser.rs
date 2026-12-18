@@ -396,7 +396,6 @@ not_impl_fns!(
     get_Height,
     put_Height,
     get_LocationName,
-    get_LocationURL,
     get_Busy,
     Quit,
     ClientToWindow,
@@ -520,7 +519,9 @@ unsafe fn load(url: &str) -> Result<String, String> {
         return load_resource(rest);
     }
     let path = match strip_scheme(url, "file:") {
-        Some(rest) => file_url_path(rest),
+        // La requête (`?…`) et le fragment (`#…`) ne font pas partie du
+        // chemin (OneDrive : Animation.html?file=…, Forgejo #116).
+        Some(rest) => file_url_path(rest.split(['?', '#']).next().unwrap_or(rest)),
         None if url.as_bytes().get(1) == Some(&b':') || url.starts_with("\\\\") => url.to_string(),
         None => return Err("schéma non servi (seuls about:, file: et res: le sont)".into()),
     };
@@ -531,6 +532,20 @@ fn strip_scheme<'a>(url: &'a str, scheme: &str) -> Option<&'a str> {
     let head = url.get(..scheme.len())?;
     head.eq_ignore_ascii_case(scheme)
         .then(|| &url[scheme.len()..])
+}
+
+/// IWebBrowser2::get_LocationURL : l'adresse de la dernière navigation,
+/// en BSTR (OneDrive la relit juste après Navigate, Forgejo #116).
+#[allow(non_snake_case)]
+unsafe extern "win64" fn get_LocationURL(this: usize, out: *mut usize) -> i32 {
+    if out.is_null() {
+        return 0x8000_4003u32 as i32; // E_POINTER
+    }
+    let b = from(this, SLOT_BROWSER);
+    let url = state(b).url.clone();
+    let w: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    *out = super::oleaut32::sys_alloc_string(w.as_ptr()) as usize;
+    S_OK
 }
 
 /// Chemin Windows d'une adresse file: (RFC 8089) : barres obliques

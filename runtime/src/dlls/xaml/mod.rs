@@ -884,6 +884,9 @@ unsafe fn boxed_text(p: usize) -> Option<String> {
 
 /// IUnknown canonique d'un objet (pour comparer deux pointeurs).
 pub(crate) unsafe fn identity(p: usize) -> usize {
+    if p == 0 {
+        return 0;
+    }
     match query(p, &IID_IUNKNOWN) {
         Some(u) => {
             release(u);
@@ -1190,7 +1193,7 @@ fn collection(c: &Call) -> Option<i32> {
 fn same(a: &Val, b: &Val) -> bool {
     match (a, b) {
         (Val::Obj(x), Val::Obj(y)) => {
-            x == y || unsafe {
+            x == y || (*x != 0 && *y != 0 && unsafe {
                 // Même objet vu par deux interfaces.
                 match (query(*x, &IID_IUNKNOWN), query(*y, &IID_IUNKNOWN)) {
                     (Some(p), Some(q)) => {
@@ -1204,7 +1207,7 @@ fn same(a: &Val, b: &Val) -> bool {
                         false
                     }
                 }
-            }
+            })
         }
         (Val::Str(_), Val::Str(_)) => a.text() == b.text(),
         (Val::Raw(x), Val::Raw(y)) => x == y,

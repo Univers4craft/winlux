@@ -646,3 +646,8 @@ pub fn call(c: &Call) -> i32 {
 pub fn dp_default_for_tests(dp: usize) -> Val {
     dp_default(dp)
 }
+
+#[cfg(test)]
+pub fn dp_set_for_tests(o: &'static Obj, dp: usize, v: Val) {
+    dp_set(o, dp, Some(v))
+}

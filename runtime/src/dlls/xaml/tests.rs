@@ -321,3 +321,13 @@ fn reference_faible_d_un_objet_xaml() {
         assert_eq!(back, grid.iface_ptr("Windows.UI.Xaml.IUIElement").unwrap());
     }
 }
+
+#[test]
+fn setvalue_sur_une_propriete_integree_sans_valeur() {
+    // Propriété de dépendance d'une classe (sans métadonnées) : l'ancienne
+    // valeur est un objet nul, que la comparaison doit accepter.
+    let grid = new_instance("Windows.UI.Xaml.Controls.Grid", 0);
+    let dp = new_instance("Windows.UI.Xaml.DependencyProperty", 0);
+    classes::dp_set_for_tests(grid, dp.default_ptr(), Val::Obj(0));
+    classes::dp_set_for_tests(grid, dp.default_ptr(), Val::Raw(vec![1, 0, 0, 0]));
+}
