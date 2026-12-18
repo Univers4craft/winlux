@@ -8,7 +8,7 @@ HERE = Path(__file__).resolve().parent
 personalize = runpy.run_path(str(HERE / "winlux-personalize.py"), run_name="personalize_test")
 compact = personalize["compact_panel_css"]
 start, end = personalize["COMPACT"], personalize["END_COMPACT"]
-rule = ".xfce4-panel button { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; }"
+rule = ".xfce4-panel button { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; } .xfce4-panel label { font-size: 8pt; }"
 
 with tempfile.TemporaryDirectory() as folder:
     css = Path(folder) / "gtk.css"

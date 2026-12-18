@@ -196,7 +196,9 @@ def compact_panel_css(size,path=None):
     Le bloc « Winlux panel » de ~/.config/gtk-3.0/gtk.css donne 4 px de marge
     et 4 px de retrait en haut et en bas à chaque bouton : à 32 px, il restait
     16 px pour l'heure sur deux lignes et la cloche, et la date comme la
-    pastille des notifications étaient coupées. Bloc ajouté à la fin du même
+    pastille des notifications étaient coupées. En barre flottante, la capsule
+    n'a que 23 px : les textes de la barre passent aussi à 8 points pour que
+    l'heure et la date y tiennent. Bloc ajouté à la fin du même
     fichier (même priorité, déclaré après, il l'emporte) et retiré aux autres
     tailles. Renvoie True si le fichier a changé : GTK ne relit pas ce
     fichier, la barre doit être relancée."""
@@ -206,7 +208,7 @@ def compact_panel_css(size,path=None):
     except (OSError,UnicodeDecodeError): return False
     new=re.sub(r"\n?"+re.escape(COMPACT)+r".*?"+re.escape(END_COMPACT)+r"\n?","\n",old,flags=re.S).rstrip("\n")
     if str(size)=="32":
-        new+=("\n" if new else "")+COMPACT+"\n.xfce4-panel button { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; }\n"+END_COMPACT
+        new+=("\n" if new else "")+COMPACT+"\n.xfce4-panel button { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; } .xfce4-panel label { font-size: 8pt; }\n"+END_COMPACT
     new=new+"\n" if new else ""
     if new==old: return False
     path.parent.mkdir(parents=True,exist_ok=True)

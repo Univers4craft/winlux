@@ -390,7 +390,7 @@ if panel_css.is_file():
         current = panel_css.read_text(encoding="utf-8")
         updated = re.sub(r"\n?" + re.escape(start) + r".*?" + re.escape(end) + r"\n?", "\n", current, flags=re.S).rstrip("\n")
         if size == "32":
-            updated += "\n" + start + "\n.xfce4-panel button { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; }\n" + end
+            updated += "\n" + start + "\n.xfce4-panel button { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; } .xfce4-panel label { font-size: 8pt; }\n" + end
         updated += "\n"
         if updated != current:
             temporary = panel_css.with_suffix(".css.tmp")
