@@ -3,6 +3,8 @@
 # Node ni MinGW : le dépôt est cloné à la main et les tests tournent dans
 # l'image winlux-ci:24.04 (ci/forgejo/Dockerfile, mêmes paquets que la CI
 # GitHub). L'image est reconstruite quand son Dockerfile change.
+# Rangé dans .github/workflows : dès qu'un dossier .forgejo/workflows existe,
+# Forgejo ignore .github/workflows, et ci.yml et release.yml ne tourneraient plus.
 #
 # Le 302 a saturé deux fois le 18/12 (charge 124 sur 40 cœurs) : les
 # tâches passent en parallèle (runner ci : capacity 6) et chaque suite
