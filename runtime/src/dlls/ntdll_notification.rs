@@ -16,7 +16,6 @@ use std::sync::Mutex;
 const STATUS_SUCCESS: u32 = 0;
 const STATUS_INVALID_PARAMETER: u32 = 0xC000_000D;
 pub const REASON_LOADED: u32 = 1;
-pub const REASON_UNLOADED: u32 = 2;
 
 /// Rappels inscrits : (témoin, fonction, contexte).
 static CALLBACKS: Mutex<Vec<(usize, usize, usize)>> = Mutex::new(Vec::new());
