@@ -5984,6 +5984,10 @@ fn frame_kind(style: u32, ex_style: u32) -> Option<u8> {
     match popup_decorations(style) {
         Some(0) => None,
         Some(_) => Some(gui::FRAME_BORDER),
+        // Palette fixe : la vraie fenêtre perd sa poignée, comme FRAME_FIXED.
+        None if captioned_tool_window(style, ex_style) && fixed_size_frame(style) => {
+            Some(gui::FRAME_TOOL_FIXED)
+        }
         None if captioned_tool_window(style, ex_style) => Some(gui::FRAME_TOOL),
         // Même cadre que celui que la fenêtre recevra : une fenêtre fixe
         // perd la poignée de redimensionnement (set_resizable), son bas
@@ -6098,6 +6102,8 @@ mod tests {
         assert_eq!(frame_kind(0x00C9_0000, 0), Some(gui::FRAME_NORMAL));
         // Palette flottante : reste une fenêtre outil.
         assert_eq!(frame_kind(0x02CC_0000, 0x0001_0180), Some(gui::FRAME_TOOL));
+        // Palette sans WS_THICKFRAME (palette_suite « outil ») : pas de poignée.
+        assert_eq!(frame_kind(0x00C8_0000, 0x0000_0080), Some(gui::FRAME_TOOL_FIXED));
     }
 
     /// #1761 : une palette flottante (WS_CAPTION + WS_EX_TOOLWINDOW) est une

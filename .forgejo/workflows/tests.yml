@@ -1,0 +1,39 @@
+# Suite complète de tests (scripts/test-all.sh) sur le Forgejo local de
+# damien (conteneur 302, runner « linux302 » en mode hôte). Le runner n'a ni
+# Node ni MinGW : le dépôt est cloné à la main et les tests tournent dans
+# l'image winlux-ci:24.04 (ci/forgejo/Dockerfile, mêmes paquets que la CI
+# GitHub). L'image est reconstruite quand son Dockerfile change.
+name: Tests
+on:
+  push:
+  workflow_dispatch:
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: linux302
+    timeout-minutes: 120
+    steps:
+      - name: Récupérer le dépôt
+        env:
+          JETON: ${{ github.token }}
+        run: |
+          rm -rf src && mkdir src && cd src
+          git init -q
+          git fetch -q --depth 1 "http://jeton:${JETON}@192.168.1.78:3000/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+          git log --oneline -1
+      - name: Image de CI
+        run: |
+          cd src
+          tag=winlux-ci:$(sha256sum ci/forgejo/Dockerfile | cut -c1-12)
+          docker image inspect "$tag" >/dev/null 2>&1 || docker build -q -t "$tag" -f ci/forgejo/Dockerfile ci/forgejo
+          echo "IMAGE=$tag" >> "$GITHUB_ENV"
+      - name: Suite complète (scripts/test-all.sh)
+        run: |
+          docker volume create winlux-cargo >/dev/null
+          docker run --rm -u 0 -v winlux-cargo:/r "$IMAGE" chown -R 1001:1001 /r
+          docker run --rm --init --shm-size=2g -e CARGO_BUILD_JOBS=16 \
+            -v "$PWD/src:/src" -v winlux-cargo:/home/ci/.cargo/registry \
+            "$IMAGE" sh scripts/test-all.sh
