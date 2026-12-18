@@ -180,7 +180,7 @@ with tempfile.TemporaryDirectory() as temporary:
 print("Les deux portables de damien : profil et éléments à installer")
 
 
-def machine(base, vendor, product, pci_list, usb_list, inputs):
+def machine(base, vendor, product, pci_list, usb_list, inputs, files=()):
     hw = base / "hw"
     sysfs = hw / "sys"
     drivers = sysfs / "bus/pci/drivers"
@@ -191,12 +191,13 @@ def machine(base, vendor, product, pci_list, usb_list, inputs):
         if driver:
             (drivers / driver).mkdir(parents=True, exist_ok=True)
             (d / "driver").symlink_to(drivers / driver)
-    for number, (ident, cls, driver) in enumerate(usb_list, 1):
+    for number, (ident, cls, driver, *protocol) in enumerate(usb_list, 1):
         d = sysfs / f"bus/usb/devices/1-{number}"
         v, p = ident.split(":")
         write(d / "idVendor", v); write(d / "idProduct", p)
         i = sysfs / f"bus/usb/devices/1-{number}:1.0"
         write(i / "bInterfaceClass", cls)
+        write(i / "bInterfaceProtocol", protocol[0] if protocol else "00")
         if driver:
             (sysfs / "bus/usb/drivers" / driver).mkdir(parents=True, exist_ok=True)
             (i / "driver").symlink_to(sysfs / "bus/usb/drivers" / driver)
@@ -209,6 +210,8 @@ def machine(base, vendor, product, pci_list, usb_list, inputs):
     write(hw / "proc/bus/input/devices", "".join(f'N: Name="{n}"\n\n' for n in inputs))
     write(hw / "proc/asound/cards", " 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n")
     write(hw / "var/lib/dpkg/status", "Package: hello\nStatus: install ok installed\n")
+    for name in files:
+        write(hw / name.lstrip("/"), "")
     return json.loads(run(SCRIPTS / "winlux-hardware-check.py", "--json",
                           env={"WINLUX_HW_ROOT": str(hw), "WINLUX_KERNEL_RELEASE": RELEASE, "WINLUX_KERNEL_LOG": "/dev/null",
                                "WINLUX_LANG": "fr", "PATH": "/nonexistent"}).stdout)
@@ -246,6 +249,28 @@ with tempfile.TemporaryDirectory() as temporary:
               env={"WINLUX_HW_ROOT": str(Path(temporary) / "hw"), "WINLUX_KERNEL_RELEASE": RELEASE, "WINLUX_KERNEL_LOG": "/dev/null",
                    "PATH": "/nonexistent"}).stdout.split()
     ok(out == acer["recommend"], "--items : un élément winlux-drivers par ligne (pour l'installateur)")
+
+# Appareils USB servis par une application (#3477) : téléphone MTP, lecteur de
+# cartes à puce, imprimante IPP sur USB, lecteur d'empreintes, DFU.
+APP_USB = [("8086:a0e8", "03", "usbhid"), ("18d1:4ee1", "06", None), ("08e6:3437", "0b", None),
+           ("03f0:2c2a", "07", None, "04"), ("06cb:00bd", "ff", None), ("0483:df11", "fe", None)]
+with tempfile.TemporaryDirectory() as temporary:
+    report = machine(Path(temporary), "LENOVO", "ThinkPad T14", [("0000:00:02.0", "0x030000", "8086:9a49", "i915")],
+                     APP_USB, ["SYNA8004:00 06CB:CE8B Touchpad"], files=["/usr/libexec/gvfsd-mtp", "/usr/sbin/ipp-usb"])
+    lost = {d["id"]: d for d in report["unsupported"]}
+    served = {d["id"]: d["driver"] for d in report["devices"] if d["bus"] == "usb"}
+    ok("18d1:4ee1" not in lost and served["18d1:4ee1"] == "gvfs (MTP/PTP)", "téléphone MTP servi par gvfs : pas « sans pilote »")
+    ok("03f0:2c2a" not in lost and served["03f0:2c2a"] == "ipp-usb", "imprimante IPP sur USB servie par ipp-usb")
+    ok("0483:df11" not in lost, "interface DFU seule : pas un problème")
+    ok(lost.get("08e6:3437", {}).get("app") == "smartcard" and "pcscd" in lost["08e6:3437"]["reason"],
+       "lecteur de cartes à puce sans pcscd : signalé avec la bonne raison")
+    ok(lost.get("06cb:00bd", {}).get("app") == "fingerprint", "lecteur d'empreintes sans fprintd : signalé, pas de pilote du noyau demandé")
+    ok("modules" not in report["recommend"] and "fingerprint" in report["recommend"],
+       "aucun « pilotes complets » pour un appareil servi par une application ; fprintd recommandé")
+with tempfile.TemporaryDirectory() as temporary:
+    report = machine(Path(temporary), "LENOVO", "ThinkPad T14", [], APP_USB + [("1234:5678", "ff", None)], [])
+    ok("1234:5678" in {d["id"] for d in report["unsupported"]} and "modules" in report["recommend"],
+       "appareil vendeur inconnu sans pilote : toujours signalé, pilotes complets proposés")
 
 print("Rotation automatique (winlux-rotation)")
 rotation = runpy.run_path(str(SCRIPTS / "winlux-rotation.py"), run_name="winlux_rotation")
