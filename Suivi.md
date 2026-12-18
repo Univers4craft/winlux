@@ -16,7 +16,9 @@
 ### Priorité IMMÉDIATE (★★★★★)
 
 - [x] **TaskDialog sous un gestionnaire de fenêtres** : la boîte prenait la taille de sa zone client avant que le cadre soit connu, et le cadre posé ensuite coupait la rangée des boutons (boîte de OneDrive lancé en root, Forgejo #53). `relayout` prend le cadre d'AdjustWindowRectEx tant qu'il n'est pas appris ; programme d'essai `testexe/src/bin/taskdialog_texte.rs`. Vérifié dans la VM live v0.2.21.
-- [ ] **OneDrive.exe : interface** : OneDrive démarre jusqu'à son interface (React Native sur WinUI 2, `Microsoft.UI.Xaml.dll` déclarée dans le manifeste de FileSyncRNWin32Lib.dll) et s'arrête faute du cadre XAML du système (`Windows.UI.Core.CoreWindow`, `Windows.UI.Xaml`, îlots XAML) : chantier lourd, décision de damien attendue (cadre XAML, ou intégration OneDrive native de Winlux).
+- [ ] **OneDrive.exe : couche XAML** (décision de damien du 18/12/2026, Forgejo #46) : écrire Windows.UI.Xaml (Application, îlots XAML, arbre, mise en page, rendu par Windows.UI.Composition, saisie) jusqu'à la fenêtre de connexion de OneDrive, par étapes vérifiables.
+  - [x] Classes déclarées dans le manifeste d'une DLL chargée (WinUI 2 de FileSyncRNWin32Lib.dll, Forgejo #82).
+  - [ ] `Windows.UI.Xaml.Application` (IApplicationFactory, classe composable), puis `Windows.UI.Core.CoreWindow`.
 - [x] **Localisation multilingue** : Module i18n (locale.rs) avec 150 chaînes en FR/EN/ES/DE. Page Localisation dans Paramètres (langue, clavier, fuseau horaire).
 - [x] **Interface multilingue** : Remplacement des chaînes françaises par `tr()` dans desktop.rs, explorer.rs, wm.rs, settings.rs.
 - [x] **Actions contrôle localisation** : winlux-control.sh gère lang-*/keyboard-*/tz-*, 8 dispositions clavier, locale.conf.
