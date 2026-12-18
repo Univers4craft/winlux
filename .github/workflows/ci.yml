@@ -277,6 +277,9 @@ jobs:
       - name: Vérifier le signalement de problèmes (masquage, modèle, relais)
         run: python3 -B scripts/test-report.py
 
+      - name: Vérifier que la fenêtre de signalement tient dans l'écran
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-report-hauteur.py
+
       - name: Vérifier l'envoi automatique des plantages (file, anonymisation, dédoublonnage)
         run: python3 -B scripts/test-report-auto.py
 
