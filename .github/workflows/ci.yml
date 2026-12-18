@@ -461,6 +461,7 @@ jobs:
           sh scripts/test-install-safety.sh
           sh scripts/test-network.sh
           sh scripts/test-control.sh
+          sh scripts/test-sysupdate-hors-ligne.sh
           python3 -B scripts/test-control-status-cost.py
           python3 -B scripts/test-second-session-taskbar.py
           python3 -B scripts/test-tray-serve.py
