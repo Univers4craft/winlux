@@ -92,7 +92,13 @@ restart_panel() {
     fi
     old=" $(pgrep -u "$uid" -x xfce4-panel | tr '\n' ' ') "
     if ! have gdbus || panel_on_bus; then
-        xfce4-panel -r >/dev/null 2>&1 || true
+        # Sans barre à relancer, xfce4-panel -r peut rester au premier plan
+        # (Forgejo #186) : 15 s au plus.
+        if have timeout; then
+            timeout 15 xfce4-panel -r >/dev/null 2>&1 || true
+        else
+            xfce4-panel -r >/dev/null 2>&1 || true
+        fi
     fi
     last= stable=0
     for attempt in $(seq 1 50); do

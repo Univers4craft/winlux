@@ -248,7 +248,7 @@ def align(how, conf=""):
                             env={**os.environ, "PATH": f"{fake}:/usr/bin:/bin", "WINLUX_CONTROL_ROOT": str(work / "root"),
                                  "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "WINLUX_CONTROL_NO_STATUS": "1",
                                  "WINLUX_ROOT_SOCKET": str(work / "absent.sock"), "FAKE_XFCONF": str(store),
-                                 "FAKE_XFCONF_LOG": str(log)}, capture_output=True, text=True, timeout=60)
+                                 "FAKE_XFCONF_LOG": str(log)}, capture_output=True, text=True, timeout=180)
     data = json.loads(store.read_text())
     return result, " ".join(data["/panels/panel-1/plugin-ids"]), data
 
