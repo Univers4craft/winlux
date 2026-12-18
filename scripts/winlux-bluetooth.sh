@@ -54,7 +54,8 @@ status() {
             printf 'adapter=%s\n' "$(printf '%s\n' "$show" | sed -n 's/^[[:space:]]*Alias: //p' | head -n 1 | clean)"
             powered=0; printf '%s\n' "$show" | grep -q 'Powered: yes' && powered=1
             discovering=0; printf '%s\n' "$show" | grep -q 'Discovering: yes' && discovering=1
-            printf 'powered=%s\ndiscovering=%s\n' "$powered" "$discovering"
+            discoverable=0; printf '%s\n' "$show" | grep -q 'Discoverable: yes' && discoverable=1
+            printf 'powered=%s\ndiscovering=%s\ndiscoverable=%s\n' "$powered" "$discovering" "$discoverable"
             connected=0
             for mac in $(query devices 2>/dev/null | awk '$1 == "Device" { print $2 }' | head -n 12); do
                 valid_mac "$mac" || continue
