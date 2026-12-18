@@ -1734,9 +1734,13 @@ pub unsafe extern "win64" fn change_service_config2_w(
     if let Err(e) = service_record(service, |_| ()) {
         return fail(e);
     }
+    // Niveaux de Learn : 1 à 9 (dont SERVICE_CONFIG_SERVICE_SID_INFO,
+    // REQUIRED_PRIVILEGES_INFO, PRESHUTDOWN_INFO, TRIGGER_INFO) et 12
+    // (LAUNCH_PROTECTED). OneDriveSetup.exe en pose deux à la création de
+    // son service et annule l'installation sur ERROR_INVALID_LEVEL (#3471).
     match level {
-        1..=3 if info != 0 => 1,
-        1..=3 => fail(ERROR_INVALID_PARAMETER as u32),
+        1..=9 | 12 if info != 0 => 1,
+        1..=9 | 12 => fail(ERROR_INVALID_PARAMETER as u32),
         _ => fail(ERROR_INVALID_LEVEL),
     }
 }
@@ -2400,6 +2404,21 @@ mod tests {
                 assert_eq!(
                     u32::from_le_bytes(status[4..8].try_into().unwrap()),
                     SERVICE_RUNNING
+                );
+                // #3471 : niveaux de ChangeServiceConfig2W documentés (ici
+                // SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, 6) acceptés.
+                let info = [0u8; 8];
+                assert_eq!(
+                    change_service_config2_w(service, 6, info.as_ptr() as usize),
+                    1
+                );
+                assert_eq!(
+                    change_service_config2_w(service, 12, info.as_ptr() as usize),
+                    1
+                );
+                assert_eq!(
+                    change_service_config2_w(service, 10, info.as_ptr() as usize),
+                    0
                 );
                 // Jamais supprimé, ni recréé par un installeur.
                 assert_eq!(delete_service(service), 0);
