@@ -3,6 +3,11 @@
 # Node ni MinGW : le dépôt est cloné à la main et les tests tournent dans
 # l'image winlux-ci:24.04 (ci/forgejo/Dockerfile, mêmes paquets que la CI
 # GitHub). L'image est reconstruite quand son Dockerfile change.
+#
+# Le 302 a saturé le 18/12 (charge 124 sur 40 cœurs, Forgejo muet) : le
+# runner ci n'y prend qu'une tâche à la fois (capacity: 1), la suite tourne
+# avec 16 processeurs et 8 compilations au plus, et sa mémoire est bornée
+# pour laisser toujours 3 Go libres au conteneur (demande de damien).
 name: Tests
 on:
   push:
@@ -32,8 +37,19 @@ jobs:
           echo "IMAGE=$tag" >> "$GITHUB_ENV"
       - name: Suite complète (scripts/test-all.sh)
         run: |
+          # 3 Go toujours libres sur le 302 ; la suite a besoin d'au moins
+          # 4 Go. On attend jusqu'à 30 min qu'il y ait de la place.
+          libre() { awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo; }
+          for i in $(seq 1 60); do
+            test "$(libre)" -ge 7168 && break
+            echo "Mémoire disponible $(libre) Mo : attente (3 Go réservés)"; sleep 30
+          done
+          test "$(libre)" -ge 7168 || { echo "Moins de 7 Go disponibles : suite différée"; exit 1; }
+          borne=$(( $(libre) - 3072 )); test "$borne" -le 10240 || borne=10240
+          echo "Mémoire de la suite bornée à ${borne} Mo"
           docker volume create winlux-cargo >/dev/null
           docker run --rm -u 0 -v winlux-cargo:/r "$IMAGE" chown -R 1001:1001 /r
-          docker run --rm --init --shm-size=2g -e CARGO_BUILD_JOBS=16 \
+          docker run --rm --init --shm-size=2g --cpus=16 --memory="${borne}m" --memory-swap="${borne}m" \
+            -e CARGO_BUILD_JOBS=8 -e RUST_TEST_THREADS=8 \
             -v "$PWD/src:/src" -v winlux-cargo:/home/ci/.cargo/registry \
             "$IMAGE" sh scripts/test-all.sh
