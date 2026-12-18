@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Seed native desktop defaults once; retain personal configuration afterwards."""
 from pathlib import Path
+import json
 import os
 import re
 import shutil
@@ -376,6 +377,26 @@ if panel_css_source.is_file() and panel_css.is_file():
                 temporary.write_text(updated, encoding="utf-8")
                 temporary.replace(panel_css)
     except (OSError, UnicodeDecodeError, ValueError):
+        pass
+# Barre « Petite » (#58) : le bloc compact de winlux-personalize (boutons sans
+# marge verticale) suit la taille enregistrée, avant le lancement de la barre.
+if panel_css.is_file():
+    try:
+        size = str(json.loads((home / ".config/winlux/appearance.json").read_text(encoding="utf-8")).get("panel-size", ""))
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError):
+        size = ""
+    try:
+        start, end = "/* Winlux compact panel */", "/* End Winlux compact panel */"
+        current = panel_css.read_text(encoding="utf-8")
+        updated = re.sub(r"\n?" + re.escape(start) + r".*?" + re.escape(end) + r"\n?", "\n", current, flags=re.S).rstrip("\n")
+        if size == "32":
+            updated += "\n" + start + "\n.xfce4-panel button { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; }\n" + end
+        updated += "\n"
+        if updated != current:
+            temporary = panel_css.with_suffix(".css.tmp")
+            temporary.write_text(updated, encoding="utf-8")
+            temporary.replace(panel_css)
+    except (OSError, UnicodeDecodeError):
         pass
 # xfce4-genmon-plugin 4.2+ (Ubuntu 26.04) lit sa configuration dans xfconf
 # (/plugins/plugin-N/command...) et ignore les anciens genmon-N.rc : sans ces
