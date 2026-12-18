@@ -56,6 +56,14 @@ micrologiciel Insyde : « No Bootable Device », menu F12 vide) ne démarrait pa
 le système installé. La spécification UEFI (2.10, section 3.1.2) prévoit bien
 cette recherche par défaut sur les supports fixes comme amovibles, mais tous
 les micrologiciels ne la font pas : l'entrée de démarrage reste nécessaire.
+Autre limite du mode mixte : le noyau 7.0 passe au micrologiciel des adresses
+tronquées à 32 bits. Dès qu'une partie de la mémoire se trouve au-delà de
+4 Gio, les variables UEFI échouent (`efivars: get_next_variable:
+status=8000000000000002`, efivarfs vide) et l'entrée ne peut pas être créée
+(reproduit sous QEMU : 2 Go ou 3 Go sous 4 Gio fonctionnent, 3 Go en q35 non).
+Les menus UEFI 32 bits de la clé ajoutent donc `mem=4G` : la session live
+perd la mémoire placée au-delà de 4 Gio, le système installé la garde
+(Forgejo #90).
 Sur une partition partagée avec Windows, l'installateur pose
 `EFI/winlux/grubia32.efi` et son entrée de démarrage.
 
