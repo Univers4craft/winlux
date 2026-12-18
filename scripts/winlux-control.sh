@@ -99,6 +99,15 @@ restart_panel() {
     done
     setsid -f xfce4-panel --disable-wm-check </dev/null >/dev/null 2>&1 || true
 }
+# La barre répond-elle sur le bus de session ? Le processus xfce4-panel
+# existe un moment avant de prendre son nom org.xfce.Panel : un
+# « xfce4-panel --plugin-event » envoyé entre les deux ouvrait la boîte
+# « Impossible d'envoyer un message D-Bus » au démarrage de la session.
+panel_on_bus() {
+    have gdbus || return 1
+    gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.NameHasOwner --timeout 2 org.xfce.Panel 2>/dev/null | grep -q true
+}
 trust_desktop() {
     chmod 755 "$1" || return
     if have gio; then gio set -t string "$1" metadata::trusted true 2>/dev/null || true; fi
@@ -700,8 +709,10 @@ perform() {
                 # sans attendre sa période de 2 s, juste avant d'étirer ou non
                 # le séparateur 3 : les deux changements arrivent ensemble.
                 save "$config/preferences.conf" TASKBAR_ALIGN "$alignment"
+                # Seulement si la barre est déjà sur le bus : celle qui démarre
+                # lit l'alignement enregistré ci-dessus d'elle-même.
                 if test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-3/expand 2>/dev/null || true)" != "$expand" &&
-                    pgrep -u "$(id -u)" -x xfce4-panel >/dev/null 2>&1; then
+                    panel_on_bus; then
                     # La sortie déposée par le service résident date de
                     # l'alignement précédent (1 px à gauche) : servie telle
                     # quelle, le groupe sautait le temps du calcul suivant
