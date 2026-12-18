@@ -237,6 +237,26 @@ unsafe fn queue_for_current_thread() -> *mut Queue {
     q
 }
 
+/// Remet `handler` (délégué sans argument, Invoke à l'emplacement 3) à la
+/// file du thread `thread`, créée s'il s'agit du thread courant. Sert au
+/// CoreDispatcher de la couche XAML (Forgejo #46).
+pub(crate) unsafe fn post_to_thread(thread: u32, handler: usize) -> bool {
+    let q = if thread == tid() {
+        queue_for_current_thread()
+    } else {
+        match lock(by_thread()).get(&thread) {
+            Some(&q) => q as *mut Queue,
+            None => return false,
+        }
+    };
+    enqueue(q, handler)
+}
+
+/// Identifiant du thread courant, comme le voient les files.
+pub(crate) fn current_thread() -> u32 {
+    tid()
+}
+
 unsafe fn enqueue(q: *mut Queue, handler: usize) -> bool {
     if handler == 0 || (*q).hwnd == 0 || (*q).shut.load(Ordering::Acquire) {
         return false;

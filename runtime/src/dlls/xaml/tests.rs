@@ -1,0 +1,261 @@
+//! Essais du moteur d'objets XAML : appels par les vtables, comme le
+//! ferait un programme.
+
+use super::*;
+
+type Qi = unsafe extern "win64" fn(usize, *const Guid, *mut usize) -> i32;
+type Rel = unsafe extern "win64" fn(usize) -> u32;
+
+unsafe fn slot(p: usize, k: usize) -> usize {
+    *((*(p as *const usize)) as *const usize).add(k)
+}
+
+unsafe fn qi(p: usize, iface: &str) -> usize {
+    let iid = table::get().iface(iface).unwrap().iid;
+    let f: Qi = std::mem::transmute(slot(p, 0));
+    let mut out = 0;
+    assert_eq!(f(p, &iid, &mut out), 0, "{iface}");
+    out
+}
+
+unsafe fn rel(p: usize) -> u32 {
+    let f: Rel = std::mem::transmute(slot(p, 2));
+    f(p)
+}
+
+fn method_slot(iface: &str, name: &str) -> usize {
+    let i = table::get().iface(iface).unwrap();
+    6 + i.methods.iter().position(|m| m.name == name).unwrap()
+}
+
+#[test]
+fn objet_xaml_par_les_vtables() {
+    unsafe {
+        let iid = table::get().iface(classes::ACTIVATION_FACTORY).unwrap().iid;
+        let mut fac = 0usize;
+        let hr = activation_factory(
+            "Windows.UI.Xaml.Media.SolidColorBrush",
+            &iid as *const Guid as *const u8,
+            &mut fac,
+        );
+        assert_eq!(hr, Some(0));
+        // ActivateInstance
+        let f: unsafe extern "win64" fn(usize, *mut usize) -> i32 = std::mem::transmute(slot(fac, 6));
+        let mut brush = 0usize;
+        assert_eq!(f(fac, &mut brush), 0);
+        assert_ne!(brush, 0);
+        let scb = qi(brush, "Windows.UI.Xaml.Media.ISolidColorBrush");
+        // put_Color / get_Color : struct de 4 octets passée par valeur.
+        let put: unsafe extern "win64" fn(usize, u32) -> i32 =
+            std::mem::transmute(slot(scb, method_slot("Windows.UI.Xaml.Media.ISolidColorBrush", "put_Color")));
+        let get: unsafe extern "win64" fn(usize, *mut u32) -> i32 =
+            std::mem::transmute(slot(scb, method_slot("Windows.UI.Xaml.Media.ISolidColorBrush", "get_Color")));
+        assert_eq!(put(scb, 0xFF11_2233), 0);
+        let mut c = 0u32;
+        assert_eq!(get(scb, &mut c), 0);
+        assert_eq!(c, 0xFF11_2233);
+        // Propriété flottante héritée (IBrush.Opacity, f64 en xmm1).
+        let br = qi(brush, "Windows.UI.Xaml.Media.IBrush");
+        let put_o: unsafe extern "win64" fn(usize, f64) -> i32 =
+            std::mem::transmute(slot(br, method_slot("Windows.UI.Xaml.Media.IBrush", "put_Opacity")));
+        let get_o: unsafe extern "win64" fn(usize, *mut f64) -> i32 =
+            std::mem::transmute(slot(br, method_slot("Windows.UI.Xaml.Media.IBrush", "get_Opacity")));
+        assert_eq!(put_o(br, 0.25), 0);
+        let mut o = 0.0f64;
+        assert_eq!(get_o(br, &mut o), 0);
+        assert_eq!(o, 0.25);
+        // Nom de classe.
+        let name: unsafe extern "win64" fn(usize, *mut usize) -> i32 = std::mem::transmute(slot(br, 4));
+        let mut h = 0usize;
+        assert_eq!(name(br, &mut h), 0);
+        assert_eq!(
+            String::from_utf16_lossy(crate::dlls::electron_win32::hstring_slice(h)),
+            "Windows.UI.Xaml.Media.SolidColorBrush"
+        );
+        rel(br);
+        rel(scb);
+        rel(brush);
+    }
+}
+
+/// Objet extérieur minimal : renvoie tout à l'intérieur.
+#[repr(C)]
+struct Outer {
+    vtbl: *const usize,
+    inner: usize,
+    refs: u32,
+}
+
+unsafe extern "win64" fn outer_qi(this: usize, iid: *const Guid, out: *mut usize) -> i32 {
+    let o = &mut *(this as *mut Outer);
+    if *iid == IID_IUNKNOWN {
+        o.refs += 1;
+        *out = this;
+        return 0;
+    }
+    let f: Qi = std::mem::transmute(slot(o.inner, 0));
+    f(o.inner, iid, out)
+}
+unsafe extern "win64" fn outer_add(this: usize) -> u32 {
+    let o = &mut *(this as *mut Outer);
+    o.refs += 1;
+    o.refs
+}
+unsafe extern "win64" fn outer_rel(this: usize) -> u32 {
+    let o = &mut *(this as *mut Outer);
+    o.refs -= 1;
+    o.refs
+}
+
+#[test]
+fn application_composee_et_courante() {
+    unsafe {
+        let t = table::get();
+        let fiid = t.iface("Windows.UI.Xaml.IApplicationFactory").unwrap().iid;
+        let mut fac = 0usize;
+        let hr = activation_factory("Windows.UI.Xaml.Application", &fiid as *const Guid as *const u8, &mut fac);
+        assert_eq!(hr, Some(0));
+        let vt: &'static [usize; 3] = Box::leak(Box::new([outer_qi as usize, outer_add as usize, outer_rel as usize]));
+        let outer = Box::leak(Box::new(Outer { vtbl: vt.as_ptr(), inner: 0, refs: 1 }));
+        let op = outer as *mut Outer as usize;
+        let create: unsafe extern "win64" fn(usize, usize, *mut usize, *mut usize) -> i32 =
+            std::mem::transmute(slot(fac, 6));
+        let (mut inner, mut app) = (0usize, 0usize);
+        assert_eq!(create(fac, op, &mut inner, &mut app), 0);
+        assert_ne!(inner, 0);
+        assert_ne!(app, 0);
+        outer.inner = inner;
+        // AddRef sur l'application passe par l'extérieur.
+        let before = outer.refs;
+        let add: Rel = std::mem::transmute(slot(app, 1));
+        add(app);
+        assert_eq!(outer.refs, before + 1);
+        rel(app);
+        // Application.Current rend l'extérieur.
+        let siid = t.iface("Windows.UI.Xaml.IApplicationStatics").unwrap().iid;
+        let mut st = 0usize;
+        let f: Qi = std::mem::transmute(slot(fac, 0));
+        assert_eq!(f(fac, &siid, &mut st), 0);
+        let cur: unsafe extern "win64" fn(usize, *mut usize) -> i32 =
+            std::mem::transmute(slot(st, method_slot("Windows.UI.Xaml.IApplicationStatics", "get_Current")));
+        let mut c = 0usize;
+        assert_eq!(cur(st, &mut c), 0);
+        assert_eq!(c, op);
+    }
+}
+
+#[test]
+fn ressources_de_l_application_jamais_nulles() {
+    unsafe {
+        let app = new_instance("Windows.UI.Xaml.Application", 0);
+        let ia = app.iface_ptr("Windows.UI.Xaml.IApplication").unwrap();
+        let get: unsafe extern "win64" fn(usize, *mut usize) -> i32 =
+            std::mem::transmute(slot(ia, method_slot("Windows.UI.Xaml.IApplication", "get_Resources")));
+        let mut rd = 0usize;
+        assert_eq!(get(ia, &mut rd), 0);
+        assert_ne!(rd, 0);
+        let mut rd2 = 0usize;
+        assert_eq!(get(ia, &mut rd2), 0);
+        assert_eq!(rd, rd2, "la même collection à chaque lecture");
+        // IMap<object, object> : Insert puis Lookup avec une clé chaîne
+        // emballée différente mais de même texte.
+        let m = qi(rd, "Windows.Foundation.Collections.IMap`2<object, object>");
+        let im = "Windows.Foundation.Collections.IMap`2<object, object>";
+        let insert: unsafe extern "win64" fn(usize, usize, usize, *mut u8) -> i32 =
+            std::mem::transmute(slot(m, method_slot(im, "Insert")));
+        let lookup: unsafe extern "win64" fn(usize, usize, *mut usize) -> i32 =
+            std::mem::transmute(slot(m, method_slot(im, "Lookup")));
+        let size: unsafe extern "win64" fn(usize, *mut u32) -> i32 =
+            std::mem::transmute(slot(m, method_slot(im, "get_Size")));
+        let k1 = crate::dlls::property_value::decode("12 0061").unwrap();
+        let k2 = crate::dlls::property_value::decode("12 0061").unwrap();
+        let mut replaced = 9u8;
+        assert_eq!(insert(m, k1, rd, &mut replaced), 0);
+        assert_eq!(replaced, 0);
+        let mut n = 0u32;
+        size(m, &mut n);
+        assert_eq!(n, 1);
+        let mut got = 0usize;
+        assert_eq!(lookup(m, k2, &mut got), 0);
+        assert_eq!(identity(got), identity(rd));
+        rel(got);
+        rel(m);
+    }
+}
+
+static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+unsafe extern "win64" fn cb_qi(this: usize, _iid: *const Guid, out: *mut usize) -> i32 {
+    *out = this;
+    0
+}
+unsafe extern "win64" fn cb_ref(_this: usize) -> u32 {
+    1
+}
+unsafe extern "win64" fn cb_invoke(_this: usize, d: usize, e: usize) -> i32 {
+    assert_ne!(d, 0);
+    assert_ne!(e, 0);
+    CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    0
+}
+
+#[test]
+fn propriete_de_dependance_enregistree() {
+    unsafe {
+        let t = table::get();
+        let fac_of = |class: &str, iface: &str| {
+            let iid = t.iface(iface).unwrap().iid;
+            let mut f = 0usize;
+            assert_eq!(activation_factory(class, &iid as *const Guid as *const u8, &mut f), Some(0));
+            f
+        };
+        // Métadonnées : valeur par défaut (chaîne emballée) et rappel.
+        let pmf = fac_of("Windows.UI.Xaml.PropertyMetadata", "Windows.UI.Xaml.IPropertyMetadataFactory");
+        let vt: &'static [usize; 4] = Box::leak(Box::new([cb_qi as usize, cb_ref as usize, cb_ref as usize, cb_invoke as usize]));
+        let cb = Box::leak(Box::new(vt.as_ptr())) as *mut *const usize as usize;
+        let def = crate::dlls::property_value::decode("12 0064").unwrap();
+        let create: unsafe extern "win64" fn(usize, usize, usize, usize, *mut usize, *mut usize) -> i32 =
+            std::mem::transmute(slot(pmf, method_slot("Windows.UI.Xaml.IPropertyMetadataFactory", "CreateInstanceWithDefaultValueAndCallback")));
+        let (mut inner, mut meta) = (0usize, 0usize);
+        assert_eq!(create(pmf, def, cb, 0, &mut inner, &mut meta), 0);
+        assert_ne!(meta, 0);
+        // Register(nom, type, propriétaire, métadonnées).
+        let dps = fac_of("Windows.UI.Xaml.DependencyProperty", "Windows.UI.Xaml.IDependencyPropertyStatics");
+        let name = new_hstring("Titre");
+        let tn = [new_hstring("String"), 0usize];
+        let register: unsafe extern "win64" fn(usize, usize, *const usize, *const usize, usize, *mut usize) -> i32 =
+            std::mem::transmute(slot(dps, method_slot("Windows.UI.Xaml.IDependencyPropertyStatics", "Register")));
+        let mut dp = 0usize;
+        assert_eq!(register(dps, name, tn.as_ptr(), tn.as_ptr(), meta, &mut dp), 0);
+        assert_ne!(dp, 0);
+        // Un objet XAML : valeur par défaut, puis SetValue qui prévient.
+        let grid = new_instance("Windows.UI.Xaml.Controls.Grid", 0);
+        let d = grid.iface_ptr("Windows.UI.Xaml.IDependencyObject").unwrap();
+        let ido = "Windows.UI.Xaml.IDependencyObject";
+        let get: unsafe extern "win64" fn(usize, usize, *mut usize) -> i32 =
+            std::mem::transmute(slot(d, method_slot(ido, "GetValue")));
+        let set: unsafe extern "win64" fn(usize, usize, usize) -> i32 =
+            std::mem::transmute(slot(d, method_slot(ido, "SetValue")));
+        let mut v = 0usize;
+        assert_eq!(get(d, dp, &mut v), 0);
+        assert_eq!(boxed_text(v).as_deref(), Some("d"));
+        let before = CALLS.load(std::sync::atomic::Ordering::SeqCst);
+        let nv = crate::dlls::property_value::decode("12 0065").unwrap();
+        assert_eq!(set(d, dp, nv), 0);
+        assert_eq!(CALLS.load(std::sync::atomic::Ordering::SeqCst), before + 1);
+        assert_eq!(get(d, dp, &mut v), 0);
+        assert_eq!(boxed_text(v).as_deref(), Some("e"));
+    }
+}
+
+#[test]
+fn zero_emballe_pour_un_booleen_sans_defaut() {
+    let dp = new_instance("Windows.UI.Xaml.DependencyProperty", 0);
+    dp.set_prop("PropertyType", Val::Str(unsafe { new_hstring("Boolean") }));
+    let v = classes::dp_default_for_tests(dp.default_ptr());
+    assert_ne!(v.as_obj(), 0);
+    assert_eq!(
+        unsafe { crate::dlls::property_value::encode(v.as_obj()) }.as_deref(),
+        Some("11 0")
+    );
+}

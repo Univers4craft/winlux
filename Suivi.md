@@ -18,7 +18,11 @@
 - [x] **TaskDialog sous un gestionnaire de fenêtres** : la boîte prenait la taille de sa zone client avant que le cadre soit connu, et le cadre posé ensuite coupait la rangée des boutons (boîte de OneDrive lancé en root, Forgejo #53). `relayout` prend le cadre d'AdjustWindowRectEx tant qu'il n'est pas appris ; programme d'essai `testexe/src/bin/taskdialog_texte.rs`. Vérifié dans la VM live v0.2.21.
 - [ ] **OneDrive.exe : couche XAML** (décision de damien du 18/12/2026, Forgejo #46) : écrire Windows.UI.Xaml (Application, îlots XAML, arbre, mise en page, rendu par Windows.UI.Composition, saisie) jusqu'à la fenêtre de connexion de OneDrive, par étapes vérifiables.
   - [x] Classes déclarées dans le manifeste d'une DLL chargée (WinUI 2 de FileSyncRNWin32Lib.dll, Forgejo #82).
-  - [ ] `Windows.UI.Xaml.Application` (IApplicationFactory, classe composable), puis `Windows.UI.Core.CoreWindow`.
+  - [x] Table des types générée depuis les métadonnées publiques du SDK (`scripts/xaml-table.py`, `scripts/winmd-dump.py`) et moteur d'objets générique (`runtime/src/dlls/xaml/`) : trampolins par rang de vtable, sac de propriétés, événements, IVector/IIterable/IMap, classes composables, `WINLUX_XAML_TRACE=1`.
+  - [x] `Windows.UI.Xaml.Application` (composable, Current), `WindowsXamlManager.InitializeForCurrentThread`, `CoreWindow.GetForCurrentThread`, `CoreDispatcher` (RunAsync par la file du thread), collections jamais nulles (Application.Resources), propriétés de dépendance (Register, GetValue, SetValue, rappels, zéro des types valeur).
+  - [ ] Microsoft.UI.Xaml.dll (WinUI 2) a besoin d'une interface privée de Windows.UI.Xaml (Forgejo #109) : servir nous-mêmes les classes `Microsoft.UI.Xaml.*` du manifeste depuis les métadonnées publiques du paquet NuGet.
+  - [ ] `DesktopWindowXamlSource` et îlot dans la fenêtre de OneDrive.
+  - [ ] WebView2 maison (`webview2.rs`, `scripts/winlux-webview.py`) adapté pour la page de connexion de OneDrive (décision de damien du 18/12/2026 : pas de runtime Microsoft).
 - [x] **Localisation multilingue** : Module i18n (locale.rs) avec 150 chaînes en FR/EN/ES/DE. Page Localisation dans Paramètres (langue, clavier, fuseau horaire).
 - [x] **Interface multilingue** : Remplacement des chaînes françaises par `tr()` dans desktop.rs, explorer.rs, wm.rs, settings.rs.
 - [x] **Actions contrôle localisation** : winlux-control.sh gère lang-*/keyboard-*/tz-*, 8 dispositions clavier, locale.conf.

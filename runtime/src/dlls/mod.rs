@@ -360,6 +360,7 @@ pub mod cryptxml;
 pub mod cldapi;
 pub mod kernel32_differe;
 pub mod ntdll_notification;
+pub mod xaml;
 pub mod winusb;
 pub mod wldap32;
 pub mod wpf_native;
