@@ -752,9 +752,14 @@ fi
 # Fuseau jamais choisi (installateur ≤ v0.2.18 : « timezone » vide, système
 # resté en UTC, une heure de retard à Paris) : celui de la langue installée.
 # Système installé (install-config.json présent, même vide : #433) sans
-# fuseau : celui de sa langue, d'après /etc/default/locale.
-if test -e /etc/winlux/install-config.json && ! test -s /etc/timezone; then
+# fuseau : celui de sa langue, d'après /etc/default/locale. Session live
+# (pas d'install-config.json) : celui de sa langue, le français, sinon
+# l'horloge de la barre restait en UTC, une heure de retard en France (#114).
+if ! test -s /etc/timezone; then
     tz_locale=$(/bin/busybox sed -n 's/^LANG=\([a-zA-Z_]*\).*/\1/p' /etc/default/locale 2>/dev/null | /bin/busybox head -n 1)
+    if test -z "$tz_locale" && ! test -e /etc/winlux/install-config.json && test -d /usr/lib/locale/fr_FR.utf8; then
+        tz_locale=fr_FR
+    fi
     case "$tz_locale" in
         fr_BE) tz=Europe/Brussels ;; fr_CH|de_CH) tz=Europe/Zurich ;; fr_CA|en_CA) tz=America/Toronto ;;
         fr_LU) tz=Europe/Luxembourg ;; fr*) tz=Europe/Paris ;; de_AT) tz=Europe/Vienna ;; de*) tz=Europe/Berlin ;;

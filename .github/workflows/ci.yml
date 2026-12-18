@@ -308,6 +308,9 @@ jobs:
         run: python3 -B scripts/test-installer-drivers.py
       - name: Vérifier la date, l'heure et le fuseau dès l'installation
         run: python3 -B scripts/test-installer-time.py
+
+      - name: Fuseau horaire du live et des systèmes installés
+        run: python3 -B scripts/test-fuseau-live.py
       - name: Vérifier l'entrée de démarrage UEFI « Winlux » (NVRAM) en plus du chemin de secours
         run: python3 -B scripts/test-efi-boot-entry.py
 
