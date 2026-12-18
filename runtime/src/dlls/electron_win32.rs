@@ -1903,6 +1903,9 @@ unsafe extern "win64" fn WindowsSubstring(h: usize, start: u32, out: *mut usize)
 /// Automation) se rabat sur l'API Win32.
 unsafe extern "win64" fn RoGetActivationFactory(class: usize, iid: usize, out: *mut usize) -> i32 {
     let name = String::from_utf16_lossy(hstring_slice(class));
+    if super::xaml::trace_on() {
+        eprintln!("winlux[xaml] RoGetActivationFactory « {name} »");
+    }
     // Fabriques inscrites par le programme (RoRegisterActivationFactories).
     if let Some(hr) =
         super::ole32_lot_c::registered_activation_factory(class, &name, iid as *const u8, out)

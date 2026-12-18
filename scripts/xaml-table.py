@@ -27,6 +27,16 @@ Paramètre : direction puis code, séparés par des virgules.
   e4:Nom énumération, t<taille>:Nom struct.
 La valeur de retour, s'il y en a une, est le dernier paramètre de sortie.
 
+Fichiers lus (métadonnées seules, jamais de code) :
+- Microsoft.Windows.SDK.Contracts 10.0.28000.3231 (api.nuget.org) :
+  Windows.Foundation.FoundationContract.winmd,
+  Windows.Foundation.UniversalApiContract.winmd,
+  Windows.UI.Xaml.Hosting.HostingContract.winmd ;
+- Microsoft.UI.Xaml 2.8.2 (api.nuget.org, sha256 du paquet
+  7dfb0604d4fb16079eeb55dffc3a721da18a9cdd08122a2b99f416496b734384) :
+  lib/uap10.0/Microsoft.UI.Xaml.winmd (sha256
+  50e0eb1786a1e57518ea8c6565accb59ece4f4a7c7edf61acba8e823cdba1dd5).
+
 Calcul des IID des types paramétrés : Microsoft Learn, « Type system
 (C++/WinRT) » et la spécification publique du système de types Windows
 Runtime (signatures pinterface, rc, struct, enum, delegate ; UUID version 5
@@ -44,7 +54,7 @@ spec = importlib.util.spec_from_file_location("winmd_dump", os.path.join(here, "
 wd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wd)
 
-SCOPE = ("Windows.UI.Xaml", "Windows.UI.Core.")
+SCOPE = ("Windows.UI.Xaml", "Windows.UI.Core.", "Microsoft.UI.Xaml")
 
 FOUNDATION_STRUCTS = {
     "Windows.Foundation.Point": 8, "Windows.Foundation.Size": 8, "Windows.Foundation.Rect": 16,

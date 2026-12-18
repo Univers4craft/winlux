@@ -20,17 +20,170 @@ pub fn factory(class: &str, ifaces: Vec<usize>) -> usize {
         .or_insert_with(|| new_object(&format!("factory:{class}"), ifaces, 0).default_ptr())
 }
 
-/// Interfaces privées, absentes des métadonnées publiques, à servir par
-/// un morceau « inconnu » (chaque appel noté, E_NOTIMPL). Vide : essayé
-/// avec {EB24C20B-9816-4AC7-8CFF-36F67A118F4E}, que la bibliothèque WinUI 2
-/// demande à ResourceDictionary, le tas était aussitôt abîmé sans aucun
-/// appel par la vtable ; cette interface sert donc à atteindre les données
-/// internes de l'objet, que Winlux ne peut pas imiter (Forgejo #46).
-const OPAQUE: [Guid; 0] = [];
+/// Interfaces COM d'interopérabilité (en-têtes publics du SDK), dérivées
+/// d'IUnknown seul : servies par [`native_call`].
+/// IDesktopWindowXamlSourceNative (windows.ui.xaml.hosting
+/// .desktopwindowxamlsource.h) : AttachToWindow(HWND), get_WindowHandle.
+const IID_XAML_SOURCE_NATIVE: Guid = crate::dlls::comobj::guid(
+    0x3CBC_F1BF,
+    0x2F76,
+    0x4E9C,
+    [0x96, 0xAB, 0xE8, 0x4B, 0x37, 0x97, 0x25, 0x54],
+);
+/// IDesktopWindowXamlSourceNative2 : en plus, PreTranslateMessage(MSG*,
+/// BOOL*).
+const IID_XAML_SOURCE_NATIVE2: Guid = crate::dlls::comobj::guid(
+    0xE3DC_D8C7,
+    0x3057,
+    0x4692,
+    [0x99, 0xC3, 0x7B, 0x77, 0x20, 0xAF, 0xDA, 0x31],
+);
+
+/// ICoreWindowInterop (corewindow.h) : get_WindowHandle(HWND*),
+/// put_MessageHandled(boolean).
+const IID_CORE_WINDOW_INTEROP: Guid = crate::dlls::comobj::guid(
+    0x45D6_4A29,
+    0xA63E,
+    0x4CB6,
+    [0xB4, 0x98, 0x57, 0x81, 0xD2, 0x98, 0xCB, 0x4F],
+);
+
+/// Note sur {EB24C20B-9816-4AC7-8CFF-36F67A118F4E}, que la bibliothèque
+/// WinUI 2 demande à ResourceDictionary : servie par un morceau
+/// « inconnu », le tas était aussitôt abîmé sans aucun appel par la
+/// vtable. Elle sert donc à atteindre les données internes de l'objet, que
+/// Winlux ne peut pas imiter (Forgejo #109) : elle reste refusée.
 
 /// Interfaces hors table qu'un objet accepte.
 pub fn extra_iface(obj: &Obj, iid: &Guid) -> Option<usize> {
-    OPAQUE.contains(iid).then(|| obj.opaque_ptr(iid))
+    let source = obj.class == "Windows.UI.Xaml.Hosting.DesktopWindowXamlSource"
+        && (*iid == IID_XAML_SOURCE_NATIVE || *iid == IID_XAML_SOURCE_NATIVE2);
+    let core = obj.class == "Windows.UI.Core.CoreWindow" && *iid == IID_CORE_WINDOW_INTEROP;
+    let weak = *iid == crate::dlls::weak_ref::IID_IWEAK_REFERENCE_SOURCE;
+    (source || core || weak).then(|| obj.opaque_ptr(iid))
+}
+
+/// QueryInterface par la vtable, pour la résolution des références
+/// faibles.
+unsafe extern "win64" fn vtable_qi(this: usize, iid: *const u8, out: *mut usize) -> i32 {
+    let f: unsafe extern "win64" fn(usize, *const u8, *mut usize) -> i32 =
+        std::mem::transmute(super::vfn(this, 0));
+    f(this, iid, out)
+}
+
+/// Classe de la fenêtre enfant qui porte un îlot XAML.
+const ISLAND_CLASS: &str = "WinluxXamlIsland";
+
+unsafe extern "win64" fn island_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
+    crate::dlls::gui::def_window_proc(hwnd, msg, wp, lp)
+}
+
+/// Fenêtre enfant de `parent` qui occupe toute sa zone cliente ; sans
+/// parent, fenêtre cachée (celle de la CoreWindow d'un thread XAML).
+unsafe fn island_window(parent: usize) -> usize {
+    crate::dlls::gui::register_class(
+        ISLAND_CLASS,
+        crate::dlls::gui::ClassInfo {
+            wnd_proc: island_proc as *const () as usize,
+            background: 0,
+            instance: 0,
+        },
+    );
+    let r = crate::dlls::gui::window_client_rect(parent).unwrap_or_default();
+    let class: Vec<u16> = ISLAND_CLASS.encode_utf16().chain([0]).collect();
+    crate::dlls::user32::create_window_ex_w(
+        0,
+        class.as_ptr(),
+        class.as_ptr(),
+        if parent != 0 {
+            0x4000_0000 | 0x1000_0000 | 0x0200_0000 // WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN
+        } else {
+            0x8000_0000 // WS_POPUP, jamais affichée
+        },
+        0,
+        0,
+        r.right - r.left,
+        r.bottom - r.top,
+        parent,
+        0,
+        0,
+        std::ptr::null_mut(),
+    )
+}
+
+/// Méthodes des interfaces d'interopérabilité (entrées à partir de 3).
+pub fn native_call(obj: &Obj, iid: &Guid, slot: usize, f: &super::Frame) -> Option<i32> {
+    // IWeakReferenceSource::GetWeakReference(IWeakReference**).
+    if *iid == crate::dlls::weak_ref::IID_IWEAK_REFERENCE_SOURCE {
+        if slot != 3 {
+            return None;
+        }
+        let control = obj.weak.get_or_init(|| {
+            crate::dlls::weak_ref::WeakControl::new(obj.default_ptr(), vtable_qi, obj.refs())
+        });
+        return Some(unsafe { crate::dlls::weak_ref::get_weak_reference(control, f.int(1) as *mut usize) });
+    }
+    let hwnd_of = || obj.prop("@hwnd").and_then(|v| v.as_raw_u64()).unwrap_or(0) as usize;
+    if *iid == IID_CORE_WINDOW_INTEROP {
+        return Some(match slot {
+            3 => {
+                let out = f.int(1) as *mut usize;
+                if out.is_null() {
+                    return Some(crate::dlls::comobj::E_POINTER);
+                }
+                let mut h = hwnd_of();
+                if h == 0 {
+                    h = unsafe { island_window(0) };
+                    obj.set_prop("@hwnd", Val::Raw((h as u64).to_le_bytes().to_vec()));
+                }
+                unsafe { *out = h };
+                S_OK
+            }
+            4 => S_OK,
+            _ => return None,
+        });
+    }
+    if *iid != IID_XAML_SOURCE_NATIVE && *iid != IID_XAML_SOURCE_NATIVE2 {
+        return None;
+    }
+    Some(match slot {
+        // AttachToWindow(HWND parent)
+        3 => {
+            let parent = f.int(1) as usize;
+            if parent == 0 {
+                return Some(crate::dlls::comobj::E_INVALIDARG);
+            }
+            if hwnd_of() != 0 {
+                // Déjà attachée : E_UNEXPECTED, comme le décrit Learn.
+                return Some(0x8000_FFFFu32 as i32);
+            }
+            let h = unsafe { island_window(parent) };
+            if h == 0 {
+                return Some(0x8000_4005u32 as i32); // E_FAIL
+            }
+            obj.set_prop("@hwnd", Val::Raw((h as u64).to_le_bytes().to_vec()));
+            crate::log_info!("xaml", "îlot XAML attaché : fenêtre {h:#x} dans {parent:#x}");
+            S_OK
+        }
+        // get_WindowHandle(HWND*)
+        4 => {
+            let out = f.int(1) as *mut usize;
+            if out.is_null() {
+                return Some(crate::dlls::comobj::E_POINTER);
+            }
+            unsafe { *out = hwnd_of() };
+            S_OK
+        }
+        // PreTranslateMessage(const MSG*, BOOL* result) : rien de traité.
+        5 if *iid == IID_XAML_SOURCE_NATIVE2 => {
+            let out = f.int(2) as *mut i32;
+            if !out.is_null() {
+                unsafe { *out = 0 };
+            }
+            S_OK
+        }
+        _ => return None,
+    })
 }
 
 /// Propriété de dépendance `Classe.NomProperty` : un objet par nom, gardé.
@@ -69,6 +222,12 @@ fn factory_call(c: &Call, class: &str) -> i32 {
         let n = params.len();
         let outer = c.raw(n - 3) as usize;
         let o = new_instance(class, outer);
+        if super::trace_on() {
+            eprintln!(
+                "winlux[xaml] {class} composée : extérieur {outer:#x}, intérieur {:#x}",
+                o.inner_ptr()
+            );
+        }
         created(class, o, c, n - 3);
         if outer != 0 {
             // Le résultat est vu à travers l'extérieur ; l'intérieur reste
@@ -153,6 +312,7 @@ fn init_thread() -> ThreadCore {
     let mut core = CORE.with(|c| c.get());
     if core.manager == 0 {
         let thread = crate::dlls::coremessaging::current_thread();
+        unsafe { crate::dlls::coremessaging::ensure_current_thread_queue() };
         let d = new_instance("Windows.UI.Core.CoreDispatcher", 0);
         d.set_prop("@thread", Val::Raw(thread.to_le_bytes().to_vec()));
         let w = new_instance("Windows.UI.Core.CoreWindow", 0);

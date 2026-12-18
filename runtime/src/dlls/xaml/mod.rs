@@ -131,6 +131,13 @@ pub struct Tear {
     inner: bool,
 }
 
+/// Morceau d'une interface hors table : le morceau, puis son IID.
+#[repr(C)]
+struct NativeTear {
+    tear: Tear,
+    iid: Guid,
+}
+
 /// Valeur d'une propriété ou d'un élément de liste.
 pub enum Val {
     Raw(Vec<u8>),
@@ -177,6 +184,16 @@ impl Val {
             _ => 0,
         }
     }
+    pub fn as_raw_u64(&self) -> Option<u64> {
+        match self {
+            Val::Raw(b) if b.len() <= 8 => {
+                let mut a = [0u8; 8];
+                a[..b.len()].copy_from_slice(b);
+                Some(u64::from_le_bytes(a))
+            }
+            _ => None,
+        }
+    }
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Val::Raw(b) if b.len() == 8 => Some(f64::from_le_bytes(b[..8].try_into().ok()?)),
@@ -214,10 +231,13 @@ pub struct Obj {
     pub outer: usize,
     tears: Vec<Tear>,
     inner_tear: Tear,
-    /// Morceau rendu pour une interface privée inconnue (voir
-    /// `classes::OPAQUE`) : chaque appel est noté et rend E_NOTIMPL.
-    opaque_tear: Tear,
-    opaque_iid: Mutex<Guid>,
+    /// Morceaux des interfaces COM hors table (interopérabilité,
+    /// IWeakReferenceSource), dérivées d'IUnknown seul : servies par
+    /// `classes::native_call`. Un par IID, à adresse fixe.
+    natives: Mutex<Vec<Box<NativeTear>>>,
+    /// Cible des références faibles de l'objet, créée à la première
+    /// demande.
+    pub weak: OnceLock<std::sync::Arc<crate::dlls::weak_ref::WeakControl>>,
     pub state: Mutex<State>,
 }
 
@@ -284,21 +304,14 @@ pub fn new_object(class: &str, ifaces: Vec<usize>, outer: usize) -> &'static Obj
             iface: usize::MAX,
             inner: true,
         },
-        opaque_tear: Tear {
-            vtbl: 0,
-            obj: std::ptr::null(),
-            iface: OPAQUE,
-            inner: false,
-        },
-        opaque_iid: Mutex::new([0; 16]),
+        natives: Mutex::new(Vec::new()),
+        weak: OnceLock::new(),
         state: Mutex::new(State::default()),
     }));
     let p = obj as *const Obj;
     let v = vtable();
     obj.inner_tear.vtbl = v;
     obj.inner_tear.obj = p;
-    obj.opaque_tear.vtbl = v;
-    obj.opaque_tear.obj = p;
     if ifaces.is_empty() {
         obj.tears.push(Tear {
             vtbl: v,
@@ -331,8 +344,22 @@ impl Obj {
     }
     /// Pointeur « interface privée inconnue » pour `iid`.
     pub fn opaque_ptr(&self, iid: &Guid) -> usize {
-        *self.opaque_iid.lock().unwrap_or_else(|e| e.into_inner()) = *iid;
-        &self.opaque_tear as *const Tear as usize
+        let mut n = self.natives.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = n.iter().find(|t| t.iid == *iid) {
+            return &**t as *const NativeTear as usize;
+        }
+        let t = Box::new(NativeTear {
+            tear: Tear {
+                vtbl: vtable(),
+                obj: self as *const Obj,
+                iface: OPAQUE,
+                inner: false,
+            },
+            iid: *iid,
+        });
+        let p = &*t as *const NativeTear as usize;
+        n.push(t);
+        p
     }
     pub fn inner_ptr(&self) -> usize {
         &self.inner_tear as *const Tear as usize
@@ -356,12 +383,20 @@ impl Obj {
             .find(|x| x.iface != usize::MAX && t.ifaces[x.iface].iid == *iid)
             .map(|x| x as *const Tear as usize)
     }
+    pub fn refs(&self) -> &AtomicU32 {
+        &self.refs
+    }
     pub fn add_ref_self(&self) -> u32 {
         self.refs.fetch_add(1, Ordering::AcqRel) + 1
     }
     pub fn release_self(&self) -> u32 {
         let n = self.refs.fetch_sub(1, Ordering::AcqRel) - 1;
         if n == 0 {
+            if let Some(w) = self.weak.get() {
+                if !w.release_last(&self.refs) {
+                    return 0;
+                }
+            }
             // L'objet lui-même reste alloué (un pointeur égaré ne lira pas
             // de mémoire rendue) ; ses valeurs sont libérées.
             let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -542,7 +577,10 @@ extern "win64" fn dispatch(slot: u32, frame: *const Frame) -> i32 {
     // Interface privée : peut-être dérivée d'IUnknown seul, ses entrées
     // 3 à 5 ne sont alors pas celles d'IInspectable. Rien n'est écrit.
     if tear.iface == OPAQUE && slot >= 3 {
-        let iid = *obj.opaque_iid.lock().unwrap_or_else(|e| e.into_inner());
+        let iid = unsafe { (*(this as *const NativeTear)).iid };
+        if let Some(hr) = classes::native_call(obj, &iid, slot, frame) {
+            return hr;
+        }
         not_served(&guid_str(&iid), &format!("entrée {slot}"), &obj.class);
         return E_NOTIMPL;
     }
@@ -566,7 +604,14 @@ extern "win64" fn dispatch(slot: u32, frame: *const Frame) -> i32 {
             }
             match obj.find_iid(iid).or_else(|| classes::extra_iface(obj, iid)) {
                 Some(p) => {
-                    obj.add_ref_self();
+                    // Un morceau d'objet composé délègue AddRef et Release à
+                    // l'extérieur : la référence rendue est donc celle de
+                    // l'extérieur, même demandée par l'intérieur.
+                    if obj.outer != 0 {
+                        add_ref(obj.outer);
+                    } else {
+                        obj.add_ref_self();
+                    }
                     *out = p;
                     S_OK
                 }
@@ -621,11 +666,6 @@ extern "win64" fn dispatch(slot: u32, frame: *const Frame) -> i32 {
             if tear.iface == usize::MAX {
                 return E_NOTIMPL;
             }
-            if tear.iface == OPAQUE {
-                let iid = *obj.opaque_iid.lock().unwrap_or_else(|e| e.into_inner());
-                not_served(&guid_str(&iid), &format!("entrée {slot}"), &obj.class);
-                return E_NOTIMPL;
-            }
             let t = table::get();
             let iface = &t.ifaces[tear.iface];
             let Some(method) = iface.methods.get(slot - 6) else {
@@ -668,7 +708,7 @@ extern "win64" fn dispatch(slot: u32, frame: *const Frame) -> i32 {
 
 /// WINLUX_XAML_TRACE=1 : chaque appel servi par le moteur est écrit sur
 /// la sortie d'erreur.
-fn trace_on() -> bool {
+pub(crate) fn trace_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("WINLUX_XAML_TRACE").is_some_and(|v| v != "0"))
 }
@@ -1201,7 +1241,13 @@ fn new_list(iface: &str, elem: &str, src: &Obj) -> usize {
 
 /// Fabrique d'une classe XAML (RoGetActivationFactory).
 pub fn activation_factory(name: &str, iid: *const u8, out: *mut usize) -> Option<i32> {
-    if !name.starts_with("Windows.UI.Xaml") && !name.starts_with("Windows.UI.Core.") {
+    // Microsoft.UI.Xaml.* : les classes WinUI 2 qu'un programme livre avec
+    // lui sont servies ici plutôt que par sa propre DLL, qui a besoin des
+    // données internes des objets de Windows (Forgejo #109).
+    if !name.starts_with("Windows.UI.Xaml")
+        && !name.starts_with("Windows.UI.Core.")
+        && !name.starts_with("Microsoft.UI.Xaml.")
+    {
         return None;
     }
     let t = table::get();

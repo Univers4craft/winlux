@@ -131,6 +131,17 @@ fn application_composee_et_courante() {
         add(app);
         assert_eq!(outer.refs, before + 1);
         rel(app);
+        // QueryInterface par l'intérieur (ce que fait l'extérieur pour une
+        // interface qu'il n'a pas) : la référence rendue est à l'extérieur,
+        // puisque son Release lui sera délégué.
+        let before = outer.refs;
+        let qi_inner: Qi = std::mem::transmute(slot(inner, 0));
+        let aiid = t.iface("Windows.UI.Xaml.IApplication").unwrap().iid;
+        let mut ia = 0usize;
+        assert_eq!(qi_inner(inner, &aiid, &mut ia), 0);
+        assert_eq!(outer.refs, before + 1);
+        rel(ia);
+        assert_eq!(outer.refs, before);
         // Application.Current rend l'extérieur.
         let siid = t.iface("Windows.UI.Xaml.IApplicationStatics").unwrap().iid;
         let mut st = 0usize;
@@ -258,4 +269,55 @@ fn zero_emballe_pour_un_booleen_sans_defaut() {
         unsafe { crate::dlls::property_value::encode(v.as_obj()) }.as_deref(),
         Some("11 0")
     );
+}
+
+#[test]
+fn source_d_ilot_et_interface_native() {
+    unsafe {
+        let src = new_instance("Windows.UI.Xaml.Hosting.DesktopWindowXamlSource", 0);
+        let p = src.default_ptr();
+        let native = crate::dlls::comobj::guid(0x3CBC_F1BF, 0x2F76, 0x4E9C, [0x96, 0xAB, 0xE8, 0x4B, 0x37, 0x97, 0x25, 0x54]);
+        let f: Qi = std::mem::transmute(slot(p, 0));
+        let mut n = 0usize;
+        assert_eq!(f(p, &native, &mut n), 0);
+        // get_WindowHandle avant AttachToWindow : nul.
+        let get: unsafe extern "win64" fn(usize, *mut usize) -> i32 = std::mem::transmute(slot(n, 4));
+        let mut h = 7usize;
+        assert_eq!(get(n, &mut h), 0);
+        assert_eq!(h, 0);
+        // AttachToWindow(0) refusé.
+        let attach: unsafe extern "win64" fn(usize, usize) -> i32 = std::mem::transmute(slot(n, 3));
+        assert_eq!(attach(n, 0), crate::dlls::comobj::E_INVALIDARG);
+        // put_Content / get_Content par la table.
+        let grid = new_instance("Windows.UI.Xaml.Controls.Grid", 0);
+        let ui = grid.iface_ptr("Windows.UI.Xaml.IUIElement").unwrap();
+        let ids = "Windows.UI.Xaml.Hosting.IDesktopWindowXamlSource";
+        let put: unsafe extern "win64" fn(usize, usize) -> i32 = std::mem::transmute(slot(p, method_slot(ids, "put_Content")));
+        let getc: unsafe extern "win64" fn(usize, *mut usize) -> i32 = std::mem::transmute(slot(p, method_slot(ids, "get_Content")));
+        assert_eq!(put(p, ui), 0);
+        let mut c = 0usize;
+        assert_eq!(getc(p, &mut c), 0);
+        assert_eq!(c, ui);
+    }
+}
+
+#[test]
+fn reference_faible_d_un_objet_xaml() {
+    unsafe {
+        let grid = new_instance("Windows.UI.Xaml.Controls.Grid", 0);
+        let p = grid.default_ptr();
+        let f: Qi = std::mem::transmute(slot(p, 0));
+        let mut src = 0usize;
+        assert_eq!(f(p, &crate::dlls::weak_ref::IID_IWEAK_REFERENCE_SOURCE, &mut src), 0);
+        let get: unsafe extern "win64" fn(usize, *mut usize) -> i32 = std::mem::transmute(slot(src, 3));
+        let mut w = 0usize;
+        assert_eq!(get(src, &mut w), 0);
+        assert_ne!(w, 0);
+        // IWeakReference::Resolve(riid, out) à l'entrée 3.
+        let resolve: unsafe extern "win64" fn(usize, *const Guid, *mut usize) -> i32 = std::mem::transmute(slot(w, 3));
+        let iid = table::get().iface("Windows.UI.Xaml.IUIElement").unwrap().iid;
+        let mut back = 0usize;
+        assert_eq!(resolve(w, &iid, &mut back), 0);
+        assert_eq!(back, grid.iface_ptr("Windows.UI.Xaml.IUIElement").unwrap());
+    }
 }

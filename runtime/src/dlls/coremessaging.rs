@@ -117,6 +117,8 @@ unsafe fn invoke_typed(h: usize, sender: usize, args: usize) {
 struct Queue {
     vtbl: *const VTable<15>,
     vtbl2: *const VTable<7>,
+    /// IWeakReferenceSource (C++/WinRT en prend une sur la file).
+    vtbl3: *const VTable<4>,
     hwnd: usize,
     thread: u32,
     pending: Mutex<VecDeque<usize>>,
@@ -226,6 +228,7 @@ unsafe fn queue_for_current_thread() -> *mut Queue {
     let q = Box::into_raw(Box::new(Queue {
         vtbl: &QUEUE_VTBL,
         vtbl2: &QUEUE2_VTBL,
+        vtbl3: &QUEUE_WEAK_VTBL,
         hwnd,
         thread: me,
         pending: Mutex::new(VecDeque::new()),
@@ -250,6 +253,13 @@ pub(crate) unsafe fn post_to_thread(thread: u32, handler: usize) -> bool {
         }
     };
     enqueue(q, handler)
+}
+
+/// Crée la file du thread courant si elle n'existe pas : un thread où
+/// XAML a démarré en a une (DispatcherQueue.GetForCurrentThread n'y est
+/// pas nul).
+pub(crate) unsafe fn ensure_current_thread_queue() {
+    queue_for_current_thread();
 }
 
 /// Identifiant du thread courant, comme le voient les files.
@@ -406,6 +416,10 @@ unsafe fn queue_qi(q: *mut Queue, iid: *const u8, out: *mut usize) -> i32 {
         *out = std::ptr::addr_of!((*q).vtbl2) as usize;
         return S_OK;
     }
+    if iid == super::weak_ref::IID_IWEAK_REFERENCE_SOURCE {
+        *out = std::ptr::addr_of!((*q).vtbl3) as usize;
+        return S_OK;
+    }
     log_unknown("DispatcherQueue", &iid);
     *out = 0;
     E_NOINTERFACE
@@ -505,6 +519,35 @@ unsafe extern "win64" fn q2_has_thread_access(this: usize, out: *mut u8) -> i32 
     *out = ((*from_q2(this)).thread == tid()) as u8;
     S_OK
 }
+
+// IWeakReferenceSource de la file : la file vit autant que son thread,
+// la référence se résout toujours.
+unsafe fn from_q3(this: usize) -> *mut Queue {
+    (this - 2 * std::mem::size_of::<usize>()) as *mut Queue
+}
+unsafe extern "win64" fn q3_qi(this: usize, iid: *const u8, out: *mut usize) -> i32 {
+    queue_qi(from_q3(this), iid, out)
+}
+unsafe extern "win64" fn q_resolve_qi(this: usize, iid: *const u8, out: *mut usize) -> i32 {
+    queue_qi(this as *mut Queue, iid, out)
+}
+unsafe extern "win64" fn q3_get_weak_reference(this: usize, out: *mut usize) -> i32 {
+    static ALIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let q = from_q3(this) as usize;
+    static CONTROLS: OnceLock<Mutex<HashMap<usize, std::sync::Arc<super::weak_ref::WeakControl>>>> =
+        OnceLock::new();
+    let control = lock(CONTROLS.get_or_init(|| Mutex::new(HashMap::new())))
+        .entry(q)
+        .or_insert_with(|| super::weak_ref::WeakControl::new(q, q_resolve_qi, &ALIVE))
+        .clone();
+    super::weak_ref::get_weak_reference(&control, out)
+}
+static QUEUE_WEAK_VTBL: VTable<4> = VTable([
+    q3_qi as *const (),
+    static_add_ref as *const (),
+    static_release as *const (),
+    q3_get_weak_reference as *const (),
+]);
 
 static QUEUE2_VTBL: VTable<7> = VTable([
     q2_qi as *const (),
