@@ -287,6 +287,26 @@ pub unsafe extern "win64" fn register_class_ex_w(wcx: *const WndClassExA) -> u16
 
 /// `WINLUX_WINDOW_DIAG=1` : création, placement et affichage des fenêtres
 /// sur la sortie d'erreur (diagnostic des fenêtres filles absentes).
+/// WINLUX_MSG_TIMING=<ms> : seuil en millisecondes au-delà duquel un appel
+/// de WndProc est journalisé avec sa durée et l'horloge CLOCK_MONOTONIC,
+/// comparable à /proc/uptime ou `date +%s.%N` vu de dehors. 0 : tout
+/// journaliser. Sert à trouver ce qui traîne quand on agrandit une fenêtre.
+pub(crate) fn msg_timing() -> Option<f64> {
+    static SEUIL: OnceLock<Option<f64>> = OnceLock::new();
+    *SEUIL.get_or_init(|| std::env::var("WINLUX_MSG_TIMING").ok()?.trim().parse().ok())
+}
+
+/// Horloge CLOCK_MONOTONIC en secondes (la même que /proc/uptime à l'écart
+/// de suspension près), pour aligner les journaux sur une mesure externe.
+pub(crate) fn monotonic_secs() -> f64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    ts.tv_sec as f64 + ts.tv_nsec as f64 / 1e9
+}
+
 pub(crate) fn window_diag() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -6103,7 +6123,10 @@ mod tests {
         // Palette flottante : reste une fenêtre outil.
         assert_eq!(frame_kind(0x02CC_0000, 0x0001_0180), Some(gui::FRAME_TOOL));
         // Palette sans WS_THICKFRAME (palette_suite « outil ») : pas de poignée.
-        assert_eq!(frame_kind(0x00C8_0000, 0x0000_0080), Some(gui::FRAME_TOOL_FIXED));
+        assert_eq!(
+            frame_kind(0x00C8_0000, 0x0000_0080),
+            Some(gui::FRAME_TOOL_FIXED)
+        );
     }
 
     /// #1761 : une palette flottante (WS_CAPTION + WS_EX_TOOLWINDOW) est une
