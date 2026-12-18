@@ -106,13 +106,27 @@ printf 'xfconf %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG"
 case " $* " in *' -s '*) exit 0 ;; *) exit 1 ;; esac
 MOCK
 chmod 755 "$work/bin/xfconf-query"
+# Alignement propre au compte (#32) : taskbar.conf du compte, jamais celui de
+# la machine qui lance le test.
+export XDG_CONFIG_HOME="$work/config"
 control align-center
+grep -qx 'ALIGN=center' "$work/config/winlux/taskbar.conf"
 grep -qx 'TASKBAR_ALIGN=center' "$work/root/etc/winlux/preferences.conf"
 grep -q 'xfconf -c xfce4-panel -p /plugins/plugin-3/expand -s true' "$work/commands"
 control align-left
 grep -q 'xfconf -c xfce4-panel -p /plugins/plugin-3/expand -s false' "$work/commands"
+grep -qx 'ALIGN=left' "$work/config/winlux/taskbar.conf"
 control theme-light
 grep -q '^TASKBAR_ALIGN=left$' "$work/root/etc/winlux/preferences.conf"
+# Ouverture de session (WINLUX_ALIGN_RESTORE) : le choix du compte revient
+# sans réécrire le réglage système, qui reste celui d'un autre compte.
+printf 'STYLE=classic\nALIGN=center\nSEARCH=box\n' > "$work/config/winlux/taskbar.conf"
+WINLUX_ALIGN_RESTORE=1 control align-center
+grep -q '^TASKBAR_ALIGN=left$' "$work/root/etc/winlux/preferences.conf"
+grep -qx 'ALIGN=center' "$work/config/winlux/taskbar.conf"
+grep -qx 'STYLE=classic' "$work/config/winlux/taskbar.conf"
+control status
+grep -qx 'align=center' "$work/root/run/winlux/control.txt"
 grep -q '^THEME=light$' "$work/root/etc/winlux/preferences.conf"
 control network-renew
 grep -q '^network restart$' "$work/commands"

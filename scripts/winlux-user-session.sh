@@ -250,14 +250,20 @@ fi
 # bouton Démarrer tombait vers x≈838, ni à gauche ni au milieu.
 if test "$primary" != 1 && test -x /usr/bin/winlux-control; then (
     export WINLUX_CONTROL_NO_STATUS=1
-    alignment=$(sed -n 's/^TASKBAR_ALIGN=//p' /etc/winlux/preferences.conf 2>/dev/null || true)
+    # Alignement propre au compte (#32), à défaut celui du système.
+    alignment=$(sed -n 's/^ALIGN=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/winlux/taskbar.conf" 2>/dev/null | head -n 1)
+    case "$alignment" in left|center) ;; *) alignment=$(sed -n 's/^TASKBAR_ALIGN=//p' /etc/winlux/preferences.conf 2>/dev/null || true) ;; esac
+    export WINLUX_ALIGN_RESTORE=1
     case "$alignment" in left|center) /usr/bin/winlux-control "align-$alignment" ;; esac
     ) </dev/null >"$logs/session-settings.log" 2>&1 &
 fi
 if test "$primary" = 1 && test -x /usr/bin/winlux-control; then (
     # L'état est publié par la boucle de la session : pas de sondes ici.
     export WINLUX_CONTROL_NO_STATUS=1
-    alignment=$(sed -n 's/^TASKBAR_ALIGN=//p' /etc/winlux/preferences.conf 2>/dev/null || true)
+    # Alignement propre au compte (#32), à défaut celui du système.
+    alignment=$(sed -n 's/^ALIGN=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/winlux/taskbar.conf" 2>/dev/null | head -n 1)
+    case "$alignment" in left|center) ;; *) alignment=$(sed -n 's/^TASKBAR_ALIGN=//p' /etc/winlux/preferences.conf 2>/dev/null || true) ;; esac
+    export WINLUX_ALIGN_RESTORE=1
     case "$alignment" in left|center) /usr/bin/winlux-control "align-$alignment" >/dev/null 2>&1 || true ;; esac
     speed=$(sed -n 's/^MOUSE_SPEED=//p' /etc/winlux/input.conf 2>/dev/null || true)
     case "$speed" in
