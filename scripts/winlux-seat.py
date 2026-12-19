@@ -412,7 +412,49 @@ def revoke_open(keep_uid):
         if not unresolved:
             break
         time.sleep(0.2)
+    else:
+        # Tours épuisés (par exemple une avalanche de processus pour faire
+        # durer le gel) : rien n'est laissé ouvert, chaque processus d'un
+        # autre compte qui tient encore un appareil du siège est arrêté.
+        for _sweep in range(10):
+            left = [h for h in holders(paths) if others(h[1]) and not os.path.basename(h[3]).startswith("js")]
+            left = [h for h in left if not (os.path.basename(h[3]).startswith("event") and revoked(h[0], h[2]))]
+            if not left:
+                break
+            for pid, uid, _fd, target in left:
+                try:
+                    fresh = os.pidfd_open(pid)
+                    signal.pidfd_send_signal(fresh, signal.SIGKILL)
+                    os.close(fresh)
+                    done.append(f"arrêté (tours épuisés) pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}")
+                except OSError:
+                    pass
+            time.sleep(0.1)
+        done.append("erreur : tours épuisés, processus restants arrêtés")
     return done
+
+
+def revoked(pid, fd):
+    """La description evdev de ce descripteur est-elle déjà révoquée ?"""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    try:
+        pidfd = os.pidfd_open(pid)
+    except OSError:
+        return True  # processus disparu
+    try:
+        local = libc.syscall(SYS_PIDFD_GETFD, pidfd, fd, 0)
+        if local < 0:
+            return False
+        try:
+            fcntl.ioctl(local, EVIOCREVOKE, 0)
+            return True  # révoquée à l'instant
+        except OSError as error:
+            return error.errno == 19
+        finally:
+            os.close(local)
+    finally:
+        os.close(pidfd)
 
 
 def apply(uid):
