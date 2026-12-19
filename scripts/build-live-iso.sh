@@ -645,11 +645,15 @@ failure_stop() {
     while :; do
         if test -x /usr/bin/winlux-rescue-screen && test -n "${xorg_pid:-}" && \
             /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
-            DISPLAY=:0 /usr/bin/winlux-rescue-screen "$@" >>/run/winlux/rescue-screen.log 2>&1 || \
-                /bin/busybox sleep 5
+            # En arrière-plan puis wait : un signal à l'init (Redémarrer,
+            # Éteindre) n'est traité qu'après la commande au premier plan, et
+            # l'écran de secours reste ouvert pendant l'arrêt.
+            DISPLAY=:0 /usr/bin/winlux-rescue-screen "$@" >>/run/winlux/rescue-screen.log 2>&1 &
+            wait $! || { /bin/busybox sleep 5 & wait $!; }
         else
             echo 'Winlux ne peut pas continuer. Redémarrez ; si cela revient, choisissez « Winlux secours » dans le menu de démarrage.'
-            /bin/busybox sleep 3600
+            /bin/busybox sleep 3600 &
+            wait $!
         fi
     done </dev/null
 }

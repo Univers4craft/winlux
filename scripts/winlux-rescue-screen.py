@@ -139,6 +139,11 @@ def main():
     window.set_icon_name("preferences-system")
     window.set_decorated(False)
     window.fullscreen()
+    # Sans gestionnaire de fenêtres (cas de l'init), fullscreen() ne fait rien :
+    # la fenêtre prend tout l'écran d'elle-même.
+    screen = window.get_screen()
+    window.set_size_request(screen.get_width(), screen.get_height())
+    window.move(0, 0)
     window.connect("destroy", Gtk.main_quit)
     outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
     outer.set_border_width(32)
@@ -171,7 +176,7 @@ def main():
         buttons.pack_start(terminal, False, False, 0)
     for action in ("poweroff", "reboot"):
         button = Gtk.Button(label=text[action])
-        button.connect("clicked", lambda _b, a=action: power(a))
+        button.connect("clicked", lambda _b, a=action: (power(a), Gtk.main_quit()))
         buttons.pack_start(button, False, False, 0)
         if action == "reboot":
             button.get_style_context().add_class("suggested-action")

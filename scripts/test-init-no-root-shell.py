@@ -15,8 +15,10 @@ from pathlib import Path
 import importlib.util
 import os
 import re
+import signal
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 build = (ROOT / "scripts/build-live-iso.sh").read_text(encoding="utf-8")
@@ -68,6 +70,24 @@ with tempfile.TemporaryDirectory(prefix="init-shell.") as temporary:
     shown = calls.read_text().splitlines()
     assert len(shown) >= 2 and shown[0] == ":0 /run/winlux/session-camille.log", shown
     print("normal boot, display up: rescue screen (again if it closes), never a shell")
+    # Restart / Shut down signal PID 1; the trap must run while the screen is open.
+    rescue.write_text("#!/bin/sh\nexec sleep 30\n")
+    cmdline.write_text("quiet\n")
+    script = f"{body}\ntrap 'echo TRAPPED; exit 0' TERM\nxorg_pid={os.getpid()}\nfailure_stop\n"
+    shell = subprocess.Popen(["sh", "-c", script], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    time.sleep(1)
+    shell.terminate()
+    try:
+        out, _ = shell.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        shell.kill()
+        raise AssertionError("the reboot signal waits for the rescue screen to close")
+    assert "TRAPPED" in out, out
+    try:
+        os.killpg(shell.pid, signal.SIGKILL)  # the stand-in screen left behind
+    except ProcessLookupError:
+        pass
+    print("Restart on the rescue screen: the init trap runs at once")
     out, returned = run("root=UUID=x console=tty1 console=ttyS0 quiet winlux.debug=10")
     assert not returned and "ROOT-SHELL" not in out and "Winlux secours" in out and not calls.exists(), out
     print("normal boot, no display: a message on the console and nothing else (winlux.debug=10 is not winlux.debug=1)")
