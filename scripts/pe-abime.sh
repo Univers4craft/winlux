@@ -5,6 +5,10 @@
 #       On the build machine: writes one .exe per case plus index.tsv,
 #       generated from a fixed seed (default: the one in pe_abime.rs).
 #
+#   sh scripts/pe-abime.sh repro <dir>
+#       On the build machine: writes the reproduction files of the defects
+#       found so far (#352, #354, #361); once fixed, each .exe exits with 0.
+#
 #   sh scripts/pe-abime.sh rejouer <dir> [winlux binary]
 #       In the test VM: launches every .exe of <dir> with the real
 #       winlux, one at a time, each in its own HOME, journal and exit-code
@@ -17,7 +21,7 @@
 set -eu
 
 usage() {
-    sed -n '2,15p' "$0" >&2
+    sed -n '2,19p' "$0" >&2
     exit 2
 }
 
@@ -38,6 +42,15 @@ corpus)
     n=$(find "$dir" -maxdepth 1 -name '*.exe' | wc -l)
     echo "$n images written to $dir (index: $dir/index.tsv)"
     ;;
+repro)
+    root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+    mkdir -p "$dir"
+    dir=$(CDPATH= cd -- "$dir" && pwd)
+    cd "$root"
+    WINLUX_PE_REPRO="$dir" cargo test -q -p winlux --bins -- \
+        --ignored --exact robustesse::pe_abime::ecrit_les_reproductions
+    ls -l "$dir"
+    ;;
 rejouer)
     winlux=${3:-$(command -v winlux || true)}
     test -x "$winlux" || { echo "winlux binary not found" >&2; exit 2; }
@@ -54,6 +67,10 @@ rejouer)
         case_dir="$work/${name%.exe}"
         mkdir -p "$case_dir/home" "$case_dir/journal"
         cp "$exe" "$case_dir/$name"
+        # DLLs the reproductions import (boucle.dll for #354).
+        for dll in "$dir"/*.dll; do
+            if test -f "$dll"; then cp "$dll" "$case_dir/"; fi
+        done
         start=$(date +%s)
         set +e
         (

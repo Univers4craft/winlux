@@ -166,8 +166,10 @@ pub fn env_u64(nom: &str) -> Option<u64> {
 fn l_isolement_classe_les_issues() {
     assert_eq!(isole(DELAI_S, || (7, 8)), Issue::Fini(7, 8));
     assert_eq!(
+        // Une vraie faute d'accès : raise(SIGSEGV) passerait par le
+        // gestionnaire de débordement de pile de std, qui la laisse filer.
         isole(DELAI_S, || unsafe {
-            libc::raise(libc::SIGSEGV);
+            std::ptr::write_volatile(std::hint::black_box(8usize) as *mut u8, 1);
             (0, 0)
         }),
         Issue::Signal(libc::SIGSEGV)

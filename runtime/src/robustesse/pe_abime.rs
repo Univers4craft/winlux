@@ -647,6 +647,236 @@ fn ecrit_le_corpus_pe_abime() {
     std::fs::write(sortie.join("index.tsv"), index).unwrap();
 }
 
+/// Fichiers de reproduction des défauts trouvés (#352, #354, #361), pour
+/// la VM : `WINLUX_PE_REPRO=<dossier>` ; `scripts/pe-abime.sh repro`.
+/// Chacun est l'image témoin avec un seul défaut ; une fois corrigé, le
+/// programme se lance et sort avec le code 0.
+pub fn reproductions() -> Vec<(&'static str, Vec<u8>)> {
+    let mut v = Vec::new();
+    // #352 : taille de la ressource manifeste démesurée.
+    let mut f = image_temoin(false);
+    p32(&mut f, fo(0x3000) + 0x54, 0xffff_0000);
+    v.push(("352-manifeste-demesure.exe", f));
+    // #354 : le programme importe boucle.dll!Fwd, que boucle.dll transfère
+    // à boucle.Fwd, c'est-à-dire à lui-même.
+    let mut exe = image_temoin(false);
+    exe[fo(0x2080)..fo(0x2080) + 12].copy_from_slice(b"boucle.dll\0\0");
+    exe[fo(0x20A2)..fo(0x20A2) + 13].fill(0);
+    exe[fo(0x20A2)..fo(0x20A2) + 4].copy_from_slice(b"Fwd\0");
+    v.push(("354-importe-boucle.exe", exe));
+    let mut dll = image_temoin(false);
+    p16(&mut dll, COFF + 18, 0x2022); // DLL
+    p32(&mut dll, OPT + 16, 0); // sans DllMain
+    p64(&mut dll, OPT + 24, 0x1_9000_0000);
+    dll[fo(0x2180)..fo(0x2180) + 11].copy_from_slice(b"boucle.dll\0");
+    dll[fo(0x21A0)..fo(0x21A0) + 22].fill(0);
+    dll[fo(0x21A0)..fo(0x21A0) + 11].copy_from_slice(b"boucle.Fwd\0");
+    v.push(("boucle.dll", dll));
+    // #361 : en-tête PE placé au-delà de SizeOfImage, image relogée.
+    let mut f = vec![0u8; 0x2600];
+    let nt = 0x2400;
+    f[..2].copy_from_slice(b"MZ");
+    p32(&mut f, E_LFANEW, nt as u32);
+    f[nt..nt + 4].copy_from_slice(b"PE\0\0");
+    let coff = nt + 4;
+    p16(&mut f, coff, 0x8664);
+    p16(&mut f, coff + 2, 1);
+    p16(&mut f, coff + 16, 0xf0);
+    p16(&mut f, coff + 18, 0x0022);
+    let opt = coff + 20;
+    p16(&mut f, opt, 0x20b);
+    p32(&mut f, opt + 16, 0x1000);
+    p64(&mut f, opt + 24, 0x1_0001); // non alignée : relogée
+    p32(&mut f, opt + 32, 0x1000);
+    p32(&mut f, opt + 36, 0x200);
+    p16(&mut f, opt + 40, 6);
+    p16(&mut f, opt + 48, 6);
+    p32(&mut f, opt + 56, 0x2000);
+    p32(&mut f, opt + 60, 0x200);
+    p16(&mut f, opt + 68, 3);
+    p64(&mut f, opt + 72, 0x10_0000);
+    p64(&mut f, opt + 80, 0x1000);
+    p64(&mut f, opt + 88, 0x10_0000);
+    p64(&mut f, opt + 96, 0x1000);
+    p32(&mut f, opt + 108, 16);
+    p32(&mut f, 0x100, 0x1000); // bloc de relocations vide
+    p32(&mut f, 0x104, 8);
+    p32(&mut f, opt + 112 + 5 * 8, 0x100);
+    p32(&mut f, opt + 116 + 5 * 8, 8);
+    let sec = opt + 0xf0;
+    f[sec..sec + 5].copy_from_slice(b".text");
+    p32(&mut f, sec + 8, 0x200);
+    p32(&mut f, sec + 12, 0x1000);
+    p32(&mut f, sec + 16, 0x200);
+    p32(&mut f, sec + 20, 0x200);
+    p32(&mut f, sec + 36, 0x6000_0020);
+    f[0x200..0x203].copy_from_slice(&[0x31, 0xC0, 0xC3]);
+    v.push(("361-en-tete-hors-image.exe", f));
+    // #359 : refusee.dll (256 Mio, relocation de type inconnu) refusée
+    // 100 fois par LoadLibraryA, puis ouverte en écriture. Code de sortie
+    // 0 si l'ouverture réussit, 5 si le fichier est resté verrouillé ; le
+    // programme dort 8 s avant de sortir pour qu'on lise son VmSize.
+    v.push(("359-charge-refusee-en-boucle.exe", programme_359()));
+    let mut dll = vec![0u8; 0x400];
+    dll[..2].copy_from_slice(b"MZ");
+    p32(&mut dll, E_LFANEW, 0x40);
+    dll[0x40..0x44].copy_from_slice(b"PE\0\0");
+    p16(&mut dll, 0x44, 0x8664);
+    p16(&mut dll, 0x46, 1);
+    p16(&mut dll, 0x44 + 16, 0xf0);
+    p16(&mut dll, 0x44 + 18, 0x2022);
+    let opt = 0x58;
+    p16(&mut dll, opt, 0x20b);
+    p64(&mut dll, opt + 24, 0x1_0001);
+    p32(&mut dll, opt + 32, 0x1000);
+    p32(&mut dll, opt + 36, 0x200);
+    p32(&mut dll, opt + 56, 0x1000_0000);
+    p32(&mut dll, opt + 60, 0x200);
+    p16(&mut dll, opt + 68, 3);
+    p32(&mut dll, opt + 108, 16);
+    p32(&mut dll, 0x180, 0x1000);
+    p32(&mut dll, 0x184, 10);
+    p16(&mut dll, 0x188, 5 << 12);
+    p32(&mut dll, opt + 112 + 5 * 8, 0x180);
+    p32(&mut dll, opt + 116 + 5 * 8, 10);
+    let sec = opt + 0xf0;
+    dll[sec..sec + 5].copy_from_slice(b".text");
+    p32(&mut dll, sec + 8, 0x200);
+    p32(&mut dll, sec + 12, 0x1000);
+    p32(&mut dll, sec + 16, 0x200);
+    p32(&mut dll, sec + 20, 0x200);
+    p32(&mut dll, sec + 36, 0x6000_0020);
+    v.push(("refusee.dll", dll));
+    v
+}
+
+/// Programme de #359, assemblé à la main (x86-64, adresses relatives à RIP).
+fn programme_359() -> Vec<u8> {
+    let mut f = vec![0u8; 0xA00];
+    f[..2].copy_from_slice(b"MZ");
+    p32(&mut f, E_LFANEW, NT as u32);
+    f[NT..NT + 4].copy_from_slice(b"PE\0\0");
+    p16(&mut f, COFF, 0x8664);
+    p16(&mut f, COFF + 2, 2);
+    p16(&mut f, COFF + 16, 0xf0);
+    p16(&mut f, COFF + 18, 0x0022);
+    p16(&mut f, OPT, 0x20b);
+    p32(&mut f, OPT + 16, 0x1000);
+    p64(&mut f, OPT + 24, 0x1_4000_0000);
+    p32(&mut f, OPT + 32, 0x1000);
+    p32(&mut f, OPT + 36, 0x200);
+    p16(&mut f, OPT + 40, 6);
+    p16(&mut f, OPT + 48, 6);
+    p32(&mut f, OPT + 56, 0x3000);
+    p32(&mut f, OPT + 60, 0x400);
+    p16(&mut f, OPT + 68, 3);
+    p64(&mut f, OPT + 72, 0x10_0000);
+    p64(&mut f, OPT + 80, 0x1000);
+    p64(&mut f, OPT + 88, 0x10_0000);
+    p64(&mut f, OPT + 96, 0x1000);
+    p32(&mut f, OPT + 108, 16);
+    let dirs = OPT + 112;
+    p32(&mut f, dirs + 8, 0x2000); // imports
+    p32(&mut f, dirs + 12, 0x28);
+    p32(&mut f, dirs + 12 * 8, 0x2240); // IAT
+    p32(&mut f, dirs + 12 * 8 + 4, 0x28);
+    let st = OPT + 0xf0;
+    for (i, (nom, rva, raw, taille, carac)) in [
+        (&b".text"[..], 0x1000u32, 0x400u32, 0x200u32, 0x6000_0020u32),
+        (&b".rdata"[..], 0x2000, 0x600, 0x400, 0xC000_0040),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let s = st + i * 40;
+        f[s..s + nom.len()].copy_from_slice(nom);
+        p32(&mut f, s + 8, taille);
+        p32(&mut f, s + 12, rva);
+        p32(&mut f, s + 16, taille);
+        p32(&mut f, s + 20, raw);
+        p32(&mut f, s + 36, carac);
+    }
+    // .rdata (RVA 0x2000 = fichier 0x600) : descripteur, ILT, IAT, noms.
+    let d = |rva: usize| rva - 0x2000 + 0x600;
+    p32(&mut f, d(0x2000), 0x2200);
+    p32(&mut f, d(0x2000) + 12, 0x2280);
+    p32(&mut f, d(0x2000) + 16, 0x2240);
+    let fonctions: [&[u8]; 4] = [b"LoadLibraryA", b"CreateFileA", b"Sleep", b"ExitProcess"];
+    for (i, nom) in fonctions.iter().enumerate() {
+        let hn = 0x22A0 + i * 0x18;
+        p64(&mut f, d(0x2200 + i * 8), hn as u64);
+        p64(&mut f, d(0x2240 + i * 8), hn as u64);
+        f[d(hn) + 2..d(hn) + 2 + nom.len()].copy_from_slice(nom);
+    }
+    f[d(0x2280)..d(0x2280) + 12].copy_from_slice(b"KERNEL32.dll");
+    f[d(0x2300)..d(0x2300) + 11].copy_from_slice(b"refusee.dll");
+    // .text (RVA 0x1000 = fichier 0x400).
+    let mut c: Vec<u8> = Vec::new();
+    let rip = |c: &Vec<u8>, fin: usize, cible: u32| -> [u8; 4] {
+        (cible as i64 - (0x1000 + c.len() + fin) as i64).to_le_bytes()[..4]
+            .try_into()
+            .unwrap()
+    };
+    let iat = |i: u32| 0x2240 + i * 8;
+    c.extend([0x48, 0x83, 0xEC, 0x38]); // sub rsp, 0x38
+    c.extend([0xBB, 100, 0, 0, 0]); // mov ebx, 100
+    let boucle = c.len();
+    c.extend([0x48, 0x8D, 0x0D]); // lea rcx, [rip+nom]
+    let r = rip(&c, 4, 0x2300);
+    c.extend(r);
+    c.extend([0xFF, 0x15]); // call [LoadLibraryA]
+    let r = rip(&c, 4, iat(0));
+    c.extend(r);
+    c.extend([0xFF, 0xCB]); // dec ebx
+    let saut = boucle as i64 - (c.len() + 2) as i64;
+    c.extend([0x75, saut as u8]); // jnz boucle
+    c.extend([0x48, 0x8D, 0x0D]); // lea rcx, [rip+nom]
+    let r = rip(&c, 4, 0x2300);
+    c.extend(r);
+    c.extend([0xBA, 0, 0, 0, 0x40]); // mov edx, GENERIC_WRITE
+    c.extend([0x45, 0x31, 0xC0, 0x45, 0x31, 0xC9]); // xor r8d, r8d ; xor r9d, r9d
+    c.extend([0x48, 0xC7, 0x44, 0x24, 0x20, 3, 0, 0, 0]); // OPEN_EXISTING
+    c.extend([0x48, 0xC7, 0x44, 0x24, 0x28, 0x80, 0, 0, 0]); // FILE_ATTRIBUTE_NORMAL
+    c.extend([0x48, 0xC7, 0x44, 0x24, 0x30, 0, 0, 0, 0]); // hTemplateFile
+    c.extend([0xFF, 0x15]); // call [CreateFileA]
+    let r = rip(&c, 4, iat(1));
+    c.extend(r);
+    c.extend([0x48, 0x89, 0xC6]); // mov rsi, rax
+    c.extend([0xB9, 0x40, 0x1F, 0, 0]); // mov ecx, 8000
+    c.extend([0xFF, 0x15]); // call [Sleep]
+    let r = rip(&c, 4, iat(2));
+    c.extend(r);
+    c.extend([0x31, 0xC9]); // xor ecx, ecx
+    c.extend([0x48, 0x83, 0xFE, 0xFF]); // cmp rsi, -1
+    c.extend([0x75, 0x05]); // jne +5
+    c.extend([0xB9, 5, 0, 0, 0]); // mov ecx, 5
+    c.extend([0xFF, 0x15]); // call [ExitProcess]
+    let r = rip(&c, 4, iat(3));
+    c.extend(r);
+    f[0x400..0x400 + c.len()].copy_from_slice(&c);
+    f
+}
+
+#[test]
+#[ignore]
+fn ecrit_les_reproductions() {
+    let Some(sortie) = std::env::var_os("WINLUX_PE_REPRO") else {
+        return;
+    };
+    let sortie = std::path::PathBuf::from(sortie);
+    std::fs::create_dir_all(&sortie).unwrap();
+    for (nom, octets) in reproductions() {
+        std::fs::write(sortie.join(nom), octets).unwrap();
+    }
+}
+
+#[test]
+fn les_reproductions_se_lisent() {
+    for (nom, octets) in reproductions() {
+        assert!(PeImage::parse(&octets).is_ok(), "{nom}");
+    }
+}
+
 #[test]
 fn le_corpus_est_reproductible() {
     for x86 in [false, true] {
