@@ -1053,6 +1053,12 @@ fn builtins() -> &'static Vec<Builtin> {
                 exports: cldapi::exports(),
                 handle: 0,
             },
+            // Windows.UI.Xaml.dll : couche XAML de Winlux (Forgejo #46, #307).
+            Builtin {
+                name: "windows.ui.xaml",
+                exports: xaml::all().into_iter().next().map(|e| e.1).unwrap_or_default(),
+                handle: 0,
+            },
             Builtin {
                 name: "cryptxml",
                 exports: cryptxml::exports(),

@@ -2227,6 +2227,9 @@ M	Initialize
 C	Microsoft.UI.Xaml.XamlTypeInfo.XamlControlsXamlMetaDataProvider	System.Object	Windows.UI.Xaml.Markup.IXamlMetadataProvider	Microsoft.UI.Xaml.XamlTypeInfo.IXamlControlsXamlMetaDataProvider;Windows.UI.Xaml.Markup.IXamlMetadataProvider	*	Microsoft.UI.Xaml.XamlTypeInfo.IXamlControlsXamlMetaDataProviderStatics	
 D	Windows.Foundation.AsyncActionCompletedHandler	{a4ed5c81-76c9-40bd-8be6-b1d90fb20ae7}
 M	Invoke	>o:Windows.Foundation.IAsyncAction,>e4:Windows.Foundation.AsyncStatus
+C	Windows.Foundation.Deferral	System.Object	Windows.Foundation.IDeferral	Windows.Foundation.IDeferral;Windows.Foundation.IClosable	Windows.Foundation.IDeferralFactory		
+D	Windows.Foundation.DeferralCompletedHandler	{ed32a372-f3c8-4faa-9cfb-470148da3888}
+M	Invoke	
 I	Windows.Foundation.IAsyncAction	{5a648006-843a-4da9-865b-9d26e5dfad7b}
 M	put_Completed	>o:Windows.Foundation.AsyncActionCompletedHandler
 M	get_Completed	<o:Windows.Foundation.AsyncActionCompletedHandler
@@ -2237,6 +2240,53 @@ M	get_Status	<e4:Windows.Foundation.AsyncStatus
 M	get_ErrorCode	<t4:Windows.Foundation.HResult
 M	Cancel	
 M	Close	
+I	Windows.Foundation.IDeferral	{d6269732-3b7f-46a7-b40b-4fdca2a2c693}
+M	Complete	
+I	Windows.Foundation.IDeferralFactory	{65a1ecc5-3fb5-4832-8ca9-f061b281d13a}
+M	Create	>o:Windows.Foundation.DeferralCompletedHandler,<o:Windows.Foundation.Deferral
+C	Windows.Globalization.ApplicationLanguages	System.Object				Windows.Globalization.IApplicationLanguagesStatics;Windows.Globalization.IApplicationLanguagesStatics2	
+I	Windows.Globalization.IApplicationLanguagesStatics	{75b40847-0a4c-4a92-9565-fd63c95f7aed}
+M	get_PrimaryLanguageOverride	<s
+M	put_PrimaryLanguageOverride	>s
+M	get_Languages	<o:Windows.Foundation.Collections.IVectorView`1<HSTRING>
+M	get_ManifestLanguages	<o:Windows.Foundation.Collections.IVectorView`1<HSTRING>
+I	Windows.Globalization.IApplicationLanguagesStatics2	{1df0de4f-072b-4d7b-8f06-cb2db40f2bb5}
+M	GetLanguagesForUser	>o:Windows.System.User,<o:Windows.Foundation.Collections.IVectorView`1<HSTRING>
+C	Windows.Graphics.Display.DisplayInformation	System.Object	Windows.Graphics.Display.IDisplayInformation	Windows.Graphics.Display.IDisplayInformation;Windows.Graphics.Display.IDisplayInformation2;Windows.Graphics.Display.IDisplayInformation3;Windows.Graphics.Display.IDisplayInformation4;Windows.Graphics.Display.IDisplayInformation5		Windows.Graphics.Display.IDisplayInformationStatics	
+I	Windows.Graphics.Display.IDisplayInformation	{bed112ae-adc3-4dc9-ae65-851f4d7d4799}
+M	get_CurrentOrientation	<e4:Windows.Graphics.Display.DisplayOrientations
+M	get_NativeOrientation	<e4:Windows.Graphics.Display.DisplayOrientations
+M	add_OrientationChanged	>o:Windows.Foundation.TypedEventHandler`2<Windows.Graphics.Display.DisplayInformation, object>,<t8:Windows.Foundation.EventRegistrationToken
+M	remove_OrientationChanged	>t8:Windows.Foundation.EventRegistrationToken
+M	get_ResolutionScale	<e4:Windows.Graphics.Display.ResolutionScale
+M	get_LogicalDpi	<f
+M	get_RawDpiX	<f
+M	get_RawDpiY	<f
+M	add_DpiChanged	>o:Windows.Foundation.TypedEventHandler`2<Windows.Graphics.Display.DisplayInformation, object>,<t8:Windows.Foundation.EventRegistrationToken
+M	remove_DpiChanged	>t8:Windows.Foundation.EventRegistrationToken
+M	get_StereoEnabled	<b
+M	add_StereoEnabledChanged	>o:Windows.Foundation.TypedEventHandler`2<Windows.Graphics.Display.DisplayInformation, object>,<t8:Windows.Foundation.EventRegistrationToken
+M	remove_StereoEnabledChanged	>t8:Windows.Foundation.EventRegistrationToken
+M	GetColorProfileAsync	<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IRandomAccessStream>
+M	add_ColorProfileChanged	>o:Windows.Foundation.TypedEventHandler`2<Windows.Graphics.Display.DisplayInformation, object>,<t8:Windows.Foundation.EventRegistrationToken
+M	remove_ColorProfileChanged	>t8:Windows.Foundation.EventRegistrationToken
+I	Windows.Graphics.Display.IDisplayInformation2	{4dcd0021-fad1-4b8e-8edf-775887b8bf19}
+M	get_RawPixelsPerViewPixel	<d
+I	Windows.Graphics.Display.IDisplayInformation3	{db15011d-0f09-4466-8ff3-11de9a3c929a}
+M	get_DiagonalSizeInInches	<o:Windows.Foundation.IReference`1<f64>
+I	Windows.Graphics.Display.IDisplayInformation4	{c972ce2f-1242-46be-b536-e1aafe9e7acf}
+M	get_ScreenWidthInRawPixels	<I
+M	get_ScreenHeightInRawPixels	<I
+I	Windows.Graphics.Display.IDisplayInformation5	{3a5442dc-2cde-4a8d-80d1-21dc5adcc1aa}
+M	GetAdvancedColorInfo	<o:Windows.Graphics.Display.AdvancedColorInfo
+M	add_AdvancedColorInfoChanged	>o:Windows.Foundation.TypedEventHandler`2<Windows.Graphics.Display.DisplayInformation, object>,<t8:Windows.Foundation.EventRegistrationToken
+M	remove_AdvancedColorInfoChanged	>t8:Windows.Foundation.EventRegistrationToken
+I	Windows.Graphics.Display.IDisplayInformationStatics	{c6a02a6c-d452-44dc-ba07-96f3c6adf9d1}
+M	GetForCurrentView	<o:Windows.Graphics.Display.DisplayInformation
+M	get_AutoRotationPreferences	<e4:Windows.Graphics.Display.DisplayOrientations
+M	put_AutoRotationPreferences	>e4:Windows.Graphics.Display.DisplayOrientations
+M	add_DisplayContentsInvalidated	>o:Windows.Foundation.TypedEventHandler`2<Windows.Graphics.Display.DisplayInformation, object>,<t8:Windows.Foundation.EventRegistrationToken
+M	remove_DisplayContentsInvalidated	>t8:Windows.Foundation.EventRegistrationToken
 C	Windows.Storage.FileIO	System.Object				Windows.Storage.IFileIOStatics	
 C	Windows.Storage.FileProperties.BasicProperties	System.Object	Windows.Storage.FileProperties.IBasicProperties	Windows.Storage.FileProperties.IBasicProperties;Windows.Storage.FileProperties.IStorageItemExtraProperties			
 I	Windows.Storage.FileProperties.IBasicProperties	{d05d55db-785e-4a66-be02-9beec58aea81}

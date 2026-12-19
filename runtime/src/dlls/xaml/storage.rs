@@ -191,6 +191,18 @@ pub fn statics(c: &Call, class: &str) -> Option<i32> {
     let name = c.method.name;
     let n = c.method.params.len();
     match (class, name) {
+        // Deferral(handler) : Complete() appelle le délégué une fois.
+        ("Windows.Foundation.Deferral", "Create") => {
+            let o = super::new_instance("Windows.Foundation.Deferral", 0);
+            let h = c.raw(0) as usize;
+            if h != 0 {
+                unsafe { super::add_ref(h) };
+                o.set_prop("@handler", Val::Obj(h));
+            }
+            let r = c.out_obj(n - 1, o.default_ptr());
+            unsafe { super::release(o.default_ptr()) };
+            Some(r)
+        }
         ("Windows.Storage.StorageFile", "GetFileFromPathAsync" | "GetFileFromApplicationUriAsync") => {
             let path = if name == "GetFileFromPathAsync" {
                 // React Native passe « file:///C:\… » : le préfixe est
@@ -283,6 +295,17 @@ pub fn instance(c: &Call) -> Option<i32> {
     let o = c.obj;
     let iface = c.iface.name;
     let name = c.method.name;
+    if iface == "Windows.Foundation.IDeferral" && name == "Complete" {
+        let h = o.state.lock().unwrap_or_else(|e| e.into_inner()).props.remove("@handler");
+        if let Some(Val::Obj(h)) = &h {
+            // Invoke() : quatrième entrée du délégué.
+            unsafe {
+                let f: unsafe extern "win64" fn(usize) -> i32 = std::mem::transmute(super::vfn(*h, 3));
+                f(*h);
+            }
+        }
+        return Some(S_OK);
+    }
     if iface.starts_with("Windows.Foundation.IAsyncOperation`1<") || iface == "Windows.Foundation.IAsyncAction" {
         return Some(match name {
             "put_Completed" => {

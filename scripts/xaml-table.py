@@ -69,7 +69,15 @@ SCOPE = ("Windows.UI.Xaml", "Windows.UI.Core.", "Microsoft.UI.Xaml",
          "Windows.Storage.FileProperties.BasicProperties",
          "Windows.Storage.FileProperties.IBasicProperties",
          "Windows.Storage.Streams.Buffer", "Windows.Storage.Streams.IBuffer",
-         "Windows.Storage.Streams.DataReader", "Windows.Storage.Streams.IDataReader")
+         "Windows.Storage.Streams.DataReader", "Windows.Storage.Streams.IDataReader",
+         # Mesures d'écran lues par React Native (DeviceInfo).
+         "Windows.Graphics.Display.DisplayInformation",
+         "Windows.Graphics.Display.IDisplayInformation",
+         # Langue des scripts de React Native (I18nManager).
+         "Windows.Globalization.ApplicationLanguages",
+         "Windows.Globalization.IApplicationLanguagesStatics",
+         "Windows.Foundation.Deferral", "Windows.Foundation.IDeferral",
+         "Windows.Foundation.DeferralCompletedHandler")
 
 FOUNDATION_STRUCTS = {
     "Windows.Foundation.Point": 8, "Windows.Foundation.Size": 8, "Windows.Foundation.Rect": 16,

@@ -285,6 +285,38 @@ fn xaml_root(source: &Obj) -> usize {
     p
 }
 
+/// DisplayInformation de la vue : un objet gardé, aux mesures de l'écran
+/// (96 ppp, échelle 100 %). React Native y lit les dimensions qu'il donne
+/// aux scripts (DeviceInfo).
+fn display_information() -> usize {
+    static DI: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let cur = DI.load(std::sync::atomic::Ordering::Acquire);
+    if cur != 0 {
+        return cur;
+    }
+    let o = new_instance("Windows.Graphics.Display.DisplayInformation", 0);
+    let w = crate::dlls::user32::get_system_metrics(0).max(1) as u32;
+    let h = crate::dlls::user32::get_system_metrics(1).max(1) as u32;
+    o.set_prop("ScreenWidthInRawPixels", Val::Raw(w.to_le_bytes().to_vec()));
+    o.set_prop("ScreenHeightInRawPixels", Val::Raw(h.to_le_bytes().to_vec()));
+    o.set_prop("LogicalDpi", Val::Raw(96.0f32.to_le_bytes().to_vec()));
+    o.set_prop("RawDpiX", Val::Raw(96.0f32.to_le_bytes().to_vec()));
+    o.set_prop("RawDpiY", Val::Raw(96.0f32.to_le_bytes().to_vec()));
+    o.set_prop("ResolutionScale", Val::Raw(100u32.to_le_bytes().to_vec()));
+    o.set_prop("RawPixelsPerViewPixel", Val::Raw(1.0f64.to_le_bytes().to_vec()));
+    // DisplayOrientations.Landscape = 1.
+    o.set_prop("CurrentOrientation", Val::Raw(1u32.to_le_bytes().to_vec()));
+    o.set_prop("NativeOrientation", Val::Raw(1u32.to_le_bytes().to_vec()));
+    let p = o.default_ptr();
+    match DI.compare_exchange(0, p, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire) {
+        Ok(_) => p,
+        Err(other) => {
+            unsafe { super::release(p) };
+            other
+        }
+    }
+}
+
 /// Événement routé `Classe.NomEvent` : un objet par nom, gardé.
 fn routed_event(class: &str, name: &str) -> usize {
     static RE: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
@@ -506,14 +538,39 @@ fn statics(c: &Call, class: &str) -> Option<i32> {
             }
             Some(c.out_obj(0, w))
         }
+        ("Windows.Globalization.ApplicationLanguages", "get_Languages" | "get_ManifestLanguages" | "GetLanguagesForUser") => {
+            // Une seule langue : celle de la session (GetUserDefaultLocaleName).
+            let t = table::get();
+            let ifaces = ["Windows.Foundation.Collections.IVectorView`1<HSTRING>",
+                "Windows.Foundation.Collections.IIterable`1<HSTRING>"]
+                .iter()
+                .filter_map(|n| t.iface_by_name.get(*n).copied())
+                .collect();
+            let v = super::new_object("Windows.Foundation.Collections.IVectorView`1<HSTRING>", ifaces, 0);
+            let tag = crate::intl::locale::current().name;
+            v.state.lock().unwrap_or_else(|e| e.into_inner()).items.push(Val::Str(unsafe { super::new_hstring(tag) }));
+            let out = c.method.params.len() - 1;
+            let r = c.out_obj(out, v.default_ptr());
+            unsafe { super::release(v.default_ptr()) };
+            Some(r)
+        }
+        ("Windows.Graphics.Display.DisplayInformation", "GetForCurrentView") => {
+            Some(c.out_obj(0, display_information()))
+        }
         ("Windows.UI.Xaml.Application", "get_Current") => {
             let cur = *CURRENT_APP.lock().unwrap_or_else(|e| e.into_inner());
             if cur != 0 {
                 // L'application vue par l'extérieur s'il y en a un.
+                // Le résultat est un IApplication : celui de l'extérieur
+                // (QueryInterface), pas son pointeur brut, sinon l'appelant
+                // prend la table d'une autre interface (Forgejo #349).
                 let o = unsafe { super::obj_of(cur) }?;
-                let p = if o.outer != 0 { o.outer } else { cur };
-                unsafe { super::add_ref(p) };
-                return Some(c.out_obj(0, p));
+                let p = outward(o, "Windows.UI.Xaml.IApplication");
+                let r = c.out_obj(0, p);
+                if p != 0 {
+                    unsafe { super::release(p) };
+                }
+                return Some(r);
             }
             Some(c.out_obj(0, 0))
         }

@@ -142,7 +142,8 @@ fn application_composee_et_courante() {
         assert_eq!(outer.refs, before + 1);
         rel(ia);
         assert_eq!(outer.refs, before);
-        // Application.Current rend l'extérieur.
+        // Application.Current rend l'IApplication de l'extérieur (son
+        // QueryInterface), pas son pointeur brut (Forgejo #349).
         let siid = t.iface("Windows.UI.Xaml.IApplicationStatics").unwrap().iid;
         let mut st = 0usize;
         let f: Qi = std::mem::transmute(slot(fac, 0));
@@ -151,7 +152,9 @@ fn application_composee_et_courante() {
             std::mem::transmute(slot(st, method_slot("Windows.UI.Xaml.IApplicationStatics", "get_Current")));
         let mut c = 0usize;
         assert_eq!(cur(st, &mut c), 0);
-        assert_eq!(c, op);
+        assert_ne!(c, op);
+        assert_eq!(c, ia);
+        rel(c);
     }
 }
 

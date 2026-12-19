@@ -27,6 +27,7 @@
 
 pub mod classes;
 pub mod storage;
+pub mod theme;
 pub mod table;
 
 use crate::dlls::comobj::{guid_str, Guid, E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, S_OK};
@@ -932,6 +933,20 @@ fn map(c: &Call) -> Option<i32> {
                 c.out(1, Some(&v))
             }
             None => {
+                let k = c.value(0);
+                if obj.class == "Windows.UI.Xaml.ResourceDictionary" {
+                    let name = map_key(&k).strip_prefix("s:").unwrap_or("").to_string();
+                    if let Some(v) = theme::system_resource(&name) {
+                        // Gardée dans le dictionnaire : la même ressource à
+                        // chaque recherche.
+                        let r = c.out(1, Some(&v));
+                        lock().map.push((k, v));
+                        return Some(r);
+                    }
+                    if trace_on() {
+                        eprintln!("winlux[xaml] ressource absente : « {name} »");
+                    }
+                }
                 c.out(1, None);
                 0x8000_000Bu32 as i32 // E_BOUNDS : clé absente
             }
@@ -1251,6 +1266,32 @@ fn new_list(iface: &str, elem: &str, src: &Obj) -> usize {
 }
 
 /// Fabrique d'une classe XAML (RoGetActivationFactory).
+/// `Windows.UI.Xaml.dll` intégrée : ses deux exports publics
+/// (DllGetActivationFactory, DllCanUnloadNow). Elle doit aussi exister pour
+/// GetModuleHandleW : React Native n'appelle Application.Current que si
+/// cette DLL est chargée, et sans application il ne prépare pas ses
+/// dimensions d'écran (Forgejo #307).
+pub fn all() -> Vec<(&'static str, crate::dlls::Exports)> {
+    vec![(
+        "windows.ui.xaml",
+        crate::exports! {
+            "DllGetActivationFactory" => fn dll_get_activation_factory,
+            "DllCanUnloadNow" => fn dll_can_unload_now,
+        },
+    )]
+}
+
+unsafe extern "win64" fn dll_get_activation_factory(class: usize, out: *mut usize) -> i32 {
+    let name = String::from_utf16_lossy(crate::dlls::electron_win32::hstring_slice(class));
+    let iid = crate::dlls::comobj::guid(0x0000_0035, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
+    activation_factory(&name, &iid as *const Guid as *const u8, out)
+        .unwrap_or(0x8004_0111u32 as i32) // CLASS_E_CLASSNOTAVAILABLE
+}
+
+extern "win64" fn dll_can_unload_now() -> i32 {
+    1 // S_FALSE : la DLL reste chargée.
+}
+
 pub fn activation_factory(name: &str, iid: *const u8, out: *mut usize) -> Option<i32> {
     // Toute classe de la table : Windows.UI.Xaml.*, Windows.UI.Core.*,
     // AccessibilitySettings, et Microsoft.UI.Xaml.* — les classes WinUI 2
