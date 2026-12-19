@@ -5686,6 +5686,9 @@ pub(crate) fn object_type_name(h: usize) -> Option<&'static str> {
     if crate::dlls::object_directory::is_directory(h) {
         return Some("Directory");
     }
+    if crate::dlls::object_directory::is_symbolic_link(h) {
+        return Some("SymbolicLink");
+    }
     let Some(sync) = lookup_sync(h) else {
         // Clé du registre ouverte (#2413).
         return crate::registry::key_nt_name(h).map(|_| "Key");

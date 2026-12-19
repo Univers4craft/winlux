@@ -22,7 +22,6 @@ const STATUS_INVALID_SID: i32 = 0xC000_0078u32 as i32;
 const STATUS_ALLOTTED_SPACE_EXCEEDED: i32 = 0xC000_0099u32 as i32;
 const STATUS_INVALID_SECURITY_DESCR: i32 = 0xC000_0079u32 as i32;
 const STATUS_INVALID_ACL: i32 = 0xC000_0077u32 as i32;
-const STATUS_OBJECT_NAME_NOT_FOUND: i32 = 0xC000_0034u32 as i32;
 
 /// Traduit l'échec d'une fonction Win32 de `security.rs` (dernière erreur)
 /// en NTSTATUS.
@@ -283,37 +282,6 @@ pub unsafe extern "win64" fn rtl_convert_sid_to_unicode_string(
     STATUS_SUCCESS
 }
 
-/// NtOpenSymbolicLinkObject(LinkHandle, DesiredAccess, ObjectAttributes)
-/// (Learn, ZwOpenSymbolicLinkObject). Winlux n'a pas d'espace de noms
-/// d'objets ni de lien symbolique d'objet : le nom est introuvable, ce que
-/// l'appelant sait traiter. Le refus est journalisé avec le nom.
-pub unsafe extern "win64" fn nt_open_symbolic_link_object(
-    handle: *mut usize,
-    _access: u32,
-    attrs: *const u8,
-) -> i32 {
-    if handle.is_null() || attrs.is_null() {
-        return STATUS_INVALID_PARAMETER;
-    }
-    let name = std::ptr::read_unaligned(attrs.add(0x10) as *const *const u8);
-    let text = if name.is_null() {
-        String::new()
-    } else {
-        let len = std::ptr::read_unaligned(name as *const u16) as usize / 2;
-        let buf = std::ptr::read_unaligned(name.add(8) as *const *const u16);
-        if buf.is_null() {
-            String::new()
-        } else {
-            String::from_utf16_lossy(std::slice::from_raw_parts(buf, len))
-        }
-    };
-    crate::log_warn!(
-        "process",
-        "NtOpenSymbolicLinkObject : lien « {text} » inconnu de Winlux"
-    );
-    STATUS_OBJECT_NAME_NOT_FOUND
-}
-
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "NtAdjustPrivilegesToken" => fn nt_adjust_privileges_token,
@@ -327,7 +295,8 @@ pub fn exports() -> crate::dlls::Exports {
         "RtlGetDaclSecurityDescriptor" => fn rtl_get_dacl_security_descriptor,
         "RtlUpcaseUnicodeChar" => fn rtl_upcase_unicode_char,
         "NtCreateDirectoryObject" => fn crate::dlls::object_directory::nt_create_directory_object,
-        "NtOpenSymbolicLinkObject" => fn nt_open_symbolic_link_object,
+        "NtOpenSymbolicLinkObject" => fn crate::dlls::object_directory::nt_open_symbolic_link_object,
+        "NtQuerySymbolicLinkObject" => fn crate::dlls::object_directory::nt_query_symbolic_link_object,
         "NtAllocateLocallyUniqueId" => fn nt_allocate_locally_unique_id,
         "RtlConvertSidToUnicodeString" => fn rtl_convert_sid_to_unicode_string,
     }
@@ -336,6 +305,8 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const STATUS_OBJECT_NAME_NOT_FOUND: i32 = 0xC000_0034u32 as i32;
 
     /// SID S-1-5-32-544 (Administrateurs).
     const ADMINS: [u8; 16] = [1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 2, 0, 0];
@@ -467,14 +438,14 @@ mod tests {
                 STATUS_SUCCESS
             );
             let mut h = 0usize;
-            let nom: Vec<u16> = "\\??\\C:".encode_utf16().collect();
+            let nom: Vec<u16> = "\\Inconnu".encode_utf16().collect();
             let mut us = [0u8; 16];
             us[0..2].copy_from_slice(&((nom.len() * 2) as u16).to_le_bytes());
             us[8..16].copy_from_slice(&(nom.as_ptr() as usize).to_le_bytes());
             let mut oa = [0u8; 48];
             oa[16..24].copy_from_slice(&(us.as_ptr() as usize).to_le_bytes());
             assert_eq!(
-                nt_open_symbolic_link_object(&mut h, 1, oa.as_ptr()),
+                crate::dlls::object_directory::nt_open_symbolic_link_object(&mut h, 1, oa.as_ptr()),
                 STATUS_OBJECT_NAME_NOT_FOUND
             );
         }
@@ -491,6 +462,7 @@ mod tests {
             "RtlUpcaseUnicodeChar",
             "NtCreateDirectoryObject",
             "NtOpenSymbolicLinkObject",
+            "NtQuerySymbolicLinkObject",
             "NtAllocateLocallyUniqueId",
             "RtlConvertSidToUnicodeString",
         ] {

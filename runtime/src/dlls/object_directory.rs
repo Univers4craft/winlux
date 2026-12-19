@@ -18,6 +18,8 @@ const STATUS_SUCCESS: i32 = 0;
 const STATUS_INVALID_PARAMETER: i32 = 0xC000_000Du32 as i32;
 const STATUS_OBJECT_NAME_NOT_FOUND: i32 = 0xC000_0034u32 as i32;
 const STATUS_OBJECT_PATH_SYNTAX_BAD: i32 = 0xC000_003Bu32 as i32;
+const STATUS_INVALID_HANDLE: i32 = 0xC000_0008u32 as i32;
+const STATUS_BUFFER_TOO_SMALL: i32 = 0xC000_0023u32 as i32;
 
 /// Handle → chemin absolu du répertoire.
 static DIRECTORIES: Mutex<Option<HashMap<usize, String>>> = Mutex::new(None);
@@ -72,7 +74,102 @@ fn path_of(h: usize) -> Option<String> {
 
 /// CloseHandle et NtClose : vrai si le handle venait de ce module.
 pub(crate) fn close(h: usize) -> bool {
-    lock().as_mut().is_some_and(|m| m.remove(&h).is_some())
+    lock().as_mut().is_some_and(|m| m.remove(&h).is_some()) || close_link(h)
+}
+
+/// Liens symboliques ouverts : handle → cible.
+static LINKS: Mutex<Option<HashMap<usize, String>>> = Mutex::new(None);
+
+fn links() -> std::sync::MutexGuard<'static, Option<HashMap<usize, String>>> {
+    LINKS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn close_link(h: usize) -> bool {
+    links().as_mut().is_some_and(|m| m.remove(&h).is_some())
+}
+
+/// Le handle est-il un lien symbolique (NtQueryObject, « SymbolicLink ») ?
+pub(crate) fn is_symbolic_link(h: usize) -> bool {
+    links().as_ref().is_some_and(|m| m.contains_key(&h))
+}
+
+/// Cible des liens symboliques que Winlux sert. `\SystemRoot` désigne le
+/// dossier de Windows ; Winlux le place en C:\Windows (GetWindowsDirectory),
+/// et rend la cible sous la forme `\??\C:\Windows`, que ses fonctions de
+/// fichiers ouvrent. Le runtime msys2 de Git pour Windows lit ce lien au
+/// démarrage et s'arrête s'il manque.
+fn link_target(path: &str) -> Option<String> {
+    if path.eq_ignore_ascii_case("\\SystemRoot") {
+        let mut buf = [0u16; 260];
+        let n = unsafe {
+            crate::dlls::kernel32_misc::get_windows_directory_w(buf.as_mut_ptr(), buf.len() as u32)
+        } as usize;
+        let dir = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
+        return Some(format!("\\??\\{dir}"));
+    }
+    None
+}
+
+/// ntdll!NtOpenSymbolicLinkObject(LinkHandle, DesiredAccess,
+/// ObjectAttributes) (Learn, ZwOpenSymbolicLinkObject). Un lien inconnu
+/// rend STATUS_OBJECT_NAME_NOT_FOUND et le nom est journalisé.
+pub unsafe extern "win64" fn nt_open_symbolic_link_object(
+    handle: *mut usize,
+    _access: u32,
+    attrs: *const u8,
+) -> i32 {
+    if handle.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let path = match requested(attrs) {
+        Ok(p) => p,
+        Err(status) => return status,
+    };
+    let Some(target) = link_target(&path) else {
+        crate::log_warn!(
+            "process",
+            "NtOpenSymbolicLinkObject : lien « {path} » inconnu de Winlux"
+        );
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    };
+    let h = crate::dlls::kernel32::new_handle_number();
+    links().get_or_insert_with(HashMap::new).insert(h, target);
+    *handle = h;
+    STATUS_SUCCESS
+}
+
+/// ntdll!NtQuerySymbolicLinkObject(LinkHandle, LinkTarget, ReturnedLength)
+/// (Learn, ZwQuerySymbolicLinkObject) : copie la cible dans la
+/// UNICODE_STRING fournie (Buffer et MaximumLength posés par l'appelant).
+/// Trop petite : STATUS_BUFFER_TOO_SMALL, et ReturnedLength reçoit la
+/// longueur nécessaire en octets. Le zéro final est ajouté s'il tient.
+pub unsafe extern "win64" fn nt_query_symbolic_link_object(
+    handle: usize,
+    target: *mut u8,
+    returned: *mut u32,
+) -> i32 {
+    let Some(text) = links().as_ref().and_then(|m| m.get(&handle).cloned()) else {
+        return STATUS_INVALID_HANDLE;
+    };
+    if target.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let bytes = wide.len() * 2;
+    if !returned.is_null() {
+        std::ptr::write_unaligned(returned, bytes as u32);
+    }
+    let max = std::ptr::read_unaligned(target.add(2) as *const u16) as usize;
+    let buf = std::ptr::read_unaligned(target.add(8) as *const *mut u16);
+    if buf.is_null() || max < bytes {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    std::ptr::copy_nonoverlapping(wide.as_ptr(), buf, wide.len());
+    if max >= bytes + 2 {
+        *buf.add(wide.len()) = 0;
+    }
+    std::ptr::write_unaligned(target as *mut u16, bytes as u16);
+    STATUS_SUCCESS
 }
 
 /// Le handle est-il un répertoire d'objets (NtQueryObject) ?
@@ -391,5 +488,52 @@ mod tests {
         let st = unsafe { nt_create_directory_object(&mut h, 0xF, oa3.as_ptr()) };
         assert_eq!(st, STATUS_SUCCESS);
         assert!(close(h));
+    }
+
+    /// Git pour Windows (msys2) lit \\SystemRoot au démarrage : le lien
+    /// s'ouvre, sa cible se lit (taille requise si le tampon est trop
+    /// petit), et le handle se ferme comme les autres.
+    #[test]
+    fn lien_symbolique_systemroot() {
+        let name = wide("\\SYSTEMROOT");
+        let (mut us, mut oa) = ([0u8; 16], [0u8; 48]);
+        attributes(0, &name, &mut us, &mut oa);
+        let mut h = 0usize;
+        let st = unsafe { nt_open_symbolic_link_object(&mut h, 1, oa.as_ptr()) };
+        assert_eq!(st, STATUS_SUCCESS);
+        assert!(is_symbolic_link(h));
+        assert_eq!(
+            crate::dlls::kernel32::object_type_name(h),
+            Some("SymbolicLink")
+        );
+
+        let attendu = "\\??\\C:\\Windows";
+        let mut petit = [0u16; 4];
+        let mut cible = [0u8; 16];
+        cible[2..4].copy_from_slice(&8u16.to_le_bytes());
+        cible[8..16].copy_from_slice(&(petit.as_mut_ptr() as usize).to_le_bytes());
+        let mut n = 0u32;
+        let st = unsafe { nt_query_symbolic_link_object(h, cible.as_mut_ptr(), &mut n) };
+        assert_eq!(st, STATUS_BUFFER_TOO_SMALL);
+        assert_eq!(n as usize, attendu.len() * 2);
+
+        let mut grand = [0xFFFFu16; 64];
+        cible[2..4].copy_from_slice(&128u16.to_le_bytes());
+        cible[8..16].copy_from_slice(&(grand.as_mut_ptr() as usize).to_le_bytes());
+        let st = unsafe { nt_query_symbolic_link_object(h, cible.as_mut_ptr(), &mut n) };
+        assert_eq!(st, STATUS_SUCCESS);
+        let len = u16::from_le_bytes([cible[0], cible[1]]) as usize / 2;
+        assert_eq!(String::from_utf16_lossy(&grand[..len]), attendu);
+        assert_eq!(grand[len], 0);
+
+        assert_eq!(unsafe { crate::dlls::ntdll::nt_close(h) }, STATUS_SUCCESS);
+        assert!(!is_symbolic_link(h));
+        let st = unsafe { nt_query_symbolic_link_object(h, cible.as_mut_ptr(), &mut n) };
+        assert_eq!(st, STATUS_INVALID_HANDLE);
+
+        let inconnu = wide("\\Inexistant");
+        attributes(0, &inconnu, &mut us, &mut oa);
+        let st = unsafe { nt_open_symbolic_link_object(&mut h, 1, oa.as_ptr()) };
+        assert_eq!(st, STATUS_OBJECT_NAME_NOT_FOUND);
     }
 }
