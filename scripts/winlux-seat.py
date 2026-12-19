@@ -29,6 +29,8 @@ survit à une fermeture de session, et /dev est neuf à chaque démarrage.
     winlux-seat grant COMPTE    donne le siège à ce compte
     winlux-seat revoke          retire le siège (écran de connexion)
     winlux-seat device CHEMIN   appareil branché : ACL du compte actif (udev)
+    winlux-seat watch           ferme un appareil non révocable tenu par un
+                                autre compte (descripteur reçu après coup)
     winlux-seat status          compte actif et appareils concernés
 """
 import fcntl
@@ -568,6 +570,39 @@ def apply(uid):
     save(uid)
 
 
+def watch():
+    """Contrôle périodique (init, toutes les quelques secondes) : un appareil
+    non révocable (son, webcam, hidraw) tenu par un compte autre que celui
+    qui a le siège est fermé en arrêtant son détenteur. Un descripteur en
+    transit dans une socket (SCM_RIGHTS) pendant le changement de compte
+    n'apparaît dans aucun /proc/<pid>/fd et échappe au retrait ; il est
+    attrapé ici dès qu'un processus le reçoit (#336)."""
+    if ROOT:
+        return []
+    keep = current()
+    lines = []
+
+    def others(uids):
+        return {u for u in uids if u >= 1000 and u != 65534 and u != keep}
+
+    for pid, uid, fd, target in holders(devices()):
+        if kept_open(target) or not others(uid):
+            continue
+        if os.path.basename(target).startswith("event") and revoked(pid, fd):
+            lines.append(f"révoqué (contrôle) pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep}")
+            continue
+        if kill_holder(pid, fd, target, others):
+            lines.append(f"arrêté (contrôle) pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep}")
+    for line in lines:
+        print(f"winlux-seat : {line}", file=sys.stderr)
+        try:
+            with open(STATE_DIR / "seat.log", "a") as log:
+                log.write(f"{time.strftime('%H:%M:%S')} {line}\n")
+        except OSError:
+            pass
+    return lines
+
+
 def active_account():
     """Compte de la session au premier plan, d'après winlux-sessions."""
     listing = RUN / "sessions.txt"
@@ -611,6 +646,8 @@ def main(argv):
         apply(uid)
     elif command == "revoke":
         apply(None)
+    elif command == "watch":
+        watch()
     elif command == "device" and len(argv) == 3:
         path = Path(argv[2])
         if not covered(path) or not path.is_char_device():
@@ -625,7 +662,7 @@ def main(argv):
         for path in devices():
             print(f"device={path}|{','.join(map(str, acl_users(path)))}")
     else:
-        print("usage : winlux-seat sync|grant COMPTE|revoke|device CHEMIN|status", file=sys.stderr)
+        print("usage : winlux-seat sync|grant COMPTE|revoke|device CHEMIN|watch|status", file=sys.stderr)
         return 2
     return 0
 

@@ -172,4 +172,6 @@ for subsystem in ("sound", "video4linux", "media", "drm"):
 # Le son du compte revient quand il retrouve la carte son (#336).
 session = (root / "scripts/winlux-user-session.sh").read_text()
 assert "audio_access" in session and "relance du son" in session
+# Contrôle périodique (descripteur reçu après le changement de compte).
+assert "/usr/bin/winlux-seat watch" in init and main(["winlux-seat", "watch"]) == 0
 print("test-input-seat : OK (siège au seul compte actif, retiré à la fermeture, plus de groupe input, audio ni video)")

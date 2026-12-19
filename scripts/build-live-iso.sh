@@ -1389,6 +1389,13 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
                     seat_vt=$active_vt
                     DISPLAY=:0 /usr/bin/winlux-sessions list >/dev/null 2>&1 || true
                 fi
+                # Micro ou webcam reçus après coup par un compte en arrière-plan
+                # (descripteur en transit pendant le changement, #336) :
+                # contrôle toutes les 3 secondes.
+                seat_tick=$(( ${seat_tick:-0} + 1 ))
+                if test $((seat_tick % 3)) = 0 && test -x /usr/bin/winlux-seat; then
+                    /usr/bin/winlux-seat watch >/dev/null 2>&1 || true
+                fi
                 /bin/busybox sleep 1
             done
             wait "$session_pid" 2>/dev/null || true
