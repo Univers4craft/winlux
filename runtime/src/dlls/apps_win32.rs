@@ -1135,6 +1135,55 @@ unsafe extern "win64" fn sh_get_file_info_w(
     1
 }
 
+/// SHGetFileInfoA (et son ancien nom sans suffixe, SHGetFileInfo) : passe
+/// par la forme large, puis recopie SHFILEINFOW (696 octets) dans
+/// SHFILEINFOA (356 octets, 360 avec le bourrage x64), noms en page ANSI. Free Pascal l'importe
+/// (Double Commander, PeaZip, #584).
+unsafe extern "win64" fn sh_get_file_info_a(
+    path: *const u8,
+    attrs: u32,
+    info: *mut u8,
+    size: u32,
+    flags: u32,
+) -> usize {
+    const SIZE_A: usize = 16 + 260 + 80; // icône, index, attributs, deux noms
+    let wide: Vec<u16>;
+    let path_w = if flags & SHGFI_PIDL != 0 || path.is_null() {
+        path as *const u16
+    } else {
+        wide = crate::dlls::cstr(path).encode_utf16().chain([0]).collect();
+        wide.as_ptr()
+    };
+    // Aligné comme la structure : la forme large y écrit des u16.
+    let mut buf = [0u64; 87];
+    let w = std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, 696);
+    let wants = !info.is_null() && size as usize >= SIZE_A;
+    let out = if wants {
+        w.as_mut_ptr()
+    } else {
+        std::ptr::null_mut()
+    };
+    let r = sh_get_file_info_w(path_w, attrs, out, if wants { 696 } else { 0 }, flags);
+    if wants {
+        std::ptr::write_bytes(info, 0, SIZE_A);
+        std::ptr::copy_nonoverlapping(w.as_ptr(), info, 16);
+        let field = |off: usize, cap: usize| {
+            let p = w.as_ptr().add(off) as *const u16;
+            let n = (0..cap)
+                .take_while(|&i| std::ptr::read_unaligned(p.add(i)) != 0)
+                .count();
+            let units: Vec<u16> = (0..n).map(|i| std::ptr::read_unaligned(p.add(i))).collect();
+            crate::dlls::encode_ansi(&String::from_utf16_lossy(&units))
+        };
+        for (src, cap, dst) in [(16, 260, 16), (536, 80, 276)] {
+            let a = field(src, cap);
+            let n = a.len().min(cap - 1);
+            std::ptr::copy_nonoverlapping(a.as_ptr(), info.add(dst), n);
+        }
+    }
+    r
+}
+
 /// ExtractIconExW : Winlux n'extrait pas encore les icônes des modules ;
 /// « aucune icône » est une réponse normale.
 pub(super) unsafe extern "win64" fn extract_icon_ex_w(
@@ -2242,6 +2291,8 @@ pub fn shell32_exports() -> Exports {
         "SHGetDesktopFolder" => fn sh_get_desktop_folder,
         "SHGetSpecialFolderLocation" => fn sh_get_special_folder_location,
         "SHGetFileInfoW" => fn sh_get_file_info_w,
+        "SHGetFileInfoA" => fn sh_get_file_info_a,
+        "SHGetFileInfo" => fn sh_get_file_info_a,
         "ExtractIconExW" => fn extract_icon_ex_w,
         "SHFileOperationW" => fn sh_file_operation_w,
         "SHChangeNotify" => fn sh_change_notify,
@@ -2375,6 +2426,43 @@ pub fn crt_exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #584 : SHGetFileInfoA remplit SHFILEINFOA (nom affiché en 16, type
+    /// en 276) ; l'ancien nom SHGetFileInfo est exporté aussi.
+    #[test]
+    fn sh_get_file_info_a_remplit_la_structure_ansi() {
+        let ex = shell32_exports();
+        assert!(ex.contains_key("SHGetFileInfoA") && ex.contains_key("SHGetFileInfo"));
+        let mut info = [0xEEu8; 360];
+        // SHGFI_USEFILEATTRIBUTES | SHGFI_DISPLAYNAME | SHGFI_TYPENAME.
+        let flags = 0x10 | 0x200 | 0x400;
+        let r = unsafe {
+            sh_get_file_info_a(
+                b"C:\\notes\\lisez.txt\0".as_ptr(),
+                0x80,
+                info.as_mut_ptr(),
+                360,
+                flags,
+            )
+        };
+        assert_eq!(r, 1);
+        assert_eq!(&info[16..26], b"lisez.txt\0");
+        assert_ne!(info[276], 0, "nom de type vide");
+        assert!(info[276..356].contains(&0));
+        assert_eq!(info[356..], [0xEE; 4], "bourrage touché");
+        // Un tampon trop court pour SHFILEINFOA n'est pas rempli.
+        let mut court = [0xEEu8; 352];
+        unsafe {
+            sh_get_file_info_a(
+                b"C:\\a.txt\0".as_ptr(),
+                0x80,
+                court.as_mut_ptr(),
+                352,
+                flags,
+            )
+        };
+        assert!(court.iter().all(|&b| b == 0xEE));
+    }
 
     fn w(s: &str) -> Vec<u8> {
         s.encode_utf16()
