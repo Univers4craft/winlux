@@ -285,6 +285,8 @@ jobs:
 
       - name: Vérifier les plantages des applications Linux (winlux-core, #57)
         run: python3 -B scripts/test-core-linux.py
+      - name: Stack of a crashed Linux application
+        run: python3 -B scripts/test-core-stack.py
 
       - name: Vérifier l'écran de verrouillage (mot de passe, inactivité, réveil)
         run: python3 -B scripts/test-lock.py

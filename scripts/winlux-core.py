@@ -7,7 +7,8 @@ l'init de Winlux) :
     |/usr/lib/winlux/winlux-core %P %u %s %t %E
 
 Il tourne en root, hors de toute session. Il ne garde pas le vidage
-lui-même (rien n'est lu sur l'entrée standard) : il note le plantage dans
+lui-même : il en lit seulement la pile du fil fautif, sous le compte et
+jamais en root (#363), puis note le plantage dans
 le journal du compte, au même format que les .exe (`crash.log`, lu par
 winlux-report, l'Observateur d'événements et l'envoi automatique), puis
 ouvre la boîte « … s'est fermé de façon inattendue » dans la session du
@@ -207,6 +208,230 @@ def describe(exe, candidate, pid, sig, ts, env):
     return script, entry
 
 
+# --- Pile du plantage (#363) -------------------------------------------------
+# Le noyau écrit le vidage sur notre entrée standard. Il n'est lu qu'après
+# la perte des droits root (sous le compte, dans as_account) : c'est une
+# donnée du programme planté, donc non fiable. On n'en lit que le début
+# (en-têtes, notes) et la pile du fil fautif, au plus CORE_READ_MAX octets,
+# puis on ferme le tube : le noyau arrête alors l'écriture.
+CORE_READ_MAX = 1 << 30
+STACK_BYTES = 64 * 1024
+FRAMES = 32
+NT_PRSTATUS, NT_FILE, NT_GNU_BUILD_ID = 1, 0x46494C45, 3
+PT_LOAD, PT_NOTE, PF_X = 1, 4, 1
+# struct elf_prstatus (x86_64) : pr_reg commence à l'octet 112 ; dans
+# user_regs_struct, rbp est le 5e mot, rip le 17e, rsp le 20e.
+PR_REG = 112
+REG_RBP, REG_RIP, REG_RSP = 4, 16, 19
+
+
+class CoreReader:
+    """Lecture en avant seulement d'un tube, bornée."""
+
+    def __init__(self, stream, limit):
+        self.stream, self.pos, self.limit = stream, 0, limit
+
+    def read(self, n):
+        if n < 0 or self.pos + n > self.limit:
+            raise ValueError("vidage trop grand")
+        data = b""
+        while len(data) < n:
+            chunk = self.stream.read(n - len(data))
+            if not chunk:
+                raise ValueError("vidage tronqué")
+            data += chunk
+        self.pos += n
+        return data
+
+    def seek(self, offset):
+        if offset < self.pos or offset > self.limit:
+            raise ValueError("vidage dans le désordre")
+        while self.pos < offset:
+            self.read(min(1 << 20, offset - self.pos))
+
+
+def u64(data, at):
+    return int.from_bytes(data[at:at + 8], "little")
+
+
+def notes(data):
+    at = 0
+    while at + 12 <= len(data):
+        namesz, descsz, kind = (int.from_bytes(data[at + i:at + i + 4], "little") for i in (0, 4, 8))
+        name_at = at + 12
+        desc_at = name_at + ((namesz + 3) & ~3)
+        end = desc_at + ((descsz + 3) & ~3)
+        if end > len(data):
+            return
+        yield data[name_at:name_at + namesz].rstrip(b"\0"), kind, data[desc_at:desc_at + descsz]
+        at = end
+
+
+def file_maps(desc):
+    """NT_FILE : [(début, fin, décalage en octets, chemin)]."""
+    count, page = u64(desc, 0), u64(desc, 8)
+    if count > 65536 or 16 + count * 24 > len(desc):
+        return []
+    names = desc[16 + count * 24:].split(b"\0")
+    return [(u64(desc, 16 + i * 24), u64(desc, 24 + i * 24), u64(desc, 32 + i * 24) * page,
+             names[i].decode("utf-8", "replace") if i < len(names) else "?")
+            for i in range(count)]
+
+
+def core_stack(stream, limit=CORE_READ_MAX):
+    """Pile du fil fautif d'un vidage x86_64 : (cadres, modules).
+
+    Un cadre est « module+0xdécalage » (décalage depuis l'adresse de
+    chargement du module, celui qu'attend addr2line -e module). Les cadres
+    suivent d'abord la chaîne des pointeurs de cadre (rbp) ; à défaut, les
+    adresses de retour plausibles trouvées sur la pile, marquées « ? ».
+    """
+    core = CoreReader(stream, limit)
+    head = core.read(64)
+    if head[:4] != b"\x7fELF" or head[4] != 2 or head[5] != 1:
+        return [], {}
+    if int.from_bytes(head[16:18], "little") != 4 or int.from_bytes(head[18:20], "little") != 62:
+        return [], {}
+    phoff, phentsize, phnum = u64(head, 32), int.from_bytes(head[54:56], "little"), int.from_bytes(head[56:58], "little")
+    if phentsize != 56 or not 0 < phnum < 0xFFFF:
+        return [], {}
+    core.seek(phoff)
+    raw = core.read(56 * phnum)
+    segments = []
+    for i in range(phnum):
+        p = raw[i * 56:(i + 1) * 56]
+        segments.append((int.from_bytes(p[0:4], "little"), int.from_bytes(p[4:8], "little"),
+                         u64(p, 8), u64(p, 16), u64(p, 32), u64(p, 40)))
+    note = next((s for s in segments if s[0] == PT_NOTE), None)
+    if note is None or note[4] > 16 << 20:
+        return [], {}
+    core.seek(note[2])
+    regs, maps = None, []
+    for name, kind, desc in notes(core.read(note[4])):
+        if name != b"CORE":
+            continue
+        if kind == NT_PRSTATUS and regs is None and len(desc) >= PR_REG + 27 * 8:
+            regs = [u64(desc, PR_REG + i * 8) for i in range(27)]
+        elif kind == NT_FILE and not maps:
+            maps = file_maps(desc)
+    if regs is None:
+        return [], {}
+    rip, rsp, rbp = regs[REG_RIP], regs[REG_RSP], regs[REG_RBP]
+
+    # Modules : segments exécutables d'un fichier projeté ; base = début de
+    # sa projection au décalage 0.
+    bases = {}
+    for start, end, offset, path in maps:
+        if offset == 0 and (path not in bases or start < bases[path]):
+            bases[path] = start
+    code = []
+    for kind, flags, _, vaddr, _, memsz in segments:
+        if kind != PT_LOAD or not flags & PF_X:
+            continue
+        for start, end, _, path in maps:
+            if start <= vaddr < end and path in bases:
+                code.append((vaddr, vaddr + memsz, path, bases[path]))
+                break
+
+    def where(addr):
+        for start, end, path, base in code:
+            if start <= addr < end:
+                return path, addr - base
+        return None
+
+    used = {}
+
+    def frame(addr, guess=False):
+        hit = where(addr)
+        if hit is None:
+            return f"0x{addr:x}" + (" ?" if guess else "")
+        path, off = hit
+        used.setdefault(path, None)
+        return f"{clean(os.path.basename(path), 60)}+0x{off:x}" + (" ?" if guess else "")
+
+    frames = [frame(rip)]
+    stack = next((s for s in segments if s[0] == PT_LOAD and s[3] <= rsp < s[3] + s[4]), None)
+    if stack is not None:
+        size = min(STACK_BYTES, stack[3] + stack[4] - rsp)
+        try:
+            core.seek(stack[2] + rsp - stack[3])
+            data = core.read(size)
+        except ValueError:
+            data = b""
+
+        def word(addr):
+            at = addr - rsp
+            return u64(data, at) if 0 <= at <= len(data) - 8 else None
+
+        bp, chain = rbp, []
+        while len(chain) < FRAMES and bp % 8 == 0 and word(bp + 8) is not None:
+            ret, nxt = word(bp + 8), word(bp)
+            if where(ret) is None:
+                break
+            chain.append(frame(ret))
+            if nxt is None or nxt <= bp:
+                break
+            bp = nxt
+        if len(chain) >= 2:
+            frames += chain
+        else:
+            for at in range(0, len(data) - 7, 8):
+                value = u64(data, at)
+                if where(value) is not None:
+                    frames.append(frame(value, guess=True))
+                    if len(frames) > FRAMES:
+                        break
+    return frames[:FRAMES + 1], used
+
+
+def build_id(path):
+    """Identifiant de construction (note GNU) du module sur le disque, lu
+    sous le compte ; None s'il manque ou si le fichier n'est pas un ELF."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        import stat
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        head = os.pread(fd, 64, 0)
+        if head[:4] != b"\x7fELF" or head[4] != 2 or head[5] != 1:
+            return None
+        phoff, phnum = u64(head, 32), int.from_bytes(head[56:58], "little")
+        raw = os.pread(fd, 56 * min(phnum, 64), phoff)
+        for i in range(len(raw) // 56):
+            p = raw[i * 56:(i + 1) * 56]
+            if int.from_bytes(p[0:4], "little") != PT_NOTE or u64(p, 32) > 1 << 16:
+                continue
+            for name, kind, desc in notes(os.pread(fd, u64(p, 32), u64(p, 8))):
+                if name == b"GNU" and kind == NT_GNU_BUILD_ID:
+                    return desc.hex()[:80]
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return None
+
+
+def stack_lines(stream):
+    """Lignes « frame# » et « detail=build-id= » ajoutées à l'entrée."""
+    import stat
+    try:
+        # Seul le tube du noyau est lu : jamais un terminal ou un fichier.
+        if not stat.S_ISFIFO(os.fstat(stream.fileno()).st_mode):
+            return ""
+        frames, used = core_stack(stream)
+    except (ValueError, OSError, MemoryError):
+        return ""
+    lines = [f"  frame#{i} {f}\n" for i, f in enumerate(frames)]
+    for path in list(used)[:8]:
+        bid = build_id(path)
+        if bid:
+            lines.append(f"  detail=build-id={clean(os.path.basename(path), 60)}:{bid}\n")
+    return "".join(lines)
+
+
 def as_account(uid, directory, crash, env, since):
     """Tout ce qui suit se fait sous l'identité du compte, jamais en root :
     le dossier du journal est à lui, il peut le remplacer à tout moment
@@ -225,6 +450,8 @@ def as_account(uid, directory, crash, env, since):
             os.setgid(account.pw_gid)
             os.setuid(uid)
         key, entry = describe(*crash, env)
+        # Le vidage n'est lu qu'ici, sans les droits root (#363).
+        entry += stack_lines(sys.stdin.buffer)
         record(directory, entry)
         if repeated(directory, key, since):
             os._exit(0)
