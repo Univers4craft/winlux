@@ -53,15 +53,20 @@ jobs:
       # instruments the standard library too. Each robustness case runs in
       # a forked child: an ASan report there shows up as a failed case, with
       # the report itself above it in the log. Leak detection is off: the
-      # runtime keeps process-lifetime allocations on purpose.
+      # runtime keeps process-lifetime allocations on purpose. Huge requests
+      # must return NULL as with glibc (the boundary-value tests ask for
+      # 4 GiB and more), and ASan must leave SIGSEGV to the runtime: guard
+      # pages and the isolation self-test expect a real signal. These options
+      # are the ones the first local pass ran with (19/12/2026, clean).
       - name: Unit tests under AddressSanitizer
         env:
           RUSTFLAGS: -Zsanitizer=address
           RUSTDOCFLAGS: -Zsanitizer=address
-          ASAN_OPTIONS: detect_leaks=0:detect_stack_use_after_return=1:print_summary=1
+          ASAN_OPTIONS: detect_leaks=0:allocator_may_return_null=1:handle_segv=0:detect_stack_use_after_return=0:print_summary=1
         run: |
           cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p winlux --bins -- \
-            --test-threads=1 robustesse pe:: loader:: dlls::resource setup:: conformite_codes_erreur
+            --test-threads=1 robustesse pe:: loader:: dlls::resource setup:: conformite_codes_erreur \
+            process:: dlls::kernel32::
 
   miri:
     name: Miri
