@@ -926,6 +926,12 @@ fn builtins() -> &'static Vec<Builtin> {
                 exports: mfplat::exports(),
                 handle: 0,
             },
+            // XmlLite (GIMP, libarchive) : lot_f_divers.
+            Builtin {
+                name: "xmllite",
+                exports: Exports::new(),
+                handle: 0,
+            },
             Builtin {
                 name: "mf",
                 exports: mfplat::exports(),
