@@ -48,6 +48,23 @@ fn known(path: &str) -> bool {
     }
 }
 
+/// Répertoires créés par NtCreateDirectoryObject dans ce processus (chemins
+/// en minuscules, l'espace de noms ignorant la casse).
+static CREATED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+
+fn created(path: &str) -> bool {
+    CREATED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|c| c.contains(&path.to_ascii_lowercase()))
+}
+
+/// Le répertoire existe-t-il, de lui-même ou créé ici ?
+fn exists(path: &str) -> bool {
+    known(path) || created(path)
+}
+
 /// Chemin d'un répertoire ouvert par ce module.
 fn path_of(h: usize) -> Option<String> {
     lock().as_ref()?.get(&h).cloned()
@@ -140,7 +157,7 @@ pub unsafe extern "win64" fn nt_open_directory_object(
     } else {
         path.as_str()
     };
-    if !known(trimmed) {
+    if !exists(trimmed) {
         crate::log_warn!(
             "process",
             "NtOpenDirectoryObject : répertoire « {path} » inconnu de Winlux (#2561)"
@@ -153,6 +170,70 @@ pub unsafe extern "win64" fn nt_open_directory_object(
         .insert(h, trimmed.to_string());
     *handle = h;
     STATUS_SUCCESS
+}
+
+const STATUS_OBJECT_NAME_EXISTS: i32 = 0x4000_0000;
+const STATUS_OBJECT_NAME_COLLISION: i32 = 0xC000_0035u32 as i32;
+const STATUS_OBJECT_PATH_NOT_FOUND: i32 = 0xC000_003Au32 as i32;
+/// OBJ_OPENIF (Learn, OBJECT_ATTRIBUTES) : ouvrir l'objet s'il existe déjà.
+const OBJ_OPENIF: u32 = 0x80;
+
+/// ntdll!NtCreateDirectoryObject(DirectoryHandle, DesiredAccess,
+/// ObjectAttributes). Learn (ZwCreateDirectoryObject) : « creates or opens
+/// an object-directory object ». Le runtime msys2 (Git pour Windows) y range
+/// ses objets nommés. Winlux n'a pas d'espace de noms d'objets : il retient
+/// le chemin créé, sous un parent existant, pour que NtOpenDirectoryObject
+/// et les noms relatifs le retrouvent. Un nom déjà présent rend
+/// STATUS_OBJECT_NAME_EXISTS avec OBJ_OPENIF, STATUS_OBJECT_NAME_COLLISION
+/// sinon. Sans nom, le répertoire est anonyme.
+pub unsafe extern "win64" fn nt_create_directory_object(
+    handle: *mut usize,
+    _access: u32,
+    attrs: *const u8,
+) -> i32 {
+    if handle.is_null() || attrs.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let root = std::ptr::read_unaligned(attrs.add(0x8) as *const usize);
+    let name = std::ptr::read_unaligned(attrs.add(0x10) as *const *const u8);
+    let flags = std::ptr::read_unaligned(attrs.add(0x18) as *const u32);
+    let anonymous =
+        root == 0 && (name.is_null() || std::ptr::read_unaligned(name as *const u16) == 0);
+    let path = if anonymous {
+        String::new()
+    } else {
+        match requested(attrs) {
+            Ok(p) => p.trim_end_matches('\\').to_string(),
+            Err(status) => return status,
+        }
+    };
+    let mut status = STATUS_SUCCESS;
+    if !anonymous {
+        if exists(&path) {
+            if flags & OBJ_OPENIF == 0 {
+                return STATUS_OBJECT_NAME_COLLISION;
+            }
+            status = STATUS_OBJECT_NAME_EXISTS;
+        } else {
+            let parent = match path.rfind('\\') {
+                Some(0) => "\\",
+                Some(i) => &path[..i],
+                None => return STATUS_OBJECT_PATH_SYNTAX_BAD,
+            };
+            if !exists(parent) {
+                return STATUS_OBJECT_PATH_NOT_FOUND;
+            }
+            CREATED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(Default::default)
+                .insert(path.to_ascii_lowercase());
+        }
+    }
+    let h = crate::dlls::kernel32::new_handle_number();
+    lock().get_or_insert_with(HashMap::new).insert(h, path);
+    *handle = h;
+    status
 }
 
 #[cfg(test)]
@@ -260,6 +341,54 @@ mod tests {
         let name = wide("\\BaseNamedObjects");
         attributes(0, &name, &mut us, &mut oa);
         let st = unsafe { nt_open_directory_object(&mut h, 0xF, oa.as_ptr()) };
+        assert_eq!(st, STATUS_SUCCESS);
+        assert!(close(h));
+    }
+
+    /// Git pour Windows (msys2) crée ses répertoires d'objets : création
+    /// sous un parent existant, réouverture par NtOpenDirectoryObject et
+    /// par nom relatif, OBJ_OPENIF, collision et parent absent.
+    #[test]
+    fn creation_d_un_repertoire_d_objets() {
+        let name = wide("\\Sessions\\1\\BaseNamedObjects\\essai-msys-creation");
+        let (mut us, mut oa) = ([0u8; 16], [0u8; 48]);
+        attributes(0, &name, &mut us, &mut oa);
+        let mut h = 0usize;
+        let st = unsafe { nt_create_directory_object(&mut h, 0xF, oa.as_ptr()) };
+        assert_eq!(st, STATUS_SUCCESS);
+        assert!(is_directory(h));
+
+        let mut h2 = 0usize;
+        let st = unsafe { nt_create_directory_object(&mut h2, 0xF, oa.as_ptr()) };
+        assert_eq!(st, STATUS_OBJECT_NAME_COLLISION);
+        oa[24..28].copy_from_slice(&OBJ_OPENIF.to_le_bytes());
+        let st = unsafe { nt_create_directory_object(&mut h2, 0xF, oa.as_ptr()) };
+        assert_eq!(st, STATUS_OBJECT_NAME_EXISTS);
+        assert!(close(h2));
+
+        let mut h3 = 0usize;
+        let st = unsafe { nt_open_directory_object(&mut h3, 0xF, oa.as_ptr()) };
+        assert_eq!(st, STATUS_SUCCESS);
+        assert!(close(h3));
+
+        let enfant = wide("sous");
+        let (mut us2, mut oa2) = ([0u8; 16], [0u8; 48]);
+        attributes(h, &enfant, &mut us2, &mut oa2);
+        let mut h4 = 0usize;
+        let st = unsafe { nt_create_directory_object(&mut h4, 0xF, oa2.as_ptr()) };
+        assert_eq!(st, STATUS_SUCCESS);
+        assert!(close(h4));
+        assert!(close(h));
+
+        let orphelin = wide("\\Sessions\\1\\Absent\\x");
+        attributes(0, &orphelin, &mut us, &mut oa);
+        let st = unsafe { nt_create_directory_object(&mut h, 0xF, oa.as_ptr()) };
+        assert_eq!(st, STATUS_OBJECT_PATH_NOT_FOUND);
+
+        let (us3, mut oa3) = ([0u8; 16], [0u8; 48]);
+        let _ = us3;
+        oa3[0..4].copy_from_slice(&48u32.to_le_bytes());
+        let st = unsafe { nt_create_directory_object(&mut h, 0xF, oa3.as_ptr()) };
         assert_eq!(st, STATUS_SUCCESS);
         assert!(close(h));
     }

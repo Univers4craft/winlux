@@ -215,6 +215,7 @@ pub mod notifyicon;
 pub mod ntdll;
 pub mod ntdll_atoms;
 pub mod ntdll_file;
+pub mod ntdll_securite;
 pub mod object_directory;
 pub mod odbc32;
 pub mod ole32;
@@ -576,6 +577,7 @@ fn builtins() -> &'static Vec<Builtin> {
                     e.extend(kernel32_node::ntdll_exports());
                     e.extend(ntdll_file::exports());
                     e.extend(ntdll_atoms::exports());
+                    e.extend(ntdll_securite::exports());
                     for (name, addr) in wpf_native::ntdll_exports() {
                         e.entry(name).or_insert(addr);
                     }
