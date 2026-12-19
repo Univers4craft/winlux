@@ -220,6 +220,42 @@ fn visual_children(p: usize) -> Vec<Val> {
     }
 }
 
+/// Lance `Loaded` (RoutedEventHandler.Invoke(sender, RoutedEventArgs))
+/// sur un élément et ses enfants qui ne l'ont pas encore reçu.
+fn fire_loaded(p: usize, depth: u32) {
+    let Some(o) = (unsafe { super::obj_of(p) }) else { return };
+    if depth > 64 || o.prop("@loaded").is_some() {
+        return;
+    }
+    o.set_prop("@loaded", Val::Raw(vec![1]));
+    let handlers = o.handlers("Loaded");
+    if !handlers.is_empty() {
+        let sender = outward(o, "Windows.UI.Xaml.IFrameworkElement");
+        let args = new_instance("Windows.UI.Xaml.RoutedEventArgs", 0);
+        if sender != 0 {
+            unsafe { super::add_ref(sender) };
+            args.set_prop("OriginalSource", Val::Obj(sender));
+        }
+        if super::trace_on() {
+            eprintln!("winlux[xaml] Loaded → {} ({} gestionnaire(s))", o.class, handlers.len());
+        }
+        for h in handlers {
+            unsafe {
+                let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 = std::mem::transmute(super::vfn(h, 3));
+                f(h, sender, args.default_ptr());
+                super::release(h);
+            }
+        }
+        args.release_self();
+        if sender != 0 {
+            unsafe { super::release(sender) };
+        }
+    }
+    for child in visual_children(p) {
+        fire_loaded(child.as_obj(), depth + 1);
+    }
+}
+
 /// Dernier XamlRoot créé (un îlot par fenêtre de OneDrive) : rendu aux
 /// éléments qui n'en ont pas encore reçu.
 static LAST_ROOT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -741,6 +777,9 @@ fn instance(c: &Call) -> Option<i32> {
                 e.set_prop("XamlRoot", Val::Obj(root));
             }
             o.set_prop("Content", c.value(0));
+            // Le contenu entre dans l'arbre vivant : Loaded part pour lui et
+            // ses descendants (Learn, FrameworkElement.Loaded), une fois.
+            fire_loaded(content, 0);
             Some(S_OK)
         }
         ("Windows.UI.Core.CoreDispatcher", "get_HasThreadAccess") => {
