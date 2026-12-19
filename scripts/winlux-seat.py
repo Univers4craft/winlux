@@ -23,13 +23,16 @@ survit à une fermeture de session, et /dev est neuf à chaque démarrage.
     winlux-seat device CHEMIN   appareil branché : ACL du compte actif (udev)
     winlux-seat status          compte actif et appareils concernés
 """
+import fcntl
 import fnmatch
 import glob
 import os
 import pwd
 import re
+import signal
 import struct
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = os.environ.get("WINLUX_SEAT_ROOT", "")
@@ -38,7 +41,12 @@ SYS = Path(ROOT + "/sys")
 RUN = Path(ROOT + "/run/winlux")
 RULES = [Path(ROOT + d) / name for d in ("/etc/udev/rules.d", "/lib/udev/rules.d")
          for name in ("70-winlux-manettes.rules", "71-winlux-eclairage.rules")]
-STATE = RUN / "seat-uid"
+# État du siège dans un dossier à root seul : /run/winlux est collant et
+# ouvert à tous, un compte aurait pu y poser l'état à l'avance.
+STATE_DIR = Path(ROOT + "/run/winlux-seat")
+STATE = STATE_DIR / "seat-uid"
+EVIOCREVOKE = 0x40044591  # _IOW('E', 0x91, int)
+SYS_PIDFD_GETFD = 438
 XATTR = "system.posix_acl_access"
 # Format de l'attribut étendu POSIX (linux/posix_acl_xattr.h).
 VERSION = 2
@@ -140,7 +148,21 @@ def give(path, uid):
         return False
 
 
+def trusted(path):
+    """Fichier à root (ou au propriétaire de la racine de test), que ni le
+    groupe ni les autres ne peuvent modifier."""
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except OSError:
+        return False
+    owner = os.getuid() if ROOT else 0
+    return info.st_uid == owner and not info.st_mode & 0o022 and Path(path).is_file() and not Path(path).is_symlink()
+
+
 def current():
+    """Compte qui a le siège ; None si l'état manque ou n'est pas sûr."""
+    if not trusted(STATE) or not trusted_dir(STATE_DIR):
+        return None
     try:
         value = STATE.read_text().strip()
         return int(value) if value.isdigit() else None
@@ -148,27 +170,104 @@ def current():
         return None
 
 
+def trusted_dir(path):
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except OSError:
+        return False
+    owner = os.getuid() if ROOT else 0
+    return info.st_uid == owner and not info.st_mode & 0o077 and not Path(path).is_symlink()
+
+
 def save(uid):
-    RUN.mkdir(parents=True, exist_ok=True)
-    tmp = RUN / f".seat-uid.{os.getpid()}"
-    tmp.write_text("" if uid is None else f"{uid}\n")
+    if STATE_DIR.is_symlink() or (STATE_DIR.exists() and not trusted_dir(STATE_DIR)):
+        raise SystemExit(f"winlux-seat : {STATE_DIR} n'est pas sûr")
+    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor, tmp = tempfile.mkstemp(dir=STATE_DIR, prefix=".seat-uid.")
+    with os.fdopen(descriptor, "w") as stream:
+        stream.write("" if uid is None else f"{uid}\n")
     os.chmod(tmp, 0o644)
     os.replace(tmp, STATE)
 
 
+def holders(paths):
+    """(pid, uid, fd, chemin) des descripteurs ouverts sur ces appareils."""
+    wanted = {os.path.realpath(p) for p in paths}
+    found = []
+    for proc in Path(ROOT + "/proc").glob("[0-9]*"):
+        try:
+            uid = proc.stat().st_uid
+            fds = list((proc / "fd").iterdir())
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target in wanted:
+                found.append((int(proc.name), uid, int(fd.name), target))
+    return found
+
+
+def revoke_open(keep_uid):
+    """Une ACL retirée ne ferme pas ce qui est déjà ouvert : les clavier,
+    souris et manettes evdev ouverts par un autre compte sont révoqués
+    (EVIOCREVOKE sur leur description de fichier, récupérée par
+    pidfd_getfd), les js et hidraw, sans révocation possible, ferment avec
+    leur programme."""
+    if ROOT:
+        return []
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    done = []
+    for pid, uid, fd, target in holders(devices()):
+        if uid in (0, keep_uid):
+            continue
+        name = os.path.basename(target)
+        if name.startswith("event"):
+            try:
+                pidfd = os.pidfd_open(pid)
+                local = libc.syscall(SYS_PIDFD_GETFD, pidfd, fd, 0)
+                os.close(pidfd)
+                if local >= 0:
+                    try:
+                        fcntl.ioctl(local, EVIOCREVOKE, 0)
+                        done.append(f"révoqué {target} (pid {pid})")
+                        continue
+                    finally:
+                        os.close(local)
+            except OSError:
+                pass
+        if name.startswith("js"):
+            continue  # axes et boutons de manette, sans frappe : le jeu en arrière-plan garde la sienne
+        try:
+            os.kill(pid, signal.SIGKILL)  # hidraw : un clavier y envoie ses touches
+            done.append(f"arrêté pid {pid} ({target})")
+        except OSError:
+            pass
+    return done
+
+
 def apply(uid):
     """Le siège à ce compte (None : à personne) sur tous les appareils."""
+    save(None)
     for path in devices():
         clear(path)
         if uid is not None:
             give(path, uid)
+    for line in revoke_open(uid):
+        print(f"winlux-seat : {line}", file=sys.stderr)
     save(uid)
 
 
 def active_account():
     """Compte de la session au premier plan, d'après winlux-sessions."""
+    listing = RUN / "sessions.txt"
+    if not trusted(listing):
+        return None
     try:
-        text = (RUN / "sessions.txt").read_text()
+        text = listing.read_text()
     except OSError:
         return None
     for line in text.splitlines():

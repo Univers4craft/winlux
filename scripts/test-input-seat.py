@@ -52,10 +52,19 @@ assert listed == ["hidraw0", "hidraw2", "input/event0", "input/event3", "input/j
 assert main(["winlux-seat", "grant", "testeur"]) == 0
 assert all(users(n) == [4242] for n in listed), {n: users(n) for n in listed}
 assert users("hidraw1") == [] and users("input/mice") == []
-assert (tmp / "run/winlux/seat-uid").read_text().strip() == "4242"
+assert (tmp / "run/winlux-seat/seat-uid").read_text().strip() == "4242"
+assert os.stat(tmp / "run/winlux-seat").st_mode & 0o777 == 0o700
+
+# État ou liste des sessions modifiables par un compte : rien n'est donné.
+os.chmod(tmp / "run/winlux-seat/seat-uid", 0o666)
+assert seat["current"]() is None
+os.chmod(tmp / "run/winlux-seat/seat-uid", 0o644)
 
 # Changement de compte : camille au premier plan, testeur perd tout.
 (tmp / "run/winlux/sessions.txt").write_text("session=testeur|:0|2|background\nsession=camille|:1|3|active\n")
+os.chmod(tmp / "run/winlux/sessions.txt", 0o666)
+assert seat["active_account"]() is None
+os.chmod(tmp / "run/winlux/sessions.txt", 0o644)
 assert main(["winlux-seat", "sync"]) == 0
 assert all(users(n) == [4343] for n in listed)
 
