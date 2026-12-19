@@ -6,7 +6,8 @@
 # Réglage dans /etc/winlux/memory.conf, visible dans Paramètres > Matériel :
 #   ZRAM=auto (défaut) : activée si la machine a moins de 3 Gio de mémoire ;
 #   ZRAM=on / ZRAM=off : toujours / jamais.
-# Taille : la moitié de la mémoire, 8 Gio au plus ; zstd si le noyau le
+# Taille : autant que la mémoire, 8 Gio au plus (zstd compresse environ
+# 3 pour 1 : la zone n'occupe qu'une partie de la RAM) ; zstd si le noyau le
 # propose ; priorité 100, au-dessus d'une swap sur disque.
 #
 #   winlux-memory status        état (clé=valeur)
@@ -43,7 +44,7 @@ start() {
     if ! test -e "$sysblock/zram0/disksize"; then
         echo "zram: module absent" >"$log" 2>/dev/null; return 1
     fi
-    size=$(awk '/^MemTotal:/ { size = int($2 / 2); if (size > 8388608) size = 8388608; print size }' "$meminfo")
+    size=$(awk '/^MemTotal:/ { size = $2; if (size > 8388608) size = 8388608; print size }' "$meminfo")
     for algorithm in zstd lz4 lzo-rle lzo; do
         grep -qw "$algorithm" "$sysblock/zram0/comp_algorithm" 2>/dev/null || continue
         echo "$algorithm" >"$sysblock/zram0/comp_algorithm" 2>/dev/null && break
