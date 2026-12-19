@@ -72,17 +72,19 @@ def tour(avec_reveil):
     xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(ecrit), "-screen", "0", "1024x600x24", "-nolisten", "tcp"],
                             pass_fds=(ecrit,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     os.close(ecrit)
-    ecran = os.read(lu, 16).decode().strip()
+    # Xvfb écrit le numéro puis le saut de ligne en deux fois, et s'arrête
+    # (« Cannot write display number to fd ») si le tube est déjà fermé :
+    # lire jusqu'au saut de ligne avant de le fermer.
+    lu_xvfb = b""
+    while not lu_xvfb.endswith(b"\n"):
+        morceau = os.read(lu, 16)
+        if not morceau:
+            break
+        lu_xvfb += morceau
+    ecran = lu_xvfb.decode().strip()
     os.close(lu)
     try:
         env = dict(os.environ, DISPLAY=f":{ecran}", NO_AT_BRIDGE="1")
-        # Écran prêt avant la sonde : sur une machine chargée, GTK n'arrivait
-        # parfois pas à s'y connecter (« Gtk couldn't be initialized »).
-        for _ in range(200):
-            if subprocess.run(["xprop", "-root", "-display", f":{ecran}", "_NET_SUPPORTING_WM_CHECK"],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-                break
-            time.sleep(0.1)
         r = subprocess.run([sys.executable, "-c", SONDE, OPENBOX, TITRE, str(RC), str(REVEIL) if avec_reveil else ""],
                            env=env, capture_output=True, text=True, timeout=120)
         sortie = (r.stdout + r.stderr).strip().splitlines()
@@ -91,29 +93,18 @@ def tour(avec_reveil):
         xvfb.kill(); xvfb.wait()
 
 
-def tour_robuste(avec_reveil):
-    """GTK qui n'arrive pas à se connecter (machine très chargée) : la sonde n'a
-    encore rien affiché ni lancé, le tour est rejoué sur un Xvfb neuf, 3 fois
-    au plus. Ce raté du banc n'est pas le défaut #3190."""
-    for _ in range(3):
-        ok, texte = tour(avec_reveil)
-        if "Gtk couldn't be initialized" not in texte:
-            break
-    return ok, texte
-
-
 def main():
     for outil in ("Xvfb", "xprop", "wmctrl", "xwininfo"):
         if not shutil.which(outil):
             print(f"{outil} absent : test sauté"); return 0
     if not OPENBOX:
         print("openbox absent : test sauté"); return 0
-    ok, texte = tour_robuste(False)
+    ok, texte = tour(False)
     print(f"témoin sans winlux-wm-reveil ({OPENBOX}) : {texte}"
           + ("" if ok else " (défaut #3190 du gestionnaire présent)"))
     echecs = 0
     for n in range(1, TOURS + 1):
-        ok, texte = tour_robuste(True)
+        ok, texte = tour(True)
         print(f"tour {n} avec winlux-wm-reveil : {texte}")
         echecs += not ok
     if echecs:
