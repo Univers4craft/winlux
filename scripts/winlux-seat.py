@@ -216,7 +216,6 @@ def holders(paths, only=None):
     return found
 
 
-FREEZE_LIMIT = 1.0     # secondes de gel au plus par tour
 WATCHDOG_DELAY = float(os.environ.get("WINLUX_SEAT_WATCHDOG", "3"))  # le garde-fou dégèle au bout de ce délai, siège mort ou pas
 FROZEN = STATE_DIR / "frozen"
 
@@ -310,105 +309,54 @@ def revoke_open(keep_uid):
         # jamais root ni les démons. Ne dépend pas de l'état enregistré.
         return {u for u in uids if u >= 1000 and u != 65534 and u != keep_uid}
 
-    # 1. Gel : tous les processus de ces comptes sont suspendus, pour que rien
-    #    ne s'ouvre, ne se duplique ni ne se transmette pendant le retrait
-    #    (l'ACL est déjà retirée : aucune nouvelle ouverture n'est possible).
-    # 2. Chaque description evdev atteinte est révoquée, sans test préalable ;
-    #    la révocation vaut pour toutes ses copies (dup, fork, SCM_RIGHTS).
-    # 3. Un processus qui tient un hidraw (non révocable ; un clavier y envoie
-    #    ses touches) ou un evdev qu'on n'a pas pu révoquer est arrêté.
-    # 4. Dégel, puis nouvel examen : un hidraw transmis entre-temps fait
-    #    recommencer, jusqu'à ce qu'aucun ne reste.
+    # Pas de gel par SIGSTOP : il se voit (SIGCHLD, contrôle des tâches) et
+    # sortait du premier plan les commandes du terminal du compte (#379).
+    # Il n'en faut pas : l'ACL est déjà retirée, plus rien ne s'ouvre, et
+    # une révocation evdev vaut pour toutes les copies de la description
+    # (dup, fork, SCM_RIGHTS). Restent les hidraw, non révocables : leur
+    # détenteur est arrêté, et l'examen recommence jusqu'à ce qu'un tour ne
+    # trouve plus rien à faire.
     # Essai du dernier recours seulement (fiche VM) : tours sautés et
     # balayage sans arrêt, pour atteindre le dernier recours.
     exhaust = bool(os.environ.get("WINLUX_SEAT_TEST_EXHAUST"))
     rounds = 0 if exhaust else 32
     for _round in range(rounds):
-        last = _round == rounds - 1
-        frozen, stopped_before = {}, set()
-        started = time.monotonic()
-        guard = watchdog()
-        unresolved = False
-        try:
-            for proc in Path("/proc").glob("[0-9]*"):
-                if time.monotonic() - started > FREEZE_LIMIT:
-                    break
-                try:
-                    status = (proc / "status").read_text()
-                    uids = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
-                except (OSError, StopIteration, ValueError):
-                    continue
-                if not others(uids):
-                    continue
-                pid = int(proc.name)
-                if "\nState:\tT" in status:
-                    stopped_before.add(pid)  # déjà suspendu (Ctrl+Z) : le reste
+        acted = False
+        for pid, uid, fd, target in holders(paths):
+            if not others(uid):
+                continue
+            name = os.path.basename(target)
+            if name.startswith("js"):
+                continue  # axes et boutons de manette, sans frappe : le jeu en arrière-plan garde la sienne
+            line = f"pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}"
+            if name.startswith("event"):
                 try:
                     pidfd = os.pidfd_open(pid)
                 except OSError:
-                    continue
-                if pid not in stopped_before:
-                    # Noté pour le garde-fou avant d'être gelé.
-                    note_frozen(pid)
+                    continue  # disparu
                 try:
-                    signal.pidfd_send_signal(pidfd, signal.SIGSTOP)
-                    frozen[pid] = pidfd
-                except OSError:
-                    os.close(pidfd)
-            # Essai du garde-fou seulement (fiche VM) : gel tenu plus longtemps.
-            time.sleep(float(os.environ.get("WINLUX_SEAT_TEST_HOLD", "0")))
-            for pid, uid, fd, target in holders(paths):
-                if time.monotonic() - started > FREEZE_LIMIT and not os.environ.get("WINLUX_SEAT_TEST_HOLD"):
-                    unresolved = True  # gel trop long : dégel, puis un nouveau tour
-                    break
-                if not others(uid):
-                    continue
-                name = os.path.basename(target)
-                if name.startswith("js"):
-                    continue  # axes et boutons de manette, sans frappe : le jeu en arrière-plan garde la sienne
-                if pid not in frozen:
-                    # Né après le gel (fork) ou non gelé : pas réglé, un autre
-                    # tour ; au dernier, arrêté par un pidfd neuf.
-                    unresolved = True
-                    if last and kill_holder(pid, fd, target, others):
-                        done.append(f"arrêté (non gelé) pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}")
-                    continue
-                pidfd = frozen[pid]
-                line = f"pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}"
-                if name.startswith("event"):
                     local = libc.syscall(SYS_PIDFD_GETFD, pidfd, fd, 0)
                     if local >= 0:
                         try:
                             fcntl.ioctl(local, EVIOCREVOKE, 0)
                             done.append("révoqué " + line)
-                            unresolved = True  # un tour de plus doit le confirmer
+                            acted = True
                             continue
                         except OSError as error:
                             if error.errno == 19:  # ENODEV : description déjà révoquée
                                 continue
                         finally:
                             os.close(local)
-                else:
-                    unresolved = True
-                try:
-                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
-                    done.append("arrêté " + line)
-                except OSError:
-                    pass
-        finally:
-            for pid, pidfd in frozen.items():
-                try:
-                    if pid not in stopped_before:
-                        signal.pidfd_send_signal(pidfd, signal.SIGCONT)
-                except OSError:
-                    pass
-                os.close(pidfd)
-            end_watchdog(guard)
-            if frozen:
-                done.append(f"gel pids={len(frozen)} ms={int((time.monotonic() - started) * 1000)}")
-        if not unresolved:
+                finally:
+                    os.close(pidfd)
+            # hidraw (un clavier y envoie ses touches), ou evdev qu'on n'a pu
+            # ni récupérer ni révoquer : le processus est arrêté.
+            if kill_holder(pid, fd, target, others):
+                done.append("arrêté " + line)
+                acted = True
+        if not acted:
             break
-        time.sleep(0.2)
+        time.sleep(0.1)
     else:
         # Tours épuisés (par exemple une avalanche de processus pour faire
         # durer le gel) : rien n'est laissé ouvert, chaque processus d'un
@@ -446,6 +394,9 @@ def revoke_open(keep_uid):
                     return status if uids == {u} else None
 
                 pidfds = {}
+                # Garde-fou : si winlux-seat meurt entre le gel et l'arrêt, les
+                # processus notés repartent au bout de WATCHDOG_DELAY.
+                guard = watchdog()
                 for _scan in range(1000):
                     running = 0
                     for proc in Path("/proc").glob("[0-9]*"):
@@ -456,12 +407,15 @@ def revoke_open(keep_uid):
                         try:
                             pidfds[pid] = os.pidfd_open(pid)
                             if own(proc) is not None:
+                                note_frozen(pid)
                                 signal.pidfd_send_signal(pidfds[pid], signal.SIGSTOP)
                                 running += 1
                         except OSError:
                             pass
                     if not running:
                         break
+                # Essai du garde-fou seulement (fiche VM) : gel tenu plus longtemps.
+                time.sleep(float(os.environ.get("WINLUX_SEAT_TEST_HOLD", "0")))
                 for pid, pidfd in pidfds.items():
                     try:
                         if own(Path(f"/proc/{pid}")) is not None:
@@ -469,6 +423,7 @@ def revoke_open(keep_uid):
                     except OSError:
                         pass
                     os.close(pidfd)
+                end_watchdog(guard)
                 done.append(f"arrêté (dernier recours) {len(pidfds)} processus de uid={u}, siège_à={keep_uid}")
         done.append("erreur : tours épuisés, processus restants arrêtés")
     return done
