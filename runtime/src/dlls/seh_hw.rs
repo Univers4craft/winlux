@@ -442,8 +442,15 @@ pub unsafe fn on_fault(sig: i32, info: *mut libc::siginfo_t, ctx: *mut c_void) -
         return false;
     }
     let teb = crate::process::teb();
-    if teb == 0 || !is_guest_code(rip) {
+    if teb == 0 {
         return false;
+    }
+    if !is_guest_code(rip) {
+        // Code de Winlux sur la pile d'un programme qui n'en a engagé que
+        // le haut : la pile s'agrandit, comme sous Windows.
+        return sig == libc::SIGSEGV
+            && (*info).si_code == 2 // SEGV_ACCERR : page projetée, inaccessible
+            && super::kernel32::grow_stack_from_host(teb, (*info).si_addr() as usize, rsp);
     }
     let Some(fault) = classify(sig, info, uc) else {
         return false;

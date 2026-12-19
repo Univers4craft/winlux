@@ -3,7 +3,7 @@ use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::ThreadId;
 
@@ -142,10 +142,102 @@ impl std::ops::DerefMut for AllocsGuard {
 
 fn allocs() -> AllocsGuard {
     let hold = super::thread_ctl::no_park();
-    AllocsGuard {
+    let mut g = AllocsGuard {
         maps: lock(ALLOCS.get_or_init(|| Mutex::new(HashMap::new()))),
         _hold: hold,
+    };
+    apply_host_stack_growth(&mut g.maps);
+    g
+}
+
+/// Pages de pile engagées par le gestionnaire de signal pendant que le code
+/// de Winlux tournait sur la pile d'un programme (`grow_stack_from_host`).
+/// Le gestionnaire ne peut ni prendre le verrou de la table ni allouer : il
+/// note la page ici, et la table est mise à jour au prochain `allocs()`.
+static HOST_GROWN: [AtomicUsize; 128] = [const { AtomicUsize::new(0) }; 128];
+static HOST_GROWN_ANY: AtomicBool = AtomicBool::new(false);
+
+fn apply_host_stack_growth(maps: &mut HashMap<usize, VmRegion>) {
+    const PAGE: usize = 4096;
+    const PAGE_READWRITE: u32 = 0x04;
+    if !HOST_GROWN_ANY.swap(false, Ordering::AcqRel) {
+        return;
     }
+    for slot in &HOST_GROWN {
+        let page = slot.swap(0, Ordering::AcqRel);
+        if page == 0 {
+            continue;
+        }
+        let Some((&base, r)) = maps
+            .iter_mut()
+            .find(|(&b, r)| page >= b && page < b + r.size)
+        else {
+            continue;
+        };
+        let index = (page - base) / PAGE;
+        r.pages.fill(index, 1, PAGE_READWRITE);
+        // La garde descend d'une page, comme pour une faute du programme :
+        // la page réservée est déjà inaccessible, seule la table change.
+        if index > 0 && !r.pages.committed(index - 1) {
+            r.pages.fill(index - 1, 1, PAGE_READWRITE | PAGE_GUARD);
+        }
+    }
+}
+
+/// Page notée par `grow_stack_from_host` et pas encore reportée ?
+fn host_grown(page: usize) -> bool {
+    HOST_GROWN_ANY.load(Ordering::Acquire)
+        && HOST_GROWN.iter().any(|s| s.load(Ordering::Acquire) == page)
+}
+
+/// Faute dans le code de Winlux sur une page inaccessible de la pile
+/// décrite par le TEB (sa garde, ou une page réservée dessous) : le code
+/// d'une API intégrée s'exécute sur la pile du programme, et une pile
+/// préparée par le programme (le runtime msys2 de Git pour Windows) n'a
+/// que quelques pages engagées. Windows agrandirait cette pile ; on engage
+/// la page, TEB.StackLimit suit, et l'instruction est rejouée. Appelée
+/// dans le gestionnaire de signal : seulement mprotect et des atomiques.
+/// Faux si la faute n'est pas dans cette pile, ou trop près de son bas
+/// (vrai débordement, laissé au rapport de plantage).
+pub(crate) unsafe fn grow_stack_from_host(teb: usize, addr: usize, rsp: usize) -> bool {
+    const PAGE: usize = 4096;
+    if teb == 0 {
+        return false;
+    }
+    let base = std::ptr::read_unaligned((teb + crate::process::TEB_STACK_BASE) as *const usize);
+    let bottom = std::ptr::read_unaligned((teb + 0x1478) as *const usize);
+    let page = addr & !(PAGE - 1);
+    if bottom == 0
+        || page < bottom + 2 * PAGE
+        || addr >= base
+        || rsp < bottom
+        || rsp >= base
+        || addr >= rsp.saturating_add(PAGE)
+    {
+        return false;
+    }
+    if libc::mprotect(
+        page as *mut c_void,
+        PAGE,
+        libc::PROT_READ | libc::PROT_WRITE,
+    ) != 0
+    {
+        return false;
+    }
+    let limit = (teb + crate::process::TEB_STACK_LIMIT) as *mut usize;
+    if page < std::ptr::read_unaligned(limit) {
+        std::ptr::write_unaligned(limit, page);
+    }
+    for slot in &HOST_GROWN {
+        if slot
+            .compare_exchange(0, page, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            break;
+        }
+    }
+    HOST_GROWN_ANY.store(true, Ordering::Release);
+    true
 }
 static HEAP_ALLOCS: OnceLock<Mutex<HashMap<usize, usize>>> = OnceLock::new();
 pub(crate) struct GlobalMemory {
@@ -5260,6 +5352,12 @@ pub(crate) fn is_guard_page_try(addr: usize) -> Option<bool> {
     let Some(table) = ALLOCS.get() else {
         return Some(false);
     };
+    // Garde descendue sous une page engagée par `grow_stack_from_host`,
+    // pas encore reportée dans la table.
+    let page = addr & !(PAGE - 1);
+    if host_grown(page + PAGE) && !host_grown(page) {
+        return Some(true);
+    }
     let maps = table.try_lock().ok()?;
     Some(maps.iter().any(|(&b, r)| {
         addr >= b && addr < b + r.size && r.pages.get((addr - b) / PAGE) & PAGE_GUARD != 0
