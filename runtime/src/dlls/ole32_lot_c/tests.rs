@@ -10,6 +10,10 @@ struct Probe {
     refs: AtomicU32,
     calls: [AtomicU32; 8],
     last: AtomicU64,
+    /// Faux pour un IApartmentShutdown : l'argument de l'emplacement 3 est
+    /// alors un identifiant d'appartement (l'id du fil pour un STA), jamais
+    /// une adresse de sortie (#222).
+    class_out: bool,
 }
 
 const IID_PROBE: Guid = guid(0x1511_0001, 0x1511, 0x1511, [1, 2, 3, 4, 5, 6, 7, 8]);
@@ -27,11 +31,21 @@ static PROBE_VT: VTable<8> = VTable([
 ]);
 
 fn probe() -> usize {
+    new_probe(true)
+}
+
+/// Objet IApartmentShutdown : OnUninitialize reçoit un identifiant.
+fn shutdown_probe() -> usize {
+    new_probe(false)
+}
+
+fn new_probe(class_out: bool) -> usize {
     Box::into_raw(Box::new(Probe {
         vtbl: &PROBE_VT as *const _ as *const (),
         refs: AtomicU32::new(1),
         calls: Default::default(),
         last: AtomicU64::new(0),
+        class_out,
     })) as usize
 }
 
@@ -75,7 +89,7 @@ unsafe extern "win64" fn p_release(this: usize) -> u32 {
 unsafe extern "win64" fn p_slot3(this: usize, a: usize, _b: u32) -> i32 {
     p(this).calls[3].fetch_add(1, Ordering::SeqCst);
     p(this).last.store(a as u64, Ordering::SeqCst);
-    if a > 0x10000 {
+    if p(this).class_out && a > 0x10000 {
         // GetClassID : pointeur de sortie.
         std::ptr::write_unaligned(a as *mut Guid, CLSID_PROBE);
     }
@@ -219,7 +233,7 @@ fn espions_d_initialisation_et_fin_d_appartement() {
         assert_eq!(co_get_apartment_type(&mut kind, &mut qual), S_OK);
         assert_eq!((kind, qual), (APTTYPE_STA, APTTYPEQUALIFIER_NONE));
 
-        let cb = probe();
+        let cb = shutdown_probe();
         let (mut id, mut c) = (0u64, 0usize);
         assert_eq!(
             ro_register_for_apartment_shutdown(cb, &mut id, &mut c),
