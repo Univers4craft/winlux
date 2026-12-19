@@ -133,6 +133,16 @@ fi
 # Raccourcis du Bureau approuvés en arrière-plan : seule leur ouverture en
 # dépend, pas l'affichage du bureau.
 if test -x /usr/bin/winlux-trust-shortcuts; then (/usr/bin/winlux-trust-shortcuts </dev/null >"$logs/trust-shortcuts.log" 2>&1 &); fi
+# Écrans : une seule politique, celle du runtime (winlux-display watch). Le
+# greffon d'écrans d'xfsettingsd réagissait lui aussi au branchement (profil
+# « Default », boîte « Écrans ») : les deux se disputaient la disposition, et
+# le compositeur gardait des fenêtres noires sur le premier écran (#475).
+if test -x /usr/bin/xfconf-query; then
+    /usr/bin/xfconf-query -c displays -p /Notify -n -t int -s 0 >/dev/null 2>&1 || true
+    /usr/bin/xfconf-query -c displays -p /AutoEnableProfiles -n -t bool -s false >/dev/null 2>&1 || true
+    /usr/bin/xfconf-query -c displays -p /Default -r -R >/dev/null 2>&1 || true
+    /usr/bin/xfconf-query -c displays -p /ActiveProfile -r >/dev/null 2>&1 || true
+fi
 if test -x /usr/bin/xfsettingsd; then /usr/bin/xfsettingsd --daemon >"$logs/xfsettings.log" 2>&1 || true; fi
 # Thème d'icônes Winlux par défaut, sans écraser un choix de l'utilisateur :
 # Winlux-Sombre en mode sombre (le défaut), Winlux en mode clair. Un compte

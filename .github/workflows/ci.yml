@@ -488,6 +488,7 @@ jobs:
           python3 -B scripts/test-store-licence.py
           python3 -B scripts/test-store-installe-hors-boutique.py
           sh scripts/test-display.sh
+          python3 -B scripts/test-display-single-owner.py
           sh scripts/test-touchpad.sh
           sh scripts/test-speak.sh
 
