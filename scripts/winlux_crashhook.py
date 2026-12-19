@@ -9,7 +9,7 @@ l'exception, et la pile, fichier:ligne et fonction, la plus profonde en
 premier. winlux-report y ajoute la version et le commit de l'image et, si
 l'envoi automatique est activé, le rapport part sans qu'on ait à reproduire.
 
-Rien de personnel : les chemins sous /home/<compte> deviennent ~, et le
+Rien de personnel : les chemins sous /home/<compte> deviennent /home/<utilisateur>, et le
 message de l'exception est coupé à une ligne de 200 caractères. Un même
 plantage n'est noté qu'une fois par minute.
 """
@@ -44,7 +44,9 @@ def journal():
 def private(text, limit=200):
     import re
     text = re.sub(r"[\x00-\x1f\x7f]", " ", str(text))
-    text = re.sub(r"/home/[^/\s'\"]+", "~", text)
+    # Le nom du compte disparaît, le chemin reste reconnaissable : le masquage
+    # de winlux-report (noms de fichiers sous /home) s'applique ensuite.
+    text = re.sub(r"/home/[^/\s'\"]+", "/home/<utilisateur>", text)
     text = re.sub(r"/run/user/\d+", "/run/user/UID", text)
     return text.strip()[:limit]
 

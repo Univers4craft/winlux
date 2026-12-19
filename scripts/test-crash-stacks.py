@@ -6,6 +6,7 @@ autre fil) écrit une entrée [CRASH] avec type, message et pile, lisible par
 winlux-report ; rien pour un programme qui n'est pas à nous ; pas de chemin
 personnel ; un même plantage une fois par minute.
 """
+import importlib.util
 import os
 from pathlib import Path
 import runpy
@@ -44,7 +45,14 @@ text = log.read_text()
 assert "exception=PYTHON_EXCEPTION" in text and "exe=winlux-essai" in text, text
 assert "detail=type=FileNotFoundError" in text and "detail=fonction=winlux-essai:ouvre" in text, text
 assert "frame#0 " in text and ":2 ouvre" in text and "frame#1 " in text and "<module>" in text, text
-assert "/home/camille" not in text and "~/secret.txt" in text, text
+assert "/home/camille" not in text and "/home/<utilisateur>/secret.txt" in text, text
+# Le rapport masque ensuite le nom du fichier, et aussi un chemin en « ~/ ».
+spec = importlib.util.spec_from_file_location("winlux_report", root / "scripts/winlux-report.py")
+report = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(report)
+for sample in (text, "open('~/Documents/secret.txt')"):
+    masked = report.redact(sample, home="/home/camille", values={})
+    assert "secret" not in masked, masked
 
 report = runpy.run_path(str(root / "scripts/winlux-report.py"), run_name="report_test")
 crash = report["parse_crash_log"](text)[-1]
