@@ -319,11 +319,13 @@ def revoke_open(keep_uid):
     #    ses touches) ou un evdev qu'on n'a pas pu révoquer est arrêté.
     # 4. Dégel, puis nouvel examen : un hidraw transmis entre-temps fait
     #    recommencer, jusqu'à ce qu'aucun ne reste.
-    for _round in range(32):
+    rounds = 32
+    for _round in range(rounds):
+        last = _round == rounds - 1
         frozen, stopped_before = {}, set()
         started = time.monotonic()
         guard = watchdog()
-        hidraw_left = False
+        unresolved = False
         try:
             for proc in Path("/proc").glob("[0-9]*"):
                 if time.monotonic() - started > FREEZE_LIMIT:
@@ -354,13 +356,26 @@ def revoke_open(keep_uid):
             time.sleep(float(os.environ.get("WINLUX_SEAT_TEST_HOLD", "0")))
             for pid, uid, fd, target in holders(paths):
                 if time.monotonic() - started > FREEZE_LIMIT and not os.environ.get("WINLUX_SEAT_TEST_HOLD"):
-                    hidraw_left = True  # gel trop long : dégel, puis un nouveau tour
+                    unresolved = True  # gel trop long : dégel, puis un nouveau tour
                     break
-                if not others(uid) or pid not in frozen:
+                if not others(uid):
                     continue
                 name = os.path.basename(target)
                 if name.startswith("js"):
                     continue  # axes et boutons de manette, sans frappe : le jeu en arrière-plan garde la sienne
+                if pid not in frozen:
+                    # Né après le gel (fork) ou non gelé : pas réglé, un autre
+                    # tour ; au dernier, arrêté par un pidfd neuf.
+                    unresolved = True
+                    if last:
+                        try:
+                            fresh = os.pidfd_open(pid)
+                            signal.pidfd_send_signal(fresh, signal.SIGKILL)
+                            os.close(fresh)
+                            done.append(f"arrêté (non gelé) pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}")
+                        except OSError:
+                            pass
+                    continue
                 pidfd = frozen[pid]
                 line = f"pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}"
                 if name.startswith("event"):
@@ -369,6 +384,7 @@ def revoke_open(keep_uid):
                         try:
                             fcntl.ioctl(local, EVIOCREVOKE, 0)
                             done.append("révoqué " + line)
+                            unresolved = True  # un tour de plus doit le confirmer
                             continue
                         except OSError as error:
                             if error.errno == 19:  # ENODEV : description déjà révoquée
@@ -376,7 +392,7 @@ def revoke_open(keep_uid):
                         finally:
                             os.close(local)
                 else:
-                    hidraw_left = True
+                    unresolved = True
                 try:
                     signal.pidfd_send_signal(pidfd, signal.SIGKILL)
                     done.append("arrêté " + line)
@@ -393,7 +409,7 @@ def revoke_open(keep_uid):
             end_watchdog(guard)
             if frozen:
                 done.append(f"gel pids={len(frozen)} ms={int((time.monotonic() - started) * 1000)}")
-        if not hidraw_left:
+        if not unresolved:
             break
         time.sleep(0.2)
     return done
