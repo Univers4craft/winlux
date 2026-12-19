@@ -180,6 +180,21 @@ pub(super) static IMALLOC: Iface = Iface {
     ],
 };
 
+/// ID3DBlob (ID3D10Blob, d3dcommon.h) : tampon rendu par d3dcompiler.
+/// GetBufferPointer et GetBufferSize, sans argument ; le tampon est sous
+/// 4 Go comme le tas du runtime d'un programme x86.
+pub(super) static ID3DBLOB: Iface = Iface {
+    name: "ID3DBlob",
+    iid: guid(
+        0x8BA5_FB08,
+        0x5195,
+        0x40E2,
+        [0xAC, 0x58, 0x0D, 0x98, 0x9C, 0x3A, 0x01, 0x02],
+    ),
+    parent: Some(&IUNKNOWN),
+    methods: &[Some(&[]), Some(&[])],
+};
+
 pub(super) static ISEQUENTIALSTREAM: Iface = Iface {
     name: "ISequentialStream",
     iid: guid(
@@ -1064,6 +1079,7 @@ pub(super) static IAUDIOENDPOINTVOLUME: Iface = Iface {
 };
 
 static ALL: &[&Iface] = &[
+    &ID3DBLOB,
     &IMMDEVICEENUMERATOR,
     &IMMDEVICECOLLECTION,
     &IMMDEVICE,
@@ -2093,6 +2109,18 @@ pub(super) fn api_kinds(dll: &str, func: &str) -> Option<(&'static [A], Option<&
         ("ole32", "OleRun" | "OleIsRunning") => k!(In(&IUNKNOWN)),
         ("ole32", "OleLockRunning") => k!(In(&IUNKNOWN), I, I),
         ("ole32", "OleSetContainedObject") => k!(In(&IUNKNOWN), I),
+        // d3dcompiler (d3dcompiler.h) : code et messages rendus en ID3DBlob.
+        ("d3dcompiler_47", "D3DCompile") => {
+            k!(I, I, I, I, I, I, I, I, I, Out(&ID3DBLOB), Out(&ID3DBLOB))
+        }
+        ("d3dcompiler_47", "D3DCompile2") => {
+            k!(I, I, I, I, I, I, I, I, I, I, I, I, Out(&ID3DBLOB), Out(&ID3DBLOB))
+        }
+        ("d3dcompiler_47", "D3DCompileFromFile") => {
+            k!(I, I, I, I, I, I, I, Out(&ID3DBLOB), Out(&ID3DBLOB))
+        }
+        ("d3dcompiler_47", "D3DPreprocess") => k!(I, I, I, I, I, Out(&ID3DBLOB), Out(&ID3DBLOB)),
+        ("d3dcompiler_47", "D3DCreateBlob") => k!(I, Out(&ID3DBLOB)),
         ("shell32", "SHGetMalloc") => k!(Out(&IMALLOC)),
         ("shell32", "SHGetDesktopFolder") => k!(Out(&ISHELLFOLDER)),
         // Éléments du shell (#2428, lot A ; shobjidl_core.h, shlobj_core.h).
@@ -2206,6 +2234,17 @@ pub(super) fn override_for(dll: &str, func: &str) -> Option<super::crt::Override
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn d3dcompile_x86_rend_des_blobs() {
+        assert_eq!(ID3DBLOB.count(), 5);
+        assert!(std::ptr::eq(by_iid(&ID3DBLOB.iid).unwrap(), &ID3DBLOB));
+        let (k, _) = api_kinds("d3dcompiler_47", "D3DCompile").unwrap();
+        assert_eq!(slots(k), 11);
+        assert!(matches!(k[9], A::Out(i) if std::ptr::eq(i, &ID3DBLOB)));
+        let (k, _) = api_kinds("d3dcompiler_47", "D3DCreateBlob").unwrap();
+        assert_eq!(slots(k), 2);
+    }
 
     #[test]
     fn methodes_heritees() {
