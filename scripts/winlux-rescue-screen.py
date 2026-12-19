@@ -3,8 +3,12 @@
 
 Lancé par l'init (root, DISPLAY=:0) quand les services de la session
 échouent, au lieu de laisser un écran noir. Il dit ce qui s'est passé, quoi
-faire, montre la fin du journal et propose Redémarrer, Éteindre et, s'il y
-en a un, un terminal. Textes en français, anglais, allemand et espagnol.
+faire, montre la fin du journal et propose Redémarrer et Éteindre. Textes
+en français, anglais, allemand et espagnol.
+
+Il tourne en root devant n'importe qui : le terminal (root, sans mot de
+passe) n'est proposé qu'avec winlux.debug=1 ajouté à la main dans GRUB
+(#234). Les journaux passés en arguments s'ajoutent à la liste.
 """
 import os
 import shutil
@@ -83,9 +87,17 @@ def language():
     return code if code in TEXT else "fr"
 
 
-def log_tail(limit=60):
+def debug_boot(cmdline="/proc/cmdline"):
+    try:
+        with open(cmdline, encoding="utf-8") as stream:
+            return "winlux.debug=1" in stream.read().split()
+    except OSError:
+        return False
+
+
+def log_tail(limit=60, extra=()):
     lines = []
-    for path in LOGS:
+    for path in (*LOGS, *extra):
         try:
             with open(path, encoding="utf-8", errors="replace") as stream:
                 content = stream.read().strip().splitlines()
@@ -145,14 +157,14 @@ def main():
     view.set_editable(False)
     view.set_monospace(True)
     view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-    view.get_buffer().set_text(log_tail())
+    view.get_buffer().set_text(log_tail(extra=[arg for arg in sys.argv[1:] if arg.startswith("/run/winlux/")]))
     scroller = Gtk.ScrolledWindow()
     scroller.set_min_content_height(200)
     scroller.add(view)
     outer.pack_start(scroller, True, True, 0)
     buttons = Gtk.Box(spacing=12)
     buttons.set_halign(Gtk.Align.END)
-    command = terminal_command()
+    command = terminal_command() if debug_boot() else None
     if command:
         terminal = Gtk.Button(label=text["terminal"])
         terminal.connect("clicked", lambda _b: subprocess.Popen(command, start_new_session=True))
