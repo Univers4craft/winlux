@@ -1590,7 +1590,9 @@ fn signal_overlapped(
     unsafe {
         let raw = ov_event(overlapped);
         if raw & !1 != 0 {
-            let _ = set_event(raw & !1);
+            // Sans dernière erreur : souvent appelé d'un fil d'aide, qui n'a
+            // pas de TEB à lui, et l'événement peut déjà être fermé (#611).
+            signal_event(raw & !1);
         }
         if let Some(op) = op {
             op.mark_signalled();
@@ -1768,6 +1770,9 @@ fn start_overlapped_io(
     if std::thread::Builder::new()
         .name("winlux-overlapped-io".into())
         .spawn(move || {
+            // Fil d'aide sans code Windows : il ne garde pas le TEB hérité
+            // de son créateur, qui peut finir avant lui (#611).
+            crate::process::drop_inherited_teb();
             use std::os::unix::fs::FileExt;
             use std::os::unix::io::AsRawFd;
             let stream_fd = {
@@ -7893,14 +7898,20 @@ fn create_sync(obj: SyncHandle, name: Option<String>) -> usize {
     add_sync(obj, name)
 }
 pub extern "win64" fn set_event(h: usize) -> i32 {
+    if signal_event(h) {
+        return 1;
+    }
+    crate::process::set_last_error(6);
+    0
+}
+
+/// SetEvent sans toucher à la dernière erreur : faux si `h` n'est pas un
+/// événement ouvert.
+fn signal_event(h: usize) -> bool {
     let Some(SyncHandle::Event(v)) = lookup_sync(h) else {
         // Événement de WSACreateEvent : hEvent d'un WSASend de Chromium,
         // signalé à la fin de l'E/S (#1360).
-        if crate::dlls::ws2_32::is_wsa_event(h) {
-            return crate::dlls::ws2_32::wsa_set_event(h);
-        }
-        crate::process::set_last_error(6);
-        return 0;
+        return crate::dlls::ws2_32::is_wsa_event(h) && crate::dlls::ws2_32::wsa_set_event(h) != 0;
     };
     if let Some(n) = traced_name(h) {
         crate::trace!("SetEvent({n}, 0x{h:x})");
@@ -7916,7 +7927,7 @@ pub extern "win64" fn set_event(h: usize) -> i32 {
         v.changed.notify_one()
     }
     wake_multi_waiters(&*v);
-    1
+    true
 }
 pub extern "win64" fn reset_event(h: usize) -> i32 {
     let Some(SyncHandle::Event(v)) = lookup_sync(h) else {
@@ -15711,5 +15722,48 @@ mod tests_internal_avant_fin_2629 {
             lock(IO_OPERATIONS.get().unwrap()).remove(&key);
             close_handle(event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_fin_overlapped_611 {
+    /// #611 : la fin d'une E/S dont l'événement est déjà fermé ne touche pas
+    /// à la dernière erreur du fil qui la signale.
+    #[test]
+    fn fin_d_es_sur_evenement_ferme_sans_derniere_erreur() {
+        std::thread::spawn(|| {
+            let _teb = crate::process::test_teb();
+            let mut ov = [0usize; 4];
+            ov[3] = 0x7ff0_1234; // hEvent : pas un handle ouvert
+            crate::process::set_last_error(5);
+            super::complete_overlapped(0, ov.as_mut_ptr() as usize, 3, 0);
+            assert_eq!(crate::process::last_error(), 5);
+            assert_eq!(ov[1], 3);
+            assert_eq!(super::set_event(0x7ff0_1234), 0);
+            assert_eq!(crate::process::last_error(), 6);
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// Un fil d'aide oublie le TEB hérité de son créateur.
+    #[test]
+    fn fil_d_aide_oublie_le_teb_herite() {
+        std::thread::spawn(|| {
+            let _teb = crate::process::test_teb();
+            let createur = crate::process::teb();
+            crate::process::set_last_error(5);
+            std::thread::spawn(move || {
+                assert_eq!(crate::process::teb(), createur, "base GS héritée");
+                crate::process::drop_inherited_teb();
+                assert_eq!(crate::process::teb(), 0);
+                crate::process::set_last_error(6);
+            })
+            .join()
+            .unwrap();
+            assert_eq!(crate::process::last_error(), 5);
+        })
+        .join()
+        .unwrap();
     }
 }
