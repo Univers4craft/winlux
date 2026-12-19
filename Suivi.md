@@ -29,6 +29,8 @@
   - [ ] Fenêtre de OneDrive encore cachée après la construction de l'interface : trouver ce qu'il attend.
   - [x] Premier rendu des îlots (`xaml/render.rs`) : mise en page (ActualWidth/ActualHeight, SizeChanged), fonds unis, texte des TextBlock, anneau de chargement, redessin quand l'arbre change ; `WINLUX_XAML_TREE=1` écrit l'arbre dessiné. Les vues de React Native (extérieur composé) sont suivies par QueryInterface, Loaded compris.
   - [ ] Rendu complet (images, bordures, polices) puis saisie.
+  - [x] Requête réseau de FileSyncSessions envoyée et lue : `WINHTTP_OPTION_PROXY` en accès direct (Forgejo #455), `WINHTTP_OPTION_CLIENT_CERT_CONTEXT` sans certificat et rappels asynchrones sur un fil complet avec ses blocs TLS (Forgejo #458).
+  - [ ] OneDrive reste sur son cercle de chargement après la requête : trouver ce qu'il attend.
   - [ ] WebView2 maison (`webview2.rs`, `scripts/winlux-webview.py`) adapté pour la page de connexion de OneDrive (décision de damien du 18/12/2026 : pas de runtime Microsoft).
 - [x] **Localisation multilingue** : Module i18n (locale.rs) avec 150 chaînes en FR/EN/ES/DE. Page Localisation dans Paramètres (langue, clavier, fuseau horaire).
 - [x] **Interface multilingue** : Remplacement des chaînes françaises par `tr()` dans desktop.rs, explorer.rs, wm.rs, settings.rs.
