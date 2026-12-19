@@ -748,6 +748,14 @@ pub fn reproductions() -> Vec<(&'static str, Vec<u8>)> {
     p32(&mut dll, sec + 20, 0x200);
     p32(&mut dll, sec + 36, 0x6000_0020);
     v.push(("refusee.dll", dll));
+    v.push(("374-comparestring-nul.exe", programme_374()));
+    v.push(("376-localalloc-4-gio.exe", programme_376()));
+    // Images du corpus : #370 (Squirrel) et #372 (section sans droits).
+    v.push(("370-squirrel-pe32-0115.exe", cas_abime(GRAINE, true, 115).0));
+    v.push((
+        "372-section-sans-droits-0190.exe",
+        cas_abime(GRAINE, false, 190).0,
+    ));
     v
 }
 
@@ -858,6 +866,100 @@ fn programme_359() -> Vec<u8> {
     f
 }
 
+/// Petit programme x64 qui n'importe que de KERNEL32 : même disposition que
+/// `programme_359` (.text en 0x1000, imports en 0x2000, IAT en 0x2240,
+/// noms en 0x22A0, données libres à partir de 0x2300). `code` reçoit le
+/// tampon d'instructions et rend les données à poser en 0x2300.
+fn programme(fonctions: &[&[u8]], donnees: &[u8], code: impl FnOnce(&mut Asm)) -> Vec<u8> {
+    let mut f = programme_359();
+    let d = |rva: usize| rva - 0x2000 + 0x600;
+    f[d(0x2200)..d(0x2400)].fill(0);
+    f[0x400..0x600].fill(0);
+    for (i, nom) in fonctions.iter().enumerate() {
+        let hn = 0x22A0 + i * 0x18;
+        p64(&mut f, d(0x2200 + i * 8), hn as u64);
+        p64(&mut f, d(0x2240 + i * 8), hn as u64);
+        f[d(hn) + 2..d(hn) + 2 + nom.len()].copy_from_slice(nom);
+    }
+    f[d(0x2280)..d(0x2280) + 12].copy_from_slice(b"KERNEL32.dll");
+    f[d(0x2300)..d(0x2300) + donnees.len()].copy_from_slice(donnees);
+    let mut a = Asm(Vec::new());
+    code(&mut a);
+    f[0x400..0x400 + a.0.len()].copy_from_slice(&a.0);
+    f
+}
+
+/// Tampon d'instructions placé en RVA 0x1000.
+struct Asm(Vec<u8>);
+
+impl Asm {
+    fn o(&mut self, octets: &[u8]) -> &mut Self {
+        self.0.extend(octets);
+        self
+    }
+    /// Déplacement relatif à RIP vers `cible`, l'instruction finissant
+    /// `apres` octets après lui.
+    fn rip(&mut self, cible: u32, apres: usize) -> &mut Self {
+        let fin = 0x1000 + self.0.len() + 4 + apres;
+        let d = (cible as i64 - fin as i64) as i32;
+        self.0.extend(d.to_le_bytes());
+        self
+    }
+    /// call [IAT + 8 i]
+    fn appel(&mut self, i: u32) -> &mut Self {
+        self.o(&[0xFF, 0x15]).rip(0x2240 + i * 8, 0)
+    }
+}
+
+/// #374 : CompareStringA(0x400, 0, NULL, 3, "abc", 3). Code de sortie :
+/// GetLastError() si l'appel rend 0 (87 attendu), 0xEEEE sinon.
+fn programme_374() -> Vec<u8> {
+    programme(
+        &[b"CompareStringA", b"GetLastError", b"ExitProcess"],
+        b"abc\0",
+        |a| {
+            a.o(&[0x48, 0x83, 0xEC, 0x38]) // sub rsp, 0x38
+                .o(&[0xB9, 0x00, 0x04, 0, 0]) // mov ecx, 0x400
+                .o(&[0x31, 0xD2]) // xor edx, edx
+                .o(&[0x45, 0x31, 0xC0]) // xor r8d, r8d : chaîne nulle
+                .o(&[0x41, 0xB9, 3, 0, 0, 0]) // mov r9d, 3
+                .o(&[0x48, 0x8D, 0x05]) // lea rax, [rip+"abc"]
+                .rip(0x2300, 0)
+                .o(&[0x48, 0x89, 0x44, 0x24, 0x20]) // mov [rsp+0x20], rax
+                .o(&[0x48, 0xC7, 0x44, 0x24, 0x28, 3, 0, 0, 0]) // 3
+                .appel(0)
+                .o(&[0x89, 0xC3]) // mov ebx, eax
+                .appel(1)
+                .o(&[0x89, 0xC1]) // mov ecx, eax
+                .o(&[0x85, 0xDB]) // test ebx, ebx
+                .o(&[0x74, 0x05]) // jz +5
+                .o(&[0xB9, 0xEE, 0xEE, 0, 0]) // mov ecx, 0xEEEE
+                .appel(2);
+        },
+    )
+}
+
+/// #376 : LocalAlloc(LPTR, 0xFFFFFFFF), chronométré. Code de sortie : la
+/// durée de l'appel en millisecondes (GetTickCount).
+fn programme_376() -> Vec<u8> {
+    programme(
+        &[b"GetTickCount", b"LocalAlloc", b"ExitProcess"],
+        b"",
+        |a| {
+            a.o(&[0x48, 0x83, 0xEC, 0x28]) // sub rsp, 0x28
+                .appel(0)
+                .o(&[0x89, 0xC6]) // mov esi, eax
+                .o(&[0xB9, 0x40, 0, 0, 0]) // mov ecx, LPTR
+                .o(&[0xBA, 0xFF, 0xFF, 0xFF, 0xFF]) // mov edx, 0xFFFFFFFF
+                .appel(1)
+                .appel(0)
+                .o(&[0x29, 0xF0]) // sub eax, esi
+                .o(&[0x89, 0xC1]) // mov ecx, eax
+                .appel(2);
+        },
+    )
+}
+
 #[test]
 #[ignore]
 fn ecrit_les_reproductions() {
@@ -873,7 +975,11 @@ fn ecrit_les_reproductions() {
 
 #[test]
 fn les_reproductions_se_lisent() {
-    for (nom, octets) in reproductions() {
+    // Les images tirées du corpus (#370, #372) n'ont pas à se lire.
+    for (nom, octets) in reproductions()
+        .into_iter()
+        .filter(|(n, _)| !n.starts_with("370-") && !n.starts_with("372-"))
+    {
         assert!(PeImage::parse(&octets).is_ok(), "{nom}");
     }
 }
