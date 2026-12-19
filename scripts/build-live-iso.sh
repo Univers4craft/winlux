@@ -740,26 +740,10 @@ if test -s /etc/fstab; then
     else /bin/busybox mount -a 2>/dev/null || true; fi
     /sbin/swapon -a 2>/dev/null || /bin/busybox swapon -a 2>/dev/null || true
 fi
-# Compression de la mémoire (zram), désactivée par défaut (#242) : un
-# administrateur l'active avec ZRAM=on dans /etc/winlux/memory.conf. Taille :
-# la moitié de la RAM, 8 Gio au plus ; priorité au-dessus d'une swap disque.
-if /bin/busybox grep -qx 'ZRAM=on' /etc/winlux/memory.conf 2>/dev/null && ! /bin/busybox grep -q '^/dev/zram' /proc/swaps; then
-    if /bin/busybox modprobe zram num_devices=1 2>/dev/null && test -e /sys/block/zram0/disksize; then
-        zram_kib=$(/bin/busybox awk '/^MemTotal:/ { size = int($2 / 2); if (size > 8388608) size = 8388608; print size }' /proc/meminfo)
-        for zram_algorithm in zstd lz4 lzo-rle lzo; do
-            /bin/busybox grep -qw "$zram_algorithm" /sys/block/zram0/comp_algorithm 2>/dev/null || continue
-            echo "$zram_algorithm" >/sys/block/zram0/comp_algorithm 2>/dev/null && break
-        done
-        if echo "${zram_kib}K" >/sys/block/zram0/disksize 2>/dev/null &&
-           /sbin/mkswap -L winlux-zram /dev/zram0 >/dev/null 2>&1 &&
-           /sbin/swapon -p 100 /dev/zram0 2>/dev/null; then
-            echo "zram: $zram_kib Kio, $(/bin/busybox cat /sys/block/zram0/comp_algorithm 2>/dev/null)" >/run/winlux/zram.log
-        else
-            echo "zram: activation impossible" >/run/winlux/zram.log
-        fi
-    else
-        echo "zram: module absent" >/run/winlux/zram.log
-    fi
+# Compression de la mémoire (zram) des petites machines (#242) : réglage
+# ZRAM=auto|on|off de /etc/winlux/memory.conf, auto par défaut (sous 3 Gio).
+if test -x /usr/bin/winlux-memory; then
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/winlux-memory apply >/dev/null 2>&1 || true
 fi
 # Système installé : le bureau s'ouvre sous le compte créé à l'installation,
 # plus en root. Seuls les services système restent en root ; le bureau passe

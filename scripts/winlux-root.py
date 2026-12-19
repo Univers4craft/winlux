@@ -92,6 +92,7 @@ CONTROL_POLICY = (
     (r"cpu-profile-(performance|balanced|powersave)|game-mode-(auto|off)", "user"),
     (r"cpu-hybrid-[a-z]+|cpu-fan-[a-z]+|cpu-restore", "user"),
     (r"gpu-set", "admin"),
+    (r"memory-zram-(on|off|auto)", "admin"),
     (r"drivers-(refresh|firmware-check|auto-on|auto-off)", "user"),
     (r"drivers-(install-[a-z-]+|remove-nvidia|firmware-update)", "admin"),
     (r"display-[a-z0-9x-]+", "user"),
