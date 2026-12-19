@@ -4483,6 +4483,43 @@ mod tests_diagnostic_tas {
         }
     }
 
+    /// #524 : sur une page de code hors VirtualAlloc (comme le code de
+    /// Winlux), l'ancienne protection rendue est PAGE_EXECUTE_READ, et la
+    /// remettre est permis : la page reste exécutable après le correctif
+    /// posé par un intercepteur.
+    #[test]
+    fn page_de_code_garde_l_execution_524() {
+        unsafe {
+            let p = libc::mmap(
+                std::ptr::null_mut(),
+                4096,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            ) as *mut u8;
+            assert_ne!(p as isize, -1);
+            let instr = [0xB8u8, 0x2A, 0, 0, 0, 0xC3]; // mov eax, 42 ; ret
+            std::ptr::copy_nonoverlapping(instr.as_ptr(), p, instr.len());
+            assert_eq!(
+                libc::mprotect(p.cast(), 4096, libc::PROT_READ | libc::PROT_EXEC),
+                0
+            );
+            let mut old = 0u32;
+            assert_eq!(super::virtual_protect(p.cast(), 5, 0x40, &mut old), 1);
+            assert_eq!(old, 0x20, "PAGE_EXECUTE_READ, pas PAGE_READWRITE");
+            *p.add(1) = 0x2B; // mov eax, 43
+            assert_eq!(super::virtual_protect(p.cast(), 5, old, &mut old), 1);
+            assert_eq!(old, 0x40);
+            let f: extern "win64" fn() -> u32 = std::mem::transmute(p);
+            assert_eq!(f(), 43);
+            let mut again = 0u32;
+            assert_eq!(super::virtual_protect(p.cast(), 5, 0x20, &mut again), 1);
+            assert_eq!(again, 0x20);
+            libc::munmap(p.cast(), 4096);
+        }
+    }
+
     #[test]
     fn valeurs_de_winlux_heap_diag() {
         assert_eq!(super::heap_diag_parse(""), (false, false, false));
@@ -5165,35 +5202,88 @@ pub unsafe extern "win64" fn virtual_protect(
     1
 }
 /// Protections posées par VirtualProtect sur des pages qui ne viennent ni
-/// de VirtualAlloc ni d'un mappage : page → protection Windows.
-static OTHER_PAGES: std::sync::Mutex<std::collections::BTreeMap<usize, u32>> =
+/// de VirtualAlloc ni d'un mappage : page → (protection Windows actuelle,
+/// protection d'origine lue dans /proc/self/maps).
+static OTHER_PAGES: std::sync::Mutex<std::collections::BTreeMap<usize, (u32, u32)>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Protection Windows d'une page d'après /proc/self/maps (`r-xp` →
+/// PAGE_EXECUTE_READ…), ou None si la page n'est pas mappée.
+fn mapped_win_prot(page: usize) -> Option<u32> {
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    for line in maps.lines() {
+        let mut it = line.split_whitespace();
+        let (range, perms) = (it.next()?, it.next()?);
+        let (a, b) = range.split_once('-')?;
+        let (a, b) = (
+            usize::from_str_radix(a, 16).ok()?,
+            usize::from_str_radix(b, 16).ok()?,
+        );
+        if page < a || page >= b {
+            continue;
+        }
+        let p = perms.as_bytes();
+        let (r, w, x) = (p[0] == b'r', p[1] == b'w', p[2] == b'x');
+        return Some(match (r, w, x) {
+            (_, true, true) => 0x40,
+            (_, true, false) => 0x04,
+            (true, false, true) => 0x20,
+            (false, false, true) => 0x10,
+            (true, false, false) => 0x02,
+            _ => 0x01,
+        });
+    }
+    None
+}
 
 /// VirtualProtect sur des pages du tas ou d'une autre mémoire déjà
 /// engagée : Windows l'accepte pour toute page valide. Le pont UNO de
 /// LibreOffice rend ainsi exécutables les trampolines qu'il écrit dans un
-/// bloc obtenu par malloc. Seules les protections qui gardent l'écriture
-/// sont appliquées : ôter l'écriture ou la lecture d'une page du tas
-/// casserait l'allocateur qui la partage ; elles sont refusées comme avant
-/// (ERROR_INVALID_ADDRESS). Rend l'ancienne protection (PAGE_READWRITE si
-/// la page n'a jamais été touchée).
+/// bloc obtenu par malloc.
+///
+/// L'ancienne protection rendue est la vraie : celle posée par un appel
+/// précédent, sinon celle de /proc/self/maps. L'intercepteur de fonctions
+/// de Mozilla (Thunderbird, Firefox : #524) rend une page de code
+/// inscriptible, la modifie, puis remet l'ancienne protection : rendre
+/// PAGE_READWRITE pour du code de Winlux ôtait l'exécution à la page.
+///
+/// Ôter l'écriture d'une page qui était inscriptible à l'origine (le tas)
+/// casserait l'allocateur qui la partage : refusé (ERROR_INVALID_ADDRESS).
+/// Une page qui ne l'était pas (code, données en lecture seule) peut
+/// retrouver une protection sans écriture.
 unsafe fn protect_other_pages(start: usize, end: usize, prot: u32) -> Result<u32, u32> {
     const PAGE: usize = 4096;
-    let writable = prot & PAGE_GUARD == 0 && matches!(prot & 0xFF, 0x04 | 0x08 | 0x40 | 0x80);
-    if !writable || end <= start {
+    if end <= start {
         return Err(487);
+    }
+    let writes = |p: u32| p & PAGE_GUARD == 0 && matches!(p & 0xFF, 0x04 | 0x08 | 0x40 | 0x80);
+    let mut pages = OTHER_PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = Vec::new();
+    for page in (start..end).step_by(PAGE) {
+        let s = match pages.get(&page) {
+            Some(&s) => s,
+            None => {
+                let Some(m) = mapped_win_prot(page) else {
+                    return Err(487);
+                };
+                (m, m)
+            }
+        };
+        if !writes(prot) && writes(s.1) {
+            return Err(487);
+        }
+        state.push((page, s));
     }
     if libc::mprotect(start as *mut c_void, end - start, win_prot(prot)) != 0 {
         // ENOMEM : pages non mappées.
         return Err(487);
     }
-    let mut pages = OTHER_PAGES.lock().unwrap_or_else(|e| e.into_inner());
-    let previous = pages.get(&start).copied().unwrap_or(0x04);
-    for page in (start..end).step_by(PAGE) {
-        if prot & 0xFF == 0x04 {
+    let previous = state[0].1 .0;
+    for (page, (_, original)) in state {
+        if prot == original {
             pages.remove(&page);
         } else {
-            pages.insert(page, prot);
+            pages.insert(page, (prot, original));
         }
     }
     Ok(previous)
