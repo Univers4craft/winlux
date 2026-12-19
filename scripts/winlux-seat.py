@@ -47,7 +47,6 @@ RULES = [Path(ROOT + d) / name for d in ("/etc/udev/rules.d", "/lib/udev/rules.d
 STATE_DIR = Path(ROOT + "/run/winlux-seat")
 STATE = STATE_DIR / "seat-uid"
 EVIOCREVOKE = 0x40044591  # _IOW('E', 0x91, int)
-EVIOCGVERSION = 0x80044501  # _IOR('E', 0x01, int) : ENODEV une fois révoqué
 SYS_PIDFD_GETFD = 438
 XATTR = "system.posix_acl_access"
 # Format de l'attribut étendu POSIX (linux/posix_acl_xattr.h).
@@ -236,59 +235,72 @@ def revoke_open(keep_uid):
         # jamais root ni les démons. Ne dépend pas de l'état enregistré.
         return {u for u in uids if u >= 1000 and u != 65534 and u != keep_uid}
 
-    # Passes répétées jusqu'à ce qu'aucun autre compte ne tienne d'appareil :
-    # un descripteur dupliqué entre deux lectures est repris à la passe
-    # suivante, et la dernière arrête au lieu de révoquer.
-    for attempt in range(4):
-        found = [h for h in holders(paths) if others(h[1]) and not os.path.basename(h[3]).startswith("js")]
-        acted = False
-        for pid in sorted({h[0] for h in found}):
+    # 1. Gel : tous les processus de ces comptes sont suspendus, pour que rien
+    #    ne s'ouvre, ne se duplique ni ne se transmette pendant le retrait
+    #    (l'ACL est déjà retirée : aucune nouvelle ouverture n'est possible).
+    # 2. Chaque description evdev atteinte est révoquée, sans test préalable ;
+    #    la révocation vaut pour toutes ses copies (dup, fork, SCM_RIGHTS).
+    # 3. Un processus qui tient un hidraw (non révocable ; un clavier y envoie
+    #    ses touches) ou un evdev qu'on n'a pas pu révoquer est arrêté.
+    # 4. Dégel, puis nouvel examen : un hidraw transmis entre-temps fait
+    #    recommencer, jusqu'à ce qu'aucun ne reste.
+    for _round in range(32):
+        frozen, stopped_before = {}, set()
+        for proc in Path("/proc").glob("[0-9]*"):
             try:
-                pidfd = os.pidfd_open(pid)
-            except OSError:
+                status = (proc / "status").read_text()
+                uids = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
+            except (OSError, StopIteration, ValueError):
                 continue
-            try:
-                # pidfd ouvert : ce processus-là, pas un pid réutilisé. Ses uid et
-                # ses descripteurs sont relus maintenant ; tous ceux qui visent
-                # un appareil du siège sont traités.
-                mine = [h for h in holders(paths, only=pid) if others(h[1])]
-                kill = attempt == 3
-                for _pid, uid, fd, target in mine:
-                    name = os.path.basename(target)
-                    line = f"pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}"
-                    if name.startswith("js"):
-                        continue  # axes et boutons de manette, sans frappe : le jeu en arrière-plan garde la sienne
-                    if name.startswith("event"):
-                        local = libc.syscall(SYS_PIDFD_GETFD, pidfd, fd, 0)
-                        if local >= 0:
-                            try:
-                                try:
-                                    fcntl.ioctl(local, EVIOCGVERSION, bytearray(4))
-                                except OSError as error:
-                                    if error.errno == 19:  # ENODEV : déjà révoqué
-                                        continue
-                                if kill:
-                                    raise OSError("dernière passe")
-                                acted = True
-                                fcntl.ioctl(local, EVIOCREVOKE, 0)
-                                done.append("révoqué " + line)
+            if others(uids):
+                if "\nState:\tT" in status:
+                    stopped_before.add(int(proc.name))  # déjà suspendu (Ctrl+Z) : le reste
+                try:
+                    pidfd = os.pidfd_open(int(proc.name))
+                    signal.pidfd_send_signal(pidfd, signal.SIGSTOP)
+                    frozen[int(proc.name)] = pidfd
+                except OSError:
+                    pass
+        hidraw_left = False
+        try:
+            for pid, uid, fd, target in holders(paths):
+                if not others(uid) or pid not in frozen:
+                    continue
+                name = os.path.basename(target)
+                if name.startswith("js"):
+                    continue  # axes et boutons de manette, sans frappe : le jeu en arrière-plan garde la sienne
+                pidfd = frozen[pid]
+                line = f"pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}"
+                if name.startswith("event"):
+                    local = libc.syscall(SYS_PIDFD_GETFD, pidfd, fd, 0)
+                    if local >= 0:
+                        try:
+                            fcntl.ioctl(local, EVIOCREVOKE, 0)
+                            done.append("révoqué " + line)
+                            continue
+                        except OSError as error:
+                            if error.errno == 19:  # ENODEV : description déjà révoquée
                                 continue
-                            except OSError:
-                                pass
-                            finally:
-                                os.close(local)
-                    # hidraw (un clavier y envoie ses touches), evdev non
-                    # révocable, ou dernière passe : le processus est arrêté.
+                        finally:
+                            os.close(local)
+                else:
+                    hidraw_left = True
+                try:
                     signal.pidfd_send_signal(pidfd, signal.SIGKILL)
                     done.append("arrêté " + line)
-                    acted = True
-                    break
-            except OSError:
-                pass
-            finally:
+                except OSError:
+                    pass
+        finally:
+            for pid, pidfd in frozen.items():
+                try:
+                    if pid not in stopped_before:
+                        signal.pidfd_send_signal(pidfd, signal.SIGCONT)
+                except OSError:
+                    pass
                 os.close(pidfd)
-        if not acted:
+        if not hidraw_left:
             break
+        time.sleep(0.2)
     return done
 
 
