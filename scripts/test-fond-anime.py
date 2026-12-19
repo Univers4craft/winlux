@@ -186,15 +186,29 @@ def animation_pid():
 
 
 def wakeups(pid, seconds):
-    """Réveils volontaires par seconde : chaque image dessinée en est un."""
-    def count():
-        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+    """Réveils volontaires par seconde : chaque image dessinée en est un.
+    « enable » puis « ensure » lancent brièvement deux instances, la seconde
+    s'en va aussitôt (« une autre animation tourne déjà ») : si le processus
+    mesuré disparaît, la mesure reprend sur celle qui reste (#600)."""
+    def count(p):
+        for line in Path(f"/proc/{p}/status").read_text().splitlines():
             if line.startswith("voluntary_ctxt_switches"):
                 return int(line.split()[1])
         return 0
-    first = count()
-    time.sleep(seconds)
-    rate = (count() - first) / seconds
+    for _ in range(3):
+        try:
+            first = count(pid)
+            time.sleep(seconds)
+            rate = (count(pid) - first) / seconds
+            break
+        except FileNotFoundError:
+            time.sleep(0.5)
+            pid = animation_pid()
+            if pid is None:
+                print("  réveils : plus d'animation", flush=True)
+                return 99
+    else:
+        return 99
     print(f"  réveils : {rate:.1f} par seconde sur {seconds} s", flush=True)
     return rate
 
