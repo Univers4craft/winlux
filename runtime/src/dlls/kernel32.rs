@@ -4788,6 +4788,7 @@ pub unsafe extern "win64" fn virtual_alloc(
     const MEM_WRITE_WATCH: u32 = 0x20_0000;
     const PAGE: usize = 4096;
     const GRANULARITY: usize = 65536;
+    let prot = sans_drapeau_cfg(prot);
     // MEM_WRITE_WATCH : seulement avec MEM_RESERVE, comme Windows (#965).
     let watch = _kind & MEM_WRITE_WATCH != 0;
     if watch && _kind & MEM_RESERVE == 0 {
@@ -5053,6 +5054,14 @@ pub unsafe extern "win64" fn virtual_free(addr: *mut c_void, size: usize, kind: 
 /// de base ; PAGE_GUARD ne s'applique pas à PAGE_NOACCESS.
 const PAGE_GUARD: u32 = 0x100;
 const PAGE_MODIFIERS: u32 = 0x100 | 0x200 | 0x400;
+/// PAGE_TARGETS_INVALID (VirtualAlloc) et PAGE_TARGETS_NO_UPDATE
+/// (VirtualProtect), même valeur : modificateurs de Control Flow Guard que
+/// V8 pose sur son espace de code (#421). Windows les accepte ; Winlux
+/// n'émule pas CFG, le drapeau est donc retiré avant tout le reste.
+const PAGE_TARGETS: u32 = 0x4000_0000;
+fn sans_drapeau_cfg(p: u32) -> u32 {
+    p & !PAGE_TARGETS
+}
 fn valid_win_prot(p: u32) -> bool {
     p & !(0xFF | PAGE_MODIFIERS) == 0
         && matches!(
@@ -5084,6 +5093,7 @@ pub unsafe extern "win64" fn virtual_protect(
     old: *mut u32,
 ) -> i32 {
     const PAGE: usize = 4096;
+    let prot = sans_drapeau_cfg(prot);
     if addr.is_null() || size == 0 || old.is_null() || !valid_win_prot(prot) {
         crate::process::set_last_error(87);
         return 0;
@@ -14911,6 +14921,31 @@ mod audit_tests {
         );
         assert_eq!(none, 0);
         assert_eq!(crate::process::last_error(), 6);
+    }
+
+    /// Engagement et protection avec le modificateur CFG 0x40000000, comme
+    /// V8 sur son espace de code (#421) : accepté, et la protection gardée
+    /// est celle de base.
+    #[test]
+    fn drapeau_cfg_accepte_par_virtual_alloc_et_virtual_protect() {
+        init();
+        crate::process::init_thread();
+        unsafe {
+            let base = virtual_alloc(std::ptr::null_mut(), 0x40000, 0x2000, 0x01);
+            assert!(!base.is_null());
+            let p = (base as usize + 0x3000) as *mut c_void;
+            let r = virtual_alloc(p, 0x3c000 - 0x3000, 0x1000, 0x4000_0040);
+            assert_eq!(r, p, "erreur {}", crate::process::last_error());
+            let mut ancien = 0u32;
+            assert_ne!(virtual_protect(p, 0x1000, 0x4000_0020, &mut ancien), 0);
+            assert_eq!(ancien, 0x40);
+            assert_ne!(virtual_protect(p, 0x1000, 0x04, &mut ancien), 0);
+            assert_eq!(ancien, 0x20);
+            // Un drapeau inconnu reste refusé.
+            assert!(virtual_alloc(p, 0x1000, 0x1000, 0x1000_0004).is_null());
+            assert_eq!(crate::process::last_error(), 87);
+            assert_ne!(virtual_free(base, 0, 0x8000), 0);
+        }
     }
 
     #[test]
