@@ -4520,12 +4520,20 @@ pub unsafe extern "win64" fn heap_alloc(_heap: usize, flags: u32, size: usize) -
         super::tas_page::alloc(size).unwrap_or_else(|| libc::malloc(size.max(1)))
     } else if heap_lfh() {
         lfh_alloc(size)
+    } else if flags & 8 != 0 {
+        // HEAP_ZERO_MEMORY : calloc rend des pages neuves déjà nulles pour
+        // un gros bloc, sans les toucher. Un memset sur 4 Go engageait
+        // toute la mémoire et prenait plusieurs secondes (#376).
+        libc::calloc(1, size.max(1))
     } else {
         libc::malloc(size.max(1))
     };
+    let deja_nul = flags & 8 != 0 && !super::tas_page::enabled() && !heap_lfh();
     if !p.is_null() {
         if flags & 8 != 0 {
-            std::ptr::write_bytes(p, 0, size);
+            if !deja_nul {
+                std::ptr::write_bytes(p, 0, size);
+            }
         } else if heap_fill() {
             heap_fill_bytes(p as *mut u8, size);
         }
@@ -4650,11 +4658,22 @@ pub(crate) fn create_global_memory(
     size: usize,
     flags: u32,
 ) -> Option<(usize, Arc<Mutex<GlobalMemory>>)> {
-    let mut bytes = Vec::new();
     // Au moins un octet de capacité : le pointeur d'un bloc GMEM_FIXED sert
-    // de handle et doit être unique même pour une taille nulle.
-    bytes.try_reserve_exact(size.max(1)).ok()?;
-    bytes.resize(size, 0);
+    // de handle et doit être unique même pour une taille nulle. Bloc obtenu
+    // déjà nul (alloc_zeroed) : remplir de zéros un gros bloc engageait
+    // toute sa mémoire (#376).
+    let capacite = size.max(1);
+    let disposition = std::alloc::Layout::array::<u8>(capacite).ok()?;
+    // SAFETY : disposition de taille non nulle ; le bloc, alloué par
+    // l'allocateur global avec cette disposition, est rendu au Vec avec la
+    // même capacité, et ses `size` premiers octets sont initialisés (nuls).
+    let bytes = unsafe {
+        let p = std::alloc::alloc_zeroed(disposition);
+        if p.is_null() {
+            return None;
+        }
+        Vec::from_raw_parts(p, size, capacite)
+    };
     // GMEM_FIXED (bit GMEM_MOVEABLE = 0x2 absent) : le handle est le
     // pointeur lui-même, utilisable directement et rendu tel quel par
     // GlobalLock. GMEM_MOVEABLE garde un numéro de handle opaque.
@@ -14911,6 +14930,50 @@ mod audit_tests {
         );
         assert_eq!(none, 0);
         assert_eq!(crate::process::last_error(), 6);
+    }
+
+    /// Mémoire résidente du processus, en kio (VmRSS).
+    fn vm_rss_kio() -> u64 {
+        std::fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find_map(|l| l.strip_prefix("VmRSS:"))
+            .and_then(|v| v.split_whitespace().next()?.parse().ok())
+            .unwrap()
+    }
+
+    /// Un gros bloc demandé nul (HeapAlloc avec HEAP_ZERO_MEMORY, GlobalAlloc)
+    /// est rendu nul sans que toutes ses pages soient écrites : ni 4 Gio
+    /// engagés, ni plusieurs secondes de remplissage.
+    #[test]
+    fn gros_bloc_nul_sans_toucher_toutes_ses_pages() {
+        init();
+        const TAILLE: usize = 1 << 30;
+        let avant = vm_rss_kio();
+        unsafe {
+            let p = heap_alloc(0, 8, TAILLE) as *const u8;
+            assert!(!p.is_null());
+            assert_eq!(*p, 0);
+            assert_eq!(*p.add(TAILLE - 1), 0);
+            assert!(
+                vm_rss_kio() < avant + 256 * 1024,
+                "HeapAlloc a touché le bloc"
+            );
+            assert_ne!(heap_free(0, 0, p as *mut c_void), 0);
+        }
+        let avant = vm_rss_kio();
+        let h = global_alloc(0, TAILLE);
+        assert_ne!(h, 0);
+        unsafe {
+            assert_eq!(*(h as *const u8), 0);
+            assert_eq!(*(h as *const u8).add(TAILLE - 1), 0);
+        }
+        assert!(
+            vm_rss_kio() < avant + 256 * 1024,
+            "GlobalAlloc a touché le bloc"
+        );
+        assert_eq!(global_size(h), TAILLE);
+        assert_eq!(global_free(h), 0);
     }
 
     #[test]
