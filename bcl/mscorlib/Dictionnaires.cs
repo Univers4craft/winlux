@@ -194,6 +194,8 @@ namespace System.Collections
         // Keys et Values : copie des éléments au moment de l'appel.
         private sealed class CollectionFigee : ICollection
         {
+            object ICollection.SyncRoot { get { return this; } }
+            bool ICollection.IsSynchronized { get { return false; } }
             private readonly object[] _elements;
 
             public CollectionFigee(object[] elements) { _elements = elements; }

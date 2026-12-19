@@ -15,6 +15,8 @@ namespace System.Collections.ObjectModel
 {
     public class Collection<T> : IList<T>, IReadOnlyList<T>, IList
     {
+        object ICollection.SyncRoot { get { return this; } }
+        bool ICollection.IsSynchronized { get { return false; } }
         private readonly IList<T> _items;
 
         public Collection()

@@ -42,6 +42,10 @@ namespace System.Collections
     public interface ICollection : IEnumerable
     {
         int Count { get; }
+        // Learn, « ICollection.SyncRoot » : objet à verrouiller pour
+        // synchroniser l'accès (log4net : lock (((ICollection)liste).SyncRoot)).
+        object SyncRoot { get; }
+        bool IsSynchronized { get; }
     }
 
     public interface IList : ICollection
@@ -177,6 +181,8 @@ namespace System.Collections.Generic
 
     public class List<T> : IList<T>, IReadOnlyList<T>, IList
     {
+        object ICollection.SyncRoot { get { return this; } }
+        bool ICollection.IsSynchronized { get { return false; } }
         private T[] _items;
         private int _size;
         private int _version;

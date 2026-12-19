@@ -1068,6 +1068,8 @@ namespace System.Windows.Forms
 
         public class ControlCollection : IList, ICollection, IEnumerable
         {
+            object ICollection.SyncRoot { get { return this; } }
+            bool ICollection.IsSynchronized { get { return false; } }
             private readonly Control _proprietaire;
             private readonly List<Control> _liste = new List<Control>();
 

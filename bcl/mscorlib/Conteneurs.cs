@@ -18,6 +18,8 @@ namespace System.Collections.Generic
     // prochaine place libre.
     public class Queue<T> : IEnumerable<T>, ICollection, IReadOnlyCollection<T>
     {
+        object ICollection.SyncRoot { get { return this; } }
+        bool ICollection.IsSynchronized { get { return false; } }
         private T[] _array;
         private int _head;
         private int _tail;
@@ -207,6 +209,8 @@ namespace System.Collections.Generic
 
     public class Stack<T> : IEnumerable<T>, ICollection, IReadOnlyCollection<T>
     {
+        object ICollection.SyncRoot { get { return this; } }
+        bool ICollection.IsSynchronized { get { return false; } }
         private T[] _array;
         private int _size;
         private int _version;
