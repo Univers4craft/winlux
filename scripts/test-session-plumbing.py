@@ -29,6 +29,11 @@ def check(cond, message):
 packages = runpy.run_path(str(HERE / "prepare-desktop-packages.py"))["PACKAGES"]
 for name in ("rfkill", "mesa-utils", "at-spi2-core", "upower", "blueman"):
     check(name in packages, f"paquet {name} absent de l'image")
+# AppImage téléchargées (#395) : libfuse2 dans l'image et dans les
+# dépendances de winlux-desktop, pour les systèmes déjà installés.
+check("libfuse2t64" in packages, "paquet libfuse2t64 absent de l'image")
+required = runpy.run_path(str(HERE / "prepare-apt-base.py"), run_name="winlux_test")["DESKTOP_REQUIRED"]
+check("libfuse2t64" in required, "winlux-desktop ne dépend pas de libfuse2t64")
 
 rule = [line for line in RULE.read_text().splitlines() if line and not line.startswith("#")]
 check(len(rule) == 1, "60-winlux-rfkill.rules doit tenir en une règle")
