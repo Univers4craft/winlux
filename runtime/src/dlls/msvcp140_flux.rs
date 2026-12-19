@@ -635,6 +635,19 @@ unsafe extern "win64" fn locinfo_getcoll(_this: P, out: P) -> P {
     out
 }
 
+/// `_Cvtvec` de la locale « C » (Transmission 4.1, Qt 6), rendu par valeur
+/// dans `out` : page 0, un octet au plus par caractère, locale « C », aucun
+/// octet de tête. Disposition de xlocinfo.h : `_Page` (u32), `_Mbcurmax`
+/// (size_t, +8), `_Isclocale` (int, +16), `_Isleadbyte[32]` (+20) ; 56 octets.
+unsafe extern "win64" fn locinfo_getcvt(_this: P, out: P) -> P {
+    std::ptr::write_bytes(out, 0, CVTVEC_SIZE);
+    wr(out, 0, 0u32);
+    wr(out, 8, 1usize);
+    wr(out, 16, 1i32);
+    out
+}
+const CVTVEC_SIZE: usize = 56;
+
 // ---------- ctype<char> ----------
 
 const CT_TABLE: usize = 24;
@@ -3209,6 +3222,7 @@ pub fn exports() -> Exports {
         "??1_Locinfo@std@@QEAA@XZ" => fn locinfo_dtor,
         "?_Getname@_Locinfo@std@@QEBAPEBDXZ" => fn locinfo_getname,
         "?_Getcoll@_Locinfo@std@@QEBA?AU_Collvec@@XZ" => fn locinfo_getcoll,
+        "?_Getcvt@_Locinfo@std@@QEBA?AU_Cvtvec@@XZ" => fn locinfo_getcvt,
         "??4?$_Yarn@D@std@@QEAAAEAV01@PEBD@Z" => fn yarn_assign,
         "?c_str@?$_Yarn@D@std@@QEBAPEBDXZ" => fn yarn_c_str,
         "??0facet@locale@std@@IEAA@_K@Z" => fn facet_ctor,

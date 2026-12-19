@@ -252,6 +252,21 @@ fn locale_global_echange_et_rend_l_ancienne() {
     }
 }
 
+/// `_Locinfo::_Getcvt` (Transmission 4.1) : la locale « C » convertit
+/// octet par octet, sans octet de tête.
+#[test]
+fn getcvt_de_la_locale_c() {
+    let mut out = [0xAAu8; CVTVEC_SIZE];
+    let p = out.as_mut_ptr();
+    unsafe {
+        assert_eq!(locinfo_getcvt(std::ptr::null_mut(), p), p);
+        assert_eq!(rd::<u32>(p, 0), 0);
+        assert_eq!(rd::<usize>(p, 8), 1);
+        assert_eq!(rd::<i32>(p, 16), 1);
+    }
+    assert!(out[20..52].iter().all(|&b| b == 0));
+}
+
 #[test]
 fn ids_de_facettes_distincts() {
     let _serie = serie();
