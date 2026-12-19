@@ -1434,6 +1434,21 @@ fn defer_window_pos_place_les_enfants() {
     unsafe { user32::destroy_window(parent) };
 }
 
+/// #613 : un statique de texte vide est un simple fond, placé derrière ses
+/// voisins ; avec du texte, il reste un contrôle ordinaire.
+#[test]
+fn statique_vide_est_un_fond() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let fond = child(p, "Static", "", 0x0, 41, (0, 0, 263, 34));
+    let texte = child(p, "Static", "Message", 0x0, 42, (35, 6, 219, 20));
+    let icone = child(p, "Static", "", 0x3, 43, (6, 6, 20, 20));
+    assert!(is_backdrop(fond));
+    assert!(!is_backdrop(texte));
+    assert!(!is_backdrop(icone), "SS_ICON");
+    unsafe { user32::destroy_window(p) };
+}
+
 /// « À propos » de Notepad++ (#505) : un STATIC SS_OWNERDRAW est dessiné
 /// par le parent (WM_DRAWITEM, ODT_STATIC) sans fond qui masquerait ses
 /// voisins, et le texte d'un champ multiligne en lecture seule revient à la

@@ -910,7 +910,13 @@ pub fn is_backdrop(hwnd: usize) -> bool {
         // SS_OWNERDRAW aussi : le logo de « À propos » de Notepad++ occupe
         // 192 × 192 pixels mais n'en dessine que 80 ; devant, il masquerait
         // le numéro de version et le lien posés à côté.
-        Some(Kind::Static) => matches!(style(hwnd) & 0x1F, 0x4..=0x9 | 0x0D | 0x10..=0x12),
+        Some(Kind::Static) => match style(hwnd) & 0x1F {
+            0x4..=0x9 | 0x0D | 0x10..=0x12 => true,
+            // Texte vide : un simple fond (bandeau blanc et filet des boîtes
+            // de Rufus, qui recouvrent l'icône et le message, #613).
+            0x0..=0x2 | 0x0B | 0x0C => title(hwnd).is_empty(),
+            _ => false,
+        },
         _ => false,
     }
 }
