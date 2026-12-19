@@ -14,7 +14,10 @@ Vérifie que :
      pendant le lancement de la barre ;
   6. le lecteur est bien plus rapide qu'un calcul en Python (mesure indicative) ;
   7. la barre trouvée est gardée d'un tour à l'autre : /proc n'est reparcouru
-     que si elle disparaît ou toutes les PANEL_RESCAN secondes (#381).
+     que si elle disparaît ou toutes les PANEL_RESCAN secondes (#381) ;
+  8. le service demande à la barre de relire un greffon seulement quand sa
+     sortie change (période genmon longue, #381), numéros lus dans xfconf
+     ou, à défaut, dans genmon-N.rc.
 """
 
 import os
@@ -148,6 +151,47 @@ panel_pid(clock=lambda: now[0])
 ok(len(scans) == 2, "barre : nouveau parcours après PANEL_RESCAN secondes")
 alive_pids.clear()
 ok(panel_pid(clock=lambda: now[0] + 1) is None and len(scans) == 3, "barre disparue : /proc reparcouru aussitôt")
+
+# 8. Rafraîchissement sur changement (#381).
+with tempfile.TemporaryDirectory() as directory:
+    base = Path(directory)
+    os.environ.update({"XDG_CONFIG_HOME": str(base / "config"), "XDG_CACHE_HOME": str(base / "cache")})
+    xml_dir = base / "config/xfce4/xfconf/xfce-perchannel-xml"
+    rc_dir = base / "config/xfce4/panel"
+    xml_dir.mkdir(parents=True)
+    rc_dir.mkdir(parents=True)
+    (xml_dir / "xfce4-panel.xml").write_text("""<?xml version="1.0" encoding="UTF-8"?><channel name="xfce4-panel" version="1.0"><property name="plugins" type="empty">
+<property name="plugin-4" type="string" value="genmon"><property name="command" type="string" value="/usr/bin/winlux-tray status"/></property>
+<property name="plugin-7" type="string" value="genmon"><property name="command" type="string" value="/usr/bin/winlux-clock"/></property>
+<property name="plugin-46" type="string" value="genmon"><property name="command" type="string" value="/usr/bin/winlux-tray edge"/></property>
+<property name="plugin-13" type="string" value="genmon"/>
+</property></channel>""")
+    (rc_dir / "genmon-13.rc").write_text("Command=/usr/bin/winlux-tray balance\nUpdatePeriod=60000\n")
+    module = runpy.run_path(str(SCRIPTS / "winlux-tray.py"), run_name="winlux_tray_refresh")
+    ok(module["genmon_ids"]() == {"status": [4], "balance": [13]},
+       f"rafraîchissement : greffons servis trouvés dans xfconf et genmon-N.rc ({module['genmon_ids']()})")
+    calls = []
+    module["refresh_genmon"](["status", "balance", "search"], run=lambda argv, **_: calls.append(argv) or type("P", (), {"poll": lambda self: 0})())
+    ok(calls == [["xfce4-panel", "--plugin-event=genmon-4:refresh:bool:true"],
+                 ["xfce4-panel", "--plugin-event=genmon-13:refresh:bool:true"]], f"rafraîchissement : un événement par greffon ({calls})")
+    serve = module["serve"]
+    g = serve.__globals__
+    g["_panel_pid"] = lambda: os.getpid()
+    g["SETTLE"] = 0
+    lines = {"balance": "<img>/b.svg</img>", "status": "<img>/s1.svg</img>", "search": "<img>/q.svg</img>",
+             "notifications": "<img>/n.svg</img>", "osk": "<txt></txt>"}
+    g["render"] = lambda kind, panel=None: lines[kind]
+    refreshed, turn = [], [0]
+    g["refresh_genmon"] = lambda kinds: refreshed.append((turn[0], sorted(kinds)))
+
+    def next_turn(_):
+        turn[0] += 1
+        if turn[0] == 2:
+            lines["status"] = "<img>/s2.svg</img>"
+    ticks = iter(range(0, 1000, 10))
+    serve(clock=lambda: float(next(ticks)), sleep=next_turn, rounds=3, watch_changes=False)
+    ok(refreshed == [(0, sorted(g["SERVED"])), (2, ["status"])],
+       f"rafraîchissement : tous à l'arrivée de la barre, rien sans changement, puis le seul greffon changé ({refreshed})")
 
 if failures:
     print(f"{len(failures)} échec(s)")
