@@ -363,6 +363,10 @@ pub(crate) unsafe fn report(sig: i32, info: *mut libc::siginfo_t, ctx: *mut libc
             }
         }
 
+        // Modules dont le bloc TLS manque dans ce fil : un accès à une
+        // variable __declspec(thread) y lirait l'adresse 0.
+        write_missing_tls();
+
         // Identification du module (try_lock pour rester async-signal-safe)
         if module_len > 0 {
             write_literal(b"winlux: module=");
@@ -619,6 +623,30 @@ unsafe fn write_heap_page(name: &[u8], value: usize) {
             if free_seq != 0 {
                 write_heap_frames(name, b"liberation", &free_frames);
             }
+        }
+    }
+}
+
+/// `winlux: TLS absent dans ce fil : <module>` pour chaque module à TLS
+/// statique dont l'entrée du tableau ThreadLocalStoragePointer est nulle.
+/// Sans allocation ; la liste des modules est prise par try_lock.
+unsafe fn write_missing_tls() {
+    let teb = crate::process::teb();
+    if teb == 0 {
+        return;
+    }
+    let Some(array) = safe_read(teb + crate::process::TEB_TLS_POINTER) else { return };
+    let Ok(mods) = crate::loader::MODULES.try_lock() else { return };
+    for m in mods.iter() {
+        let Some(t) = &m.tls else { continue };
+        if t.slot >= crate::loader::TLS_MODULE_SLOTS {
+            continue;
+        }
+        let entry = if array == 0 { None } else { safe_read(array + t.slot * 8) };
+        if entry.unwrap_or(0) == 0 {
+            write_literal(b"winlux: TLS absent dans ce fil : ");
+            write_literal(m.name.as_bytes());
+            write_literal(b"\n");
         }
     }
 }

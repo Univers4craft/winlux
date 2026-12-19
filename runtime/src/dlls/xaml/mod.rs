@@ -1260,7 +1260,10 @@ pub fn activation_factory(name: &str, iid: *const u8, out: *mut usize) -> Option
     let t = table::get();
     let class = t.classes.get(name)?;
     let mut ifaces = Vec::new();
-    if class.activatable.iter().any(|a| a.is_empty()) {
+    // Constructeur sans argument, ou classe composable : son
+    // ActivateInstance fait un objet non composé (RoActivateInstance sur
+    // ComboBox, par le module Picker de React Native).
+    if class.activatable.iter().any(|a| a.is_empty()) || !class.composable.is_empty() {
         if let Some(&i) = t.iface_by_name.get(classes::ACTIVATION_FACTORY) {
             ifaces.push(i);
         }
