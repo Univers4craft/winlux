@@ -41,6 +41,8 @@
   - [x] Échanger le code reçu contre un jeton (`oauth20_token.srf`) et le rendre à OneDrive : `WebTokenResponse` avec le jeton, `WebAccount` connecté, statut `Success` ; refus du serveur → `ProviderError` avec son message (Forgejo #616).
   - [x] Fenêtre de connexion : valeur `state` aléatoire vérifiée au retour, adresse de retour contrôlée exactement (Forgejo #619).
   - [x] Compte Microsoft retenu d'un lancement à l'autre dans `identifiants/wam-microsoft` (0600) : `FindAllAccountsAsync` le rend, `GetTokenSilentlyAsync` renouvelle le jeton sans fenêtre, un jeton refusé (`invalid_grant`) fait oublier le compte (Forgejo #620). Essai banc : faux compte → refusé, oublié, OneDrive revient à « Sign in to OneDrive ».
+  - [x] Test `espions_d_initialisation_et_fin_d_appartement` : ne prend plus un identifiant d'appartement (tiré du numéro de thread) pour un pointeur, la suite complète ne s'arrête plus en SIGSEGV (Forgejo #623).
+  - [ ] Test `enum_windows_voit_les_autres_processus` instable quand toute la suite tourne en parallèle (Forgejo #624).
   - [ ] Page suivante de OneDrive construite par React Native : la dessiner (textes, images, boutons).
   - [ ] WebView2 maison (`webview2.rs`, `scripts/winlux-webview.py`) adapté pour la page de connexion de OneDrive (décision de damien du 18/12/2026 : pas de runtime Microsoft).
 - [x] **Localisation multilingue** : Module i18n (locale.rs) avec 150 chaînes en FR/EN/ES/DE. Page Localisation dans Paramètres (langue, clavier, fuseau horaire).
