@@ -29,6 +29,7 @@ pub const GRAINE: u64 = 0x5EED_2026_1219_0001;
 /// Cas par architecture quand `WINLUX_PE_CAS` n'est pas donné.
 pub const CAS: u64 = 300;
 /// Au-delà, la suite s'arrête : inutile de dépasser la borne de la CI.
+/// `WINLUX_PE_MAX_ECHECS` la relève pour dresser la liste complète.
 const MAX_ECHECS: usize = 25;
 
 // ── Générateur pseudo-aléatoire (splitmix64) ────────────────────────
@@ -537,7 +538,7 @@ fn images_abimees_ne_plantent_pas_le_chargeur() {
             if seul.is_some_and(|s| s != cas) {
                 continue;
             }
-            if echecs.len() >= MAX_ECHECS {
+            if echecs.len() >= env_u64("WINLUX_PE_MAX_ECHECS").map_or(MAX_ECHECS, |n| n as usize) {
                 break 'archs;
             }
             let (octets, journal) = cas_abime(graine, x86, cas);
@@ -885,4 +886,81 @@ fn le_corpus_est_reproductible() {
         }
         assert_ne!(cas_abime(GRAINE, x86, 1).0, cas_abime(GRAINE, x86, 2).0);
     }
+}
+
+/// Nombre de projections du processus (lignes de /proc/self/maps).
+fn projections() -> u64 {
+    std::fs::read_to_string("/proc/self/maps").map_or(0, |m| m.lines().count() as u64)
+}
+
+/// Les fichiers de reproduction passés au chargeur, chacun dans un processus
+/// à part : ni plantage, ni débordement de pile, ni projection ou verrou
+/// laissés par un chargement refusé.
+#[test]
+fn les_reproductions_ne_plantent_pas_le_chargeur() {
+    let fichiers = reproductions();
+    let octets = |nom: &str| fichiers.iter().find(|(n, _)| *n == nom).unwrap().1.clone();
+    let racine = dossier_temporaire("pe-repro");
+    let mut echecs = Vec::new();
+    let mut verifie = |nom: &str, issue: Issue, attendu: fn(u64, u64) -> bool| {
+        let bon = matches!(issue, Issue::Fini(a, b) if attendu(a, b));
+        if !bon {
+            echecs.push(format!("{nom} : {issue}"));
+        }
+    };
+    // #352 et #361 : tout le parcours d'exerce.
+    for nom in ["352-manifeste-demesure.exe", "361-en-tete-hors-image.exe"] {
+        let f = octets(nom);
+        let dossier = racine.join(nom);
+        let issue = isole(DELAI_S, || {
+            bac_a_sable(&dossier);
+            exerce(&f, &dossier)
+        });
+        verifie(nom, issue, |_, _| true);
+    }
+    // #354 : export transféré à lui-même, résolu par nom et par ordinal.
+    let dll = octets("boucle.dll");
+    let dossier = racine.join("354");
+    let issue = isole(DELAI_S, || {
+        bac_a_sable(&dossier);
+        if crate::process::teb() == 0 {
+            crate::process::init_thread();
+        }
+        let chemin = dossier.join("boucle.dll");
+        std::fs::write(&chemin, &dll).unwrap();
+        let m = loader::load(&chemin, false).unwrap();
+        let a = loader::export_by_name(&m, "Fwd");
+        let b = loader::export_by_ordinal(&m, 2);
+        (a.is_some() as u64, b.is_some() as u64)
+    });
+    verifie("354 boucle.dll!Fwd", issue, |_, _| true);
+    // #359 : cent chargements refusés ne laissent ni projection ni verrou.
+    let dll = octets("refusee.dll");
+    let dossier = racine.join("359");
+    let issue = isole(DELAI_S, || {
+        bac_a_sable(&dossier);
+        if crate::process::teb() == 0 {
+            crate::process::init_thread();
+        }
+        let chemin = dossier.join("refusee.dll");
+        std::fs::write(&chemin, &dll).unwrap();
+        let _ = loader::load(&chemin, false);
+        let avant = projections();
+        for _ in 0..100 {
+            assert!(loader::load(&chemin, false).is_err());
+        }
+        let apres = projections();
+        (
+            apres.saturating_sub(avant),
+            crate::image_lock::in_use(&chemin) as u64,
+        )
+    });
+    if let Issue::Fini(plus, verrou) = issue {
+        eprintln!("359 : {plus} projection(s) de plus, verrou {verrou}");
+    }
+    verifie("359 refusee.dll x100", issue, |plus, verrou| {
+        plus < 10 && verrou == 0
+    });
+    let _ = std::fs::remove_dir_all(&racine);
+    assert!(echecs.is_empty(), "{}", echecs.join("\n"));
 }
