@@ -495,6 +495,21 @@ def kill_holder(pid, fd, target, others):
         os.close(pidfd)
 
 
+def still_held(keep_uid):
+    """Détenteurs restants d'un autre compte (evdev non révoqué, hidraw)."""
+    if ROOT:
+        return []
+    left = []
+    for pid, uid, fd, target in holders(devices()):
+        name = os.path.basename(target)
+        if name.startswith("js") or not {u for u in uid if u >= 1000 and u != 65534 and u != keep_uid}:
+            continue
+        if name.startswith("event") and revoked(pid, fd):
+            continue
+        left.append(f"{pid}:{target}")
+    return left
+
+
 def revoked(pid, fd):
     """La description evdev de ce descripteur est-elle déjà révoquée ?"""
     import ctypes
@@ -526,6 +541,12 @@ def apply(uid):
     for path in devices():
         clear(path)
     lines = revoke_open(uid)
+    held = still_held(uid)
+    if held:
+        # Fermé par défaut : tant qu'un autre compte tient un appareil, le
+        # siège n'est donné à personne.
+        lines.append(f"erreur : siège non attribué, appareils encore tenus : {held}")
+        uid = None
     if uid is not None:
         for path in devices():
             give(path, uid)
