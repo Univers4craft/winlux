@@ -353,6 +353,7 @@ pub mod winrt_uri;
 pub mod winrt_wam;
 pub mod winrt_wam_objets;
 pub mod winrt_wam_fenetre;
+pub mod winrt_wam_comptes;
 pub mod winspool;
 pub mod wintab32;
 pub mod wintrust;

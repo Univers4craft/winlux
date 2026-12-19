@@ -1334,6 +1334,22 @@ pub(crate) fn no_accounts() -> usize {
     )
 }
 
+/// FindAllAccountsResult : les comptes donnés (références reprises),
+/// statut Success (0) (Forgejo #620).
+pub(crate) fn accounts_found(accounts: Vec<usize>) -> usize {
+    new_plain(
+        PlainArgs {
+            v: &FIND_ALL_VTBL,
+            iid: IID_FIND_ALL_RESULT,
+            class: CLASS_FIND_ALL_RESULT,
+            items: new_items_view(generic().accounts_view, accounts),
+            error: 0,
+            status: 0,
+        },
+        "",
+    )
+}
+
 /// Code de `ResponseError` quand une connexion interactive est
 /// nécessaire : HRESULT_FROM_WIN32(ERROR_NO_SUCH_LOGON_SESSION), aucun
 /// compte n'étant connecté (inférence : la documentation ne fixe pas ce
@@ -1572,13 +1588,21 @@ static TOKEN_RESPONSE_VTBL: VTable<10> = VTable(with::<10>(
     ],
 ));
 
-/// Vue d'un seul élément (IVectorView<T>).
+/// Vue d'éléments (IVectorView<T>), chacun retenu.
 #[repr(C)]
 struct OneView {
     v: &'static VTable<10>,
     refs: AtomicU32,
     iid: Guid,
-    item: usize,
+    items: Vec<usize>,
+}
+fn new_items_view(iid: Guid, items: Vec<usize>) -> usize {
+    Box::into_raw(Box::new(OneView {
+        v: &ONE_VIEW_VTBL,
+        refs: AtomicU32::new(1),
+        iid,
+        items,
+    })) as usize
 }
 unsafe fn one_view_qi(base: usize, iid: *const u8, out: *mut usize) -> i32 {
     let iid = match read_iid(iid, out) {
@@ -1597,32 +1621,37 @@ unsafe fn one_view_qi(base: usize, iid: *const u8, out: *mut usize) -> i32 {
 }
 unsafe fn one_view_drop(base: usize) {
     let v = Box::from_raw(base as *mut OneView);
-    release(v.item);
+    for i in &v.items {
+        release(*i);
+    }
 }
 thunks!(OneView, one_view_qi, one_view_drop, ov_qi, ov_add, ov_rel, 0);
 unsafe extern "win64" fn ov_get_at(this: usize, i: u32, out: *mut usize) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
-    if i != 0 {
-        *out = 0;
-        return E_BOUNDS;
+    match (&*(this as *const OneView)).items.get(i as usize) {
+        Some(&item) => put_ptr(out, item),
+        None => {
+            *out = 0;
+            E_BOUNDS
+        }
     }
-    put_ptr(out, (*(this as *const OneView)).item)
 }
-unsafe extern "win64" fn ov_size(_this: usize, out: *mut u32) -> i32 {
+unsafe extern "win64" fn ov_size(this: usize, out: *mut u32) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
-    *out = 1;
+    *out = (&*(this as *const OneView)).items.len() as u32;
     S_OK
 }
 unsafe extern "win64" fn ov_index_of(this: usize, v: usize, index: *mut u32, found: *mut u8) -> i32 {
     if index.is_null() || found.is_null() {
         return E_POINTER;
     }
-    *index = 0;
-    *found = (v != 0 && v == (*(this as *const OneView)).item) as u8;
+    let pos = (&*(this as *const OneView)).items.iter().position(|&x| v != 0 && x == v);
+    *index = pos.unwrap_or(0) as u32;
+    *found = pos.is_some() as u8;
     S_OK
 }
 unsafe extern "win64" fn ov_get_many(
@@ -1636,12 +1665,17 @@ unsafe extern "win64" fn ov_get_many(
         return E_POINTER;
     }
     *out = 0;
-    if start == 0 && cap >= 1 && !items.is_null() {
-        let item = (*(this as *const OneView)).item;
-        add_ref(item);
-        *items = item;
-        *out = 1;
+    if items.is_null() {
+        return S_OK;
     }
+    let all = &(&*(this as *const OneView)).items;
+    let mut n = 0usize;
+    for &item in all.iter().skip(start as usize).take(cap as usize) {
+        add_ref(item);
+        *items.add(n) = item;
+        n += 1;
+    }
+    *out = n as u32;
     S_OK
 }
 static ONE_VIEW_VTBL: VTable<10> = VTable(with::<10>(
@@ -1664,12 +1698,7 @@ pub(crate) fn token_success(token: &str, account: usize) -> usize {
         account,
         properties: new_str_map(),
     })) as usize;
-    let view = Box::into_raw(Box::new(OneView {
-        v: &ONE_VIEW_VTBL,
-        refs: AtomicU32::new(1),
-        iid: generic().responses_view,
-        item: response,
-    })) as usize;
+    let view = new_items_view(generic().responses_view, vec![response]);
     new_plain(
         PlainArgs {
             v: &TOKEN_RESULT_VTBL,

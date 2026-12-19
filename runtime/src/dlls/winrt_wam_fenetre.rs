@@ -17,9 +17,9 @@
 //!   échoue : `ProviderError` avec le message du serveur.
 //! - Retour avec `error`, ou fenêtre fermée : `UserCancel`.
 //!
-//! Le code, le jeton et le jeton de rafraîchissement ne sont jamais écrits
-//! au journal ni sur le disque (le compte n'est pas encore retenu d'un
-//! lancement à l'autre).
+//! Une valeur `state` aléatoire accompagne la demande : un retour qui ne
+//! la rend pas est refusé. Le code et les jetons ne sont jamais écrits au
+//! journal ; le compte retenu est rangé par `winrt_wam_comptes` (#620).
 //!
 //! Sources : documentation publique de Microsoft sur OAuth 2.0 pour les
 //! comptes Microsoft (points d'accès `oauth20_authorize.srf`,
@@ -30,8 +30,7 @@ use super::webbrowser::moteur;
 use std::sync::Mutex;
 
 const AUTHORIZE: &str = "https://login.live.com/oauth20_authorize.srf";
-const DESKTOP: &str = "https://login.live.com/oauth20_desktop.srf";
-const TOKEN: &str = "https://login.live.com/oauth20_token.srf";
+use super::winrt_wam_comptes::{self as comptes, encode, DESKTOP};
 const CLASS: &str = "WinluxConnexionCompte";
 
 const WM_SIZE: u32 = 0x0005;
@@ -43,6 +42,9 @@ const CW_USEDEFAULT: i32 = 0x8000_0000u32 as i32;
 struct Pending {
     hwnd: usize,
     client_id: String,
+    scope: String,
+    /// Valeur `state` attendue au retour.
+    csrf: String,
     /// Fournisseur de la requête (une référence).
     provider: usize,
     /// Opération en attente (une référence).
@@ -56,25 +58,13 @@ fn lock() -> std::sync::MutexGuard<'static, Vec<Pending>> {
     PENDING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Encodage d'un paramètre d'adresse (RFC 3986, caractères non réservés).
-fn encode(s: &str) -> String {
-    let mut o = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-            o.push(b as char);
-        } else {
-            o.push_str(&format!("%{b:02X}"));
-        }
-    }
-    o
-}
-
 /// Adresse de la page d'autorisation.
-fn authorize_url(client_id: &str, scope: &str) -> String {
+fn authorize_url(client_id: &str, scope: &str, state: &str) -> String {
     let mut url = format!(
-        "{AUTHORIZE}?client_id={}&response_type=code&redirect_uri={}",
+        "{AUTHORIZE}?client_id={}&response_type=code&redirect_uri={}&state={}",
         encode(client_id),
-        encode(DESKTOP)
+        encode(DESKTOP),
+        encode(state)
     );
     if !scope.is_empty() {
         url.push_str(&format!("&scope={}", encode(scope)));
@@ -82,10 +72,33 @@ fn authorize_url(client_id: &str, scope: &str) -> String {
     url
 }
 
-/// Issue d'une adresse de retour : Some(true) code reçu, Some(false)
-/// erreur ou refus, None si ce n'est pas l'adresse de retour.
-fn outcome(uri: &str) -> Option<Result<String, ()>> {
+/// Valeur aléatoire `state` (RFC 6749 § 10.12) : le retour qui ne la
+/// rend pas est refusé.
+fn new_state() -> String {
+    use std::io::Read;
+    let mut b = [0u8; 16];
+    let ok = std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .is_ok();
+    if !ok {
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        b = (t ^ (std::process::id() as u128) << 64).to_le_bytes();
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Issue d'une adresse de retour : Some(Ok(code)) code reçu avec le bon
+/// `state`, Some(Err) erreur, refus ou `state` faux, None si ce n'est pas
+/// l'adresse de retour (exactement https://login.live.com/oauth20_desktop.srf,
+/// suivie de rien, de « ? » ou de « # »).
+fn outcome(uri: &str, state: &str) -> Option<Result<String, ()>> {
     let rest = uri.strip_prefix(DESKTOP)?;
+    if !(rest.is_empty() || rest.starts_with(['?', '#'])) {
+        return None;
+    }
     let query = rest.trim_start_matches(['?', '#']);
     let get = |k: &str| {
         query.split(['&', '#', '?']).find_map(|p| {
@@ -94,7 +107,11 @@ fn outcome(uri: &str) -> Option<Result<String, ()>> {
         })
     };
     if let Some(code) = get("code") {
-        Some(Ok(code))
+        if get("state").as_deref() == Some(state) && !code.is_empty() {
+            Some(Ok(code))
+        } else {
+            Some(Err(()))
+        }
     } else if get("error").is_some() {
         Some(Err(()))
     } else {
@@ -124,71 +141,6 @@ fn decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
-}
-
-/// Corps de la demande de jeton (application/x-www-form-urlencoded).
-fn token_body(client_id: &str, code: &str) -> String {
-    format!(
-        "client_id={}&code={}&grant_type=authorization_code&redirect_uri={}",
-        encode(client_id),
-        encode(code),
-        encode(DESKTOP)
-    )
-}
-
-/// Réponse du point d'accès de jeton : Ok((access_token, user_id)) ou
-/// Err(message).
-fn read_token_reply(json: &str) -> Result<(String, String), String> {
-    use super::webview2::{parse_flat, Val};
-    let Some(m) = parse_flat(json) else {
-        return Err("réponse illisible du serveur de comptes".into());
-    };
-    let text = |k: &str| match m.get(k) {
-        Some(Val::Str(s)) => s.clone(),
-        _ => String::new(),
-    };
-    let token = text("access_token");
-    if token.is_empty() {
-        let e = text("error");
-        let d = text("error_description");
-        return Err(if e.is_empty() {
-            "le serveur de comptes n'a rendu aucun jeton".into()
-        } else {
-            format!("{e} : {d}")
-        });
-    }
-    Ok((token, text("user_id")))
-}
-
-/// Échange le code contre un jeton (curl, corps passé par l'entrée
-/// standard : le code n'apparaît pas dans la ligne de commande).
-fn exchange(client_id: &str, code: &str) -> Result<(String, String), String> {
-    use std::io::Write;
-    let mut child = std::process::Command::new("/usr/bin/curl")
-        .args([
-            "-sS",
-            "--max-time",
-            "30",
-            "--proto",
-            "=https",
-            "-H",
-            "Content-Type: application/x-www-form-urlencoded",
-            "--data-binary",
-            "@-",
-            TOKEN,
-        ])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| format!("curl introuvable : {e}"))?;
-    if let Some(mut i) = child.stdin.take() {
-        let _ = i.write_all(token_body(client_id, code).as_bytes());
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("curl : {e}"))?;
-    read_token_reply(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// Adresse sans ses valeurs (noms de paramètres seuls), pour le journal :
@@ -231,6 +183,9 @@ unsafe fn ensure_class() {
 struct Start {
     owner: usize,
     client_id: String,
+    scope: String,
+    /// Valeur `state` attendue au retour.
+    csrf: String,
     /// Fournisseur de la requête (une référence, rendue au fil).
     provider: usize,
     url: String,
@@ -248,11 +203,14 @@ pub unsafe fn open(owner: usize, provider: usize, client_id: &str, scope: &str, 
     if client_id.is_empty() || !super::webview2::helper_available() {
         return false;
     }
+    let state = new_state();
     let start: &'static Start = Box::leak(Box::new(Start {
         owner,
         client_id: client_id.to_string(),
+        scope: scope.to_string(),
+        csrf: state.clone(),
         provider,
-        url: authorize_url(client_id, scope),
+        url: authorize_url(client_id, scope, &state),
         op,
         state: std::sync::atomic::AtomicI32::new(0),
     }));
@@ -314,6 +272,8 @@ unsafe extern "win64" fn window_thread(param: usize) -> u32 {
         hwnd,
         op: start.op,
         client_id: start.client_id.clone(),
+        scope: start.scope.clone(),
+        csrf: start.csrf.clone(),
         provider: {
             super::winrt_wam_objets::add_ref(start.provider);
             start.provider
@@ -322,7 +282,8 @@ unsafe extern "win64" fn window_thread(param: usize) -> u32 {
     });
     crate::log_warn!(
         "com",
-        "WebAuthenticationCoreManager : fenêtre de connexion ouverte sur {AUTHORIZE} (#556)"
+        "WebAuthenticationCoreManager : fenêtre de connexion ouverte sur {AUTHORIZE} pour l'application {} (#556)",
+        start.client_id
     );
     start.state.store(1, Ordering::Release);
     let mut msg: super::gui::Msg = std::mem::zeroed();
@@ -345,13 +306,22 @@ unsafe fn finish(hwnd: usize, signed_in: Option<String>) {
     drop(pending.engine);
     use super::winrt_wam_objets as o;
     let result = if let Some(code) = signed_in {
-        match exchange(&pending.client_id, &code) {
-            Ok((token, user_id)) => {
+        match comptes::post(&comptes::code_body(&pending.client_id, &code)) {
+            Ok(reply) => {
                 crate::log_warn!(
                     "com",
                     "WebAuthenticationCoreManager : connexion faite, jeton reçu (#616)"
                 );
-                o::token_success(&token, o::new_account(pending.provider, &user_id, &user_id))
+                comptes::save(&comptes::Saved {
+                    client_id: pending.client_id.clone(),
+                    user_id: reply.user_id.clone(),
+                    scope: pending.scope.clone(),
+                    refresh: reply.refresh.clone(),
+                });
+                o::token_success(
+                    &reply.access,
+                    o::new_account(pending.provider, &reply.user_id, &reply.user_id),
+                )
             }
             Err(why) => {
                 crate::log_warn!(
@@ -380,7 +350,12 @@ unsafe extern "win64" fn wnd_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -
                 if kind == "nav_starting" || kind == "source" {
                     let uri = moteur::text(&ev, "uri");
                     crate::trace!("connexion au compte : {kind} {}", shape(&uri));
-                    if let Some(r) = outcome(&uri) {
+                    let state = lock()
+                        .iter()
+                        .find(|p| p.hwnd == hwnd)
+                        .map(|p| p.csrf.clone())
+                        .unwrap_or_default();
+                    if let Some(r) = outcome(&uri, &state) {
                         finish(hwnd, r.ok());
                         break;
                     }
@@ -417,28 +392,29 @@ mod tests {
 
     #[test]
     fn adresse_et_retour_556() {
-        let url = authorize_url("0000000040170455", "service::ssl.live.com::MBI_SSL");
+        let url = authorize_url("0000000040170455", "service::ssl.live.com::MBI_SSL", "s1");
         assert!(url.starts_with(
-            "https://login.live.com/oauth20_authorize.srf?client_id=0000000040170455&response_type=code&redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf"
+            "https://login.live.com/oauth20_authorize.srf?client_id=0000000040170455&response_type=code&redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf&state=s1"
         ));
+        assert_eq!(new_state().len(), 32);
+        assert_ne!(new_state(), new_state());
+        // state absent ou faux : refusé ; adresse qui ne fait que commencer
+        // comme l'adresse de retour : ignorée.
+        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?code=M.1", "s1"), Some(Err(())));
+        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?code=M.1&state=s2", "s1"), Some(Err(())));
+        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srfx?code=M.1&state=s1", "s1"), None);
         assert!(url.ends_with("&scope=service%3A%3Assl.live.com%3A%3AMBI_SSL"));
         assert_eq!(
-            outcome("https://login.live.com/oauth20_desktop.srf?code=M.C5_a%2Db&lc=1036"),
+            outcome("https://login.live.com/oauth20_desktop.srf?code=M.C5_a%2Db&lc=1036&state=s1", "s1"),
             Some(Ok("M.C5_a-b".to_string()))
         );
-        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?error=access_denied"), Some(Err(())));
+        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?error=access_denied", "s1"), Some(Err(())));
         assert_eq!(
-            token_body("abc", "M.x/y"),
+            comptes::code_body("abc", "M.x/y"),
             "client_id=abc&code=M.x%2Fy&grant_type=authorization_code&redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf"
         );
-        assert_eq!(
-            read_token_reply(r#"{"token_type":"bearer","expires_in":3600,"access_token":"EwA","user_id":"u1"}"#),
-            Ok(("EwA".to_string(), "u1".to_string()))
-        );
-        assert!(read_token_reply(r#"{"error":"invalid_grant","error_description":"bad"}"#)
-            .unwrap_err()
-            .contains("invalid_grant"));
-        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?lc=1036"), None);
-        assert_eq!(outcome("https://login.live.com/oauth20_authorize.srf?code=x"), None);
+
+        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?lc=1036", "s1"), None);
+        assert_eq!(outcome("https://login.live.com/oauth20_authorize.srf?code=x", "s1"), None);
     }
 }

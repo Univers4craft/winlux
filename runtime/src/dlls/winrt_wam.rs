@@ -505,6 +505,9 @@ unsafe fn token(call: &str, request: usize, silent: bool, out: *mut usize) -> i3
         return refused(call, out);
     }
     use super::winrt_wam_objets as o;
+    if silent && !out.is_null() && silent_with_saved(call, request, out) {
+        return S_OK;
+    }
     let result = if silent {
         note(format!("{call} → UserInteractionRequired (aucun compte)"));
         o::token_result(
@@ -649,25 +652,119 @@ unsafe extern "win64" fn find_provider_user(
         out,
     )
 }
-/// FindAllAccountsAsync : aucun compte connu du fournisseur Microsoft.
-unsafe fn all_accounts(call: &str, provider: usize, out: *mut usize) -> i32 {
+/// FindAllAccountsAsync : les comptes retenus par Winlux (#620), pour
+/// l'application `client` si elle est donnée.
+unsafe fn all_accounts(call: &str, provider: usize, client: Option<String>, out: *mut usize) -> i32 {
     use super::winrt_wam_objets as o;
     if provider == 0 || o::provider_info(provider).is_none() {
         return refused(call, out);
     }
-    note(format!("{call} → aucun compte"));
-    new_op(o::generic().op_find_all, o::no_accounts(), out)
+    let saved = super::winrt_wam_comptes::list(client.as_deref());
+    if saved.is_empty() {
+        note(format!("{call} → aucun compte"));
+        return new_op(o::generic().op_find_all, o::no_accounts(), out);
+    }
+    note(format!("{call} → {} compte(s) retenu(s) (#620)", saved.len()));
+    let accounts = saved
+        .iter()
+        .map(|s| o::new_account(provider, &s.user_id, &s.user_id))
+        .collect();
+    new_op(o::generic().op_find_all, o::accounts_found(accounts), out)
+}
+
+/// GetTokenSilentlyAsync avec un compte retenu pour l'application de la
+/// requête (#620) : opération en attente, jeton renouvelé sur un fil à
+/// part. Faux s'il n'y a aucun compte retenu.
+unsafe fn silent_with_saved(call: &str, request: usize, out: *mut usize) -> bool {
+    use super::winrt_wam_objets as o;
+    let Some((scope, client)) = o::request_info(request) else {
+        return false;
+    };
+    let Some(saved) = super::winrt_wam_comptes::list(Some(&client)).into_iter().next() else {
+        return false;
+    };
+    let provider = o::request_provider(request).unwrap_or(0);
+    let op = new_pending_op(o::generic().op_token);
+    note(format!("{call} → compte retenu, jeton renouvelé (#620)"));
+    o::add_ref(provider);
+    let job = (op, provider);
+    let scope = if scope.is_empty() { saved.scope.clone() } else { scope };
+    // L'opération garde une référence pour le fil.
+    (*(op as *mut Op)).refs.fetch_add(1, Ordering::AcqRel);
+    let started = std::thread::Builder::new()
+        .name("winlux-wam-jeton".into())
+        .spawn(move || {
+            let (op, provider) = job;
+            let comptes = super::winrt_wam_comptes::Saved { scope, ..saved };
+            let body = super::winrt_wam_comptes::refresh_body(
+                &comptes.client_id,
+                &comptes.refresh,
+                &comptes.scope,
+            );
+            let result = match super::winrt_wam_comptes::post(&body) {
+                Ok(reply) => {
+                    crate::log_warn!("com", "WebAuthenticationCoreManager : jeton renouvelé (#620)");
+                    if !reply.refresh.is_empty() {
+                        super::winrt_wam_comptes::save(&super::winrt_wam_comptes::Saved {
+                            refresh: reply.refresh.clone(),
+                            ..comptes.clone()
+                        });
+                    }
+                    let user = if reply.user_id.is_empty() {
+                        comptes.user_id.clone()
+                    } else {
+                        reply.user_id.clone()
+                    };
+                    o::token_success(&reply.access, o::new_account(provider, &user, &user))
+                }
+                Err(why) => {
+                    crate::log_warn!(
+                        "com",
+                        "WebAuthenticationCoreManager : renouvellement refusé : {why} ; compte oublié (#620)"
+                    );
+                    if why.starts_with("invalid_grant") {
+                        super::winrt_wam_comptes::forget(&comptes.client_id, &comptes.user_id);
+                    }
+                    o::token_result(
+                        o::STATUS_USER_INTERACTION_REQUIRED,
+                        "Le compte retenu doit se reconnecter.",
+                    )
+                }
+            };
+            unsafe {
+                complete_pending(op, result);
+                op_release(op as *mut Op);
+                o::release(provider);
+            }
+        })
+        .is_ok();
+    if !started {
+        complete_pending(
+            op,
+            o::token_result(o::STATUS_USER_INTERACTION_REQUIRED, "Aucun compte connecté."),
+        );
+        op_release(op as *mut Op);
+        o::release(provider);
+    }
+    *out = op;
+    true
 }
 unsafe extern "win64" fn find_all_accounts(_t: usize, prov: usize, out: *mut usize) -> i32 {
-    all_accounts("FindAllAccountsAsync", prov, out)
+    all_accounts("FindAllAccountsAsync", prov, None, out)
 }
 unsafe extern "win64" fn find_all_accounts_client(
     _t: usize,
     prov: usize,
-    _client: usize,
+    client: usize,
     out: *mut usize,
 ) -> i32 {
-    all_accounts("FindAllAccountsAsync(clientId)", prov, out)
+    let client = (client != 0).then(|| super::winrt_wam_objets::hstr_units(client));
+    all_accounts(
+        "FindAllAccountsAsync(clientId)",
+        prov,
+        client.map(|c| String::from_utf16_lossy(&c)),
+        out,
+    )
 }
 unsafe extern "win64" fn find_system_provider(_t: usize, id: usize, out: *mut usize) -> i32 {
     no_provider(
