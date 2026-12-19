@@ -698,7 +698,51 @@ pub fn record_unhandled_exception(code: u32, detail: &str, offer: bool) {
     write_failure("UNHANDLED_EXCEPTION", code, detail, offer);
 }
 
+/// Cadres utiles d'une pile Rust affichée (`N: symbole` puis `at fichier:ligne`),
+/// sans la mécanique de la panique elle-même ; 40 au plus.
+pub fn panic_frames(text: &str) -> Vec<String> {
+    let mut frames: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(at) = t.strip_prefix("at ") {
+            if let Some(last) = frames.last_mut() {
+                let at = at.rsplit("/src/").next().unwrap_or(at);
+                last.push_str(&format!(" ({at})"));
+            }
+            continue;
+        }
+        let Some((num, symbol)) = t.split_once(": ") else {
+            continue;
+        };
+        if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        frames.push(symbol.to_string());
+    }
+    let noise = |f: &String| {
+        f.starts_with("std::panicking")
+            || f.starts_with("core::panicking")
+            || f.starts_with("std::backtrace")
+            || f.starts_with("std::rt::")
+            || f.starts_with("std::sys::backtrace")
+            || f.contains("rust_begin_unwind")
+            || f.contains("crash::install::{{closure}}")
+            || f.starts_with("<alloc::boxed::Box<F,A> as core::ops::function::Fn")
+    };
+    let start = frames.iter().position(|f| !noise(f)).unwrap_or(0);
+    frames
+        .into_iter()
+        .skip(start)
+        .filter(|f| !noise(f))
+        .take(40)
+        .collect()
+}
+
 fn write_failure(exception: &str, code: u32, detail: &str, offer: bool) {
+    write_failure_frames(exception, code, detail, &[], offer);
+}
+
+fn write_failure_frames(exception: &str, code: u32, detail: &str, frames: &[String], offer: bool) {
     use std::io::Write;
     let Some(dir) = crate::journal::dir() else {
         return;
@@ -723,6 +767,10 @@ fn write_failure(exception: &str, code: u32, detail: &str, offer: bool) {
     }
     for line in detail.lines().take(40) {
         entry.push_str(&format!("  detail={line}\n"));
+    }
+    for (i, frame) in frames.iter().enumerate() {
+        let frame: String = frame.chars().filter(|c| !c.is_control()).take(300).collect();
+        entry.push_str(&format!("  frame#{i} {frame}\n"));
     }
     use std::os::unix::fs::OpenOptionsExt;
     if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -950,7 +998,10 @@ pub fn install() {
                 ));
             }
             eprintln!("winlux: erreur interne : {detail}");
-            record_failure("WINLUX_INTERNAL_ERROR", &detail);
+            // Pile de la panique, toujours : le rapport se suffit, sans
+            // reproduire (fichier:ligne grâce à debug = 1).
+            let frames = panic_frames(&std::backtrace::Backtrace::force_capture().to_string());
+            write_failure_frames("WINLUX_INTERNAL_ERROR", 0, &detail, &frames, true);
         }));
         let size = 64 * 1024;
         let stack = libc::mmap(
@@ -988,6 +1039,31 @@ pub fn install() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Panique : la pile utile, sans la mécanique de std (rapport sans
+    /// reproduction).
+    #[test]
+    fn pile_de_panique_sans_la_mecanique() {
+        let texte = "   0: std::backtrace::Backtrace::force_capture
+             at /rustc/abc/library/std/src/backtrace.rs:312:13
+   1: winlux::crash::install::{{closure}}
+             at ./runtime/src/crash.rs:950:26
+   2: std::panicking::rust_panic_with_hook
+   3: core::panicking::panic_fmt
+   4: winlux::dlls::user32::CreateWindowExW
+             at ./runtime/src/dlls/user32.rs:1200:9
+   5: winlux::main
+             at ./runtime/src/main.rs:40:5
+   6: std::rt::lang_start_internal";
+        let pile = panic_frames(texte);
+        assert_eq!(
+            pile,
+            vec![
+                "winlux::dlls::user32::CreateWindowExW (dlls/user32.rs:1200:9)".to_string(),
+                "winlux::main (main.rs:40:5)".to_string()
+            ]
+        );
+    }
 
     /// Variable qui fait de `fastfail_enfant` le processus enfant (#2287).
     const FASTFAIL_ENFANT: &str = "WINLUX_TEST_FASTFAIL_ENFANT";
