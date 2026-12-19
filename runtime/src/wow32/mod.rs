@@ -1684,6 +1684,9 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
             crt::Override::Data(addr) => return Some(addr),
             crt::Override::Native { target, sig, fix } => (target, sig, fix),
             crt::Override::Raw { target, aux, pop } => {
+                // WINLUX_APITRACE : GetMessage, PeekMessage, DispatchMessage…
+                // (versions x86 brutes de user.rs) sont notés eux aussi.
+                let target = crate::thunks::api_trace_entry(dll, func, target);
                 return Some(make_stub(
                     Desc {
                         ret: b'i',
