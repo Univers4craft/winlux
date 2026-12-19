@@ -493,6 +493,33 @@ unsafe extern "win64" fn getgloballocale() -> P {
     GLOBAL.load(Ordering::Acquire) as P
 }
 
+/// `static locale locale::global(const locale&)` (Transmission 4.1, Qt 6) :
+/// la locale donnée devient la locale globale, celle qu'un `locale()` par
+/// défaut copie, et l'ancienne est rendue par valeur. En x64, le résultat
+/// d'une classe rendue par valeur est construit dans `ret`, que la fonction
+/// rend aussi. La locale « C » de la bibliothèque n'est pas changée : nos
+/// facettes ne lisent pas setlocale.
+unsafe extern "win64" fn locale_global(ret: *mut usize, loc: *const usize) -> *mut usize {
+    locale_init(false);
+    let _g = Held::new(LOCK_LOCALE);
+    let old = GLOBAL.load(Ordering::Acquire) as P;
+    // L'ancienne globale, rendue avec sa propre référence.
+    *ret = 0;
+    *ret.add(LOC_PTR) = old as usize;
+    incref(old);
+    let new = if loc.is_null() { old } else { *loc.add(LOC_PTR) as P };
+    if !new.is_null() && new != old {
+        incref(new);
+        GLOBAL.store(new as usize, Ordering::Release);
+        // La référence que tenait la globale. La locale « C » la partage
+        // avec `classic()` et n'est jamais libérée.
+        if old as usize != CLASSIC.load(Ordering::Acquire) {
+            release(old);
+        }
+    }
+    ret
+}
+
 unsafe extern "win64" fn locale_classic() -> *const AtomicUsize {
     if CLASSIC.load(Ordering::Acquire) == 0 {
         locale_init(false);
@@ -3192,6 +3219,7 @@ pub fn exports() -> Exports {
         "?_Init@locale@std@@CAPEAV_Locimp@12@_N@Z" => fn locale_init,
         "?_Getgloballocale@locale@std@@CAPEAV_Locimp@12@XZ" => fn getgloballocale,
         "?classic@locale@std@@SAAEBV12@XZ" => fn locale_classic,
+        "?global@locale@std@@SA?AV12@AEBV12@@Z" => fn locale_global,
         "?_Locimp_Addfac@_Locimp@locale@std@@CAXPEAV123@PEAVfacet@23@_K@Z" => fn locimp_addfac,
         "?_Makeloc@_Locimp@locale@std@@CAPEAV123@AEBV_Locinfo@3@HPEAV123@PEBV23@@Z" => fn makeloc,
         "?_New_Locimp@_Locimp@locale@std@@CAPEAV123@AEBV123@@Z" => fn new_locimp_copy,

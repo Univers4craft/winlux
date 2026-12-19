@@ -217,6 +217,41 @@ fn locale_globale_et_classique() {
     }
 }
 
+/// `locale::global` (Transmission 4.1) : la locale donnée devient la
+/// globale, l'ancienne est rendue, et revenir à « C » ne libère rien.
+#[test]
+fn locale_global_echange_et_rend_l_ancienne() {
+    let _serie = serie();
+    unsafe {
+        let c = locale_init(false);
+        // Une seconde locale : un _Locimp copié de la globale.
+        let autre = new_locimp_copy(c);
+        incref(autre);
+        let mut obj = [0usize; 2];
+        obj[LOC_PTR] = autre as usize;
+        let mut ancienne = [7usize; 2];
+        let r = locale_global(ancienne.as_mut_ptr(), obj.as_ptr());
+        assert_eq!(r, ancienne.as_mut_ptr());
+        assert_eq!(ancienne[LOC_PTR], c as usize, "l'ancienne globale est rendue");
+        assert_eq!(getgloballocale(), autre);
+        // Une locale par défaut copie désormais la nouvelle globale.
+        let l = new_locale();
+        assert_eq!(*l.add(LOC_PTR), autre as usize);
+        delete_locale(l);
+        // Retour à « C » : la locale classique reste vivante.
+        let refs_c = refs(c).load(Ordering::Acquire);
+        let mut rendue = [0usize; 2];
+        locale_global(rendue.as_mut_ptr(), ancienne.as_ptr());
+        assert_eq!(getgloballocale(), c);
+        assert_eq!(rendue[LOC_PTR], autre as usize);
+        assert!(refs(c).load(Ordering::Acquire) >= refs_c);
+        release(rendue[LOC_PTR] as P);
+        release(ancienne[LOC_PTR] as P);
+        assert!(refs(c).load(Ordering::Acquire) >= 1);
+        release(autre);
+    }
+}
+
 #[test]
 fn ids_de_facettes_distincts() {
     let _serie = serie();
