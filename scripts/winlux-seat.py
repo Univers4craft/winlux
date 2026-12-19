@@ -191,14 +191,18 @@ def save(uid):
 
 
 def holders(paths):
-    """(pid, uid, fd, chemin) des descripteurs ouverts sur ces appareils."""
+    """(pid, uids, fd, chemin) des descripteurs ouverts sur ces appareils."""
     wanted = {os.path.realpath(p) for p in paths}
     found = []
     for proc in Path(ROOT + "/proc").glob("[0-9]*"):
         try:
-            uid = proc.stat().st_uid
+            # Pas le propriétaire de /proc/<pid> : un processus rendu non
+            # « dumpable » y apparaît comme root. Les uid réel, effectif,
+            # sauvé et de système de fichiers viennent de status.
+            status = (proc / "status").read_text()
+            uid = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
             fds = list((proc / "fd").iterdir())
-        except OSError:
+        except (OSError, StopIteration, ValueError):
             continue
         for fd in fds:
             try:
@@ -222,7 +226,7 @@ def revoke_open(outgoing, keep_uid):
     libc = ctypes.CDLL(None, use_errno=True)
     done = []
     for pid, uid, fd, target in holders(devices()):
-        if uid != outgoing:
+        if outgoing not in uid:
             continue  # seulement le compte sortant : jamais root ni les démons
         name = os.path.basename(target)
         if name.startswith("event"):
