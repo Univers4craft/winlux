@@ -180,11 +180,17 @@ fake.mkdir(parents=True)
 (fake / "status").write_text("Name:\tespion\nUid:\t4343\t4343\t4343\t4343\n")
 pcm = os.path.realpath(tmp / "dev/snd/pcmC0D0c")
 card = os.path.realpath(tmp / "dev/dri/card0")
-(fake / "maps").write_text(f"7f00-7f10 r--s 00000000 00:05 12 {card}\n7f10-7f20 rw-s 00000000 00:05 13 {pcm}\n")
+def maps_line(path, name=None):
+    info = os.stat(path)
+    dev = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}"
+    return f"7f00-7f10 rw-s 00000000 {dev} {info.st_ino} {name or path}\n"
+# Le nom affiché ne compte pas (lien, autre espace de noms) : seule
+# l'identité du nœud.
+(fake / "maps").write_text(maps_line(card) + maps_line(pcm, "/autre/nom (deleted)"))
 found = seat["mappers"](seat["devices"](), 4242)
 assert [(pid, target) for pid, _u, target in found] == [(777, pcm)], found
 assert seat["mappers"](seat["devices"](), 4343) == []
-(fake / "maps").write_text(f"7f00-7f10 r--s 00000000 00:05 12 {card}\n")
+(fake / "maps").write_text(maps_line(card) + f"7f10-7f20 rw-s 00000000 00:05 13 {pcm}\n")
 assert seat["mappers"](seat["devices"](), 4242) == []
 
 # Verrou : un watch() pendant un apply() ne fait rien.

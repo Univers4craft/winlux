@@ -582,8 +582,9 @@ def apply_locked(uid):
     for path in devices():
         clear(path)
     lines = revoke_open(uid)
-    lines += stop_mappers(uid)
-    held = still_held(uid) + [f"{pid}:{target} (projection)" for pid, _u, target in ([] if ROOT else mappers(devices(), uid))]
+    stopped, left = stop_mappers(uid)
+    lines += stopped
+    held = still_held(uid) + [f"{pid}:{target} (projection)" for pid, _u, target in left]
     if held:
         # Fermé par défaut : tant qu'un autre compte tient un appareil, le
         # siège n'est donné à personne.
@@ -602,56 +603,161 @@ def apply_locked(uid):
     save(uid)
 
 
+def other_uids(uids, keep_uid):
+    return {u for u in uids if u >= 1000 and u != 65534 and u != keep_uid}
+
+
+def node_ids(paths):
+    """(st_dev, st_ino) -> chemin des appareils non révocables du siège :
+    une projection se reconnaît à l'identité du nœud (champs dev et inode
+    de /proc/<pid>/maps), pas à son nom, qu'un lien ou un espace de noms
+    pourrait changer."""
+    ids = {}
+    for path in paths:
+        if kept_open(str(path)):
+            continue
+        try:
+            info = os.stat(path)
+        except OSError:
+            continue
+        ids[(info.st_dev, info.st_ino)] = os.path.realpath(path)
+    return ids
+
+
+def mapped_node(pid, ids):
+    """Premier appareil du siège projeté par ce processus, ou None."""
+    try:
+        maps = Path(ROOT + f"/proc/{pid}/maps").read_text()
+    except OSError:
+        return None
+    for line in maps.splitlines():
+        parts = line.split(None, 5)
+        if len(parts) < 5:
+            continue
+        try:
+            major, minor = (int(x, 16) for x in parts[3].split(":"))
+            inode = int(parts[4])
+        except ValueError:
+            continue
+        target = ids.get((os.makedev(major, minor), inode))
+        if target and inode:
+            return target
+    return None
+
+
+def uids_of(pid):
+    try:
+        status = Path(ROOT + f"/proc/{pid}/status").read_text()
+        return {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
+    except (OSError, StopIteration, ValueError):
+        return None
+
+
 def mappers(paths, keep_uid):
     """(pid, uids, chemin) des processus d'un autre compte qui gardent un
-    appareil non révocable projeté en mémoire (/proc/<pid>/maps) : un
-    tampon de capture ALSA projeté puis le descripteur fermé continue de
-    recevoir le micro sans apparaître dans /proc/<pid>/fd (#336)."""
-    wanted = {os.path.realpath(p) for p in paths if not kept_open(str(p))}
+    appareil non révocable projeté en mémoire : un tampon de capture ALSA
+    projeté puis le descripteur fermé continue de recevoir le micro sans
+    apparaître dans /proc/<pid>/fd (#336)."""
+    ids = node_ids(paths)
     found = []
+    if not ids:
+        return found
     for proc in Path(ROOT + "/proc").glob("[0-9]*"):
-        try:
-            status = (proc / "status").read_text()
-            uids = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
-            if not {u for u in uids if u >= 1000 and u != 65534 and u != keep_uid}:
-                continue
-            maps = (proc / "maps").read_text()
-        except (OSError, StopIteration, ValueError):
+        uids = uids_of(proc.name)
+        if not uids or not other_uids(uids, keep_uid):
             continue
-        for line in maps.splitlines():
-            parts = line.split(None, 5)
-            if len(parts) == 6 and parts[5] in wanted:
-                found.append((int(proc.name), uids, parts[5]))
-                break
+        target = mapped_node(proc.name, ids)
+        if target:
+            found.append((int(proc.name), uids, target))
     return found
 
 
 def stop_mappers(keep_uid):
-    """Arrête les processus de mappers() (un fork hérite de la projection :
-    plusieurs tours, jusqu'à ce qu'il n'en reste aucun)."""
+    """Arrête les processus de mappers(). Chaque tour suspend d'abord tous
+    ceux trouvés (un processus suspendu ne crée plus de fork, et un fork
+    hérite de la projection), recommence l'examen jusqu'à n'en trouver
+    aucun nouveau, puis les arrête. Chaque signal passe par un pidfd ouvert
+    avant de revérifier compte et projection : un pid réutilisé n'est
+    jamais visé. Rend (lignes, reste) ; un reste non vide fait refuser le
+    siège à tout le monde (fermé par défaut)."""
     if ROOT:
-        return []
+        return [], []
     lines = []
+    ids = node_ids(devices())
     for _round in range(10):
-        found = mappers(devices(), keep_uid)
-        if not found:
-            break
-        for pid, uids, target in found:
+        stopped = {}
+        for _scan in range(100):
+            fresh = 0
+            for pid, _uids, _target in mappers(devices(), keep_uid):
+                if pid in stopped:
+                    continue
+                try:
+                    pidfd = os.pidfd_open(pid)
+                except OSError:
+                    continue
+                uids = uids_of(pid)
+                target = mapped_node(pid, ids)
+                if not uids or not other_uids(uids, keep_uid) or not target:
+                    os.close(pidfd)
+                    continue
+                try:
+                    signal.pidfd_send_signal(pidfd, signal.SIGSTOP)
+                    stopped[pid] = (pidfd, uids, target)
+                    fresh += 1
+                except OSError:
+                    os.close(pidfd)
+            if not fresh:
+                break
+        for pid, (pidfd, uids, target) in stopped.items():
             try:
-                pidfd = os.pidfd_open(pid)
-            except OSError:
-                continue
-            try:
-                # Après le pidfd : toujours le même processus, toujours la projection.
-                if target in Path(f"/proc/{pid}/maps").read_text():
-                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
-                    lines.append(f"arrêté (projection) pid={pid} uids={sorted(uids)} appareil={target} siège_à={keep_uid}")
+                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                lines.append(f"arrêté (projection) pid={pid} uids={sorted(uids)} appareil={target} siège_à={keep_uid}")
             except OSError:
                 pass
             finally:
                 os.close(pidfd)
+        if not stopped:
+            return lines, []
         time.sleep(0.1)
-    return lines
+    left = mappers(devices(), keep_uid)
+    if left:
+        # Dernier recours, comme pour revoke_open() : tous les processus du
+        # compte (uid réel, effectif, sauvé et de fichiers tous égaux à lui,
+        # jamais root ni le compte du siège) sont suspendus jusqu'à ce qu'un
+        # examen n'en trouve plus un seul en marche, puis arrêtés.
+        for u in sorted({u for _p, uids, _t in left for u in other_uids(uids, keep_uid)}):
+            lines.append(stop_account(u, keep_uid))
+        left = mappers(devices(), keep_uid)
+        if left:
+            lines.append(f"erreur : projections restantes {[f'{pid}:{t}' for pid, _u, t in left]}")
+    return lines, left
+
+
+def stop_account(u, keep_uid):
+    pidfds = {}
+    for _scan in range(1000):
+        running = 0
+        for proc in Path("/proc").glob("[0-9]*"):
+            pid = int(proc.name)
+            if pid in pidfds or uids_of(pid) != {u}:
+                continue
+            try:
+                pidfds[pid] = os.pidfd_open(pid)
+                if uids_of(pid) == {u}:
+                    signal.pidfd_send_signal(pidfds[pid], signal.SIGSTOP)
+                    running += 1
+            except OSError:
+                pass
+        if not running:
+            break
+    for pid, pidfd in pidfds.items():
+        try:
+            if uids_of(pid) == {u}:
+                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+        except OSError:
+            pass
+        os.close(pidfd)
+    return f"arrêté (dernier recours, projection) {len(pidfds)} processus de uid={u}, siège_à={keep_uid}"
 
 
 def watch():
@@ -687,7 +793,8 @@ def watch_locked():
             continue
         if kill_holder(pid, fd, target, others):
             lines.append(f"arrêté (contrôle) pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep}")
-    lines += stop_mappers(keep)
+    stopped, _left = stop_mappers(keep)
+    lines += stopped
     for line in lines:
         print(f"winlux-seat : {line}", file=sys.stderr)
         try:
