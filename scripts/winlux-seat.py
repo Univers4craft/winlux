@@ -367,14 +367,8 @@ def revoke_open(keep_uid):
                     # Né après le gel (fork) ou non gelé : pas réglé, un autre
                     # tour ; au dernier, arrêté par un pidfd neuf.
                     unresolved = True
-                    if last:
-                        try:
-                            fresh = os.pidfd_open(pid)
-                            signal.pidfd_send_signal(fresh, signal.SIGKILL)
-                            os.close(fresh)
-                            done.append(f"arrêté (non gelé) pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}")
-                        except OSError:
-                            pass
+                    if last and kill_holder(pid, fd, target, others):
+                        done.append(f"arrêté (non gelé) pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}")
                     continue
                 pidfd = frozen[pid]
                 line = f"pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}"
@@ -421,17 +415,33 @@ def revoke_open(keep_uid):
             left = [h for h in left if not (os.path.basename(h[3]).startswith("event") and revoked(h[0], h[2]))]
             if not left:
                 break
-            for pid, uid, _fd, target in left:
-                try:
-                    fresh = os.pidfd_open(pid)
-                    signal.pidfd_send_signal(fresh, signal.SIGKILL)
-                    os.close(fresh)
+            for pid, uid, fd, target in left:
+                if kill_holder(pid, fd, target, others):
                     done.append(f"arrêté (tours épuisés) pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}")
-                except OSError:
-                    pass
             time.sleep(0.1)
         done.append("erreur : tours épuisés, processus restants arrêtés")
     return done
+
+
+def kill_holder(pid, fd, target, others):
+    """Arrête le processus par un pidfd neuf, seulement s'il est encore, une
+    fois le pidfd ouvert, un processus d'un autre compte qui tient cet
+    appareil sous ce descripteur : un pid réutilisé n'est jamais visé."""
+    try:
+        pidfd = os.pidfd_open(pid)
+    except OSError:
+        return False
+    try:
+        status = Path(f"/proc/{pid}/status").read_text()
+        uids = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
+        if not others(uids) or os.readlink(f"/proc/{pid}/fd/{fd}") != target:
+            return False
+        signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+        return True
+    except (OSError, StopIteration, ValueError):
+        return False
+    finally:
+        os.close(pidfd)
 
 
 def revoked(pid, fd):
