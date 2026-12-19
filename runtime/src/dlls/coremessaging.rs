@@ -165,15 +165,20 @@ fn timers() -> &'static Mutex<HashMap<usize, usize>> {
 
 unsafe extern "win64" fn window_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
+        // Le verrou de la table est rendu avant d'appeler les délégués : un
+        // Tick qui change l'intervalle (put_Interval relance la minuterie et
+        // reprend ce verrou) figeait le thread (Forgejo #523).
         WM_DQ_RUN => {
-            if let Some(&q) = lock(by_hwnd()).get(&hwnd) {
+            let q = lock(by_hwnd()).get(&hwnd).copied();
+            if let Some(q) = q {
                 run_pending(q as *mut Queue);
             }
             0
         }
         0x0113 => {
             // WM_TIMER
-            if let Some(&t) = lock(timers()).get(&wp) {
+            let t = lock(timers()).get(&wp).copied();
+            if let Some(t) = t {
                 timer_fire(t as *mut Timer);
             }
             0
@@ -930,6 +935,58 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    unsafe extern "win64" fn tick_relance(this: usize, sender: usize, _args: usize) -> i32 {
+        (*(this as *mut Handler)).calls.fetch_add(1, Ordering::AcqRel);
+        t_put_interval(sender, 500_000)
+    }
+    static TICK_VTBL: VTable<4> = VTable([
+        h_qi as *const (),
+        h_add as *const (),
+        h_rel as *const (),
+        tick_relance as *const (),
+    ]);
+
+    /// Forgejo #523 : un Tick qui change l'intervalle de sa minuterie
+    /// (React Native, OneDrive) reprend le verrou des minuteries ; tenu
+    /// pendant l'appel, il figeait le thread de l'interface.
+    #[test]
+    fn tick_qui_change_l_intervalle_ne_fige_pas() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            let mut c = 0usize;
+            let opts = Options {
+                size: 12,
+                thread_type: DQTYPE_THREAD_CURRENT,
+                apartment: 0,
+            };
+            assert_eq!(create_dispatcher_queue_controller(&opts, &mut c), S_OK);
+            let mut q = 0usize;
+            assert_eq!(ctl_get_queue(c, &mut q), S_OK);
+            let mut t = 0usize;
+            assert_eq!(q_create_timer(q, &mut t), S_OK);
+            assert_eq!(t_put_interval(t, 100_000), S_OK);
+            let h = Handler {
+                vtbl: &TICK_VTBL,
+                refs: AtomicU32::new(1),
+                calls: AtomicU32::new(0),
+            };
+            let mut token = 0i64;
+            assert_eq!(t_add_tick(t, &h as *const Handler as usize, &mut token), S_OK);
+            assert_eq!(t_start(t), S_OK);
+            let id = (*(t as *mut Timer)).id;
+            let hwnd = (*(*(t as *mut Timer)).queue).hwnd;
+            window_proc(hwnd, 0x0113, id, 0);
+            assert_eq!(h.calls.load(Ordering::Acquire), 1);
+            assert_eq!((*(t as *mut Timer)).interval_ms, 50);
+            t_stop(t);
+            let _ = tx.send(());
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok(),
+            "le Tick a figé le thread"
+        );
     }
 
     /// #2772 : Paint.NET se ferme par ShutdownQueueAsync. Les délégués en

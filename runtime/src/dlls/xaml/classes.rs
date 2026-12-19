@@ -12,9 +12,15 @@ pub const ACTIVATION_FACTORY: &str = "Windows.Foundation.IActivationFactory";
 
 /// Fabrique (une par classe, gardée) : rend un pointeur sans référence
 /// donnée.
+static FACTORIES: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+
+/// Fabrique déjà créée de `class`, sans en créer.
+pub(super) fn existing_factory(class: &str) -> Option<usize> {
+    FACTORIES.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(class).copied()
+}
+
 pub fn factory(class: &str, ifaces: Vec<usize>) -> usize {
-    static F: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
-    let mut f = F.lock().unwrap_or_else(|e| e.into_inner());
+    let mut f = FACTORIES.lock().unwrap_or_else(|e| e.into_inner());
     let f = f.get_or_insert_with(HashMap::new);
     *f.entry(class.to_string())
         .or_insert_with(|| new_object(&format!("factory:{class}"), ifaces, 0).default_ptr())
@@ -369,6 +375,11 @@ fn routed_event(class: &str, name: &str) -> usize {
     })
 }
 
+/// Pointeur (sans référence donnée) de l'événement routé `Classe.Nom`.
+pub(super) fn routed_event_ptr(class: &str, name: &str) -> usize {
+    routed_event(class, name)
+}
+
 /// Instance courante de `Windows.UI.Xaml.Application` (pointeur par
 /// défaut, sans référence donnée).
 static CURRENT_APP: Mutex<usize> = Mutex::new(0);
@@ -697,7 +708,14 @@ fn statics(c: &Call, class: &str) -> Option<i32> {
         // RectHelper.Empty).
         // Arbre visuel : pas encore de parents tenus (l'îlot n'a pas de
         // rendu) ; les enfants sont ceux de la collection Children.
-        ("Windows.UI.Xaml.Media.VisualTreeHelper", "GetParent") => Some(c.out(1, None)),
+        ("Windows.UI.Xaml.Media.VisualTreeHelper", "GetParent") => {
+            // Le parent est rendu par out(), qui lui ajoute la référence
+            // de l'appelant ; la valeur prêtée n'en retire aucune.
+            let parent = super::render::visual_parent(c.raw(0) as usize).map(Val::Obj);
+            let r = c.out(1, parent.as_ref());
+            std::mem::forget(parent);
+            Some(r)
+        }
         ("Windows.UI.Xaml.Media.VisualTreeHelper", "GetChildrenCount") => {
             let n = visual_children(c.raw(0) as usize).len() as u32;
             Some(c.out_raw(1, &n.to_le_bytes()))
@@ -1070,6 +1088,75 @@ fn dependency_object(c: &Call) -> Option<i32> {
                 s.events.push((token, key, h));
             }
             Some(c.out_raw(2, &token.to_le_bytes()))
+        }
+        // TransformToVisual(visual) : translation de la zone de cet élément
+        // vers celle de `visual` (l'îlot si null), d'après le dernier
+        // dessin ; React Native mesure ainsi ses vues (UIManager.measure)
+        // avant de lancer l'action d'un bouton (Forgejo #531).
+        ("Windows.UI.Xaml.IUIElement", "TransformToVisual") => {
+            let from = super::render::area_of(o).map(|a| (a[0], a[1])).unwrap_or((0.0, 0.0));
+            let to = unsafe { super::engine_obj(c.raw(0) as usize) }.and_then(super::render::area_of).map(|a| (a[0], a[1])).unwrap_or((0.0, 0.0));
+            let t = new_instance("Windows.UI.Xaml.Media.MatrixTransform", 0);
+            t.set_prop("@offset", Val::Raw([from.0 - to.0, from.1 - to.1].iter().flat_map(|v| v.to_le_bytes()).collect()));
+            let r = c.out_obj(1, t.default_ptr());
+            t.release_self();
+            Some(r)
+        }
+        ("Windows.UI.Xaml.Media.IGeneralTransform", "TransformPoint" | "TryTransform" | "TransformBounds") => {
+            let (dx, dy) = match o.prop("@offset") {
+                Some(Val::Raw(ref b)) if b.len() == 16 => {
+                    (f64::from_le_bytes(b[0..8].try_into().unwrap_or([0; 8])), f64::from_le_bytes(b[8..16].try_into().unwrap_or([0; 8])))
+                }
+                _ => (0.0, 0.0),
+            };
+            let Val::Raw(ref b) = c.value(0) else { return Some(0x8000_4005u32 as i32) };
+            let f = |i: usize| f32::from_le_bytes(b.get(i * 4..i * 4 + 4).and_then(|s| s.try_into().ok()).unwrap_or([0; 4]));
+            let mut out = Vec::with_capacity(b.len());
+            out.extend_from_slice(&((f(0) as f64 + dx) as f32).to_le_bytes());
+            out.extend_from_slice(&((f(1) as f64 + dy) as f32).to_le_bytes());
+            out.extend_from_slice(&b[8.min(b.len())..]);
+            let r = c.out_raw(1, &out);
+            if c.method.name == "TryTransform" {
+                c.out_raw(2, &[1]);
+            }
+            Some(r)
+        }
+        // Capture du pointeur : toujours accordée (Forgejo #509).
+        ("Windows.UI.Xaml.IUIElement", "CapturePointer") => Some(c.out_raw(1, &[1])),
+        ("Windows.UI.Xaml.IUIElement", "ReleasePointerCapture" | "ReleasePointerCaptures") => Some(S_OK),
+        // Point courant du pointeur, relatif à `relativeTo` (sa zone au
+        // dernier dessin), sinon à l'îlot.
+        ("Windows.UI.Xaml.Input.IPointerRoutedEventArgs", "GetCurrentPoint") => {
+            let pos = match o.prop("@pos") {
+                Some(Val::Raw(ref b)) if b.len() == 16 => {
+                    (f64::from_le_bytes(b[0..8].try_into().unwrap_or([0; 8])), f64::from_le_bytes(b[8..16].try_into().unwrap_or([0; 8])))
+                }
+                _ => (0.0, 0.0),
+            };
+            let origin = unsafe { super::engine_obj(c.raw(0) as usize) }.and_then(super::render::area_of).map(|a| (a[0], a[1])).unwrap_or((0.0, 0.0));
+            let pressed = matches!(o.prop("@pressed"), Some(Val::Raw(ref b)) if b.first() == Some(&1));
+            let props = new_instance("Windows.UI.Input.PointerPointProperties", 0);
+            props.set_prop("IsLeftButtonPressed", Val::Raw(vec![pressed as u8]));
+            props.set_prop("IsPrimary", Val::Raw(vec![1]));
+            // PointerUpdateKind : LeftButtonPressed = 1, LeftButtonReleased = 2.
+            props.set_prop("PointerUpdateKind", Val::Raw((if pressed { 1u32 } else { 2 }).to_le_bytes().to_vec()));
+            let device = new_instance("Windows.Devices.Input.PointerDevice", 0);
+            device.set_prop("PointerDeviceType", Val::Raw(2u32.to_le_bytes().to_vec()));
+            let pt = new_instance("Windows.UI.Input.PointerPoint", 0);
+            let mut b = ((pos.0 - origin.0) as f32).to_le_bytes().to_vec();
+            b.extend_from_slice(&((pos.1 - origin.1) as f32).to_le_bytes());
+            pt.set_prop("Position", Val::Raw(b.clone()));
+            pt.set_prop("RawPosition", Val::Raw(b));
+            pt.set_prop("PointerId", Val::Raw(1u32.to_le_bytes().to_vec()));
+            pt.set_prop("IsInContact", Val::Raw(vec![pressed as u8]));
+            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            let us = START.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64;
+            pt.set_prop("Timestamp", Val::Raw(us.to_le_bytes().to_vec()));
+            pt.set_prop("Properties", Val::Obj(props.default_ptr()));
+            pt.set_prop("PointerDevice", Val::Obj(device.default_ptr()));
+            let r = c.out_obj(1, pt.default_ptr());
+            pt.release_self();
+            Some(r)
         }
         // Gestionnaires d'événements routés, gardés par événement.
         ("Windows.UI.Xaml.IUIElement", "AddHandler") => {

@@ -82,7 +82,12 @@ SCOPE = ("Windows.UI.Xaml", "Windows.UI.Core.", "Microsoft.UI.Xaml",
          "Windows.UI.Colors", "Windows.UI.IColorsStatics",
          "Windows.UI.ColorHelper", "Windows.UI.IColorHelperStatics",
          # Graisses nommées (FontWeights.Bold…) du texte de React Native.
-         "Windows.UI.Text.FontWeights", "Windows.UI.Text.IFontWeightsStatics")
+         "Windows.UI.Text.FontWeights", "Windows.UI.Text.IFontWeightsStatics",
+         # Points du pointeur lus par React Native (TouchEventHandler).
+         "Windows.UI.Input.PointerPoint", "Windows.UI.Input.IPointerPoint",
+         "Windows.UI.Input.PointerPointProperties",
+         "Windows.UI.Input.IPointerPointProperties",
+         "Windows.Devices.Input.PointerDevice", "Windows.Devices.Input.IPointerDevice")
 
 FOUNDATION_STRUCTS = {
     "Windows.Foundation.Point": 8, "Windows.Foundation.Size": 8, "Windows.Foundation.Rect": 16,

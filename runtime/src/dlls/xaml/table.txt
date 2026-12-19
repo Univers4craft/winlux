@@ -2225,6 +2225,20 @@ I	Microsoft.UI.Xaml.XamlTypeInfo.IXamlControlsXamlMetaDataProvider	{17fa3f58-347
 I	Microsoft.UI.Xaml.XamlTypeInfo.IXamlControlsXamlMetaDataProviderStatics	{2d7eb3fd-ecdb-5084-b7e0-12f9598381ef}
 M	Initialize	
 C	Microsoft.UI.Xaml.XamlTypeInfo.XamlControlsXamlMetaDataProvider	System.Object	Windows.UI.Xaml.Markup.IXamlMetadataProvider	Microsoft.UI.Xaml.XamlTypeInfo.IXamlControlsXamlMetaDataProvider;Windows.UI.Xaml.Markup.IXamlMetadataProvider	*	Microsoft.UI.Xaml.XamlTypeInfo.IXamlControlsXamlMetaDataProviderStatics	
+I	Windows.Devices.Input.IPointerDevice	{93c9bafc-ebcb-467e-82c6-276feae36b5a}
+M	get_PointerDeviceType	<e4:Windows.Devices.Input.PointerDeviceType
+M	get_IsIntegrated	<b
+M	get_MaxContacts	<I
+M	get_PhysicalDeviceRect	<t16:Windows.Foundation.Rect
+M	get_ScreenRect	<t16:Windows.Foundation.Rect
+M	get_SupportedUsages	<o:Windows.Foundation.Collections.IVectorView`1<Windows.Devices.Input.PointerDeviceUsage>
+I	Windows.Devices.Input.IPointerDevice2	{f8a6d2a0-c484-489f-ae3e-30d2ee1ffd3e}
+M	get_MaxPointersWithZDistance	<I
+I	Windows.Devices.Input.IPointerDeviceStatics	{d8b89aa1-d1c6-416e-bd8d-5790914dc563}
+M	GetPointerDevice	>I,<o:Windows.Devices.Input.PointerDevice
+M	GetPointerDevices	<o:Windows.Foundation.Collections.IVectorView`1<Windows.Devices.Input.PointerDevice>
+C	Windows.Devices.Input.PointerDevice	System.Object	Windows.Devices.Input.IPointerDevice	Windows.Devices.Input.IPointerDevice;Windows.Devices.Input.IPointerDevice2		Windows.Devices.Input.IPointerDeviceStatics	
+S	Windows.Devices.Input.PointerDeviceUsage	32
 D	Windows.Foundation.AsyncActionCompletedHandler	{a4ed5c81-76c9-40bd-8be6-b1d90fb20ae7}
 M	Invoke	>o:Windows.Foundation.IAsyncAction,>e4:Windows.Foundation.AsyncStatus
 C	Windows.Foundation.Deferral	System.Object	Windows.Foundation.IDeferral	Windows.Foundation.IDeferral;Windows.Foundation.IClosable	Windows.Foundation.IDeferralFactory		
@@ -2845,6 +2859,56 @@ M	get_White	<t4:Windows.UI.Color
 M	get_WhiteSmoke	<t4:Windows.UI.Color
 M	get_Yellow	<t4:Windows.UI.Color
 M	get_YellowGreen	<t4:Windows.UI.Color
+I	Windows.UI.Input.IPointerPoint	{e995317d-7296-42d9-8233-c5be73b74a4a}
+M	get_PointerDevice	<o:Windows.Devices.Input.PointerDevice
+M	get_Position	<t8:Windows.Foundation.Point
+M	get_RawPosition	<t8:Windows.Foundation.Point
+M	get_PointerId	<I
+M	get_FrameId	<I
+M	get_Timestamp	<L
+M	get_IsInContact	<b
+M	get_Properties	<o:Windows.UI.Input.PointerPointProperties
+I	Windows.UI.Input.IPointerPointPhysicalPosition	{003185a3-a5e7-4859-9c0b-89340204806c}
+M	get_IsPhysicalPositionSupported	<b
+M	get_PhysicalPosition	<t8:Windows.Foundation.Point
+I	Windows.UI.Input.IPointerPointProperties	{c79d8a4b-c163-4ee7-803f-67ce79f9972d}
+M	get_Pressure	<f
+M	get_IsInverted	<b
+M	get_IsEraser	<b
+M	get_Orientation	<f
+M	get_XTilt	<f
+M	get_YTilt	<f
+M	get_Twist	<f
+M	get_ContactRect	<t16:Windows.Foundation.Rect
+M	get_ContactRectRaw	<t16:Windows.Foundation.Rect
+M	get_TouchConfidence	<b
+M	get_IsLeftButtonPressed	<b
+M	get_IsRightButtonPressed	<b
+M	get_IsMiddleButtonPressed	<b
+M	get_MouseWheelDelta	<i
+M	get_IsHorizontalMouseWheel	<b
+M	get_IsPrimary	<b
+M	get_IsInRange	<b
+M	get_IsCanceled	<b
+M	get_IsBarrelButtonPressed	<b
+M	get_IsXButton1Pressed	<b
+M	get_IsXButton2Pressed	<b
+M	get_PointerUpdateKind	<e4:Windows.UI.Input.PointerUpdateKind
+M	HasUsage	>I,>I,<b
+M	GetUsageValue	>I,>I,<i
+I	Windows.UI.Input.IPointerPointProperties2	{22c3433a-c83b-41c0-a296-5e232d64d6af}
+M	get_ZDistance	<o:Windows.Foundation.IReference`1<f32>
+I	Windows.UI.Input.IPointerPointStatics	{a506638d-2a1a-413e-bc75-9f38381cc069}
+M	GetCurrentPoint	>I,<o:Windows.UI.Input.PointerPoint
+M	GetIntermediatePoints	>I,<o:Windows.Foundation.Collections.IVector`1<Windows.UI.Input.PointerPoint>
+M	GetCurrentPoint	>I,>o:Windows.UI.Input.IPointerPointTransform,<o:Windows.UI.Input.PointerPoint
+M	GetIntermediatePoints	>I,>o:Windows.UI.Input.IPointerPointTransform,<o:Windows.Foundation.Collections.IVector`1<Windows.UI.Input.PointerPoint>
+I	Windows.UI.Input.IPointerPointTransform	{4d5fe14f-b87c-4028-bc9c-59e9947fb056}
+M	get_Inverse	<o:Windows.UI.Input.IPointerPointTransform
+M	TryTransform	>t8:Windows.Foundation.Point,<t8:Windows.Foundation.Point,<b
+M	TransformBounds	>t16:Windows.Foundation.Rect,<t16:Windows.Foundation.Rect
+C	Windows.UI.Input.PointerPoint	System.Object	Windows.UI.Input.IPointerPoint	Windows.UI.Input.IPointerPoint;Windows.UI.Input.IPointerPointPhysicalPosition		Windows.UI.Input.IPointerPointStatics	
+C	Windows.UI.Input.PointerPointProperties	System.Object	Windows.UI.Input.IPointerPointProperties	Windows.UI.Input.IPointerPointProperties;Windows.UI.Input.IPointerPointProperties2			
 C	Windows.UI.Text.FontWeights	System.Object	Windows.UI.Text.IFontWeights	Windows.UI.Text.IFontWeights		Windows.UI.Text.IFontWeightsStatics	
 I	Windows.UI.Text.IFontWeightsStatics	{b3b579d5-1ba9-48eb-9dad-c095e8c23ba3}
 M	get_Black	<t2:Windows.UI.Text.FontWeight
@@ -15012,6 +15076,16 @@ M	GetAt	>I,<o:Windows.Devices.Geolocation.Geopath
 M	get_Size	<I
 M	IndexOf	>o:Windows.Devices.Geolocation.Geopath,<I,<b
 M	GetMany	>I,{o:Windows.Devices.Geolocation.Geopath,<I
+I	Windows.Foundation.Collections.IVectorView`1<Windows.Devices.Input.PointerDevice>	{cf5674f1-9808-5a2b-80b8-5684ed0ea816}
+M	GetAt	>I,<o:Windows.Devices.Input.PointerDevice
+M	get_Size	<I
+M	IndexOf	>o:Windows.Devices.Input.PointerDevice,<I,<b
+M	GetMany	>I,{o:Windows.Devices.Input.PointerDevice,<I
+I	Windows.Foundation.Collections.IVectorView`1<Windows.Devices.Input.PointerDeviceUsage>	{8e5a2c7e-3830-50d5-92ba-3163c89cbbd0}
+M	GetAt	>I,<t32:Windows.Devices.Input.PointerDeviceUsage
+M	get_Size	<I
+M	IndexOf	>t32:Windows.Devices.Input.PointerDeviceUsage,<I,<b
+M	GetMany	>I,{t32:Windows.Devices.Input.PointerDeviceUsage,<I
 I	Windows.Foundation.Collections.IVectorView`1<Windows.Foundation.DateTime>	{135a5f72-a818-54a8-b955-dff2593a3bf5}
 M	GetAt	>I,<t8:Windows.Foundation.DateTime
 M	get_Size	<I

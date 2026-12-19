@@ -25,6 +25,10 @@ static ISLANDS: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 /// Champs de saisie dessinés : (îlot, élément, zone), pour les clics.
 static FIELDS: Mutex<Vec<(usize, usize, Area)>> = Mutex::new(Vec::new());
 
+/// Éléments dessinés, dans l'ordre du dessin : (îlot, élément, zone),
+/// pour trouver celui sous le pointeur.
+static HITS: Mutex<Vec<(usize, usize, Area)>> = Mutex::new(Vec::new());
+
 thread_local! {
     static CURRENT_ISLAND: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -49,7 +53,7 @@ pub fn mark_dirty() {
 pub fn attach(hwnd: usize, source: usize) {
     ISLANDS.lock().unwrap_or_else(|e| e.into_inner()).push((hwnd, source));
     mark_dirty();
-    crate::dlls::gui::set_timer(hwnd, TIMER_ID, 100, 0);
+    crate::dlls::gui::set_timer(hwnd, TIMER_ID, 33, 0);
 }
 
 fn source_of(hwnd: usize) -> Option<usize> {
@@ -64,11 +68,21 @@ fn source_of(hwnd: usize) -> Option<usize> {
 /// Messages de la fenêtre de l'îlot que le dessin traite.
 pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     match msg {
+        // WM_LBUTTONUP : PointerReleased sur l'élément sous le pointeur.
+        0x0202 => {
+            let (x, y) = ((lp & 0xFFFF) as i16 as f64, ((lp >> 16) & 0xFFFF) as i16 as f64);
+            pointer_event(hwnd, x, y, false);
+            crate::dlls::user32::release_capture();
+            None
+        }
         // WM_LBUTTONDOWN : un clic sur un champ de saisie lui donne le
-        // focus, et le clavier à l'îlot (Forgejo #505).
+        // focus, et le clavier à l'îlot (Forgejo #505) ; PointerPressed
+        // part de l'élément sous le pointeur (Forgejo #509).
         0x0201 => {
             let (x, y) = ((lp & 0xFFFF) as i16 as f64, ((lp >> 16) & 0xFFFF) as i16 as f64);
+            pointer_event(hwnd, x, y, true);
             crate::dlls::user32::set_focus(hwnd);
+            crate::dlls::user32::set_capture(hwnd);
             let hit = FIELDS
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -125,6 +139,7 @@ pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
             Some(0)
         }
         WM_TIMER if wp == TIMER_ID => {
+            fire_rendering();
             // Le drapeau vaut pour tous les îlots : le premier dont la
             // minuterie le voit les remet tous en page et les redessine.
             if DIRTY.swap(false, Ordering::AcqRel) {
@@ -163,6 +178,7 @@ pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
                 eprintln!("winlux[xaml/dessin] îlot {hwnd:#x} {}×{} contenu {content:#x}", area.w, area.h);
             }
             FIELDS.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| f.0 != hwnd);
+            HITS.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| f.0 != hwnd);
             if content != 0 {
                 CURRENT_ISLAND.with(|c| c.set(hwnd));
                 paint(hdc, content, area, 0, 0xFFFF_FFFF);
@@ -332,6 +348,142 @@ pub fn measure_text(o: &Obj, max_w: f64) -> (f64, f64) {
         crate::dlls::gdi32::delete_dc(dc);
         ((r.right - r.left).max(0) as f64 + 1.0, ((r.bottom - r.top) as f64).max(line))
     }
+}
+
+/// CompositionTarget.Rendering : une image par tour de minuterie, au plus
+/// une toutes les 25 ms quel que soit le nombre d'îlots. React Native y
+/// envoie ses événements groupés (toucher, défilement) au script
+/// (Forgejo #515).
+fn fire_rendering() {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let now = std::time::Instant::now();
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|l| now.duration_since(l) < std::time::Duration::from_millis(25)) {
+            return;
+        }
+        *last = Some(now);
+    }
+    let Some(f) = super::classes::existing_factory("Windows.UI.Xaml.Media.CompositionTarget") else { return };
+    let Some(o) = (unsafe { engine_obj(f) }) else { return };
+    let handlers = o.handlers("Rendering");
+    if handlers.is_empty() {
+        return;
+    }
+    let args = super::new_instance("Windows.UI.Xaml.Media.RenderingEventArgs", 0);
+    // RenderingTime : TimeSpan, en centaines de nanosecondes.
+    let ticks = (now.duration_since(*START.get_or_init(|| now)).as_nanos() / 100) as i64;
+    args.set_prop("RenderingTime", Val::Raw(ticks.to_le_bytes().to_vec()));
+    if super::trace_on() {
+        eprintln!("winlux[xaml] Rendering → {} gestionnaire(s)", handlers.len());
+    }
+    for h in handlers {
+        unsafe {
+            let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 = std::mem::transmute(super::vfn(h, 3));
+            f(h, 0, args.default_ptr());
+            super::release(h);
+        }
+    }
+    args.release_self();
+}
+
+/// Élément dessiné le plus haut sous (x, y) dans l'îlot `hwnd`.
+fn hit_test(hwnd: usize, x: f64, y: f64) -> Option<usize> {
+    HITS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .rev()
+        .find(|(h, _, a)| *h == hwnd && x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h)
+        .map(|f| f.1)
+}
+
+/// Parent visuel d'un élément, tel que le dernier dessin l'a vu.
+pub(super) fn visual_parent(p: usize) -> Option<usize> {
+    let o = unsafe { engine_obj(p) }?;
+    match o.prop("@vparent") {
+        Some(Val::Raw(ref b)) if b.len() == 8 => Some(usize::from_le_bytes(b[..8].try_into().ok()?)).filter(|q| *q != 0),
+        _ => None,
+    }
+}
+
+/// Zone d'un élément (x, y, largeur, hauteur) au dernier dessin.
+pub(super) fn area_of(o: &Obj) -> Option<[f64; 4]> {
+    match o.prop("@area") {
+        Some(Val::Raw(ref b)) if b.len() == 32 => {
+            let f = |i: usize| f64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]));
+            Some([f(0), f(1), f(2), f(3)])
+        }
+        _ => None,
+    }
+}
+
+/// PointerPressed ou PointerReleased : arguments neufs (source, pointeur,
+/// position dans l'îlot), routés de l'élément touché jusqu'à la racine
+/// vers les gestionnaires posés par AddHandler (Forgejo #509).
+unsafe fn pointer_event(hwnd: usize, x: f64, y: f64, pressed: bool) {
+    let Some(hit) = hit_test(hwnd, x, y) else { return };
+    let name = if pressed { "PointerPressed" } else { "PointerReleased" };
+    let key = format!("@re:{:x}", super::identity(super::classes::routed_event_ptr("Windows.UI.Xaml.UIElement", name)));
+    let args = super::new_instance("Windows.UI.Xaml.Input.PointerRoutedEventArgs", 0);
+    let src = engine_obj(hit).map(|o| super::classes::outward(o, "Windows.UI.Xaml.IUIElement")).unwrap_or(0);
+    if src != 0 {
+        super::add_ref(src);
+        args.set_prop("OriginalSource", Val::Obj(src));
+    }
+    let ptr = super::new_instance("Windows.UI.Xaml.Input.Pointer", 0);
+    ptr.set_prop("PointerId", Val::Raw(1u32.to_le_bytes().to_vec()));
+    ptr.set_prop("PointerDeviceType", Val::Raw(2u32.to_le_bytes().to_vec())); // Mouse
+    ptr.set_prop("IsInContact", Val::Raw(vec![pressed as u8]));
+    args.set_prop("Pointer", Val::Obj(ptr.default_ptr()));
+    args.set_prop("KeyModifiers", Val::Raw(0u32.to_le_bytes().to_vec()));
+    args.set_prop("Handled", Val::Raw(vec![0]));
+    args.set_prop("@pos", Val::Raw([x, y].iter().flat_map(|v| v.to_le_bytes()).collect()));
+    args.set_prop("@pressed", Val::Raw(vec![pressed as u8]));
+    if super::trace_on() {
+        eprintln!("winlux[xaml] {name} {x:.0},{y:.0} → {}", engine_obj(hit).map(|o| o.class.as_str()).unwrap_or("?"));
+    }
+    let Some(iid) = super::table::get().delegates.get("Windows.UI.Xaml.Input.PointerEventHandler").map(|d| d.0) else {
+        args.release_self();
+        return;
+    };
+    let boxed = crate::dlls::comobj::pinterface_iid(&format!(
+        "pinterface({{61c17706-2d65-11e0-9ae8-d48564015472}};delegate({}))",
+        crate::dlls::comobj::guid_str(&iid).to_lowercase()
+    ));
+    let mut cur = Some(hit);
+    let mut guard = 0;
+    while let Some(p) = cur {
+        guard += 1;
+        if guard > 256 {
+            break;
+        }
+        let Some(o) = engine_obj(p) else { break };
+        for h in o.handlers(&key) {
+            // AddHandler reçoit le délégué comme IInspectable : son Invoke
+            // est sur l'interface PointerEventHandler, pas au rang 3 de
+            // IInspectable (GetIids).
+            // C++/WinRT l'emballe dans un IReference<PointerEventHandler> :
+            // get_Value (rang 6) rend le délégué.
+            let d = super::query(h, &iid).or_else(|| {
+                let r = super::query(h, &boxed)?;
+                let get: unsafe extern "win64" fn(usize, *mut usize) -> i32 = std::mem::transmute(super::vfn(r, 6));
+                let mut d = 0usize;
+                let hr = get(r, &mut d);
+                super::release(r);
+                (hr >= 0 && d != 0).then_some(d)
+            });
+            if let Some(d) = d {
+                let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 = std::mem::transmute(super::vfn(d, 3));
+                let sender = super::classes::outward(o, "Windows.UI.Xaml.IUIElement");
+                f(d, sender, args.default_ptr());
+                super::release(d);
+            }
+            super::release(h);
+        }
+        cur = visual_parent(p);
+    }
+    args.release_self();
 }
 
 /// Couleur ARGB `c` posée sur la couleur opaque `under` : couleur opaque.
@@ -536,6 +688,10 @@ unsafe fn paint(hdc: usize, p: usize, parent: Area, depth: u32, under: u32) {
     let w = num(o, FE, "Width").unwrap_or(parent.w - left).max(0.0);
     let h = num(o, FE, "Height").unwrap_or(parent.h - top).max(0.0);
     let a = Area { x: parent.x + left, y: parent.y + top, w, h };
+    o.set_prop("@area", Val::Raw([a.x, a.y, a.w, a.h].iter().flat_map(|v| v.to_le_bytes()).collect()));
+    if a.w > 0.0 && a.h > 0.0 {
+        HITS.lock().unwrap_or_else(|e| e.into_inner()).push((CURRENT_ISLAND.with(|c| c.get()), p, a));
+    }
     let class = o.class.as_str();
     let bg = brush_color(value(o, "Windows.UI.Xaml.Controls.Panel", "Background"))
         .or_else(|| brush_color(value(o, "Windows.UI.Xaml.Controls.Border", "Background")))
@@ -567,6 +723,9 @@ unsafe fn paint(hdc: usize, p: usize, parent: Area, depth: u32, under: u32) {
         _ => {}
     }
     for child in visual_children(p) {
+        if let Some(co) = engine_obj(child.as_obj()) {
+            co.set_prop("@vparent", Val::Raw(p.to_le_bytes().to_vec()));
+        }
         paint(hdc, child.as_obj(), a, depth + 1, under);
     }
 }
