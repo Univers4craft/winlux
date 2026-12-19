@@ -5184,6 +5184,75 @@ pub(crate) fn clear_guard_page(addr: usize) -> bool {
     true
 }
 
+/// Suite d'une faute de page de garde dans la pile décrite par le TEB.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum StackGuard {
+    /// Hors de la pile : STATUS_GUARD_PAGE_VIOLATION est levée.
+    NotStack,
+    /// Pile agrandie d'une page : l'instruction est rejouée, sans exception.
+    Grown,
+    /// Plus de place pour une nouvelle garde : STATUS_STACK_OVERFLOW.
+    Overflow,
+}
+
+/// Faute sur une page de garde en `addr` (garde déjà retirée par
+/// `clear_guard_page`). Sous Windows, la pile d'un fil est une réservation
+/// dont le bas est TEB.DeallocationStack et le haut TEB.StackBase ; le
+/// système l'agrandit de lui-même quand la page de garde sous la partie
+/// engagée est touchée : la page devient ordinaire, la garde descend
+/// d'une page et TEB.StackLimit suit. Le programme ne voit l'exception que
+/// lorsqu'il n'y a plus de place pour la garde (STATUS_STACK_OVERFLOW).
+/// Le runtime msys2 de Git pour Windows se fabrique une telle pile pour
+/// son fil principal et la sonde sans gestionnaire d'exception.
+pub(crate) unsafe fn grow_stack_on_guard(teb: usize, addr: usize) -> StackGuard {
+    const PAGE: usize = 4096;
+    if teb == 0 {
+        return StackGuard::NotStack;
+    }
+    let base = std::ptr::read_unaligned((teb + crate::process::TEB_STACK_BASE) as *const usize);
+    let bottom = std::ptr::read_unaligned((teb + 0x1478) as *const usize);
+    if bottom == 0 || addr < bottom || addr >= base {
+        return StackGuard::NotStack;
+    }
+    let page = addr & !(PAGE - 1);
+    let limit = (teb + crate::process::TEB_STACK_LIMIT) as *mut usize;
+    if page < std::ptr::read_unaligned(limit) {
+        std::ptr::write_unaligned(limit, page);
+    }
+    let below = page.wrapping_sub(PAGE);
+    // Windows garde toujours une page réservée sous la garde : sans elle,
+    // le débordement est signalé.
+    if page < bottom + 2 * PAGE {
+        return StackGuard::Overflow;
+    }
+    // Page déjà engagée sous la garde (pile préparée par le programme) :
+    // rien à déplacer.
+    let committed = {
+        let maps = allocs();
+        maps.iter()
+            .find(|(&b, r)| below >= b && below < b + r.size)
+            .map(|(&b, r)| r.pages.committed((below - b) / PAGE))
+    };
+    match committed {
+        Some(true) => return StackGuard::Grown,
+        None => return StackGuard::Overflow,
+        Some(false) => {}
+    }
+    const MEM_COMMIT: u32 = 0x1000;
+    const PAGE_READWRITE: u32 = 0x04;
+    if virtual_alloc(
+        below as *mut c_void,
+        PAGE,
+        MEM_COMMIT,
+        PAGE_READWRITE | PAGE_GUARD,
+    )
+    .is_null()
+    {
+        return StackGuard::Overflow;
+    }
+    StackGuard::Grown
+}
+
 /// Variante sans verrou bloquant de `clear_guard_page`, pour savoir dans le
 /// gestionnaire de signal si la faute vise une page de garde.
 pub(crate) fn is_guard_page_try(addr: usize) -> Option<bool> {
@@ -15713,6 +15782,51 @@ mod tests_internal_avant_fin_2629 {
             fil.join().unwrap();
             lock(IO_OPERATIONS.get().unwrap()).remove(&key);
             close_handle(event);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_pile_garde {
+    use super::*;
+
+    /// Faux TEB (StackBase, StackLimit, DeallocationStack) sur une
+    /// réservation de 16 pages : la garde descend, StackLimit suit, et près
+    /// du bas de la réservation le débordement est signalé.
+    #[test]
+    fn garde_de_pile_deplacee() {
+        const PAGE: usize = 4096;
+        unsafe {
+            let bottom = virtual_alloc(std::ptr::null_mut(), 16 * PAGE, 0x2000, 0x04) as usize;
+            assert_ne!(bottom, 0);
+            let top = bottom + 16 * PAGE;
+            let guard = top - 3 * PAGE;
+            assert!(
+                !virtual_alloc((guard + PAGE) as *mut c_void, 2 * PAGE, 0x1000, 0x04).is_null()
+            );
+            assert!(!virtual_alloc(guard as *mut c_void, PAGE, 0x1000, 0x104).is_null());
+            let mut teb = vec![0u8; 0x1500];
+            let t = teb.as_mut_ptr() as usize;
+            std::ptr::write_unaligned((t + 0x08) as *mut usize, top);
+            std::ptr::write_unaligned((t + 0x10) as *mut usize, guard + PAGE);
+            std::ptr::write_unaligned((t + 0x1478) as *mut usize, bottom);
+
+            assert!(clear_guard_page(guard + 8));
+            assert_eq!(grow_stack_on_guard(t, guard + 8), StackGuard::Grown);
+            assert_eq!(std::ptr::read_unaligned((t + 0x10) as *const usize), guard);
+            assert_eq!(is_guard_page_try(guard - PAGE), Some(true));
+            assert_eq!(is_guard_page_try(guard), Some(false));
+
+            // Hors de la pile décrite : l'exception reste au programme.
+            assert_eq!(grow_stack_on_guard(t, top + PAGE), StackGuard::NotStack);
+            assert_eq!(grow_stack_on_guard(0, guard), StackGuard::NotStack);
+
+            // Garde sur l'avant-dernière page : plus de place.
+            let low = bottom + PAGE;
+            assert!(!virtual_alloc(low as *mut c_void, PAGE, 0x1000, 0x104).is_null());
+            assert!(clear_guard_page(low));
+            assert_eq!(grow_stack_on_guard(t, low), StackGuard::Overflow);
+            assert_eq!(virtual_free(bottom as *mut c_void, 0, 0x8000), 1);
         }
     }
 }

@@ -517,7 +517,16 @@ unsafe extern "C" fn hw_dispatch(frame: *mut HwFrame) -> ! {
     if code == STATUS_GUARD_PAGE_VIOLATION {
         // Une seule levée par page de garde, comme Windows.
         super::kernel32::clear_guard_page(f.rec.info[1]);
+        // Garde de la pile du fil : Windows l'agrandit sans rien lever.
+        match super::kernel32::grow_stack_on_guard(crate::process::teb(), f.rec.info[1]) {
+            super::kernel32::StackGuard::Grown => seh::resume(&f.orig),
+            super::kernel32::StackGuard::Overflow => {
+                f.rec.code = STATUS_STACK_OVERFLOW;
+            }
+            super::kernel32::StackGuard::NotStack => {}
+        }
     }
+    let code = f.rec.code;
     crate::trace!(
         "faute matérielle {:#010x} à {} (arguments {:x?})",
         code,
