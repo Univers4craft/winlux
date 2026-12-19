@@ -366,3 +366,101 @@ fn report_appelle_son_delegue() {
         rel(d);
     }
 }
+
+/// Forgejo #478 : Canvas.SetLeft puis Canvas.GetLeft rendent la valeur,
+/// la même que la propriété de dépendance LeftProperty.
+#[test]
+fn propriete_attachee_par_ses_accesseurs() {
+    unsafe {
+        let iface = "Windows.UI.Xaml.Controls.ICanvasStatics";
+        let iid = table::get().iface(iface).unwrap().iid;
+        let mut f = 0usize;
+        assert_eq!(activation_factory("Windows.UI.Xaml.Controls.Canvas", &iid as *const Guid as *const u8, &mut f), Some(0));
+        let grid = new_instance("Windows.UI.Xaml.Controls.Grid", 0);
+        let el = grid.iface_ptr("Windows.UI.Xaml.IUIElement").unwrap();
+        let set: unsafe extern "win64" fn(usize, usize, f64) -> i32 = std::mem::transmute(slot(f, method_slot(iface, "SetLeft")));
+        let get: unsafe extern "win64" fn(usize, usize, *mut f64) -> i32 = std::mem::transmute(slot(f, method_slot(iface, "GetLeft")));
+        let mut v = -1.0f64;
+        assert_eq!(get(f, el, &mut v), 0);
+        assert_eq!(v, 0.0);
+        assert_eq!(set(f, el, 12.5), 0);
+        assert_eq!(get(f, el, &mut v), 0);
+        assert_eq!(v, 12.5);
+        let dp = classes::dependency_property("Windows.UI.Xaml.Controls.Canvas", "Left");
+        // Gardée emballée, comme SetValue : GetValue rend un double emballé.
+        let kept = grid.prop(&classes::dp_key(dp)).unwrap();
+        assert_eq!(crate::dlls::property_value::encode(kept.as_obj()).as_deref(), Some(format!("9 {:016x}", 12.5f64.to_bits()).as_str()));
+    }
+}
+
+/// Forgejo #485 : GetValue d'une propriété intégrée jamais écrite rend un
+/// zéro emballé de son type (Canvas.Left : double), pas un objet nul.
+#[test]
+fn defaut_emballe_d_une_propriete_integree() {
+    unsafe {
+        let grid = new_instance("Windows.UI.Xaml.Controls.Grid", 0);
+        let d = grid.iface_ptr("Windows.UI.Xaml.IDependencyObject").unwrap();
+        let ido = "Windows.UI.Xaml.IDependencyObject";
+        let get: unsafe extern "win64" fn(usize, usize, *mut usize) -> i32 =
+            std::mem::transmute(slot(d, method_slot(ido, "GetValue")));
+        let mut v = 0usize;
+        let left = classes::dependency_property("Windows.UI.Xaml.Controls.Canvas", "Left");
+        assert_eq!(get(d, left, &mut v), 0);
+        assert_eq!(crate::dlls::property_value::encode(v).as_deref(), Some("9 0000000000000000"));
+        rel(v);
+        let width = classes::dependency_property("Windows.UI.Xaml.FrameworkElement", "Width");
+        assert_eq!(get(d, width, &mut v), 0);
+        assert_eq!(crate::dlls::property_value::encode(v), Some(format!("9 {:x}", f64::NAN.to_bits())));
+        rel(v);
+    }
+}
+
+/// Forgejo #486 : FromElement rend un pointeur IAutomationPeer (interface
+/// par défaut d'AutomationPeer, type déclaré), le même à chaque appel.
+#[test]
+fn pair_d_automatisation_par_son_interface_declaree() {
+    unsafe {
+        let iface = "Windows.UI.Xaml.Automation.Peers.IFrameworkElementAutomationPeerStatics";
+        let iid = table::get().iface(iface).unwrap().iid;
+        let mut f = 0usize;
+        assert_eq!(activation_factory("Windows.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer", &iid as *const Guid as *const u8, &mut f), Some(0));
+        let from: unsafe extern "win64" fn(usize, usize, *mut usize) -> i32 = std::mem::transmute(slot(f, method_slot(iface, "FromElement")));
+        let grid = new_instance("Windows.UI.Xaml.Controls.Grid", 0);
+        let el = grid.iface_ptr("Windows.UI.Xaml.IUIElement").unwrap();
+        let (mut a, mut b) = (0usize, 0usize);
+        assert_eq!(from(f, el, &mut a), 0);
+        assert_eq!(from(f, el, &mut b), 0);
+        assert_eq!(a, b);
+        let ap = qi(a, "Windows.UI.Xaml.Automation.Peers.IAutomationPeer");
+        assert_eq!(ap, a);
+        rel(ap);
+        rel(a);
+        rel(b);
+    }
+}
+
+/// Forgejo #492 : put_Visibility puis ClearValue(VisibilityProperty) rend
+/// l'élément visible ; SetValue se lit par get_X.
+#[test]
+fn propriete_simple_et_de_dependance_meme_valeur() {
+    unsafe {
+        let grid = new_instance("Windows.UI.Xaml.Controls.Grid", 0);
+        let ue = grid.iface_ptr("Windows.UI.Xaml.IUIElement").unwrap();
+        let put: unsafe extern "win64" fn(usize, i32) -> i32 =
+            std::mem::transmute(slot(ue, method_slot("Windows.UI.Xaml.IUIElement", "put_Visibility")));
+        assert_eq!(put(ue, 1), 0);
+        assert_eq!(grid.prop("Visibility").and_then(|v| v.as_raw_u64()), Some(1));
+        let d = grid.iface_ptr("Windows.UI.Xaml.IDependencyObject").unwrap();
+        let ido = "Windows.UI.Xaml.IDependencyObject";
+        let clear: unsafe extern "win64" fn(usize, usize) -> i32 = std::mem::transmute(slot(d, method_slot(ido, "ClearValue")));
+        let dp = classes::dependency_property("Windows.UI.Xaml.UIElement", "Visibility");
+        assert_eq!(clear(d, dp), 0);
+        assert!(grid.prop("Visibility").is_none());
+        let set: unsafe extern "win64" fn(usize, usize, usize) -> i32 = std::mem::transmute(slot(d, method_slot(ido, "SetValue")));
+        let w = classes::dependency_property("Windows.UI.Xaml.FrameworkElement", "Width");
+        let v = crate::dlls::property_value::decode(&format!("9 {:x}", 40.0f64.to_bits())).unwrap();
+        assert_eq!(set(d, w, v), 0);
+        assert_eq!(grid.prop("Width").and_then(|v| v.as_f64()), Some(40.0));
+        rel(v);
+    }
+}

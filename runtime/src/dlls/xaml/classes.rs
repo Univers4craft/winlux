@@ -404,7 +404,92 @@ fn factory_call(c: &Call, class: &str) -> i32 {
             return c.out_obj(0, p);
         }
     }
-    statics(c, class).unwrap_or_else(|| generic(c))
+    statics(c, class).or_else(|| attached(c, class)).unwrap_or_else(|| generic(c))
+}
+
+/// Valeur emballée (IPropertyValue, une référence) d'un paramètre de type
+/// valeur de la table.
+fn box_raw(code: u8, b: &[u8]) -> Option<usize> {
+    let u = |n: usize| -> Option<u64> {
+        let mut a = [0u8; 8];
+        a[..n].copy_from_slice(b.get(..n)?);
+        Some(u64::from_le_bytes(a))
+    };
+    let text = match code {
+        b'd' => format!("9 {:x}", u(8)?),
+        b'f' => format!("8 {:x}", u(4)?),
+        b'i' | b'e' => format!("4 {}", u(4)? as u32 as i32),
+        b'I' => format!("5 {}", u(4)? as u32),
+        b'l' => format!("6 {}", u(8)? as i64),
+        b'b' => format!("11 {}", (u(1)? != 0) as u8),
+        _ => return None,
+    };
+    crate::dlls::property_value::decode(&text)
+}
+
+/// Octets (petit-boutiste) d'une valeur emballée numérique ou booléenne.
+fn unbox_raw(p: usize) -> Option<Vec<u8>> {
+    let text = unsafe { crate::dlls::property_value::encode(p) }?;
+    let (ty, body) = text.split_once(' ')?;
+    Some(match ty {
+        "9" => u64::from_str_radix(body, 16).ok()?.to_le_bytes().to_vec(),
+        "8" => u32::from_str_radix(body, 16).ok()?.to_le_bytes().to_vec(),
+        "4" => body.parse::<i32>().ok()?.to_le_bytes().to_vec(),
+        "5" => body.parse::<u32>().ok()?.to_le_bytes().to_vec(),
+        "6" => body.parse::<i64>().ok()?.to_le_bytes().to_vec(),
+        "11" => vec![(body == "1") as u8],
+        _ => return None,
+    })
+}
+
+/// Propriété attachée par ses accesseurs statiques : GetX(élément) et
+/// SetX(élément, valeur) lisent et écrivent la propriété de dépendance X de
+/// la classe sur l'élément, comme GetValue/SetValue (AutomationProperties,
+/// Canvas, Grid…) (Forgejo #478).
+fn attached(c: &Call, class: &str) -> Option<i32> {
+    let params = &c.method.params;
+    let name = c.method.name;
+    if params.len() != 2 || params[0].code != b'o' || params[0].dir != b'>' {
+        return None;
+    }
+    let (get, prop) = match (name.strip_prefix("Get"), name.strip_prefix("Set")) {
+        (Some(p), _) if params[1].dir == b'<' => (true, p),
+        (_, Some(p)) if params[1].dir == b'>' => (false, p),
+        _ => return None,
+    };
+    let t = table::get();
+    let cl = t.classes.get(class)?;
+    let getter = format!("get_{prop}Property");
+    let known = cl.statics.iter().any(|i| t.iface(i).is_some_and(|i| i.methods.iter().any(|m| m.name == getter)));
+    if !known {
+        return None;
+    }
+    let el = unsafe { super::engine_obj(c.raw(0) as usize) }?;
+    let dp = dependency_property(class, prop);
+    let key = dp_key(dp);
+    if get {
+        let v = el.prop(&key).unwrap_or_else(|| dp_default(dp));
+        // Sortie d'un type valeur : la valeur gardée est emballée, comme
+        // pour GetValue ; elle est déballée, ou vaut zéro.
+        if params[1].code != b'o' {
+            if let Val::Obj(p) = v {
+                let raw = unbox_raw(p);
+                return Some(c.out(1, raw.map(Val::Raw).as_ref()));
+            }
+        }
+        Some(c.out(1, Some(&v)))
+    } else {
+        // Gardée emballée, comme SetValue : GetValue(XProperty) la rend
+        // telle quelle au programme.
+        let v = c.value(1);
+        let v = match &v {
+            Val::Raw(b) => box_raw(params[1].code, b).map(Val::Obj).unwrap_or(v),
+            _ => v,
+        };
+        el.set_prop(&key, v);
+        super::render::mark_dirty();
+        Some(S_OK)
+    }
 }
 
 /// Objet tout juste créé par une fabrique : `args` premiers paramètres de
@@ -417,6 +502,11 @@ fn created(class: &str, o: &'static Obj, c: &Call, args: usize) {
         }
     }
     if args == 0 {
+        return;
+    }
+    // InputScopeName(nameValue) (Forgejo #477).
+    if class == "Windows.UI.Xaml.Input.InputScopeName" {
+        o.set_prop("NameValue", Val::Raw((c.raw(0) as u32).to_le_bytes().to_vec()));
         return;
     }
     // Deferral(handler) : IDeferralFactory est la fabrique d'activation de
@@ -524,6 +614,21 @@ fn statics(c: &Call, class: &str) -> Option<i32> {
                     Some(0x8000_4005u32 as i32) // E_FAIL
                 }
             }
+        }
+        // Pair d'automatisation d'un élément : un objet par élément, gardé
+        // sur lui (Forgejo #477).
+        ("Windows.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer", "FromElement" | "CreatePeerForElement") => {
+            let el = c.raw(0) as usize;
+            let Some(o) = (unsafe { super::engine_obj(el) }) else {
+                return Some(c.out(1, None));
+            };
+            if let Some(v) = o.prop("@peer").filter(|v| v.as_obj() != 0) {
+                return Some(c.out_obj(1, v.as_obj()));
+            }
+            let peer = new_instance("Windows.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer", 0);
+            // Pas de référence du pair vers son élément : pas de cycle.
+            o.set_prop("@peer", Val::Obj(peer.default_ptr()));
+            Some(c.out_obj(1, peer.default_ptr()))
         }
         // FontWeights.Xxx : FontWeight { UInt16 Weight }, valeurs de la
         // documentation publique de Windows.UI.Text.FontWeights (Forgejo #474).
@@ -657,10 +762,50 @@ fn dp_default(dp: usize) -> Val {
     // Sans valeur par défaut, un type valeur vaut zéro (false, 0, 0.0…),
     // emballé ; le programme peut le déballer sans vérifier.
     let ty = d.prop("PropertyType").map(|v| v.text()).unwrap_or_default();
-    match zero_of(&ty) {
+    if let Some(p) = zero_of(&ty) {
+        return Val::Obj(p);
+    }
+    // Propriété intégrée (Canvas.Left, FrameworkElement.Width…) : son type
+    // vient de l'accesseur de la table (Forgejo #485).
+    let owner = d.prop("OwnerType").map(|v| v.text()).unwrap_or_default();
+    let name = d.prop("Name").map(|v| v.text()).unwrap_or_default();
+    match builtin_default(&owner, &name) {
         Some(p) => Val::Obj(p),
         None => v,
     }
+}
+
+/// Valeur par défaut emballée d'une propriété de dépendance intégrée de
+/// type valeur, d'après le code de type de son accesseur (get_X d'une
+/// interface de la classe ou de ses bases, ou GetX statique). Width et
+/// Height valent NaN, MaxWidth et MaxHeight +∞, Opacity 1, comme le dit
+/// la documentation publique de FrameworkElement et UIElement ; le reste
+/// vaut zéro.
+fn builtin_default(class: &str, name: &str) -> Option<usize> {
+    let t = table::get();
+    let getter = format!("get_{name}");
+    let static_getter = format!("Get{name}");
+    let mut cl = t.classes.get(class);
+    let mut code = None;
+    while let (Some(c), None) = (cl, code) {
+        let instance = c.ifaces.iter().filter_map(|i| t.iface(i)).flat_map(|i| i.methods.iter()).find(|m| m.name == getter);
+        let stat = c.statics.iter().filter_map(|i| t.iface(i)).flat_map(|i| i.methods.iter()).find(|m| m.name == static_getter);
+        code = instance.or(stat).and_then(|m| m.params.last()).filter(|p| p.dir == b'<').map(|p| p.code);
+        cl = t.classes.get(c.base);
+    }
+    let text = match (code?, name) {
+        (b'd', "Width" | "Height") => format!("9 {:x}", f64::NAN.to_bits()),
+        (b'd', "MaxWidth" | "MaxHeight") => format!("9 {:x}", f64::INFINITY.to_bits()),
+        (b'd', "Opacity") => format!("9 {:x}", 1.0f64.to_bits()),
+        (b'd', _) => "9 0".to_string(),
+        (b'f', _) => "8 0".to_string(),
+        (b'i' | b'e', _) => "4 0".to_string(),
+        (b'I', _) => "5 0".to_string(),
+        (b'l', _) => "6 0".to_string(),
+        (b'b', _) => "11 0".to_string(),
+        _ => return None,
+    };
+    crate::dlls::property_value::decode(&text)
 }
 
 /// Zéro emballé (IPropertyValue, une référence) d'un type primitif nommé
@@ -715,6 +860,14 @@ fn dp_set(o: &'static Obj, dp: usize, new: Option<Val>) {
         Some(v) => v.clone_val(),
         None => dp_default(dp),
     };
+    // La propriété simple du même nom (put_X, get_X) suit : SetValue et
+    // put_X, ClearValue et get_X parlent de la même valeur ; un type valeur
+    // emballé y est gardé déballé (Forgejo #492).
+    let name = unsafe { super::obj_of(dp) }.and_then(|d| d.prop("Name")).map(|v| v.text()).unwrap_or_default();
+    let plain = new.as_ref().map(|v| match v {
+        Val::Obj(p) if *p != 0 => unbox_raw(*p).map(Val::Raw).unwrap_or_else(|| v.clone_val()),
+        _ => v.clone_val(),
+    });
     {
         let mut s = o.state.lock().unwrap_or_else(|e| e.into_inner());
         match new {
@@ -723,6 +876,16 @@ fn dp_set(o: &'static Obj, dp: usize, new: Option<Val>) {
             }
             None => {
                 s.props.remove(&key);
+            }
+        }
+        if !name.is_empty() {
+            match plain {
+                Some(v) => {
+                    s.props.insert(name, v);
+                }
+                None => {
+                    s.props.remove(&name);
+                }
             }
         }
     }
@@ -781,6 +944,12 @@ fn dp_set(o: &'static Obj, dp: usize, new: Option<Val>) {
 fn dependency_object(c: &Call) -> Option<i32> {
     let o = c.obj;
     match (c.iface.name, c.method.name) {
+        // Control.Focus / UIElement.Focus(state) : l'élément prend le
+        // focus clavier (Forgejo #489).
+        (_, "Focus") if c.method.params.len() == 2 => {
+            super::storage::set_focused(c.this);
+            Some(c.out_raw(1, &[1]))
+        }
         ("Windows.UI.Xaml.IDependencyObject", "GetValue" | "GetAnimationBaseValue") => {
             let dp = c.raw(0) as usize;
             let v = o.prop(&dp_key(dp)).unwrap_or_else(|| dp_default(dp));

@@ -550,11 +550,21 @@ impl Call<'_> {
         unsafe {
             match (p.code, v) {
                 (b's', Some(Val::Str(h))) => *(dst as *mut usize) = dup_hstring(*h),
+                // L'ABI WinRT veut un pointeur de l'interface déclarée (par
+                // défaut pour une classe) : FromElement rend un
+                // AutomationPeer, appelé ensuite par les entrées de
+                // IAutomationPeer (Forgejo #486). Sinon, tel quel.
                 (b'o', Some(Val::Obj(o))) => {
-                    if *o != 0 {
-                        add_ref(*o);
+                    let q = if *o != 0 { declared_iid(p.ty).and_then(|iid| query(*o, &iid)) } else { None };
+                    match q {
+                        Some(q) => *(dst as *mut usize) = q,
+                        None => {
+                            if *o != 0 {
+                                add_ref(*o);
+                            }
+                            *(dst as *mut usize) = *o;
+                        }
                     }
-                    *(dst as *mut usize) = *o;
                 }
                 (_, Some(Val::Raw(b))) if !matches!(p.code, b's' | b'o') => {
                     std::ptr::write_bytes(dst, 0, p.size);
@@ -575,6 +585,18 @@ impl Call<'_> {
     pub fn out_raw(&self, i: usize, bytes: &[u8]) -> i32 {
         self.out(i, Some(&Val::Raw(bytes.to_vec())))
     }
+}
+
+/// IID de l'interface que l'ABI attend pour un paramètre objet de type
+/// `ty` : l'interface par défaut d'une classe, l'interface elle-même, rien
+/// pour Object.
+fn declared_iid(ty: &str) -> Option<Guid> {
+    let t = table::get();
+    let name = match t.classes.get(ty) {
+        Some(c) => c.default,
+        None => ty,
+    };
+    t.iface(name).map(|i| i.iid)
 }
 
 /// Point d'entrée de tous les trampolins.

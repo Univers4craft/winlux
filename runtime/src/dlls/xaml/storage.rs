@@ -186,11 +186,47 @@ fn trace(what: &str) {
     }
 }
 
+/// Élément qui a le focus clavier (une référence), ou 0.
+static FOCUSED: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
+pub(super) fn set_focused(p: usize) {
+    if p != 0 {
+        unsafe { super::add_ref(p) };
+    }
+    let old = std::mem::replace(&mut *FOCUSED.lock().unwrap_or_else(|e| e.into_inner()), p);
+    if old != 0 {
+        unsafe { super::release(old) };
+    }
+}
+
 /// Statiques de Windows.Storage.
 pub fn statics(c: &Call, class: &str) -> Option<i32> {
     let name = c.method.name;
     let n = c.method.params.len();
     match (class, name) {
+        // Focus clavier : l'élément demandé devient l'élément focalisé, et
+        // l'opération se termine tout de suite avec Succeeded (Forgejo #489).
+        ("Windows.UI.Xaml.Input.FocusManager", "TryFocusAsync") => {
+            set_focused(c.raw(0) as usize);
+            let r = super::new_instance("Windows.UI.Xaml.Input.FocusMovementResult", 0);
+            r.set_prop("Succeeded", Val::Raw(vec![1]));
+            Some(out_finished(c, n - 1, Some(Val::Obj(r.default_ptr())), 0))
+        }
+        ("Windows.UI.Xaml.Input.FocusManager", "TryMoveFocusAsync") => {
+            let r = super::new_instance("Windows.UI.Xaml.Input.FocusMovementResult", 0);
+            r.set_prop("Succeeded", Val::Raw(vec![0]));
+            Some(out_finished(c, n - 1, Some(Val::Obj(r.default_ptr())), 0))
+        }
+        ("Windows.UI.Xaml.Input.FocusManager", "GetFocusedElement") => {
+            let f = *FOCUSED.lock().unwrap_or_else(|e| e.into_inner());
+            // Val prêté : la référence gardée ici reste à FOCUSED.
+            let v = Val::Obj(f);
+            // GetFocusedElement() ou GetFocusedElement(xamlRoot) : la sortie
+            // est le dernier paramètre.
+            let r = c.out(n - 1, Some(&v));
+            std::mem::forget(v);
+            Some(r)
+        }
         ("Windows.Storage.StorageFile", "GetFileFromPathAsync" | "GetFileFromApplicationUriAsync") => {
             let path = if name == "GetFileFromPathAsync" {
                 // React Native passe « file:///C:\… » : le préfixe est

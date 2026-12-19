@@ -135,8 +135,12 @@ fn number(v: &Val) -> Option<f64> {
 /// Propriété `name` : celle posée par SetValue sur `Classe.NameProperty`
 /// sinon celle posée par put_Name.
 fn value(o: &Obj, class: &str, name: &str) -> Option<Val> {
-    let dp = dependency_property(class, name);
-    o.prop(&dp_key(dp)).filter(|v| !matches!(v, Val::Obj(0))).or_else(|| o.prop(name))
+    // La propriété simple suit SetValue et ClearValue (Forgejo #492) : elle
+    // porte la dernière valeur, d'où qu'elle vienne.
+    o.prop(name).filter(|v| !matches!(v, Val::Obj(0))).or_else(|| {
+        let dp = dependency_property(class, name);
+        o.prop(&dp_key(dp)).filter(|v| !matches!(v, Val::Obj(0)))
+    })
 }
 
 fn num(o: &Obj, class: &str, name: &str) -> Option<f64> {
