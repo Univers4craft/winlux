@@ -2082,6 +2082,9 @@ pub fn user32_exports() -> Exports {
         "CharPrevExA" => fn char_prev_ex_a,
         "ChildWindowFromPointEx" => fn child_window_from_point_ex,
         "WindowFromPoint" => fn window_from_point,
+        // Winlux ne virtualise pas les PPP d'un programme : ses coordonnées
+        // sont déjà celles de l'écran (Learn, « WindowFromPhysicalPoint »).
+        "WindowFromPhysicalPoint" => fn window_from_point,
         "GetClassInfoW" => fn get_class_info_w,
         "LoadBitmapW" => fn load_bitmap_w,
         "LoadMenuW" => fn load_menu_w,
