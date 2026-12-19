@@ -76,6 +76,9 @@ unsafe extern "win64" fn vtable_qi(this: usize, iid: *const u8, out: *mut usize)
 const ISLAND_CLASS: &str = "WinluxXamlIsland";
 
 unsafe extern "win64" fn island_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
+    if let Some(r) = super::render::island_message(hwnd, msg, wp) {
+        return r;
+    }
     crate::dlls::gui::def_window_proc(hwnd, msg, wp, lp)
 }
 
@@ -166,6 +169,7 @@ pub fn native_call(obj: &Obj, iid: &Guid, slot: usize, f: &super::Frame) -> Opti
                 return Some(0x8000_4005u32 as i32); // E_FAIL
             }
             obj.set_prop("@hwnd", Val::Raw((h as u64).to_le_bytes().to_vec()));
+            super::render::attach(h, obj.default_ptr());
             crate::log_info!("xaml", "îlot XAML attaché : fenêtre {h:#x} dans {parent:#x}");
             S_OK
         }
@@ -191,7 +195,7 @@ pub fn native_call(obj: &Obj, iid: &Guid, slot: usize, f: &super::Frame) -> Opti
 }
 
 /// Propriété de dépendance `Classe.NomProperty` : un objet par nom, gardé.
-fn dependency_property(class: &str, name: &str) -> usize {
+pub(super) fn dependency_property(class: &str, name: &str) -> usize {
     static DP: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
     let mut dp = DP.lock().unwrap_or_else(|e| e.into_inner());
     let dp = dp.get_or_insert_with(HashMap::new);
@@ -206,8 +210,8 @@ fn dependency_property(class: &str, name: &str) -> usize {
 
 /// Enfants visuels d'un objet du moteur : sa collection `Children`, ou son
 /// `Content`.
-fn visual_children(p: usize) -> Vec<Val> {
-    let Some(o) = (unsafe { super::obj_of(p) }) else { return Vec::new() };
+pub(super) fn visual_children(p: usize) -> Vec<Val> {
+    let Some(o) = (unsafe { super::engine_obj(p) }) else { return Vec::new() };
     if let Some(Val::Obj(ch)) = o.prop("Children") {
         if let Some(co) = unsafe { super::obj_of(ch) } {
             let st = co.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -223,7 +227,7 @@ fn visual_children(p: usize) -> Vec<Val> {
 /// Lance `Loaded` (RoutedEventHandler.Invoke(sender, RoutedEventArgs))
 /// sur un élément et ses enfants qui ne l'ont pas encore reçu.
 fn fire_loaded(p: usize, depth: u32) {
-    let Some(o) = (unsafe { super::obj_of(p) }) else { return };
+    let Some(o) = (unsafe { super::engine_obj(p) }) else { return };
     if depth > 64 || o.prop("@loaded").is_some() {
         return;
     }
@@ -579,7 +583,7 @@ fn statics(c: &Call, class: &str) -> Option<i32> {
 }
 
 /// Clé du sac de propriétés pour une propriété de dépendance.
-fn dp_key(dp: usize) -> String {
+pub(super) fn dp_key(dp: usize) -> String {
     format!("@dp:{:x}", unsafe { super::identity(dp) })
 }
 
@@ -634,7 +638,7 @@ fn zero_of(ty: &str) -> Option<usize> {
 
 /// Le DependencyObject tel que le voit le programme (l'extérieur s'il est
 /// composé), avec une référence.
-fn outward(o: &Obj, iface: &str) -> usize {
+pub(super) fn outward(o: &Obj, iface: &str) -> usize {
     let t = table::get();
     let Some(info) = t.iface(iface) else { return 0 };
     if o.outer != 0 {
@@ -821,6 +825,12 @@ fn instance(c: &Call) -> Option<i32> {
             })
         });
         return Some(c.out(0, v.as_ref()));
+    }
+    // Taille calculée par la mise en page de l'îlot (render::layout).
+    if matches!(c.method.name, "get_ActualWidth" | "get_ActualHeight") && c.method.params.len() == 1 {
+        let key = if c.method.name == "get_ActualWidth" { "@aw" } else { "@ah" };
+        let v = o.prop(key).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        return Some(c.out_raw(0, &v.to_le_bytes()));
     }
     match (o.class.as_str(), c.method.name) {
         ("Windows.UI.Xaml.Hosting.DesktopWindowXamlSource", "put_Content") => {

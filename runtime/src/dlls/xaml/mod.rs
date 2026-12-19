@@ -28,6 +28,7 @@
 pub mod classes;
 pub mod storage;
 pub mod theme;
+pub mod render;
 pub mod table;
 
 use crate::dlls::comobj::{guid_str, Guid, E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, S_OK};
@@ -444,6 +445,23 @@ pub unsafe fn obj_of(p: usize) -> Option<&'static Obj> {
     Some(&*t.obj)
 }
 
+/// Objet du moteur derrière `p`, même quand `p` est l'extérieur d'un objet
+/// composé (une vue de React Native) : QueryInterface vers
+/// IDependencyObject, que l'extérieur délègue à l'intérieur.
+pub unsafe fn engine_obj(p: usize) -> Option<&'static Obj> {
+    if let Some(o) = obj_of(p) {
+        return Some(o);
+    }
+    if p == 0 {
+        return None;
+    }
+    let iid = table::get().iface("Windows.UI.Xaml.IDependencyObject")?.iid;
+    let q = query(p, &iid)?;
+    let o = obj_of(q);
+    release(q);
+    o
+}
+
 /// Note une fois au journal qu'une méthode n'est pas encore servie.
 pub fn not_served(iface: &str, method: &str, class: &str) {
     static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -688,6 +706,9 @@ extern "win64" fn dispatch(slot: u32, frame: *const Frame) -> i32 {
                 pos,
             };
             let hr = classes::call(&call);
+            if render::changes_tree(method.name) {
+                render::mark_dirty();
+            }
             if trace_on() {
                 // Nom de la propriété de dépendance en premier argument.
                 let dp = match method.params.first() {
