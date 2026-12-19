@@ -143,6 +143,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] #3190 sous charge : `winlux-wm-reveil` réveille le gestionnaire jusqu'à 20 s après sa prise de l'écran (3 s auparavant, trop court quand openbox démarre lentement) ; `test-openbox-demarrage.py` et `test-wm-reveil.py` attendent 30 s, attendent que l'écran Xvfb réponde et rejouent un tour où GTK n'a pas pu s'y connecter. Sous 0,3 processeur et 6 boucles actives, fenêtre gérée à chaque tour (1 à 16 s, temps de démarrage d'openbox privé de processeur).
 - [x] `scripts/test-all.sh` ne tourne jamais sur l'écran de la session : `DISPLAY` est retiré, comme en CI : lancé depuis un bureau, `cargo test` restait bloqué sur deux boîtes (tâche, Ouvrir) ouvertes pour de vrai.
 - [x] CI : « Captures d'écran » ne reste plus bloquée sur `xfce4-panel -r` (Forgejo #186) : 15 s au plus dans `winlux-control.sh`, faux `xfce4-panel` et délai dans `test-taskbar-icons.py`, délai de 180 s par alignement dans `test-taskbar-redesign.py` (machine chargée).
 - [x] CI sur le Forgejo : les étapes `upload-artifact@v4` (ci.yml, release.yml, site.yml, apt-base.yml) faisaient échouer la tâche (GHESNotSupportedError) ; hors de GitHub, elles sont facultatives (`continue-on-error`). `tests-302.yml` ne tourne pas sur GitHub (aucun runner linux302).

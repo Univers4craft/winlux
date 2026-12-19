@@ -12,7 +12,7 @@ l'openbox d'Ubuntu 3.6.1-12ubuntu3 : 10 fenêtres bloquées sur 10.
 À chaque tour : Xvfb neuf, openbox avec le rc.xml de la session lancé avec
 winlux-wm-reveil comme dans les deux scripts de session, puis une fenêtre GTK
 affichée dès que _NET_SUPPORTING_WM_CHECK apparaît. Elle doit être gérée
-(_NET_CLIENT_LIST) en moins de 5 s, à chaque tour. Un tour témoin sans
+(_NET_CLIENT_LIST) en moins de 30 s (machine chargée), à chaque tour. Un tour témoin sans
 winlux-wm-reveil dit si le gestionnaire testé a encore le défaut.
 
     python3 scripts/test-wm-reveil.py        (openbox du PATH ; WINLUX_OPENBOX pour un autre)
@@ -22,6 +22,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 OPENBOX = os.environ.get("WINLUX_OPENBOX") or shutil.which("openbox") or ""
@@ -51,7 +52,9 @@ try:
             break
     w.show_all(); Gdk.flush()
     debut = time.monotonic()
-    while time.monotonic() - debut < 5:
+    # 30 s : sur une machine chargée, openbox met plusieurs secondes à finir
+    # de démarrer ; le défaut #3190 retient la fenêtre pour toujours.
+    while time.monotonic() - debut < 30:
         while Gtk.events_pending(): Gtk.main_iteration()
         if titre in subprocess.run(["wmctrl", "-l"], capture_output=True, text=True).stdout:
             print(f"gérée en {(time.monotonic() - debut) * 1000:.0f} ms"); sys.exit(0)
@@ -73,12 +76,30 @@ def tour(avec_reveil):
     os.close(lu)
     try:
         env = dict(os.environ, DISPLAY=f":{ecran}", NO_AT_BRIDGE="1")
+        # Écran prêt avant la sonde : sur une machine chargée, GTK n'arrivait
+        # parfois pas à s'y connecter (« Gtk couldn't be initialized »).
+        for _ in range(200):
+            if subprocess.run(["xprop", "-root", "-display", f":{ecran}", "_NET_SUPPORTING_WM_CHECK"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+                break
+            time.sleep(0.1)
         r = subprocess.run([sys.executable, "-c", SONDE, OPENBOX, TITRE, str(RC), str(REVEIL) if avec_reveil else ""],
-                           env=env, capture_output=True, text=True, timeout=60)
+                           env=env, capture_output=True, text=True, timeout=120)
         sortie = (r.stdout + r.stderr).strip().splitlines()
         return r.returncode == 0, sortie[-1] if sortie else str(r.returncode)
     finally:
         xvfb.kill(); xvfb.wait()
+
+
+def tour_robuste(avec_reveil):
+    """GTK qui n'arrive pas à se connecter (machine très chargée) : la sonde n'a
+    encore rien affiché ni lancé, le tour est rejoué sur un Xvfb neuf, 3 fois
+    au plus. Ce raté du banc n'est pas le défaut #3190."""
+    for _ in range(3):
+        ok, texte = tour(avec_reveil)
+        if "Gtk couldn't be initialized" not in texte:
+            break
+    return ok, texte
 
 
 def main():
@@ -87,12 +108,12 @@ def main():
             print(f"{outil} absent : test sauté"); return 0
     if not OPENBOX:
         print("openbox absent : test sauté"); return 0
-    ok, texte = tour(False)
+    ok, texte = tour_robuste(False)
     print(f"témoin sans winlux-wm-reveil ({OPENBOX}) : {texte}"
           + ("" if ok else " (défaut #3190 du gestionnaire présent)"))
     echecs = 0
     for n in range(1, TOURS + 1):
-        ok, texte = tour(True)
+        ok, texte = tour_robuste(True)
         print(f"tour {n} avec winlux-wm-reveil : {texte}")
         echecs += not ok
     if echecs:
