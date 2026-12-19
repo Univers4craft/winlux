@@ -18,6 +18,7 @@
 //! (exdisp.h, oleidl.h, ocidl.h) et documentation Microsoft Learn
 //! d'IWebBrowser2, IOleObject, IOleInPlaceObject et IConnectionPoint.
 
+mod moteur;
 mod texte;
 
 use super::comobj::{guid, guid_str, Guid, VTable};
@@ -172,7 +173,14 @@ struct State {
     /// Document rendu par get_Document (non retenu : c'est lui qui retient
     /// le contrôle), 0 s'il n'existe pas.
     document: usize,
+    /// Moteur web des pages http et https (Forgejo #547).
+    engine: Option<moteur::Engine>,
+    /// Titre de la page web (TitleChange).
+    title: String,
 }
+
+/// Contrôles dont le moteur web tourne : (fenêtre, contrôle).
+static WITH_ENGINE: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 
 /// L'objet : une table par interface, dans l'ordre de `SLOT_*`.
 #[repr(C)]
@@ -297,14 +305,18 @@ unsafe fn query(b: &Browser, iid: *const Guid, out: *mut *mut c_void) -> i32 {
 unsafe fn release_obj(b: &Browser) -> u32 {
     let n = b.refs.fetch_sub(1, Ordering::SeqCst) - 1;
     if n == 0 {
-        let (site, hwnd, sinks) = {
+        let (site, hwnd, sinks, engine) = {
             let mut s = state(b);
             (
                 std::mem::take(&mut s.client_site),
                 std::mem::take(&mut s.hwnd),
                 std::mem::take(&mut s.sinks),
+                s.engine.take(),
             )
         };
+        drop(engine);
+        let me = b as *const Browser as usize;
+        WITH_ENGINE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, x)| *x != me);
         if hwnd != 0 {
             super::user32::destroy_window(hwnd);
         }
@@ -381,22 +393,11 @@ not_impl_fns!(
     GoSearch,
     Refresh,
     Refresh2,
-    Stop,
     get_Application,
     get_Parent,
     get_Container,
     get_TopLevelContainer,
     get_Type,
-    get_Left,
-    put_Left,
-    get_Top,
-    put_Top,
-    get_Width,
-    put_Width,
-    get_Height,
-    put_Height,
-    get_LocationName,
-    get_Busy,
     Quit,
     ClientToWindow,
     PutProperty,
@@ -413,9 +414,7 @@ not_impl_fns!(
     get_FullScreen,
     put_FullScreen,
     QueryStatusWB,
-    ExecWB,
     ShowBrowserBar,
-    get_ReadyState,
     get_Offline,
     get_Silent,
     get_RegisterAsBrowser,
@@ -473,6 +472,12 @@ unsafe fn variant_text(v: *const u8) -> Option<String> {
 
 unsafe fn navigate_to(this: usize, url: String, via: &str) -> i32 {
     let b = from(this, SLOT_BROWSER);
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        if let Some(hr) = navigate_web(b, &url, via) {
+            return hr;
+        }
+    }
     let page = load(&url);
     match &page {
         Ok(html) => note(format_args!(
@@ -506,6 +511,130 @@ unsafe fn navigate_to(this: usize, url: String, via: &str) -> i32 {
         release_obj(b);
     }
     S_OK
+}
+
+/// Page web dans le moteur maison, si le contrôle a sa fenêtre et que le
+/// moteur se lance ; None sinon (repli sur la page vide).
+unsafe fn navigate_web(b: &Browser, url: &str, via: &str) -> Option<i32> {
+    let hwnd = state(b).hwnd;
+    if hwnd == 0 {
+        return None;
+    }
+    let mut s = state(b);
+    if s.engine.is_none() {
+        s.engine = Some(moteur::Engine::start(hwnd)?);
+        WITH_ENGINE.lock().unwrap_or_else(|e| e.into_inner()).push((hwnd, b as *const Browser as usize));
+        if s.edit != 0 {
+            super::user32::show_window(s.edit, 0);
+        }
+    }
+    s.url = url.to_string();
+    if let Some(e) = s.engine.as_ref() {
+        e.navigate(url);
+    }
+    drop(s);
+    note(format_args!("{via} « {} » : moteur web", url.split('?').next().unwrap_or("")));
+    Some(S_OK)
+}
+
+/// Événements du moteur web, sur le fil de la fenêtre du contrôle :
+/// début de navigation → BeforeNavigate2 (annulable), adresse → URL
+/// courante, fin → NavigateComplete2, DownloadComplete, DocumentComplete.
+unsafe fn engine_events(hwnd: usize) {
+    let b = WITH_ENGINE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(h, _)| *h == hwnd)
+        .map(|(_, b)| *b);
+    let events = moteur::take_events(hwnd);
+    let Some(b) = b else { return };
+    let b = &*(b as *const Browser);
+    b.refs.fetch_add(1, Ordering::SeqCst);
+    for ev in events {
+        match moteur::text(&ev, "ev").as_str() {
+            "nav_starting" => {
+                let uri = moteur::text(&ev, "uri");
+                if fire_before_navigate(b, &uri) {
+                    if let Some(e) = state(b).engine.as_ref() {
+                        e.stop();
+                    }
+                }
+            }
+            "source" => {
+                let uri = moteur::text(&ev, "uri");
+                if !uri.is_empty() {
+                    state(b).url = uri;
+                }
+            }
+            "nav_completed" => {
+                if !moteur::flag(&ev, "ok") {
+                    note(format_args!("page web : échec ({})", moteur::text(&ev, "error")));
+                }
+                fire_navigation_events(b);
+            }
+            "title" => {
+                let t = moteur::text(&ev, "title");
+                state(b).title = t.clone();
+                fire_title(b, &t);
+            }
+            _ => {}
+        }
+    }
+    release_obj(b);
+}
+
+/// BeforeNavigate2 (250) : (pDisp, URL, Flags, TargetFrameName, PostData,
+/// Headers, Cancel), en ordre inverse dans DISPPARAMS. Vrai si un abonné
+/// annule.
+unsafe fn fire_before_navigate(b: &Browser, url: &str) -> bool {
+    let sinks = state(b).sinks.clone();
+    if sinks.is_empty() {
+        return false;
+    }
+    let wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    let bstr = super::oleaut32::sys_alloc_string(wide.as_ptr());
+    let mut url_var = [0u64; 3];
+    *(url_var.as_mut_ptr() as *mut u16) = VT_BSTR;
+    url_var[1] = bstr as u64;
+    let mut empty = [[0u64; 3]; 4]; // Flags, TargetFrameName, PostData, Headers : VT_EMPTY
+    let mut cancel: i16 = 0;
+    let me = iface(b, SLOT_BROWSER) as u64;
+    let mut args = [[0u64; 3]; 7];
+    *(args[0].as_mut_ptr() as *mut u16) = VT_BOOL | VT_BYREF;
+    args[0][1] = &mut cancel as *mut i16 as u64;
+    for (i, slot) in [1usize, 2, 3, 4].into_iter().enumerate() {
+        *(args[slot].as_mut_ptr() as *mut u16) = VT_VARIANT | VT_BYREF;
+        args[slot][1] = empty[i].as_mut_ptr() as u64;
+    }
+    *(args[5].as_mut_ptr() as *mut u16) = VT_VARIANT | VT_BYREF;
+    args[5][1] = url_var.as_mut_ptr() as u64;
+    *(args[6].as_mut_ptr() as *mut u16) = VT_DISPATCH;
+    args[6][1] = me;
+    for (_, sink) in &sinks {
+        com_add_ref(*sink);
+        let hr = invoke_event(*sink, 250, args.as_mut_ptr(), 7);
+        note(format_args!("BeforeNavigate2 « {} » : {hr:#x}, annulé {}", url.split('?').next().unwrap_or(""), cancel != 0));
+        com_release(*sink);
+    }
+    super::oleaut32::sys_free_string(bstr);
+    cancel != 0
+}
+
+/// TitleChange (113) : (Text).
+unsafe fn fire_title(b: &Browser, title: &str) {
+    let sinks = state(b).sinks.clone();
+    let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let bstr = super::oleaut32::sys_alloc_string(wide.as_ptr());
+    let mut args = [[0u64; 3]; 1];
+    *(args[0].as_mut_ptr() as *mut u16) = VT_BSTR;
+    args[0][1] = bstr as u64;
+    for (_, sink) in &sinks {
+        com_add_ref(*sink);
+        invoke_event(*sink, 113, args.as_mut_ptr(), 1);
+        com_release(*sink);
+    }
+    super::oleaut32::sys_free_string(bstr);
 }
 
 /// Contenu HTML d'une adresse : about:blank, fichier (file:// ou chemin
@@ -820,6 +949,99 @@ static WB_VT: VTable<71> = VTable([
     put_Resizable as *const (),
 ]);
 
+// Place du contrôle dans son conteneur (Left, Top, Width, Height), en
+// pixels : la fenêtre du contrôle suit (Forgejo #547).
+macro_rules! position_fns {
+    ($($get:ident, $put:ident, $i:expr;)*) => {
+        $(
+            #[allow(non_snake_case)]
+            unsafe extern "win64" fn $get(this: usize, out: *mut i32) -> i32 {
+                if out.is_null() {
+                    return E_POINTER;
+                }
+                let r = state(from(this, SLOT_BROWSER)).pos;
+                *out = [r.left, r.top, r.right - r.left, r.bottom - r.top][$i];
+                S_OK
+            }
+            #[allow(non_snake_case)]
+            unsafe extern "win64" fn $put(this: usize, v: i32) -> i32 {
+                let b = from(this, SLOT_BROWSER);
+                let (hwnd, r) = {
+                    let mut s = state(b);
+                    let (w, h) = (s.pos.right - s.pos.left, s.pos.bottom - s.pos.top);
+                    match $i {
+                        0 => { s.pos.left = v; s.pos.right = v + w; }
+                        1 => { s.pos.top = v; s.pos.bottom = v + h; }
+                        2 => s.pos.right = s.pos.left + v.max(0),
+                        _ => s.pos.bottom = s.pos.top + v.max(0),
+                    }
+                    (s.hwnd, s.pos)
+                };
+                if hwnd != 0 {
+                    super::user32::move_window(hwnd, r.left, r.top, r.right - r.left, r.bottom - r.top, 1);
+                }
+                S_OK
+            }
+        )*
+    };
+}
+position_fns!(
+    get_Left, put_Left, 0;
+    get_Top, put_Top, 1;
+    get_Width, put_Width, 2;
+    get_Height, put_Height, 3;
+);
+
+/// Stop : arrête le chargement en cours du moteur web.
+#[allow(non_snake_case)]
+unsafe extern "win64" fn Stop(this: usize) -> i32 {
+    if let Some(e) = state(from(this, SLOT_BROWSER)).engine.as_ref() {
+        e.stop();
+    }
+    S_OK
+}
+
+/// ExecWB : commandes OLECMDID (zoom, impression…) acceptées sans effet.
+#[allow(non_snake_case)]
+extern "win64" fn ExecWB(_this: usize, cmd: u32, opt: u32, _in: usize, _out: usize) -> i32 {
+    note(format_args!("ExecWB({cmd}, {opt}) accepté sans effet"));
+    S_OK
+}
+
+/// Busy : faux, la page est rendue par le moteur sans attente côté hôte.
+#[allow(non_snake_case)]
+unsafe extern "win64" fn get_Busy(_this: usize, out: *mut i16) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 0;
+    S_OK
+}
+
+/// ReadyState : READYSTATE_COMPLETE (4).
+#[allow(non_snake_case)]
+unsafe extern "win64" fn get_ReadyState(_this: usize, out: *mut u32) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 4;
+    S_OK
+}
+
+/// LocationName : titre de la page, sinon son adresse.
+#[allow(non_snake_case)]
+unsafe extern "win64" fn get_LocationName(this: usize, out: *mut usize) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let s = state(from(this, SLOT_BROWSER));
+    let t = if s.title.is_empty() { s.url.clone() } else { s.title.clone() };
+    drop(s);
+    let w: Vec<u16> = t.encode_utf16().chain(std::iter::once(0)).collect();
+    *out = super::oleaut32::sys_alloc_string(w.as_ptr()) as usize;
+    S_OK
+}
+
 // ── IOleObject ──────────────────────────────────────────────────────
 
 not_impl_fns!(
@@ -866,11 +1088,13 @@ extern "win64" fn accept(_this: usize) -> i32 {
 
 unsafe extern "win64" fn close(this: usize, _save: u32) -> i32 {
     let b = from(this, SLOT_OLE_OBJECT);
-    let hwnd = {
+    let (hwnd, engine) = {
         let mut s = state(b);
         s.edit = 0;
-        std::mem::take(&mut s.hwnd)
+        (std::mem::take(&mut s.hwnd), s.engine.take())
     };
+    drop(engine);
+    WITH_ENGINE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(h, _)| *h != hwnd);
     if hwnd != 0 {
         super::user32::destroy_window(hwnd);
     }
@@ -891,11 +1115,21 @@ const GW_CHILD: u32 = 5;
 unsafe extern "win64" fn embed_wnd_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
         WM_SIZE => {
+            let (w, h) = ((lp & 0xffff) as i32, ((lp >> 16) & 0xffff) as i32);
             let child = super::user32::get_window(hwnd, GW_CHILD);
             if child != 0 {
-                let (w, h) = ((lp & 0xffff) as i32, ((lp >> 16) & 0xffff) as i32);
                 super::user32::move_window(child, 0, 0, w, h, 1);
             }
+            let b = WITH_ENGINE.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(x, _)| *x == hwnd).map(|(_, b)| *b);
+            if let Some(b) = b {
+                if let Some(e) = state(&*(b as *const Browser)).engine.as_ref() {
+                    e.resize(w, h);
+                }
+            }
+            0
+        }
+        moteur::WM_ENGINE => {
+            engine_events(hwnd);
             0
         }
         WM_FIRE_EVENTS if lp != 0 => {
@@ -959,6 +1193,7 @@ const VT_BSTR: u16 = 8;
 const VT_DISPATCH: u16 = 9;
 const VT_VARIANT: u16 = 12;
 const VT_BYREF: u16 = 0x4000;
+const VT_BOOL: u16 = 11;
 
 /// IDispatch::Invoke(dispid, IID_NULL, 0, DISPATCH_METHOD, &params, NULL,
 /// NULL, NULL).

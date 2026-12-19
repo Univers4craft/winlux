@@ -72,6 +72,10 @@ const IID_IASYNCINFO: Guid = g(0x0000_0036, 0x0000, 0x0000, 0xC000_0000_0000_004
 const IID_STATICS: Guid = g(0x6ACA_7C92, 0xA581, 0x4479, 0x9C10_752E_FF44_FD34);
 const IID_STATICS2: Guid = g(0xF584_184A, 0x8B57, 0x4820, 0xB6A4_70A5_B6FC_F44A);
 const IID_STATICS4: Guid = g(0x54E6_33FE, 0x96E0, 0x41E8, 0x9832_1298_897C_2AAF);
+/// IWebAuthenticationCoreManagerInterop (en-tête public
+/// webauthenticationcoremanagerinterop.h du SDK) : demande de jeton
+/// rattachée à une fenêtre d'application de bureau (Forgejo #549).
+const IID_INTEROP: Guid = g(0xF4B8_E804, 0x811E, 0x4436, 0xB69C_44CB_67B7_2084);
 
 /// IAsyncOperation<WebAccountProvider> : signature
 /// `pinterface({9fc2b0bb-e446-44e2-aa61-9cab8f636af2};rc(Windows.Security.Credentials.WebAccountProvider;{29dcc8c3-7ab9-4a7c-a336-b942f9dbf7c7}))`.
@@ -317,6 +321,7 @@ struct Factory {
     v_statics: &'static VTable<13>,
     v_statics2: &'static VTable<7>,
     v_statics4: &'static VTable<11>,
+    v_interop: &'static VTable<8>,
 }
 
 static FACTORY: Factory = Factory {
@@ -324,6 +329,7 @@ static FACTORY: Factory = Factory {
     v_statics: &STATICS_VTBL,
     v_statics2: &STATICS2_VTBL,
     v_statics4: &STATICS4_VTBL,
+    v_interop: &INTEROP_VTBL,
 };
 
 fn factory_base() -> usize {
@@ -354,6 +360,8 @@ unsafe extern "win64" fn fac_qi(_this: usize, iid: *const u8, out: *mut usize) -
         base + 2 * PTR
     } else if iid == IID_STATICS4 {
         base + 3 * PTR
+    } else if iid == IID_INTEROP {
+        base + 4 * PTR
     } else {
         super::comobj::log_no_interface("WebAuthenticationCoreManager", &iid as *const Guid);
         *out = 0;
@@ -482,6 +490,44 @@ unsafe extern "win64" fn request_token_account(
 ) -> i32 {
     token("RequestTokenAsync(compte)", req, false, out)
 }
+/// IWebAuthenticationCoreManagerInterop : RequestTokenForWindowAsync(hwnd,
+/// request, riid, asyncInfo) et RequestTokenWithWebAccountForWindowAsync
+/// (hwnd, request, account, riid, asyncInfo). Même réponse que
+/// RequestTokenAsync, rendue sous l'interface `riid` demandée.
+unsafe fn token_for_window(call: &str, req: usize, riid: *const u8, out: *mut usize) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 0;
+    let mut op = 0usize;
+    let hr = token(call, req, false, &mut op);
+    if hr < 0 || op == 0 {
+        return hr;
+    }
+    let hr = op_qi(op as *mut Op, riid, out);
+    op_release(op as *mut Op);
+    hr
+}
+unsafe extern "win64" fn request_token_for_window(
+    _t: usize,
+    _hwnd: usize,
+    req: usize,
+    riid: *const u8,
+    out: *mut usize,
+) -> i32 {
+    token_for_window("RequestTokenForWindowAsync", req, riid, out)
+}
+unsafe extern "win64" fn request_token_account_for_window(
+    _t: usize,
+    _hwnd: usize,
+    req: usize,
+    _acc: usize,
+    riid: *const u8,
+    out: *mut usize,
+) -> i32 {
+    token_for_window("RequestTokenWithWebAccountForWindowAsync", req, riid, out)
+}
+
 /// FindAccountAsync : aucun compte.
 unsafe extern "win64" fn find_account(_t: usize, _prov: usize, _id: usize, out: *mut usize) -> i32 {
     note("FindAccountAsync → aucun compte".to_string());
@@ -646,6 +692,15 @@ static STATICS4_VTBL: VTable<11> = VTable(with::<11>(
     ],
 ));
 
+/// IWebAuthenticationCoreManagerInterop.
+static INTEROP_VTBL: VTable<8> = VTable(with::<8>(
+    inspectable!(),
+    &[
+        request_token_for_window as *const (),
+        request_token_account_for_window as *const (),
+    ],
+));
+
 /// `RoGetActivationFactory` pour WebAuthenticationCoreManager, `None` pour
 /// une autre classe.
 pub unsafe fn activation_factory(class: &str, iid: *const u8, out: *mut usize) -> Option<i32> {
@@ -717,6 +772,13 @@ mod tests {
                 Some(E_NOINTERFACE)
             );
             assert_eq!(no, 0);
+            // #549 : IWebAuthenticationCoreManagerInterop servie.
+            let mut interop = 0usize;
+            assert_eq!(
+                activation_factory(CLASS, IID_INTEROP.as_ptr(), &mut interop),
+                Some(S_OK)
+            );
+            assert_eq!(interop, factory_base() + 4 * PTR);
             assert!(activation_factory("Autre.Classe", IID_STATICS.as_ptr(), &mut no).is_none());
 
             // FindAccountProviderWithAuthorityAsync : entrée 12 de Statics.
