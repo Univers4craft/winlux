@@ -5873,6 +5873,30 @@ pub(crate) fn object_type_name(h: usize) -> Option<&'static str> {
 pub(crate) fn is_event_handle(h: usize) -> bool {
     matches!(lookup_sync(h), Some(SyncHandle::Event(_)))
 }
+/// NtQueryEvent : (réinitialisation manuelle, signalé), sans consommer.
+pub(crate) fn event_state(h: usize) -> Option<(bool, bool)> {
+    let Some(SyncHandle::Event(e)) = lookup_sync(h) else {
+        return None;
+    };
+    let local = lock(&e.signaled);
+    Some((e.manual_reset, e.is_set(&local)))
+}
+
+/// NtQuerySemaphore : (compteur, maximum).
+pub(crate) fn semaphore_state(h: usize) -> Option<(i32, i32)> {
+    let Some(SyncHandle::Semaphore(s)) = lookup_sync(h) else {
+        return None;
+    };
+    if let Some(w) = s.shared.get() {
+        return Some((
+            w.slot(0).load(Ordering::Acquire) as i32,
+            w.slot(1).load(Ordering::Acquire) as i32,
+        ));
+    }
+    let c = lock(&s.count);
+    Some((c.0, c.1))
+}
+
 pub(crate) fn lookup_sync(h: usize) -> Option<SyncHandle> {
     lock(SYNCS.get_or_init(|| Mutex::new(HashMap::new())))
         .get(&h)
@@ -10492,40 +10516,44 @@ pub extern "win64" fn find_close(handle: usize) -> i32 {
 }
 
 // --- SRW Locks (Slim Reader/Writer) ---
-// Un SRWLOCK Windows est un seul mot dont on ne touche pas le contenu : l'état
-// réel vit dans une table indexée par l'adresse du verrou, partagée avec les
-// RtlAcquireSRWLock* de ntdll. L'attente est bloquante (Mutex + Condvar),
-// pas un spin : un thread qui attend un verrou tenu longtemps ne consomme pas
-// de processeur.
-struct SrwInner {
-    /// Un écrivain détient le verrou.
-    exclusive: bool,
-    /// Nombre de lecteurs qui le détiennent.
-    shared: u32,
-    /// Écrivains en attente : les nouveaux lecteurs patientent pour ne pas
-    /// les affamer.
-    writers_waiting: u32,
-}
-pub(crate) struct SrwLockState {
-    inner: Mutex<SrwInner>,
-    changed: Condvar,
-}
-static SRW_LOCKS: OnceLock<Mutex<HashMap<usize, Arc<SrwLockState>>>> = OnceLock::new();
+// L'état vit dans le mot du verrou lui-même, comme sous Windows : un mot
+// nul est un verrou libre. Un programme qui remet le mot à zéro
+// (SRWLOCK_INIT) ou réutilise la mémoire d'un objet libéré retrouve donc
+// un verrou libre ; avec un état tenu à part et indexé par l'adresse, un
+// verrou resté « pris » dans une mémoire réutilisée bloquait pour toujours
+// (runtime msys2 de Git pour Windows). Seuls les 32 bits de poids faible
+// servent, aussi pour les programmes 32 bits ; l'attente est un futex.
+const SRW_EXCLUSIVE: u32 = 1;
+/// Un fil dort sur le futex : la libération doit le réveiller.
+const SRW_SLEEPERS: u32 = 2;
+/// Un écrivain attend : les nouveaux lecteurs patientent pour ne pas
+/// l'affamer.
+const SRW_WRITER_WAITING: u32 = 4;
+/// Un lecteur de plus (bits 3 et au-delà).
+const SRW_READER: u32 = 8;
 
-pub(crate) fn get_srw(p: usize) -> Arc<SrwLockState> {
-    let mut map = lock(SRW_LOCKS.get_or_init(|| Mutex::new(HashMap::new())));
-    map.entry(p)
-        .or_insert_with(|| {
-            Arc::new(SrwLockState {
-                inner: Mutex::new(SrwInner {
-                    exclusive: false,
-                    shared: 0,
-                    writers_waiting: 0,
-                }),
-                changed: Condvar::new(),
-            })
-        })
-        .clone()
+fn srw_word(p: usize) -> &'static AtomicU32 {
+    unsafe { &*(p as *const AtomicU32) }
+}
+
+/// Note qu'on va dormir (avec `flags` en plus), puis dort tant que le mot
+/// vaut ce qu'on y a vu.
+fn srw_sleep(w: &AtomicU32, seen: u32, flags: u32) {
+    let want = seen | SRW_SLEEPERS | flags;
+    if want != seen
+        && w.compare_exchange(seen, want, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+    {
+        return;
+    }
+    unsafe { super::msvcp140::futex_wait(w, want, None) };
+}
+
+fn srw_wake(w: &AtomicU32, before: u32) {
+    if before & SRW_SLEEPERS != 0 {
+        w.fetch_and(!SRW_SLEEPERS, Ordering::AcqRel);
+        unsafe { super::msvcp140::futex_wake(w, i32::MAX) };
+    }
 }
 
 pub extern "win64" fn initialize_srw_lock(p: usize) {
@@ -10536,62 +10564,97 @@ pub extern "win64" fn initialize_srw_lock(p: usize) {
     }
 }
 pub extern "win64" fn acquire_srw_lock_exclusive(p: usize) {
-    let srw = get_srw(p);
-    let mut s = lock(&srw.inner);
-    s.writers_waiting += 1;
-    while s.exclusive || s.shared != 0 {
-        s = srw
-            .changed
-            .wait(s)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if p == 0 {
+        return;
     }
-    s.writers_waiting -= 1;
-    s.exclusive = true;
+    let w = srw_word(p);
+    loop {
+        let s = w.load(Ordering::Acquire);
+        if s & SRW_EXCLUSIVE == 0 && s < SRW_READER {
+            if w.compare_exchange(
+                s,
+                (s | SRW_EXCLUSIVE) & !SRW_WRITER_WAITING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+            {
+                return;
+            }
+            continue;
+        }
+        srw_sleep(w, s, SRW_WRITER_WAITING);
+    }
 }
 pub extern "win64" fn release_srw_lock_exclusive(p: usize) {
-    let srw = get_srw(p);
-    let mut s = lock(&srw.inner);
-    s.exclusive = false;
-    srw.changed.notify_all();
+    if p == 0 {
+        return;
+    }
+    let w = srw_word(p);
+    let before = w.fetch_and(!SRW_EXCLUSIVE, Ordering::AcqRel);
+    srw_wake(w, before);
 }
 pub extern "win64" fn acquire_srw_lock_shared(p: usize) {
-    let srw = get_srw(p);
-    let mut s = lock(&srw.inner);
-    while s.exclusive || s.writers_waiting != 0 {
-        s = srw
-            .changed
-            .wait(s)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if p == 0 {
+        return;
     }
-    s.shared += 1;
+    let w = srw_word(p);
+    loop {
+        let s = w.load(Ordering::Acquire);
+        if s & (SRW_EXCLUSIVE | SRW_WRITER_WAITING) == 0 {
+            if w.compare_exchange(s, s + SRW_READER, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                return;
+            }
+            continue;
+        }
+        srw_sleep(w, s, 0);
+    }
 }
 pub extern "win64" fn release_srw_lock_shared(p: usize) {
-    let srw = get_srw(p);
-    let mut s = lock(&srw.inner);
-    s.shared = s.shared.saturating_sub(1);
-    if s.shared == 0 {
-        srw.changed.notify_all();
+    if p == 0 {
+        return;
+    }
+    let w = srw_word(p);
+    let mut s = w.load(Ordering::Acquire);
+    loop {
+        if s < SRW_READER {
+            return; // Pas de lecteur : libération en trop, ignorée.
+        }
+        match w.compare_exchange(s, s - SRW_READER, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => break,
+            Err(now) => s = now,
+        }
+    }
+    if s - SRW_READER < SRW_READER {
+        srw_wake(w, s);
     }
 }
 pub extern "win64" fn try_acquire_srw_lock_exclusive(p: usize) -> u8 {
-    let srw = get_srw(p);
-    let mut s = lock(&srw.inner);
-    if s.exclusive || s.shared != 0 {
-        0
-    } else {
-        s.exclusive = true;
-        1
+    if p == 0 {
+        return 0;
     }
+    let w = srw_word(p);
+    let s = w.load(Ordering::Acquire);
+    (s & SRW_EXCLUSIVE == 0
+        && s < SRW_READER
+        && w.compare_exchange(s, s | SRW_EXCLUSIVE, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()) as u8
 }
 pub extern "win64" fn try_acquire_srw_lock_shared(p: usize) -> u8 {
-    let srw = get_srw(p);
-    let mut s = lock(&srw.inner);
-    if s.exclusive {
-        0
-    } else {
-        s.shared += 1;
-        1
+    if p == 0 {
+        return 0;
     }
+    let w = srw_word(p);
+    let mut s = w.load(Ordering::Acquire);
+    while s & SRW_EXCLUSIVE == 0 {
+        match w.compare_exchange(s, s + SRW_READER, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return 1,
+            Err(now) => s = now,
+        }
+    }
+    0
 }
 
 // --- Condition Variables ---
@@ -15152,6 +15215,51 @@ mod audit_tests {
             assert_eq!(query_depth_slist(h), 0);
             assert_eq!(interlocked_pop_entry_slist(h), 0);
         }
+    }
+
+    /// L'état d'un verrou SRW vit dans son mot : remis à zéro (SRWLOCK_INIT,
+    /// mémoire réutilisée), il est libre, même s'il était pris ; un verrou
+    /// pris en lecture accepte d'autres lecteurs mais pas d'écrivain.
+    #[test]
+    fn srw_etat_dans_le_mot() {
+        let lock_word = Box::leak(Box::new(0usize)) as *mut usize as usize;
+        acquire_srw_lock_exclusive(lock_word);
+        assert_ne!(unsafe { *(lock_word as *const usize) }, 0);
+        unsafe { *(lock_word as *mut usize) = 0 };
+        acquire_srw_lock_shared(lock_word);
+        assert_eq!(try_acquire_srw_lock_shared(lock_word), 1);
+        assert_eq!(try_acquire_srw_lock_exclusive(lock_word), 0);
+        release_srw_lock_shared(lock_word);
+        release_srw_lock_shared(lock_word);
+        assert_eq!(unsafe { *(lock_word as *const usize) }, 0);
+        assert_eq!(try_acquire_srw_lock_exclusive(lock_word), 1);
+        release_srw_lock_exclusive(lock_word);
+        // Écrivain qui attend des lecteurs, puis lecteurs qui attendent
+        // l'écrivain : tout le monde finit par passer.
+        acquire_srw_lock_shared(lock_word);
+        let writer = std::thread::spawn(move || {
+            acquire_srw_lock_exclusive(lock_word);
+            release_srw_lock_exclusive(lock_word);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        release_srw_lock_shared(lock_word);
+        writer.join().unwrap();
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                std::thread::spawn(move || {
+                    for _ in 0..1000 {
+                        acquire_srw_lock_shared(lock_word);
+                        release_srw_lock_shared(lock_word);
+                        acquire_srw_lock_exclusive(lock_word);
+                        release_srw_lock_exclusive(lock_word);
+                    }
+                })
+            })
+            .collect();
+        for r in readers {
+            r.join().unwrap();
+        }
+        assert_eq!(unsafe { *(lock_word as *const usize) } & !2, 0);
     }
 
     #[test]

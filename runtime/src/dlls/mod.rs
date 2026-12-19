@@ -216,6 +216,7 @@ pub mod ntdll;
 pub mod ntdll_atoms;
 pub mod ntdll_file;
 pub mod ntdll_securite;
+pub mod ntdll_msys;
 pub mod memoire_etendue;
 pub mod object_directory;
 pub mod odbc32;
@@ -580,6 +581,7 @@ fn builtins() -> &'static Vec<Builtin> {
                     e.extend(ntdll_file::exports());
                     e.extend(ntdll_atoms::exports());
                     e.extend(ntdll_securite::exports());
+                    e.extend(ntdll_msys::exports());
                     for (name, addr) in wpf_native::ntdll_exports() {
                         e.entry(name).or_insert(addr);
                     }

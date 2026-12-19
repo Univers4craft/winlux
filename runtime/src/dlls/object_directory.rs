@@ -99,6 +99,14 @@ pub(crate) fn is_symbolic_link(h: usize) -> bool {
 /// fichiers ouvrent. Le runtime msys2 de Git pour Windows lit ce lien au
 /// démarrage et s'arrête s'il manque.
 fn link_target(path: &str) -> Option<String> {
+    if let Some(t) = CREATED_LINKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(&path.to_ascii_lowercase()).cloned())
+    {
+        return Some(t);
+    }
     if path.eq_ignore_ascii_case("\\SystemRoot") {
         let mut buf = [0u16; 260];
         let n = unsafe {
@@ -108,6 +116,48 @@ fn link_target(path: &str) -> Option<String> {
         return Some(format!("\\??\\{dir}"));
     }
     None
+}
+
+/// Liens créés par le programme (NtCreateSymbolicLinkObject) : nom en
+/// minuscules → cible.
+static CREATED_LINKS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+/// ntdll!NtCreateSymbolicLinkObject(LinkHandle, DesiredAccess,
+/// ObjectAttributes, LinkTarget) (Learn, ZwCreateSymbolicLinkObject) : le
+/// lien vit tant que le processus tourne, et NtOpenSymbolicLinkObject le
+/// retrouve. Un nom déjà pris rend STATUS_OBJECT_NAME_COLLISION.
+pub unsafe extern "win64" fn nt_create_symbolic_link_object(
+    handle: *mut usize,
+    _access: u32,
+    attrs: *const u8,
+    target: *const u8,
+) -> i32 {
+    if handle.is_null() || target.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let path = match requested(attrs) {
+        Ok(p) => p,
+        Err(status) => return status,
+    };
+    let len = std::ptr::read_unaligned(target as *const u16) as usize / 2;
+    let buf = std::ptr::read_unaligned(target.add(8) as *const *const u16);
+    let text = if buf.is_null() || len == 0 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(std::slice::from_raw_parts(buf, len))
+    };
+    if link_target(&path).is_some() || exists(&path) {
+        return STATUS_OBJECT_NAME_COLLISION;
+    }
+    CREATED_LINKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(path.to_ascii_lowercase(), text.clone());
+    let h = crate::dlls::kernel32::new_handle_number();
+    links().get_or_insert_with(HashMap::new).insert(h, text);
+    *handle = h;
+    STATUS_SUCCESS
 }
 
 /// ntdll!NtOpenSymbolicLinkObject(LinkHandle, DesiredAccess,
@@ -202,6 +252,12 @@ pub(crate) fn adopt(h: usize, path: String) -> bool {
     }
     lock().get_or_insert_with(HashMap::new).insert(h, path);
     true
+}
+
+/// Nom complet d'un objet (répertoire racine compris) pour les autres
+/// modules de ntdll.
+pub(crate) unsafe fn requested_name(attrs: *const u8) -> Result<String, i32> {
+    requested(attrs)
 }
 
 /// Nom lu dans OBJECT_ATTRIBUTES (x64 : RootDirectory +0x8, ObjectName +0x10).
