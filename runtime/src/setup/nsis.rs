@@ -1174,16 +1174,7 @@ impl<'a, 'b> Vm<'a, 'b> {
                 let from = self.string(p[0]);
                 let to = self.string(p[1]);
                 if let Some(inst) = self.inst.as_deref_mut() {
-                    let src = crate::paths::to_linux(&from);
-                    let dest = crate::paths::to_linux(&to);
-                    let target = if dest.is_dir() {
-                        dest.join(src.file_name().unwrap_or_default())
-                    } else {
-                        dest
-                    };
-                    if src.is_file() && std::fs::copy(&src, &target).is_ok() {
-                        inst.note_file(&target);
-                    } else {
+                    if !copy_files(inst, &from, &to) {
                         self.flags[F_ERROR] += 1;
                     }
                 }
@@ -1968,6 +1959,71 @@ fn fs_redirection_call(call: &str) -> Option<bool> {
     }
 }
 
+/// CopyFiles (SHFileOperation FO_COPY) : la source est un fichier, un
+/// dossier (copié avec son contenu) ou un motif dans un dossier
+/// (« $EXEDIR\core\* » de l'installeur de Thunderbird). Si la destination
+/// est un dossier existant, ou si la source est un motif, les éléments
+/// vont dedans ; sinon la destination est le nom de la copie. Faux si rien
+/// n'a été copié ou si une copie a échoué.
+fn copy_files(inst: &mut Installer, from: &str, to: &str) -> bool {
+    fn copy_tree(inst: &mut Installer, src: &Path, target: &Path) -> bool {
+        if src.is_dir() {
+            if inst.mkdirs(target).is_err() {
+                return false;
+            }
+            let Ok(entries) = std::fs::read_dir(src) else {
+                return false;
+            };
+            let mut ok = true;
+            for e in entries.flatten() {
+                ok &= copy_tree(inst, &e.path(), &target.join(e.file_name()));
+            }
+            ok
+        } else if std::fs::copy(src, target).is_ok() {
+            inst.note_file(target);
+            true
+        } else {
+            false
+        }
+    }
+    let (dir, pattern) = match from.rfind('\\') {
+        Some(i) if from[i + 1..].contains(['*', '?']) => (&from[..i], Some(&from[i + 1..])),
+        _ => (from, None),
+    };
+    let dest = crate::paths::to_linux(to);
+    let sources: Vec<PathBuf> = match pattern {
+        None => vec![crate::paths::to_linux(dir)],
+        Some(pat) => {
+            let mut v: Vec<PathBuf> = std::fs::read_dir(crate::paths::to_linux(dir))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| super::wildcard(pat, &e.file_name().to_string_lossy()))
+                .map(|e| e.path())
+                .collect();
+            v.sort();
+            v
+        }
+    };
+    if sources.is_empty() || !sources.iter().all(|s| s.exists()) {
+        return false;
+    }
+    let into = pattern.is_some() || dest.is_dir();
+    if into && inst.mkdirs(&dest).is_err() {
+        return false;
+    }
+    let mut ok = true;
+    for src in &sources {
+        let target = if into {
+            dest.join(src.file_name().unwrap_or_default())
+        } else {
+            dest.clone()
+        };
+        ok &= copy_tree(inst, src, &target);
+    }
+    ok
+}
+
 /// Effet d'un greffon NSIS reproduit par Winlux.
 #[derive(Debug, Default, PartialEq)]
 struct PluginDone {
@@ -2221,6 +2277,48 @@ mod tests {
         let both = |key: &str| Some(if key.contains("Wow6432Node") { 32 } else { 64 });
         let view = key_in_view(k(npp), 0, true);
         assert_eq!(read_in_view(npp, &view, both), Some(32));
+    }
+
+    /// CopyFiles « $EXEDIR\core\* » « $INSTDIR » (Thunderbird) : tout le
+    /// contenu, sous-dossiers compris, est copié et noté pour la
+    /// désinstallation ; un dossier seul est copié avec son contenu.
+    #[test]
+    fn copyfiles_motif_et_dossiers() {
+        let root = std::env::temp_dir().join(format!("winlux-copyfiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let core = root.join("src").join("core");
+        std::fs::create_dir_all(core.join("defaults").join("pref")).unwrap();
+        std::fs::write(core.join("thunderbird.exe"), b"exe").unwrap();
+        std::fs::write(core.join("defaults").join("pref").join("p.js"), b"js").unwrap();
+        let win = |p: &Path| crate::paths::to_windows(p);
+        let dest = root.join("Program Files").join("Mozilla Thunderbird");
+        let mut inst = Installer::new(Kind::Nsis, super::super::Logger { quiet: true });
+
+        assert!(copy_files(
+            &mut inst,
+            &format!("{}\\*", win(&core)),
+            &win(&dest)
+        ));
+        assert_eq!(std::fs::read(dest.join("thunderbird.exe")).unwrap(), b"exe");
+        assert_eq!(
+            std::fs::read(dest.join("defaults/pref/p.js")).unwrap(),
+            b"js"
+        );
+        assert!(inst
+            .manifest
+            .files
+            .contains(&dest.join("defaults/pref/p.js")));
+        assert!(inst.manifest.dirs.contains(&dest.join("defaults")));
+
+        let copie = root.join("copie");
+        assert!(copy_files(&mut inst, &win(&core), &win(&copie)));
+        assert!(copie.join("defaults/pref/p.js").is_file());
+        assert!(!copy_files(
+            &mut inst,
+            &format!("{}\\*.dll", win(&core)),
+            &win(&dest)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
