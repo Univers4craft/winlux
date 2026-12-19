@@ -172,6 +172,29 @@ for subsystem in ("sound", "video4linux", "media", "drm"):
 # Le son du compte revient quand il retrouve la carte son (#336).
 session = (root / "scripts/winlux-user-session.sh").read_text()
 assert "audio_access" in session and "relance du son" in session
+# Projection en mémoire d'un appareil non révocable (tampon ALSA) : vue par
+# mappers() pour un autre compte, jamais pour le compte du siège ni pour
+# une carte graphique (kept_open).
+fake = tmp / "proc/777"
+fake.mkdir(parents=True)
+(fake / "status").write_text("Name:\tespion\nUid:\t4343\t4343\t4343\t4343\n")
+pcm = os.path.realpath(tmp / "dev/snd/pcmC0D0c")
+card = os.path.realpath(tmp / "dev/dri/card0")
+(fake / "maps").write_text(f"7f00-7f10 r--s 00000000 00:05 12 {card}\n7f10-7f20 rw-s 00000000 00:05 13 {pcm}\n")
+found = seat["mappers"](seat["devices"](), 4242)
+assert [(pid, target) for pid, _u, target in found] == [(777, pcm)], found
+assert seat["mappers"](seat["devices"](), 4343) == []
+(fake / "maps").write_text(f"7f00-7f10 r--s 00000000 00:05 12 {card}\n")
+assert seat["mappers"](seat["devices"](), 4242) == []
+
+# Verrou : un watch() pendant un apply() ne fait rien.
+held = seat["seat_lock"](True)
+assert held is not None and seat["seat_lock"](False) is None
+os.close(held)
+again = seat["seat_lock"](False)
+assert again is not None
+os.close(again)
+
 # Contrôle périodique (descripteur reçu après le changement de compte).
 assert "/usr/bin/winlux-seat watch" in init and main(["winlux-seat", "watch"]) == 0
 print("test-input-seat : OK (siège au seul compte actif, retiré à la fermeture, plus de groupe input, audio ni video)")

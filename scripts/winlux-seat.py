@@ -543,15 +543,47 @@ def revoked(pid, fd):
         os.close(pidfd)
 
 
+def seat_lock(wait):
+    """Verrou exclusif du siège, pris par apply() et watch() : apply()
+    commence par save(None), même pour un sync qui garde le même compte, et
+    un watch() tombé dans cette fenêtre aurait cru le siège à personne et
+    arrêté le PipeWire ou le jeu du compte à l'écran. None : verrou tenu
+    ailleurs (sans attente) ou dossier d'état pas sûr."""
+    if STATE_DIR.is_symlink() or (STATE_DIR.exists() and not trusted_dir(STATE_DIR)):
+        return None
+    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        descriptor = os.open(STATE_DIR / "lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+    except OSError:
+        os.close(descriptor)
+        return None
+    return descriptor
+
+
 def apply(uid):
     """Le siège à ce compte (None : à personne) sur tous les appareils."""
+    lock = seat_lock(True)
+    if lock is None:
+        raise SystemExit(f"winlux-seat : {STATE_DIR} n'est pas sûr")
+    try:
+        apply_locked(uid)
+    finally:
+        os.close(lock)
+
+
+def apply_locked(uid):
     save(None)
     # D'abord plus personne, puis la révocation de ce qui est ouvert, et
     # seulement ensuite le nouveau compte.
     for path in devices():
         clear(path)
     lines = revoke_open(uid)
-    held = still_held(uid)
+    lines += stop_mappers(uid)
+    held = still_held(uid) + [f"{pid}:{target} (projection)" for pid, _u, target in ([] if ROOT else mappers(devices(), uid))]
     if held:
         # Fermé par défaut : tant qu'un autre compte tient un appareil, le
         # siège n'est donné à personne.
@@ -570,6 +602,58 @@ def apply(uid):
     save(uid)
 
 
+def mappers(paths, keep_uid):
+    """(pid, uids, chemin) des processus d'un autre compte qui gardent un
+    appareil non révocable projeté en mémoire (/proc/<pid>/maps) : un
+    tampon de capture ALSA projeté puis le descripteur fermé continue de
+    recevoir le micro sans apparaître dans /proc/<pid>/fd (#336)."""
+    wanted = {os.path.realpath(p) for p in paths if not kept_open(str(p))}
+    found = []
+    for proc in Path(ROOT + "/proc").glob("[0-9]*"):
+        try:
+            status = (proc / "status").read_text()
+            uids = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
+            if not {u for u in uids if u >= 1000 and u != 65534 and u != keep_uid}:
+                continue
+            maps = (proc / "maps").read_text()
+        except (OSError, StopIteration, ValueError):
+            continue
+        for line in maps.splitlines():
+            parts = line.split(None, 5)
+            if len(parts) == 6 and parts[5] in wanted:
+                found.append((int(proc.name), uids, parts[5]))
+                break
+    return found
+
+
+def stop_mappers(keep_uid):
+    """Arrête les processus de mappers() (un fork hérite de la projection :
+    plusieurs tours, jusqu'à ce qu'il n'en reste aucun)."""
+    if ROOT:
+        return []
+    lines = []
+    for _round in range(10):
+        found = mappers(devices(), keep_uid)
+        if not found:
+            break
+        for pid, uids, target in found:
+            try:
+                pidfd = os.pidfd_open(pid)
+            except OSError:
+                continue
+            try:
+                # Après le pidfd : toujours le même processus, toujours la projection.
+                if target in Path(f"/proc/{pid}/maps").read_text():
+                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                    lines.append(f"arrêté (projection) pid={pid} uids={sorted(uids)} appareil={target} siège_à={keep_uid}")
+            except OSError:
+                pass
+            finally:
+                os.close(pidfd)
+        time.sleep(0.1)
+    return lines
+
+
 def watch():
     """Contrôle périodique (init, toutes les quelques secondes) : un appareil
     non révocable (son, webcam, hidraw) tenu par un compte autre que celui
@@ -579,6 +663,16 @@ def watch():
     attrapé ici dès qu'un processus le reçoit (#336)."""
     if ROOT:
         return []
+    lock = seat_lock(False)
+    if lock is None:
+        return []  # un apply() est en cours : l'état est momentanément vide
+    try:
+        return watch_locked()
+    finally:
+        os.close(lock)
+
+
+def watch_locked():
     keep = current()
     lines = []
 
@@ -593,6 +687,7 @@ def watch():
             continue
         if kill_holder(pid, fd, target, others):
             lines.append(f"arrêté (contrôle) pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep}")
+    lines += stop_mappers(keep)
     for line in lines:
         print(f"winlux-seat : {line}", file=sys.stderr)
         try:
