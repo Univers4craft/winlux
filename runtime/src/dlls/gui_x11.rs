@@ -2515,7 +2515,7 @@ impl X11Backend {
             for y in 0..dst.height as usize {
                 let src = &pixels[(sy0 + y) * sw + sx..(sy0 + y) * sw + sx + dst.width as usize];
                 let out = &mut image[y * row_bytes..y * row_bytes + dst.width as usize * 4];
-                for (o, &c) in out.chunks_exact_mut(4).zip(src) {
+                for (o, &c) in out.as_chunks_mut::<4>().0.iter_mut().zip(src) {
                     let pixel = t[0][(c & 255) as usize]
                         | t[1][((c >> 8) & 255) as usize]
                         | t[2][((c >> 16) & 255) as usize];
