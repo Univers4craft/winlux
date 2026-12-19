@@ -504,6 +504,15 @@ pub unsafe extern "win64" fn send_request(
             request.expected = total;
             request.options.context = context;
             request.sent = true;
+            crate::trace!(
+                "WinHttpSendRequest {} {}://{}:{}{}",
+                request.verb,
+                if request.secure { "https" } else { "http" },
+                request.host,
+                request.port,
+                // Sans la requête (?…) : elle peut porter des jetons.
+                request.path.split('?').next().unwrap_or("")
+            );
             request.response = None;
             if request.options.asynchronous {
                 asynchrone::later(handle, |handle| {
