@@ -579,6 +579,42 @@ fn images_abimees_ne_plantent_pas_le_chargeur() {
     );
 }
 
+/// Les lecteurs d'en-têtes seuls, dans le processus, sans fork ni
+/// chargeur : utilisable sous Miri (`cargo +nightly miri test -p winlux
+/// lecture_seule`), qui y signale lectures hors limites, arithmétique qui
+/// déborde et comportements indéfinis. Une panique (débordement d'entier
+/// en debug) est rapportée avec son cas.
+#[test]
+fn images_abimees_lecture_seule() {
+    let graine = env_u64("WINLUX_PE_GRAINE").unwrap_or(GRAINE);
+    let defaut = if cfg!(miri) { 6 } else { CAS };
+    let nombre = env_u64("WINLUX_PE_CAS").unwrap_or(defaut);
+    let mut echecs = Vec::new();
+    for x86 in [false, true] {
+        for cas in 0..nombre {
+            let (octets, journal) = cas_abime(graine, x86, cas);
+            let r = std::panic::catch_unwind(|| {
+                let _ = PeImage::parse(&octets);
+                let _ = PeImage::parse_il_only(&octets);
+                let _ = PeImage::parse_resources(&octets);
+                let _ = crate::pe::peek_subsystem(&octets);
+                let _ = crate::setup::detect(&octets);
+                let _ = crate::setup::burn::find_section(&octets);
+                let _ = crate::setup::resource_section(&octets);
+                let _ = crate::setup::squirrel::find_resource(&octets, "DATA", 131);
+            });
+            if r.is_err() {
+                echecs.push(format!("{} cas {cas} : {}", arch(x86), journal.join(" ; ")));
+            }
+        }
+    }
+    assert!(
+        echecs.is_empty(),
+        "lecture d'en-têtes abîmés en panique (graine 0x{graine:x}) :\n{}",
+        echecs.join("\n")
+    );
+}
+
 /// Corpus pour la VM : `WINLUX_PE_CORPUS=<dossier>` ; lancé par
 /// `scripts/pe-abime.sh corpus`. Un .exe par cas et un index TSV.
 #[test]
