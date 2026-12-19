@@ -676,58 +676,44 @@ def mappers_of(ids, keep_uid):
 
 
 def stop_mappers(keep_uid):
-    """Arrête les processus de mappers(). Chaque tour suspend d'abord tous
-    ceux trouvés (un processus suspendu ne crée plus de fork, et un fork
-    hérite de la projection), recommence l'examen jusqu'à n'en trouver
-    aucun nouveau, puis les arrête. Chaque signal passe par un pidfd ouvert
-    avant de revérifier compte et projection : un pid réutilisé n'est
-    jamais visé. Rend (lignes, reste) ; un reste non vide fait refuser le
-    siège à tout le monde (fermé par défaut)."""
+    """Arrête les processus de mappers(), sans gel au changement de compte
+    (#379) : chaque processus est arrêté directement, par un pidfd ouvert
+    avant de revérifier compte et projection (un pid réutilisé n'est jamais
+    visé). Un fork hérite de la projection : on recommence tant qu'un tour
+    en arrête ; si les tours s'épuisent, le dernier recours ci-dessous.
+    Rend (lignes, reste) ; un reste non vide fait refuser le siège à tout
+    le monde (fermé par défaut)."""
     if ROOT:
         return [], []
     lines = []
-    for _round in range(10):
+    for _round in range(32):
         # Mêmes identités pour l'examen et la revérification, relues à
         # chaque tour (appareil branché entre-temps).
         ids = node_ids(devices())
-        stopped = {}
-        for _scan in range(100):
-            fresh = 0
-            for pid, _uids, _target in mappers_of(ids, keep_uid):
-                if pid in stopped:
-                    continue
-                try:
-                    pidfd = os.pidfd_open(pid)
-                except OSError:
-                    continue
+        acted = False
+        for pid, _uids, _target in mappers_of(ids, keep_uid):
+            try:
+                pidfd = os.pidfd_open(pid)
+            except OSError:
+                continue
+            try:
                 uids = uids_of(pid)
                 target = mapped_node(pid, ids)
-                if not uids or not other_uids(uids, keep_uid) or not target:
-                    os.close(pidfd)
-                    continue
-                try:
-                    signal.pidfd_send_signal(pidfd, signal.SIGSTOP)
-                    stopped[pid] = (pidfd, uids, target)
-                    fresh += 1
-                except OSError:
-                    os.close(pidfd)
-            if not fresh:
-                break
-        for pid, (pidfd, uids, target) in stopped.items():
-            try:
-                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
-                lines.append(f"arrêté (projection) pid={pid} uids={sorted(uids)} appareil={target} siège_à={keep_uid}")
+                if uids and other_uids(uids, keep_uid) and target:
+                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                    lines.append(f"arrêté (projection) pid={pid} uids={sorted(uids)} appareil={target} siège_à={keep_uid}")
+                    acted = True
             except OSError:
                 pass
             finally:
                 os.close(pidfd)
-        if not stopped:
+        if not acted:
             # Rien d'arrêté : vrai seulement si un nouvel examen ne trouve
-            # plus rien ; sinon, le dernier recours ci-dessous.
+            # plus rien ; sinon, le dernier recours.
             if not mappers(devices(), keep_uid):
                 return lines, []
             break
-        time.sleep(0.1)
+        time.sleep(0.05)
     left = mappers(devices(), keep_uid)
     if left:
         # Dernier recours, comme pour revoke_open() : tous les processus du
