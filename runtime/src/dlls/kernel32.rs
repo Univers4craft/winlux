@@ -1957,8 +1957,14 @@ pub unsafe extern "win64" fn cancel_io_ex(h: usize, overlapped: *mut Overlapped)
         crate::process::set_last_error(6);
         return 0;
     }
+    // Les ReadDirectoryChangesW synchrones aussi, quand aucun OVERLAPPED
+    // précis n'est désigné (#565).
+    let mut cancelled = if overlapped.is_null() {
+        cancel_sync_dir_waits(h)
+    } else {
+        0
+    };
     let ops = lock(IO_OPERATIONS.get_or_init(|| Mutex::new(HashMap::new())));
-    let mut cancelled = 0;
     for (key, op) in ops.iter() {
         if op.file_handle == h
             && (overlapped.is_null() || *key == overlapped as usize)
@@ -11257,9 +11263,55 @@ fn watcher_for(h: usize, subtree: bool, filter: u32) -> Result<SharedWatcher, u3
     Ok(shared)
 }
 
-/// Oublie le surveillant d'un handle fermé (appelé par CloseHandle).
+/// Oublie le surveillant d'un handle fermé (appelé par CloseHandle), et
+/// met fin aux ReadDirectoryChangesW synchrones en cours sur ce handle.
 pub(crate) fn forget_dir_watcher(h: usize) {
+    cancel_sync_dir_waits(h);
     lock(dir_watchers()).remove(&h);
+}
+
+type SyncDirWaits = Mutex<Vec<(usize, Arc<std::sync::atomic::AtomicBool>)>>;
+
+/// ReadDirectoryChangesW synchrones en cours : handle et drapeau
+/// d'annulation. L'appel s'inscrit dès son entrée, avant de créer son
+/// surveillant inotify, qui peut prendre longtemps sur un gros arbre : une
+/// annulation ou une fermeture arrivée entre-temps n'est pas perdue (#565).
+fn sync_dir_waits() -> &'static SyncDirWaits {
+    static WAITS: OnceLock<SyncDirWaits> = OnceLock::new();
+    WAITS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Annule les ReadDirectoryChangesW synchrones en cours sur `h` ; rend
+/// leur nombre. CancelIoEx(h, NULL) les annule comme sous Windows : Lite XL
+/// réveille ainsi le fil de sa surveillance de dossier (#565).
+fn cancel_sync_dir_waits(h: usize) -> usize {
+    let waits = lock(sync_dir_waits());
+    let mut n = 0;
+    for (handle, cancelled) in waits.iter() {
+        if *handle == h {
+            cancelled.store(true, Ordering::Release);
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Inscription d'un ReadDirectoryChangesW synchrone, retirée à sa fin.
+struct SyncDirWait(Arc<std::sync::atomic::AtomicBool>);
+impl SyncDirWait {
+    fn new(h: usize) -> Self {
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        lock(sync_dir_waits()).push((h, flag.clone()));
+        SyncDirWait(flag)
+    }
+    fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+impl Drop for SyncDirWait {
+    fn drop(&mut self) {
+        lock(sync_dir_waits()).retain(|(_, f)| !Arc::ptr_eq(f, &self.0));
+    }
 }
 
 // File d'APC par thread : routines d'achèvement (ReadDirectoryChangesW,
@@ -11404,6 +11456,7 @@ unsafe fn read_directory_changes(
         crate::process::set_last_error(87);
         return 0;
     }
+    let sync_wait = (ov == 0).then(|| SyncDirWait::new(h));
     let watcher = match watcher_for(h, subtree != 0, filter) {
         Ok(w) => w,
         Err(e) => {
@@ -11412,15 +11465,23 @@ unsafe fn read_directory_changes(
         }
     };
     if ov == 0 {
-        // Synchrone : attend le premier changement.
+        // Synchrone : attend le premier changement, jusqu'à CancelIoEx ou
+        // CloseHandle sur ce handle.
+        let sync_wait = sync_wait.expect("inscrit plus haut");
         loop {
-            let ready = lock(&watcher).wait(200);
-            if ready {
-                break;
-            }
-            if !lock(dir_watchers()).contains_key(&h) {
+            if sync_wait.cancelled() || !lock(dir_watchers()).contains_key(&h) {
+                // Fermé pendant la création du surveillant : ne pas le
+                // laisser inscrit sous un handle mort.
+                if sync_wait.cancelled()
+                    && !lock(HANDLES.get_or_init(|| Mutex::new(HashMap::new()))).contains_key(&h)
+                {
+                    lock(dir_watchers()).remove(&h);
+                }
                 crate::process::set_last_error(ERROR_OPERATION_ABORTED);
                 return 0;
+            }
+            if lock(&watcher).wait(200) {
+                break;
             }
         }
         let (n, error) = deliver_changes(&watcher, buf, len, extended);
@@ -15481,6 +15542,53 @@ mod surveillance_de_dossiers {
         assert_eq!(close_handle(h), 1);
         assert_eq!(wait_for_single_object(event, 5000), 0);
         assert_eq!(unsafe { get_overlapped_result(h, &mut ov, &mut got, 1) }, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #565 : CancelIoEx(h, NULL) puis CloseHandle mettent fin à un
+    /// ReadDirectoryChangesW synchrone en cours sur un autre fil (Lite XL).
+    #[test]
+    fn synchrone_annule_par_cancelioex() {
+        crate::process::init_thread();
+        let dir = temp("annule");
+        let h = insert_file(File::open(&dir).unwrap());
+        let attente = |h: usize| {
+            std::thread::spawn(move || {
+                crate::process::init_thread();
+                let mut buffer = vec![0u8; 4096];
+                let mut bytes = 0u32;
+                let t = std::time::Instant::now();
+                let ok = unsafe {
+                    read_directory_changes_w(
+                        h,
+                        buffer.as_mut_ptr() as *mut c_void,
+                        4096,
+                        1,
+                        0x3,
+                        &mut bytes,
+                        0,
+                        0,
+                    )
+                };
+                (ok, crate::process::last_error(), t.elapsed())
+            })
+        };
+        let fil = attente(h);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(unsafe { cancel_io_ex(h, std::ptr::null_mut()) }, 1);
+        let (ok, err, duree) = fil.join().unwrap();
+        assert_eq!((ok, err), (0, ERROR_OPERATION_ABORTED));
+        assert!(duree < std::time::Duration::from_secs(2), "{duree:?}");
+        // Rien en cours : ERROR_NOT_FOUND, comme avant.
+        assert_eq!(unsafe { cancel_io_ex(h, std::ptr::null_mut()) }, 0);
+        assert_eq!(crate::process::last_error(), 1168);
+        // Fermeture pendant l'attente : fin de l'appel, rien ne reste inscrit.
+        let fil = attente(h);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(close_handle(h), 1);
+        let (ok, err, _) = fil.join().unwrap();
+        assert_eq!((ok, err), (0, ERROR_OPERATION_ABORTED));
+        assert!(!lock(dir_watchers()).contains_key(&h));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
