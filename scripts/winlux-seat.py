@@ -210,20 +210,20 @@ def holders(paths):
     return found
 
 
-def revoke_open(keep_uid):
+def revoke_open(outgoing, keep_uid):
     """Une ACL retirée ne ferme pas ce qui est déjà ouvert : les clavier,
     souris et manettes evdev ouverts par un autre compte sont révoqués
     (EVIOCREVOKE sur leur description de fichier, récupérée par
     pidfd_getfd), les js et hidraw, sans révocation possible, ferment avec
     leur programme."""
-    if ROOT:
+    if ROOT or outgoing is None or outgoing == keep_uid or outgoing < 1000:
         return []
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
     done = []
     for pid, uid, fd, target in holders(devices()):
-        if uid in (0, keep_uid):
-            continue
+        if uid != outgoing:
+            continue  # seulement le compte sortant : jamais root ni les démons
         name = os.path.basename(target)
         if name.startswith("event"):
             try:
@@ -251,13 +251,19 @@ def revoke_open(keep_uid):
 
 def apply(uid):
     """Le siège à ce compte (None : à personne) sur tous les appareils."""
+    outgoing = current()
     save(None)
     for path in devices():
         clear(path)
         if uid is not None:
             give(path, uid)
-    for line in revoke_open(uid):
+    for line in revoke_open(outgoing, uid):
         print(f"winlux-seat : {line}", file=sys.stderr)
+        try:
+            with open(STATE_DIR / "seat.log", "a") as log:
+                log.write(f"{line}\n")
+        except OSError:
+            pass
     save(uid)
 
 
