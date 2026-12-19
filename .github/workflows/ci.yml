@@ -308,6 +308,9 @@ jobs:
         run: python3 -B scripts/test-installer-drivers.py
       - name: Vérifier la date, l'heure et le fuseau dès l'installation
         run: python3 -B scripts/test-installer-time.py
+
+      - name: ISO packages new since the last release are winlux-desktop Depends
+        run: python3 -B scripts/test-depends-nouveaux-paquets.py
       - name: Vérifier l'entrée de démarrage UEFI « Winlux » (NVRAM) en plus du chemin de secours
         run: python3 -B scripts/test-efi-boot-entry.py
 
