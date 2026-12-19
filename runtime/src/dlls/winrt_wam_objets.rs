@@ -1379,6 +1379,310 @@ pub(crate) fn token_result(status: i32, message: &str) -> usize {
     )
 }
 
+// ============================================================
+//  Compte, réponse de jeton et résultat réussi (Forgejo #616)
+// ============================================================
+
+const IID_ACCOUNT: Guid = g(0x6947_3eb2, 0x8031, 0x49be, 0x80bb_96cb_46d9_9aba);
+const IID_ACCOUNT2: Guid = g(0x7b56_d6f8, 0x990b, 0x4eb5, 0x94a7_5621_f3a8_b824);
+const IID_TOKEN_RESPONSE: Guid = g(0x67a7_c5ca, 0x83f6, 0x44c6, 0xa3b1_0eb6_9e41_fa8a);
+const CLASS_ACCOUNT: &str = "Windows.Security.Credentials.WebAccount";
+const CLASS_TOKEN_RESPONSE: &str = "Windows.Security.Authentication.Web.Core.WebTokenResponse";
+/// WebAccountState.Connected.
+const ACCOUNT_CONNECTED: i32 = 1;
+
+/// Dictionnaire de chaînes rempli de `items`.
+fn new_str_map_with(items: &[(&str, &str)]) -> usize {
+    let m = new_str_map();
+    {
+        let map = unsafe { smap(m) };
+        let mut l = lock(&map.items);
+        for (k, v) in items {
+            l.insert(k.encode_utf16().collect(), v.encode_utf16().collect());
+        }
+    }
+    m
+}
+
+#[repr(C)]
+struct Account {
+    v1: &'static VTable<9>,
+    v2: &'static VTable<11>,
+    refs: AtomicU32,
+    provider: usize,
+    user_name: Vec<u16>,
+    id: Vec<u16>,
+    /// IMap<String, String> dont Properties rend une vue.
+    properties: usize,
+}
+
+unsafe fn account_qi(base: usize, iid: *const u8, out: *mut usize) -> i32 {
+    let iid = match read_iid(iid, out) {
+        Ok(g) => g,
+        Err(hr) => return hr,
+    };
+    let target = if iid == IID_ACCOUNT || BASE.contains(&iid) {
+        base
+    } else if iid == IID_ACCOUNT2 {
+        base + W
+    } else {
+        super::comobj::log_no_interface(CLASS_ACCOUNT, &iid as *const Guid);
+        *out = 0;
+        return E_NOINTERFACE;
+    };
+    (*(base as *const Account)).refs.fetch_add(1, Ordering::AcqRel);
+    *out = target;
+    S_OK
+}
+unsafe fn account_drop(base: usize) {
+    let a = Box::from_raw(base as *mut Account);
+    release(a.provider);
+    release(a.properties);
+}
+thunks!(Account, account_qi, account_drop, ac_qi, ac_add, ac_rel, 0);
+thunks!(Account, account_qi, account_drop, ac2_qi, ac2_add, ac2_rel, 8);
+unsafe fn acc<'a>(this: usize, off: usize) -> &'a Account {
+    &*((this - off) as *const Account)
+}
+unsafe extern "win64" fn account_class(_this: usize, out: *mut usize) -> i32 {
+    class_out(CLASS_ACCOUNT, out)
+}
+unsafe extern "win64" fn account_provider(this: usize, out: *mut usize) -> i32 {
+    put_ptr(out, acc(this, 0).provider)
+}
+unsafe extern "win64" fn account_user_name(this: usize, out: *mut usize) -> i32 {
+    hstr_out(&acc(this, 0).user_name, out)
+}
+unsafe extern "win64" fn account_state(_this: usize, out: *mut i32) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = ACCOUNT_CONNECTED;
+    S_OK
+}
+unsafe extern "win64" fn account_id(this: usize, out: *mut usize) -> i32 {
+    hstr_out(&acc(this, W).id, out)
+}
+unsafe extern "win64" fn account_properties(this: usize, out: *mut usize) -> i32 {
+    sm_get_view(acc(this, W).properties, out)
+}
+/// GetPictureAsync, SignOutAsync : pas encore servis.
+unsafe extern "win64" fn account_not_served(_this: usize, _a: usize, out: *mut usize) -> i32 {
+    if !out.is_null() {
+        *out = 0;
+    }
+    E_NOTIMPL
+}
+unsafe extern "win64" fn account_sign_out(_this: usize, out: *mut usize) -> i32 {
+    if !out.is_null() {
+        *out = 0;
+    }
+    E_NOTIMPL
+}
+/// IWebAccount : WebAccountProvider, UserName, State.
+static ACCOUNT_VTBL: VTable<9> = VTable(with::<9>(
+    head!(ac_qi, ac_add, ac_rel, account_class),
+    &[
+        account_provider as *const (),
+        account_user_name as *const (),
+        account_state as *const (),
+    ],
+));
+/// IWebAccount2 : Id, Properties, GetPictureAsync, SignOutAsync,
+/// SignOutAsync(clientId).
+static ACCOUNT2_VTBL: VTable<11> = VTable(with::<11>(
+    head!(ac2_qi, ac2_add, ac2_rel, account_class),
+    &[
+        account_id as *const (),
+        account_properties as *const (),
+        account_not_served as *const (),
+        account_sign_out as *const (),
+        account_not_served as *const (),
+    ],
+));
+
+/// Nouveau compte connecté du fournisseur `provider` (une référence prise).
+pub(crate) unsafe fn new_account(provider: usize, user_name: &str, id: &str) -> usize {
+    add_ref(provider);
+    Box::into_raw(Box::new(Account {
+        v1: &ACCOUNT_VTBL,
+        v2: &ACCOUNT2_VTBL,
+        refs: AtomicU32::new(1),
+        provider,
+        user_name: user_name.encode_utf16().collect(),
+        id: id.encode_utf16().collect(),
+        properties: new_str_map_with(&[("UserName", user_name)]),
+    })) as usize
+}
+
+#[repr(C)]
+struct TokenResponse {
+    v: &'static VTable<10>,
+    refs: AtomicU32,
+    token: Vec<u16>,
+    account: usize,
+    properties: usize,
+}
+unsafe fn token_response_qi(base: usize, iid: *const u8, out: *mut usize) -> i32 {
+    let iid = match read_iid(iid, out) {
+        Ok(g) => g,
+        Err(hr) => return hr,
+    };
+    if iid != IID_TOKEN_RESPONSE && !BASE.contains(&iid) {
+        super::comobj::log_no_interface(CLASS_TOKEN_RESPONSE, &iid as *const Guid);
+        *out = 0;
+        return E_NOINTERFACE;
+    }
+    (*(base as *const TokenResponse)).refs.fetch_add(1, Ordering::AcqRel);
+    *out = base;
+    S_OK
+}
+unsafe fn token_response_drop(base: usize) {
+    let t = Box::from_raw(base as *mut TokenResponse);
+    release(t.account);
+    release(t.properties);
+}
+thunks!(TokenResponse, token_response_qi, token_response_drop, tr_qi, tr_add, tr_rel, 0);
+unsafe fn tresp<'a>(this: usize) -> &'a TokenResponse {
+    &*(this as *const TokenResponse)
+}
+unsafe extern "win64" fn tr_class(_this: usize, out: *mut usize) -> i32 {
+    class_out(CLASS_TOKEN_RESPONSE, out)
+}
+unsafe extern "win64" fn tr_token(this: usize, out: *mut usize) -> i32 {
+    hstr_out(&tresp(this).token, out)
+}
+unsafe extern "win64" fn tr_error(_this: usize, out: *mut usize) -> i32 {
+    put_null(out)
+}
+unsafe extern "win64" fn tr_account(this: usize, out: *mut usize) -> i32 {
+    put_ptr(out, tresp(this).account)
+}
+unsafe extern "win64" fn tr_properties(this: usize, out: *mut usize) -> i32 {
+    put_ptr(out, tresp(this).properties)
+}
+/// IWebTokenResponse : Token, ProviderError, WebAccount, Properties.
+static TOKEN_RESPONSE_VTBL: VTable<10> = VTable(with::<10>(
+    head!(tr_qi, tr_add, tr_rel, tr_class),
+    &[
+        tr_token as *const (),
+        tr_error as *const (),
+        tr_account as *const (),
+        tr_properties as *const (),
+    ],
+));
+
+/// Vue d'un seul élément (IVectorView<T>).
+#[repr(C)]
+struct OneView {
+    v: &'static VTable<10>,
+    refs: AtomicU32,
+    iid: Guid,
+    item: usize,
+}
+unsafe fn one_view_qi(base: usize, iid: *const u8, out: *mut usize) -> i32 {
+    let iid = match read_iid(iid, out) {
+        Ok(g) => g,
+        Err(hr) => return hr,
+    };
+    let me = &*(base as *const OneView);
+    if iid != me.iid && !BASE.contains(&iid) {
+        super::comobj::log_no_interface("IVectorView (réponses de jeton)", &iid as *const Guid);
+        *out = 0;
+        return E_NOINTERFACE;
+    }
+    me.refs.fetch_add(1, Ordering::AcqRel);
+    *out = base;
+    S_OK
+}
+unsafe fn one_view_drop(base: usize) {
+    let v = Box::from_raw(base as *mut OneView);
+    release(v.item);
+}
+thunks!(OneView, one_view_qi, one_view_drop, ov_qi, ov_add, ov_rel, 0);
+unsafe extern "win64" fn ov_get_at(this: usize, i: u32, out: *mut usize) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    if i != 0 {
+        *out = 0;
+        return E_BOUNDS;
+    }
+    put_ptr(out, (*(this as *const OneView)).item)
+}
+unsafe extern "win64" fn ov_size(_this: usize, out: *mut u32) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 1;
+    S_OK
+}
+unsafe extern "win64" fn ov_index_of(this: usize, v: usize, index: *mut u32, found: *mut u8) -> i32 {
+    if index.is_null() || found.is_null() {
+        return E_POINTER;
+    }
+    *index = 0;
+    *found = (v != 0 && v == (*(this as *const OneView)).item) as u8;
+    S_OK
+}
+unsafe extern "win64" fn ov_get_many(
+    this: usize,
+    start: u32,
+    cap: u32,
+    items: *mut usize,
+    out: *mut u32,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 0;
+    if start == 0 && cap >= 1 && !items.is_null() {
+        let item = (*(this as *const OneView)).item;
+        add_ref(item);
+        *items = item;
+        *out = 1;
+    }
+    S_OK
+}
+static ONE_VIEW_VTBL: VTable<10> = VTable(with::<10>(
+    head!(ov_qi, ov_add, ov_rel, ev_class),
+    &[
+        ov_get_at as *const (),
+        ov_size as *const (),
+        ov_index_of as *const (),
+        ov_get_many as *const (),
+    ],
+));
+
+/// WebTokenRequestResult réussi (statut Success, 0) : une réponse qui
+/// porte `token` et le compte `account` (sa référence est reprise).
+pub(crate) fn token_success(token: &str, account: usize) -> usize {
+    let response = Box::into_raw(Box::new(TokenResponse {
+        v: &TOKEN_RESPONSE_VTBL,
+        refs: AtomicU32::new(1),
+        token: token.encode_utf16().collect(),
+        account,
+        properties: new_str_map(),
+    })) as usize;
+    let view = Box::into_raw(Box::new(OneView {
+        v: &ONE_VIEW_VTBL,
+        refs: AtomicU32::new(1),
+        iid: generic().responses_view,
+        item: response,
+    })) as usize;
+    new_plain(
+        PlainArgs {
+            v: &TOKEN_RESULT_VTBL,
+            iid: IID_TOKEN_RESULT,
+            class: CLASS_TOKEN_RESULT,
+            items: view,
+            error: 0,
+            status: 0,
+        },
+        "",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1622,6 +1926,39 @@ mod tests {
             assert_ne!(inv, 0);
             release(inv);
             release(refused);
+        }
+    }
+
+    /// #616 : un résultat réussi porte une réponse, son jeton et un compte
+    /// connecté dont l'Id et le fournisseur sont ceux donnés.
+    #[test]
+    fn jeton_recu_616() {
+        unsafe {
+            let id: Vec<u16> = "https://login.microsoft.com".encode_utf16().collect();
+            let auth: Vec<u16> = "consumers".encode_utf16().collect();
+            let provider = new_provider(&id, &auth);
+            let result = token_success("EwA-jeton", new_account(provider, "u1", "u1"));
+            assert_eq!(get_i(result, 7), 0);
+            let view = get_p(result, 6);
+            let size: unsafe extern "win64" fn(usize, *mut u32) -> i32 =
+                std::mem::transmute(slot(view, 7));
+            let mut n = 0u32;
+            assert_eq!(size(view, &mut n), S_OK);
+            assert_eq!(n, 1);
+            let at: unsafe extern "win64" fn(usize, u32, *mut usize) -> i32 =
+                std::mem::transmute(slot(view, 6));
+            let mut response = 0usize;
+            assert_eq!(at(view, 0, &mut response), S_OK);
+            assert_eq!(get_h(response, 6), "EwA-jeton");
+            let account = get_p(response, 8);
+            assert_eq!(get_h(account, 7), "u1");
+            assert_eq!(get_i(account, 8), ACCOUNT_CONNECTED);
+            assert_eq!(get_p(account, 6), provider);
+            let account2 = qi(account, &IID_ACCOUNT2);
+            assert_eq!(get_h(account2, 6), "u1");
+            for o in [account2, account, response, view, result, provider] {
+                release(o);
+            }
         }
     }
 }

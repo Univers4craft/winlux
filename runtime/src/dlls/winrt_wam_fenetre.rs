@@ -9,9 +9,17 @@
 //! connecte elle-même : Winlux ne lit ni ne tape aucun mot de passe.
 //!
 //! - Retour sur l'adresse de bureau avec `code` : la connexion a abouti.
-//!   L'échange du code contre un jeton n'est pas encore servi : la demande
-//!   se termine en `ProviderError`, avec un message qui le dit.
+//!   Le code est échangé contre un jeton au point d'accès public
+//!   `https://login.live.com/oauth20_token.srf` (`grant_type` =
+//!   `authorization_code`, Forgejo #616) ; la demande se termine en
+//!   `Success` avec une `WebTokenResponse` qui porte le jeton d'accès et un
+//!   `WebAccount` connecté (Id : `user_id` de la réponse). Si l'échange
+//!   échoue : `ProviderError` avec le message du serveur.
 //! - Retour avec `error`, ou fenêtre fermée : `UserCancel`.
+//!
+//! Le code, le jeton et le jeton de rafraîchissement ne sont jamais écrits
+//! au journal ni sur le disque (le compte n'est pas encore retenu d'un
+//! lancement à l'autre).
 //!
 //! Sources : documentation publique de Microsoft sur OAuth 2.0 pour les
 //! comptes Microsoft (points d'accès `oauth20_authorize.srf`,
@@ -23,6 +31,7 @@ use std::sync::Mutex;
 
 const AUTHORIZE: &str = "https://login.live.com/oauth20_authorize.srf";
 const DESKTOP: &str = "https://login.live.com/oauth20_desktop.srf";
+const TOKEN: &str = "https://login.live.com/oauth20_token.srf";
 const CLASS: &str = "WinluxConnexionCompte";
 
 const WM_SIZE: u32 = 0x0005;
@@ -33,6 +42,9 @@ const CW_USEDEFAULT: i32 = 0x8000_0000u32 as i32;
 
 struct Pending {
     hwnd: usize,
+    client_id: String,
+    /// Fournisseur de la requête (une référence).
+    provider: usize,
     /// Opération en attente (une référence).
     op: usize,
     engine: Option<moteur::Engine>,
@@ -72,21 +84,111 @@ fn authorize_url(client_id: &str, scope: &str) -> String {
 
 /// Issue d'une adresse de retour : Some(true) code reçu, Some(false)
 /// erreur ou refus, None si ce n'est pas l'adresse de retour.
-fn outcome(uri: &str) -> Option<bool> {
+fn outcome(uri: &str) -> Option<Result<String, ()>> {
     let rest = uri.strip_prefix(DESKTOP)?;
     let query = rest.trim_start_matches(['?', '#']);
-    let has = |k: &str| {
-        query
-            .split(['&', '#', '?'])
-            .any(|p| p.split('=').next() == Some(k))
+    let get = |k: &str| {
+        query.split(['&', '#', '?']).find_map(|p| {
+            let (n, v) = p.split_once('=').unwrap_or((p, ""));
+            (n == k).then(|| decode(v))
+        })
     };
-    if has("code") {
-        Some(true)
-    } else if has("error") {
-        Some(false)
+    if let Some(code) = get("code") {
+        Some(Ok(code))
+    } else if get("error").is_some() {
+        Some(Err(()))
     } else {
         None
     }
+}
+
+/// Décodage d'un paramètre d'adresse (%XX et +).
+fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = b
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (b[i], hex) {
+            (b'%', Some(v)) => {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+            (b'+', _) => out.push(b' '),
+            (c, _) => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Corps de la demande de jeton (application/x-www-form-urlencoded).
+fn token_body(client_id: &str, code: &str) -> String {
+    format!(
+        "client_id={}&code={}&grant_type=authorization_code&redirect_uri={}",
+        encode(client_id),
+        encode(code),
+        encode(DESKTOP)
+    )
+}
+
+/// Réponse du point d'accès de jeton : Ok((access_token, user_id)) ou
+/// Err(message).
+fn read_token_reply(json: &str) -> Result<(String, String), String> {
+    use super::webview2::{parse_flat, Val};
+    let Some(m) = parse_flat(json) else {
+        return Err("réponse illisible du serveur de comptes".into());
+    };
+    let text = |k: &str| match m.get(k) {
+        Some(Val::Str(s)) => s.clone(),
+        _ => String::new(),
+    };
+    let token = text("access_token");
+    if token.is_empty() {
+        let e = text("error");
+        let d = text("error_description");
+        return Err(if e.is_empty() {
+            "le serveur de comptes n'a rendu aucun jeton".into()
+        } else {
+            format!("{e} : {d}")
+        });
+    }
+    Ok((token, text("user_id")))
+}
+
+/// Échange le code contre un jeton (curl, corps passé par l'entrée
+/// standard : le code n'apparaît pas dans la ligne de commande).
+fn exchange(client_id: &str, code: &str) -> Result<(String, String), String> {
+    use std::io::Write;
+    let mut child = std::process::Command::new("/usr/bin/curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "30",
+            "--proto",
+            "=https",
+            "-H",
+            "Content-Type: application/x-www-form-urlencoded",
+            "--data-binary",
+            "@-",
+            TOKEN,
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("curl introuvable : {e}"))?;
+    if let Some(mut i) = child.stdin.take() {
+        let _ = i.write_all(token_body(client_id, code).as_bytes());
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("curl : {e}"))?;
+    read_token_reply(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// Adresse sans ses valeurs (noms de paramètres seuls), pour le journal :
@@ -128,6 +230,9 @@ unsafe fn ensure_class() {
 /// Demande passée au fil de la fenêtre.
 struct Start {
     owner: usize,
+    client_id: String,
+    /// Fournisseur de la requête (une référence, rendue au fil).
+    provider: usize,
     url: String,
     op: usize,
     /// 0 en cours, 1 fenêtre ouverte, -1 échec.
@@ -138,13 +243,15 @@ struct Start {
 /// prise). Elle vit sur un fil à elle, avec sa boucle de messages : le fil
 /// qui demande le jeton peut attendre l'opération sans en faire tourner.
 /// Faux si le moteur web manque ou si la fenêtre n'a pu être créée.
-pub unsafe fn open(owner: usize, client_id: &str, scope: &str, op: usize) -> bool {
+pub unsafe fn open(owner: usize, provider: usize, client_id: &str, scope: &str, op: usize) -> bool {
     use std::sync::atomic::Ordering;
     if client_id.is_empty() || !super::webview2::helper_available() {
         return false;
     }
     let start: &'static Start = Box::leak(Box::new(Start {
         owner,
+        client_id: client_id.to_string(),
+        provider,
         url: authorize_url(client_id, scope),
         op,
         state: std::sync::atomic::AtomicI32::new(0),
@@ -206,6 +313,11 @@ unsafe extern "win64" fn window_thread(param: usize) -> u32 {
     lock().push(Pending {
         hwnd,
         op: start.op,
+        client_id: start.client_id.clone(),
+        provider: {
+            super::winrt_wam_objets::add_ref(start.provider);
+            start.provider
+        },
         engine: Some(engine),
     });
     crate::log_warn!(
@@ -222,7 +334,7 @@ unsafe extern "win64" fn window_thread(param: usize) -> u32 {
 }
 
 /// Termine la demande de `hwnd` et ferme sa fenêtre.
-unsafe fn finish(hwnd: usize, signed_in: bool) {
+unsafe fn finish(hwnd: usize, signed_in: Option<String>) {
     let pending = {
         let mut all = lock();
         let Some(i) = all.iter().position(|p| p.hwnd == hwnd) else {
@@ -232,21 +344,30 @@ unsafe fn finish(hwnd: usize, signed_in: bool) {
     };
     drop(pending.engine);
     use super::winrt_wam_objets as o;
-    let result = if signed_in {
-        crate::log_warn!(
-            "com",
-            "WebAuthenticationCoreManager : connexion faite, échange du code contre un jeton pas encore servi (#556)"
-        );
-        o::token_result(
-            o::STATUS_PROVIDER_ERROR,
-            "Connexion faite, mais Winlux ne sait pas encore obtenir le jeton.",
-        )
+    let result = if let Some(code) = signed_in {
+        match exchange(&pending.client_id, &code) {
+            Ok((token, user_id)) => {
+                crate::log_warn!(
+                    "com",
+                    "WebAuthenticationCoreManager : connexion faite, jeton reçu (#616)"
+                );
+                o::token_success(&token, o::new_account(pending.provider, &user_id, &user_id))
+            }
+            Err(why) => {
+                crate::log_warn!(
+                    "com",
+                    "WebAuthenticationCoreManager : échange du code refusé : {why} (#616)"
+                );
+                o::token_result(o::STATUS_PROVIDER_ERROR, &why)
+            }
+        }
     } else {
         crate::log_warn!("com", "WebAuthenticationCoreManager : connexion annulée (#556)");
         o::token_result(o::STATUS_USER_CANCEL, "")
     };
     super::winrt_wam::complete_pending(pending.op, result);
     super::winrt_wam::release_op(pending.op);
+    o::release(pending.provider);
     super::user32::destroy_window(hwnd);
     super::user32::post_quit_message(0);
 }
@@ -259,8 +380,8 @@ unsafe extern "win64" fn wnd_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -
                 if kind == "nav_starting" || kind == "source" {
                     let uri = moteur::text(&ev, "uri");
                     crate::trace!("connexion au compte : {kind} {}", shape(&uri));
-                    if let Some(ok) = outcome(&uri) {
-                        finish(hwnd, ok);
+                    if let Some(r) = outcome(&uri) {
+                        finish(hwnd, r.ok());
                         break;
                     }
                 }
@@ -280,7 +401,7 @@ unsafe extern "win64" fn wnd_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -
         }
         WM_CLOSE => {
             if lock().iter().any(|p| p.hwnd == hwnd) {
-                finish(hwnd, false);
+                finish(hwnd, None);
             } else {
                 super::user32::destroy_window(hwnd);
             }
@@ -301,8 +422,22 @@ mod tests {
             "https://login.live.com/oauth20_authorize.srf?client_id=0000000040170455&response_type=code&redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf"
         ));
         assert!(url.ends_with("&scope=service%3A%3Assl.live.com%3A%3AMBI_SSL"));
-        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?code=M.1&lc=1036"), Some(true));
-        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?error=access_denied"), Some(false));
+        assert_eq!(
+            outcome("https://login.live.com/oauth20_desktop.srf?code=M.C5_a%2Db&lc=1036"),
+            Some(Ok("M.C5_a-b".to_string()))
+        );
+        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?error=access_denied"), Some(Err(())));
+        assert_eq!(
+            token_body("abc", "M.x/y"),
+            "client_id=abc&code=M.x%2Fy&grant_type=authorization_code&redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf"
+        );
+        assert_eq!(
+            read_token_reply(r#"{"token_type":"bearer","expires_in":3600,"access_token":"EwA","user_id":"u1"}"#),
+            Ok(("EwA".to_string(), "u1".to_string()))
+        );
+        assert!(read_token_reply(r#"{"error":"invalid_grant","error_description":"bad"}"#)
+            .unwrap_err()
+            .contains("invalid_grant"));
         assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?lc=1036"), None);
         assert_eq!(outcome("https://login.live.com/oauth20_authorize.srf?code=x"), None);
     }

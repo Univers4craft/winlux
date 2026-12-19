@@ -563,7 +563,8 @@ unsafe fn token_for_window(
     // Fenêtre de connexion au compte Microsoft (Forgejo #556).
     if let Some((scope, client)) = super::winrt_wam_objets::request_info(req) {
         let op = new_pending_op(super::winrt_wam_objets::generic().op_token);
-        if super::winrt_wam_fenetre::open(hwnd, &client, &scope, op) {
+        let provider = super::winrt_wam_objets::request_provider(req).unwrap_or(0);
+        if super::winrt_wam_fenetre::open(hwnd, provider, &client, &scope, op) {
             note(format!("{call} → fenêtre de connexion ouverte"));
             let hr = op_qi(op as *mut Op, riid, out);
             op_release(op as *mut Op);
