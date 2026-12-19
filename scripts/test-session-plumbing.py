@@ -34,6 +34,8 @@ for name in ("rfkill", "mesa-utils", "at-spi2-core", "upower", "blueman"):
 check("libfuse2t64" in packages, "paquet libfuse2t64 absent de l'image")
 required = runpy.run_path(str(HERE / "prepare-apt-base.py"), run_name="winlux_test")["DESKTOP_REQUIRED"]
 check("libfuse2t64" in required, "winlux-desktop ne dépend pas de libfuse2t64")
+check("chmod 0666 /dev/fuse" in (HERE / "build-live-iso.sh").read_text(),
+      "/dev/fuse reste réservé à root après mdev -s : les AppImage ne se montent pas")
 
 rule = [line for line in RULE.read_text().splitlines() if line and not line.startswith("#")]
 check(len(rule) == 1, "60-winlux-rfkill.rules doit tenir en une règle")

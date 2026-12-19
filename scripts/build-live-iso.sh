@@ -733,6 +733,10 @@ fi
 /bin/busybox mdev -s 2>/dev/null || true
 /usr/bin/udevadm trigger --action=add 2>/dev/null || true
 /usr/bin/udevadm settle --timeout=3 2>/dev/null || true
+# mdev -s recrée /dev/fuse en 0660 root:root, et udev ne réapplique pas sa
+# règle static_node (0666) : sans ce droit, les AppImage téléchargées ne se
+# montent pas sous le compte de l'utilisateur (#395).
+test -c /dev/fuse && /bin/busybox chmod 0666 /dev/fuse
 boot_mark drivers
 # Partitions supplémentaires choisies à l'installation (/home, swap…).
 if test -s /etc/fstab; then
