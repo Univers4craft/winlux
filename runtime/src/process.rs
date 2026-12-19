@@ -169,7 +169,7 @@ pub fn last_error() -> u32 {
 #[cfg(test)]
 pub struct TestTeb {
     previous: usize,
-    _bytes: Box<[u8; 4096]>,
+    _bytes: Box<[u8]>,
 }
 #[cfg(test)]
 impl Drop for TestTeb {
@@ -180,7 +180,9 @@ impl Drop for TestTeb {
 #[cfg(test)]
 pub fn test_teb() -> TestTeb {
     let previous = teb();
-    let mut bytes = Box::new([0u8; 4096]);
+    // Taille d'un vrai TEB : les emplacements TLS sont en 0x1480 et le
+    // pointeur d'expansion en 0x1780, au-delà des 4 premiers Kio (#456).
+    let mut bytes = vec![0u8; TEB_SIZE].into_boxed_slice();
     let base = bytes.as_mut_ptr() as usize;
     unsafe {
         *((base + 0x30) as *mut usize) = base;
