@@ -191,18 +191,6 @@ pub fn statics(c: &Call, class: &str) -> Option<i32> {
     let name = c.method.name;
     let n = c.method.params.len();
     match (class, name) {
-        // Deferral(handler) : Complete() appelle le délégué une fois.
-        ("Windows.Foundation.Deferral", "Create") => {
-            let o = super::new_instance("Windows.Foundation.Deferral", 0);
-            let h = c.raw(0) as usize;
-            if h != 0 {
-                unsafe { super::add_ref(h) };
-                o.set_prop("@handler", Val::Obj(h));
-            }
-            let r = c.out_obj(n - 1, o.default_ptr());
-            unsafe { super::release(o.default_ptr()) };
-            Some(r)
-        }
         ("Windows.Storage.StorageFile", "GetFileFromPathAsync" | "GetFileFromApplicationUriAsync") => {
             let path = if name == "GetFileFromPathAsync" {
                 // React Native passe « file:///C:\… » : le préfixe est

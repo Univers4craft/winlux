@@ -334,3 +334,35 @@ fn setvalue_sur_une_propriete_integree_sans_valeur() {
     classes::dp_set_for_tests(grid, dp.default_ptr(), Val::Obj(0));
     classes::dp_set_for_tests(grid, dp.default_ptr(), Val::Raw(vec![1, 0, 0, 0]));
 }
+
+static DONE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+unsafe extern "win64" fn done_invoke(_this: usize) -> i32 {
+    DONE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    0
+}
+
+/// Forgejo #464 : Deferral(handler) par sa fabrique d'activation, puis
+/// Complete() appelle le délégué une seule fois.
+#[test]
+fn report_appelle_son_delegue() {
+    unsafe {
+        let iface = "Windows.Foundation.IDeferralFactory";
+        let iid = table::get().iface(iface).unwrap().iid;
+        let mut f = 0usize;
+        assert_eq!(activation_factory("Windows.Foundation.Deferral", &iid as *const Guid as *const u8, &mut f), Some(0));
+        let vt: &'static [usize; 4] = Box::leak(Box::new([cb_qi as usize, cb_ref as usize, cb_ref as usize, done_invoke as usize]));
+        let handler = Box::leak(Box::new(vt.as_ptr())) as *mut *const usize as usize;
+        let create: unsafe extern "win64" fn(usize, usize, *mut usize) -> i32 =
+            std::mem::transmute(slot(f, method_slot(iface, "Create")));
+        let mut d = 0usize;
+        assert_eq!(create(f, handler, &mut d), 0);
+        assert_ne!(d, 0);
+        let complete: unsafe extern "win64" fn(usize) -> i32 =
+            std::mem::transmute(slot(d, method_slot("Windows.Foundation.IDeferral", "Complete")));
+        assert_eq!(complete(d), 0);
+        assert_eq!(complete(d), 0);
+        assert_eq!(DONE.load(std::sync::atomic::Ordering::SeqCst), 1);
+        rel(d);
+    }
+}

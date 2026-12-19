@@ -419,6 +419,17 @@ fn created(class: &str, o: &'static Obj, c: &Call, args: usize) {
     if args == 0 {
         return;
     }
+    // Deferral(handler) : IDeferralFactory est la fabrique d'activation de
+    // la classe, l'appel arrive donc ici. Complete() appelle le délégué
+    // gardé (Forgejo #464).
+    if class == "Windows.Foundation.Deferral" {
+        let h = c.raw(0) as usize;
+        if h != 0 {
+            unsafe { super::add_ref(h) };
+            o.set_prop("@handler", Val::Obj(h));
+        }
+        return;
+    }
     // CreateInstanceWithColor(color), CreateWithUriAndKind(…) : les
     // arguments deviennent les propriétés nommées dans le nom de méthode.
     let rest = ["CreateInstanceWith", "CreateWith"]
@@ -499,6 +510,48 @@ fn statics(c: &Call, class: &str) -> Option<i32> {
         return Some(r);
     }
     match (class, c.method.name) {
+        // XamlReader.Load(xaml) : petit balisage lu par Winlux (Forgejo #472).
+        ("Windows.UI.Xaml.Markup.XamlReader", "Load" | "LoadWithInitialTemplateValidation") => {
+            let text = c.value(0).text();
+            match super::reader::load(&text) {
+                Some(p) => {
+                    let r = c.out_obj(1, p);
+                    unsafe { super::release(p) };
+                    Some(r)
+                }
+                None => {
+                    crate::log_warn!("xaml", "XamlReader.Load : balisage non lu « {} »", text.chars().take(300).collect::<String>());
+                    Some(0x8000_4005u32 as i32) // E_FAIL
+                }
+            }
+        }
+        // FontWeights.Xxx : FontWeight { UInt16 Weight }, valeurs de la
+        // documentation publique de Windows.UI.Text.FontWeights (Forgejo #474).
+        ("Windows.UI.Text.FontWeights", n) if n.starts_with("get_") => {
+            let w: u16 = match &n[4..] {
+                "Thin" => 100,
+                "ExtraLight" => 200,
+                "Light" => 300,
+                "SemiLight" => 350,
+                "Normal" => 400,
+                "Medium" => 500,
+                "SemiBold" => 600,
+                "Bold" => 700,
+                "ExtraBold" => 800,
+                "Black" => 900,
+                "ExtraBlack" => 950,
+                _ => return None,
+            };
+            Some(c.out_raw(0, &w.to_le_bytes()))
+        }
+        // Windows.UI.Colors.Xxx : Color { A, R, G, B } (Forgejo #466).
+        ("Windows.UI.Colors", n) if n.starts_with("get_") => {
+            super::colors::named(&n[4..]).map(|argb| c.out_raw(0, &argb))
+        }
+        ("Windows.UI.ColorHelper", "FromArgb") => {
+            let argb = [c.raw(0) as u8, c.raw(1) as u8, c.raw(2) as u8, c.raw(3) as u8];
+            Some(c.out_raw(4, &argb))
+        }
         // Rect vide : X et Y à +∞, largeur et hauteur à −∞ (Learn,
         // RectHelper.Empty).
         // Arbre visuel : pas encore de parents tenus (l'îlot n'a pas de

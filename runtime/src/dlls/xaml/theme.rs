@@ -7,7 +7,7 @@
 use super::{new_instance, Val};
 
 /// Couleur ARGB pour un nom de ressource, d'après les mots qu'il contient.
-fn color_for(name: &str) -> [u8; 4] {
+pub(crate) fn color_for(name: &str) -> [u8; 4] {
     let n = name.to_ascii_lowercase();
     let has = |w: &str| n.contains(w);
     if has("transparent") {

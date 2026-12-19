@@ -31,7 +31,8 @@
   - [ ] Rendu complet (images, bordures, polices) puis saisie.
   - [x] Requête réseau de FileSyncSessions envoyée et lue : `WINHTTP_OPTION_PROXY` en accès direct (Forgejo #455), `WINHTTP_OPTION_CLIENT_CERT_CONTEXT` sans certificat et rappels asynchrones sur un fil complet avec ses blocs TLS (Forgejo #458).
   - [x] Tous les îlots XAML redessinés après un changement de l'arbre, `IVector.Insert` compris (Forgejo #463).
-  - [ ] OneDrive reste sur son cercle de chargement après la requête : trouver ce qu'il attend.
+  - [x] OneDrive quitte son cercle de chargement : `Deferral` créé par sa fabrique d'activation garde son délégué (Forgejo #464), couleurs nommées `Windows.UI.Colors` et `ColorHelper` (Forgejo #466), `XamlReader.Load` pour les dictionnaires de pinceaux (Forgejo #472), `FontWeights` (Forgejo #474).
+  - [ ] Page suivante de OneDrive construite par React Native : la dessiner (textes, images, boutons).
   - [ ] WebView2 maison (`webview2.rs`, `scripts/winlux-webview.py`) adapté pour la page de connexion de OneDrive (décision de damien du 18/12/2026 : pas de runtime Microsoft).
 - [x] **Localisation multilingue** : Module i18n (locale.rs) avec 150 chaînes en FR/EN/ES/DE. Page Localisation dans Paramètres (langue, clavier, fuseau horaire).
 - [x] **Interface multilingue** : Remplacement des chaînes françaises par `tr()` dans desktop.rs, explorer.rs, wm.rs, settings.rs.

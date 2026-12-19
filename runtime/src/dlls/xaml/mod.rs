@@ -27,6 +27,8 @@
 
 pub mod classes;
 pub mod storage;
+pub mod colors;
+pub mod reader;
 pub mod theme;
 pub mod render;
 pub mod table;

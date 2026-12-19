@@ -336,6 +336,15 @@ unsafe fn paint(hdc: usize, p: usize, parent: Area, depth: u32) {
     const UE: &str = "Windows.UI.Xaml.UIElement";
     // Visibility.Collapsed = 1.
     if value(o, UE, "Visibility").and_then(|v| v.as_raw_u64()) == Some(1) {
+        if tree_trace() {
+            eprintln!(
+                "winlux[xaml/dessin] {:indent$}{} replié, enfants {}",
+                "",
+                o.class,
+                visual_children(p).len(),
+                indent = depth as usize * 2
+            );
+        }
         return;
     }
     let left = num(o, "Windows.UI.Xaml.Controls.Canvas", "Left").unwrap_or(0.0);

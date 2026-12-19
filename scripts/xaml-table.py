@@ -77,7 +77,12 @@ SCOPE = ("Windows.UI.Xaml", "Windows.UI.Core.", "Microsoft.UI.Xaml",
          "Windows.Globalization.ApplicationLanguages",
          "Windows.Globalization.IApplicationLanguagesStatics",
          "Windows.Foundation.Deferral", "Windows.Foundation.IDeferral",
-         "Windows.Foundation.DeferralCompletedHandler")
+         "Windows.Foundation.DeferralCompletedHandler",
+         # Couleurs nommées et ColorHelper (react-native-svg de OneDrive).
+         "Windows.UI.Colors", "Windows.UI.IColorsStatics",
+         "Windows.UI.ColorHelper", "Windows.UI.IColorHelperStatics",
+         # Graisses nommées (FontWeights.Bold…) du texte de React Native.
+         "Windows.UI.Text.FontWeights", "Windows.UI.Text.IFontWeightsStatics")
 
 FOUNDATION_STRUCTS = {
     "Windows.Foundation.Point": 8, "Windows.Foundation.Size": 8, "Windows.Foundation.Rect": 16,
