@@ -16,17 +16,11 @@ quick=0 filter=
 for argument in "$@"; do
     case "$argument" in --rapide) quick=1 ;; *) filter=$argument ;; esac
 done
-# Jamais sur l'écran de la session : avec DISPLAY, des tests Rust (boîte de
-# tâche, boîte Ouvrir) ouvraient de vraies fenêtres sur le bureau du
-# développeur et attendaient un clic. La suite se relance dans son propre
-# serveur X virtuel (xvfb-run), ou sans affichage si xvfb-run manque.
-unset WAYLAND_DISPLAY
-if [ -z "${WINLUX_TEST_ALL_XVFB:-}" ]; then
-    if command -v xvfb-run >/dev/null 2>&1; then
-        WINLUX_TEST_ALL_XVFB=1 exec xvfb-run -a -s "-screen 0 1920x1080x24" sh "$0" "$@"
-    fi
-    unset DISPLAY
-fi
+# Jamais sur l'écran de la session, et comme en CI, sans affichage : avec
+# DISPLAY, des tests Rust (boîte de tâche, boîte Ouvrir) ouvraient de vraies
+# fenêtres sur le bureau du développeur et attendaient un clic. Les étapes
+# graphiques lancent leur propre serveur X (xvfb-run).
+unset DISPLAY WAYLAND_DISPLAY
 logs=$(mktemp -d "${TMPDIR:-/tmp}/winlux-tests.XXXXXX")
 passed=0 failed=0 skipped=0
 failures= skips=

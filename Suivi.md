@@ -143,7 +143,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
-- [x] `scripts/test-all.sh` ne tourne jamais sur l'écran de la session : il se relance sous `xvfb-run` (ou sans `DISPLAY`) : lancé depuis un bureau, `cargo test` restait bloqué sur deux boîtes (tâche, Ouvrir) ouvertes pour de vrai.
+- [x] `scripts/test-all.sh` ne tourne jamais sur l'écran de la session : `DISPLAY` est retiré, comme en CI : lancé depuis un bureau, `cargo test` restait bloqué sur deux boîtes (tâche, Ouvrir) ouvertes pour de vrai.
 - [x] CI : « Captures d'écran » ne reste plus bloquée sur `xfce4-panel -r` (Forgejo #186) : 15 s au plus dans `winlux-control.sh`, faux `xfce4-panel` et délai dans `test-taskbar-icons.py`, délai de 180 s par alignement dans `test-taskbar-redesign.py` (machine chargée).
 - [x] CI sur le Forgejo : les étapes `upload-artifact@v4` (ci.yml, release.yml, site.yml, apt-base.yml) faisaient échouer la tâche (GHESNotSupportedError) ; hors de GitHub, elles sont facultatives (`continue-on-error`). `tests-302.yml` ne tourne pas sur GitHub (aucun runner linux302).
 - [x] Workflow de la suite du 302 déplacé dans `.github/workflows/tests-302.yml` : un dossier `.forgejo/workflows` fait ignorer `.github/workflows` par Forgejo, ci.yml et release.yml ne tournaient plus sur la branche.
