@@ -215,6 +215,8 @@ struct Ctl {
     check: u32,
     pressed: bool,
     focused: bool,
+    /// Marges du texte posées par BCM_SETTEXTMARGIN (gauche, haut, droite, bas).
+    text_margin: Option<[i32; 4]>,
     // Champ de saisie (EDIT, partie éditable d'une COMBOBOX)
     edit: EditState,
     // Liste (LISTBOX, liste d'une COMBOBOX)
@@ -245,6 +247,7 @@ impl Ctl {
             check: 0,
             pressed: false,
             focused: false,
+            text_margin: None,
             edit: EditState {
                 limit: 30_000,
                 ..EditState::default()
@@ -874,6 +877,14 @@ const BS_GROUPBOX: u32 = 0x7;
 const BS_AUTORADIOBUTTON: u32 = 0x9;
 const BS_OWNERDRAW: u32 = 0xB;
 const BS_LEFTTEXT: u32 = 0x20;
+const BS_LEFT: u32 = 0x100;
+const BS_RIGHT: u32 = 0x200;
+const BS_MULTILINE: u32 = 0x2000;
+const BCM_GETIDEALSIZE: u32 = 0x1601;
+const BCM_SETTEXTMARGIN: u32 = 0x1604;
+const BCM_GETTEXTMARGIN: u32 = 0x1605;
+/// Marges du texte d'un bouton poussoir quand le programme n'en pose pas.
+const BUTTON_TEXT_MARGIN: [i32; 4] = [8, 3, 8, 3];
 const BS_NOTIFY: u32 = 0x4000;
 
 /// Contrôle de fond qui en entoure d'autres : cadre de groupe, onglets,
@@ -1050,7 +1061,72 @@ fn paint_button(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
         };
         p.frame(f, if default { FIELD } else { TEXT });
     }
+    let st = style(hwnd);
+    if st & BS_MULTILINE != 0 {
+        // BS_MULTILINE : retours à la ligne du libellé respectés et lignes
+        // trop longues coupées aux mots, bloc centré verticalement. Le
+        // lien de commande de TaskDialog sépare ainsi son titre de sa note.
+        let m = c.text_margin.unwrap_or(BUTTON_TEXT_MARGIN);
+        let inner = Rect {
+            left: r.left + m[0],
+            top: r.top + m[1],
+            right: r.right - m[2],
+            bottom: r.bottom - m[3],
+        };
+        let lines = wrap(p.font, &label, inner.width());
+        let lh = line_height(p.font);
+        let total = lh * lines.len() as i32;
+        let mut y = inner.top + ((inner.height() - total) / 2).max(0);
+        let align = if st & (BS_LEFT | BS_RIGHT) == BS_LEFT {
+            0
+        } else if st & (BS_LEFT | BS_RIGHT) == BS_RIGHT {
+            2
+        } else {
+            1
+        };
+        for line in lines {
+            if y >= inner.bottom {
+                break;
+            }
+            p.text(Rect::from_size(inner.left, y, inner.width(), lh), &line, text, align);
+            y += lh;
+        }
+        return;
+    }
     p.text(r, &label, text, 1);
+}
+
+/// Taille idéale d'un bouton (BCM_GETIDEALSIZE) : celle qui contient son
+/// libellé, dans sa police, avec ses marges. Les programmes s'en servent
+/// pour poser leurs boutons ; rendue nulle, elle les écrasait à quelques
+/// pixels (installateur de SumatraPDF).
+fn button_ideal_size(hwnd: usize) -> (i32, i32) {
+    let c = snapshot(hwnd);
+    let font = c.as_ref().map(font_of).unwrap_or_else(|| gdi32::get_stock_object(17));
+    let label = strip_prefix(&title(hwnd));
+    let lh = line_height(font);
+    let lines: Vec<&str> = if label.is_empty() {
+        Vec::new()
+    } else {
+        label.split('\n').collect()
+    };
+    let text_w = lines
+        .iter()
+        .map(|l| measure(font, l.trim_end_matches('\r')).0)
+        .max()
+        .unwrap_or(0);
+    let text_h = lh * lines.len().max(1) as i32;
+    let t = button_type(hwnd);
+    if is_check_like(t) || is_radio(t) {
+        // Case de 13 pixels, 3 pixels d'écart, comme le dessin ci-dessus.
+        return (13 + 3 + text_w + 2, text_h.max(13) + 2);
+    }
+    if t == BS_GROUPBOX {
+        return (text_w + 16, text_h + 8);
+    }
+    let m = c.and_then(|c| c.text_margin).unwrap_or(BUTTON_TEXT_MARGIN);
+    // Bordure d'un pixel de chaque côté autour des marges.
+    (text_w + m[0] + m[2] + 2, text_h + m[1] + m[3] + 2 + 4)
 }
 
 /// Coche les boutons radio d'un groupe : `hwnd` coché, les autres boutons
@@ -1142,6 +1218,37 @@ unsafe fn button_proc_impl(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Optio
             Some(0)
         }
         0x00F6 | 0x00F7 => Some(0), // BM_GETIMAGE / BM_SETIMAGE
+        BCM_GETIDEALSIZE => {
+            // lParam : SIZE*. Rend TRUE.
+            if lp == 0 {
+                return Some(0);
+            }
+            let (cx, cy) = button_ideal_size(hwnd);
+            let size = lp as *mut i32;
+            std::ptr::write_unaligned(size, cx);
+            std::ptr::write_unaligned(size.add(1), cy);
+            Some(1)
+        }
+        BCM_SETTEXTMARGIN | BCM_GETTEXTMARGIN => {
+            // lParam : RECT* (gauche, haut, droite, bas). Rend TRUE.
+            if lp == 0 {
+                return Some(0);
+            }
+            let rect = lp as *mut i32;
+            if msg == BCM_SETTEXTMARGIN {
+                let m = [0, 1, 2, 3].map(|i| std::ptr::read_unaligned(rect.add(i)));
+                with_ctl(hwnd, |c| c.text_margin = Some(m));
+                invalidate(hwnd);
+            } else {
+                let m = with_ctl(hwnd, |c| c.text_margin)
+                    .flatten()
+                    .unwrap_or(BUTTON_TEXT_MARGIN);
+                for (i, v) in m.into_iter().enumerate() {
+                    std::ptr::write_unaligned(rect.add(i), v);
+                }
+            }
+            Some(1)
+        }
         WM_GETDLGCODE => Some(match t {
             BS_DEFPUSHBUTTON => DLGC_BUTTON | DLGC_DEFPUSHBUTTON,
             BS_GROUPBOX => DLGC_STATIC,
