@@ -1458,8 +1458,6 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "DeleteProcThreadAttributeList" => fn DeleteProcThreadAttributeList,
         "FreeLibraryAndExitThread" => fn FreeLibraryAndExitThread,
         "GenerateConsoleCtrlEvent" => fn GenerateConsoleCtrlEvent,
-        "ReadFileEx" => fn fail_not_supported,
-        "WriteFileEx" => fn fail_not_supported,
         "OpenFileById" => fn fail_no_more_files,
         "FindFirstVolumeW" => fn fail_no_more_files,
         "FindNextVolumeW" => fn fail_not_supported,
