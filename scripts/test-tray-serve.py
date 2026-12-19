@@ -12,7 +12,9 @@ Vérifie que :
   5. les sorties d'une session précédente sont effacées au démarrage du
      service (contrepoids faux au démarrage, #602), et rien n'est servi
      pendant le lancement de la barre ;
-  6. le lecteur est bien plus rapide qu'un calcul en Python (mesure indicative).
+  6. le lecteur est bien plus rapide qu'un calcul en Python (mesure indicative) ;
+  7. la barre trouvée est gardée d'un tour à l'autre : /proc n'est reparcouru
+     que si elle disparaît ou toutes les PANEL_RESCAN secondes (#381).
 """
 
 import os
@@ -128,6 +130,24 @@ with tempfile.TemporaryDirectory() as directory:
     # Service mort (pid d'un processus disparu) : calcul direct.
     result = subprocess.run(reader + ["status"], env=env, capture_output=True, text=True)
     ok(result.stdout == "direct status\n", "lecteur : service mort → calcul direct")
+
+# 7. Barre gardée d'un tour à l'autre (#381) : un parcours de /proc par
+# seconde coûtait l'essentiel du temps du service au repos.
+module = runpy.run_path(str(SCRIPTS / "winlux-tray.py"), run_name="winlux_tray_cache")
+panel_pid = module["_panel_pid"]
+scans, alive_pids = [], {4242}
+panel_pid.__globals__["_scan_panel_pid"] = lambda: scans.append(1) or (4242 if 4242 in alive_pids else None)
+panel_pid.__globals__["_panel_alive"] = lambda pid: pid in alive_pids
+now = [0.0]
+for _ in range(10):
+    found = panel_pid(clock=lambda: now[0])
+    now[0] += 1
+ok(found == 4242 and len(scans) == 1, f"barre : un seul parcours de /proc en 10 tours ({len(scans)})")
+now[0] = 20.0
+panel_pid(clock=lambda: now[0])
+ok(len(scans) == 2, "barre : nouveau parcours après PANEL_RESCAN secondes")
+alive_pids.clear()
+ok(panel_pid(clock=lambda: now[0] + 1) is None and len(scans) == 3, "barre disparue : /proc reparcouru aussitôt")
 
 if failures:
     print(f"{len(failures)} échec(s)")

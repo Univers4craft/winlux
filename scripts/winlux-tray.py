@@ -771,7 +771,36 @@ def output_directory():
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "winlux/tray-out"
 
 
-def _panel_pid():
+_PANEL_SEEN = []  # (pid, instant du dernier parcours complet de /proc)
+PANEL_RESCAN = 15  # secondes entre deux parcours complets quand la barre vit
+
+
+def _panel_alive(pid):
+    try:
+        return Path(f"/proc/{pid}/comm").read_text().strip() == "xfce4-panel"
+    except OSError:
+        return False
+
+
+def _panel_pid(clock=time.monotonic):
+    """xfce4-panel le plus récent du compte, gardé d'un tour à l'autre.
+
+    Le service le demande chaque seconde : relire le nom de tous les
+    processus à chaque tour coûtait l'essentiel de son temps au repos (#381).
+    La barre trouvée est seulement vérifiée ; /proc n'est reparcouru que si
+    elle a disparu ou toutes les PANEL_RESCAN secondes (barre relancée
+    pendant que l'ancienne vit encore)."""
+    now = clock()
+    if _PANEL_SEEN:
+        pid, scanned = _PANEL_SEEN[0]
+        if now - scanned < PANEL_RESCAN and _panel_alive(pid):
+            return pid
+    pid = _scan_panel_pid()
+    _PANEL_SEEN[:] = [(pid, now)] if pid is not None else []
+    return pid
+
+
+def _scan_panel_pid():
     """xfce4-panel le plus récent du compte (son âge remplace celui du greffon).
 
     Le plus récent : une barre relancée, ou une ancienne pas encore éteinte,
