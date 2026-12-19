@@ -380,6 +380,7 @@ def revoke_open(keep_uid):
         # Tours épuisés (par exemple une avalanche de processus pour faire
         # durer le gel) : rien n'est laissé ouvert, chaque processus d'un
         # autre compte qui tient encore un appareil du siège est arrêté.
+        left = []
         for _sweep in range(10):
             left = [h for h in holders(paths) if others(h[1]) and not os.path.basename(h[3]).startswith("js")]
             left = [h for h in left if not (os.path.basename(h[3]).startswith("event") and revoked(h[0], h[2]))]
@@ -444,7 +445,8 @@ def revoke_open(keep_uid):
                     os.close(pidfd)
                 end_watchdog(guard)
                 done.append(f"arrêté (dernier recours) {len(pidfds)} processus de uid={u}, siège_à={keep_uid}")
-        done.append("erreur : tours épuisés, processus restants arrêtés")
+        if left:
+            done.append("erreur : tours épuisés, processus restants arrêtés")
     return done
 
 
