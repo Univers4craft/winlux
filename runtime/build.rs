@@ -160,7 +160,12 @@ fn classify(ty: &str, aliases: &HashMap<String, String>, depth: u32) -> char {
 fn build_commit(manifest: &Path) {
     println!("cargo:rerun-if-env-changed=WINLUX_COMMIT");
     let git = |args: &[&str]| -> Option<String> {
+        // safe.directory : construit sous un autre compte que celui à qui
+        // appartient l'arbre (sudo, conteneur), git refusait le dépôt
+        // (« dubious ownership ») et le commit devenait « inconnu » (#398).
         let out = std::process::Command::new("git")
+            .arg("-c")
+            .arg("safe.directory=*")
             .arg("-C")
             .arg(manifest)
             .args(args)

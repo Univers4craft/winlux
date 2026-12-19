@@ -55,7 +55,15 @@ if test "$scope" = system; then
     runtime="$stage/usr/bin/winlux"
     action=reboot
 else
-    test -x "$runtime" || cargo build --release -p winlux --manifest-path "$root/Cargo.toml"
+    if ! test -x "$runtime"; then
+        cargo build --release -p winlux --manifest-path "$root/Cargo.toml"
+        # Une mise à jour doit dire de quel commit elle vient (#398).
+        case "$("$runtime" --version 2>/dev/null)" in
+            *"(commit inconnu)"*|"")
+                echo "build: le commit de construction est inconnu (pas de dépôt git lisible). Relancez avec WINLUX_COMMIT=<commit>." >&2
+                exit 1 ;;
+        esac
+    fi
     action=restart-session
     components=runtime,updater
 fi
