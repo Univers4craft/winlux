@@ -41,6 +41,7 @@ mod crt;
 mod cxx;
 mod dispcall;
 mod fiber;
+mod jobs;
 mod kernel;
 
 /// VirtualQuery à la disposition x86 (MEMORY_BASIC_INFORMATION de 28
@@ -1591,6 +1592,14 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
         ),
         "IsWow64Process" if kernel => (kernel::is_wow64_process as *const () as usize, "ii>i"),
         "IsWow64Process2" if kernel => (kernel::is_wow64_process2 as *const () as usize, "iii>i"),
+        "SetInformationJobObject" if kernel => (
+            jobs::set_information_job_object as *const () as usize,
+            "iiii>i",
+        ),
+        "QueryInformationJobObject" if kernel => (
+            jobs::query_information_job_object as *const () as usize,
+            "iiiii>i",
+        ),
         "_except_handler3" if crt => (seh::except_handler3 as *const () as usize, "iiii>i"),
         "_except_handler4_common" if crt => (
             seh::except_handler4_common as *const () as usize,
