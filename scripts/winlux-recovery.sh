@@ -191,6 +191,10 @@ reset_pc() {
     fi
 }
 
+# Ctrl+C ne quitte pas le menu (#235) : derrière lui, l'initramfs ou l'init
+# reprend la main et il ne doit pas en sortir une console root.
+trap '' INT QUIT TSTP
+
 # Arrivé ici par « Redémarrer sur le menu de secours » : une seule fois.
 rm -f /boot/winlux-next-recovery 2>/dev/null
 

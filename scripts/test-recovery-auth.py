@@ -80,6 +80,25 @@ with tempfile.TemporaryDirectory(prefix="recovery-auth.") as temporary:
     assert "[root]" in menu_run("\nracine\n") and "SHELL" in menu_run("\nracine\n"), "Enter picks the first administrator"
     print("recovery menu: terminal and reset only after an administrator password")
 
+# The initramfs around the menu: no way out to a root shell without winlux.debug=1.
+menu = (ROOT / "scripts/winlux-recovery.sh").read_text(encoding="utf-8")
+assert "trap '' INT QUIT TSTP" in menu, "Ctrl+C does not leave the menu"
+live = (ROOT / "scripts/winlux-live-init.sh").read_text(encoding="utf-8")
+fail = live[live.index("fail() {"):live.index("\n}\n", live.index("fail() {"))]
+assert "winlux.debug=1" in fail and fail.index("winlux.debug=1") < fail.index('exec "$B" sh')
+recovery = live[live.index('if test "$recovery" = 1; then'):]
+recovery = recovery[:recovery.index("\nelse\n")]
+after_menu = recovery[recovery.index("winlux-recovery.sh\n"):]
+assert after_menu.splitlines()[1].strip() == '"$B" sync' and after_menu.splitlines()[2].strip() == '"$B" reboot -f', \
+    "the machine restarts when the menu ends"
+assert "trap '' INT QUIT TSTP" in recovery
+assert '2) test "$debug" = 1 &&' in recovery and "read -r choice || choice=3" in recovery
+import re
+for line in live.splitlines():
+    if re.search(r'(^|[;{] *)"\$B" sh\b', line.strip()) or line.strip().startswith('exec "$B" sh'):
+        assert "debug" in line or 'exec "$B" sh; fi' in line, line
+print("initramfs: no console after the menu, Ctrl+C ignored, failures keep a message (shell with winlux.debug=1)")
+
 build = (ROOT / "scripts/build-live-iso.sh").read_text(encoding="utf-8")
 assert 'install -m 755 "$root/scripts/winlux-recovery-auth.py" "$stage/usr/bin/winlux-recovery-auth"' in build
 print("test-recovery-auth : OK")
