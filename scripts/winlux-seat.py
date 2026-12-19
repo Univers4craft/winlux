@@ -419,6 +419,23 @@ def revoke_open(keep_uid):
                 if kill_holder(pid, fd, target, others):
                     done.append(f"arrêté (tours épuisés) pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}")
             time.sleep(0.1)
+        else:
+            # Dernier recours, d'un bloc : pour chaque compte qui tient encore
+            # un appareil, un processus à son uid envoie SIGKILL à tous ses
+            # processus (kill(-1)), forks compris. Sa session en arrière-plan
+            # est perdue ; c'est le prix d'une avalanche de processus.
+            for u in sorted({u for h in left for u in others(h[1])}):
+                child = os.fork()
+                if child == 0:
+                    try:
+                        os.setgroups([])
+                        os.setresgid(65534, 65534, 65534)
+                        os.setresuid(u, u, u)
+                        os.kill(-1, signal.SIGKILL)
+                    finally:
+                        os._exit(0)
+                os.waitpid(child, 0)
+                done.append(f"arrêté (dernier recours) tous les processus de uid={u}")
         done.append("erreur : tours épuisés, processus restants arrêtés")
     return done
 
@@ -470,11 +487,15 @@ def revoked(pid, fd):
 def apply(uid):
     """Le siège à ce compte (None : à personne) sur tous les appareils."""
     save(None)
+    # D'abord plus personne, puis la révocation de ce qui est ouvert, et
+    # seulement ensuite le nouveau compte.
     for path in devices():
         clear(path)
-        if uid is not None:
+    lines = revoke_open(uid)
+    if uid is not None:
+        for path in devices():
             give(path, uid)
-    for line in revoke_open(uid):
+    for line in lines:
         print(f"winlux-seat : {line}", file=sys.stderr)
         try:
             with open(STATE_DIR / "seat.log", "a") as log:
