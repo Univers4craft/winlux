@@ -308,6 +308,8 @@ jobs:
         run: python3 -B scripts/test-installer-drivers.py
       - name: Vérifier la date, l'heure et le fuseau dès l'installation
         run: python3 -B scripts/test-installer-time.py
+      - name: Vérifier le libellé du clavier canadien de l'installeur
+        run: python3 -B scripts/test-installer-keyboard-labels.py
       - name: Vérifier l'entrée de démarrage UEFI « Winlux » (NVRAM) en plus du chemin de secours
         run: python3 -B scripts/test-efi-boot-entry.py
 
