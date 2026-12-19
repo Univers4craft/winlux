@@ -932,6 +932,17 @@ fn builtins() -> &'static Vec<Builtin> {
                 exports: Exports::new(),
                 handle: 0,
             },
+            // Boîtes OLE et HTTP Server API (LibreOffice) : lot_f_divers.
+            Builtin {
+                name: "oledlg",
+                exports: Exports::new(),
+                handle: 0,
+            },
+            Builtin {
+                name: "httpapi",
+                exports: Exports::new(),
+                handle: 0,
+            },
             Builtin {
                 name: "mf",
                 exports: mfplat::exports(),
