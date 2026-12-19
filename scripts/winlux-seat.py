@@ -658,7 +658,10 @@ def mappers(paths, keep_uid):
     appareil non révocable projeté en mémoire : un tampon de capture ALSA
     projeté puis le descripteur fermé continue de recevoir le micro sans
     apparaître dans /proc/<pid>/fd (#336)."""
-    ids = node_ids(paths)
+    return mappers_of(node_ids(paths), keep_uid)
+
+
+def mappers_of(ids, keep_uid):
     found = []
     if not ids:
         return found
@@ -683,12 +686,14 @@ def stop_mappers(keep_uid):
     if ROOT:
         return [], []
     lines = []
-    ids = node_ids(devices())
     for _round in range(10):
+        # Mêmes identités pour l'examen et la revérification, relues à
+        # chaque tour (appareil branché entre-temps).
+        ids = node_ids(devices())
         stopped = {}
         for _scan in range(100):
             fresh = 0
-            for pid, _uids, _target in mappers(devices(), keep_uid):
+            for pid, _uids, _target in mappers_of(ids, keep_uid):
                 if pid in stopped:
                     continue
                 try:
@@ -717,7 +722,11 @@ def stop_mappers(keep_uid):
             finally:
                 os.close(pidfd)
         if not stopped:
-            return lines, []
+            # Rien d'arrêté : vrai seulement si un nouvel examen ne trouve
+            # plus rien ; sinon, le dernier recours ci-dessous.
+            if not mappers(devices(), keep_uid):
+                return lines, []
+            break
         time.sleep(0.1)
     left = mappers(devices(), keep_uid)
     if left:
