@@ -7,9 +7,9 @@
 ## Statistiques
 
 - Réalisé : **322**
-- À faire ou en cours : **46**
-- Total : **368**
-- Progression : **87.5%**
+- À faire ou en cours : **47**
+- Total : **369**
+- Progression : **87.3%**
 - Dernière mise à jour : 18/12/2026 (remise à plat du suivi : étiquettes `urgence:1/2/3` unifiées sur GitHub et Forgejo, 15 issues GitHub livrées fermées, 4 doublons Forgejo fermés, ROADMAP.md et CONTRIBUTING.md en anglais, README en anglais avec captures, README.fr.md gardé) ; 15/11/2026 (codes d'erreur Win32 #2112 à #2118, dossiers système d'un profil neuf #2478) ; 11/11/2026 (WASAPI pour les programmes 32 bits, #1660) ; 09/11/2026 (lecteur multimédia : un seul flux audio, bouchonné en pause, volume sur le flux, #1013) ; 08/11/2026 (applis .NET autonomes et WinForms #269 : suspension de threads, contexte, WaitMessage, page de garde de pile, MEM_WRITE_WATCH, issues #954 à #965) ; 07/11/2026 (installateurs NSIS/Inno/MSI : actions personnalisées EXE et DLL, services, assistant au double-clic, PR #813 ; anciens jeux #237 : DirectDraw, Direct3D 8, MIDI, D3DX9, D3D9/DirectSound 32 bits, DirectShow, DirectPlay ; tri des issues GitHub sur master 14d19b7 : #29, #30, #233, #266, #267, #270, #272 fermées comme livrées, #498 doublon de #521 ; PR #564 pour #209, #214, #14, #26, #575, #590, #591, #592 ; 14 idées d'ajouts proposées à damien, issues #274 à #287 en attente de son choix ; issues GitHub revues une à une sur master : #13, #21, #25, #32, #139 et #140 fermées, #265 à #272 ouvertes pour Paint.NET et les manques de `docs/`, libellés `urgence:1-quotidien` / `urgence:2-confort` / `urgence:3-long-terme` ; Paramètres réorganisés en une seule application, audit scripts #214 hors fil de release, audit Winsock/registre #212, audit kernel32/CRT #211, audit runtime graphique #210, audit Paramètres du shell #209, audit complet du code #206, audit : menu Démarrer et barre des tâches du shell PE, audit décodeurs #213, toutes les PRs jusqu'à #135 mergées, PR 2 Paint.NET #143, issues #77 à #98 fermées, nouvelles issues #137 à #140, écran de verrouillage et autorisations des applications #158, presse-papiers Windows ↔ Linux #161, applis Windows au bureau #152, identité visuelle #172, disques branchés #169, Éditeur du Registre #185, installateurs NSIS/Inno et Applications installées #179, WIC, Direct2D et DirectWrite maison pour Paint.NET, exceptions C++ MSVC, outils système #180, #197, #198, #199 (issue #178 close), chemins et droits Windows ↔ Linux, UAC #175, glisser-déposer Windows ↔ Linux #189, partage de dossiers et transfert des réglages #174, portable : veille, écrans multiples et pavé tactile #147, réseau local partagé #168, barre native : horloge, calendrier, modes d'alimentation, mélangeur audio #228, stabilité de la session native #203)
 
 ## À FAIRE (par priorité)
@@ -119,6 +119,7 @@ Gros chantiers :
 - [ ] Coin jeux : bibliothèque de jeux .exe, puis client Steam Windows après #232, #236 et #137 (#285).
 - [ ] Assistant Winlux intégré (Claude) depuis la barre des tâches (#286).
 - [ ] Site web et guide utilisateur en quatre langues (#287).
+- [ ] **Later, asked by damien on 2026-12-19**: a real sandbox in the OS, with its own Start menu entry and icon, where an .exe or a Linux program is installed and run closed off; nothing gets out (files, network, devices, clipboard, screen) without an explicit permission, deny by default, controls visible in Settings. Does not exist today (the 2026-12-18 sandbox was a bench tool). Forgejo #345, GitHub #3492. Not to be built yet.
 
 ## EN COURS
 

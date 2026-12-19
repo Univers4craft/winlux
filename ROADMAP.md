@@ -123,6 +123,7 @@ The v0.3 promise is measured application by application on the test bench. Each 
 | Performance gains | #3040, #3049, #3073, #3107, #3142, #3271, #3344, #3352 |
 | Developer experience | #1986 (Clippy on tests), #2349 (campaign checks that read source), #3392 |
 | First stable release | #34 (v0.3 after the full pipeline is validated) |
+| OS sandbox (later, not now) | #345 (GitHub #3492): Start menu entry, .exe and Linux programs run closed off, nothing gets out without permission |
 
 ## 5. Housekeeping rules from now on
 
