@@ -964,3 +964,64 @@ fn les_reproductions_ne_plantent_pas_le_chargeur() {
     let _ = std::fs::remove_dir_all(&racine);
     assert!(echecs.is_empty(), "{}", echecs.join("\n"));
 }
+
+/// Les images de la graine par défaut qui faisaient planter le chargeur de
+/// master au 19/12/2026 (relevé complet, sans plafond), avec l'issue qui
+/// les couvre : (PE32 ?, cas, issue). Rejouées à chaque passage, elles
+/// gardent ces défauts fermés même si la graine ou le nombre de cas change.
+pub const CAS_CONNUS: &[(bool, u64, u32)] = &[
+    (false, 64, 372),
+    (false, 74, 370),
+    (false, 108, 370),
+    (false, 190, 372),
+    (false, 204, 370),
+    (false, 207, 352),
+    (false, 210, 352),
+    (false, 214, 352),
+    (false, 215, 352),
+    (false, 239, 370),
+    (false, 245, 370),
+    (false, 246, 352),
+    (false, 247, 370),
+    (false, 262, 370),
+    (false, 273, 370),
+    (true, 8, 352),
+    (true, 33, 352),
+    (true, 59, 370),
+    (true, 102, 370),
+    (true, 115, 370),
+    (true, 131, 370),
+    (true, 156, 352),
+    (true, 159, 352),
+    (true, 178, 370),
+    (true, 187, 352),
+    (true, 193, 352),
+    (true, 213, 370),
+    (true, 214, 370),
+    (true, 294, 370),
+];
+
+/// Non-régression : chacune des images de `CAS_CONNUS`, dans un processus à
+/// part, est chargée ou refusée sans planter.
+#[test]
+fn les_images_qui_plantaient_ne_plantent_plus() {
+    let racine = dossier_temporaire("pe-connus");
+    let mut echecs = Vec::new();
+    for &(x86, cas, issue) in CAS_CONNUS {
+        let (octets, journal) = cas_abime(GRAINE, x86, cas);
+        let dossier = racine.join(format!("{}-{cas:04}", arch(x86)));
+        let r = isole(DELAI_S, || {
+            bac_a_sable(&dossier);
+            exerce(&octets, &dossier)
+        });
+        if r.plantage() {
+            echecs.push(format!(
+                "{} cas {cas} (#{issue}) : {r} ; {}",
+                arch(x86),
+                journal.join(" ; ")
+            ));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&racine);
+    assert!(echecs.is_empty(), "{}", echecs.join("\n"));
+}
