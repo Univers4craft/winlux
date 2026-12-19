@@ -220,6 +220,35 @@ fn visual_children(p: usize) -> Vec<Val> {
     }
 }
 
+/// Dernier XamlRoot créé (un îlot par fenêtre de OneDrive) : rendu aux
+/// éléments qui n'en ont pas encore reçu.
+static LAST_ROOT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// XamlRoot d'une source d'îlot, créé à la première demande : taille de la
+/// fenêtre de l'îlot (800 × 600 tant qu'elle n'est pas attachée), échelle
+/// 1, hôte visible.
+fn xaml_root(source: &Obj) -> usize {
+    if let Some(Val::Obj(r)) = source.prop("@root") {
+        unsafe { super::release(r) };
+        return r;
+    }
+    let r = new_instance("Windows.UI.Xaml.XamlRoot", 0);
+    let hwnd = source.prop("@hwnd").and_then(|v| v.as_raw_u64()).unwrap_or(0) as usize;
+    let (w, h) = crate::dlls::gui::window_client_rect(hwnd)
+        .filter(|r| r.right > r.left)
+        .map(|r| ((r.right - r.left) as f32, (r.bottom - r.top) as f32))
+        .unwrap_or((800.0, 600.0));
+    let mut size = w.to_le_bytes().to_vec();
+    size.extend_from_slice(&h.to_le_bytes());
+    r.set_prop("Size", Val::Raw(size));
+    r.set_prop("RasterizationScale", Val::Raw(1.0f64.to_le_bytes().to_vec()));
+    r.set_prop("IsHostVisible", Val::Raw(vec![1]));
+    let p = r.default_ptr();
+    source.set_prop("@root", Val::Obj(p));
+    LAST_ROOT.store(p, std::sync::atomic::Ordering::Release);
+    p
+}
+
 /// Événement routé `Classe.NomEvent` : un objet par nom, gardé.
 fn routed_event(class: &str, name: &str) -> usize {
     static RE: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
@@ -688,7 +717,32 @@ fn instance(c: &Call) -> Option<i32> {
         return Some(r);
     }
     let o = c.obj;
+    // XamlRoot : un élément placé dans un îlot en a un (Learn,
+    // UIElement.XamlRoot) ; React Native lit sa taille et son échelle.
+    if c.method.name == "get_XamlRoot" && c.method.params.len() == 1 {
+        let v = o.prop("XamlRoot").or_else(|| {
+            let r = LAST_ROOT.load(std::sync::atomic::Ordering::Acquire);
+            (r != 0).then(|| {
+                unsafe { super::add_ref(r) };
+                Val::Obj(r)
+            })
+        });
+        return Some(c.out(0, v.as_ref()));
+    }
     match (o.class.as_str(), c.method.name) {
+        ("Windows.UI.Xaml.Hosting.DesktopWindowXamlSource", "put_Content") => {
+            let content = c.raw(0) as usize;
+            let root = xaml_root(o);
+            if let Some(r) = unsafe { super::obj_of(root) } {
+                r.set_prop("Content", c.value(0));
+            }
+            if let Some(e) = unsafe { super::obj_of(content) } {
+                unsafe { super::add_ref(root) };
+                e.set_prop("XamlRoot", Val::Obj(root));
+            }
+            o.set_prop("Content", c.value(0));
+            Some(S_OK)
+        }
         ("Windows.UI.Core.CoreDispatcher", "get_HasThreadAccess") => {
             let mine = crate::dlls::coremessaging::current_thread();
             let owner = o.prop("@thread").and_then(|v| match v {
