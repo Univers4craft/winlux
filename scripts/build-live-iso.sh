@@ -556,7 +556,9 @@ cp "$root/integration/70-winlux-manettes.rules" "$stage/etc/udev/rules.d/70-winl
 # Logiciels d'éclairage, claviers, souris et casques (#1522) : fabricants listés.
 cp "$root/integration/71-winlux-eclairage.rules" "$stage/etc/udev/rules.d/71-winlux-eclairage.rules"
 # Siège (#230) : appareils branchés pendant la session, au compte à l'écran.
-cp "$root/integration/72-winlux-siege.rules" "$stage/etc/udev/rules.d/72-winlux-siege.rules"
+# Dans /usr/lib : la mise à jour ne livre jamais /etc (#396).
+mkdir -p "$stage/usr/lib/udev/rules.d"
+cp "$root/integration/72-winlux-siege.rules" "$stage/usr/lib/udev/rules.d/72-winlux-siege.rules"
 # Type MIME pour les .exe.
 mkdir -p "$stage/usr/share/mime/packages"
 cp "$root/integration/x-ms-dos-executable.xml" "$stage/usr/share/mime/packages/winlux.xml"

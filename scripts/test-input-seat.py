@@ -142,7 +142,7 @@ assert not [f for f in repair["repair"](str(etc), str(tmp / "home")) if "input" 
 
 # Branchements : init, winlux-sessions et udev appellent le siège.
 init = (root / "scripts/build-live-iso.sh").read_text()
-assert "/usr/bin/winlux-seat revoke" in init and "72-winlux-siege.rules" in init and '"$stage/usr/bin/winlux-seat"' in init
+assert "/usr/bin/winlux-seat revoke" in init and "$stage/usr/lib/udev/rules.d/72-winlux-siege.rules" in init and '"$stage/usr/bin/winlux-seat"' in init
 assert "/usr/bin/winlux-seat sync" in (root / "scripts/winlux-sessions.sh").read_text()
 rules = (root / "integration/72-winlux-siege.rules").read_text()
 assert rules.count('RUN+="/usr/bin/winlux-seat device $devnode"') == 2

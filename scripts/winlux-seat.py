@@ -40,7 +40,7 @@ ROOT = os.environ.get("WINLUX_SEAT_ROOT", "")
 DEV = Path(ROOT + "/dev")
 SYS = Path(ROOT + "/sys")
 RUN = Path(ROOT + "/run/winlux")
-RULES = [Path(ROOT + d) / name for d in ("/etc/udev/rules.d", "/lib/udev/rules.d")
+RULES = [Path(ROOT + d) / name for d in ("/etc/udev/rules.d", "/usr/lib/udev/rules.d", "/lib/udev/rules.d")
          for name in ("70-winlux-manettes.rules", "71-winlux-eclairage.rules")]
 # État du siège dans un dossier à root seul : /run/winlux est collant et
 # ouvert à tous, un compte aurait pu y poser l'état à l'avance.
