@@ -197,13 +197,34 @@ fn adresses_de_page_lues() {
 
 // Abonné qui note les événements reçus par IDispatch::Invoke.
 static EVENTS: Mutex<Vec<(i32, usize, String)>> = Mutex::new(Vec::new());
+/// Compte propre au récepteur d'événements : partagé avec SINK, il
+/// faussait `abonnement_aux_evenements_du_navigateur` quand les deux tests
+/// tournaient en même temps (Forgejo #626).
+static EVENT_SINK_REFS: AtomicU32 = AtomicU32::new(1);
+unsafe extern "win64" fn event_sink_qi(this: usize, iid: *const Guid, out: *mut usize) -> i32 {
+    let g = *iid;
+    if g == IID_IUNKNOWN || g == IID_IDISPATCH || g == DIID_DWEB_BROWSER_EVENTS2 {
+        EVENT_SINK_REFS.fetch_add(1, Ordering::SeqCst);
+        *out = this;
+        S_OK
+    } else {
+        *out = 0;
+        E_NOINTERFACE
+    }
+}
+extern "win64" fn event_sink_add_ref(_this: usize) -> u32 {
+    EVENT_SINK_REFS.fetch_add(1, Ordering::SeqCst) + 1
+}
+extern "win64" fn event_sink_release(_this: usize) -> u32 {
+    EVENT_SINK_REFS.fetch_sub(1, Ordering::SeqCst) - 1
+}
 static EVENT_SINK_VT: VTable<7> = VTable([
-    sink_qi as *const (),
-    sink_add_ref as *const (),
-    sink_release as *const (),
-    sink_release as *const (), // GetTypeInfoCount (non appelé)
-    sink_release as *const (), // GetTypeInfo (non appelé)
-    sink_release as *const (), // GetIDsOfNames (non appelé)
+    event_sink_qi as *const (),
+    event_sink_add_ref as *const (),
+    event_sink_release as *const (),
+    event_sink_release as *const (), // GetTypeInfoCount (non appelé)
+    event_sink_release as *const (), // GetTypeInfo (non appelé)
+    event_sink_release as *const (), // GetIDsOfNames (non appelé)
     event_invoke as *const (),
 ]);
 static EVENT_SINK: Sink = Sink {
