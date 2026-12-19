@@ -503,6 +503,7 @@ mod tests {
             "webview2loader",
             "authz",
             "avicap32",
+            "avifil32",
         ] {
             let h = super::super::module_handle(name).expect(name);
             let b = super::super::builtins()
