@@ -117,11 +117,12 @@ chmod 755 "$stage/usr/bin/winlux-prime-run"
 # Historique des fichiers, sessions multi-utilisateur, bureau à distance
 cp "$root/scripts/winlux-backup.sh" "$stage/usr/bin/winlux-backup"
 cp "$root/scripts/winlux-sessions.sh" "$stage/usr/bin/winlux-sessions"
+cp "$root/scripts/winlux-seat.py" "$stage/usr/bin/winlux-seat"
 cp "$root/scripts/winlux-remote-config.sh" "$stage/usr/bin/winlux-remote-config"
 cp "$root/target/release/winlux-remote" "$stage/usr/bin/winlux-remote"
 cp "$root/target/release/winlux-fond-anime" "$stage/usr/bin/winlux-fond-anime"
 chmod 755 "$stage/usr/bin/winlux-fond-anime"
-chmod 755 "$stage/usr/bin/winlux-backup" "$stage/usr/bin/winlux-sessions" "$stage/usr/bin/winlux-remote-config" "$stage/usr/bin/winlux-remote"
+chmod 755 "$stage/usr/bin/winlux-backup" "$stage/usr/bin/winlux-seat" "$stage/usr/bin/winlux-sessions" "$stage/usr/bin/winlux-remote-config" "$stage/usr/bin/winlux-remote"
 # Partage de dossiers (Samba si présent) et transfert des réglages par fichier.
 cp "$root/scripts/winlux-share.sh" "$stage/usr/bin/winlux-share"
 cp "$root/scripts/winlux-transfer.sh" "$stage/usr/bin/winlux-transfer"
@@ -554,6 +555,8 @@ mkdir -p "$stage/etc/udev/rules.d"
 cp "$root/integration/70-winlux-manettes.rules" "$stage/etc/udev/rules.d/70-winlux-manettes.rules"
 # Logiciels d'éclairage, claviers, souris et casques (#1522) : fabricants listés.
 cp "$root/integration/71-winlux-eclairage.rules" "$stage/etc/udev/rules.d/71-winlux-eclairage.rules"
+# Siège (#230) : appareils branchés pendant la session, au compte à l'écran.
+cp "$root/integration/72-winlux-siege.rules" "$stage/etc/udev/rules.d/72-winlux-siege.rules"
 # Type MIME pour les .exe.
 mkdir -p "$stage/usr/share/mime/packages"
 cp "$root/integration/x-ms-dos-executable.xml" "$stage/usr/share/mime/packages/winlux.xml"
@@ -1342,6 +1345,9 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
                 /usr/bin/winlux-user-session >>"/run/winlux/session-$desktop_user.log" 2>&1 &
             session_pid=$!
             lock_at_start=0
+            # Siège (#230) : clavier, souris et manettes au seul compte à
+            # l'écran, retirés quand sa session se ferme ou passe derrière.
+            seat_vt=
             echo "WINLUX_DESKTOP_READY user=$desktop_user pid=$session_pid"
             if ! test -e /run/winlux/boot-recorded; then
                 boot_mark desktop
@@ -1370,9 +1376,17 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
                     /bin/busybox kill -KILL "-$session_pid" 2>/dev/null || true
                     break
                 fi
+                # Changement de terminal (autre compte, Ctrl+Alt+Fn) : le siège
+                # suit la session au premier plan.
+                active_vt=$(/bin/busybox cat /sys/class/tty/tty0/active 2>/dev/null)
+                if test "$active_vt" != "$seat_vt"; then
+                    seat_vt=$active_vt
+                    DISPLAY=:0 /usr/bin/winlux-sessions list >/dev/null 2>&1 || true
+                fi
                 /bin/busybox sleep 1
             done
             wait "$session_pid" 2>/dev/null || true
+            test -x /usr/bin/winlux-seat && /usr/bin/winlux-seat revoke >/dev/null 2>&1 || true
             # Un bureau qui ne tient pas : après trois échecs rapides, une
             # version tout juste installée est remplacée par la précédente.
             # Une déconnexion demandée n'est pas un échec (#1564).

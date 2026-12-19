@@ -90,6 +90,11 @@ do_list() {
     done > "$tmp"
     chmod 644 "$tmp"
     mv "$tmp" "$out"
+    # Siège (#230) : le clavier, la souris et les manettes suivent la
+    # session active (root seulement, pas en test).
+    if test -z "$root" && test "$(id -u)" = 0 && test -x /usr/bin/winlux-seat; then
+        /usr/bin/winlux-seat sync >/dev/null 2>&1 || true
+    fi
 }
 
 do_register() {

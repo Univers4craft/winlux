@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Siège : clavier, souris et manettes au seul compte à l'écran (#230).
+
+Chaque compte était dans le groupe input et lisait les frappes de la
+personne à l'écran. winlux-seat pose une ACL au seul compte actif, sur les
+seuls appareils listés (event*, js*, hidraw des fabricants des règles 70 et
+71), la retire quand la session passe derrière ou se ferme, et plus aucun
+compte n'est mis dans le groupe input.
+"""
+import os
+from pathlib import Path
+import runpy
+import struct
+import tempfile
+
+root = Path(__file__).resolve().parent.parent
+tmp = Path(tempfile.mkdtemp())
+os.environ["WINLUX_SEAT_ROOT"] = str(tmp)
+(tmp / "dev/input").mkdir(parents=True)
+(tmp / "run/winlux").mkdir(parents=True)
+(tmp / "etc/udev/rules.d").mkdir(parents=True)
+for name in ("70-winlux-manettes.rules", "71-winlux-eclairage.rules"):
+    (tmp / "etc/udev/rules.d" / name).write_text((root / "integration" / name).read_text())
+nodes = {"input/event0": "clavier", "input/event3": "souris", "input/js0": "manette", "input/mice": "agrégat",
+         "hidraw0": "0003:045E:028E.0001", "hidraw1": "0003:1050:0407.0002", "hidraw2": "0003:1B1C:1B2D.0003"}
+for node, parent in nodes.items():
+    path = tmp / "dev" / node
+    path.write_text("")
+    os.chmod(path, 0o660)
+    if node.startswith("hidraw"):
+        hid = tmp / "sys/class/hidraw" / node
+        hid.mkdir(parents=True)
+        (tmp / "sys/devices" / parent).mkdir(parents=True)
+        (hid / "device").symlink_to(tmp / "sys/devices" / parent)
+# Fichiers ordinaires à la place des nœuds de périphérique (pas de mknod sans root).
+Path.is_char_device = lambda self: self.is_file()
+seat = runpy.run_path(str(root / "scripts/winlux-seat.py"), run_name="seat_test")
+uids = {"testeur": 4242, "camille": 4343}
+seat["main"].__globals__["uid_of"] = lambda name: uids.get(name)
+main = seat["main"]
+
+
+def users(node):
+    return seat["acl_users"](tmp / "dev" / node)
+
+
+listed = sorted(str(p.relative_to(tmp / "dev")) for p in seat["devices"]())
+# Manette Xbox (045E) et clavier Corsair (1B1C) oui ; clé FIDO (1050) et
+# /dev/input/mice non : rien hors de la liste.
+assert listed == ["hidraw0", "hidraw2", "input/event0", "input/event3", "input/js0"], listed
+
+assert main(["winlux-seat", "grant", "testeur"]) == 0
+assert all(users(n) == [4242] for n in listed), {n: users(n) for n in listed}
+assert users("hidraw1") == [] and users("input/mice") == []
+assert (tmp / "run/winlux/seat-uid").read_text().strip() == "4242"
+
+# Changement de compte : camille au premier plan, testeur perd tout.
+(tmp / "run/winlux/sessions.txt").write_text("session=testeur|:0|2|background\nsession=camille|:1|3|active\n")
+assert main(["winlux-seat", "sync"]) == 0
+assert all(users(n) == [4343] for n in listed)
+
+# Appareil branché pendant la session : au compte actif seulement.
+(tmp / "dev/input/event7").write_text("")
+os.chmod(tmp / "dev/input/event7", 0o660)
+assert main(["winlux-seat", "device", str(tmp / "dev/input/event7")]) == 0 and users("input/event7") == [4343]
+assert main(["winlux-seat", "device", str(tmp / "dev/hidraw1")]) == 0 and users("hidraw1") == []
+
+# Écran de connexion / fermeture : plus aucune ACL, droits du groupe rendus.
+assert main(["winlux-seat", "revoke"]) == 0
+assert all(users(n) == [] for n in listed + ["input/event7"])
+assert all((os.stat(tmp / "dev" / n).st_mode & 0o777) == 0o660 for n in listed)
+(tmp / "run/winlux/sessions.txt").write_text("")
+assert main(["winlux-seat", "sync"]) == 0 and all(users(n) == [] for n in listed)
+assert main(["winlux-seat", "grant", "inconnu"]) == 2
+
+# Un nœud plus restrictif (0600) le reste après le retrait.
+os.chmod(tmp / "dev/input/event3", 0o600)
+main(["winlux-seat", "grant", "testeur"])
+main(["winlux-seat", "revoke"])
+assert os.stat(tmp / "dev/input/event3").st_mode & 0o777 == 0o600
+
+# Plus aucun compte dans le groupe input, et les anciens en sont retirés.
+for path, marker in (("scripts/winlux-accounts.py", "BASE_GROUPS ="), ("scripts/winlux-reset.py", "USER_GROUPS ="),
+                     ("scripts/winlux-first-boot.sh", 'USER_GROUPS="'), ("scripts/winlux-installer.py", "groups_to_join =")):
+    text = (root / path).read_text()
+    line = text[text.index(marker):].split(")" if path.endswith(".py") and "groups_to_join" not in marker else "\n", 1)[0]
+    if "groups_to_join" in marker:
+        line = text[text.index(marker):text.index("]", text.index(marker))]
+    assert '"input"' not in line and ",input" not in line, (path, line)
+repair = runpy.run_path(str(root / "scripts/winlux-accounts-repair.py"), run_name="repair_test")
+etc = tmp / "etc-accounts"
+etc.mkdir()
+(etc / "passwd").write_text("root:x:0:0:root:/root:/bin/bash\ntesteur:x:1000:1000::/home/testeur:/bin/bash\n")
+(etc / "group").write_text("root:x:0:\ninput:x:104:testeur,camille\naudio:x:29:testeur\n")
+(etc / "gshadow").write_text("root:*::\ninput:!::testeur,camille\n")
+fixes = repair["repair"](str(etc), str(tmp / "home"))
+assert "input:x:104:\n" in (etc / "group").read_text() and "audio:x:29:testeur" in (etc / "group").read_text()
+assert "input:!::\n" in (etc / "gshadow").read_text() and any("input" in f for f in fixes)
+assert not [f for f in repair["repair"](str(etc), str(tmp / "home")) if "input" in f]
+
+# Branchements : init, winlux-sessions et udev appellent le siège.
+init = (root / "scripts/build-live-iso.sh").read_text()
+assert "/usr/bin/winlux-seat revoke" in init and "72-winlux-siege.rules" in init and '"$stage/usr/bin/winlux-seat"' in init
+assert "/usr/bin/winlux-seat sync" in (root / "scripts/winlux-sessions.sh").read_text()
+rules = (root / "integration/72-winlux-siege.rules").read_text()
+assert rules.count('RUN+="/usr/bin/winlux-seat device $devnode"') == 2
+print("test-input-seat : OK (siège au seul compte actif, retiré à la fermeture, plus de groupe input)")

@@ -150,10 +150,28 @@ def repair(etc="/etc", home="/home", config=None):
             fixes.append(f"{path} réparé ({len(restored)} compte(s) repris de {kind}-)")
         tables[kind] = [entries, damaged, path]
     restore_install_account(tables, etc, home, config, fixes)
+    empty_input_group(tables, fixes)
     for kind, (entries, damaged, path) in tables.items():
         if damaged:
             write_atomic(path, render(entries))
     return fixes
+
+
+def empty_input_group(tables, fixes):
+    """Plus aucun compte dans le groupe input (#230) : quiconque en était
+    lisait les frappes de la personne à l'écran. Le siège (winlux-seat)
+    donne ces appareils au seul compte actif."""
+    for kind in ("group", "gshadow"):
+        if kind not in tables:
+            continue
+        entries = tables[kind][0]
+        for fields in entries:
+            if fields[0] == "input" and fields[3]:
+                fixes.append(f"{tables[kind][2]} : comptes retirés du groupe input ({fields[3]})")
+                fields[3] = ""
+                if kind == "gshadow":
+                    fields[2] = ""
+                tables[kind][1] = True
 
 
 def restore_install_account(tables, etc, home, config, fixes):

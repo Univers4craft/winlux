@@ -1,0 +1,225 @@
+#!/usr/bin/python3
+"""Siège Winlux : le clavier, la souris et les manettes au seul compte à l'écran (#230).
+
+Sans logind (et sans sa balise udev « uaccess »), chaque compte était mis
+dans le groupe input : n'importe quel compte, même sans session ou en
+arrière-plan, lisait les frappes de la personne à l'écran, mots de passe
+compris. Le groupe ne sert plus à personne ; root, ici, donne au compte de la
+session active une ACL POSIX lecture-écriture sur :
+
+  - /dev/input/event* et /dev/input/js* (claviers, souris, manettes,
+    interrupteur tablette, lus par le runtime pour XInput, DirectInput et
+    les entrées brutes, et par winlux-rotation) ;
+  - les /dev/hidraw* des fabricants listés dans 70-winlux-manettes.rules et
+    71-winlux-eclairage.rules (hid.dll).
+
+Rien d'autre n'est touché. L'ACL est retirée dès que la session n'est plus
+active (changement de compte, fermeture, écran de connexion) : aucune ne
+survit à une fermeture de session, et /dev est neuf à chaque démarrage.
+
+    winlux-seat sync            compte actif d'après /run/winlux/sessions.txt
+    winlux-seat grant COMPTE    donne le siège à ce compte
+    winlux-seat revoke          retire le siège (écran de connexion)
+    winlux-seat device CHEMIN   appareil branché : ACL du compte actif (udev)
+    winlux-seat status          compte actif et appareils concernés
+"""
+import fnmatch
+import glob
+import os
+import pwd
+import re
+import struct
+import sys
+from pathlib import Path
+
+ROOT = os.environ.get("WINLUX_SEAT_ROOT", "")
+DEV = Path(ROOT + "/dev")
+SYS = Path(ROOT + "/sys")
+RUN = Path(ROOT + "/run/winlux")
+RULES = [Path(ROOT + d) / name for d in ("/etc/udev/rules.d", "/lib/udev/rules.d")
+         for name in ("70-winlux-manettes.rules", "71-winlux-eclairage.rules")]
+STATE = RUN / "seat-uid"
+XATTR = "system.posix_acl_access"
+# Format de l'attribut étendu POSIX (linux/posix_acl_xattr.h).
+VERSION = 2
+USER_OBJ, USER, GROUP_OBJ, MASK, OTHER = 0x01, 0x02, 0x04, 0x10, 0x20
+UNDEFINED = 0xFFFFFFFF
+
+
+def hid_patterns():
+    """Motifs KERNELS== des règles hidraw de Winlux (« *:045E:* »…)."""
+    patterns = []
+    for rules in RULES:
+        try:
+            text = rules.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if line.lstrip().startswith("#") or "hidraw" not in line:
+                continue
+            match = re.search(r'KERNELS=="([^"]+)"', line)
+            if match:
+                patterns += [p.upper() for p in match.group(1).split("|") if p]
+    return patterns
+
+
+def hid_listed(node, patterns):
+    """Le hidraw appartient à un fabricant listé (nom du parent HID)."""
+    parent = os.path.basename(os.path.realpath(SYS / "class/hidraw" / node.name / "device")).upper()
+    return any(fnmatch.fnmatchcase(parent, p) for p in patterns)
+
+
+def devices():
+    found = [Path(p) for p in sorted(glob.glob(str(DEV / "input/event*")) + glob.glob(str(DEV / "input/js*")))]
+    patterns = hid_patterns()
+    if patterns:
+        found += [Path(p) for p in sorted(glob.glob(str(DEV / "hidraw*"))) if hid_listed(Path(p), patterns)]
+    return [p for p in found if p.is_char_device() and not p.is_symlink()]
+
+
+def covered(path, patterns=None):
+    """Un chemin donné par udev fait-il partie du siège ?"""
+    path = Path(path)
+    if path.parent == DEV / "input" and re.fullmatch(r"(event|js)\d+", path.name):
+        return True
+    if path.parent == DEV and re.fullmatch(r"hidraw\d+", path.name):
+        return hid_listed(path, hid_patterns() if patterns is None else patterns)
+    return False
+
+
+def acl_for(mode, uid):
+    """ACL : bits du propriétaire, du groupe et des autres, plus le compte."""
+    owner, group, other = (mode >> 6) & 7, (mode >> 3) & 7, mode & 7
+    entries = [(USER_OBJ, owner, UNDEFINED), (USER, 6, uid), (GROUP_OBJ, group, UNDEFINED),
+               (MASK, 6 | group, UNDEFINED), (OTHER, other, UNDEFINED)]
+    return struct.pack("<I", VERSION) + b"".join(struct.pack("<HHI", *e) for e in entries)
+
+
+def acl_users(path):
+    """Comptes nommés dans l'ACL d'un nœud."""
+    try:
+        data = os.getxattr(path, XATTR, follow_symlinks=False)
+    except OSError:
+        return []
+    users = []
+    for offset in range(4, len(data) - 7, 8):
+        tag, _perm, ident = struct.unpack_from("<HHI", data, offset)
+        if tag == USER:
+            users.append(ident)
+    return users
+
+
+def clear(path):
+    """Retire l'ACL et rend au groupe ses droits d'avant (le masque de
+    l'ACL avait pris leur place dans le mode du nœud)."""
+    try:
+        data = os.getxattr(path, XATTR, follow_symlinks=False)
+    except OSError:
+        return
+    group = None
+    for offset in range(4, len(data) - 7, 8):
+        tag, perm, _ident = struct.unpack_from("<HHI", data, offset)
+        if tag == GROUP_OBJ:
+            group = perm & 7
+    try:
+        os.removexattr(path, XATTR, follow_symlinks=False)
+        if group is not None:
+            mode = os.stat(path, follow_symlinks=False).st_mode & 0o7777
+            os.chmod(path, (mode & ~0o070) | (group << 3))
+    except (OSError, NotImplementedError):
+        pass
+
+
+def give(path, uid):
+    try:
+        mode = os.stat(path, follow_symlinks=False).st_mode
+        os.setxattr(path, XATTR, acl_for(mode, uid), follow_symlinks=False)
+        return True
+    except OSError as error:
+        print(f"winlux-seat : {path} : {error}", file=sys.stderr)
+        return False
+
+
+def current():
+    try:
+        value = STATE.read_text().strip()
+        return int(value) if value.isdigit() else None
+    except OSError:
+        return None
+
+
+def save(uid):
+    RUN.mkdir(parents=True, exist_ok=True)
+    tmp = RUN / f".seat-uid.{os.getpid()}"
+    tmp.write_text("" if uid is None else f"{uid}\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, STATE)
+
+
+def apply(uid):
+    """Le siège à ce compte (None : à personne) sur tous les appareils."""
+    for path in devices():
+        clear(path)
+        if uid is not None:
+            give(path, uid)
+    save(uid)
+
+
+def active_account():
+    """Compte de la session au premier plan, d'après winlux-sessions."""
+    try:
+        text = (RUN / "sessions.txt").read_text()
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith("session=") and line.rstrip().endswith("|active"):
+            return line[len("session="):].split("|", 1)[0]
+    return None
+
+
+def uid_of(name):
+    if not name or name == "root":
+        return None
+    try:
+        uid = pwd.getpwnam(name).pw_uid
+    except KeyError:
+        return None
+    return uid if uid >= 1000 else None
+
+
+def main(argv):
+    if os.geteuid() != 0 and not ROOT:
+        print("winlux-seat : réservé à root", file=sys.stderr)
+        return 1
+    command = argv[1] if len(argv) > 1 else "status"
+    if command == "sync":
+        apply(uid_of(active_account()))
+    elif command == "grant" and len(argv) == 3:
+        uid = uid_of(argv[2])
+        if uid is None:
+            print(f"winlux-seat : compte refusé : {argv[2]}", file=sys.stderr)
+            return 2
+        apply(uid)
+    elif command == "revoke":
+        apply(None)
+    elif command == "device" and len(argv) == 3:
+        path = Path(argv[2])
+        if not covered(path) or not path.is_char_device():
+            return 0
+        clear(path)
+        uid = current()
+        if uid is not None:
+            give(path, uid)
+    elif command == "status":
+        uid = current()
+        print(f"seat_uid={'' if uid is None else uid}")
+        for path in devices():
+            print(f"device={path}|{','.join(map(str, acl_users(path)))}")
+    else:
+        print("usage : winlux-seat sync|grant COMPTE|revoke|device CHEMIN|status", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

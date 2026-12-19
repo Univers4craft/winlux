@@ -554,7 +554,8 @@ chmod 644 "$preferences"
 # --- Compte utilisateur ---
 # USER_GROUPS : GROUPS est une variable réservée de bash (groupes du shell).
 log "Création du compte : $USERNAME"
-USER_GROUPS="sudo,audio,video,plugdev,input"
+# Pas de groupe input (#230) : le siège (winlux-seat) s'en charge.
+USER_GROUPS="sudo,audio,video,plugdev"
 for grp in netdev bluetooth lpadmin scanner; do
     if getent group "$grp" >/dev/null 2>&1; then
         USER_GROUPS="$USER_GROUPS,$grp"
