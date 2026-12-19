@@ -1,5 +1,5 @@
 # Image de CI Winlux pour le Forgejo local (conteneur 302) : mêmes paquets
-# que .github/workflows/ci.yml (ubuntu-latest). Utilisée par .forgejo/workflows/tests.yml.
+# que .github/workflows/ci.yml (ubuntu-latest). Utilisée par .github/workflows/tests-302.yml.
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends \
