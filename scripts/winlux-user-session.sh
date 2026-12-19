@@ -225,8 +225,38 @@ if test -x /usr/bin/winlux-osk; then WINLUX_OSK_NO_RESTART=1 /usr/bin/winlux-osk
 # Tablettes et convertibles : l'écran suit l'accéléromètre (s'arrête aussitôt
 # sans accéléromètre ou sur un PC qui n'est pas une tablette).
 if test -x /usr/bin/winlux-rotation; then start rotation.log /usr/bin/winlux-rotation watch; fi
+# Barre des tâches relancée si elle s'arrête (#244) : manque de mémoire,
+# greffon planté. « xfce4-panel -r » (winlux-control) remplace le panneau par
+# un autre qui n'est pas notre enfant : tant qu'il vit, on le surveille au
+# lieu d'en lancer un second. Un arrêt normal sans autre panneau (quitter)
+# n'est pas relancé ; trois arrêts de suite après moins de 30 s : abandon.
+taskbar() {
+    panel_pid=
+    trap 'test -z "$panel_pid" || kill "$panel_pid" 2>/dev/null; exit 0' INT TERM HUP
+    quick=0
+    uid=$(id -u)
+    while :; do
+        if pgrep -u "$uid" -x xfce4-panel >/dev/null 2>&1; then
+            sleep 5
+            continue
+        fi
+        born=$(date +%s)
+        /usr/bin/xfce4-panel --disable-wm-check &
+        panel_pid=$!
+        if wait "$panel_pid"; then
+            panel_pid=
+            pgrep -u "$uid" -x xfce4-panel >/dev/null 2>&1 || break
+            continue
+        fi
+        panel_pid=
+        echo "winlux-user-session : barre des tâches arrêtée, relance" >&2
+        if test $(($(date +%s) - born)) -lt 30; then quick=$((quick + 1)); else quick=0; fi
+        test "$quick" -lt 3 || break
+        sleep 2
+    done
+}
 if test -x /usr/bin/xfce4-panel; then
-    start panel.log /usr/bin/xfce4-panel --disable-wm-check
+    start panel.log taskbar
 fi
 # Menu Démarrer construit caché quelques secondes après la barre, comme dans
 # la session native : le premier appui sur Windows ne démarre plus Python et
