@@ -166,7 +166,7 @@ assert "/usr/bin/winlux-seat sync" in (root / "scripts/winlux-sessions.sh").read
 rules = (root / "integration/72-winlux-siege.rules").read_text()
 assert rules.count('RUN+="/usr/bin/winlux-seat device $devnode"') == 2
 media = (root / "integration/73-winlux-siege-media.rules").read_text()
-assert "73-winlux-siege-media.rules" in init
+assert '"$stage/usr/lib/udev/rules.d/73-winlux-siege-media.rules"' in init  # mise à jour livrée (#396)
 for subsystem in ("sound", "video4linux", "media", "drm"):
     assert f'SUBSYSTEM=="{subsystem}"' in media, subsystem
 # Le son du compte revient quand il retrouve la carte son (#336).
