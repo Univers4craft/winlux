@@ -263,18 +263,28 @@ def watchdog():
     except OSError:
         pass
     FROZEN.touch(mode=0o600)
+    parent = os.pidfd_open(os.getpid())
     child = os.fork()
     if child == 0:
         try:
             os.setsid()
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
-            time.sleep(WATCHDOG_DELAY)
+            # Dégel seulement si winlux-seat est mort : tant qu'il vit, c'est
+            # lui qui arrête les processus gelés (un dégel à heure fixe en
+            # laisserait repartir pendant un long examen).
+            import select
+            while FROZEN.exists():
+                ready, _, _ = select.select([parent], [], [], 0.5)
+                if ready:
+                    time.sleep(WATCHDOG_DELAY)
+                    break
             if FROZEN.exists():
                 with open(STATE_DIR / "seat.log", "a") as log:
                     log.write(f"{time.strftime('%H:%M:%S')} garde-fou : dégel après {WATCHDOG_DELAY:.0f} s\n")
                 thaw_listed()
         finally:
             os._exit(0)
+    os.close(parent)
     return child
 
 
@@ -338,9 +348,18 @@ def revoke_open(keep_uid):
                     local = libc.syscall(SYS_PIDFD_GETFD, pidfd, fd, 0)
                     if local >= 0:
                         try:
+                            # Le pidfd fixe le processus ; on vérifie que c'est
+                            # toujours un autre compte et le même appareil
+                            # (pid réutilisé, descripteur remplacé).
+                            status = Path(f"/proc/{pid}/status").read_text()
+                            now = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
+                            if not others(now) or os.fstat(local).st_rdev != os.stat(target).st_rdev:
+                                continue
                             fcntl.ioctl(local, EVIOCREVOKE, 0)
                             done.append("révoqué " + line)
                             acted = True
+                            continue
+                        except (StopIteration, ValueError):
                             continue
                         except OSError as error:
                             if error.errno == 19:  # ENODEV : description déjà révoquée

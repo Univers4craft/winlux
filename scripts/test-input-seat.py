@@ -93,15 +93,30 @@ assert os.stat(tmp / "dev/input/event3").st_mode & 0o777 == 0o600
 import signal, subprocess, time
 seat["main"].__globals__["WATCHDOG_DELAY"] = 0.5
 victim = subprocess.Popen(["sleep", "30"])
+state = lambda: [l for l in open(f"/proc/{victim.pid}/status") if l.startswith("State:")][0]
+# Siège vivant : pas de dégel à heure fixe.
 guard = seat["watchdog"]()
 seat["note_frozen"](victim.pid)
 os.kill(victim.pid, signal.SIGSTOP)
-time.sleep(0.2)
-state = lambda: [l for l in open(f"/proc/{victim.pid}/status") if l.startswith("State:")][0]
+time.sleep(1.2)
 assert "T" in state().split()[1], state()
-time.sleep(1.0)  # le siège « mort » ne dégèle pas ; le garde-fou, si
+seat["end_watchdog"](guard)
+os.kill(victim.pid, signal.SIGCONT)
+# Siège mort entre le gel et l'arrêt : le garde-fou dégèle.
+fake = os.fork()
+if fake == 0:
+    seat["watchdog"]()
+    seat["note_frozen"](victim.pid)
+    os.kill(victim.pid, signal.SIGSTOP)
+    os._exit(0)
+os.waitpid(fake, 0)
+time.sleep(0.2)
+assert "T" in state().split()[1], state()
+for _ in range(30):
+    time.sleep(0.2)
+    if "T" not in state().split()[1]:
+        break
 assert "T" not in state().split()[1], state()
-os.waitpid(guard, 0)
 assert not (tmp / "run/winlux-seat/frozen").exists()
 assert "garde-fou" in (tmp / "run/winlux-seat/seat.log").read_text()
 victim.kill(); victim.wait()
