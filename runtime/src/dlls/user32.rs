@@ -8422,13 +8422,16 @@ mod tests_messages {
             // processus.
             assert_ne!(get_window(gui::DESKTOP_HWND, 5), 0);
             assert_ne!(get_top_window(0), 0);
-            let mut h = get_window(top, 0);
-            let mut walked = Vec::new();
-            while h != 0 && walked.len() < 10_000 {
-                walked.push(h);
-                h = get_window(h, 2);
-            }
-            assert!(walked.contains(&top));
+            // GW_HWNDFIRST et GW_HWNDLAST ne répondent que pour une fenêtre
+            // de la fratrie : l'autre processus en fait partie. Pas de
+            // parcours GW_HWNDNEXT de toute la liste : les tests parallèles
+            // créent et détruisent des fenêtres de premier niveau, et une
+            // fenêtre détruite pendant le parcours l'arrête, comme sous
+            // Windows (Learn, GetWindow : une boucle GetWindow risque de
+            // tomber sur une fenêtre détruite, EnumWindows est préférable).
+            // Le parcours échouait ainsi de temps en temps (#358).
+            assert_ne!(get_window(top, 0), 0);
+            assert_ne!(get_window(top, 1), 0);
             assert_eq!(get_window(child, 2), 0);
 
             // Lecture du titre seulement.
