@@ -449,6 +449,12 @@ namespace System.Reflection
             get;
         }
 
+        // Learn, « Assembly.GlobalAssemblyCache » : vrai pour un assemblage
+        // chargé du cache global. Winlux n'en a pas : tout assemblage vient
+        // du dossier du programme ou de la BCL (Greenshot 1.3 le lit au
+        // démarrage).
+        public virtual bool GlobalAssemblyCache { get { return false; } }
+
         [MethodImpl(MethodImplOptions.InternalCall)]
         private extern string GetSimpleName();
 
