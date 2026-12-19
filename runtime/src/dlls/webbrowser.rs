@@ -18,7 +18,7 @@
 //! (exdisp.h, oleidl.h, ocidl.h) et documentation Microsoft Learn
 //! d'IWebBrowser2, IOleObject, IOleInPlaceObject et IConnectionPoint.
 
-mod moteur;
+pub(crate) mod moteur;
 mod texte;
 
 use super::comobj::{guid, guid_str, Guid, VTable};

@@ -78,6 +78,7 @@ const CLASS_TOKEN_RESULT: &str = "Windows.Security.Authentication.Web.Core.WebTo
 const CLASS_PROVIDER_ERROR: &str = "Windows.Security.Authentication.Web.Core.WebProviderError";
 
 /// WebTokenRequestStatus.
+pub(crate) const STATUS_USER_CANCEL: i32 = 1;
 pub(crate) const STATUS_USER_INTERACTION_REQUIRED: i32 = 3;
 pub(crate) const STATUS_PROVIDER_ERROR: i32 = 5;
 
@@ -842,6 +843,15 @@ unsafe fn request_base(obj: usize) -> Option<usize> {
     .iter()
     .position(|&v| v == vt)
     .map(|i| obj - i * W)
+}
+
+/// Portée et identifiant d'application d'une requête créée par Winlux.
+pub(crate) unsafe fn request_info(obj: usize) -> Option<(String, String)> {
+    let r = &*(request_base(obj)? as *const Request);
+    Some((
+        String::from_utf16_lossy(&r.scope),
+        String::from_utf16_lossy(&r.client_id),
+    ))
 }
 
 /// Fournisseur d'une requête créée par Winlux (sans référence en plus).

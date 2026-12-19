@@ -122,7 +122,12 @@ struct Op {
     iid: Guid,
     completed: AtomicU32,
     /// Résultat retenu (une référence), ou nul.
-    result: usize,
+    result: std::sync::atomic::AtomicUsize,
+    /// AsyncStatus : Started (0) tant que la fenêtre de connexion attend,
+    /// Completed (1) ensuite (Forgejo #556).
+    status: std::sync::atomic::AtomicI32,
+    /// Délégué Completed posé avant la fin (une référence), ou nul.
+    handler: std::sync::atomic::AtomicUsize,
 }
 
 const PTR: usize = std::mem::size_of::<usize>();
@@ -144,7 +149,9 @@ unsafe fn new_op(iid: Guid, result: usize, out: *mut usize) -> i32 {
         refs: AtomicU32::new(1),
         iid,
         completed: AtomicU32::new(0),
-        result,
+        result: std::sync::atomic::AtomicUsize::new(result),
+        status: std::sync::atomic::AtomicI32::new(COMPLETED),
+        handler: std::sync::atomic::AtomicUsize::new(0),
     }));
     *out = op as usize;
     S_OK
@@ -175,7 +182,8 @@ unsafe fn op_release(op: *mut Op) -> u32 {
     let n = (*op).refs.fetch_sub(1, Ordering::AcqRel) - 1;
     if n == 0 {
         let op = Box::from_raw(op);
-        super::winrt_wam_objets::release(op.result);
+        super::winrt_wam_objets::release(op.result.load(Ordering::SeqCst));
+        super::winrt_wam_objets::release(op.handler.load(Ordering::SeqCst));
     }
     n
 }
@@ -234,11 +242,58 @@ unsafe extern "win64" fn op_put_completed(this: usize, handler: usize) -> i32 {
     if (*op).completed.swap(1, Ordering::AcqRel) != 0 {
         return E_ILLEGAL_DELEGATE_ASSIGNMENT;
     }
-    // AsyncOperationCompletedHandler<T>::Invoke(asyncInfo, status) : entrée 3.
+    if (*op).status.load(Ordering::SeqCst) != COMPLETED {
+        // Opération en attente (fenêtre de connexion) : le délégué est
+        // gardé et appelé à la fin.
+        super::winrt_wam_objets::add_ref(handler);
+        (*op).handler.store(handler, Ordering::SeqCst);
+        if (*op).status.load(Ordering::SeqCst) != COMPLETED
+            || (*op).handler.swap(0, Ordering::SeqCst) == 0
+        {
+            return S_OK;
+        }
+        // Terminée entre-temps : appel ici.
+        call_completed(handler, this);
+        super::winrt_wam_objets::release(handler);
+        return S_OK;
+    }
+    call_completed(handler, this);
+    S_OK
+}
+
+/// AsyncOperationCompletedHandler<T>::Invoke(asyncInfo, status) : entrée 3.
+unsafe fn call_completed(handler: usize, op: usize) {
     let invoke: unsafe extern "win64" fn(usize, usize, i32) -> i32 =
         std::mem::transmute(*(*(handler as *const *const usize)).add(3));
-    invoke(handler, this, COMPLETED);
-    S_OK
+    invoke(handler, op, COMPLETED);
+}
+
+/// Opération en attente (AsyncStatus.Started), rendue sous IAsyncOperation<T> ;
+/// `complete_pending` la termine.
+pub(crate) unsafe fn new_pending_op(iid: Guid) -> usize {
+    let mut out = 0usize;
+    new_op(iid, 0, &mut out);
+    (*(out as *mut Op)).status.store(0, Ordering::SeqCst);
+    out
+}
+
+/// Termine une opération en attente avec `result` (sa référence est
+/// reprise) et appelle le délégué Completed s'il est déjà posé.
+pub(crate) unsafe fn complete_pending(op: usize, result: usize) {
+    let o = op as *mut Op;
+    let old = (*o).result.swap(result, Ordering::SeqCst);
+    super::winrt_wam_objets::release(old);
+    (*o).status.store(COMPLETED, Ordering::SeqCst);
+    let h = (*o).handler.swap(0, Ordering::SeqCst);
+    if h != 0 {
+        call_completed(h, op);
+        super::winrt_wam_objets::release(h);
+    }
+}
+
+/// Une référence de moins sur une opération rendue par `new_pending_op`.
+pub(crate) unsafe fn release_op(op: usize) {
+    op_release(op as *mut Op);
 }
 unsafe extern "win64" fn op_get_completed(_this: usize, out: *mut usize) -> i32 {
     if out.is_null() {
@@ -252,7 +307,7 @@ unsafe extern "win64" fn op_get_results(this: usize, out: *mut usize) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
-    let r = (*op_of(this, false)).result;
+    let r = (*op_of(this, false)).result.load(Ordering::SeqCst);
     super::winrt_wam_objets::add_ref(r);
     *out = r;
     S_OK
@@ -266,11 +321,11 @@ unsafe extern "win64" fn info_id(this: usize, out: *mut u32) -> i32 {
     *out = (this >> 4) as u32;
     S_OK
 }
-unsafe extern "win64" fn info_status(_this: usize, out: *mut i32) -> i32 {
+unsafe extern "win64" fn info_status(this: usize, out: *mut i32) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
-    *out = COMPLETED;
+    *out = (*op_of(this, true)).status.load(Ordering::SeqCst);
     S_OK
 }
 unsafe extern "win64" fn info_error(_this: usize, out: *mut i32) -> i32 {
@@ -494,11 +549,28 @@ unsafe extern "win64" fn request_token_account(
 /// request, riid, asyncInfo) et RequestTokenWithWebAccountForWindowAsync
 /// (hwnd, request, account, riid, asyncInfo). Même réponse que
 /// RequestTokenAsync, rendue sous l'interface `riid` demandée.
-unsafe fn token_for_window(call: &str, req: usize, riid: *const u8, out: *mut usize) -> i32 {
+unsafe fn token_for_window(
+    call: &str,
+    hwnd: usize,
+    req: usize,
+    riid: *const u8,
+    out: *mut usize,
+) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
     *out = 0;
+    // Fenêtre de connexion au compte Microsoft (Forgejo #556).
+    if let Some((scope, client)) = super::winrt_wam_objets::request_info(req) {
+        let op = new_pending_op(super::winrt_wam_objets::generic().op_token);
+        if super::winrt_wam_fenetre::open(hwnd, &client, &scope, op) {
+            note(format!("{call} → fenêtre de connexion ouverte"));
+            let hr = op_qi(op as *mut Op, riid, out);
+            op_release(op as *mut Op);
+            return hr;
+        }
+        op_release(op as *mut Op);
+    }
     let mut op = 0usize;
     let hr = token(call, req, false, &mut op);
     if hr < 0 || op == 0 {
@@ -510,22 +582,22 @@ unsafe fn token_for_window(call: &str, req: usize, riid: *const u8, out: *mut us
 }
 unsafe extern "win64" fn request_token_for_window(
     _t: usize,
-    _hwnd: usize,
+    hwnd: usize,
     req: usize,
     riid: *const u8,
     out: *mut usize,
 ) -> i32 {
-    token_for_window("RequestTokenForWindowAsync", req, riid, out)
+    token_for_window("RequestTokenForWindowAsync", hwnd, req, riid, out)
 }
 unsafe extern "win64" fn request_token_account_for_window(
     _t: usize,
-    _hwnd: usize,
+    hwnd: usize,
     req: usize,
     _acc: usize,
     riid: *const u8,
     out: *mut usize,
 ) -> i32 {
-    token_for_window("RequestTokenWithWebAccountForWindowAsync", req, riid, out)
+    token_for_window("RequestTokenWithWebAccountForWindowAsync", hwnd, req, riid, out)
 }
 
 /// FindAccountAsync : aucun compte.
