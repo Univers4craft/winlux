@@ -4262,7 +4262,7 @@ pub unsafe extern "win64" fn map_window_points(
 /// Police système des métriques de SystemParametersInfo (Segoe UI 9 pt à
 /// 96 ppp, comme Windows 10/11). Écrite en LOGFONTW (92 octets) ou LOGFONTA
 /// (60 octets) à `out`.
-unsafe fn write_system_logfont(out: *mut u8, wide: bool, weight: i32) {
+pub(crate) unsafe fn write_system_logfont(out: *mut u8, wide: bool, weight: i32) {
     let face = "Segoe UI";
     if wide {
         let mut f = [0u16; 32];
