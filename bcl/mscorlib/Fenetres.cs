@@ -416,6 +416,38 @@ namespace System.Windows.Forms
             }
         }
 
+        // Learn : le produit (AssemblyProductAttribute) et l'éditeur
+        // (AssemblyCompanyAttribute) de l'assembly d'entrée. Greenshot lit
+        // ProductName au démarrage pour nommer ses dossiers. Sans attribut,
+        // choix non documenté : le nom de l'assembly pour le produit, une
+        // chaîne vide pour l'éditeur.
+        public static string ProductName
+        {
+            get
+            {
+                Assembly a = Assembly.GetEntryAssembly();
+                if (a == null) return "";
+                object[] attr = a.GetCustomAttributes(typeof(AssemblyProductAttribute), false);
+                if (attr.Length > 0 && !string.IsNullOrEmpty(((AssemblyProductAttribute)attr[0]).Product))
+                    return ((AssemblyProductAttribute)attr[0]).Product;
+                string nom = a.GetName().Name;
+                return nom == null ? "" : nom;
+            }
+        }
+
+        public static string CompanyName
+        {
+            get
+            {
+                Assembly a = Assembly.GetEntryAssembly();
+                if (a == null) return "";
+                object[] attr = a.GetCustomAttributes(typeof(AssemblyCompanyAttribute), false);
+                if (attr.Length > 0 && ((AssemblyCompanyAttribute)attr[0]).Company != null)
+                    return ((AssemblyCompanyAttribute)attr[0]).Company;
+                return "";
+            }
+        }
+
         public static void Run() { Boucle(null); }
 
         public static void Run(Form mainForm)
