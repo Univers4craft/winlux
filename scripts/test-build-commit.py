@@ -12,7 +12,9 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
-assert '.arg("safe.directory=*")' in (root / "runtime/build.rs").read_text()
+# Pas de safe.directory=* : il rouvrirait la faille d'un .git étranger dans
+# un dossier parent (CVE-2022-24765) ; le commit vient de WINLUX_COMMIT.
+assert "safe.directory" not in (root / "runtime/build.rs").read_text()
 iso = (root / "scripts/build-live-iso.sh").read_text()
 bundle = (root / "scripts/build-update-bundle.sh").read_text()
 block = re.search(r'\ncase "\$\("\$root/target/release/winlux" --version.*?\nesac\n', iso, re.S).group(0)
@@ -36,4 +38,4 @@ assert ok.returncode == 0 and "suite" in ok.stdout, ok
 for bad in ("winlux v0.2.22 (commit inconnu)", ""):
     result = run(bad)
     assert result.returncode == 1 and "suite" not in result.stdout and "WINLUX_COMMIT" in result.stderr, result
-print("test-build-commit : OK (commit lu quel que soit le propriétaire, image refusée sans commit)")
+print("test-build-commit : OK (image refusée sans commit)")
