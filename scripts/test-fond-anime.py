@@ -338,12 +338,17 @@ try:
     # Sur batterie : deux fois moins d'images, pas d'étoile filante.
     (power / "BAT0" / "status").write_text("Discharging\n")
     cli("disable")
+    # L'animation arrêtée doit être partie avant la relance : sur une machine
+    # chargée, wait_running() trouvait encore l'ancienne, qui disparaissait
+    # pendant la mesure (/proc/<pid>/status introuvable).
+    check(wait_gone(), "désactivé : l'animation s'arrête avant la relance (#3079)")
     cli("enable")
     pid = wait_running()
     time.sleep(1)
     battery_rate = wakeups(pid, 6) if pid else 99
     check(0.5 < battery_rate < 0.7 * active, "sur batterie : cadence réduite de moitié (#3079)")
     cli("disable")
+    check(wait_gone(), "désactivé : l'animation s'arrête avant la relance (#3079)")
 
     # Batterie faible au démarrage : aucune image.
     (power / "BAT0" / "capacity").write_text("15\n")
