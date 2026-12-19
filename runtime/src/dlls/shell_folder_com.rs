@@ -477,6 +477,8 @@ unsafe extern "win64" fn get_display_name_of(
     };
     let text = if flags & SHGDN_FORPARSING != 0 && flags & SHGDN_INFOLDER == 0 {
         path
+    } else if let Some(name) = super::knownfolders::virtual_display_name(&path) {
+        name.to_string()
     } else {
         base_name(&path)
     };
@@ -611,6 +613,49 @@ mod tests {
     unsafe fn method(obj: usize, idx: usize) -> *const () {
         let vt = *(obj as *const *const *const ());
         *vt.add(idx)
+    }
+
+    /// #597 : SHGetFolderLocation(CSIDL_DRIVES) rend un identifiant que
+    /// GetDisplayNameOf du Bureau sait nommer ; il n'a pas de chemin de
+    /// fichier.
+    #[test]
+    fn dossier_virtuel_des_lecteurs() {
+        let _teb = crate::process::test_teb();
+        unsafe {
+            let shell = crate::dlls::shell32_releve::exports();
+            let loc: unsafe extern "win64" fn(usize, i32, usize, u32, *mut usize) -> i32 =
+                std::mem::transmute(*shell.get("SHGetFolderLocation").unwrap());
+            let mut pidl = 0usize;
+            assert_eq!(loc(0, 0x11, 0, 0, &mut pidl), 0);
+            assert_ne!(pidl, 0);
+            let mut root = 0usize;
+            assert_eq!(desktop(&mut root), 0);
+            let name_of: unsafe extern "win64" fn(usize, *const u8, u32, *mut u8) -> i32 =
+                std::mem::transmute(method(root, 11));
+            let mut ret = [0u8; 272];
+            for (flags, attendu) in [
+                (
+                    SHGDN_INFOLDER,
+                    super::super::knownfolders::virtual_display_name(
+                        super::super::knownfolders::DRIVES_FOLDER,
+                    )
+                    .unwrap(),
+                ),
+                (SHGDN_FORPARSING, super::super::knownfolders::DRIVES_FOLDER),
+            ] {
+                assert_eq!(name_of(root, pidl as *const u8, flags, ret.as_mut_ptr()), 0);
+                let p = std::ptr::read_unaligned(ret.as_ptr().add(8) as *const *const u16);
+                assert_eq!(crate::dlls::wstr(p), attendu);
+                crate::dlls::ole32::co_task_mem_free(p as *mut c_void);
+            }
+            let mut buf = [1u16; 260];
+            let apps = crate::dlls::apps_win32::shell32_overrides();
+            let path_of: unsafe extern "win64" fn(*const u8, *mut u16) -> i32 =
+                std::mem::transmute(*apps.get("SHGetPathFromIDListW").unwrap());
+            assert_eq!(path_of(pidl as *const u8, buf.as_mut_ptr()), 0);
+            assert_eq!(buf[0], 0);
+            crate::dlls::ole32::co_task_mem_free(pidl as *mut c_void);
+        }
     }
 
     #[test]
