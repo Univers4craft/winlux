@@ -199,6 +199,11 @@ pub(super) fn set_focused(p: usize) {
     }
 }
 
+/// Élément qui a le focus, s'il y en a un.
+pub(super) fn focused() -> Option<usize> {
+    Some(*FOCUSED.lock().unwrap_or_else(|e| e.into_inner())).filter(|p| *p != 0)
+}
+
 /// `p` (n'importe quelle interface) est-il l'élément focalisé ?
 pub(super) fn is_focused(p: usize) -> bool {
     let f = *FOCUSED.lock().unwrap_or_else(|e| e.into_inner());

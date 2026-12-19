@@ -76,7 +76,7 @@ unsafe extern "win64" fn vtable_qi(this: usize, iid: *const u8, out: *mut usize)
 const ISLAND_CLASS: &str = "WinluxXamlIsland";
 
 unsafe extern "win64" fn island_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
-    if let Some(r) = super::render::island_message(hwnd, msg, wp) {
+    if let Some(r) = super::render::island_message(hwnd, msg, wp, lp) {
         return r;
     }
     crate::dlls::gui::def_window_proc(hwnd, msg, wp, lp)
@@ -221,6 +221,42 @@ pub(super) fn visual_children(p: usize) -> Vec<Val> {
     match o.prop("Content") {
         Some(v @ Val::Obj(_)) => vec![v],
         _ => Vec::new(),
+    }
+}
+
+/// Texte tapé dans un champ : la valeur simple, lue avant celle de la
+/// propriété de dépendance (Forgejo #505).
+pub(super) fn set_text_value(o: &Obj, _owner: &str, prop: &str, text: &str) {
+    o.set_prop(prop, Val::Str(unsafe { super::new_hstring(text) }));
+}
+
+/// Lance l'événement `name` de `o` : chaque gestionnaire reçoit
+/// Invoke(sender, args), l'expéditeur par l'interface `iface` et des
+/// arguments neufs de classe `args_class` (Forgejo #505).
+pub(super) fn fire(o: &Obj, name: &str, iface: &str, args_class: &str) {
+    let handlers = o.handlers(name);
+    if handlers.is_empty() {
+        return;
+    }
+    let sender = outward(o, iface);
+    let args = new_instance(args_class, 0);
+    if sender != 0 {
+        unsafe { super::add_ref(sender) };
+        args.set_prop("OriginalSource", Val::Obj(sender));
+    }
+    if super::trace_on() {
+        eprintln!("winlux[xaml] {name} → {} ({} gestionnaire(s))", o.class, handlers.len());
+    }
+    for h in handlers {
+        unsafe {
+            let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 = std::mem::transmute(super::vfn(h, 3));
+            f(h, sender, args.default_ptr());
+            super::release(h);
+        }
+    }
+    args.release_self();
+    if sender != 0 {
+        unsafe { super::release(sender) };
     }
 }
 

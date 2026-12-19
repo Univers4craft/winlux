@@ -22,6 +22,13 @@ const TIMER_ID: usize = 0x5741;
 /// (fenêtre de l'îlot, source XAML).
 static ISLANDS: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 /// Un appel a changé l'arbre ou une propriété depuis le dernier dessin.
+/// Champs de saisie dessinés : (îlot, élément, zone), pour les clics.
+static FIELDS: Mutex<Vec<(usize, usize, Area)>> = Mutex::new(Vec::new());
+
+thread_local! {
+    static CURRENT_ISLAND: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 static DIRTY: AtomicBool = AtomicBool::new(true);
 
 /// Méthodes qui changent ce qui est dessiné.
@@ -55,8 +62,68 @@ fn source_of(hwnd: usize) -> Option<usize> {
 }
 
 /// Messages de la fenêtre de l'îlot que le dessin traite.
-pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize) -> Option<isize> {
+pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     match msg {
+        // WM_LBUTTONDOWN : un clic sur un champ de saisie lui donne le
+        // focus, et le clavier à l'îlot (Forgejo #505).
+        0x0201 => {
+            let (x, y) = ((lp & 0xFFFF) as i16 as f64, ((lp >> 16) & 0xFFFF) as i16 as f64);
+            crate::dlls::user32::set_focus(hwnd);
+            let hit = FIELDS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .rev()
+                .find(|(h, _, a)| *h == hwnd && x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h.max(32.0))
+                .map(|f| f.1);
+            if let Some(p) = hit {
+                if !super::storage::is_focused(p) {
+                    let old = super::storage::focused();
+                    super::storage::set_focused(p);
+                    if let Some(o) = old.and_then(|q| engine_obj(q)) {
+                        super::classes::fire(o, "LostFocus", "Windows.UI.Xaml.IUIElement", "Windows.UI.Xaml.RoutedEventArgs");
+                    }
+                    if let Some(o) = engine_obj(p) {
+                        super::classes::fire(o, "GotFocus", "Windows.UI.Xaml.IUIElement", "Windows.UI.Xaml.RoutedEventArgs");
+                    }
+                    mark_dirty();
+                }
+            }
+            None
+        }
+        // WM_CHAR : le caractère va au champ de saisie qui a le focus ;
+        // Retour arrière efface le dernier (Forgejo #505).
+        0x0102 => {
+            let Some(p) = super::storage::focused() else { return None };
+            let Some(o) = engine_obj(p) else { return None };
+            let password = o.class.ends_with("PasswordBox");
+            if !password && !o.class.ends_with("TextBox") {
+                return None;
+            }
+            let (owner, prop) = if password {
+                ("Windows.UI.Xaml.Controls.PasswordBox", "Password")
+            } else {
+                ("Windows.UI.Xaml.Controls.TextBox", "Text")
+            };
+            let mut text = value(o, owner, prop).map(|v| v.text()).unwrap_or_default();
+            match wp as u32 {
+                0x08 => {
+                    text.pop();
+                }
+                c if c >= 0x20 && c != 0x7F => text.extend(char::from_u32(c)),
+                _ => return Some(0),
+            }
+            super::classes::set_text_value(o, owner, prop, &text);
+            if password {
+                super::classes::fire(o, "PasswordChanging", "Windows.UI.Xaml.Controls.IPasswordBox", "Windows.UI.Xaml.Controls.PasswordBoxPasswordChangingEventArgs");
+                super::classes::fire(o, "PasswordChanged", "Windows.UI.Xaml.IUIElement", "Windows.UI.Xaml.RoutedEventArgs");
+            } else {
+                super::classes::fire(o, "TextChanging", "Windows.UI.Xaml.Controls.ITextBox", "Windows.UI.Xaml.Controls.TextBoxTextChangingEventArgs");
+                super::classes::fire(o, "TextChanged", "Windows.UI.Xaml.Controls.ITextBox", "Windows.UI.Xaml.Controls.TextChangedEventArgs");
+            }
+            mark_dirty();
+            Some(0)
+        }
         WM_TIMER if wp == TIMER_ID => {
             // Le drapeau vaut pour tous les îlots : le premier dont la
             // minuterie le voit les remet tous en page et les redessine.
@@ -95,7 +162,9 @@ pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize) -> Option<isize> 
             if tree_trace() {
                 eprintln!("winlux[xaml/dessin] îlot {hwnd:#x} {}×{} contenu {content:#x}", area.w, area.h);
             }
+            FIELDS.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| f.0 != hwnd);
             if content != 0 {
+                CURRENT_ISLAND.with(|c| c.set(hwnd));
                 paint(hdc, content, area, 0, 0xFFFF_FFFF);
             }
             crate::dlls::gui::end_paint(hwnd, hdc);
@@ -299,6 +368,7 @@ unsafe fn draw_border(hdc: usize, o: &Obj, a: &Area, under: u32) {
 /// Champ de saisie : cadre gris, trait d'accent en bas quand il a le
 /// focus, son texte ou, vide, son texte d'invite en gris.
 unsafe fn draw_text_box(hdc: usize, o: &Obj, p: usize, a: &Area) {
+    FIELDS.lock().unwrap_or_else(|e| e.into_inner()).push((CURRENT_ISLAND.with(|c| c.get()), p, *a));
     let focused = super::storage::is_focused(p);
     let frame = Area { x: a.x, y: a.y, w: a.w, h: a.h.max(32.0) };
     fill(hdc, &frame, 0xFFFF_FFFF);
@@ -308,7 +378,11 @@ unsafe fn draw_text_box(hdc: usize, o: &Obj, p: usize, a: &Area) {
     fill(hdc, &Area { x: frame.x + frame.w - 1.0, y: frame.y, w: 1.0, h: frame.h }, line);
     let (bh, bc) = if focused { (2.0, 0xFF1F_6FB5) } else { (1.0, line) };
     fill(hdc, &Area { x: frame.x, y: frame.y + frame.h - bh, w: frame.w, h: bh }, bc);
-    let text = value(o, "Windows.UI.Xaml.Controls.TextBox", "Text").map(|v| v.text()).unwrap_or_default();
+    let text = if o.class.ends_with("PasswordBox") {
+        "\u{25CF}".repeat(value(o, "Windows.UI.Xaml.Controls.PasswordBox", "Password").map(|v| v.text().chars().count()).unwrap_or(0))
+    } else {
+        value(o, "Windows.UI.Xaml.Controls.TextBox", "Text").map(|v| v.text()).unwrap_or_default()
+    };
     let (shown, color) = if text.is_empty() {
         (value(o, "Windows.UI.Xaml.Controls.TextBox", "PlaceholderText").map(|v| v.text()).unwrap_or_default(), 0xFF6E_6E73)
     } else {
