@@ -1070,6 +1070,12 @@ namespace System.Windows.Forms
         {
             object ICollection.SyncRoot { get { return this; } }
             bool ICollection.IsSynchronized { get { return false; } }
+            bool IList.Contains(object value) { return value is Control || value == null ? Contains((Control)value) : false; }
+            int IList.IndexOf(object value) { return value is Control || value == null ? IndexOf((Control)value) : -1; }
+            void IList.Insert(int index, object value) { Add((Control)value); _liste.Remove((Control)value); _liste.Insert(index, (Control)value); }
+            void IList.Remove(object value) { if (value is Control || value == null) Remove((Control)value); }
+            bool IList.IsReadOnly { get { return false; } }
+            bool IList.IsFixedSize { get { return false; } }
             private readonly Control _proprietaire;
             private readonly List<Control> _liste = new List<Control>();
 

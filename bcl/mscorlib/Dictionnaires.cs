@@ -67,6 +67,12 @@ namespace System.Collections
         public virtual bool IsFixedSize { get { return false; } }
         public virtual bool IsSynchronized { get { return false; } }
         public virtual object SyncRoot { get { return this; } }
+        // Learn : copie des DictionaryEntry dans le tableau.
+        public virtual void CopyTo(Array array, int arrayIndex)
+        {
+            if (array == null) throw new ArgumentNullException("array");
+            foreach (DictionaryEntry e in this) array.SetValue(e, arrayIndex++);
+        }
 
         private static void Cle(object key)
         {
@@ -196,6 +202,7 @@ namespace System.Collections
         {
             object ICollection.SyncRoot { get { return this; } }
             bool ICollection.IsSynchronized { get { return false; } }
+            void ICollection.CopyTo(Array array, int index) { if (array == null) throw new ArgumentNullException("array"); foreach (object o in this) array.SetValue(o, index++); }
             private readonly object[] _elements;
 
             public CollectionFigee(object[] elements) { _elements = elements; }

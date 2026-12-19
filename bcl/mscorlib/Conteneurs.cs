@@ -20,6 +20,7 @@ namespace System.Collections.Generic
     {
         object ICollection.SyncRoot { get { return this; } }
         bool ICollection.IsSynchronized { get { return false; } }
+        void ICollection.CopyTo(Array array, int index) { if (array == null) throw new ArgumentNullException("array"); foreach (object o in this) array.SetValue(o, index++); }
         private T[] _array;
         private int _head;
         private int _tail;
@@ -211,6 +212,7 @@ namespace System.Collections.Generic
     {
         object ICollection.SyncRoot { get { return this; } }
         bool ICollection.IsSynchronized { get { return false; } }
+        void ICollection.CopyTo(Array array, int index) { if (array == null) throw new ArgumentNullException("array"); foreach (object o in this) array.SetValue(o, index++); }
         private T[] _array;
         private int _size;
         private int _version;
