@@ -47,6 +47,7 @@ RULES = [Path(ROOT + d) / name for d in ("/etc/udev/rules.d", "/lib/udev/rules.d
 STATE_DIR = Path(ROOT + "/run/winlux-seat")
 STATE = STATE_DIR / "seat-uid"
 EVIOCREVOKE = 0x40044591  # _IOW('E', 0x91, int)
+EVIOCGVERSION = 0x80044501  # _IOR('E', 0x01, int) : ENODEV une fois révoqué
 SYS_PIDFD_GETFD = 438
 XATTR = "system.posix_acl_access"
 # Format de l'attribut étendu POSIX (linux/posix_acl_xattr.h).
@@ -191,11 +192,12 @@ def save(uid):
     os.replace(tmp, STATE)
 
 
-def holders(paths):
+def holders(paths, only=None):
     """(pid, uids, fd, chemin) des descripteurs ouverts sur ces appareils."""
     wanted = {os.path.realpath(p) for p in paths}
     found = []
-    for proc in Path(ROOT + "/proc").glob("[0-9]*"):
+    procs = [Path(ROOT + f"/proc/{only}")] if only else Path(ROOT + "/proc").glob("[0-9]*")
+    for proc in procs:
         try:
             # Pas le propriétaire de /proc/<pid> : un processus rendu non
             # « dumpable » y apparaît comme root. Les uid réel, effectif,
@@ -226,44 +228,67 @@ def revoke_open(keep_uid):
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
     done = []
-    for pid, uid, fd, target in holders(devices()):
+    paths = devices()
+
+    def others(uids):
         # Tout compte de personne (uid 1000 et plus, hors nobody) autre que
         # celui qui garde le siège, comme uid_of() pour l'attribution ;
         # jamais root ni les démons. Ne dépend pas de l'état enregistré.
-        others = {u for u in uid if u >= 1000 and u != 65534 and u != keep_uid}
-        if not others:
-            continue
-        try:
-            pidfd = os.pidfd_open(pid)
-        except OSError:
-            continue
-        try:
-            # pidfd ouvert : le pid ne peut plus être réutilisé ; on vérifie
-            # que c'est toujours le même processus et le même appareil.
-            if os.readlink(f"/proc/{pid}/fd/{fd}") != target:
+        return {u for u in uids if u >= 1000 and u != 65534 and u != keep_uid}
+
+    # Passes répétées jusqu'à ce qu'aucun autre compte ne tienne d'appareil :
+    # un descripteur dupliqué entre deux lectures est repris à la passe
+    # suivante, et la dernière arrête au lieu de révoquer.
+    for attempt in range(4):
+        found = [h for h in holders(paths) if others(h[1]) and not os.path.basename(h[3]).startswith("js")]
+        acted = False
+        for pid in sorted({h[0] for h in found}):
+            try:
+                pidfd = os.pidfd_open(pid)
+            except OSError:
                 continue
-            name = os.path.basename(target)
-            line = f"pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}"
-            if name.startswith("event"):
-                local = libc.syscall(SYS_PIDFD_GETFD, pidfd, fd, 0)
-                if local >= 0:
-                    try:
-                        fcntl.ioctl(local, EVIOCREVOKE, 0)
-                        done.append("révoqué " + line)
-                        continue
-                    except OSError:
-                        pass
-                    finally:
-                        os.close(local)
-            elif name.startswith("js"):
-                continue  # axes et boutons de manette, sans frappe : le jeu en arrière-plan garde la sienne
-            # hidraw (un clavier y envoie ses touches), ou evdev non révocable.
-            signal.pidfd_send_signal(pidfd, signal.SIGKILL)
-            done.append("arrêté " + line)
-        except OSError:
-            pass
-        finally:
-            os.close(pidfd)
+            try:
+                # pidfd ouvert : ce processus-là, pas un pid réutilisé. Ses uid et
+                # ses descripteurs sont relus maintenant ; tous ceux qui visent
+                # un appareil du siège sont traités.
+                mine = [h for h in holders(paths, only=pid) if others(h[1])]
+                kill = attempt == 3
+                for _pid, uid, fd, target in mine:
+                    name = os.path.basename(target)
+                    line = f"pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}"
+                    if name.startswith("js"):
+                        continue  # axes et boutons de manette, sans frappe : le jeu en arrière-plan garde la sienne
+                    if name.startswith("event"):
+                        local = libc.syscall(SYS_PIDFD_GETFD, pidfd, fd, 0)
+                        if local >= 0:
+                            try:
+                                try:
+                                    fcntl.ioctl(local, EVIOCGVERSION, bytearray(4))
+                                except OSError as error:
+                                    if error.errno == 19:  # ENODEV : déjà révoqué
+                                        continue
+                                if kill:
+                                    raise OSError("dernière passe")
+                                acted = True
+                                fcntl.ioctl(local, EVIOCREVOKE, 0)
+                                done.append("révoqué " + line)
+                                continue
+                            except OSError:
+                                pass
+                            finally:
+                                os.close(local)
+                    # hidraw (un clavier y envoie ses touches), evdev non
+                    # révocable, ou dernière passe : le processus est arrêté.
+                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                    done.append("arrêté " + line)
+                    acted = True
+                    break
+            except OSError:
+                pass
+            finally:
+                os.close(pidfd)
+        if not acted:
+            break
     return done
 
 
