@@ -1732,6 +1732,94 @@ pub extern "win64" fn not_supported() -> i32 {
     fail(ERROR_NOT_SUPPORTED)
 }
 
+// --- Importations de Rufus (#589) ---
+
+/// FindFirstVolumeA : comme la forme large, aucun volume énuméré.
+unsafe extern "win64" fn find_first_volume_a(_buf: *mut u8, _len: u32) -> usize {
+    set_last_error(18); // ERROR_NO_MORE_FILES
+    usize::MAX
+}
+
+unsafe extern "win64" fn find_next_volume_a(_h: usize, _buf: *mut u8, _len: u32) -> i32 {
+    fail(18)
+}
+
+/// GetVolumePathNameA : racine du lecteur, par la forme large.
+unsafe extern "win64" fn get_volume_path_name_a(path: *const u8, out: *mut u8, len: u32) -> i32 {
+    if path.is_null() {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    let wide: Vec<u16> = cstr(path).encode_utf16().chain([0]).collect();
+    let mut root = [0u16; 8];
+    if crate::dlls::win32_basics::get_volume_path_name_w(wide.as_ptr(), root.as_mut_ptr(), 8) == 0 {
+        return 0;
+    }
+    let mut a = crate::dlls::encode_ansi(&wstr(root.as_ptr()));
+    a.push(0);
+    if out.is_null() || a.len() > len as usize {
+        return fail(206); // ERROR_FILENAME_EXCED_RANGE
+    }
+    std::ptr::copy_nonoverlapping(a.as_ptr(), out, a.len());
+    1
+}
+
+/// GetVolumeInformationByHandleW : GetVolumeInformationW sur la racine du
+/// lecteur qui porte le fichier ouvert.
+#[allow(clippy::too_many_arguments)]
+unsafe extern "win64" fn get_volume_information_by_handle_w(
+    h: usize,
+    label: *mut u16,
+    label_size: u32,
+    serial: *mut u32,
+    max_component: *mut u32,
+    flags: *mut u32,
+    fs: *mut u16,
+    fs_size: u32,
+) -> i32 {
+    let mut buf = vec![0u16; 1024];
+    let n =
+        crate::dlls::kernel32_misc::get_final_path_name_by_handle_w(h, buf.as_mut_ptr(), 1024, 0);
+    if n == 0 || n >= 1024 {
+        return 0;
+    }
+    let path = String::from_utf16_lossy(&buf[..n as usize]);
+    let path = path.strip_prefix("\\\\?\\").unwrap_or(&path);
+    let root = match path.get(..3) {
+        Some(r) if r.as_bytes()[1] == b':' => r.to_string(),
+        _ => "C:\\".to_string(),
+    };
+    let root: Vec<u16> = root.encode_utf16().chain([0]).collect();
+    crate::dlls::kernel32::get_volume_information_w(
+        root.as_ptr(),
+        label,
+        label_size,
+        serial,
+        max_component,
+        flags,
+        fs,
+        fs_size,
+    )
+}
+
+/// EnumUILanguagesW : une seule langue d'interface, celle de la session,
+/// par nom (MUI_LANGUAGE_NAME) ou par identifiant hexadécimal (« 040C »).
+unsafe extern "win64" fn enum_ui_languages_w(cb: usize, flags: u32, param: isize) -> i32 {
+    const MUI_LANGUAGE_NAME: u32 = 0x8;
+    if cb == 0 {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    let f: unsafe extern "win64" fn(*const u16, isize) -> i32 = std::mem::transmute(cb);
+    let ui = crate::intl::locale::ui_locale();
+    let text = if flags & MUI_LANGUAGE_NAME != 0 {
+        ui.name.to_string()
+    } else {
+        format!("{:04X}", ui.lcid & 0xFFFF)
+    };
+    let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    f(w.as_ptr(), param);
+    1
+}
+
 /// Fonctions qui rendent un handle : INVALID_HANDLE_VALUE et
 /// ERROR_NOT_SUPPORTED (boîtes aux lettres).
 pub extern "win64" fn not_supported_handle() -> usize {
@@ -2044,6 +2132,14 @@ pub fn exports() -> Exports {
         "BackupSeek" => fn backup_seek,
         "DefineDosDeviceW" => fn not_supported,
         "DeleteVolumeMountPointW" => fn access_denied,
+        "SetVolumeMountPointA" => fn access_denied,
+        "SetVolumeLabelA" => fn access_denied,
+        "DefineDosDeviceA" => fn not_supported,
+        "FindFirstVolumeA" => fn find_first_volume_a,
+        "FindNextVolumeA" => fn find_next_volume_a,
+        "GetVolumePathNameA" => fn get_volume_path_name_a,
+        "GetVolumeInformationByHandleW" => fn get_volume_information_by_handle_w,
+        "EnumUILanguagesW" => fn enum_ui_languages_w,
         "SetVolumeMountPointW" => fn access_denied,
         "SetVolumeLabelW" => fn access_denied,
         "CreateConsoleScreenBuffer" => fn create_console_screen_buffer,
@@ -2116,6 +2212,48 @@ pub fn exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #589 : les importations kernel32 de Rufus existent et répondent.
+    #[test]
+    fn importations_de_rufus() {
+        use std::sync::Mutex;
+        static VUES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        unsafe extern "win64" fn rappel(p: *const u16, param: isize) -> i32 {
+            assert_eq!(param, 42);
+            VUES.lock().unwrap().push(wstr(p));
+            1
+        }
+        crate::process::init_thread();
+        let ex = exports();
+        for f in [
+            "FindFirstVolumeA",
+            "FindNextVolumeA",
+            "SetVolumeMountPointA",
+            "DefineDosDeviceA",
+            "GetVolumeInformationByHandleW",
+            "SetVolumeLabelA",
+            "EnumUILanguagesW",
+            "GetVolumePathNameA",
+        ] {
+            assert!(ex.contains_key(f), "{f}");
+        }
+        let mut out = [0u8; 8];
+        let r = unsafe {
+            get_volume_path_name_a(b"C:\\Windows\\notepad.exe\0".as_ptr(), out.as_mut_ptr(), 8)
+        };
+        assert_eq!(r, 1);
+        assert_eq!(&out[..4], b"C:\\\0");
+        assert_eq!(
+            unsafe { find_first_volume_a(out.as_mut_ptr(), 8) },
+            usize::MAX
+        );
+        assert_eq!(unsafe { enum_ui_languages_w(rappel as usize, 0x8, 42) }, 1);
+        assert_eq!(unsafe { enum_ui_languages_w(rappel as usize, 0, 42) }, 1);
+        let vues = VUES.lock().unwrap();
+        assert_eq!(vues.len(), 2);
+        assert!(vues[0].contains('-'), "{vues:?}");
+        assert_eq!(vues[1].len(), 4, "{vues:?}");
+    }
 
     /// Octets lus par ce fil (rchar de /proc/thread-self/io).
     fn lus_par_le_fil() -> u64 {
