@@ -21,6 +21,33 @@ extern "system" {
     fn ExpandEnvironmentStringsW(src: *const u16, dst: *mut u16, size: u32) -> u32;
     fn CreateSymbolicLinkW(link: *const u16, target: *const u16, flags: u32) -> u8;
     fn SetFileAttributesW(path: *const u16, attributes: u32) -> i32;
+    fn GetCurrentDirectoryW(size: u32, buf: *mut u16) -> u32;
+    fn SetCurrentDirectoryW(path: *const u16) -> i32;
+}
+
+/// PEB->ProcessParameters->CurrentDirectory : (DosPath, Handle).
+/// GS:[0x60] = PEB, PEB+0x20 = ProcessParameters, +0x38 = CURDIR.
+unsafe fn peb_curdir() -> (W, usize) {
+    let peb: usize;
+    core::arch::asm!("mov {}, gs:[0x60]", out(reg) peb);
+    let params = *((peb + 0x20) as *const usize);
+    let len = *((params + 0x38) as *const u16) as usize / 2;
+    let buf = *((params + 0x40) as *const *const u16);
+    let mut w = W::new();
+    if !buf.is_null() && len < 1000 {
+        w.push_w(core::slice::from_raw_parts(buf, len));
+    }
+    (w, *((params + 0x48) as *const usize))
+}
+
+/// Dossier courant de GetCurrentDirectoryW, terminé par « \ ».
+unsafe fn cwd_slash() -> W {
+    let mut w = W::new();
+    w.len = GetCurrentDirectoryW(1024, w.buf.as_mut_ptr()) as usize;
+    if w.slice().last() != Some(&(b'\\' as u16)) {
+        w.push("\\");
+    }
+    w
 }
 
 /// FOLDERID_Documents {FDD39AD0-238F-46AF-ADB4-6C85480369C7}.
@@ -217,7 +244,19 @@ pub extern "C" fn mainCRTStartup() -> ! {
             });
         check!(cleaned, "arborescence longue supprimée");
 
-        // 9. Lecture seule : vraie protection, et retour sans « écriture pour tous ».
+        // 9. PEB->ProcessParameters->CurrentDirectory : chemin DOS absolu
+        //    terminé par « \ » et poignée ouverte, dès le lancement puis
+        //    après SetCurrentDirectoryW (runtime msys2 de Git pour Windows).
+        let (dos, handle) = peb_curdir();
+        let colon = dos.len > 3 && dos.buf[1] == b':' as u16 && dos.buf[2] == b'\\' as u16;
+        check!(colon && dos.slice() == cwd_slash().slice() && handle != 0, "PEB : dossier courant au lancement");
+        check!(SetCurrentDirectoryW(profile.ptr()) != 0, "SetCurrentDirectoryW(profil)");
+        let (dos, handle2) = peb_curdir();
+        let mut attendu = W::new();
+        attendu.push_w(profile.slice()).push("\\");
+        check!(dos.slice() == attendu.slice() && handle2 != 0, "PEB : dossier courant suit SetCurrentDirectoryW");
+
+        // 10. Lecture seule : vraie protection, et retour sans « écriture pour tous ».
         let ro = SetFileAttributesW(report.ptr(), 1) != 0 && GetFileAttributesW(report.ptr()) & 1 != 0;
         let h = CreateFileW(report.ptr(), 0x4000_0000, 0, null_mut(), 3, 0x80, null_mut());
         let refused = h as usize == usize::MAX && GetLastError() == 5;
