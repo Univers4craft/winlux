@@ -79,7 +79,9 @@ pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize) -> Option<isize> 
                 .map(|v| v.as_obj())
                 .unwrap_or(0);
             let area = Area { x: 0.0, y: 0.0, w: (client.right - client.left) as f64, h: (client.bottom - client.top) as f64 };
-            fill(hdc, &area, 0xFFF6_F6F7);
+            // Pas de fond propre à l'îlot : là où l'arbre ne dessine rien,
+            // ce qui est dessous reste visible (deux îlots se superposent
+            // dans la fenêtre de OneDrive).
             if tree_trace() {
                 eprintln!("winlux[xaml/dessin] îlot {hwnd:#x} {}×{} contenu {content:#x}", area.w, area.h);
             }
