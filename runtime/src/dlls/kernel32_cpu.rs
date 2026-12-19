@@ -149,12 +149,10 @@ pub extern "win64" fn set_process_affinity_mask(h: usize, mask: usize) -> i32 {
     let ok = match super::kernel32::process_os_pid(h) {
         // Un fil du runtime qui se termine entre la liste et l'appel n'est
         // pas un refus : ESRCH est ignoré pour lui (#601).
-        Some(pid) if pid == std::process::id() as i32 => {
-            cpu::task_ids().into_iter().all(|tid| {
-                cpu::set_affinity(tid, &cpus)
-                    || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-            })
-        }
+        Some(pid) if pid == std::process::id() as i32 => cpu::task_ids().into_iter().all(|tid| {
+            cpu::set_affinity(tid, &cpus)
+                || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        }),
         Some(pid) => cpu::set_affinity(pid, &cpus),
         None => {
             set_last_error(ERROR_INVALID_HANDLE);
