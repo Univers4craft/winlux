@@ -216,6 +216,7 @@ pub mod ntdll;
 pub mod ntdll_atoms;
 pub mod ntdll_file;
 pub mod ntdll_securite;
+pub mod memoire_etendue;
 pub mod object_directory;
 pub mod odbc32;
 pub mod ole32;
@@ -548,6 +549,7 @@ fn builtins() -> &'static Vec<Builtin> {
                     e.extend(oobe::exports());
                     e.extend(security::kernelbase_exports());
                     e.extend(kernel32_releve::exports());
+                    e.extend(memoire_etendue::exports());
                     for (name, addr) in kernel32_legacy::exports() {
                         e.entry(name).or_insert(addr);
                     }
