@@ -227,34 +227,43 @@ def revoke_open(keep_uid):
     libc = ctypes.CDLL(None, use_errno=True)
     done = []
     for pid, uid, fd, target in holders(devices()):
-        # Comptes de personnes seulement (uid 1000 et plus, hors nobody) et pas
-        # celui qui garde le siège : jamais root ni les démons. Ne dépend pas
-        # de l'état enregistré : un état perdu ne laisse rien ouvert.
-        others = {u for u in uid if 1000 <= u < 65534 and u != keep_uid}
-        if not others or keep_uid in uid:
+        # Tout compte de personne (uid 1000 et plus, hors nobody) autre que
+        # celui qui garde le siège, comme uid_of() pour l'attribution ;
+        # jamais root ni les démons. Ne dépend pas de l'état enregistré.
+        others = {u for u in uid if u >= 1000 and u != 65534 and u != keep_uid}
+        if not others:
             continue
-        name = os.path.basename(target)
-        if name.startswith("event"):
-            try:
-                pidfd = os.pidfd_open(pid)
+        try:
+            pidfd = os.pidfd_open(pid)
+        except OSError:
+            continue
+        try:
+            # pidfd ouvert : le pid ne peut plus être réutilisé ; on vérifie
+            # que c'est toujours le même processus et le même appareil.
+            if os.readlink(f"/proc/{pid}/fd/{fd}") != target:
+                continue
+            name = os.path.basename(target)
+            line = f"pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}"
+            if name.startswith("event"):
                 local = libc.syscall(SYS_PIDFD_GETFD, pidfd, fd, 0)
-                os.close(pidfd)
                 if local >= 0:
                     try:
                         fcntl.ioctl(local, EVIOCREVOKE, 0)
-                        done.append(f"révoqué pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}")
+                        done.append("révoqué " + line)
                         continue
+                    except OSError:
+                        pass
                     finally:
                         os.close(local)
-            except OSError:
-                pass
-        if name.startswith("js"):
-            continue  # axes et boutons de manette, sans frappe : le jeu en arrière-plan garde la sienne
-        try:
-            os.kill(pid, signal.SIGKILL)  # hidraw : un clavier y envoie ses touches
-            done.append(f"arrêté pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}")
+            elif name.startswith("js"):
+                continue  # axes et boutons de manette, sans frappe : le jeu en arrière-plan garde la sienne
+            # hidraw (un clavier y envoie ses touches), ou evdev non révocable.
+            signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+            done.append("arrêté " + line)
         except OSError:
             pass
+        finally:
+            os.close(pidfd)
     return done
 
 
