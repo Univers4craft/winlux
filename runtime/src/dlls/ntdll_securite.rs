@@ -22,6 +22,10 @@ const STATUS_INVALID_SID: i32 = 0xC000_0078u32 as i32;
 const STATUS_ALLOTTED_SPACE_EXCEEDED: i32 = 0xC000_0099u32 as i32;
 const STATUS_INVALID_SECURITY_DESCR: i32 = 0xC000_0079u32 as i32;
 const STATUS_INVALID_ACL: i32 = 0xC000_0077u32 as i32;
+const STATUS_BUFFER_TOO_SMALL: i32 = 0xC000_0023u32 as i32;
+const SE_OWNER_DEFAULTED: u16 = 0x0001;
+const SE_GROUP_DEFAULTED: u16 = 0x0002;
+const SE_SELF_RELATIVE: u16 = 0x8000;
 
 /// Traduit l'échec d'une fonction Win32 de `security.rs` (dernière erreur)
 /// en NTSTATUS.
@@ -30,6 +34,9 @@ fn status_from_last_error() -> i32 {
         1337 => STATUS_INVALID_SID,
         1338 | 1340 => STATUS_INVALID_SECURITY_DESCR,
         1344 => STATUS_ALLOTTED_SPACE_EXCEEDED,
+        122 => STATUS_BUFFER_TOO_SMALL,
+        1305 => STATUS_UNKNOWN_REVISION,
+        1361 => STATUS_INVALID_SECURITY_DESCR,
         _ => STATUS_INVALID_PARAMETER,
     }
 }
@@ -282,6 +289,331 @@ pub unsafe extern "win64" fn rtl_convert_sid_to_unicode_string(
     STATUS_SUCCESS
 }
 
+// ---------------------------------------------------------------------
+// SID (Learn, ntifs.h et wdm.h : RtlIdentifierAuthoritySid, RtlInitializeSid,
+// RtlLengthSid, RtlCopySid, RtlEqualSid, RtlEqualPrefixSid,
+// RtlSubAuthoritySid, RtlSubAuthorityCountSid, RtlValidSid,
+// RtlLengthRequiredSid, RtlAllocateAndInitializeSid, RtlFreeSid). Un SID :
+// révision (1), nombre de sous-autorités, autorité sur 6 octets, puis les
+// sous-autorités sur 4 octets chacune.
+
+/// Adresse de l'autorité du SID (6 octets après révision et nombre).
+pub unsafe extern "win64" fn rtl_identifier_authority_sid(sid: *mut u8) -> *mut u8 {
+    sid.add(2)
+}
+
+/// Adresse du nombre de sous-autorités.
+pub unsafe extern "win64" fn rtl_sub_authority_count_sid(sid: *mut u8) -> *mut u8 {
+    sid.add(1)
+}
+
+/// Adresse de la sous-autorité `index` ; comme sous Windows, l'indice
+/// n'est pas vérifié.
+pub unsafe extern "win64" fn rtl_sub_authority_sid(sid: *mut u8, index: u32) -> *mut u32 {
+    sid.add(8 + 4 * index as usize) as *mut u32
+}
+
+pub extern "win64" fn rtl_length_required_sid(count: u32) -> u32 {
+    8 + 4 * count
+}
+
+/// Longueur déduite du nombre de sous-autorités, sans autre vérification.
+pub unsafe extern "win64" fn rtl_length_sid(sid: *const u8) -> u32 {
+    if sid.is_null() {
+        return 0;
+    }
+    8 + 4 * *sid.add(1) as u32
+}
+
+pub unsafe extern "win64" fn rtl_valid_sid(sid: *const u8) -> u8 {
+    sid_valid(sid) as u8
+}
+
+/// Révision 1, nombre et autorité posés ; les sous-autorités sont laissées
+/// à l'appelant.
+pub unsafe extern "win64" fn rtl_initialize_sid(sid: *mut u8, auth: *const u8, count: u8) -> i32 {
+    if sid.is_null() || auth.is_null() || count > 15 {
+        return STATUS_INVALID_PARAMETER;
+    }
+    *sid = 1;
+    *sid.add(1) = count;
+    std::ptr::copy_nonoverlapping(auth, sid.add(2), 6);
+    STATUS_SUCCESS
+}
+
+pub unsafe extern "win64" fn rtl_copy_sid(len: u32, dst: *mut u8, src: *const u8) -> i32 {
+    if dst.is_null() || src.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let n = rtl_length_sid(src);
+    if len < n {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    std::ptr::copy(src, dst, n as usize);
+    STATUS_SUCCESS
+}
+
+pub unsafe extern "win64" fn rtl_equal_sid(a: *const u8, b: *const u8) -> u8 {
+    if !sid_valid(a) || !sid_valid(b) {
+        return 0;
+    }
+    let n = rtl_length_sid(a) as usize;
+    (n == rtl_length_sid(b) as usize
+        && std::slice::from_raw_parts(a, n) == std::slice::from_raw_parts(b, n)) as u8
+}
+
+/// Même révision, même nombre de sous-autorités, même autorité, et les
+/// mêmes sous-autorités sauf la dernière.
+pub unsafe extern "win64" fn rtl_equal_prefix_sid(a: *const u8, b: *const u8) -> u8 {
+    if !sid_valid(a) || !sid_valid(b) || *a.add(1) != *b.add(1) {
+        return 0;
+    }
+    let count = *a.add(1) as usize;
+    let n = 8 + 4 * count.saturating_sub(1);
+    (std::slice::from_raw_parts(a, n) == std::slice::from_raw_parts(b, n)) as u8
+}
+
+pub unsafe extern "win64" fn rtl_allocate_and_initialize_sid(
+    auth: *const u8,
+    count: u8,
+    s0: u32,
+    s1: u32,
+    s2: u32,
+    s3: u32,
+    s4: u32,
+    s5: u32,
+    s6: u32,
+    s7: u32,
+    out: *mut *mut u8,
+) -> i32 {
+    if auth.is_null() || out.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if count > 8 {
+        return STATUS_INVALID_SID;
+    }
+    if security::AllocateAndInitializeSid(auth, count, s0, s1, s2, s3, s4, s5, s6, s7, out) == 0 {
+        return STATUS_NO_MEMORY;
+    }
+    STATUS_SUCCESS
+}
+
+/// NULL une fois libéré, comme FreeSid.
+pub unsafe extern "win64" fn rtl_free_sid(sid: *mut c_void) -> *mut c_void {
+    security::FreeSid(sid)
+}
+
+// ---------------------------------------------------------------------
+// ACE et descripteurs (Learn, ntifs.h et wdm.h : RtlGetAce,
+// RtlAddAccessDeniedAce, RtlAddAccessAllowedAceEx, RtlAddAccessDeniedAceEx,
+// Rtl{Get,Set}{Owner,Group}SecurityDescriptor, RtlLengthSecurityDescriptor,
+// RtlValidSecurityDescriptor, RtlGetControlSecurityDescriptor,
+// RtlAbsoluteToSelfRelativeSD).
+
+pub unsafe extern "win64" fn rtl_get_ace(acl: *const u8, index: u32, ace: *mut *mut u8) -> i32 {
+    if acl.is_null() || ace.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    status(security::GetAce(acl, index, ace))
+}
+
+pub unsafe extern "win64" fn rtl_add_access_denied_ace(
+    acl: *mut u8,
+    revision: u32,
+    mask: u32,
+    sid: *const u8,
+) -> i32 {
+    rtl_add_access_denied_ace_ex(acl, revision, 0, mask, sid)
+}
+
+pub unsafe extern "win64" fn rtl_add_access_allowed_ace_ex(
+    acl: *mut u8,
+    revision: u32,
+    flags: u32,
+    mask: u32,
+    sid: *const u8,
+) -> i32 {
+    if let Err(e) = ace_fits(acl, sid) {
+        return e;
+    }
+    status(security::AddAccessAllowedAceEx(
+        acl, revision, flags, mask, sid,
+    ))
+}
+
+pub unsafe extern "win64" fn rtl_add_access_denied_ace_ex(
+    acl: *mut u8,
+    revision: u32,
+    flags: u32,
+    mask: u32,
+    sid: *const u8,
+) -> i32 {
+    if let Err(e) = ace_fits(acl, sid) {
+        return e;
+    }
+    status(security::AddAccessDeniedAceEx(
+        acl, revision, flags, mask, sid,
+    ))
+}
+
+/// ACL et SID valables, et place pour une ACE de plus (en-tête de 8
+/// octets, SID compris).
+unsafe fn ace_fits(acl: *mut u8, sid: *const u8) -> Result<(), i32> {
+    if acl.is_null() {
+        return Err(STATUS_INVALID_ACL);
+    }
+    if !sid_valid(sid) {
+        return Err(STATUS_INVALID_SID);
+    }
+    let mut free = std::ptr::null_mut();
+    if rtl_first_free_ace(acl, &mut free) == 0 {
+        return Err(STATUS_INVALID_ACL);
+    }
+    let size = std::ptr::read_unaligned(acl.add(2) as *const u16) as usize;
+    if free.is_null() || free as usize + 8 + rtl_length_sid(sid) as usize > acl as usize + size {
+        return Err(STATUS_ALLOTTED_SPACE_EXCEEDED);
+    }
+    Ok(())
+}
+
+unsafe fn sd_control(sd: *const u8) -> u16 {
+    std::ptr::read_unaligned(sd.add(2) as *const u16)
+}
+
+/// Descripteur de révision 1 ; `writable` exige en plus la forme absolue.
+unsafe fn sd_check(sd: *const u8, writable: bool) -> Result<(), i32> {
+    if sd.is_null() {
+        return Err(STATUS_INVALID_PARAMETER);
+    }
+    if *sd != 1 {
+        return Err(STATUS_UNKNOWN_REVISION);
+    }
+    if writable && sd_control(sd) & SE_SELF_RELATIVE != 0 {
+        return Err(STATUS_INVALID_SECURITY_DESCR);
+    }
+    Ok(())
+}
+
+unsafe fn set_sd_flag(sd: *mut u8, flag: u16, on: bool) {
+    let c = sd_control(sd) & !flag | if on { flag } else { 0 };
+    std::ptr::write_unaligned(sd.add(2) as *mut u16, c);
+}
+
+pub unsafe extern "win64" fn rtl_get_owner_security_descriptor(
+    sd: *const u8,
+    owner: *mut *mut u8,
+    defaulted: *mut u8,
+) -> i32 {
+    if let Err(e) = sd_check(sd, false) {
+        return e;
+    }
+    if owner.is_null() || defaulted.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if security::GetSecurityDescriptorOwner(sd, owner, std::ptr::null_mut()) == 0 {
+        return status_from_last_error();
+    }
+    *defaulted = (sd_control(sd) & SE_OWNER_DEFAULTED != 0) as u8;
+    STATUS_SUCCESS
+}
+
+pub unsafe extern "win64" fn rtl_get_group_security_descriptor(
+    sd: *const u8,
+    group: *mut *mut u8,
+    defaulted: *mut u8,
+) -> i32 {
+    if let Err(e) = sd_check(sd, false) {
+        return e;
+    }
+    if group.is_null() || defaulted.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if security::GetSecurityDescriptorGroup(sd, group, std::ptr::null_mut()) == 0 {
+        return status_from_last_error();
+    }
+    *defaulted = (sd_control(sd) & SE_GROUP_DEFAULTED != 0) as u8;
+    STATUS_SUCCESS
+}
+
+pub unsafe extern "win64" fn rtl_set_owner_security_descriptor(
+    sd: *mut u8,
+    owner: *mut u8,
+    defaulted: u8,
+) -> i32 {
+    if let Err(e) = sd_check(sd, true) {
+        return e;
+    }
+    if security::SetSecurityDescriptorOwner(sd, owner, 0) == 0 {
+        return status_from_last_error();
+    }
+    set_sd_flag(sd, SE_OWNER_DEFAULTED, defaulted != 0);
+    STATUS_SUCCESS
+}
+
+pub unsafe extern "win64" fn rtl_set_group_security_descriptor(
+    sd: *mut u8,
+    group: *mut u8,
+    defaulted: u8,
+) -> i32 {
+    if let Err(e) = sd_check(sd, true) {
+        return e;
+    }
+    if security::SetSecurityDescriptorGroup(sd, group, 0) == 0 {
+        return status_from_last_error();
+    }
+    set_sd_flag(sd, SE_GROUP_DEFAULTED, defaulted != 0);
+    STATUS_SUCCESS
+}
+
+pub unsafe extern "win64" fn rtl_length_security_descriptor(sd: *const u8) -> u32 {
+    security::GetSecurityDescriptorLength(sd)
+}
+
+pub unsafe extern "win64" fn rtl_valid_security_descriptor(sd: *const u8) -> u8 {
+    (security::IsValidSecurityDescriptor(sd) != 0) as u8
+}
+
+pub unsafe extern "win64" fn rtl_get_control_security_descriptor(
+    sd: *const u8,
+    control: *mut u16,
+    revision: *mut u32,
+) -> i32 {
+    if let Err(e) = sd_check(sd, false) {
+        return e;
+    }
+    if control.is_null() || revision.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    *control = sd_control(sd);
+    *revision = *sd as u32;
+    STATUS_SUCCESS
+}
+
+/// Copie autonome d'un descripteur absolu ; STATUS_BUFFER_TOO_SMALL avec
+/// la taille nécessaire dans `*len` quand le tampon ne suffit pas.
+pub unsafe extern "win64" fn rtl_absolute_to_self_relative_sd(
+    abs: *const u8,
+    rel: *mut u8,
+    len: *mut u32,
+) -> i32 {
+    if let Err(e) = sd_check(abs, true) {
+        return e;
+    }
+    if len.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let given = *len;
+    if crate::dlls::chromium_win32::MakeSelfRelativeSD(abs, rel, len) != 0 {
+        return STATUS_SUCCESS;
+    }
+    // Taille rendue dans `*len` : le tampon manquait (sans passer par la
+    // dernière erreur, absente hors d'un fil Windows).
+    if rel.is_null() || *len > given {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    status_from_last_error()
+}
+
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "NtAdjustPrivilegesToken" => fn nt_adjust_privileges_token,
@@ -299,6 +631,30 @@ pub fn exports() -> crate::dlls::Exports {
         "NtQuerySymbolicLinkObject" => fn crate::dlls::object_directory::nt_query_symbolic_link_object,
         "NtAllocateLocallyUniqueId" => fn nt_allocate_locally_unique_id,
         "RtlConvertSidToUnicodeString" => fn rtl_convert_sid_to_unicode_string,
+        "RtlIdentifierAuthoritySid" => fn rtl_identifier_authority_sid,
+        "RtlSubAuthorityCountSid" => fn rtl_sub_authority_count_sid,
+        "RtlSubAuthoritySid" => fn rtl_sub_authority_sid,
+        "RtlLengthRequiredSid" => fn rtl_length_required_sid,
+        "RtlLengthSid" => fn rtl_length_sid,
+        "RtlValidSid" => fn rtl_valid_sid,
+        "RtlInitializeSid" => fn rtl_initialize_sid,
+        "RtlCopySid" => fn rtl_copy_sid,
+        "RtlEqualSid" => fn rtl_equal_sid,
+        "RtlEqualPrefixSid" => fn rtl_equal_prefix_sid,
+        "RtlAllocateAndInitializeSid" => fn rtl_allocate_and_initialize_sid,
+        "RtlFreeSid" => fn rtl_free_sid,
+        "RtlGetAce" => fn rtl_get_ace,
+        "RtlAddAccessDeniedAce" => fn rtl_add_access_denied_ace,
+        "RtlAddAccessAllowedAceEx" => fn rtl_add_access_allowed_ace_ex,
+        "RtlAddAccessDeniedAceEx" => fn rtl_add_access_denied_ace_ex,
+        "RtlGetOwnerSecurityDescriptor" => fn rtl_get_owner_security_descriptor,
+        "RtlGetGroupSecurityDescriptor" => fn rtl_get_group_security_descriptor,
+        "RtlSetOwnerSecurityDescriptor" => fn rtl_set_owner_security_descriptor,
+        "RtlSetGroupSecurityDescriptor" => fn rtl_set_group_security_descriptor,
+        "RtlLengthSecurityDescriptor" => fn rtl_length_security_descriptor,
+        "RtlValidSecurityDescriptor" => fn rtl_valid_security_descriptor,
+        "RtlGetControlSecurityDescriptor" => fn rtl_get_control_security_descriptor,
+        "RtlAbsoluteToSelfRelativeSD" => fn rtl_absolute_to_self_relative_sd,
     }
 }
 
@@ -467,6 +823,173 @@ mod tests {
             "RtlConvertSidToUnicodeString",
         ] {
             assert!(e.contains_key(nom), "{nom}");
+        }
+    }
+
+    /// Le groupe SID : autorité, nombre, sous-autorités, longueur, copie,
+    /// égalité et préfixe, allocation, avec des BOOLEAN d'un octet.
+    #[test]
+    fn groupe_sid() {
+        unsafe {
+            let mut sid = ADMINS;
+            let p = sid.as_mut_ptr();
+            assert_eq!(rtl_identifier_authority_sid(p), p.add(2));
+            assert_eq!(*rtl_identifier_authority_sid(p).add(5), 5);
+            assert_eq!(*rtl_sub_authority_count_sid(p), 2);
+            assert_eq!(std::ptr::read_unaligned(rtl_sub_authority_sid(p, 1)), 544);
+            assert_eq!(rtl_length_sid(p), 16);
+            assert_eq!(rtl_length_required_sid(2), 16);
+            assert_eq!(rtl_valid_sid(p), 1);
+
+            let mut built = [0u8; 16];
+            let nt = [0u8, 0, 0, 0, 0, 5];
+            assert_eq!(
+                rtl_initialize_sid(built.as_mut_ptr(), nt.as_ptr(), 2),
+                STATUS_SUCCESS
+            );
+            std::ptr::write_unaligned(rtl_sub_authority_sid(built.as_mut_ptr(), 0), 32);
+            std::ptr::write_unaligned(rtl_sub_authority_sid(built.as_mut_ptr(), 1), 544);
+            assert_eq!(built, ADMINS);
+            assert_eq!(
+                rtl_initialize_sid(built.as_mut_ptr(), nt.as_ptr(), 16),
+                STATUS_INVALID_PARAMETER
+            );
+
+            let mut copy = [0u8; 16];
+            assert_eq!(
+                rtl_copy_sid(15, copy.as_mut_ptr(), p),
+                STATUS_BUFFER_TOO_SMALL
+            );
+            assert_eq!(rtl_copy_sid(16, copy.as_mut_ptr(), p), STATUS_SUCCESS);
+            assert_eq!(rtl_equal_sid(copy.as_ptr(), p), 1);
+            // S-1-5-32-545 : même préfixe, SID différent.
+            copy[12] = 0x21;
+            assert_eq!(rtl_equal_sid(copy.as_ptr(), p), 0);
+            assert_eq!(rtl_equal_prefix_sid(copy.as_ptr(), p), 1);
+            copy[8] = 33;
+            assert_eq!(rtl_equal_prefix_sid(copy.as_ptr(), p), 0);
+
+            let mut alloc = std::ptr::null_mut();
+            assert_eq!(
+                rtl_allocate_and_initialize_sid(
+                    nt.as_ptr(),
+                    2,
+                    32,
+                    544,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    &mut alloc
+                ),
+                STATUS_SUCCESS
+            );
+            assert_eq!(rtl_equal_sid(alloc, p), 1);
+            assert!(rtl_free_sid(alloc as *mut c_void).is_null());
+            assert_eq!(
+                rtl_allocate_and_initialize_sid(nt.as_ptr(), 9, 0, 0, 0, 0, 0, 0, 0, 0, &mut alloc),
+                STATUS_INVALID_SID
+            );
+        }
+    }
+
+    /// RtlGetAce et propriétaire/groupe d'un descripteur absolu, avec leurs
+    /// indicateurs « par défaut », puis la forme autonome.
+    #[test]
+    fn ace_proprietaire_et_groupe() {
+        unsafe {
+            let mut sid = ADMINS;
+            let mut acl = [0u8; 64];
+            assert_eq!(rtl_create_acl(acl.as_mut_ptr(), 64, 2), STATUS_SUCCESS);
+            assert_eq!(
+                rtl_add_access_allowed_ace(acl.as_mut_ptr(), 2, 0x1F_0FFF, sid.as_ptr()),
+                STATUS_SUCCESS
+            );
+            assert_eq!(
+                rtl_add_access_denied_ace(acl.as_mut_ptr(), 2, 0x1, sid.as_ptr()),
+                STATUS_SUCCESS
+            );
+            let mut ace = std::ptr::null_mut();
+            assert_eq!(rtl_get_ace(acl.as_ptr(), 1, &mut ace), STATUS_SUCCESS);
+            assert_eq!(ace, acl.as_mut_ptr().add(8 + 24));
+            assert_eq!(*ace, 1); // ACCESS_DENIED_ACE_TYPE
+            assert_eq!(
+                rtl_get_ace(acl.as_ptr(), 2, &mut ace),
+                STATUS_INVALID_PARAMETER
+            );
+            assert_eq!(
+                rtl_add_access_allowed_ace_ex(acl.as_mut_ptr(), 2, 0, 1, sid.as_ptr()),
+                STATUS_ALLOTTED_SPACE_EXCEEDED
+            );
+
+            let mut sd = [0u64; 5];
+            let d = sd.as_mut_ptr() as *mut u8;
+            assert_eq!(rtl_create_security_descriptor(d, 1), STATUS_SUCCESS);
+            let mut owner = std::ptr::null_mut();
+            let mut defaulted = 7u8;
+            assert_eq!(
+                rtl_get_owner_security_descriptor(d, &mut owner, &mut defaulted),
+                STATUS_SUCCESS
+            );
+            assert!(owner.is_null());
+            assert_eq!(defaulted, 0);
+            assert_eq!(
+                rtl_set_owner_security_descriptor(d, sid.as_mut_ptr(), 1),
+                STATUS_SUCCESS
+            );
+            assert_eq!(
+                rtl_set_group_security_descriptor(d, sid.as_mut_ptr(), 0),
+                STATUS_SUCCESS
+            );
+            assert_eq!(
+                rtl_get_owner_security_descriptor(d, &mut owner, &mut defaulted),
+                STATUS_SUCCESS
+            );
+            assert_eq!((owner, defaulted), (sid.as_mut_ptr(), 1));
+            let mut group = std::ptr::null_mut();
+            assert_eq!(
+                rtl_get_group_security_descriptor(d, &mut group, &mut defaulted),
+                STATUS_SUCCESS
+            );
+            assert_eq!((group, defaulted), (sid.as_mut_ptr(), 0));
+            let (mut control, mut revision) = (0u16, 0u32);
+            assert_eq!(
+                rtl_get_control_security_descriptor(d, &mut control, &mut revision),
+                STATUS_SUCCESS
+            );
+            assert_eq!(
+                (control & SE_OWNER_DEFAULTED, revision),
+                (SE_OWNER_DEFAULTED, 1)
+            );
+            assert_eq!(rtl_valid_security_descriptor(d), 1);
+
+            let mut len = 0u32;
+            assert_eq!(
+                rtl_absolute_to_self_relative_sd(d, std::ptr::null_mut(), &mut len),
+                STATUS_BUFFER_TOO_SMALL
+            );
+            assert_eq!(len, 20 + 16 + 16);
+            let mut rel = vec![0u8; len as usize];
+            assert_eq!(
+                rtl_absolute_to_self_relative_sd(d, rel.as_mut_ptr(), &mut len),
+                STATUS_SUCCESS
+            );
+            assert_eq!(rtl_length_security_descriptor(rel.as_ptr()), len);
+            assert_eq!(
+                rtl_set_owner_security_descriptor(rel.as_mut_ptr(), sid.as_mut_ptr(), 0),
+                STATUS_INVALID_SECURITY_DESCR
+            );
+            assert_eq!(
+                rtl_get_owner_security_descriptor(rel.as_ptr(), &mut owner, &mut defaulted),
+                STATUS_SUCCESS
+            );
+            assert_eq!(rtl_equal_sid(owner, sid.as_ptr()), 1);
+            assert_eq!(
+                rtl_get_owner_security_descriptor(d.add(1), &mut owner, &mut defaulted),
+                STATUS_UNKNOWN_REVISION
+            );
         }
     }
 }
