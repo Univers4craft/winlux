@@ -88,6 +88,24 @@ main(["winlux-seat", "grant", "testeur"])
 main(["winlux-seat", "revoke"])
 assert os.stat(tmp / "dev/input/event3").st_mode & 0o777 == 0o600
 
+# Garde-fou du gel : winlux-seat tué entre le gel et le dégel, le processus
+# gelé repart quand même au bout du délai.
+import signal, subprocess, time
+seat["main"].__globals__["WATCHDOG_DELAY"] = 0.5
+victim = subprocess.Popen(["sleep", "30"])
+guard = seat["watchdog"]()
+seat["note_frozen"](victim.pid)
+os.kill(victim.pid, signal.SIGSTOP)
+time.sleep(0.2)
+state = lambda: [l for l in open(f"/proc/{victim.pid}/status") if l.startswith("State:")][0]
+assert "T" in state().split()[1], state()
+time.sleep(1.0)  # le siège « mort » ne dégèle pas ; le garde-fou, si
+assert "T" not in state().split()[1], state()
+os.waitpid(guard, 0)
+assert not (tmp / "run/winlux-seat/frozen").exists()
+assert "garde-fou" in (tmp / "run/winlux-seat/seat.log").read_text()
+victim.kill(); victim.wait()
+
 # Plus aucun compte dans le groupe input, et les anciens en sont retirés.
 for path, marker in (("scripts/winlux-accounts.py", "BASE_GROUPS ="), ("scripts/winlux-reset.py", "USER_GROUPS ="),
                      ("scripts/winlux-first-boot.sh", 'USER_GROUPS="'), ("scripts/winlux-installer.py", "groups_to_join =")):

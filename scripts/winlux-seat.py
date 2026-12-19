@@ -216,6 +216,81 @@ def holders(paths, only=None):
     return found
 
 
+FREEZE_LIMIT = 1.0     # secondes de gel au plus par tour
+WATCHDOG_DELAY = float(os.environ.get("WINLUX_SEAT_WATCHDOG", "3"))  # le garde-fou dégèle au bout de ce délai, siège mort ou pas
+FROZEN = STATE_DIR / "frozen"
+
+
+def start_time(pid):
+    """Date de démarrage du processus (champ 22 de stat) : un pid réutilisé
+    n'a pas la même."""
+    try:
+        return (Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split())[19]
+    except (OSError, IndexError):
+        return None
+
+
+def note_frozen(pid):
+    with open(FROZEN, "a") as stream:
+        stream.write(f"{pid} {start_time(pid)}\n")
+        stream.flush()
+
+
+def thaw_listed():
+    """Dégèle chaque processus noté s'il est toujours le même."""
+    try:
+        lines = FROZEN.read_text().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        try:
+            pid, started = line.split()
+            if start_time(int(pid)) == started:
+                os.kill(int(pid), signal.SIGCONT)
+        except (OSError, ValueError):
+            pass
+    try:
+        FROZEN.unlink()
+    except OSError:
+        pass
+
+
+def watchdog():
+    """Garde-fou indépendant : un processus à part, détaché, qui dégèle
+    tout ce qui a été noté au bout de WATCHDOG_DELAY, même si winlux-seat
+    est tué entre le gel et le dégel."""
+    try:
+        FROZEN.unlink()
+    except OSError:
+        pass
+    FROZEN.touch(mode=0o600)
+    child = os.fork()
+    if child == 0:
+        try:
+            os.setsid()
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            time.sleep(WATCHDOG_DELAY)
+            if FROZEN.exists():
+                with open(STATE_DIR / "seat.log", "a") as log:
+                    log.write(f"{time.strftime('%H:%M:%S')} garde-fou : dégel après {WATCHDOG_DELAY:.0f} s\n")
+                thaw_listed()
+        finally:
+            os._exit(0)
+    return child
+
+
+def end_watchdog(child):
+    try:
+        FROZEN.unlink()
+    except OSError:
+        pass
+    try:
+        os.kill(child, signal.SIGKILL)
+        os.waitpid(child, 0)
+    except OSError:
+        pass
+
+
 def revoke_open(keep_uid):
     """Une ACL retirée ne ferme pas ce qui est déjà ouvert : les clavier,
     souris et manettes evdev ouverts par un autre compte sont révoqués
@@ -246,24 +321,41 @@ def revoke_open(keep_uid):
     #    recommencer, jusqu'à ce qu'aucun ne reste.
     for _round in range(32):
         frozen, stopped_before = {}, set()
-        for proc in Path("/proc").glob("[0-9]*"):
-            try:
-                status = (proc / "status").read_text()
-                uids = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
-            except (OSError, StopIteration, ValueError):
-                continue
-            if others(uids):
-                if "\nState:\tT" in status:
-                    stopped_before.add(int(proc.name))  # déjà suspendu (Ctrl+Z) : le reste
-                try:
-                    pidfd = os.pidfd_open(int(proc.name))
-                    signal.pidfd_send_signal(pidfd, signal.SIGSTOP)
-                    frozen[int(proc.name)] = pidfd
-                except OSError:
-                    pass
+        started = time.monotonic()
+        guard = watchdog()
         hidraw_left = False
         try:
+            for proc in Path("/proc").glob("[0-9]*"):
+                if time.monotonic() - started > FREEZE_LIMIT:
+                    break
+                try:
+                    status = (proc / "status").read_text()
+                    uids = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
+                except (OSError, StopIteration, ValueError):
+                    continue
+                if not others(uids):
+                    continue
+                pid = int(proc.name)
+                if "\nState:\tT" in status:
+                    stopped_before.add(pid)  # déjà suspendu (Ctrl+Z) : le reste
+                try:
+                    pidfd = os.pidfd_open(pid)
+                except OSError:
+                    continue
+                if pid not in stopped_before:
+                    # Noté pour le garde-fou avant d'être gelé.
+                    note_frozen(pid)
+                try:
+                    signal.pidfd_send_signal(pidfd, signal.SIGSTOP)
+                    frozen[pid] = pidfd
+                except OSError:
+                    os.close(pidfd)
+            # Essai du garde-fou seulement (fiche VM) : gel tenu plus longtemps.
+            time.sleep(float(os.environ.get("WINLUX_SEAT_TEST_HOLD", "0")))
             for pid, uid, fd, target in holders(paths):
+                if time.monotonic() - started > FREEZE_LIMIT and not os.environ.get("WINLUX_SEAT_TEST_HOLD"):
+                    hidraw_left = True  # gel trop long : dégel, puis un nouveau tour
+                    break
                 if not others(uid) or pid not in frozen:
                     continue
                 name = os.path.basename(target)
@@ -298,6 +390,9 @@ def revoke_open(keep_uid):
                 except OSError:
                     pass
                 os.close(pidfd)
+            end_watchdog(guard)
+            if frozen:
+                done.append(f"gel pids={len(frozen)} ms={int((time.monotonic() - started) * 1000)}")
         if not hidraw_left:
             break
         time.sleep(0.2)
@@ -350,6 +445,9 @@ def main(argv):
     if os.geteuid() != 0 and not ROOT:
         print("winlux-seat : réservé à root", file=sys.stderr)
         return 1
+    # Un arrêt demandé passe par les « finally » : le gel est toujours levé.
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda number, frame: sys.exit(128 + number))
     command = argv[1] if len(argv) > 1 else "status"
     if command == "sync":
         apply(uid_of(active_account()))
