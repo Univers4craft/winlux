@@ -80,6 +80,16 @@ pub(super) enum A {
     /// nombre d'éléments écrits est lu au retour dans l'UINT32* qui le suit.
     /// Chaque élément revient au code x86 par son mandataire (#3179).
     OutArr(&'static Iface),
+    /// Tableau d'interfaces rendu dont la capacité est lue dans l'UINT32*
+    /// passé juste avant, qui reçoit aussi le nombre écrit
+    /// (IDWriteFontFace::GetFiles). Chaque élément revient au code x86 par
+    /// son mandataire.
+    OutArrN(&'static Iface),
+    /// DWRITE_GLYPH_RUN const* (dwrite.h) : 32 octets en x86, 48 en x64.
+    /// La face (IDWriteFontFace*) passe par son mandataire ; les tableaux
+    /// d'indices, d'avances et de décalages ont la même disposition dans
+    /// les deux sens et restent ceux du programme.
+    GlyphRunIn,
     /// DISPPARAMS* d'IDispatch::Invoke : 16 octets et VARIANT de 16 octets
     /// en x86, 24 et 24 en x64 ; les VARIANT par référence reviennent
     /// (#2771, `com_disp.rs`).
@@ -1137,6 +1147,7 @@ pub(super) fn by_iid(iid: &Guid) -> Option<&'static Iface> {
         .chain(super::com_mf_chaine::ALL.iter())
         .chain(super::com_webbrowser::ALL.iter())
         .chain(super::com_winrt::ALL.iter())
+        .chain(super::com_dwrite::ALL.iter())
         .copied()
         .find(|f| &f.iid == iid)
 }
@@ -1589,6 +1600,8 @@ pub(super) unsafe fn from32(target: usize, this: Option<u64>, args: u32, kinds: 
     // Tableaux d'interfaces rendus : image x64, tableau x86, UINT32* du
     // nombre d'éléments écrits, type des éléments.
     let mut out_arrays: Vec<(Vec<u64>, u32, u32, &'static Iface)> = Vec::new();
+    // DWRITE_GLYPH_RUN à la disposition x64 et face prêtée.
+    let mut runs: Vec<Vec<u64>> = Vec::new();
     let mut count = 0u32;
     let mut slots: Vec<u64> = Vec::with_capacity(kinds.len() + 5);
     slots.extend(this);
@@ -1653,6 +1666,37 @@ pub(super) unsafe fn from32(target: usize, this: Option<u64>, args: u32, kinds: 
                 slots.push(t.as_ptr() as u64);
                 // L'UINT32* du nombre écrit est la case suivante de la pile.
                 out_arrays.push((t, v, rd(p), f));
+            }
+            GlyphRunIn => {
+                if v == 0 {
+                    slots.push(0);
+                    continue;
+                }
+                let face = to64(rd(v), Some(&super::com_dwrite::IDWRITEFONTFACE));
+                // fontFace, fontEmSize|glyphCount, glyphIndices,
+                // glyphAdvances, glyphOffsets, isSideways|bidiLevel.
+                let t: Vec<u64> = vec![
+                    face,
+                    rd(v + 4) as u64 | (rd(v + 8) as u64) << 32,
+                    rd(v + 12) as u64,
+                    rd(v + 16) as u64,
+                    rd(v + 20) as u64,
+                    rd(v + 24) as u64 | (rd(v + 28) as u64) << 32,
+                ];
+                slots.push(t.as_ptr() as u64);
+                // Face prêtée (`to64` ne prend pas de référence).
+                runs.push(t);
+            }
+            OutArrN(f) => {
+                if v == 0 {
+                    slots.push(0);
+                    continue;
+                }
+                // `count` est l'UINT32* de l'argument précédent.
+                let cap = if count == 0 { 0 } else { rd(count) };
+                let t = vec![0u64; cap.clamp(1, 4096) as usize];
+                slots.push(t.as_ptr() as u64);
+                out_arrays.push((t, v, count, f));
             }
             DispParams => match super::com_disp::to64(v) {
                 Some(d) => {
@@ -1723,6 +1767,7 @@ pub(super) unsafe fn from32(target: usize, this: Option<u64>, args: u32, kinds: 
     let mut xmm0 = 0u64;
     let mut r = super::winlux_wow_call64(target, slots.as_ptr(), n, &mut xmm0);
     drop(arrays);
+    drop(runs);
     for (t, dst, actual, f) in out_arrays {
         let written = if (r as i32) >= 0 && actual != 0 {
             (rd(actual) as usize).min(t.len())
@@ -1831,7 +1876,8 @@ extern "win64" fn method64(m: u32, args: *const u64) -> u64 {
         if kinds.iter().any(|k| {
             matches!(
                 k,
-                DescOut(_) | DescIn | InPtrsNext | OutPtrsNext | OutArr(_)
+                DescOut(_) | DescIn | InPtrsNext | OutPtrsNext | OutArr(_) | OutArrN(_)
+                    | GlyphRunIn
             )
         }) {
             crate::log_warn!(
@@ -1861,7 +1907,8 @@ extern "win64" fn method64(m: u32, args: *const u64) -> u64 {
                     a.push(v as u32);
                 }
                 // Refusées plus haut.
-                DescOut(_) | DescIn | InPtrsNext | OutPtrsNext | OutArr(_) => a.push(0),
+                DescOut(_) | DescIn | InPtrsNext | OutPtrsNext | OutArr(_) | OutArrN(_)
+                | GlyphRunIn => a.push(0),
                 StrRet | Pidls => {
                     if v == 0 {
                         a.push(0);
@@ -2047,6 +2094,8 @@ macro_rules! k {
 pub(super) fn api_kinds(dll: &str, func: &str) -> Option<(&'static [A], Option<&'static Iface>)> {
     let k: &'static [A] = match (dll, func) {
         ("ole32", "CoCreateInstance") => k!(I, In(&IUNKNOWN), I, Iid, OutQ),
+        // DirectWrite (#198) : fabrique choisie par REFIID (com_dwrite.rs).
+        ("dwrite", "DWriteCreateFactory") => k!(I, Iid, OutQ),
         // WinRT (#2740) : fabrique d'une classe, interface choisie par REFIID ;
         // objet activé par le constructeur par défaut.
         ("ole32" | "combase", "RoGetActivationFactory") => k!(I, Iid, OutQ),

@@ -37,6 +37,7 @@ mod com_webbrowser;
 mod com_winrt;
 mod comctl;
 mod comdlg;
+mod com_dwrite;
 mod crt;
 mod cxx;
 mod dispcall;
