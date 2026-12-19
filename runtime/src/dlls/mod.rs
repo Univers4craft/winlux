@@ -926,6 +926,12 @@ fn builtins() -> &'static Vec<Builtin> {
                 exports: mfplat::exports(),
                 handle: 0,
             },
+            // Lecteur multimédia simple (MFPlay) : complété par lot_f_divers.
+            Builtin {
+                name: "mfplay",
+                exports: Exports::new(),
+                handle: 0,
+            },
             Builtin {
                 name: "mf",
                 exports: mfplat::exports(),

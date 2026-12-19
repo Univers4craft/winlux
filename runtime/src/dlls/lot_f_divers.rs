@@ -305,6 +305,9 @@ absent! {
     "mf" MFCreateTopoLoader(out) -> out;
     "mf" MFCreateVideoRendererActivate(hwnd, out) -> out;
     "mfreadwrite" MFCreateSinkWriterFromMediaSink(sink, attrs, out) -> out;
+    // LibreOffice (mergedlo.dll) importe MFPlay pour lire les médias d'un
+    // document ; sans la DLL, soffice ne démarrait pas du tout.
+    "mfplay" MFPCreateMediaPlayer(url, start, options, callback, hwnd, out) -> out;
     "d3dcompiler_47" D3DCreateLinker(out) -> out;
     "d3dcompiler_47" D3DLoadModule(src, size, out) -> out;
     "d3d11" CreateDirect3D11DeviceFromDXGIDevice(device, out) -> out;
@@ -348,6 +351,12 @@ pub fn all() -> Vec<(&'static str, crate::dlls::Exports)> {
             },
         ),
         (
+            "mfplay",
+            crate::exports! {
+                "MFPCreateMediaPlayer" => fn MFPCreateMediaPlayer,
+            },
+        ),
+        (
             "d3dcompiler_47",
             crate::exports! {
                 "D3DCreateLinker" => fn D3DCreateLinker,
@@ -379,6 +388,14 @@ mod tests {
             let mut out = 1usize;
             assert_eq!(
                 MFCreateTopoLoader(&mut out as *mut usize as usize),
+                E_NOTIMPL
+            );
+            assert_eq!(out, 0);
+            // MFPlay existe pour l'éditeur de liens (LibreOffice).
+            assert!(crate::dlls::lookup("mfplay", "MFPCreateMediaPlayer").is_some());
+            let mut out = 1usize;
+            assert_eq!(
+                MFPCreateMediaPlayer(0, 0, 0, 0, 0, &mut out as *mut usize as usize),
                 E_NOTIMPL
             );
             assert_eq!(out, 0);
