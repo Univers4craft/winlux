@@ -123,6 +123,7 @@ lines = through_pipe(make_core(lib, rbp_chain=False), core.stack_lines)
 ok(lines.splitlines()[:2] == ["  frame#0 libessai.so.1+0x1005", "  frame#1 libessai.so.1+0x1abc ?"],
    "sans pointeurs de cadre : adresses de retour trouvées sur la pile, marquées « ? »")
 ok("0x1234" not in lines, "une valeur hors du code n'est pas un cadre")
+ok(all("0x7f" not in l for l in lines.splitlines()), "aucune adresse brute dans le journal")
 
 private = work / "home-secret" / "libperso.so"
 lines = through_pipe(make_core(lib, maps_path=private), core.stack_lines)
@@ -143,9 +144,29 @@ with open(work / "fichier", "wb") as f:
 with open(work / "fichier", "rb") as f:
     ok(core.stack_lines(f) == "", "un fichier ordinaire en entrée n'est jamais lu (seul le tube du noyau)")
 
+# Pile lue seulement pour un processus qui n'a jamais changé d'identité.
+proc = work / "proc"
+core.PROC = proc
+uid, gid = os.getuid(), os.getgid()
+def status(pid, uids, gids):
+    (proc / str(pid)).mkdir(parents=True)
+    (proc / str(pid) / "status").write_text(f"Name:\tx\nUid:\t{uids}\nGid:\t{gids}\n")
+status(10, f"{uid}\t{uid}\t{uid}\t{uid}", f"{gid}\t{gid}\t{gid}\t{gid}")
+status(11, f"{uid}\t0\t0\t{uid}", f"{gid}\t{gid}\t{gid}\t{gid}")
+status(12, f"{uid}\t{uid}\t{uid}\t{uid}", f"{gid}\t0\t{gid}\t{gid}")
+if uid != 0:
+    ok(core.stack_allowed(10, uid, "1"), "processus du compte, vidage ordinaire : pile lue")
+    ok(not core.stack_allowed(10, uid, "2"), "vidage d'un programme qui a changé d'identité (%d=2) : pile jamais lue")
+    ok(not core.stack_allowed(10, uid, ""), "ancien core_pattern sans %d : pile jamais lue")
+    ok(not core.stack_allowed(11, uid, "1"), "uid effectif root (setuid) : pile jamais lue")
+    ok(not core.stack_allowed(12, uid, "1"), "gid effectif différent (setgid) : pile jamais lue")
+ok(not core.stack_allowed(10, 0, "1"), "processus root : pile jamais lue")
+ok(not core.stack_allowed(99, uid, "1"), "processus disparu : pile jamais lue")
+ok("%t %d %E" in (HERE / "build-live-iso.sh").read_text(), "core_pattern de l'ISO passe le mode de vidage")
+
 # Lu dans le processus qui a quitté root, avant l'écriture du journal.
 src = (HERE / "winlux-core.py").read_text()
-ok(src.index("entry += stack_lines(sys.stdin.buffer)") > src.index("os.setuid(uid)"),
+ok(src.index("entry += stack_lines(sys.stdin.buffer)") > src.index("os.setuid(uid)") and "if read_stack:" in src,
    "le vidage n'est lu qu'après la perte des droits root")
 
 if failures:

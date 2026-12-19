@@ -926,7 +926,7 @@ fi
 # vidage mémoire à winlux-core, qui le note dans le journal du compte et
 # ouvre la boîte de signalement dans sa session. Aucun vidage n'est gardé.
 if test -x /usr/lib/winlux/winlux-core && test -w /proc/sys/kernel/core_pattern; then
-    echo '|/usr/lib/winlux/winlux-core %P %u %s %t %E' >/proc/sys/kernel/core_pattern 2>/dev/null || true
+    echo '|/usr/lib/winlux/winlux-core %P %u %s %t %d %E' >/proc/sys/kernel/core_pattern 2>/dev/null || true
 fi
 # Anti-gel mémoire (#2132) : sans swap, un programme qui dévore la RAM
 # chassait du cache les pages de code du bureau, relues en boucle depuis le

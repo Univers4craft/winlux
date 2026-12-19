@@ -4,7 +4,7 @@
 Le noyau lance ce programme à chaque vidage mémoire (core_pattern, posé par
 l'init de Winlux) :
 
-    |/usr/lib/winlux/winlux-core %P %u %s %t %E
+    |/usr/lib/winlux/winlux-core %P %u %s %t %d %E
 
 Il tourne en root, hors de toute session. Il ne garde pas le vidage
 lui-même : il en lit seulement la pile du fil fautif, sous le compte et
@@ -344,7 +344,8 @@ def core_stack(stream, limit=CORE_READ_MAX):
     def frame(addr, guess=False):
         hit = where(addr)
         if hit is None:
-            return f"0x{addr:x}" + (" ?" if guess else "")
+            # Jamais d'adresse brute : elle dirait où sont chargées les pages.
+            return "<hors module>"
         path, off = hit
         used.setdefault(path, None)
         return f"{clean(os.path.basename(path), 60)}+0x{off:x}" + (" ?" if guess else "")
@@ -414,6 +415,27 @@ def build_id(path):
     return None
 
 
+def stack_allowed(pid, uid, dump_mode):
+    """La pile n'est lue que si le vidage ne contient que ce qui appartient
+    au compte : mode de vidage 1 (%d, jamais un programme qui a changé
+    d'identité, setuid ou non), pas root, et tous les uid et gid du
+    processus (réel, effectif, sauvegardé, fichiers) identiques à ceux du
+    compte. Lu en root, avant de quitter les droits."""
+    if dump_mode != "1" or uid == 0:
+        return False
+    try:
+        status = (PROC / str(pid) / "status").read_text()
+        account = pwd.getpwuid(uid)
+    except (OSError, KeyError):
+        return False
+    ids = {}
+    for line in status.splitlines():
+        key, _, value = line.partition(":")
+        if key in ("Uid", "Gid"):
+            ids[key] = value.split()
+    return (ids.get("Uid") == [str(uid)] * 4 and ids.get("Gid") == [str(account.pw_gid)] * 4)
+
+
 def stack_lines(stream):
     """Lignes « frame# » et « detail=build-id= » ajoutées à l'entrée."""
     import stat
@@ -432,7 +454,7 @@ def stack_lines(stream):
     return "".join(lines)
 
 
-def as_account(uid, directory, crash, env, since):
+def as_account(uid, directory, crash, env, since, read_stack=False):
     """Tout ce qui suit se fait sous l'identité du compte, jamais en root :
     le dossier du journal est à lui, il peut le remplacer à tout moment
     (par un lien vers un dossier système, par exemple) ; écrire dedans en
@@ -451,7 +473,8 @@ def as_account(uid, directory, crash, env, since):
             os.setuid(uid)
         key, entry = describe(*crash, env)
         # Le vidage n'est lu qu'ici, sans les droits root (#363).
-        entry += stack_lines(sys.stdin.buffer)
+        if read_stack:
+            entry += stack_lines(sys.stdin.buffer)
         record(directory, entry)
         if repeated(directory, key, since):
             os._exit(0)
@@ -475,7 +498,8 @@ def main(argv):
         pid, uid, sig, ts = (int(x) for x in argv[1:5])
     except ValueError:
         return 0
-    path_arg = argv[5] if len(argv) > 5 else ""
+    # « %P %u %s %t %d %E » ; l'ancienne forme sans %d ne lit jamais la pile.
+    dump_mode, path_arg = (argv[5], argv[6]) if len(argv) > 6 else ("", argv[5] if len(argv) > 5 else "")
     env = environ(pid)
     if not env.get("DISPLAY"):
         return 0
@@ -485,7 +509,8 @@ def main(argv):
     directory = journal_dir(uid)
     if directory is None:
         return 0
-    as_account(uid, directory, (exe, candidate, pid, sig, ts), env, ts)
+    as_account(uid, directory, (exe, candidate, pid, sig, ts), env, ts,
+               read_stack=stack_allowed(pid, uid, dump_mode))
     return 0
 
 
