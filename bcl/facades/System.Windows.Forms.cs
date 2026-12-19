@@ -82,6 +82,8 @@ namespace System.Windows.Forms
         public static string ProductVersion { get { throw new InvalidOperationException("façade"); } }
         public static string ProductName { get { throw new InvalidOperationException("façade"); } }
         public static string CompanyName { get { throw new InvalidOperationException("façade"); } }
+        public static string ExecutablePath { get { throw new InvalidOperationException("façade"); } }
+        public static string StartupPath { get { throw new InvalidOperationException("façade"); } }
     }
 
     public class Control : System.ComponentModel.Component, IWin32Window

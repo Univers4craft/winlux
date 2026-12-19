@@ -448,6 +448,28 @@ namespace System.Windows.Forms
             }
         }
 
+        // Learn : chemin de l'exécutable qui a lancé l'application, et son
+        // dossier sans barre finale. Greenshot y cherche ses greffons.
+        public static string ExecutablePath
+        {
+            get
+            {
+                Assembly a = Assembly.GetEntryAssembly();
+                return a == null ? "" : a.Location;
+            }
+        }
+
+        public static string StartupPath
+        {
+            get
+            {
+                string chemin = ExecutablePath;
+                if (chemin.Length == 0) return System.IO.Directory.GetCurrentDirectory();
+                string dossier = System.IO.Path.GetDirectoryName(chemin);
+                return dossier == null ? "" : dossier;
+            }
+        }
+
         public static void Run() { Boucle(null); }
 
         public static void Run(Form mainForm)

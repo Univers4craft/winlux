@@ -1,4 +1,4 @@
-// Témoin de Application.ProductName et Application.CompanyName (Greenshot 1.3).
+// Témoin de Application.ProductName, CompanyName, ExecutablePath et StartupPath (Greenshot 1.3).
 // Façade de compilation : System.Windows.Forms.
 // Code de sortie attendu : 42.
 // Sinon : le numéro (1 à 9) de la première vérification qui échoue.
@@ -20,6 +20,11 @@ static class NomProduit
         if (Application.ProductName != "Produit témoin") return 1;
         if (Application.CompanyName != "Éditeur témoin") return 2;
         if (Application.ProductVersion != "1.2-temoin") return 3;
+        // Chemin de l'exécutable et son dossier, sans barre finale.
+        string exe = Application.ExecutablePath;
+        if (!exe.EndsWith("NomProduit.exe", StringComparison.OrdinalIgnoreCase)) return 4;
+        string dossier = Application.StartupPath;
+        if (dossier.EndsWith("\\") || !exe.StartsWith(dossier)) return 5;
         return 42;
     }
 }
