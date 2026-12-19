@@ -551,9 +551,12 @@ mkdir -p "$stage/etc/binfmt.d"
 cp "$root/integration/winlux-binfmt.conf" "$stage/etc/binfmt.d/winlux.conf"
 # Manettes lisibles par hid.dll (#271) : /dev/hidraw* des fabricants de jeu.
 mkdir -p "$stage/etc/udev/rules.d"
-cp "$root/integration/70-winlux-manettes.rules" "$stage/etc/udev/rules.d/70-winlux-manettes.rules"
+# Dans /usr/lib, pas /etc : une mise à jour ne livre jamais /etc, et un
+# système installé avant l'ajout d'une règle ne l'aurait jamais reçue (#396).
+mkdir -p "$stage/usr/lib/udev/rules.d"
+cp "$root/integration/70-winlux-manettes.rules" "$stage/usr/lib/udev/rules.d/70-winlux-manettes.rules"
 # Logiciels d'éclairage, claviers, souris et casques (#1522) : fabricants listés.
-cp "$root/integration/71-winlux-eclairage.rules" "$stage/etc/udev/rules.d/71-winlux-eclairage.rules"
+cp "$root/integration/71-winlux-eclairage.rules" "$stage/usr/lib/udev/rules.d/71-winlux-eclairage.rules"
 # Type MIME pour les .exe.
 mkdir -p "$stage/usr/share/mime/packages"
 cp "$root/integration/x-ms-dos-executable.xml" "$stage/usr/share/mime/packages/winlux.xml"
@@ -712,6 +715,16 @@ while ! (umask 022; /usr/bin/winlux-update --boot) >/run/winlux/boot-update.log 
     /bin/sh
 done
 boot_mark recovery
+# Anciennes copies de nos règles udev dans /etc (installations d'avant #396) :
+# à nom égal, /etc l'emporte sur /usr/lib et masquerait toute version livrée
+# par une mise à jour. Retirées seulement si c'est bien notre fichier
+# (première ligne « # Winlux (#… »), jamais une règle écrite à la main.
+for rule in 70-winlux-manettes.rules 71-winlux-eclairage.rules; do
+    if test -f "/etc/udev/rules.d/$rule" && test -f "/usr/lib/udev/rules.d/$rule" \
+        && /bin/busybox head -n 1 "/etc/udev/rules.d/$rule" | /bin/busybox grep -q '^# Winlux (#'; then
+        /bin/busybox rm -f "/etc/udev/rules.d/$rule"
+    fi
+done
 /usr/lib/systemd/systemd-udevd --daemon 2>/dev/null || true
 kernel_modules=/lib/modules/$(/bin/busybox uname -r)
 /bin/busybox insmod "$kernel_modules"/virtio_dma_buf.ko 2>/dev/null || true
