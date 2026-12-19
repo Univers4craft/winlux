@@ -96,7 +96,7 @@ pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize) -> Option<isize> 
                 eprintln!("winlux[xaml/dessin] îlot {hwnd:#x} {}×{} contenu {content:#x}", area.w, area.h);
             }
             if content != 0 {
-                paint(hdc, content, area, 0);
+                paint(hdc, content, area, 0, 0xFFFF_FFFF);
             }
             crate::dlls::gui::end_paint(hwnd, hdc);
             Some(0)
@@ -201,15 +201,9 @@ unsafe fn draw_text(hdc: usize, o: &Obj, a: &Area) {
     if text.is_empty() {
         return;
     }
-    let size = num(o, "Windows.UI.Xaml.Controls.TextBlock", "FontSize").unwrap_or(14.0).max(1.0);
+    let size = font_size(o);
     let color = brush_color(value(o, "Windows.UI.Xaml.Controls.TextBlock", "Foreground")).unwrap_or(0xFF20_2024);
-    let weight = value(o, "Windows.UI.Xaml.Controls.TextBlock", "FontWeight")
-        .and_then(|v| v.as_raw_u64())
-        .map(|w| w as i32)
-        .filter(|w| *w > 0)
-        .unwrap_or(400);
-    let face: Vec<u16> = "Sans".encode_utf16().chain([0]).collect();
-    let font = crate::dlls::gdi32::create_font_w(-(size.round() as i32), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+    let font = text_font(o);
     let old = crate::dlls::gui::select_object(hdc, font);
     crate::dlls::gdi32::set_text_color(hdc, colorref(color));
     crate::dlls::gdi32::set_bk_mode(hdc, 1); // TRANSPARENT
@@ -223,6 +217,118 @@ unsafe fn draw_text(hdc: usize, o: &Obj, a: &Area) {
     }
     // DT_WORDBREAK | DT_NOPREFIX
     crate::dlls::user32::draw_text_w(hdc, w.as_ptr(), w.len() as i32, &mut r, 0x10 | 0x800);
+    crate::dlls::gui::select_object(hdc, old);
+    crate::dlls::gui::delete_object(font);
+}
+
+fn font_size(o: &Obj) -> f64 {
+    num(o, "Windows.UI.Xaml.Controls.TextBlock", "FontSize").unwrap_or(14.0).max(1.0)
+}
+
+/// Police GDI d'un texte : taille et graisse de l'élément, famille sans
+/// empattement du système.
+unsafe fn text_font(o: &Obj) -> usize {
+    let weight = value(o, "Windows.UI.Xaml.Controls.TextBlock", "FontWeight")
+        .and_then(|v| v.as_raw_u64())
+        .map(|w| w as i32)
+        .filter(|w| *w > 0)
+        .unwrap_or(400);
+    let face: Vec<u16> = "Sans".encode_utf16().chain([0]).collect();
+    crate::dlls::gdi32::create_font_w(-(font_size(o).round() as i32), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr())
+}
+
+/// Taille voulue d'un texte (UIElement.Measure) : son étendue avec sa
+/// police, coupée en lignes à `max_w` si TextWrapping le demande ;
+/// au moins une ligne de haut (Forgejo #46).
+pub fn measure_text(o: &Obj, max_w: f64) -> (f64, f64) {
+    let text = text_of(o);
+    let line = (font_size(o) * 1.33).ceil();
+    if text.is_empty() {
+        return (0.0, line);
+    }
+    // TextWrapping : NoWrap = 1, Wrap = 2, WrapWholeWords = 3.
+    let wrap = value(o, "Windows.UI.Xaml.Controls.TextBlock", "TextWrapping").and_then(|v| v.as_raw_u64()).is_some_and(|w| w != 1);
+    unsafe {
+        let dc = crate::dlls::gdi32::create_compatible_dc(0);
+        let font = text_font(o);
+        let old = crate::dlls::gui::select_object(dc, font);
+        let w: Vec<u16> = text.encode_utf16().collect();
+        let limit = if wrap && max_w.is_finite() && max_w > 0.0 { max_w as i32 } else { 1 << 20 };
+        let mut r = Rect { left: 0, top: 0, right: limit, bottom: 0 };
+        // DT_CALCRECT | DT_NOPREFIX, et DT_WORDBREAK si le texte se coupe.
+        let flags = 0x400 | 0x800 | if wrap { 0x10 } else { 0x20 };
+        crate::dlls::user32::draw_text_w(dc, w.as_ptr(), w.len() as i32, &mut r, flags);
+        crate::dlls::gui::select_object(dc, old);
+        crate::dlls::gui::delete_object(font);
+        crate::dlls::gdi32::delete_dc(dc);
+        ((r.right - r.left).max(0) as f64 + 1.0, ((r.bottom - r.top) as f64).max(line))
+    }
+}
+
+/// Couleur ARGB `c` posée sur la couleur opaque `under` : couleur opaque.
+fn blend(c: u32, under: u32) -> u32 {
+    let a = c >> 24;
+    let mix = |sh: u32| (((c >> sh) & 0xFF) * a + ((under >> sh) & 0xFF) * (255 - a)) / 255;
+    0xFF00_0000 | mix(16) << 16 | mix(8) << 8 | mix(0)
+}
+
+/// Épaisseurs (gauche, haut, droite, bas) d'une Thickness gardée brute.
+fn thickness(v: Option<Val>) -> Option<[f64; 4]> {
+    match v? {
+        Val::Raw(ref b) if b.len() >= 32 => {
+            let f = |i: usize| f64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]));
+            Some([f(0), f(1), f(2), f(3)])
+        }
+        _ => None,
+    }
+}
+
+/// Bordure : BorderBrush sur BorderThickness, quatre bandes pleines.
+unsafe fn draw_border(hdc: usize, o: &Obj, a: &Area, under: u32) {
+    const OWNERS: [&str; 3] = ["Windows.UI.Xaml.Controls.Border", "Windows.UI.Xaml.Controls.Grid", "Windows.UI.Xaml.Controls.Control"];
+    let color = OWNERS.iter().find_map(|c| brush_color(value(o, c, "BorderBrush")));
+    let Some(color) = color.filter(|c| c >> 24 != 0) else { return };
+    let Some([l, t, r, b]) = OWNERS.iter().find_map(|c| thickness(value(o, c, "BorderThickness"))) else { return };
+    let c = blend(color, under);
+    fill(hdc, &Area { x: a.x, y: a.y, w: l, h: a.h }, c);
+    fill(hdc, &Area { x: a.x, y: a.y, w: a.w, h: t }, c);
+    fill(hdc, &Area { x: a.x + a.w - r, y: a.y, w: r, h: a.h }, c);
+    fill(hdc, &Area { x: a.x, y: a.y + a.h - b, w: a.w, h: b }, c);
+}
+
+/// Champ de saisie : cadre gris, trait d'accent en bas quand il a le
+/// focus, son texte ou, vide, son texte d'invite en gris.
+unsafe fn draw_text_box(hdc: usize, o: &Obj, p: usize, a: &Area) {
+    let focused = super::storage::is_focused(p);
+    let frame = Area { x: a.x, y: a.y, w: a.w, h: a.h.max(32.0) };
+    fill(hdc, &frame, 0xFFFF_FFFF);
+    let line = 0xFF8A_8A8A;
+    fill(hdc, &Area { x: frame.x, y: frame.y, w: frame.w, h: 1.0 }, line);
+    fill(hdc, &Area { x: frame.x, y: frame.y, w: 1.0, h: frame.h }, line);
+    fill(hdc, &Area { x: frame.x + frame.w - 1.0, y: frame.y, w: 1.0, h: frame.h }, line);
+    let (bh, bc) = if focused { (2.0, 0xFF1F_6FB5) } else { (1.0, line) };
+    fill(hdc, &Area { x: frame.x, y: frame.y + frame.h - bh, w: frame.w, h: bh }, bc);
+    let text = value(o, "Windows.UI.Xaml.Controls.TextBox", "Text").map(|v| v.text()).unwrap_or_default();
+    let (shown, color) = if text.is_empty() {
+        (value(o, "Windows.UI.Xaml.Controls.TextBox", "PlaceholderText").map(|v| v.text()).unwrap_or_default(), 0xFF6E_6E73)
+    } else {
+        (text, 0xFF20_2024)
+    };
+    let font = text_font(o);
+    let old = crate::dlls::gui::select_object(hdc, font);
+    crate::dlls::gdi32::set_text_color(hdc, colorref(color));
+    crate::dlls::gdi32::set_bk_mode(hdc, 1);
+    let w: Vec<u16> = shown.encode_utf16().collect();
+    let mut r = rect(&Area { x: frame.x + 10.0, y: frame.y, w: (frame.w - 20.0).max(0.0), h: frame.h });
+    // DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS
+    crate::dlls::user32::draw_text_w(hdc, w.as_ptr(), w.len() as i32, &mut r, 0x4 | 0x20 | 0x800 | 0x8000);
+    if focused && !w.is_empty() {
+        // Curseur après le texte.
+        let mut m = Rect { left: 0, top: 0, right: 1 << 20, bottom: 0 };
+        crate::dlls::user32::draw_text_w(hdc, w.as_ptr(), w.len() as i32, &mut m, 0x400 | 0x20 | 0x800);
+        let x = (frame.x + 10.0 + (m.right - m.left) as f64).min(frame.x + frame.w - 4.0);
+        fill(hdc, &Area { x, y: frame.y + 7.0, w: 1.0, h: frame.h - 14.0 }, 0xFF20_2024);
+    }
     crate::dlls::gui::select_object(hdc, old);
     crate::dlls::gui::delete_object(font);
 }
@@ -331,7 +437,7 @@ fn tree_trace() -> bool {
 }
 
 /// Peint `p` dans `parent` (zone de son parent), puis ses enfants.
-unsafe fn paint(hdc: usize, p: usize, parent: Area, depth: u32) {
+unsafe fn paint(hdc: usize, p: usize, parent: Area, depth: u32, under: u32) {
     let Some(o) = engine_obj(p) else { return };
     if depth > 128 {
         return;
@@ -360,9 +466,13 @@ unsafe fn paint(hdc: usize, p: usize, parent: Area, depth: u32) {
     let bg = brush_color(value(o, "Windows.UI.Xaml.Controls.Panel", "Background"))
         .or_else(|| brush_color(value(o, "Windows.UI.Xaml.Controls.Border", "Background")))
         .or_else(|| brush_color(value(o, "Windows.UI.Xaml.Controls.Control", "Background")));
-    if let Some(c) = bg {
-        fill(hdc, &a, c);
+    // Fond translucide : mêlé à ce qui est dessous (GDI n'a pas d'alpha).
+    let mut under = under;
+    if let Some(c) = bg.filter(|c| c >> 24 != 0) {
+        under = blend(c, under);
+        fill(hdc, &a, under);
     }
+    draw_border(hdc, o, &a, under);
     if tree_trace() {
         let kids = visual_children(p).len();
         eprintln!(
@@ -379,10 +489,11 @@ unsafe fn paint(hdc: usize, p: usize, parent: Area, depth: u32) {
     match class {
         "Windows.UI.Xaml.Controls.TextBlock" => draw_text(hdc, o, &a),
         "Windows.UI.Xaml.Controls.ProgressRing" | "Microsoft.UI.Xaml.Controls.ProgressRing" => draw_ring(hdc, &a),
+        "Windows.UI.Xaml.Controls.TextBox" | "Windows.UI.Xaml.Controls.PasswordBox" => draw_text_box(hdc, o, p, &a),
         _ => {}
     }
     for child in visual_children(p) {
-        paint(hdc, child.as_obj(), a, depth + 1);
+        paint(hdc, child.as_obj(), a, depth + 1, under);
     }
 }
 

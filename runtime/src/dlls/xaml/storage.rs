@@ -199,6 +199,12 @@ pub(super) fn set_focused(p: usize) {
     }
 }
 
+/// `p` (n'importe quelle interface) est-il l'élément focalisé ?
+pub(super) fn is_focused(p: usize) -> bool {
+    let f = *FOCUSED.lock().unwrap_or_else(|e| e.into_inner());
+    f != 0 && unsafe { super::identity(f) == super::identity(p) }
+}
+
 /// Statiques de Windows.Storage.
 pub fn statics(c: &Call, class: &str) -> Option<i32> {
     let name = c.method.name;

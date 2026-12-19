@@ -33,6 +33,7 @@
   - [x] Tous les îlots XAML redessinés après un changement de l'arbre, `IVector.Insert` compris (Forgejo #463).
   - [x] OneDrive quitte son cercle de chargement : `Deferral` créé par sa fabrique d'activation garde son délégué (Forgejo #464), couleurs nommées `Windows.UI.Colors` et `ColorHelper` (Forgejo #466), `XamlReader.Load` pour les dictionnaires de pinceaux (Forgejo #472), `FontWeights` (Forgejo #474).
   - [x] Page de connexion construite par React Native sans plantage : pair d'automatisation et `InputScopeName` (Forgejo #477), propriétés attachées `GetX`/`SetX` (Forgejo #478), valeurs par défaut des propriétés intégrées (Forgejo #485), objets rendus par leur interface déclarée (Forgejo #486), focus clavier (Forgejo #489), `put_X` et `SetValue`/`ClearValue` sur la même valeur (Forgejo #492).
+  - [x] Page de connexion dessinée : textes mesurés avec leur police (`Measure`, `DesiredSize`, Forgejo #493), champ de saisie avec son cadre, son invite et le trait du focus, bordures et fonds translucides mêlés au fond (Forgejo #504).
   - [ ] Page suivante de OneDrive construite par React Native : la dessiner (textes, images, boutons).
   - [ ] WebView2 maison (`webview2.rs`, `scripts/winlux-webview.py`) adapté pour la page de connexion de OneDrive (décision de damien du 18/12/2026 : pas de runtime Microsoft).
 - [x] **Localisation multilingue** : Module i18n (locale.rs) avec 150 chaînes en FR/EN/ES/DE. Page Localisation dans Paramètres (langue, clavier, fuseau horaire).

@@ -944,6 +944,50 @@ fn dp_set(o: &'static Obj, dp: usize, new: Option<Val>) {
 fn dependency_object(c: &Call) -> Option<i32> {
     let o = c.obj;
     match (c.iface.name, c.method.name) {
+        // UIElement.Measure(available) : taille voulue gardée pour
+        // get_DesiredSize. Un texte se mesure avec sa police ; les autres
+        // éléments valent leur Width/Height explicites, sinon zéro, plus
+        // leur Padding ; le tout borné par la place offerte (Forgejo #493).
+        ("Windows.UI.Xaml.IUIElement", "Measure") => {
+            let avail = c.raw(0);
+            let aw = f32::from_bits(avail as u32) as f64;
+            let ah = f32::from_bits((avail >> 32) as u32) as f64;
+            let pad = match o.prop("Padding") {
+                Some(Val::Raw(ref b)) if b.len() >= 32 => {
+                    let f = |i: usize| f64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]));
+                    (f(0) + f(2), f(1) + f(3))
+                }
+                _ => (0.0, 0.0),
+            };
+            let explicit = |n: &str| o.prop(n).and_then(|v| v.as_f64()).filter(|v| v.is_finite());
+            let (mut w, mut h) = if o.class.ends_with("TextBlock") {
+                super::render::measure_text(o, aw - pad.0)
+            } else if o.class.ends_with("TextBox") || o.class.ends_with("PasswordBox") {
+                // Champ d'une ligne : 32 de haut, comme le dessine Winlux.
+                (64.0, 32.0)
+            } else {
+                (0.0, 0.0)
+            };
+            w = explicit("Width").unwrap_or(w + pad.0);
+            h = explicit("Height").unwrap_or(h + pad.1);
+            if aw.is_finite() {
+                w = w.min(aw);
+            }
+            if ah.is_finite() {
+                h = h.min(ah);
+            }
+            let mut b = (w.max(0.0) as f32).to_le_bytes().to_vec();
+            b.extend_from_slice(&(h.max(0.0) as f32).to_le_bytes());
+            o.set_prop("@desired", Val::Raw(b));
+            Some(S_OK)
+        }
+        ("Windows.UI.Xaml.IUIElement", "get_DesiredSize") => {
+            let b = match o.prop("@desired") {
+                Some(Val::Raw(ref b)) => b.clone(),
+                _ => vec![0; 8],
+            };
+            Some(c.out_raw(0, &b))
+        }
         // Control.Focus / UIElement.Focus(state) : l'élément prend le
         // focus clavier (Forgejo #489).
         (_, "Focus") if c.method.params.len() == 2 => {
