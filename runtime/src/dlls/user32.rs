@@ -533,6 +533,22 @@ unsafe fn create_window_inner(
             }
         }
     });
+    // Cadre que le gestionnaire posera, connu dès la création : comme sous
+    // Windows, une fenêtre encore cachée a déjà sa zone client à
+    // l'intérieur du cadre qu'annonce AdjustWindowRectEx. Sans lui, son
+    // GetClientRect et son ClientToScreen valaient le rectangle entier, et
+    // un programme qui relit sa taille avant l'affichage la voyait
+    // rétrécir (LazPaint, #627). Le cadre réel le remplace au premier
+    // affichage (sync_frame).
+    if !child && !message_only {
+        if let Some(kind) = frame_kind(style, ex_style) {
+            let mut expected = None;
+            with_backend(|b| expected = b.frame_for_kind(kind));
+            if let Some(frame) = expected {
+                gui::set_frame_keep_outer(hwnd, frame);
+            }
+        }
+    }
     // Visible des autres processus du compte (#1228) : le processus GPU de
     // Chromium reçoit ce HWND et ANGLE le vérifie par IsWindow.
     publish_shared(hwnd);
@@ -1127,7 +1143,7 @@ unsafe fn caption_click(
     } else {
         return None;
     };
-    let (ox, oy) = gui::content_origin(hwnd)?;
+    let (ox, oy) = gui::client_origin(hwnd)?;
     let x = ox + (lparam as u32 as u16 as i16 as i32);
     let y = oy + ((lparam as u32 >> 16) as u16 as i16 as i32);
     let screen = pack_i16_pair(x, y);
@@ -3472,7 +3488,7 @@ pub unsafe extern "win64" fn screen_to_client(hwnd: usize, point: *mut Point) ->
     if point.is_null() {
         return 0;
     }
-    if let Some((ox, oy)) = gui::content_origin(hwnd) {
+    if let Some((ox, oy)) = gui::client_origin(hwnd) {
         (*point).x -= ox;
         (*point).y -= oy;
         1
@@ -3485,7 +3501,10 @@ pub unsafe extern "win64" fn client_to_screen(hwnd: usize, point: *mut Point) ->
     if point.is_null() {
         return 0;
     }
-    if let Some((ox, oy)) = gui::content_origin(hwnd) {
+    // La zone client commence sous la barre de menus (Learn,
+    // « ClientToScreen ») : la LCL en tire la hauteur du haut de la
+    // fenêtre, et sans elle LazPaint perdait 20 pixels par lancement (#627).
+    if let Some((ox, oy)) = gui::client_origin(hwnd) {
         (*point).x += ox;
         (*point).y += oy;
         1
@@ -4238,12 +4257,12 @@ pub unsafe extern "win64" fn map_window_points(
     let from_offset = if from == 0 {
         (0i32, 0i32)
     } else {
-        gui::content_origin(from).unwrap_or((0, 0))
+        gui::client_origin(from).unwrap_or((0, 0))
     };
     let to_offset = if to == 0 {
         (0i32, 0i32)
     } else {
-        gui::content_origin(to).unwrap_or((0, 0))
+        gui::client_origin(to).unwrap_or((0, 0))
     };
     let dx = from_offset.0 - to_offset.0;
     let dy = from_offset.1 - to_offset.1;
@@ -6351,6 +6370,54 @@ mod tests {
         let mut c = Rect::from_size(0, 0, 10, 10);
         unsafe { adjust_window_rect_ex(&mut c, 0x4080_0000, 0, 0) }; // enfant WS_BORDER
         assert!(c.left < 0);
+    }
+
+    /// #627 : une fenêtre de premier niveau à barre de menus, encore
+    /// cachée, a déjà sa zone client à l'intérieur du cadre annoncé par
+    /// AdjustWindowRectEx, et ClientToScreen(0,0) est sous la barre de
+    /// menus. La LCL (LazPaint) en tire la taille de la fenêtre.
+    #[test]
+    fn zone_client_cachee_sous_le_cadre_et_le_menu() {
+        let frame = [2, 2, 24, 2];
+        gui::TEST_FRAME.with(|f| f.set(Some(frame)));
+        let style = 0x06CF_0000u32;
+        let mut want = Rect::from_size(0, 0, 739, 597);
+        unsafe { adjust_window_rect_ex(&mut want, style, 1, 0x1_0000) };
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let hwnd = unsafe {
+            create_window_ex_w(
+                0x1_0000,
+                class.as_ptr(),
+                std::ptr::null(),
+                style,
+                100,
+                100,
+                want.width(),
+                want.height(),
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        gui::TEST_FRAME.with(|f| f.set(None));
+        assert_ne!(hwnd, 0);
+        assert!(gui::set_menu_bar_height(hwnd, crate::dlls::menus::BAR_HEIGHT).is_some());
+        let mut c = Rect::default();
+        let mut w = Rect::default();
+        let mut p = Point { x: 0, y: 0 };
+        unsafe {
+            get_client_rect(hwnd, &mut c);
+            get_window_rect(hwnd, &mut w);
+            client_to_screen(hwnd, &mut p);
+        }
+        assert_eq!((c.width(), c.height()), (739, 597), "client d'une fenêtre cachée");
+        assert_eq!(p.x - w.left, frame[0]);
+        assert_eq!(p.y - w.top, frame[2] + crate::dlls::menus::BAR_HEIGHT, "sous la barre de menus");
+        let mut back = Point { x: p.x, y: p.y };
+        unsafe { screen_to_client(hwnd, &mut back) };
+        assert_eq!((back.x, back.y), (0, 0));
+        unsafe { destroy_window(hwnd) };
     }
 
     #[test]

@@ -4043,7 +4043,7 @@ fn hover_loop() {
             (fired, stop)
         };
         for (hwnd, (x, y)) in fired {
-            let (left, top) = content_origin(hwnd).unwrap_or((0, 0));
+            let (left, top) = client_origin(hwnd).unwrap_or((0, 0));
             let lparam = (((y - top) as u16 as usize) << 16) | ((x - left) as u16 as usize);
             post_to_window(hwnd, Msg::new(hwnd, WM_MOUSEHOVER, 0, lparam as isize));
         }
@@ -4089,7 +4089,7 @@ pub fn pump_backend() {
     let events: Vec<(PendingEvent, u32)> = events
         .into_iter()
         .flat_map(|e| {
-            let origin = content_origin(e.hwnd);
+            let origin = client_origin(e.hwnd);
             match origin.and_then(|o| crate::dlls::pointer::pointer_for_mouse(&e, o)) {
                 Some(p) => {
                     let mark = crate::dlls::pointer::promoted_mark(&p);
@@ -4896,6 +4896,13 @@ pub fn content_origin(hwnd: usize) -> Option<(i32, i32)> {
     screen_rect(hwnd).map(|r| (r.left + l, r.top + t))
 }
 
+/// Origine de la zone client en coordonnées écran : sous le cadre et sous
+/// la barre de menus, comme sous Windows (#627).
+pub fn client_origin(hwnd: usize) -> Option<(i32, i32)> {
+    let bar = menu_bar_height(hwnd);
+    content_origin(hwnd).map(|(x, y)| (x, y + bar))
+}
+
 /// Cadre du gestionnaire autour de la fenêtre (gauche, droite, haut, bas).
 pub fn frame_of(hwnd: usize) -> [i32; 4] {
     lock(windows()).get(&hwnd).map_or([0; 4], |w| w.frame)
@@ -5548,7 +5555,7 @@ pub fn def_window_proc(hwnd: usize, message: u32, wparam: usize, lparam: isize) 
         WM_RBUTTONUP => {
             let x = lparam as u32 as u16 as i16 as i32;
             let y = (lparam as u32 >> 16) as u16 as i16 as i32;
-            let (ox, oy) = content_origin(hwnd).unwrap_or((0, 0));
+            let (ox, oy) = client_origin(hwnd).unwrap_or((0, 0));
             send_context_menu(hwnd, hwnd, pack_point(x + ox, y + oy));
             0
         }
