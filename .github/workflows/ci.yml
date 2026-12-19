@@ -348,7 +348,7 @@ jobs:
       - name: Vérifier l'application Horloge (alarmes, minuteurs, concentration)
         run: python3 -B scripts/test-alarms.py
 
-      - name: Check the startup sound (off by default, Settings choice, silent stubs)
+      - name: Check the startup sound (Éveil on by default, Settings switch, silent stubs)
         run: python3 -B scripts/test-startup-sound.py
 
       - name: Vérifier la barre des tâches redessinée (état groupé, recherche, thème clair ou sombre, style flottant)

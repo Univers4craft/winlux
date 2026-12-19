@@ -559,7 +559,7 @@ _TR = {
     "Mélangeur de volume": ("Volume mixer", "Mezclador de volumen", "Lautstärkemixer"),
     "Son de démarrage": ("Startup sound", "Sonido de inicio", "Startsound"),
     "Jouer un son à l’ouverture de session": ("Play a sound when you sign in", "Reproducir un sonido al iniciar sesión", "Beim Anmelden einen Ton abspielen"),
-    "Un son court et doux, une fois par session. Coupé par défaut.": ("A short, soft sound, once per session. Off by default.", "Un sonido corto y suave, una vez por sesión. Desactivado de forma predeterminada.", "Ein kurzer, sanfter Ton, einmal pro Sitzung. Standardmäßig aus."),
+    "Un son court et doux, une fois par session.": ("A short, soft sound, once per session.", "Un sonido corto y suave, una vez por sesión.", "Ein kurzer, sanfter Ton, einmal pro Sitzung."),
     "Son": ("Sound", "Sonido", "Ton"),
     "Écouter": ("Listen", "Escuchar", "Anhören"),
     "Aucune application ne joue de son pour l’instant.": ("No app is playing sound right now.", "Ninguna aplicación reproduce sonido ahora.", "Zurzeit gibt keine App Ton wieder."),
@@ -1235,8 +1235,7 @@ def startup_sound_tool():
 
 
 # Noms affichés des sons de démarrage (#605) : noms propres, comme « Prisme ».
-STARTUP_SOUND_NAMES = {"eveil": "Éveil", "givre": "Givre", "lever-du-jour": "Lever du jour",
-                       "bois-flotte": "Bois flotté", "souffle": "Souffle"}
+STARTUP_SOUND_NAMES = {"eveil": "Éveil"}
 
 
 def ocr_tool():
@@ -2744,7 +2743,7 @@ class ExtraPages:
         self.section_startup_sound()
 
     def section_startup_sound(self):
-        """Son à l’ouverture de session (#605), coupé par défaut."""
+        """Son « Éveil » à l’ouverture de session (#605), activé par défaut."""
         tool = startup_sound_tool()
         result = run(tool + ["status"]) if tool else None
         state = keyvals(result.stdout) if result else {}
@@ -2759,7 +2758,7 @@ class ExtraPages:
         self.section(_t("Son de démarrage"))
         box = self.card()
         self.switch(box, _t("Jouer un son à l’ouverture de session"), choice["on"], lambda on: save(on=on),
-                    _t("Un son court et doux, une fois par session. Coupé par défaut."))
+                    _t("Un son court et doux, une fois par session."))
         if len(sounds) > 1:
             self.combo(box, _t("Son"), [(name, STARTUP_SOUND_NAMES.get(name, name)) for name in sounds],
                        choice["sound"], lambda name: save(sound=name))

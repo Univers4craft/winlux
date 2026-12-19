@@ -89,7 +89,6 @@
 - [ ] Revalider le rendu du bureau courant en 1080p, 1440p et 4K, avec captures et interactions ; les tests X11 généraux ne prouvent pas cette matrice complète (#29).
 - [ ] Démarrer avec la Corbeille seule sur le bureau (xfdesktop affiche encore ses icônes par défaut) ; rendre les autres icônes système facultatives dans Paramètres (#30).
 - [ ] Raccourcis d'applications sur le bureau : persistance et choix grille / placement libre (#30).
-- [ ] Startup sound at sign-in (Forgejo #605, 19/12/2026): five candidates synthesized by `scripts/render-startup-sounds.py` (Éveil, Givre, Lever du jour, Bois flotté, Souffle) in `assets/sounds/startup/`, played once by `winlux-startup-sound` from `winlux-session-startup`, **off by default**, switch and choice in Settings > System > Sound. Waiting for damien to pick one or two; then drop the others and turn it on by default. Test: `scripts/test-startup-sound.py`.
 
 ### Priorité 6 — Qualité et livraison
 
@@ -166,6 +165,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] GetLongPathName et GetShortPathName échouent sur un chemin absent (2, ou 3 quand le parent manque) (#2117).
 - [x] MoveFileW vers une destination existante rend ERROR_ALREADY_EXISTS (183), comme MoveFileA et MoveFileEx (#2118).
 - [x] Profil neuf : C:\Program Files, C:\Program Files (x86), C:\ProgramData et le dossier Programmes commun du menu Démarrer existent dès le premier lancement (#2478).
+
+- [x] Startup sound at sign-in (Forgejo #605, PR 607, 19/12/2026): « Éveil », chosen by damien among five candidates synthesized by `scripts/render-startup-sounds.py`, in `assets/sounds/startup/eveil.ogg`. Played once by `winlux-startup-sound` from `winlux-session-startup`, on by default, never when system sounds are off; switch and Listen button in Settings > System > Sound. Test: `scripts/test-startup-sound.py` (stub players, silent).
 
 ### Tri des issues GitHub (07/11/2026, PR #564)
 

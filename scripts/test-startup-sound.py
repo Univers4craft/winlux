@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Startup sound (#605): off by default, Settings choice kept, never audible here.
+"""Startup sound (#605): "Éveil" on by default, Settings switch, never audible here.
 
 pw-play, paplay and pactl are stubs in a temporary PATH that only record their
 arguments: this test never sends anything to a real sound card.
@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TOOL = HERE / "winlux-startup-sound.py"
 ASSETS = HERE.parent / "assets/sounds/startup"
-NAMES = ["bois-flotte", "eveil", "givre", "lever-du-jour", "souffle"]
+NAMES = ["eveil"]
 
 assert sorted(p.stem for p in ASSETS.glob("*.ogg")) == NAMES, list(ASSETS.glob("*"))
 for path in ASSETS.glob("*.ogg"):
@@ -35,6 +35,7 @@ with tempfile.TemporaryDirectory() as folder:
         (sounds / "startup" / f"{name}.ogg").write_bytes((ASSETS / f"{name}.ogg").read_bytes())
     env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp),
            "XDG_CONFIG_HOME": str(tmp / "config"), "WINLUX_SOUNDS_DIR": str(sounds)}
+    eveil = f"pw-play {sounds}/startup/eveil.ogg"
 
     def tool(*args, code=0):
         result = subprocess.run([sys.executable, str(TOOL), *args], env=env, capture_output=True, text=True, timeout=30)
@@ -43,51 +44,48 @@ with tempfile.TemporaryDirectory() as folder:
 
     def played():
         time.sleep(0.3)
-        return [line for line in log.read_text().splitlines() if not line.startswith("pactl")] if log.exists() else []
+        lines = [line for line in log.read_text().splitlines() if not line.startswith("pactl")] if log.exists() else []
+        log.unlink(missing_ok=True)
+        return lines
 
-    # Off by default: nothing is played at sign-in.
-    state = tool("status")
-    assert state == {"enabled": "0", "sound": "eveil", "sounds": ",".join(NAMES)}, state
+    # On by default: "Éveil" is played once at sign-in, with pw-play.
+    assert tool("status") == {"enabled": "1", "sound": "eveil", "sounds": "eveil"}, tool("status")
     tool("play")
-    assert played() == [], played()
-
-    # Turned on in Settings with another sound: played once, with pw-play.
-    tool("set", "on", "givre")
-    assert tool("status")["enabled"] == "1" and tool("status")["sound"] == "givre"
-    tool("play")
-    assert played() == [f"pw-play {sounds}/startup/givre.ogg"], played()
+    assert played() == [eveil]
 
     # System sounds off: the startup sound stays silent too.
-    log.unlink()
+    (tmp / "config/winlux/system-sounds-off").parent.mkdir(parents=True, exist_ok=True)
     (tmp / "config/winlux/system-sounds-off").write_text("")
     tool("play")
-    assert played() == [], played()
+    assert played() == []
     (tmp / "config/winlux/system-sounds-off").unlink()
 
-    # Turned off again: silent; the chosen sound is kept for next time.
+    # Turned off in Settings: silent, and the choice is kept.
     tool("set", "off")
-    assert tool("status") == {"enabled": "0", "sound": "givre", "sounds": ",".join(NAMES)}
+    assert tool("status") == {"enabled": "0", "sound": "eveil", "sounds": "eveil"}
     tool("play")
     assert played() == []
 
-    # Unknown names are refused, a removed sound falls back to a present one.
+    # "Listen" in Settings plays it even when the switch is off.
+    tool("preview", "eveil")
+    assert played() == [eveil]
+
+    # Turned on again; unknown names are refused, a removed sound falls back.
+    tool("set", "on")
+    tool("play")
+    assert played() == [eveil]
     tool("set", "on", "nope", code=2)
     tool("preview", "nope", code=2)
     (tmp / "config/winlux/startup-sound").write_text("enabled=1\nsound=disparu\n")
     assert tool("status")["sound"] == "eveil"
 
-    # "Listen" in Settings plays the given sound even when the switch is off.
-    tool("set", "off")
-    tool("preview", "souffle")
-    assert played() == [f"pw-play {sounds}/startup/souffle.ogg"], played()
-
-    # Settings > Sound: the section reads the status and writes the choice.
+    # Settings > Sound: the section finds the tool and names the sound.
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     import runpy
     pages = runpy.run_path(str(HERE / "winlux-settings-pages.py"), run_name="startup_sound_test")
     assert pages["startup_sound_tool"]() is not None
-    assert set(pages["STARTUP_SOUND_NAMES"]) == set(NAMES)
+    assert pages["STARTUP_SOUND_NAMES"] == {"eveil": "Éveil"}
 
 print("startup sound: ok")

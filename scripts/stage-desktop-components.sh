@@ -95,7 +95,7 @@ for icon_theme in Winlux Winlux-Sombre; do
     cp -a "$project/integration/native/icons/$icon_theme" "$stage/usr/share/icons/$icon_theme"
 done
 cp "$project"/assets/sounds/*.wav "$stage/usr/share/winlux/sounds/"
-# Sons de démarrage (#605), joués par winlux-startup-sound s'il est activé.
+# Son de démarrage (#605), joué par winlux-startup-sound sauf s'il est coupé.
 mkdir -p "$stage/usr/share/winlux/sounds/startup"
 cp "$project"/assets/sounds/startup/*.ogg "$stage/usr/share/winlux/sounds/startup/"
 cp -a "$project/integration/native/helpers/." "$stage/usr/share/xfce4/helpers/"

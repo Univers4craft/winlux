@@ -8,8 +8,9 @@ library only (no NumPy needed).
     python3 scripts/render-startup-sounds.py OUTPUT_DIR [NAME ...]
 
 writes OUTPUT_DIR/<name>.wav (PCM 16-bit stereo, 44 100 Hz) for each
-candidate. Each one is then converted once and versioned in
-assets/sounds/startup/:
+candidate. damien chose "eveil" on 19/12/2026 (#605): it is the only one
+converted and versioned in assets/sounds/startup/; the others stay here as
+alternatives.
 
     ffmpeg -i NAME.wav -c:a libvorbis -q:a 6 assets/sounds/startup/NAME.ogg
 

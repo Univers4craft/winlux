@@ -4,7 +4,7 @@ from pathlib import Path
 import shutil
 from gi.repository import Gio, GLib
 
-# Son de démarrage (#605) : coupé par défaut, réglage Paramètres > Son. Lancé
+# Son de démarrage « Éveil » (#605) : activé par défaut, se coupe dans Paramètres > Son. Lancé
 # en premier et en arrière-plan : il attend le serveur son sans rien retarder.
 if shutil.which("winlux-startup-sound"):
     try:Gio.Subprocess.new(["winlux-startup-sound","play"],

@@ -80,14 +80,15 @@ Dix sons maison dans `assets/sounds/`, installés dans
   `sound-name` demandé s'il existe, sauf indice `suppress-sound`.
 - Clé USB ou disque branché / retiré : `appareil-branche` / `appareil-retire`.
 
-Startup sound at sign-in (#605, off by default): five candidates in
-`assets/sounds/startup/*.ogg` (Éveil, Givre, Lever du jour, Bois flotté,
-Souffle), synthesized from scratch by `python3 scripts/render-startup-sounds.py
-OUT_DIR` (standard library only, WAV 44.1 kHz stereo), then
-`ffmpeg -i X.wav -c:a libvorbis -q:a 6 X.ogg`. `winlux-startup-sound play`,
-started by `winlux-session-startup`, plays the chosen one once, unless system
-sounds are off. Settings > System > Sound > Startup sound: switch, choice and
-Listen button; the choice is kept in `~/.config/winlux/startup-sound`.
+Startup sound at sign-in (#605): « Éveil », chosen by damien on 19/12/2026
+(a warm Cmaj9 pad opening, three soft bells rising), on by default,
+`assets/sounds/startup/eveil.ogg`. Synthesized from scratch by
+`python3 scripts/render-startup-sounds.py OUT_DIR eveil` (standard library
+only, WAV 44.1 kHz stereo; the four other candidates stay in the script), then
+`ffmpeg -i eveil.wav -c:a libvorbis -q:a 6 eveil.ogg`.
+`winlux-startup-sound play`, started by `winlux-session-startup`, plays it
+once, unless system sounds are off. Settings > System > Sound > Startup sound:
+switch and Listen button; the choice is kept in `~/.config/winlux/startup-sound`.
 
 Régénération : `python3 scripts/render-sounds.py` (NumPy, synthèse cloche +
 nappe, 22 050 Hz mono 16 bits).

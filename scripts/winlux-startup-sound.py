@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Startup sound, played once when the session opens (#605). Off by default.
+"""Startup sound, played once when the session opens (#605). On by default.
 
     winlux-startup-sound play           session start (winlux-session-startup)
     winlux-startup-sound preview NAME   "Listen" button in Settings > Sound
@@ -8,7 +8,8 @@
 
 The choice lives in ~/.config/winlux/startup-sound (key=value). The sounds are
 $WINLUX_SOUNDS_DIR/startup/<name>.ogg (default /usr/share/winlux/sounds),
-synthesized by scripts/render-startup-sounds.py. "Play" never plays when
+synthesized by scripts/render-startup-sounds.py (Éveil, chosen
+by damien on 19/12/2026). "Play" never plays when
 system sounds are turned off (~/.config/winlux/system-sounds-off).
 """
 import os
@@ -23,7 +24,7 @@ PREF = CONFIG / "startup-sound"
 SOUNDS_OFF = CONFIG / "system-sounds-off"
 SOUNDS = Path(os.environ.get("WINLUX_SOUNDS_DIR", "/usr/share/winlux/sounds")) / "startup"
 DEFAULT_SOUND = "eveil"
-DEFAULT_ENABLED = False
+DEFAULT_ENABLED = True
 
 
 def available():
