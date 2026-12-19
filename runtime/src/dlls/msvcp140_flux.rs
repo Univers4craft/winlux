@@ -641,16 +641,19 @@ unsafe extern "win64" fn locinfo_getcoll(_this: P, out: P) -> P {
 
 /// `_Cvtvec` de la locale « C » (Transmission 4.1, Qt 6), rendu par valeur
 /// dans `out` : page 0, un octet au plus par caractère, locale « C », aucun
-/// octet de tête. Disposition de xlocinfo.h : `_Page` (u32), `_Mbcurmax`
-/// (size_t, +8), `_Isclocale` (int, +16), `_Isleadbyte[32]` (+20) ; 56 octets.
+/// octet de tête. Disposition de xlocinfo.h : `_Page` (unsigned int),
+/// `_Mbcurmax` (unsigned int, +4), `_Isclocale` (int, +8), `_Isleadbyte[32]`
+/// (+12) ; 44 octets. Transmission ne réserve que 48 octets sur sa pile avant
+/// le cookie de /GS : en écrire davantage le fait s'arrêter
+/// (STATUS_STACK_BUFFER_OVERRUN).
 unsafe extern "win64" fn locinfo_getcvt(_this: P, out: P) -> P {
     std::ptr::write_bytes(out, 0, CVTVEC_SIZE);
     wr(out, 0, 0u32);
-    wr(out, 8, 1usize);
-    wr(out, 16, 1i32);
+    wr(out, 4, 1u32);
+    wr(out, 8, 1i32);
     out
 }
-const CVTVEC_SIZE: usize = 56;
+const CVTVEC_SIZE: usize = 44;
 
 /// Noms des booléens de la locale « C » (`numpunct::truename`/`falsename`).
 unsafe extern "win64" fn locinfo_gettrue(_this: P) -> *const u8 {

@@ -256,15 +256,18 @@ fn locale_global_echange_et_rend_l_ancienne() {
 /// octet par octet, sans octet de tête.
 #[test]
 fn getcvt_de_la_locale_c() {
-    let mut out = [0xAAu8; CVTVEC_SIZE];
+    // 44 octets, puis une garde : rien ne doit être écrit au-delà (cookie /GS).
+    let mut out = [0xAAu8; CVTVEC_SIZE + 8];
     let p = out.as_mut_ptr();
     unsafe {
         assert_eq!(locinfo_getcvt(std::ptr::null_mut(), p), p);
         assert_eq!(rd::<u32>(p, 0), 0);
-        assert_eq!(rd::<usize>(p, 8), 1);
-        assert_eq!(rd::<i32>(p, 16), 1);
+        assert_eq!(rd::<u32>(p, 4), 1);
+        assert_eq!(rd::<i32>(p, 8), 1);
     }
-    assert!(out[20..52].iter().all(|&b| b == 0));
+    assert_eq!(CVTVEC_SIZE, 44);
+    assert!(out[12..44].iter().all(|&b| b == 0));
+    assert!(out[44..].iter().all(|&b| b == 0xAA));
 }
 
 #[test]
