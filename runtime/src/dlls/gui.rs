@@ -3609,6 +3609,15 @@ fn build_backend() -> Box<dyn GuiBackend> {
     let force_headless = std::env::var("WINLUX_GUI")
         .map(|v| v == "headless")
         .unwrap_or(false);
+    // Tests unitaires : toujours sans affichage, comme en CI, même lancés
+    // depuis une session graphique. Avec le vrai gestionnaire, le cadre
+    // simulé (TEST_FRAME) était ignoré et les mesures dépendaient du bureau
+    // (#3145 : 350 au lieu de 354) ; des fenêtres s'ouvraient aussi à l'écran.
+    // WINLUX_TEST_X11=1 garde le backend X11 pour un essai à la main.
+    #[cfg(test)]
+    if std::env::var_os("WINLUX_TEST_X11").is_none() {
+        return Box::new(HeadlessBackend);
+    }
     if !force_headless && std::env::var_os("DISPLAY").is_some() {
         if let Some(b) = crate::dlls::gui_x11::X11Backend::connect() {
             crate::trace!("backend graphique : X11");
