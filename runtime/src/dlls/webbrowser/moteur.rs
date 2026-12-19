@@ -81,6 +81,11 @@ impl Engine {
         self.send(&format!("{{\"op\":\"navigate\",\"uri\":{}}}", json_escape(url)));
     }
 
+    /// Affiche un document HTML écrit par l'hôte (document.write).
+    pub fn html(&self, html: &str) {
+        self.send(&format!("{{\"op\":\"html\",\"html\":{}}}", json_escape(html)));
+    }
+
     pub fn resize(&self, w: i32, h: i32) {
         self.send(&format!("{{\"op\":\"bounds\",\"x\":0,\"y\":0,\"w\":{},\"h\":{}}}", w.max(1), h.max(1)));
     }

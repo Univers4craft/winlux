@@ -177,6 +177,9 @@ struct State {
     engine: Option<moteur::Engine>,
     /// Titre de la page web (TitleChange).
     title: String,
+    /// Chargement d'un document écrit par l'hôte en cours : ses
+    /// événements de navigation ne sont pas transmis (#625).
+    quiet_nav: bool,
 }
 
 /// Contrôles dont le moteur web tourne : (fenêtre, contrôle).
@@ -537,6 +540,34 @@ unsafe fn navigate_web(b: &Browser, url: &str, via: &str) -> Option<i32> {
     Some(S_OK)
 }
 
+/// Document écrit par l'hôte (document.write, IPersistStreamInit::Load)
+/// rendu par le moteur web (Forgejo #625). Faux sans fenêtre ou sans
+/// moteur : le document est alors montré en texte.
+unsafe fn show_html(b: &Browser, html: &str) -> bool {
+    let hwnd = state(b).hwnd;
+    if hwnd == 0 || !super::webview2::helper_available() {
+        return false;
+    }
+    let mut s = state(b);
+    if s.engine.is_none() {
+        let Some(e) = moteur::Engine::start(hwnd) else {
+            return false;
+        };
+        s.engine = Some(e);
+        WITH_ENGINE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((hwnd, b as *const Browser as usize));
+        if s.edit != 0 {
+            super::user32::show_window(s.edit, 0);
+        }
+    }
+    if let Some(e) = s.engine.as_ref() {
+        e.html(html);
+    }
+    true
+}
+
 /// Événements du moteur web, sur le fil de la fenêtre du contrôle :
 /// début de navigation → BeforeNavigate2 (annulable), adresse → URL
 /// courante, fin → NavigateComplete2, DownloadComplete, DocumentComplete.
@@ -555,6 +586,11 @@ unsafe fn engine_events(hwnd: usize) {
         match moteur::text(&ev, "ev").as_str() {
             "nav_starting" => {
                 let uri = moteur::text(&ev, "uri");
+                if uri == "about:blank" {
+                    state(b).quiet_nav = true;
+                    continue;
+                }
+                state(b).quiet_nav = false;
                 if fire_before_navigate(b, &uri) {
                     if let Some(e) = state(b).engine.as_ref() {
                         e.stop();
@@ -563,11 +599,14 @@ unsafe fn engine_events(hwnd: usize) {
             }
             "source" => {
                 let uri = moteur::text(&ev, "uri");
-                if !uri.is_empty() {
+                if !uri.is_empty() && uri != "about:blank" {
                     state(b).url = uri;
                 }
             }
             "nav_completed" => {
+                if std::mem::take(&mut state(b).quiet_nav) {
+                    continue;
+                }
                 if !moteur::flag(&ev, "ok") {
                     note(format_args!("page web : échec ({})", moteur::text(&ev, "error")));
                 }
