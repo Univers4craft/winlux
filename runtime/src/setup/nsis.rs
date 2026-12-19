@@ -12,6 +12,7 @@
 
 use super::lzma::{BcjReader, LzmaReader};
 use super::{le_u32, Folders, Info, Installer, Kind, Options};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -1125,7 +1126,7 @@ impl<'a, 'b> Vm<'a, 'b> {
                     if self.in_plugins(&dll) && self.inst.is_some() && is_nsexec(&name, &func) {
                         Some(self.nsexec(&func))
                     } else if self.in_plugins(&dll) {
-                        plugin_call(&name, &func, &mut self.stack, &lang)
+                        plugin_call_with(&name, &func, &mut self.stack, &lang, &self.vars)
                     } else {
                         None
                     };
@@ -1976,14 +1977,16 @@ enum CallDest {
     Stack,
 }
 
-/// Un System::Call lu : nom de la fonction (sans A/W), nombre d'entrées
-/// prises sur la pile, et sorties dans l'ordre (paramètre n, ou `None`
-/// pour la valeur de retour).
+/// Un System::Call lu : nom de la fonction (en minuscules), ou pour une
+/// opération sur une structure (« *ptr(champs) ») l'adresse donnée
+/// (`Some("")` : nouvelle structure) ; puis source et destination de
+/// chaque paramètre et destination de la valeur de retour.
 #[derive(Debug, PartialEq)]
 struct SystemCall {
     name: String,
-    stack_inputs: usize,
-    outputs: Vec<(Option<usize>, CallDest)>,
+    structure: Option<String>,
+    params: Vec<(Option<String>, Option<CallDest>)>,
+    ret: Option<CallDest>,
 }
 
 /// Lit « dll::Fonction(type source destination, …)type .destination ?options »
@@ -1993,6 +1996,11 @@ fn parse_system_call(call: &str) -> SystemCall {
         (Some(a), Some(b)) if b > a => (&call[..a], &call[a + 1..b], &call[b + 1..]),
         _ => (call, "", ""),
     };
+    let head = head.trim();
+    let structure = head
+        .strip_prefix('*')
+        .filter(|_| !head.contains("::"))
+        .map(|p| p.trim().to_string());
     let name = head
         .rsplit("::")
         .next()
@@ -2019,24 +2027,45 @@ fn parse_system_call(call: &str) -> SystemCall {
         parts.push(&params[start..]);
     }
     let ret = ret.split('?').next().unwrap_or("");
-    let mut out = SystemCall {
+    SystemCall {
         name,
-        stack_inputs: 0,
-        outputs: Vec::new(),
-    };
-    for (i, p) in parts.iter().enumerate() {
-        let (source, dest) = split_call_param(p);
-        if source.as_deref() == Some("s") {
-            out.stack_inputs += 1;
-        }
-        if let Some(d) = dest {
-            out.outputs.push((Some(i), d));
-        }
+        structure,
+        params: parts.iter().map(|p| split_call_param(p)).collect(),
+        ret: split_call_param(ret).1,
     }
-    if let (_, Some(d)) = split_call_param(ret) {
-        out.outputs.push((None, d));
+}
+
+thread_local! {
+    /// Structures créées par « System::Call '*(…)' » : adresse fictive →
+    /// valeurs des champs. Assez pour les scripts qui remplissent une
+    /// structure, la passent à une fonction simulée puis la relisent.
+    static SYSTEM_STRUCTS: RefCell<(u64, HashMap<u64, Vec<String>>)> =
+        RefCell::new((0x10_0000, HashMap::new()));
+}
+
+/// Valeur d'une source : nombre ou texte littéral, variable ($0-$9 « r0 »,
+/// $R0-$R9 « R0 »), ou valeur retirée de la pile (« s », déjà lue).
+fn call_source(source: &str, vars: &[String], popped: &mut impl Iterator<Item = String>) -> String {
+    let var = |i: usize| vars.get(i).cloned().unwrap_or_default();
+    match source.as_bytes() {
+        [b's'] => popped.next().unwrap_or_default(),
+        [b'n'] => "0".into(),
+        [b'r', d] if d.is_ascii_digit() => var((d - b'0') as usize),
+        [b'R', d] if d.is_ascii_digit() => var((d - b'0') as usize + 10),
+        [q, .., e] if matches!(q, b'"' | b'\'' | b'`') && q == e => {
+            source[1..source.len() - 1].into()
+        }
+        _ => source.to_string(),
     }
-    out
+}
+
+/// OSVERSIONINFOEXW d'un Windows 10 22H2 64 bits (poste de travail) :
+/// taille, version 10.0.19045, plate-forme NT, pas de service pack.
+fn os_version_info(size: &str) -> Vec<String> {
+    let size = if size.is_empty() { "284" } else { size };
+    [size, "10", "0", "19045", "2", "", "0", "0", "0", "1", "0"]
+        .map(String::from)
+        .to_vec()
 }
 
 /// Source et destination d'un paramètre : « i 10 », « ps », « *i.r0 »,
@@ -2130,7 +2159,20 @@ struct PluginDone {
 /// retire de la pile exactement ses paramètres et y pose ses résultats,
 /// pour que le script continue comme sous Windows. `None` : greffon
 /// inconnu, pile laissée telle quelle.
+#[cfg(test)]
 fn plugin_call(dll: &str, func: &str, stack: &mut Vec<String>, lang: &str) -> Option<PluginDone> {
+    plugin_call_with(dll, func, stack, lang, &[])
+}
+
+/// `plugin_call` avec les variables du script ($0-$9 puis $R0-$R9), que
+/// System::Call lit comme sources (« r0 », « R7 »).
+fn plugin_call_with(
+    dll: &str,
+    func: &str,
+    stack: &mut Vec<String>,
+    lang: &str,
+    vars: &[String],
+) -> Option<PluginDone> {
     let dll = dll.to_ascii_lowercase();
     let dll = dll.trim_end_matches(".dll");
     let func = func.to_ascii_lowercase();
@@ -2200,20 +2242,83 @@ fn plugin_call(dll: &str, func: &str, stack: &mut Vec<String>, lang: &str) -> Op
         ("system", "call") => {
             let call = take(stack, 1).remove(0);
             let parsed = parse_system_call(&call);
-            for _ in 0..parsed.stack_inputs {
-                take(stack, 1);
-            }
-            let (params, ret) = system_call_results(&parsed.name);
-            let value = |i: Option<usize>| match i {
-                Some(i) => params.get(i).copied().unwrap_or("0"),
-                None => ret,
-            };
-            for (at, dest) in &parsed.outputs {
-                let v = value(*at).to_string();
-                match dest {
-                    CallDest::Var(n) => done.vars.push((*n, v)),
-                    CallDest::Stack => push.push(v),
+            let inputs = parsed
+                .params
+                .iter()
+                .filter(|(src, _)| src.as_deref() == Some("s"))
+                .count();
+            let mut popped = take(stack, inputs).into_iter();
+            let sources: Vec<Option<String>> = parsed
+                .params
+                .iter()
+                .map(|(src, _)| src.as_deref().map(|v| call_source(v, vars, &mut popped)))
+                .collect();
+            // Valeurs des paramètres après l'appel, et valeur de retour.
+            let (outs, ret): (Vec<String>, String) = match &parsed.structure {
+                Some(addr) => SYSTEM_STRUCTS.with(|m| {
+                    let (next, structs) = &mut *m.borrow_mut();
+                    let addr = match addr.parse::<u64>() {
+                        Ok(a) if a != 0 => a,
+                        _ => {
+                            *next += 0x1000;
+                            *next
+                        }
+                    };
+                    let fields = structs.entry(addr).or_default();
+                    if fields.len() < sources.len() {
+                        fields.resize(sources.len(), "0".into());
+                    }
+                    for (i, src) in sources.iter().enumerate() {
+                        if let Some(v) = src {
+                            fields[i] = v.clone();
+                        }
+                    }
+                    (fields.clone(), addr.to_string())
+                }),
+                None => {
+                    let (params, ret) = system_call_results(&parsed.name);
+                    let mut outs: Vec<String> = (0..sources.len())
+                        .map(|i| params.get(i).copied().unwrap_or("0").to_string())
+                        .collect();
+                    // GetVersionEx remplit la structure qu'on lui passe.
+                    if matches!(
+                        parsed.name.as_str(),
+                        "getversionexw" | "getversionexa" | "getversionex" | "rtlgetversion"
+                    ) {
+                        if let Some(addr) = sources
+                            .first()
+                            .and_then(|a| a.as_deref()?.parse::<u64>().ok())
+                        {
+                            SYSTEM_STRUCTS.with(|m| {
+                                let structs = &mut m.borrow_mut().1;
+                                let size = structs
+                                    .get(&addr)
+                                    .and_then(|f| f.first().cloned())
+                                    .unwrap_or_default();
+                                structs.insert(addr, os_version_info(&size));
+                            });
+                        }
+                        outs.truncate(0);
+                        outs.resize(sources.len(), "0".into());
+                    }
+                    (outs, ret.to_string())
                 }
+            };
+            // Sorties : variables, et pile dans l'ordre inverse (le premier
+            // paramètre se retrouve au sommet, la valeur de retour au-dessus).
+            let mut stacked = Vec::new();
+            for (i, (_, dest)) in parsed.params.iter().enumerate() {
+                match dest {
+                    Some(CallDest::Var(n)) => done.vars.push((*n, outs[i].clone())),
+                    Some(CallDest::Stack) => stacked.push(outs[i].clone()),
+                    None => {}
+                }
+            }
+            push.extend(stacked.into_iter().rev());
+            match parsed.ret {
+                Some(CallDest::Var(n)) => done.vars.push((n, ret)),
+                Some(CallDest::Stack) => push.push(ret),
+                None => {}
             }
             if call.contains("?e") {
                 push.push("0".into());
@@ -2226,10 +2331,19 @@ fn plugin_call(dll: &str, func: &str, stack: &mut Vec<String>, lang: &str) -> Op
         }
         ("system", "alloc") => {
             take(stack, 1);
-            push.push("0".into());
+            let addr = SYSTEM_STRUCTS.with(|m| {
+                let (next, structs) = &mut *m.borrow_mut();
+                *next += 0x1000;
+                structs.insert(*next, Vec::new());
+                *next
+            });
+            push.push(addr.to_string());
         }
         ("system", "free") => {
-            take(stack, 1);
+            let addr = take(stack, 1).remove(0);
+            if let Ok(a) = addr.parse::<u64>() {
+                SYSTEM_STRUCTS.with(|m| m.borrow_mut().1.remove(&a));
+            }
         }
         // Pages personnalisées : rien n'est affiché en installation
         // automatique, chaque contrôle reçoit un identifiant.
@@ -2411,9 +2525,36 @@ mod tests {
         let done = call("user32::GetSystemMetrics(i 80)i.r2", &mut stack);
         assert_eq!(done.vars, vec![(2, "0".to_string())]);
         assert_eq!(
-            parse_system_call("kernel32::GetVersionEx(p r1) i .s ? e").outputs,
-            vec![(None, CallDest::Stack)]
+            parse_system_call("kernel32::GetVersionEx(p r1) i .s ? e").ret,
+            Some(CallDest::Stack)
         );
+    }
+
+    /// WinVer.nsh (${AtLeastWin10}) : structure créée, passée à
+    /// GetVersionEx, puis relue champ par champ, le premier au sommet.
+    #[test]
+    fn system_call_structure_de_version() {
+        let mut vars = vec![String::new(); 20];
+        let mut stack = vec!["bas".to_string()];
+        let mut call = |c: &str, stack: &mut Vec<String>, vars: &mut Vec<String>| {
+            stack.push(c.to_string());
+            let done = plugin_call_with("System.dll", "Call", stack, "fr", vars).unwrap();
+            for (i, v) in done.vars {
+                vars[i as usize] = v;
+            }
+        };
+        call("*(&i284)p.r0", &mut stack, &mut vars);
+        assert_ne!(vars[0], "0");
+        let ptr = vars[0].clone();
+        call(&format!("*{ptr}(i 284)"), &mut stack, &mut vars);
+        call("kernel32::GetVersionEx(pr0)i.r3", &mut stack, &mut vars);
+        call(
+            &format!("*{ptr}(i.s,i.r1,i.r2,i.r3,i.s,&t128.s,&i2.s,&i2,&i2,&i1.s,&i1)"),
+            &mut stack,
+            &mut vars,
+        );
+        assert_eq!((&*vars[1], &*vars[2], &*vars[3]), ("10", "0", "19045"));
+        assert_eq!(stack, vec!["bas", "1", "0", "", "2", "284"]);
     }
 
     #[test]
