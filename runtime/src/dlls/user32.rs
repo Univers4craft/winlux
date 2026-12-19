@@ -833,6 +833,7 @@ unsafe fn click_activate(m: &Msg) {
 
 unsafe fn get_message_inner(out: *mut Msg, hwnd: usize, min: u32, max: u32) -> i32 {
     loop {
+        note_pump();
         gui::deliver_sent();
         gui::pump_backend();
         super::chromium_win32::deliver_win_events();
@@ -924,7 +925,57 @@ pub unsafe extern "win64" fn peek_message_a(
     r
 }
 
+/// Fichier dont la date dit que le programme relève encore ses messages :
+/// `$XDG_RUNTIME_DIR/winlux/pump-<pid>`, lu par winlux-close-watch (#513).
+/// Seulement sous le dossier privé de la session : jamais de repli dans un
+/// /tmp partagé.
+pub fn pump_path(pid: u32) -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty())?;
+    Some(std::path::PathBuf::from(base).join("winlux").join(format!("pump-{pid}")))
+}
+
+/// Comme Windows, qui juge une fenêtre « sans réponse » quand son fil n'a
+/// relevé aucun message depuis 5 s : chaque GetMessage ou PeekMessage
+/// rafraîchit la date du fichier, au plus une fois par seconde. Une
+/// question posée dans la fenêtre même (OpenTTD : « Quitter ? ») ne passe
+/// ainsi plus pour un blocage après un clic sur la croix (#513).
+fn note_pump() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if LAST.swap(now, Ordering::Relaxed) == now {
+        return;
+    }
+    let mut file = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    if file.is_none() {
+        let Some(path) = pump_path(std::process::id()) else {
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            use std::os::unix::fs::DirBuilderExt;
+            let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+        }
+        // Seule la date compte : pas de troncature, et jamais à travers un
+        // lien symbolique.
+        use std::os::unix::fs::OpenOptionsExt;
+        *file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+            .ok();
+    }
+    if let Some(f) = file.as_ref() {
+        let _ = f.set_modified(std::time::SystemTime::now());
+    }
+}
+
 unsafe fn peek_message_inner(out: *mut Msg, hwnd: usize, min: u32, max: u32, remove: u32) -> i32 {
+    note_pump();
     gui::deliver_sent();
     gui::pump_backend();
     super::chromium_win32::deliver_win_events();
@@ -6060,6 +6111,22 @@ mod tests {
         // Sans barre de titre, enfant à barre de titre.
         assert_eq!(caption_buttons(0x8000_0000), None);
         assert_eq!(caption_buttons(0x40CF_0000), None);
+    }
+
+    /// La relève des messages laisse une trace datée pour winlux-close-watch.
+    #[test]
+    fn releve_des_messages_datee() {
+        let Some(path) = pump_path(std::process::id()) else {
+            return; // pas de session : rien n'est écrit
+        };
+        note_pump();
+        let age = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .expect("fichier de relève absent");
+        assert!(age.as_secs() < 3, "{age:?}");
+        let _ = std::fs::remove_file(&path);
     }
 
     /// #3011 : une boîte de message ou un dialogue fixe n'est pas
