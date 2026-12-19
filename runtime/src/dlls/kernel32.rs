@@ -3769,7 +3769,7 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
         if by_ordinal {
             let symbol = format!("#{}", name as usize);
             if let Some(a) = crate::dlls::lookup(dll, &symbol) {
-                return crate::thunks::api_trace(dll, &symbol, a);
+                return crate::thunks::api_export(dll, &symbol, a);
             }
             crate::thunks::api_trace_missing(dll, &symbol);
             crate::process::set_last_error(127);
@@ -3784,7 +3784,7 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
             crate::dlls::lookup(dll, &symbol)
         };
         return match found {
-            Some(a) => crate::thunks::api_trace(dll, &symbol, a),
+            Some(a) => crate::thunks::api_export(dll, &symbol, a),
             None => {
                 crate::trace!("GetProcAddress: {dll}!{symbol} non disponible");
                 crate::thunks::api_trace_missing(dll, &symbol);

@@ -1013,11 +1013,11 @@ fn resolve_one(dll: &str, want: &Want, importer: &Module) -> Result<usize, Strin
         };
         return Ok(match found {
             Some(a) => {
-                let traced = thunks::api_trace(dll, &label, a);
                 if importer.pe.x86 {
+                    let traced = thunks::api_trace(dll, &label, a);
                     crate::wow32::import_stub(dll, &label, a, traced)
                 } else {
-                    traced
+                    thunks::api_export(dll, &label, a)
                 }
             }
             None => {
