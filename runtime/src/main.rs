@@ -43,6 +43,8 @@ mod profiles;
 mod proxy;
 pub mod quality;
 mod registry;
+#[cfg(test)]
+mod robustesse;
 mod sandbox_fallback;
 mod search;
 mod setup;

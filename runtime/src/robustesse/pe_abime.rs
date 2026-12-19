@@ -1,0 +1,622 @@
+//! Images PE abîmées : le chargeur doit les refuser proprement (une erreur,
+//! un message) ou les charger, jamais planter, boucler ni lire ou écrire
+//! hors de l'image.
+//!
+//! Une image témoin valide est construite ici même, en PE32+ (x86-64) et en
+//! PE32 (x86), avec tout ce que le chargeur parcourt : en-têtes, quatre
+//! sections, imports (KERNEL32!GetTickCount), exports (dont un export
+//! transféré), ressources (un manifeste) et relocations. Chaque cas lui
+//! applique de une à trois mutations tirées d'une graine : valeurs limites
+//! dans un champ connu, octets inversés, fichier tronqué, mots recopiés.
+//!
+//! Le cas `n` de la graine `g` est toujours le même : pour en rejouer un,
+//!
+//! ```text
+//! WINLUX_PE_GRAINE=g WINLUX_PE_SEUL=n cargo test -p winlux pe_abime -- --test-threads=1
+//! ```
+//!
+//! Les cas qui plantent sont aussi écrits dans le dossier affiché par le
+//! test, prêts à être lancés dans la VM avec `scripts/pe-abime.sh rejouer`.
+//! Le même corpus, en .exe, sort de `scripts/pe-abime.sh corpus`.
+
+use super::isolement::{bac_a_sable, dossier_temporaire, env_u64, isole, Issue, DELAI_S};
+use crate::loader;
+use crate::pe::PeImage;
+use std::path::Path;
+
+/// Graine par défaut : changer de graine, c'est changer de corpus.
+pub const GRAINE: u64 = 0x5EED_2026_1219_0001;
+/// Cas par architecture quand `WINLUX_PE_CAS` n'est pas donné.
+pub const CAS: u64 = 300;
+/// Au-delà, la suite s'arrête : inutile de dépasser la borne de la CI.
+const MAX_ECHECS: usize = 25;
+
+// ── Générateur pseudo-aléatoire (splitmix64) ────────────────────────
+
+pub struct Hasard(u64);
+
+impl Hasard {
+    pub fn new(graine: u64) -> Self {
+        Hasard(graine)
+    }
+    pub fn suivant(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    pub fn sous(&mut self, n: usize) -> usize {
+        (self.suivant() % n.max(1) as u64) as usize
+    }
+}
+
+// ── Image témoin ────────────────────────────────────────────────────
+
+const E_LFANEW: usize = 0x3c;
+const NT: usize = 0x80;
+const COFF: usize = NT + 4;
+const OPT: usize = COFF + 20;
+const TAILLE_FICHIER: usize = 0xC00;
+const TAILLE_IMAGE: u32 = 0x5000;
+
+/// Sections : nom, RVA, décalage dans le fichier, caractéristiques.
+const SECTIONS: [(&[u8], u32, u32, u32); 4] = [
+    (b".text", 0x1000, 0x400, 0x6000_0020),
+    (b".rdata", 0x2000, 0x600, 0x4000_0040),
+    (b".rsrc", 0x3000, 0x800, 0x4000_0040),
+    (b".reloc", 0x4000, 0xA00, 0x4200_0040),
+];
+
+fn p16(f: &mut [u8], o: usize, v: u16) {
+    f[o..o + 2].copy_from_slice(&v.to_le_bytes());
+}
+fn p32(f: &mut [u8], o: usize, v: u32) {
+    f[o..o + 4].copy_from_slice(&v.to_le_bytes());
+}
+fn p64(f: &mut [u8], o: usize, v: u64) {
+    f[o..o + 8].copy_from_slice(&v.to_le_bytes());
+}
+
+/// Décalage dans le fichier d'une RVA de la section `.rdata` ou suivantes.
+fn fo(rva: u32) -> usize {
+    let (_, s_rva, s_raw, _) = SECTIONS.iter().rev().find(|s| rva >= s.1).copied().unwrap();
+    (rva - s_rva + s_raw) as usize
+}
+
+fn taille_opt(x86: bool) -> usize {
+    if x86 {
+        0xE0
+    } else {
+        0xF0
+    }
+}
+
+fn repertoires(x86: bool) -> usize {
+    OPT + if x86 { 96 } else { 112 }
+}
+
+fn table_sections(x86: bool) -> usize {
+    OPT + taille_opt(x86)
+}
+
+pub fn base_preferee(x86: bool) -> u64 {
+    if x86 {
+        0x1000_0000
+    } else {
+        0x1_8000_0000
+    }
+}
+
+/// Programme console minimal, valide : `xor eax, eax ; ret`.
+pub fn image_temoin(x86: bool) -> Vec<u8> {
+    let mut f = vec![0u8; TAILLE_FICHIER];
+    let base = base_preferee(x86);
+    f[..2].copy_from_slice(b"MZ");
+    p32(&mut f, E_LFANEW, NT as u32);
+    f[NT..NT + 4].copy_from_slice(b"PE\0\0");
+    p16(&mut f, COFF, if x86 { 0x14c } else { 0x8664 });
+    p16(&mut f, COFF + 2, SECTIONS.len() as u16);
+    p16(&mut f, COFF + 16, taille_opt(x86) as u16);
+    // EXECUTABLE_IMAGE, puis LARGE_ADDRESS_AWARE (64 bits) ou 32BIT_MACHINE.
+    p16(&mut f, COFF + 18, if x86 { 0x0102 } else { 0x0022 });
+    p16(&mut f, OPT, if x86 { 0x10b } else { 0x20b });
+    p32(&mut f, OPT + 16, 0x1000); // point d'entrée
+    if x86 {
+        p32(&mut f, OPT + 28, base as u32);
+    } else {
+        p64(&mut f, OPT + 24, base);
+    }
+    p32(&mut f, OPT + 32, 0x1000); // SectionAlignment
+    p32(&mut f, OPT + 36, 0x200); // FileAlignment
+    p16(&mut f, OPT + 40, 6); // version de l'OS
+    p16(&mut f, OPT + 48, 6); // version du sous-système
+    p32(&mut f, OPT + 56, TAILLE_IMAGE);
+    p32(&mut f, OPT + 60, 0x400); // SizeOfHeaders
+    p16(&mut f, OPT + 68, 3); // console
+    p16(&mut f, OPT + 70, 0x8160); // DYNAMIC_BASE, NX_COMPAT, HIGH_ENTROPY_VA, TS_AWARE
+    if x86 {
+        p32(&mut f, OPT + 72, 0x10_0000);
+        p32(&mut f, OPT + 76, 0x1000);
+        p32(&mut f, OPT + 80, 0x10_0000);
+        p32(&mut f, OPT + 84, 0x1000);
+        p32(&mut f, OPT + 92, 16);
+    } else {
+        p64(&mut f, OPT + 72, 0x10_0000);
+        p64(&mut f, OPT + 80, 0x1000);
+        p64(&mut f, OPT + 88, 0x10_0000);
+        p64(&mut f, OPT + 96, 0x1000);
+        p32(&mut f, OPT + 108, 16);
+    }
+    let dirs = repertoires(x86);
+    for (i, rva, taille) in [
+        (0usize, 0x2100u32, 0x100u32), // exports
+        (1, 0x2000, 0x28),             // imports
+        (2, 0x3000, 0x100),            // ressources
+        (5, 0x4000, 12),               // relocations
+        (12, 0x2060, 0x10),            // IAT
+    ] {
+        p32(&mut f, dirs + i * 8, rva);
+        p32(&mut f, dirs + i * 8 + 4, taille);
+    }
+    let st = table_sections(x86);
+    for (i, (nom, rva, raw, carac)) in SECTIONS.iter().enumerate() {
+        let s = st + i * 40;
+        f[s..s + nom.len()].copy_from_slice(nom);
+        p32(&mut f, s + 8, 0x200);
+        p32(&mut f, s + 12, *rva);
+        p32(&mut f, s + 16, 0x200);
+        p32(&mut f, s + 20, *raw);
+        p32(&mut f, s + 36, *carac);
+    }
+    // .text : le code, puis une adresse absolue que la relocation corrige.
+    f[0x400..0x403].copy_from_slice(&[0x31, 0xC0, 0xC3]);
+    if x86 {
+        p32(&mut f, 0x410, (base + 0x1000) as u32);
+    } else {
+        p64(&mut f, 0x410, base + 0x1000);
+    }
+    // .rdata : un descripteur d'import et son terminateur.
+    let ptr = if x86 { 4 } else { 8 };
+    p32(&mut f, fo(0x2000), 0x2040); // OriginalFirstThunk
+    p32(&mut f, fo(0x2000) + 12, 0x2080); // Name
+    p32(&mut f, fo(0x2000) + 16, 0x2060); // FirstThunk
+    for table in [0x2040, 0x2060] {
+        if ptr == 4 {
+            p32(&mut f, fo(table), 0x20A0);
+        } else {
+            p64(&mut f, fo(table), 0x20A0);
+        }
+    }
+    f[fo(0x2080)..fo(0x2080) + 13].copy_from_slice(b"KERNEL32.dll\0");
+    f[fo(0x20A2)..fo(0x20A2) + 13].copy_from_slice(b"GetTickCount\0");
+    // Exports : « Demo » (le code) et « Fwd », transféré à KERNEL32.
+    let e = fo(0x2100);
+    p32(&mut f, e + 12, 0x2180); // Name
+    p32(&mut f, e + 16, 1); // Base
+    p32(&mut f, e + 20, 2); // NumberOfFunctions
+    p32(&mut f, e + 24, 2); // NumberOfNames
+    p32(&mut f, e + 28, 0x2140);
+    p32(&mut f, e + 32, 0x2150);
+    p32(&mut f, e + 36, 0x2160);
+    p32(&mut f, fo(0x2140), 0x1000);
+    p32(&mut f, fo(0x2144), 0x21A0);
+    p32(&mut f, fo(0x2150), 0x2190);
+    p32(&mut f, fo(0x2154), 0x2198);
+    p16(&mut f, fo(0x2160), 0);
+    p16(&mut f, fo(0x2162), 1);
+    f[fo(0x2180)..fo(0x2180) + 9].copy_from_slice(b"fuzz.dll\0");
+    f[fo(0x2190)..fo(0x2190) + 5].copy_from_slice(b"Demo\0");
+    f[fo(0x2198)..fo(0x2198) + 4].copy_from_slice(b"Fwd\0");
+    f[fo(0x21A0)..fo(0x21A0) + 22].copy_from_slice(b"KERNEL32.GetTickCount\0");
+    // Ressources : RT_MANIFEST (24) → 1 → langue 0x409 → données.
+    let r = fo(0x3000);
+    p16(&mut f, r + 14, 1);
+    p32(&mut f, r + 0x10, 24);
+    p32(&mut f, r + 0x14, 0x8000_0018);
+    p16(&mut f, r + 0x18 + 14, 1);
+    p32(&mut f, r + 0x28, 1);
+    p32(&mut f, r + 0x2C, 0x8000_0030);
+    p16(&mut f, r + 0x30 + 14, 1);
+    p32(&mut f, r + 0x40, 0x409);
+    p32(&mut f, r + 0x44, 0x50);
+    p32(&mut f, r + 0x50, 0x3060); // OffsetToData (RVA)
+    p32(&mut f, r + 0x54, 21); // Size
+    f[r + 0x60..r + 0x60 + 21].copy_from_slice(b"<assembly></assembly>");
+    // Relocations : un bloc pour la page 0x1000, une entrée et un bourrage.
+    let l = fo(0x4000);
+    p32(&mut f, l, 0x1000);
+    p32(&mut f, l + 4, 12);
+    p16(&mut f, l + 8, (if x86 { 3u16 } else { 10 }) << 12 | 0x10);
+    f
+}
+
+/// Champs connus de l'image témoin : décalage dans le fichier et largeur.
+fn champs(x86: bool) -> Vec<(usize, usize, &'static str)> {
+    let mut v = vec![
+        (E_LFANEW, 4, "e_lfanew"),
+        (COFF, 2, "Machine"),
+        (COFF + 2, 2, "NumberOfSections"),
+        (COFF + 16, 2, "SizeOfOptionalHeader"),
+        (COFF + 18, 2, "Characteristics"),
+        (OPT, 2, "Magic"),
+        (OPT + 16, 4, "AddressOfEntryPoint"),
+        (OPT + if x86 { 28 } else { 24 }, 4, "ImageBase"),
+        (OPT + 32, 4, "SectionAlignment"),
+        (OPT + 36, 4, "FileAlignment"),
+        (OPT + 56, 4, "SizeOfImage"),
+        (OPT + 60, 4, "SizeOfHeaders"),
+        (OPT + 68, 2, "Subsystem"),
+        (OPT + 70, 2, "DllCharacteristics"),
+        (OPT + 72, 4, "SizeOfStackReserve"),
+        (repertoires(x86) - 4, 4, "NumberOfRvaAndSizes"),
+    ];
+    if !x86 {
+        v.push((OPT + 28, 4, "ImageBase (haut)"));
+    }
+    const NOMS_REP: [&str; 16] = [
+        "export",
+        "import",
+        "ressources",
+        "exceptions",
+        "sécurité",
+        "relocations",
+        "débogage",
+        "architecture",
+        "globalptr",
+        "tls",
+        "loadconfig",
+        "boundimport",
+        "iat",
+        "delayimport",
+        "clr",
+        "réservé",
+    ];
+    for (i, nom) in NOMS_REP.iter().enumerate() {
+        let d = repertoires(x86) + i * 8;
+        v.push((d, 4, nom));
+        v.push((d + 4, 4, nom));
+    }
+    for i in 0..SECTIONS.len() {
+        let s = table_sections(x86) + i * 40;
+        v.push((s + 8, 4, "section.VirtualSize"));
+        v.push((s + 12, 4, "section.VirtualAddress"));
+        v.push((s + 16, 4, "section.SizeOfRawData"));
+        v.push((s + 20, 4, "section.PointerToRawData"));
+        v.push((s + 36, 4, "section.Characteristics"));
+    }
+    let i = fo(0x2000);
+    v.extend([
+        (i, 4, "import.OriginalFirstThunk"),
+        (i + 12, 4, "import.Name"),
+        (i + 16, 4, "import.FirstThunk"),
+        (fo(0x2040), 4, "import.ILT[0]"),
+        (fo(0x2044), 4, "import.ILT[0] (haut)"),
+        (fo(0x2060), 4, "import.IAT[0]"),
+        (fo(0x2064), 4, "import.IAT[0] (haut)"),
+    ]);
+    let e = fo(0x2100);
+    v.extend([
+        (e + 12, 4, "export.Name"),
+        (e + 16, 4, "export.Base"),
+        (e + 20, 4, "export.NumberOfFunctions"),
+        (e + 24, 4, "export.NumberOfNames"),
+        (e + 28, 4, "export.AddressOfFunctions"),
+        (e + 32, 4, "export.AddressOfNames"),
+        (e + 36, 4, "export.AddressOfNameOrdinals"),
+        (fo(0x2140), 4, "export.fonction[0]"),
+        (fo(0x2144), 4, "export.fonction[1]"),
+        (fo(0x2150), 4, "export.nom[0]"),
+        (fo(0x2160), 2, "export.ordinal[0]"),
+        (fo(0x2162), 2, "export.ordinal[1]"),
+    ]);
+    let r = fo(0x3000);
+    v.extend([
+        (r + 12, 2, "rsrc.racine.nommées"),
+        (r + 14, 2, "rsrc.racine.ids"),
+        (r + 0x10, 4, "rsrc.type.id"),
+        (r + 0x14, 4, "rsrc.type.décalage"),
+        (r + 0x18 + 12, 2, "rsrc.noms.nommées"),
+        (r + 0x18 + 14, 2, "rsrc.noms.ids"),
+        (r + 0x2C, 4, "rsrc.nom.décalage"),
+        (r + 0x30 + 14, 2, "rsrc.langues.ids"),
+        (r + 0x44, 4, "rsrc.langue.décalage"),
+        (r + 0x50, 4, "rsrc.données.RVA"),
+        (r + 0x54, 4, "rsrc.données.Size"),
+    ]);
+    let l = fo(0x4000);
+    v.extend([
+        (l, 4, "reloc.VirtualAddress"),
+        (l + 4, 4, "reloc.SizeOfBlock"),
+        (l + 8, 2, "reloc.entrée[0]"),
+        (l + 10, 2, "reloc.entrée[1]"),
+    ]);
+    v
+}
+
+const LIMITES: [u32; 24] = [
+    0,
+    1,
+    2,
+    4,
+    0x7f,
+    0x80,
+    0xff,
+    0x200,
+    0xfff,
+    0x1000,
+    0x7fff,
+    0x8000,
+    0xffff,
+    0x1_0000,
+    0x3fff_fff0,
+    0x7fff_fffe,
+    0x7fff_ffff,
+    0x8000_0000,
+    0x8000_0001,
+    0xffff_fff0,
+    0xffff_fffe,
+    0xffff_ffff,
+    TAILLE_IMAGE - 1,
+    TAILLE_IMAGE,
+];
+
+/// Applique une mutation et la décrit.
+fn mute(f: &mut Vec<u8>, champs: &[(usize, usize, &'static str)], h: &mut Hasard) -> String {
+    let n = f.len();
+    match h.sous(12) {
+        // Une valeur limite dans un champ connu (le cas le plus fréquent).
+        0..=5 => {
+            let (o, w, nom) = champs[h.sous(champs.len())];
+            let v = match h.sous(4) {
+                0 => n as u32,
+                1 => h.suivant() as u32,
+                _ => LIMITES[h.sous(LIMITES.len())],
+            };
+            if o + w > n {
+                return format!("{nom} hors du fichier tronqué");
+            }
+            if w == 2 {
+                p16(f, o, v as u16);
+                format!("{nom} = 0x{:x}", v as u16)
+            } else {
+                p32(f, o, v);
+                format!("{nom} = 0x{v:x}")
+            }
+        }
+        // Un champ connu décalé de peu : erreurs d'une unité.
+        6 => {
+            let (o, w, nom) = champs[h.sous(champs.len())];
+            if o + w > n {
+                return format!("{nom} hors du fichier tronqué");
+            }
+            let d = [1i64, -1, 2, -2, 8, -8, 0x1000, -0x1000][h.sous(8)];
+            if w == 2 {
+                let v = u16::from_le_bytes([f[o], f[o + 1]]).wrapping_add(d as u16);
+                p16(f, o, v);
+                format!("{nom} {d:+} → 0x{v:x}")
+            } else {
+                let v = u32::from_le_bytes(f[o..o + 4].try_into().unwrap()).wrapping_add(d as u32);
+                p32(f, o, v);
+                format!("{nom} {d:+} → 0x{v:x}")
+            }
+        }
+        // Quelques octets inversés n'importe où.
+        7 | 8 => {
+            let k = 1 + h.sous(8);
+            let mut d = Vec::new();
+            for _ in 0..k {
+                let o = h.sous(n);
+                let b = 1u8 << h.sous(8);
+                f[o] ^= b;
+                d.push(format!("0x{o:x}^0x{b:02x}"));
+            }
+            format!("octets inversés {}", d.join(" "))
+        }
+        // Fichier tronqué.
+        9 => {
+            let l = h.sous(n);
+            f.truncate(l);
+            format!("tronqué à 0x{l:x} octets")
+        }
+        // Quatre octets recopiés ailleurs (décalages croisés).
+        10 => {
+            let a = h.sous(n.saturating_sub(4).max(1));
+            let b = h.sous(n.saturating_sub(4).max(1));
+            if a + 4 <= n && b + 4 <= n {
+                let m: [u8; 4] = f[a..a + 4].try_into().unwrap();
+                f[b..b + 4].copy_from_slice(&m);
+            }
+            format!("0x{a:x}..+4 recopié en 0x{b:x}")
+        }
+        // Fichier allongé de zéros (sections « au-delà de la fin » valides).
+        _ => {
+            let l = n + 0x200 * (1 + h.sous(8));
+            f.resize(l, 0);
+            format!("allongé à 0x{l:x} octets")
+        }
+    }
+}
+
+pub fn arch(x86: bool) -> &'static str {
+    if x86 {
+        "pe32"
+    } else {
+        "pe32plus"
+    }
+}
+
+/// Le cas `cas` de la graine : l'image et la liste de ses mutations.
+pub fn cas_abime(graine: u64, x86: bool, cas: u64) -> (Vec<u8>, Vec<String>) {
+    let mut h = Hasard::new(
+        graine ^ cas.wrapping_mul(0xA24B_AED4_963E_E407) ^ if x86 { 0x3232 } else { 0x6464 },
+    );
+    let mut f = image_temoin(x86);
+    let ch = champs(x86);
+    let k = [1, 1, 1, 2, 2, 3][h.sous(6)];
+    let journal = (0..k).map(|_| mute(&mut f, &ch, &mut h)).collect();
+    (f, journal)
+}
+
+/// Tout ce que Winlux fait d'un .exe ou d'une .dll avant d'en exécuter le
+/// code : détection d'installeur et d'assembly .NET, lecture des en-têtes,
+/// chargement en données et comme image, imports, exports, ressources.
+/// Rend (image chargée ?, manifeste lu ?).
+pub fn exerce(octets: &[u8], dossier: &Path) -> (u64, u64) {
+    let _ = PeImage::parse(octets);
+    let _ = PeImage::parse_il_only(octets);
+    let _ = PeImage::parse_resources(octets);
+    let _ = crate::pe::peek_subsystem(octets);
+    let _ = crate::setup::detect(octets);
+    let _ = crate::setup::burn::find_section(octets);
+    let _ = crate::setup::resource_section(octets);
+    let _ = crate::setup::squirrel::find_resource(octets, "DATA", 131);
+    let chemin = dossier.join("fuzz.dll");
+    std::fs::write(&chemin, octets).unwrap();
+    let _ = crate::managed::managed_image(&chemin, octets);
+    if crate::process::teb() == 0 {
+        crate::process::init_thread();
+    }
+    if let Ok(h) = loader::load_data(&chemin, 2) {
+        let base = h & !loader::DATA_HANDLE_BITS;
+        let _ = crate::dlls::resource::manifest(base);
+        let _ = crate::dlls::resource::resource_bytes(h, 1, 24);
+        loader::free_data(h);
+    }
+    let Ok(m) = loader::load(&chemin, false) else {
+        return (0, 0);
+    };
+    let _ = m.import_names();
+    for nom in ["Demo", "Fwd", "Absent", ""] {
+        let _ = loader::export_by_name(&m, nom);
+    }
+    for ord in [0, 1, 2, 3, 0xffff, u32::MAX] {
+        let _ = loader::export_by_ordinal(&m, ord);
+    }
+    let manifeste = crate::dlls::resource::manifest(m.base);
+    let _ = crate::dlls::resource::resource_bytes(m.base, 1, 24);
+    let _ = loader::list_modules();
+    (1, manifeste.is_some() as u64)
+}
+
+/// L'image témoin est valide : chargée, avec son manifeste. Sans ce
+/// contrôle, un témoin cassé ferait passer tous les cas pour des refus.
+#[test]
+fn l_image_temoin_se_charge() {
+    let racine = dossier_temporaire("pe-temoin");
+    for x86 in [false, true] {
+        let octets = image_temoin(x86);
+        let img = PeImage::parse(&octets).expect("témoin illisible");
+        assert_eq!(img.x86, x86);
+        assert_eq!(img.sections.len(), 4);
+        if x86 {
+            // Sans la couche 32 bits active, une image x86 n'est pas
+            // projetée dans un processus 64 bits : seule la lecture compte.
+            continue;
+        }
+        let dossier = racine.join(arch(x86));
+        let issue = isole(DELAI_S, || {
+            bac_a_sable(&dossier);
+            exerce(&octets, &dossier)
+        });
+        assert_eq!(issue, Issue::Fini(1, 1), "témoin {} : {issue}", arch(x86));
+    }
+    let _ = std::fs::remove_dir_all(&racine);
+}
+
+#[test]
+fn images_abimees_ne_plantent_pas_le_chargeur() {
+    let graine = env_u64("WINLUX_PE_GRAINE").unwrap_or(GRAINE);
+    let nombre = env_u64("WINLUX_PE_CAS").unwrap_or(CAS);
+    let seul = env_u64("WINLUX_PE_SEUL");
+    let racine = dossier_temporaire("pe-abime");
+    let mut echecs = Vec::new();
+    let (mut charges, mut refuses) = (0, 0);
+    'archs: for x86 in [false, true] {
+        for cas in 0..nombre {
+            if seul.is_some_and(|s| s != cas) {
+                continue;
+            }
+            if echecs.len() >= MAX_ECHECS {
+                break 'archs;
+            }
+            let (octets, journal) = cas_abime(graine, x86, cas);
+            let dossier = racine.join(format!("{}-{cas:04}", arch(x86)));
+            let issue = isole(DELAI_S, || {
+                bac_a_sable(&dossier);
+                exerce(&octets, &dossier)
+            });
+            let _ = std::fs::remove_dir_all(&dossier);
+            match issue {
+                Issue::Fini(1, _) => charges += 1,
+                Issue::Fini(..) => refuses += 1,
+                _ => {
+                    let garde = racine.join(format!("{}-{cas:04}.exe", arch(x86)));
+                    std::fs::write(&garde, &octets).unwrap();
+                    echecs.push(format!(
+                        "{} cas {cas} : {issue}\n    mutations : {}\n    fichier : {}",
+                        arch(x86),
+                        journal.join(" ; "),
+                        garde.display()
+                    ));
+                }
+            }
+        }
+    }
+    eprintln!(
+        "images abîmées (graine 0x{graine:x}) : {charges} chargées, {refuses} refusées, {} plantages",
+        echecs.len()
+    );
+    if echecs.is_empty() {
+        let _ = std::fs::remove_dir_all(&racine);
+    }
+    assert!(
+        echecs.is_empty(),
+        "le chargeur plante sur {} image(s) abîmée(s) ; rejouer avec \
+         WINLUX_PE_GRAINE=0x{graine:x} WINLUX_PE_SEUL=<cas> :\n{}",
+        echecs.len(),
+        echecs.join("\n")
+    );
+}
+
+/// Corpus pour la VM : `WINLUX_PE_CORPUS=<dossier>` ; lancé par
+/// `scripts/pe-abime.sh corpus`. Un .exe par cas et un index TSV.
+#[test]
+#[ignore]
+fn ecrit_le_corpus_pe_abime() {
+    let Some(sortie) = std::env::var_os("WINLUX_PE_CORPUS") else {
+        eprintln!("WINLUX_PE_CORPUS non défini : rien à écrire");
+        return;
+    };
+    let sortie = std::path::PathBuf::from(sortie);
+    std::fs::create_dir_all(&sortie).unwrap();
+    let graine = env_u64("WINLUX_PE_GRAINE").unwrap_or(GRAINE);
+    let nombre = env_u64("WINLUX_PE_CAS").unwrap_or(CAS);
+    let mut index = format!("# graine 0x{graine:x}\nfichier\tarchitecture\tcas\tmutations\n");
+    for x86 in [false, true] {
+        let nom = format!("{}-temoin.exe", arch(x86));
+        std::fs::write(sortie.join(&nom), image_temoin(x86)).unwrap();
+        index.push_str(&format!("{nom}\t{}\ttémoin\t(aucune)\n", arch(x86)));
+        for cas in 0..nombre {
+            let (octets, journal) = cas_abime(graine, x86, cas);
+            let nom = format!("{}-{cas:04}.exe", arch(x86));
+            std::fs::write(sortie.join(&nom), octets).unwrap();
+            index.push_str(&format!(
+                "{nom}\t{}\t{cas}\t{}\n",
+                arch(x86),
+                journal.join(" ; ")
+            ));
+        }
+    }
+    std::fs::write(sortie.join("index.tsv"), index).unwrap();
+}
+
+#[test]
+fn le_corpus_est_reproductible() {
+    for x86 in [false, true] {
+        for cas in [0, 1, 17, 299] {
+            assert_eq!(cas_abime(GRAINE, x86, cas), cas_abime(GRAINE, x86, cas));
+        }
+        assert_ne!(cas_abime(GRAINE, x86, 1).0, cas_abime(GRAINE, x86, 2).0);
+    }
+}
