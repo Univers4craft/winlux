@@ -1968,6 +1968,153 @@ fn fs_redirection_call(call: &str) -> Option<bool> {
     }
 }
 
+/// Où un System::Call range une sortie : variable ($0-$9 = 0-9,
+/// $R0-$R9 = 10-19) ou pile.
+#[derive(Debug, PartialEq)]
+enum CallDest {
+    Var(i32),
+    Stack,
+}
+
+/// Un System::Call lu : nom de la fonction (sans A/W), nombre d'entrées
+/// prises sur la pile, et sorties dans l'ordre (paramètre n, ou `None`
+/// pour la valeur de retour).
+#[derive(Debug, PartialEq)]
+struct SystemCall {
+    name: String,
+    stack_inputs: usize,
+    outputs: Vec<(Option<usize>, CallDest)>,
+}
+
+/// Lit « dll::Fonction(type source destination, …)type .destination ?options »
+/// (syntaxe du greffon System de NSIS). Une source « . » est absente.
+fn parse_system_call(call: &str) -> SystemCall {
+    let (head, params, ret) = match (call.find('('), call.rfind(')')) {
+        (Some(a), Some(b)) if b > a => (&call[..a], &call[a + 1..b], &call[b + 1..]),
+        _ => (call, "", ""),
+    };
+    let name = head
+        .rsplit("::")
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let mut parts = Vec::new();
+    let (mut depth, mut quoted, mut start) = (0, None::<char>, 0);
+    for (i, c) in params.char_indices() {
+        match (quoted, c) {
+            (Some(q), _) if c == q => quoted = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'' | '`') => quoted = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => depth -= 1,
+            (None, ',') if depth == 0 => {
+                parts.push(&params[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if !params.trim().is_empty() {
+        parts.push(&params[start..]);
+    }
+    let ret = ret.split('?').next().unwrap_or("");
+    let mut out = SystemCall {
+        name,
+        stack_inputs: 0,
+        outputs: Vec::new(),
+    };
+    for (i, p) in parts.iter().enumerate() {
+        let (source, dest) = split_call_param(p);
+        if source.as_deref() == Some("s") {
+            out.stack_inputs += 1;
+        }
+        if let Some(d) = dest {
+            out.outputs.push((Some(i), d));
+        }
+    }
+    if let (_, Some(d)) = split_call_param(ret) {
+        out.outputs.push((None, d));
+    }
+    out
+}
+
+/// Source et destination d'un paramètre : « i 10 », « ps », « *i.r0 »,
+/// « *i0s », « i .s ».
+fn split_call_param(p: &str) -> (Option<String>, Option<CallDest>) {
+    let p = p.trim();
+    let structure = p.trim_start_matches('*').starts_with('&');
+    let mut rest = p.trim_start_matches(['*', '&']);
+    // Type : une lettre (i, p, l, b, h, t, w, m, g, k), suivie d'une
+    // taille pour les types de structure (&l4, &i2…).
+    match rest.chars().next() {
+        Some(c) if c.is_ascii_alphabetic() => {
+            let end = if structure {
+                rest[1..]
+                    .find(|c: char| !c.is_ascii_digit())
+                    .map_or(rest.len(), |e| e + 1)
+            } else {
+                1
+            };
+            rest = &rest[end..];
+        }
+        _ => return (None, None),
+    }
+    let rest = rest.trim_start();
+    // Source.
+    let (source, rest) = if let Some(r) = rest.strip_prefix('.') {
+        (None, r)
+    } else if let Some(q) = rest
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '"' | '\'' | '`'))
+    {
+        let end = rest[1..].find(q).map_or(rest.len(), |e| e + 2);
+        (Some(rest[..end].to_string()), &rest[end..])
+    } else if rest.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
+        // Nombre décimal ou 0x… ; « 0s » : la destination suit, collée.
+        let end = rest
+            .char_indices()
+            .skip(1)
+            .find(|(_, c)| !(c.is_ascii_hexdigit() || *c == 'x'))
+            .map_or(rest.len(), |(i, _)| i);
+        (Some(rest[..end].to_string()), &rest[end..])
+    } else if rest.starts_with(['r', 'R']) && rest[1..].starts_with(|c: char| c.is_ascii_digit()) {
+        (Some(rest[..2].to_string()), &rest[2..])
+    } else if rest.starts_with(['s', 'n']) {
+        (Some(rest[..1].to_string()), &rest[1..])
+    } else {
+        (None, rest)
+    };
+    let d = rest.trim().trim_start_matches('.').trim();
+    let dest = if d == "s" {
+        Some(CallDest::Stack)
+    } else if d.len() == 2 && d.starts_with(['r', 'R']) {
+        d[1..]
+            .parse::<i32>()
+            .ok()
+            .map(|n| CallDest::Var(n + if d.starts_with('R') { 10 } else { 0 }))
+    } else {
+        None
+    };
+    (source, dest)
+}
+
+/// Réponses de Windows pour les tests d'environnement des installateurs :
+/// processus 32 bits sur un système x64 (x64.nsh : ${RunningX64}),
+/// processeur SSE2 (Firefox, Thunderbird). Tout le reste rend 0.
+/// Renvoie (sorties des paramètres par position, valeur de retour).
+fn system_call_results(name: &str) -> (Vec<&'static str>, &'static str) {
+    match name {
+        "getcurrentprocess" => (vec![], "-1"),
+        "iswow64process" => (vec!["0", "1"], "1"),
+        // IMAGE_FILE_MACHINE_I386 (332) dans un système AMD64 (34404).
+        "iswow64process2" => (vec!["0", "332", "34404"], "1"),
+        "isprocessorfeaturepresent" => (vec![], "1"),
+        _ => (vec![], "0"),
+    }
+}
+
 /// Effet d'un greffon NSIS reproduit par Winlux.
 #[derive(Debug, Default, PartialEq)]
 struct PluginDone {
@@ -2045,16 +2192,27 @@ fn plugin_call(dll: &str, func: &str, stack: &mut Vec<String>, lang: &str) -> Op
             push.push("603".into()); // processus absent
         }
         ("nsprocess", "_unload") => {}
-        // System::Call : seules les sorties sont simulées (0) ; « ?e »
-        // pose la dernière erreur.
+        // System::Call : la fonction n'est pas appelée ; ses sorties sont
+        // simulées (0, ou la réponse de Windows pour quelques tests
+        // d'environnement, voir `system_call_results`), les entrées « s »
+        // sont retirées de la pile et les sorties « s » y sont posées ;
+        // « ?e » pose la dernière erreur.
         ("system", "call") => {
             let call = take(stack, 1).remove(0);
-            for (i, _) in call.match_indices(".r").chain(call.match_indices(".R")) {
-                let rest = &call[i + 2..];
-                if let Some(d) = rest.chars().next().and_then(|c| c.to_digit(10)) {
-                    let upper = call[i + 1..].starts_with('R');
-                    done.vars
-                        .push((d as i32 + if upper { 10 } else { 0 }, "0".into()));
+            let parsed = parse_system_call(&call);
+            for _ in 0..parsed.stack_inputs {
+                take(stack, 1);
+            }
+            let (params, ret) = system_call_results(&parsed.name);
+            let value = |i: Option<usize>| match i {
+                Some(i) => params.get(i).copied().unwrap_or("0"),
+                None => ret,
+            };
+            for (at, dest) in &parsed.outputs {
+                let v = value(*at).to_string();
+                match dest {
+                    CallDest::Var(n) => done.vars.push((*n, v)),
+                    CallDest::Stack => push.push(v),
                 }
             }
             if call.contains("?e") {
@@ -2221,6 +2379,41 @@ mod tests {
         let both = |key: &str| Some(if key.contains("Wow6432Node") { 32 } else { 64 });
         let view = key_in_view(k(npp), 0, true);
         assert_eq!(read_in_view(npp, &view, both), Some(32));
+    }
+
+    /// Tests d'environnement des installateurs Mozilla (x64.nsh, SSE2) :
+    /// sans réponse, Thunderbird refusait de s'installer (« nécessite
+    /// Windows 10 x64 … SSE2 »).
+    #[test]
+    fn system_call_tests_d_environnement() {
+        let call = |c: &str, stack: &mut Vec<String>| {
+            stack.push(c.to_string());
+            plugin_call("System.dll", "Call", stack, "fr").unwrap()
+        };
+        let mut stack = vec!["bas".to_string()];
+        call("kernel32::GetCurrentProcess()p.s", &mut stack);
+        assert_eq!(stack, vec!["bas", "-1"]);
+        let done = call("kernel32::IsWow64Process2(ps,*i.r0,*i.r1)i.s", &mut stack);
+        assert_eq!(
+            done.vars,
+            vec![(0, "332".to_string()), (1, "34404".to_string())]
+        );
+        assert_eq!(stack, vec!["bas", "1"]);
+        stack.pop();
+        call("kernel32::GetCurrentProcess()p.s", &mut stack);
+        call("kernel32::IsWow64Process(ps,*i0s)", &mut stack);
+        assert_eq!(stack, vec!["bas", "1"]);
+        stack.pop();
+        let done = call("kernel32::IsProcessorFeaturePresent(i 10)i .R7", &mut stack);
+        assert_eq!(done.vars, vec![(17, "1".to_string())]);
+        assert_eq!(stack, vec!["bas"]);
+        // Une fonction inconnue rend toujours 0.
+        let done = call("user32::GetSystemMetrics(i 80)i.r2", &mut stack);
+        assert_eq!(done.vars, vec![(2, "0".to_string())]);
+        assert_eq!(
+            parse_system_call("kernel32::GetVersionEx(p r1) i .s ? e").outputs,
+            vec![(None, CallDest::Stack)]
+        );
     }
 
     #[test]
