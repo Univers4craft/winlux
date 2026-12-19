@@ -541,6 +541,19 @@ unsafe fn x_window_pixel(display: *mut c_void, window: u64, x: u32, y: u32) -> O
     Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
 }
 
+/// Fenêtre X où présenter pour `hwnd` : la sienne, sinon celle de sa
+/// fenêtre de premier niveau, sinon la valeur brute.
+fn drawable_for(hwnd: usize) -> u64 {
+    let gui = crate::dlls::gui::native_window;
+    gui(hwnd)
+        .or_else(|| match crate::dlls::gui::top_level_of(hwnd) {
+            0 => None,
+            top if top == hwnd => None,
+            top => gui(top),
+        })
+        .unwrap_or(hwnd as u64)
+}
+
 pub(crate) struct GlContext {
     pub display: *mut c_void,
     pub context: *mut c_void,
@@ -614,9 +627,12 @@ impl GlContext {
             }
 
             // Un HWND Winlux n'est pas un identifiant X : on demande la vraie
-            // fenêtre au backend graphique (repli : valeur brute, puis racine).
+            // fenêtre au backend graphique. Une fenêtre fille (WS_CHILD) n'a
+            // pas de fenêtre X à elle : on présente dans celle de sa fenêtre
+            // de premier niveau (vue Flutter de LocalSend 1.19, qui remplit la
+            // zone cliente). Repli : valeur brute, puis racine.
             let drawable = if hwnd != 0 {
-                crate::dlls::gui::native_window(hwnd).unwrap_or(hwnd as u64)
+                drawable_for(hwnd)
             } else {
                 (glx.XDefaultRootWindow)(display)
             };
