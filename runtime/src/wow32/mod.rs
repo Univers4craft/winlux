@@ -55,6 +55,7 @@ pub fn virtual_query_ex32(process: u32, addr: u32, info: u32, len: u32) -> u32 {
     kernel::virtual_query_ex(process, addr, info, len)
 }
 mod layout;
+mod ntreg;
 mod seh;
 mod user;
 mod vulkan;
@@ -1534,6 +1535,9 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
     let crt = n == "msvcrt" || n == "ucrtbase" || n.starts_with("msvcr");
     if kernel {
         if let Some(f) = fiber::override_for(func) {
+            return Some(f);
+        }
+        if let Some(f) = ntreg::override_for(func) {
             return Some(f);
         }
     }
