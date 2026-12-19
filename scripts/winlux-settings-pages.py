@@ -588,6 +588,9 @@ _TR = {
     "Italien": ("Italian", "Italiano", "Italienisch"),
     "Portugais": ("Portuguese", "Portugués", "Portugiesisch"),
     "Belge (AZERTY)": ("Belgian (AZERTY)", "Belga (AZERTY)", "Belgisch (AZERTY)"),
+    "Suisse (QWERTZ)": ("Swiss (QWERTZ)", "Suizo (QWERTZ)", "Schweiz (QWERTZ)"),
+    "Français (Canada)": ("French (Canada)", "Francés (Canadá)", "Französisch (Kanada)"),
+    "Portugais (Brésil)": ("Portuguese (Brazil)", "Portugués (Brasil)", "Portugiesisch (Brasilien)"),
     # Accessibilité
     "Vision": ("Vision", "Visión", "Sehen"),
     "Thème de contraste": ("Contrast theme", "Tema de contraste", "Kontrastdesign"),
@@ -913,9 +916,13 @@ CONTRASTS = ("Aucun", "Aquatique", "Désert", "Crépuscule", "Ciel nocturne")
 # Désert est clair, les trois autres thèmes sont sombres.
 CONTRAST_GTK = (None, "HighContrastInverse", "HighContrast", "HighContrastInverse", "HighContrastInverse")
 POINTER_SIZES = (24, 32, 48, 64, 96)
-LAYOUTS = (("fr", "Français (AZERTY)"), ("be", "Belge (AZERTY)"), ("us", "Anglais (États-Unis, QWERTY)"),
+# Mêmes codes que l'installeur (KEYBOARDS de winlux-installer.py) et que
+# winlux-control keyboard-* : un clavier choisi à l'installation se retrouve
+# ici (#480). test-keyboard-layouts.py le vérifie.
+LAYOUTS = (("fr", "Français (AZERTY)"), ("be", "Belge (AZERTY)"), ("ch", "Suisse (QWERTZ)"),
+           ("ca", "Français (Canada)"), ("us", "Anglais (États-Unis, QWERTY)"),
            ("gb", "Anglais (Royaume-Uni)"), ("de", "Allemand (QWERTZ)"), ("es", "Espagnol"),
-           ("it", "Italien"), ("pt", "Portugais"))
+           ("it", "Italien"), ("pt", "Portugais"), ("br", "Portugais (Brésil)"))
 LANGUAGES = (("fr", "Français"), ("en", "English"), ("es", "Español"), ("de", "Deutsch"))
 VIEWS = ("Très grandes icônes", "Grandes icônes", "Icônes moyennes", "Petites icônes", "Liste", "Détails", "Mosaïques")
 DAYS = {"mon": "lundi", "tue": "mardi", "wed": "mercredi", "thu": "jeudi", "fri": "vendredi", "sat": "samedi", "sun": "dimanche"}
