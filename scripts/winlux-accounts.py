@@ -30,9 +30,10 @@ USERS_CONF = ROOT + "/etc/winlux/users.conf"
 NAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 FULLNAME = re.compile(r"^[^:\n\r\0,=]{0,64}$")
 ADMIN_GROUPS = ("sudo", "wheel", "admin")
-# Pas de groupe input (#230) : le siège (winlux-seat) donne le clavier, la
-# souris et les manettes au seul compte à l'écran.
-BASE_GROUPS = ("audio", "video", "plugdev", "netdev", "bluetooth", "scanner")
+# Pas de groupe input (#230), ni audio ni video (#336) : le siège
+# (winlux-seat) donne le clavier, la souris, les manettes, le son, la webcam
+# et la carte graphique au seul compte à l'écran.
+BASE_GROUPS = ("plugdev", "netdev", "bluetooth", "scanner")
 # Administration des imprimantes (SystemGroup de CUPS) : administrateurs seulement (#741).
 PRINTER_ADMIN = "lpadmin"
 RESERVED = {"root", "winlux-web", "nobody", "daemon", "bin", "sys", "admin", "administrateur", "administrator"}

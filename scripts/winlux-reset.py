@@ -76,8 +76,9 @@ USER_FILES = ("etc/NetworkManager/system-connections", "etc/winlux/backup", "etc
 # Restes du Live que l'installateur retire aussi (configure_first_boot).
 LIVE_LEFTOVERS = ("root/Bureau/winlux-installer.desktop", "usr/share/applications/winlux-installer.desktop")
 HOME_DIRS = ("Bureau", "Documents", "Téléchargements", "Images", "Musique", "Vidéos")
-# Pas de groupe input (#230) : le siège (winlux-seat) s'en charge.
-USER_GROUPS = ("sudo", "audio", "video", "plugdev", "netdev", "bluetooth", "dialout", "cdrom", "floppy")
+# Pas de groupe input (#230), ni audio ni video (#336) : le siège
+# (winlux-seat) s'en charge.
+USER_GROUPS = ("sudo", "plugdev", "netdev", "bluetooth", "dialout", "cdrom", "floppy")
 
 TEXT = {
     "Droits administrateur requis.": ("Administrator rights required.", "Se requieren derechos de administrador.", "Administratorrechte erforderlich."),

@@ -559,6 +559,8 @@ cp "$root/integration/71-winlux-eclairage.rules" "$stage/etc/udev/rules.d/71-win
 # Dans /usr/lib : la mise à jour ne livre jamais /etc (#396).
 mkdir -p "$stage/usr/lib/udev/rules.d"
 cp "$root/integration/72-winlux-siege.rules" "$stage/usr/lib/udev/rules.d/72-winlux-siege.rules"
+# Siège (#336) : son, webcam et carte graphique branchés pendant la session.
+cp "$root/integration/73-winlux-siege-media.rules" "$stage/usr/lib/udev/rules.d/73-winlux-siege-media.rules"
 # Type MIME pour les .exe.
 mkdir -p "$stage/usr/share/mime/packages"
 cp "$root/integration/x-ms-dos-executable.xml" "$stage/usr/share/mime/packages/winlux.xml"
@@ -844,8 +846,10 @@ echo "Winlux input devices detected:"
 # Existing installations retain /etc, including an older mdev configuration.
 /bin/busybox chmod 666 /dev/null /dev/zero /dev/random /dev/urandom /dev/ptmx /dev/tty
 # Bureau sous le compte : mdev -s remet les périphériques en root:root 660
-# et il n'y a pas de logind pour donner l'accès au siège. Son, carte
-# graphique, webcam et manettes reviennent aux groupes du compte.
+# et il n'y a pas de logind pour donner l'accès au siège. Les groupes audio,
+# video et input n'ont plus aucun compte (#230, #336) : seul le compte à
+# l'écran reçoit son, carte graphique, webcam et manettes, par l'ACL que
+# pose winlux-seat.
 if test -n "$desktop_user"; then
     for node in /dev/snd/*; do test -c "$node" && /bin/busybox chgrp audio "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null
     for node in /dev/dri/card* /dev/video* /dev/media*; do test -c "$node" && /bin/busybox chgrp video "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null

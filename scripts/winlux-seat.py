@@ -11,7 +11,15 @@ session active une ACL POSIX lecture-écriture sur :
     interrupteur tablette, lus par le runtime pour XInput, DirectInput et
     les entrées brutes, et par winlux-rotation) ;
   - les /dev/hidraw* des fabricants listés dans 70-winlux-manettes.rules et
-    71-winlux-eclairage.rules (hid.dll).
+    71-winlux-eclairage.rules (hid.dll) ;
+  - le son, la webcam et la carte graphique (#336) : /dev/snd/*,
+    /dev/video*, /dev/media* et /dev/dri/card*, qui allaient aux groupes
+    audio et video dont chaque compte était membre : n'importe quel compte
+    enregistrait le micro ou filmait par la webcam de la personne à l'écran.
+    Son et webcam n'ont pas de révocation : le programme d'un autre compte
+    qui les tient (son PipeWire) est arrêté, le son suit la session au
+    premier plan. /dev/dri/card* est seulement retiré aux nouvelles
+    ouvertures (voir kept_open).
 
 Rien d'autre n'est touché. L'ACL est retirée dès que la session n'est plus
 active (changement de compte, fermeture, écran de connexion) : aucune ne
@@ -78,8 +86,19 @@ def hid_listed(node, patterns):
     return any(fnmatch.fnmatchcase(parent, p) for p in patterns)
 
 
+# Son, webcam et carte graphique (#336) : nom des nœuds sous /dev.
+MEDIA = (("snd", r"[^/.]+"), ("", r"video\d+"), ("", r"media\d+"), ("dri", r"card\d+"))
+
+
 def devices():
     found = [Path(p) for p in sorted(glob.glob(str(DEV / "input/event*")) + glob.glob(str(DEV / "input/js*")))]
+    for folder, pattern in MEDIA:
+        base = DEV / folder if folder else DEV
+        try:
+            names = sorted(os.listdir(base))
+        except OSError:
+            continue
+        found += [base / n for n in names if re.fullmatch(pattern, n)]
     patterns = hid_patterns()
     if patterns:
         found += [Path(p) for p in sorted(glob.glob(str(DEV / "hidraw*"))) if hid_listed(Path(p), patterns)]
@@ -93,7 +112,20 @@ def covered(path, patterns=None):
         return True
     if path.parent == DEV and re.fullmatch(r"hidraw\d+", path.name):
         return hid_listed(path, hid_patterns() if patterns is None else patterns)
+    for folder, pattern in MEDIA:
+        if path.parent == (DEV / folder if folder else DEV) and re.fullmatch(pattern, path.name):
+            return True
     return False
+
+
+def kept_open(target):
+    """Appareil qu'un autre compte peut garder ouvert : l'ACL retirée lui
+    interdit seulement de le rouvrir. Les manettes (js*, axes et boutons sans
+    frappe) et la carte graphique (#336) : des programmes graphiques
+    ordinaires tiennent /dev/dri/card0, les arrêter fermerait le navigateur
+    du compte qui passe derrière ; la carte ne donne ni micro ni webcam."""
+    name = os.path.basename(target)
+    return name.startswith("js") or (os.path.basename(os.path.dirname(target)) == "dri" and name.startswith("card"))
 
 
 def acl_for(mode, uid):
@@ -336,8 +368,8 @@ def revoke_open(keep_uid):
             if not others(uid):
                 continue
             name = os.path.basename(target)
-            if name.startswith("js"):
-                continue  # axes et boutons de manette, sans frappe : le jeu en arrière-plan garde la sienne
+            if kept_open(target):
+                continue  # manette (le jeu en arrière-plan garde la sienne) ou carte graphique
             line = f"pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}"
             if name.startswith("event"):
                 try:
@@ -382,7 +414,7 @@ def revoke_open(keep_uid):
         # autre compte qui tient encore un appareil du siège est arrêté.
         left = []
         for _sweep in range(10):
-            left = [h for h in holders(paths) if others(h[1]) and not os.path.basename(h[3]).startswith("js")]
+            left = [h for h in holders(paths) if others(h[1]) and not kept_open(h[3])]
             left = [h for h in left if not (os.path.basename(h[3]).startswith("event") and revoked(h[0], h[2]))]
             done.append(f"balayage {_sweep + 1}/10 : {len(left)} détenteur(s)")
             if not left:
@@ -478,7 +510,7 @@ def still_held(keep_uid):
     left = []
     for pid, uid, fd, target in holders(devices()):
         name = os.path.basename(target)
-        if name.startswith("js") or not {u for u in uid if u >= 1000 and u != 65534 and u != keep_uid}:
+        if kept_open(target) or not {u for u in uid if u >= 1000 and u != 65534 and u != keep_uid}:
             continue
         if name.startswith("event") and revoked(pid, fd):
             continue
