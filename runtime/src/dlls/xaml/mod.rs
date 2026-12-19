@@ -26,6 +26,7 @@
 #![allow(dead_code)]
 
 pub mod classes;
+pub mod storage;
 pub mod table;
 
 use crate::dlls::comobj::{guid_str, Guid, E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, S_OK};

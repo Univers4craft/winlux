@@ -60,7 +60,8 @@ pub fn extra_iface(obj: &Obj, iid: &Guid) -> Option<usize> {
         && (*iid == IID_XAML_SOURCE_NATIVE || *iid == IID_XAML_SOURCE_NATIVE2);
     let core = obj.class == "Windows.UI.Core.CoreWindow" && *iid == IID_CORE_WINDOW_INTEROP;
     let weak = *iid == crate::dlls::weak_ref::IID_IWEAK_REFERENCE_SOURCE;
-    (source || core || weak).then(|| obj.opaque_ptr(iid))
+    let bytes = obj.class == "Windows.Storage.Streams.Buffer" && *iid == super::storage::IID_BUFFER_BYTE_ACCESS;
+    (source || core || weak || bytes).then(|| obj.opaque_ptr(iid))
 }
 
 /// QueryInterface par la vtable, pour la résolution des références
@@ -113,6 +114,9 @@ unsafe fn island_window(parent: usize) -> usize {
 
 /// Méthodes des interfaces d'interopérabilité (entrées à partir de 3).
 pub fn native_call(obj: &Obj, iid: &Guid, slot: usize, f: &super::Frame) -> Option<i32> {
+    if *iid == super::storage::IID_BUFFER_BYTE_ACCESS {
+        return super::storage::byte_access(obj, slot, f);
+    }
     // IWeakReferenceSource::GetWeakReference(IWeakReference**).
     if *iid == crate::dlls::weak_ref::IID_IWEAK_REFERENCE_SOURCE {
         if slot != 3 {
@@ -390,6 +394,9 @@ fn register_dp(c: &Call, attached: bool) -> i32 {
 }
 
 fn statics(c: &Call, class: &str) -> Option<i32> {
+    if let Some(r) = super::storage::statics(c, class) {
+        return Some(r);
+    }
     match (class, c.method.name) {
         // Rect vide : X et Y à +∞, largeur et hauteur à −∞ (Learn,
         // RectHelper.Empty).
@@ -675,6 +682,9 @@ fn dependency_object(c: &Call) -> Option<i32> {
 /// Méthodes d'instance écrites à la main.
 fn instance(c: &Call) -> Option<i32> {
     if let Some(r) = dependency_object(c) {
+        return Some(r);
+    }
+    if let Some(r) = super::storage::instance(c) {
         return Some(r);
     }
     let o = c.obj;

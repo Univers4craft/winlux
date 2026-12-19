@@ -56,7 +56,20 @@ spec.loader.exec_module(wd)
 
 SCOPE = ("Windows.UI.Xaml", "Windows.UI.Core.", "Microsoft.UI.Xaml",
          "Windows.UI.ViewManagement.AccessibilitySettings",
-         "Windows.UI.ViewManagement.IAccessibilitySettings")
+         "Windows.UI.ViewManagement.IAccessibilitySettings",
+         # Lecture du paquet de scripts de React Native (OneDrive) : fichiers,
+         # tampons et opérations asynchrones. ApplicationData reste servie par
+         # storage_appdata.rs.
+         "Windows.Foundation.IAsyncInfo", "Windows.Foundation.IAsyncAction",
+         "Windows.Foundation.AsyncActionCompletedHandler",
+         "Windows.Storage.StorageFile", "Windows.Storage.IStorageFile",
+         "Windows.Storage.IStorageItem", "Windows.Storage.FileIO",
+         "Windows.Storage.IFileIOStatics", "Windows.Storage.PathIO",
+         "Windows.Storage.IPathIOStatics",
+         "Windows.Storage.FileProperties.BasicProperties",
+         "Windows.Storage.FileProperties.IBasicProperties",
+         "Windows.Storage.Streams.Buffer", "Windows.Storage.Streams.IBuffer",
+         "Windows.Storage.Streams.DataReader", "Windows.Storage.Streams.IDataReader")
 
 FOUNDATION_STRUCTS = {
     "Windows.Foundation.Point": 8, "Windows.Foundation.Size": 8, "Windows.Foundation.Rect": 16,

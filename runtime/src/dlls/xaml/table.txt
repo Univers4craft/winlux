@@ -2225,6 +2225,156 @@ I	Microsoft.UI.Xaml.XamlTypeInfo.IXamlControlsXamlMetaDataProvider	{17fa3f58-347
 I	Microsoft.UI.Xaml.XamlTypeInfo.IXamlControlsXamlMetaDataProviderStatics	{2d7eb3fd-ecdb-5084-b7e0-12f9598381ef}
 M	Initialize	
 C	Microsoft.UI.Xaml.XamlTypeInfo.XamlControlsXamlMetaDataProvider	System.Object	Windows.UI.Xaml.Markup.IXamlMetadataProvider	Microsoft.UI.Xaml.XamlTypeInfo.IXamlControlsXamlMetaDataProvider;Windows.UI.Xaml.Markup.IXamlMetadataProvider	*	Microsoft.UI.Xaml.XamlTypeInfo.IXamlControlsXamlMetaDataProviderStatics	
+D	Windows.Foundation.AsyncActionCompletedHandler	{a4ed5c81-76c9-40bd-8be6-b1d90fb20ae7}
+M	Invoke	>o:Windows.Foundation.IAsyncAction,>e4:Windows.Foundation.AsyncStatus
+I	Windows.Foundation.IAsyncAction	{5a648006-843a-4da9-865b-9d26e5dfad7b}
+M	put_Completed	>o:Windows.Foundation.AsyncActionCompletedHandler
+M	get_Completed	<o:Windows.Foundation.AsyncActionCompletedHandler
+M	GetResults	
+I	Windows.Foundation.IAsyncInfo	{00000036-0000-0000-c000-000000000046}
+M	get_Id	<I
+M	get_Status	<e4:Windows.Foundation.AsyncStatus
+M	get_ErrorCode	<t4:Windows.Foundation.HResult
+M	Cancel	
+M	Close	
+C	Windows.Storage.FileIO	System.Object				Windows.Storage.IFileIOStatics	
+C	Windows.Storage.FileProperties.BasicProperties	System.Object	Windows.Storage.FileProperties.IBasicProperties	Windows.Storage.FileProperties.IBasicProperties;Windows.Storage.FileProperties.IStorageItemExtraProperties			
+I	Windows.Storage.FileProperties.IBasicProperties	{d05d55db-785e-4a66-be02-9beec58aea81}
+M	get_Size	<L
+M	get_DateModified	<t8:Windows.Foundation.DateTime
+M	get_ItemDate	<t8:Windows.Foundation.DateTime
+I	Windows.Storage.IFileIOStatics	{887411eb-7f54-4732-a5f0-5e43e3b8c2f5}
+M	ReadTextAsync	>o:Windows.Storage.IStorageFile,<o:Windows.Foundation.IAsyncOperation`1<HSTRING>
+M	ReadTextAsync	>o:Windows.Storage.IStorageFile,>e4:Windows.Storage.Streams.UnicodeEncoding,<o:Windows.Foundation.IAsyncOperation`1<HSTRING>
+M	WriteTextAsync	>o:Windows.Storage.IStorageFile,>s,<o:Windows.Foundation.IAsyncAction
+M	WriteTextAsync	>o:Windows.Storage.IStorageFile,>s,>e4:Windows.Storage.Streams.UnicodeEncoding,<o:Windows.Foundation.IAsyncAction
+M	AppendTextAsync	>o:Windows.Storage.IStorageFile,>s,<o:Windows.Foundation.IAsyncAction
+M	AppendTextAsync	>o:Windows.Storage.IStorageFile,>s,>e4:Windows.Storage.Streams.UnicodeEncoding,<o:Windows.Foundation.IAsyncAction
+M	ReadLinesAsync	>o:Windows.Storage.IStorageFile,<o:Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVector`1<HSTRING>>
+M	ReadLinesAsync	>o:Windows.Storage.IStorageFile,>e4:Windows.Storage.Streams.UnicodeEncoding,<o:Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVector`1<HSTRING>>
+M	WriteLinesAsync	>o:Windows.Storage.IStorageFile,>o:Windows.Foundation.Collections.IIterable`1<HSTRING>,<o:Windows.Foundation.IAsyncAction
+M	WriteLinesAsync	>o:Windows.Storage.IStorageFile,>o:Windows.Foundation.Collections.IIterable`1<HSTRING>,>e4:Windows.Storage.Streams.UnicodeEncoding,<o:Windows.Foundation.IAsyncAction
+M	AppendLinesAsync	>o:Windows.Storage.IStorageFile,>o:Windows.Foundation.Collections.IIterable`1<HSTRING>,<o:Windows.Foundation.IAsyncAction
+M	AppendLinesAsync	>o:Windows.Storage.IStorageFile,>o:Windows.Foundation.Collections.IIterable`1<HSTRING>,>e4:Windows.Storage.Streams.UnicodeEncoding,<o:Windows.Foundation.IAsyncAction
+M	ReadBufferAsync	>o:Windows.Storage.IStorageFile,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IBuffer>
+M	WriteBufferAsync	>o:Windows.Storage.IStorageFile,>o:Windows.Storage.Streams.IBuffer,<o:Windows.Foundation.IAsyncAction
+M	WriteBytesAsync	>o:Windows.Storage.IStorageFile,[y,<o:Windows.Foundation.IAsyncAction
+I	Windows.Storage.IPathIOStatics	{0f2f3758-8ec7-4381-922b-8f6c07d288f3}
+M	ReadTextAsync	>s,<o:Windows.Foundation.IAsyncOperation`1<HSTRING>
+M	ReadTextAsync	>s,>e4:Windows.Storage.Streams.UnicodeEncoding,<o:Windows.Foundation.IAsyncOperation`1<HSTRING>
+M	WriteTextAsync	>s,>s,<o:Windows.Foundation.IAsyncAction
+M	WriteTextAsync	>s,>s,>e4:Windows.Storage.Streams.UnicodeEncoding,<o:Windows.Foundation.IAsyncAction
+M	AppendTextAsync	>s,>s,<o:Windows.Foundation.IAsyncAction
+M	AppendTextAsync	>s,>s,>e4:Windows.Storage.Streams.UnicodeEncoding,<o:Windows.Foundation.IAsyncAction
+M	ReadLinesAsync	>s,<o:Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVector`1<HSTRING>>
+M	ReadLinesAsync	>s,>e4:Windows.Storage.Streams.UnicodeEncoding,<o:Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVector`1<HSTRING>>
+M	WriteLinesAsync	>s,>o:Windows.Foundation.Collections.IIterable`1<HSTRING>,<o:Windows.Foundation.IAsyncAction
+M	WriteLinesAsync	>s,>o:Windows.Foundation.Collections.IIterable`1<HSTRING>,>e4:Windows.Storage.Streams.UnicodeEncoding,<o:Windows.Foundation.IAsyncAction
+M	AppendLinesAsync	>s,>o:Windows.Foundation.Collections.IIterable`1<HSTRING>,<o:Windows.Foundation.IAsyncAction
+M	AppendLinesAsync	>s,>o:Windows.Foundation.Collections.IIterable`1<HSTRING>,>e4:Windows.Storage.Streams.UnicodeEncoding,<o:Windows.Foundation.IAsyncAction
+M	ReadBufferAsync	>s,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IBuffer>
+M	WriteBufferAsync	>s,>o:Windows.Storage.Streams.IBuffer,<o:Windows.Foundation.IAsyncAction
+M	WriteBytesAsync	>s,[y,<o:Windows.Foundation.IAsyncAction
+I	Windows.Storage.IStorageFile	{fa3f6186-4214-428c-a64c-14c9ac7315ea}
+M	get_FileType	<s
+M	get_ContentType	<s
+M	OpenAsync	>e4:Windows.Storage.FileAccessMode,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IRandomAccessStream>
+M	OpenTransactedWriteAsync	<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageStreamTransaction>
+M	CopyAsync	>o:Windows.Storage.IStorageFolder,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>
+M	CopyAsync	>o:Windows.Storage.IStorageFolder,>s,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>
+M	CopyAsync	>o:Windows.Storage.IStorageFolder,>s,>e4:Windows.Storage.NameCollisionOption,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>
+M	CopyAndReplaceAsync	>o:Windows.Storage.IStorageFile,<o:Windows.Foundation.IAsyncAction
+M	MoveAsync	>o:Windows.Storage.IStorageFolder,<o:Windows.Foundation.IAsyncAction
+M	MoveAsync	>o:Windows.Storage.IStorageFolder,>s,<o:Windows.Foundation.IAsyncAction
+M	MoveAsync	>o:Windows.Storage.IStorageFolder,>s,>e4:Windows.Storage.NameCollisionOption,<o:Windows.Foundation.IAsyncAction
+M	MoveAndReplaceAsync	>o:Windows.Storage.IStorageFile,<o:Windows.Foundation.IAsyncAction
+I	Windows.Storage.IStorageFile2	{954e4bcf-0a77-42fb-b777-c2ed58a52e44}
+M	OpenAsync	>e4:Windows.Storage.FileAccessMode,>e4:Windows.Storage.StorageOpenOptions,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IRandomAccessStream>
+M	OpenTransactedWriteAsync	>e4:Windows.Storage.StorageOpenOptions,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageStreamTransaction>
+I	Windows.Storage.IStorageFilePropertiesWithAvailability	{afcbbe9b-582b-4133-9648-e44ca46ee491}
+M	get_IsAvailable	<b
+I	Windows.Storage.IStorageFileStatics	{5984c710-daf2-43c8-8bb4-a4d3eacfd03f}
+M	GetFileFromPathAsync	>s,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>
+M	GetFileFromApplicationUriAsync	>o:Windows.Foundation.Uri,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>
+M	CreateStreamedFileAsync	>s,>o:Windows.Storage.StreamedFileDataRequestedHandler,>o:Windows.Storage.Streams.IRandomAccessStreamReference,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>
+M	ReplaceWithStreamedFileAsync	>o:Windows.Storage.IStorageFile,>o:Windows.Storage.StreamedFileDataRequestedHandler,>o:Windows.Storage.Streams.IRandomAccessStreamReference,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>
+M	CreateStreamedFileFromUriAsync	>s,>o:Windows.Foundation.Uri,>o:Windows.Storage.Streams.IRandomAccessStreamReference,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>
+M	ReplaceWithStreamedFileFromUriAsync	>o:Windows.Storage.IStorageFile,>o:Windows.Foundation.Uri,>o:Windows.Storage.Streams.IRandomAccessStreamReference,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>
+I	Windows.Storage.IStorageFileStatics2	{5c76a781-212e-4af9-8f04-740cae108974}
+M	GetFileFromPathForUserAsync	>o:Windows.System.User,>s,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>
+I	Windows.Storage.IStorageItem	{4207a996-ca2f-42f7-bde8-8b10457a7f30}
+M	RenameAsync	>s,<o:Windows.Foundation.IAsyncAction
+M	RenameAsync	>s,>e4:Windows.Storage.NameCollisionOption,<o:Windows.Foundation.IAsyncAction
+M	DeleteAsync	<o:Windows.Foundation.IAsyncAction
+M	DeleteAsync	>e4:Windows.Storage.StorageDeleteOption,<o:Windows.Foundation.IAsyncAction
+M	GetBasicPropertiesAsync	<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.FileProperties.BasicProperties>
+M	get_Name	<s
+M	get_Path	<s
+M	get_Attributes	<e4:Windows.Storage.FileAttributes
+M	get_DateCreated	<t8:Windows.Foundation.DateTime
+M	IsOfType	>e4:Windows.Storage.StorageItemTypes,<b
+I	Windows.Storage.IStorageItem2	{53f926d2-083c-4283-b45b-81c007237e44}
+M	GetParentAsync	<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFolder>
+M	IsEqual	>o:Windows.Storage.IStorageItem,<b
+I	Windows.Storage.IStorageItemProperties	{86664478-8029-46fe-a789-1c2f3e2ffb5c}
+M	GetThumbnailAsync	>e4:Windows.Storage.FileProperties.ThumbnailMode,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.FileProperties.StorageItemThumbnail>
+M	GetThumbnailAsync	>e4:Windows.Storage.FileProperties.ThumbnailMode,>I,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.FileProperties.StorageItemThumbnail>
+M	GetThumbnailAsync	>e4:Windows.Storage.FileProperties.ThumbnailMode,>I,>e4:Windows.Storage.FileProperties.ThumbnailOptions,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.FileProperties.StorageItemThumbnail>
+M	get_DisplayName	<s
+M	get_DisplayType	<s
+M	get_FolderRelativeId	<s
+M	get_Properties	<o:Windows.Storage.FileProperties.StorageItemContentProperties
+I	Windows.Storage.IStorageItemProperties2	{8e86a951-04b9-4bd2-929d-fef3f71621d0}
+M	GetScaledImageAsThumbnailAsync	>e4:Windows.Storage.FileProperties.ThumbnailMode,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.FileProperties.StorageItemThumbnail>
+M	GetScaledImageAsThumbnailAsync	>e4:Windows.Storage.FileProperties.ThumbnailMode,>I,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.FileProperties.StorageItemThumbnail>
+M	GetScaledImageAsThumbnailAsync	>e4:Windows.Storage.FileProperties.ThumbnailMode,>I,>e4:Windows.Storage.FileProperties.ThumbnailOptions,<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.FileProperties.StorageItemThumbnail>
+I	Windows.Storage.IStorageItemPropertiesWithProvider	{861bf39b-6368-4dee-b40e-74684a5ce714}
+M	get_Provider	<o:Windows.Storage.StorageProvider
+C	Windows.Storage.PathIO	System.Object				Windows.Storage.IPathIOStatics	
+C	Windows.Storage.StorageFile	System.Object	Windows.Storage.IStorageFile	Windows.Storage.IStorageFile;Windows.Storage.Streams.IInputStreamReference;Windows.Storage.Streams.IRandomAccessStreamReference;Windows.Storage.IStorageItem;Windows.Storage.IStorageItemProperties;Windows.Storage.IStorageItemProperties2;Windows.Storage.IStorageItem2;Windows.Storage.IStorageItemPropertiesWithProvider;Windows.Storage.IStorageFilePropertiesWithAvailability;Windows.Storage.IStorageFile2		Windows.Storage.IStorageFileStatics2;Windows.Storage.IStorageFileStatics	
+C	Windows.Storage.Streams.Buffer	System.Object	Windows.Storage.Streams.IBuffer	Windows.Storage.Streams.IBuffer	Windows.Storage.Streams.IBufferFactory	Windows.Storage.Streams.IBufferStatics	
+C	Windows.Storage.Streams.DataReader	System.Object	Windows.Storage.Streams.IDataReader	Windows.Storage.Streams.IDataReader;Windows.Foundation.IClosable	Windows.Storage.Streams.IDataReaderFactory	Windows.Storage.Streams.IDataReaderStatics	
+C	Windows.Storage.Streams.DataReaderLoadOperation	System.Object	Windows.Foundation.IAsyncOperation`1<u32>	Windows.Foundation.IAsyncOperation`1<u32>;Windows.Foundation.IAsyncInfo			
+I	Windows.Storage.Streams.IBuffer	{905a0fe0-bc53-11df-8c49-001e4fc686da}
+M	get_Capacity	<I
+M	get_Length	<I
+M	put_Length	>I
+I	Windows.Storage.Streams.IBufferFactory	{71af914d-c10f-484b-bc50-14bc623b3a27}
+M	Create	>I,<o:Windows.Storage.Streams.Buffer
+I	Windows.Storage.Streams.IBufferStatics	{e901e65b-d716-475a-a90a-af7229b1e741}
+M	CreateCopyFromMemoryBuffer	>o:Windows.Foundation.IMemoryBuffer,<o:Windows.Storage.Streams.Buffer
+M	CreateMemoryBufferOverIBuffer	>o:Windows.Storage.Streams.IBuffer,<o:Windows.Foundation.MemoryBuffer
+I	Windows.Storage.Streams.IDataReader	{e2b50029-b4c1-4314-a4b8-fb813a2f275e}
+M	get_UnconsumedBufferLength	<I
+M	get_UnicodeEncoding	<e4:Windows.Storage.Streams.UnicodeEncoding
+M	put_UnicodeEncoding	>e4:Windows.Storage.Streams.UnicodeEncoding
+M	get_ByteOrder	<e4:Windows.Storage.Streams.ByteOrder
+M	put_ByteOrder	>e4:Windows.Storage.Streams.ByteOrder
+M	get_InputStreamOptions	<e4:Windows.Storage.Streams.InputStreamOptions
+M	put_InputStreamOptions	>e4:Windows.Storage.Streams.InputStreamOptions
+M	ReadByte	<y
+M	ReadBytes	{y
+M	ReadBuffer	>I,<o:Windows.Storage.Streams.IBuffer
+M	ReadBoolean	<b
+M	ReadGuid	<g
+M	ReadInt16	<h
+M	ReadInt32	<i
+M	ReadInt64	<l
+M	ReadUInt16	<H
+M	ReadUInt32	<I
+M	ReadUInt64	<L
+M	ReadSingle	<f
+M	ReadDouble	<d
+M	ReadString	>I,<s
+M	ReadDateTime	<t8:Windows.Foundation.DateTime
+M	ReadTimeSpan	<t8:Windows.Foundation.TimeSpan
+M	LoadAsync	>I,<o:Windows.Storage.Streams.DataReaderLoadOperation
+M	DetachBuffer	<o:Windows.Storage.Streams.IBuffer
+M	DetachStream	<o:Windows.Storage.Streams.IInputStream
+I	Windows.Storage.Streams.IDataReaderFactory	{d7527847-57da-4e15-914c-06806699a098}
+M	CreateDataReader	>o:Windows.Storage.Streams.IInputStream,<o:Windows.Storage.Streams.DataReader
+I	Windows.Storage.Streams.IDataReaderStatics	{11fcbfc8-f93a-471b-b121-f379e349313c}
+M	FromBuffer	>o:Windows.Storage.Streams.IBuffer,<o:Windows.Storage.Streams.DataReader
 C	Windows.UI.Core.AcceleratorKeyEventArgs	System.Object	Windows.UI.Core.IAcceleratorKeyEventArgs	Windows.UI.Core.IAcceleratorKeyEventArgs;Windows.UI.Core.ICoreWindowEventArgs;Windows.UI.Core.IAcceleratorKeyEventArgs2			
 C	Windows.UI.Core.AutomationProviderRequestedEventArgs	System.Object	Windows.UI.Core.IAutomationProviderRequestedEventArgs	Windows.UI.Core.IAutomationProviderRequestedEventArgs;Windows.UI.Core.ICoreWindowEventArgs			
 C	Windows.UI.Core.BackRequestedEventArgs	System.Object	Windows.UI.Core.IBackRequestedEventArgs	Windows.UI.Core.IBackRequestedEventArgs			
@@ -14287,6 +14437,14 @@ I	Windows.ApplicationModel.Core.IFrameworkViewSource	{cd770614-65c4-426c-9494-34
 M	CreateView	<o:Windows.ApplicationModel.Core.IFrameworkView
 I	Windows.Foundation.IClosable	{30d5a829-7fa4-4026-83bb-d75bae4ea99e}
 M	Close	
+I	Windows.Storage.FileProperties.IStorageItemExtraProperties	{c54361b2-54cd-432b-bdbc-4b19c4b470d7}
+M	RetrievePropertiesAsync	>o:Windows.Foundation.Collections.IIterable`1<HSTRING>,<o:Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IMap`2<HSTRING, object>>
+M	SavePropertiesAsync	>o:Windows.Foundation.Collections.IIterable`1<Windows.Foundation.Collections.IKeyValuePair`2<HSTRING, object>>,<o:Windows.Foundation.IAsyncAction
+M	SavePropertiesAsync	<o:Windows.Foundation.IAsyncAction
+I	Windows.Storage.Streams.IInputStreamReference	{43929d18-5ec9-4b5a-919c-4205b0c804b6}
+M	OpenSequentialReadAsync	<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IInputStream>
+I	Windows.Storage.Streams.IRandomAccessStreamReference	{33ee3134-1dd6-4e3a-8067-d1c162e8642b}
+M	OpenReadAsync	<o:Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IRandomAccessStreamWithContentType>
 I	Windows.UI.Composition.IAnimationObject	{e7141e0a-04b8-4fc5-a4dc-195392e57807}
 M	PopulatePropertyInfo	>s,>o:Windows.UI.Composition.AnimationPropertyInfo
 I	Windows.UI.Composition.ICompositionSurface	{1527540d-42c7-47a6-a408-668f79a90dfb}
@@ -14299,6 +14457,8 @@ I	Windows.Foundation.Collections.IIterable`1<Windows.Devices.Geolocation.Geopoin
 M	First	<o:Windows.Foundation.Collections.IIterator`1<Windows.Devices.Geolocation.Geopoint>
 I	Windows.Foundation.Collections.IIterable`1<Windows.Foundation.Collections.IIterable`1<Windows.Foundation.Point>>	{ae44597e-d411-5b7f-bbec-6a96c94a107a}
 M	First	<o:Windows.Foundation.Collections.IIterator`1<Windows.Foundation.Collections.IIterable`1<Windows.Foundation.Point>>
+I	Windows.Foundation.Collections.IIterable`1<Windows.Foundation.Collections.IKeyValuePair`2<HSTRING, object>>	{fe2f3d47-5d47-5499-8374-430c7cda0204}
+M	First	<o:Windows.Foundation.Collections.IIterator`1<Windows.Foundation.Collections.IKeyValuePair`2<HSTRING, object>>
 I	Windows.Foundation.Collections.IIterable`1<Windows.Foundation.Collections.IKeyValuePair`2<object, object>>	{33ac68f0-1084-529a-8a17-4e7c8adb7a0c}
 M	First	<o:Windows.Foundation.Collections.IIterator`1<Windows.Foundation.Collections.IKeyValuePair`2<object, object>>
 I	Windows.Foundation.Collections.IIterable`1<Windows.Foundation.Point>	{c192280d-3a09-5423-9dc5-67b83ebde41d}
@@ -14383,6 +14543,11 @@ M	get_Current	<o:Windows.Foundation.Collections.IIterable`1<Windows.Foundation.P
 M	get_HasCurrent	<b
 M	MoveNext	<b
 M	GetMany	{o:Windows.Foundation.Collections.IIterable`1<Windows.Foundation.Point>,<I
+I	Windows.Foundation.Collections.IIterator`1<Windows.Foundation.Collections.IKeyValuePair`2<HSTRING, object>>	{5db5fa32-707c-5849-a06b-91c8eb9d10e8}
+M	get_Current	<o:Windows.Foundation.Collections.IKeyValuePair`2<HSTRING, object>
+M	get_HasCurrent	<b
+M	MoveNext	<b
+M	GetMany	{o:Windows.Foundation.Collections.IKeyValuePair`2<HSTRING, object>,<I
 I	Windows.Foundation.Collections.IIterator`1<Windows.Foundation.Collections.IKeyValuePair`2<object, object>>	{31e55e8a-0f05-52fd-90d3-b04aa331aaa4}
 M	get_Current	<o:Windows.Foundation.Collections.IKeyValuePair`2<object, object>
 M	get_HasCurrent	<b
@@ -14543,6 +14708,9 @@ M	get_Current	<o:Object
 M	get_HasCurrent	<b
 M	MoveNext	<b
 M	GetMany	{o:Object,<I
+I	Windows.Foundation.Collections.IKeyValuePair`2<HSTRING, object>	{09335560-6c6b-5a26-9348-97b781132b20}
+M	get_Key	<s
+M	get_Value	<o:Object
 I	Windows.Foundation.Collections.IKeyValuePair`2<object, object>	{59e7ae0c-c29d-5ad6-bef5-dedb52a198e1}
 M	get_Key	<o:Object
 M	get_Value	<o:Object
@@ -14556,6 +14724,11 @@ M	Lookup	>s,<d
 M	get_Size	<I
 M	HasKey	>s,<b
 M	Split	<o:Windows.Foundation.Collections.IMapView`2<HSTRING, f64>,<o:Windows.Foundation.Collections.IMapView`2<HSTRING, f64>
+I	Windows.Foundation.Collections.IMapView`2<HSTRING, object>	{bb78502a-f79d-54fa-92c9-90c5039fdf7e}
+M	Lookup	>s,<o:Object
+M	get_Size	<I
+M	HasKey	>s,<b
+M	Split	<o:Windows.Foundation.Collections.IMapView`2<HSTRING, object>,<o:Windows.Foundation.Collections.IMapView`2<HSTRING, object>
 I	Windows.Foundation.Collections.IMapView`2<object, object>	{efe76d10-cb60-50ad-8a4f-6885cd6212a1}
 M	Lookup	>o:Object,<o:Object
 M	get_Size	<I
@@ -14567,6 +14740,14 @@ M	get_Size	<I
 M	HasKey	>s,<b
 M	GetView	<o:Windows.Foundation.Collections.IMapView`2<HSTRING, HSTRING>
 M	Insert	>s,>s,<b
+M	Remove	>s
+M	Clear	
+I	Windows.Foundation.Collections.IMap`2<HSTRING, object>	{1b0d3570-0877-5ec2-8a2c-3b9539506aca}
+M	Lookup	>s,<o:Object
+M	get_Size	<I
+M	HasKey	>s,<b
+M	GetView	<o:Windows.Foundation.Collections.IMapView`2<HSTRING, object>
+M	Insert	>s,>o:Object,<b
 M	Remove	>s
 M	Clear	
 I	Windows.Foundation.Collections.IMap`2<object, object>	{f5f69427-55ed-5512-8429-d4f6626dfcdd}
@@ -14912,6 +15093,19 @@ M	GetAt	>I,<o:Object
 M	get_Size	<I
 M	IndexOf	>o:Object,<I,<b
 M	GetMany	>I,{o:Object,<I
+I	Windows.Foundation.Collections.IVector`1<HSTRING>	{98b9acc1-4b56-532e-ac73-03d5291cca90}
+M	GetAt	>I,<s
+M	get_Size	<I
+M	GetView	<o:Windows.Foundation.Collections.IVectorView`1<HSTRING>
+M	IndexOf	>s,<I,<b
+M	SetAt	>I,>s
+M	InsertAt	>I,>s
+M	RemoveAt	>I
+M	Append	>s
+M	RemoveAtEnd	
+M	Clear	
+M	GetMany	>I,{s,<I
+M	ReplaceAll	[s
 I	Windows.Foundation.Collections.IVector`1<Microsoft.UI.Xaml.Controls.MenuBarItem>	{ef83f4ba-0b73-51d5-b13b-89a2b156ad9a}
 M	GetAt	>I,<o:Microsoft.UI.Xaml.Controls.MenuBarItem
 M	get_Size	<I
@@ -15704,6 +15898,10 @@ I	Windows.Foundation.IAsyncOperation`1<Windows.ApplicationModel.DataTransfer.Dat
 M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.ApplicationModel.DataTransfer.DataPackageOperation>
 M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.ApplicationModel.DataTransfer.DataPackageOperation>
 M	GetResults	<e4:Windows.ApplicationModel.DataTransfer.DataPackageOperation
+I	Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IMap`2<HSTRING, object>>	{127e39c7-07c1-58e5-b48e-3a4729839fec}
+M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Foundation.Collections.IMap`2<HSTRING, object>>
+M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Foundation.Collections.IMap`2<HSTRING, object>>
+M	GetResults	<o:Windows.Foundation.Collections.IMap`2<HSTRING, object>
 I	Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVectorView`1<HSTRING>>	{2f92b529-119b-575a-a419-3904b4e41af2}
 M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Foundation.Collections.IVectorView`1<HSTRING>>
 M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Foundation.Collections.IVectorView`1<HSTRING>>
@@ -15712,6 +15910,10 @@ I	Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVectorVie
 M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Foundation.Collections.IVectorView`1<object>>
 M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Foundation.Collections.IVectorView`1<object>>
 M	GetResults	<o:Windows.Foundation.Collections.IVectorView`1<object>
+I	Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVector`1<HSTRING>>	{92b02cd3-aa6e-573d-bc03-8d2309cba3eb}
+M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Foundation.Collections.IVector`1<HSTRING>>
+M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Foundation.Collections.IVector`1<HSTRING>>
+M	GetResults	<o:Windows.Foundation.Collections.IVector`1<HSTRING>
 I	Windows.Foundation.IAsyncOperation`1<Windows.Foundation.IReference`1<Windows.Foundation.DateTime>>	{2025b34f-4214-56ab-abfe-2fbe6595da9d}
 M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Foundation.IReference`1<Windows.Foundation.DateTime>>
 M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Foundation.IReference`1<Windows.Foundation.DateTime>>
@@ -15720,10 +15922,42 @@ I	Windows.Foundation.IAsyncOperation`1<Windows.Foundation.IReference`1<Windows.F
 M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Foundation.IReference`1<Windows.Foundation.TimeSpan>>
 M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Foundation.IReference`1<Windows.Foundation.TimeSpan>>
 M	GetResults	<o:Windows.Foundation.IReference`1<Windows.Foundation.TimeSpan>
+I	Windows.Foundation.IAsyncOperation`1<Windows.Storage.FileProperties.BasicProperties>	{5186131a-4467-504b-977a-0785a8230485}
+M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.FileProperties.BasicProperties>
+M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.FileProperties.BasicProperties>
+M	GetResults	<o:Windows.Storage.FileProperties.BasicProperties
+I	Windows.Foundation.IAsyncOperation`1<Windows.Storage.FileProperties.StorageItemThumbnail>	{11c7cc5e-c04e-50e7-a65e-6f6903690c16}
+M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.FileProperties.StorageItemThumbnail>
+M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.FileProperties.StorageItemThumbnail>
+M	GetResults	<o:Windows.Storage.FileProperties.StorageItemThumbnail
+I	Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>	{5e52f8ce-aced-5a42-95b4-f674dd84885e}
+M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.StorageFile>
+M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.StorageFile>
+M	GetResults	<o:Windows.Storage.StorageFile
+I	Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFolder>	{6be9e7d7-e83a-5cbc-802c-1768960b52c3}
+M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.StorageFolder>
+M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.StorageFolder>
+M	GetResults	<o:Windows.Storage.StorageFolder
+I	Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageStreamTransaction>	{0d81405a-9bd3-5e87-82f4-9b4128a887eb}
+M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.StorageStreamTransaction>
+M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.StorageStreamTransaction>
+M	GetResults	<o:Windows.Storage.StorageStreamTransaction
 I	Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IBuffer>	{3bee8834-b9a7-5a80-a746-5ef097227878}
 M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.Streams.IBuffer>
 M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.Streams.IBuffer>
 M	GetResults	<o:Windows.Storage.Streams.IBuffer
+I	Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IInputStream>	{a8fe0732-556d-5841-b7ee-b3450fb52666}
+M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.Streams.IInputStream>
+M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.Streams.IInputStream>
+M	GetResults	<o:Windows.Storage.Streams.IInputStream
+I	Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IRandomAccessStream>	{430ecece-1418-5d19-81b2-5ddb381603cc}
+M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.Streams.IRandomAccessStream>
+M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.Streams.IRandomAccessStream>
+M	GetResults	<o:Windows.Storage.Streams.IRandomAccessStream
+I	Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IRandomAccessStreamWithContentType>	{c4a57c5e-32b0-55b3-ad13-ce1c23041ed6}
+M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.Streams.IRandomAccessStreamWithContentType>
+M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.Storage.Streams.IRandomAccessStreamWithContentType>
+M	GetResults	<o:Windows.Storage.Streams.IRandomAccessStreamWithContentType
 I	Windows.Foundation.IAsyncOperation`1<Windows.UI.Xaml.Controls.ContentDialogResult>	{1f23bdd1-06dc-5be9-9a60-0b4d94d4d72c}
 M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.UI.Xaml.Controls.ContentDialogResult>
 M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<Windows.UI.Xaml.Controls.ContentDialogResult>
@@ -15760,6 +15994,10 @@ I	Windows.Foundation.IAsyncOperation`1<object>	{abf53c57-ee50-5342-b52a-26e3b8cc
 M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<object>
 M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<object>
 M	GetResults	<o:Object
+I	Windows.Foundation.IAsyncOperation`1<u32>	{ef60385f-be78-584b-aaef-7829ada2b0de}
+M	put_Completed	>o:Windows.Foundation.AsyncOperationCompletedHandler`1<u32>
+M	get_Completed	<o:Windows.Foundation.AsyncOperationCompletedHandler`1<u32>
+M	GetResults	<I
 I	Windows.Foundation.IReference`1<Windows.Foundation.DateTime>	{5541d8a7-497c-5aa4-86fc-7713adbf2a2c}
 M	get_Value	<t8:Windows.Foundation.DateTime
 I	Windows.Foundation.IReference`1<Windows.Foundation.Point>	{84f14c22-a00a-5272-8d3d-82112e66df00}
