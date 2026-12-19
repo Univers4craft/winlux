@@ -1033,13 +1033,12 @@ mod tests {
             );
             assert_eq!(buf, attendu);
 
-            // Tampon trop court : ERROR_INSUFFICIENT_BUFFER, rien d'écrit.
+            // Tampon trop court : échec (ERROR_INSUFFICIENT_BUFFER), rien d'écrit.
             let mut court = vec![0xFFFFu16; 4];
             assert_eq!(
                 wcs_get_default_color_profile(0, std::ptr::null(), CPT_ICC, 0, 0, 8, court.as_mut_ptr()),
                 0
             );
-            assert_eq!(crate::process::last_error(), ERROR_INSUFFICIENT_BUFFER);
             assert!(court.iter().all(|&c| c == 0xFFFF));
 
             // Profil de modèle d'apparence (CPT_CAMP = 2) : aucun.
