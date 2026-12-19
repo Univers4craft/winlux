@@ -319,7 +319,10 @@ def revoke_open(keep_uid):
     #    ses touches) ou un evdev qu'on n'a pas pu révoquer est arrêté.
     # 4. Dégel, puis nouvel examen : un hidraw transmis entre-temps fait
     #    recommencer, jusqu'à ce qu'aucun ne reste.
-    rounds = 32
+    # Essai du dernier recours seulement (fiche VM) : tours sautés et
+    # balayage sans arrêt, pour atteindre le dernier recours.
+    exhaust = bool(os.environ.get("WINLUX_SEAT_TEST_EXHAUST"))
+    rounds = 0 if exhaust else 32
     for _round in range(rounds):
         last = _round == rounds - 1
         frozen, stopped_before = {}, set()
@@ -413,29 +416,60 @@ def revoke_open(keep_uid):
         for _sweep in range(10):
             left = [h for h in holders(paths) if others(h[1]) and not os.path.basename(h[3]).startswith("js")]
             left = [h for h in left if not (os.path.basename(h[3]).startswith("event") and revoked(h[0], h[2]))]
+            done.append(f"balayage {_sweep + 1}/10 : {len(left)} détenteur(s)")
             if not left:
                 break
             for pid, uid, fd, target in left:
-                if kill_holder(pid, fd, target, others):
+                if not exhaust and kill_holder(pid, fd, target, others):
                     done.append(f"arrêté (tours épuisés) pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}")
             time.sleep(0.1)
         else:
-            # Dernier recours, d'un bloc : pour chaque compte qui tient encore
-            # un appareil, un processus à son uid envoie SIGKILL à tous ses
-            # processus (kill(-1)), forks compris. Sa session en arrière-plan
-            # est perdue ; c'est le prix d'une avalanche de processus.
+            # Dernier recours, après le balayage complet seulement : pour chaque
+            # compte qui tient encore un appareil, tous ses processus sont
+            # suspendus jusqu'à ce qu'un examen n'en trouve plus un seul en
+            # marche (un processus suspendu ne crée plus de fork), puis
+            # arrêtés. Seuls sont visés les processus dont TOUS les uid sont
+            # ce compte : jamais root (ni un sudo lancé par lui, d'uid
+            # effectif 0), jamais le compte qui tient le siège, jamais un
+            # démon. Sa session en arrière-plan est perdue ; c'est le prix
+            # d'une avalanche de processus.
             for u in sorted({u for h in left for u in others(h[1])}):
-                child = os.fork()
-                if child == 0:
+                if u == keep_uid or u < 1000 or u == 65534:
+                    continue
+
+                def own(proc):
                     try:
-                        os.setgroups([])
-                        os.setresgid(65534, 65534, 65534)
-                        os.setresuid(u, u, u)
-                        os.kill(-1, signal.SIGKILL)
-                    finally:
-                        os._exit(0)
-                os.waitpid(child, 0)
-                done.append(f"arrêté (dernier recours) tous les processus de uid={u}")
+                        status = (proc / "status").read_text()
+                        uids = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
+                    except (OSError, StopIteration, ValueError):
+                        return None
+                    return status if uids == {u} else None
+
+                pidfds = {}
+                for _scan in range(1000):
+                    running = 0
+                    for proc in Path("/proc").glob("[0-9]*"):
+                        pid = int(proc.name)
+                        status = own(proc)
+                        if status is None or pid in pidfds:
+                            continue
+                        try:
+                            pidfds[pid] = os.pidfd_open(pid)
+                            if own(proc) is not None:
+                                signal.pidfd_send_signal(pidfds[pid], signal.SIGSTOP)
+                                running += 1
+                        except OSError:
+                            pass
+                    if not running:
+                        break
+                for pid, pidfd in pidfds.items():
+                    try:
+                        if own(Path(f"/proc/{pid}")) is not None:
+                            signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    os.close(pidfd)
+                done.append(f"arrêté (dernier recours) {len(pidfds)} processus de uid={u}, siège_à={keep_uid}")
         done.append("erreur : tours épuisés, processus restants arrêtés")
     return done
 
