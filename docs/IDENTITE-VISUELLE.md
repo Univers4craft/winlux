@@ -87,7 +87,9 @@ Startup sound at sign-in (#605): « Éveil », chosen by damien on 19/12/2026
 only, WAV 44.1 kHz stereo; the four other candidates stay in the script), then
 `ffmpeg -i eveil.wav -c:a libvorbis -q:a 6 eveil.ogg`.
 `winlux-startup-sound play`, started by `winlux-session-startup`, plays it
-once, unless system sounds are off. Settings > System > Sound > Startup sound:
+once, unless system sounds are off. Always soft: nothing when the output
+is muted, and never louder than the output at 40 %, even at full volume
+(the stream volume compensates the output volume). Settings > System > Sound > Startup sound:
 switch and Listen button; the choice is kept in `~/.config/winlux/startup-sound`.
 
 Régénération : `python3 scripts/render-sounds.py` (NumPy, synthèse cloche +

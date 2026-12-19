@@ -11,6 +11,11 @@ $WINLUX_SOUNDS_DIR/startup/<name>.ogg (default /usr/share/winlux/sounds),
 synthesized by scripts/render-startup-sounds.py (Éveil, chosen
 by damien on 19/12/2026). "Play" never plays when
 system sounds are turned off (~/.config/winlux/system-sounds-off).
+
+Always soft, whatever the computer's volume (damien, 19/12/2026): nothing at
+all when the output is muted, and the stream volume compensates the output
+volume so the sound is never louder than the output at LEVEL, even with the
+volume at 100 %. With the output below LEVEL it simply plays quieter.
 """
 import os
 import shutil
@@ -25,6 +30,10 @@ SOUNDS_OFF = CONFIG / "system-sounds-off"
 SOUNDS = Path(os.environ.get("WINLUX_SOUNDS_DIR", "/usr/share/winlux/sounds")) / "startup"
 DEFAULT_SOUND = "eveil"
 DEFAULT_ENABLED = True
+# Perceived level (PulseAudio/PipeWire percent scale, cubic) the sound never
+# exceeds: output volume x stream volume <= LEVEL. FALLBACK when unknown.
+LEVEL = 0.40
+FALLBACK = 0.30
 
 
 def available():
@@ -70,13 +79,48 @@ def wait_for_audio(limit=8.0):
         time.sleep(0.5)
 
 
+def output_state():
+    """(muted, volume as a fraction of 100 %) of the default output; None if unknown."""
+    pactl = shutil.which("pactl")
+    if not pactl:
+        return None
+    try:
+        mute = subprocess.run([pactl, "get-sink-mute", "@DEFAULT_SINK@"], capture_output=True, text=True, timeout=3)
+        volume = subprocess.run([pactl, "get-sink-volume", "@DEFAULT_SINK@"], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if mute.returncode != 0 or volume.returncode != 0:
+        return None
+    muted = mute.stdout.split(":", 1)[-1].strip().lower() in ("yes", "oui", "true", "1")
+    percents = [int(word[:-1]) for word in volume.stdout.split() if word.endswith("%") and word[:-1].isdigit()]
+    if not percents:
+        return None
+    return muted, max(percents) / 100
+
+
+def stream_level():
+    """Stream volume (percent scale) to play at; 0 when the output is muted."""
+    state = output_state()
+    if state is None:
+        return FALLBACK
+    muted, volume = state
+    if muted or volume <= 0:
+        return 0.0
+    return min(1.0, LEVEL / volume)
+
+
 def play_file(path):
-    """Plays an Ogg file in the background, without ever failing."""
+    """Plays an Ogg file in the background, softly, without ever failing."""
+    level = stream_level()
+    if level <= 0:
+        return True  # muted: silence is the expected result
     for player in ("pw-play", "paplay"):
         exe = shutil.which(player)
         if exe:
+            # pw-play takes a linear amplitude, paplay a pa_volume_t (cubic scale).
+            option = f"--volume={level ** 3:.4f}" if player == "pw-play" else f"--volume={int(level * 65536)}"
             try:
-                subprocess.Popen([exe, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                subprocess.Popen([exe, option, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  start_new_session=True)
                 return True
             except OSError:
