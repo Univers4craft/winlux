@@ -29,7 +29,7 @@ pub fn changes_tree(method: &str) -> bool {
     method.starts_with("put_")
         || matches!(
             method,
-            "SetValue" | "ClearValue" | "Append" | "InsertAt" | "RemoveAt" | "RemoveAtEnd" | "Clear" | "SetAt" | "ReplaceAll"
+            "SetValue" | "ClearValue" | "Append" | "Insert" | "InsertAt" | "RemoveAt" | "RemoveAtEnd" | "Clear" | "SetAt" | "ReplaceAll"
         )
 }
 
@@ -58,9 +58,19 @@ fn source_of(hwnd: usize) -> Option<usize> {
 pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize) -> Option<isize> {
     match msg {
         WM_TIMER if wp == TIMER_ID => {
+            // Le drapeau vaut pour tous les îlots : le premier dont la
+            // minuterie le voit les remet tous en page et les redessine.
             if DIRTY.swap(false, Ordering::AcqRel) {
-                layout_island(hwnd);
-                crate::dlls::user32::invalidate_rect(hwnd, std::ptr::null(), 1);
+                let islands: Vec<usize> = ISLANDS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .map(|&(h, _)| h)
+                    .collect();
+                for h in islands {
+                    layout_island(h);
+                    crate::dlls::user32::invalidate_rect(h, std::ptr::null(), 1);
+                }
             }
             Some(0)
         }
@@ -374,6 +384,7 @@ mod tests {
     fn methodes_qui_redessinent() {
         assert!(super::changes_tree("put_Width"));
         assert!(super::changes_tree("SetValue"));
+        assert!(super::changes_tree("Insert"));
         assert!(!super::changes_tree("get_Width"));
     }
 }
