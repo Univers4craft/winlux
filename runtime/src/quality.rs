@@ -452,7 +452,9 @@ extern "C" fn quality_crash_handler(sig: i32, info: *mut libc::siginfo_t, ctx: *
             write_hex_fd(fd, rdi);
             write_crash_fd(fd, b"\n  fault_addr=0x");
             write_hex_fd(fd, addr);
-            write_crash_fd(fd, b"\n\nStack trace:\n");
+            write_crash_fd(fd, b"\n\nStack memory:\n");
+            dump_stack_words(fd, rsp);
+            write_crash_fd(fd, b"\nStack trace:\n");
 
             let frames = walk_stack(rbp, rip);
             for (i, frame) in frames.iter().enumerate() {
@@ -510,6 +512,36 @@ extern "C" fn quality_crash_handler(sig: i32, info: *mut libc::siginfo_t, ctx: *
         }
 
         libc::_exit(crate::dlls::kernel32::linux_exit_status(exception_code));
+    }
+}
+
+/// Mots de la pile depuis `rsp` (1,5 Kio) : un cookie de pile écrasé
+/// (__fastfail 2, #633) montre ainsi la valeur qui l'a remplacé et ses
+/// voisines. Lus par /proc/self/mem, sans faute sur une page absente ;
+/// open/pread/write seulement, sûrs dans un gestionnaire de signal.
+unsafe fn dump_stack_words(out: i32, rsp: u64) {
+    const WORDS: usize = 192;
+    let mem = libc::open(c"/proc/self/mem".as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC);
+    if mem < 0 {
+        return;
+    }
+    let mut words = [0u64; WORDS];
+    let n = libc::pread(
+        mem,
+        words.as_mut_ptr() as *mut libc::c_void,
+        std::mem::size_of_val(&words),
+        rsp as libc::off_t,
+    );
+    libc::close(mem);
+    if n <= 0 {
+        return;
+    }
+    for (i, w) in words.iter().take(n as usize / 8).enumerate() {
+        write_crash_fd(out, b"  0x");
+        write_hex_fd(out, rsp + 8 * i as u64);
+        write_crash_fd(out, b": 0x");
+        write_hex_fd(out, *w);
+        write_crash_fd(out, b"\n");
     }
 }
 
@@ -818,5 +850,48 @@ mod tests {
         assert_eq!(texte.lines().count(), 2);
         assert!(state.ring.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #633 : le rapport de plantage montre les mots de la pile, adresse et
+    /// valeur, et s'arrête sans faute au bout de la zone lisible.
+    #[test]
+    fn rapport_montre_les_mots_de_la_pile() {
+        use std::io::{Read, Seek};
+        let words: [u64; 4] = [0x1122, 0, 0xdead_beef, 7];
+        let mut file = tempfile_in_tmp("pile-633");
+        unsafe {
+            dump_stack_words(
+                std::os::fd::AsRawFd::as_raw_fd(&file),
+                words.as_ptr() as u64,
+            )
+        };
+        let mut text = String::new();
+        file.rewind().unwrap();
+        file.read_to_string(&mut text).unwrap();
+        let first = format!("  0x{:016x}: 0x{:016x}", words.as_ptr() as u64, 0x1122);
+        assert!(text.starts_with(&first), "{text}");
+        let third = format!(
+            "  0x{:016x}: 0x{:016x}",
+            words.as_ptr() as u64 + 16,
+            0xdead_beefu64
+        );
+        assert!(text.contains(&third), "{text}");
+        // Une adresse non projetée : rien, et pas de faute.
+        let empty = tempfile_in_tmp("pile-633-vide");
+        unsafe { dump_stack_words(std::os::fd::AsRawFd::as_raw_fd(&empty), 8) };
+        assert_eq!(empty.metadata().unwrap().len(), 0);
+    }
+
+    fn tempfile_in_tmp(tag: &str) -> std::fs::File {
+        let path = std::env::temp_dir().join(format!("winlux-{tag}-{}", std::process::id()));
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        let _ = std::fs::remove_file(&path);
+        f
     }
 }
