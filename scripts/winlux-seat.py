@@ -33,6 +33,7 @@ import signal
 import struct
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = os.environ.get("WINLUX_SEAT_ROOT", "")
@@ -241,7 +242,7 @@ def revoke_open(keep_uid):
                 if local >= 0:
                     try:
                         fcntl.ioctl(local, EVIOCREVOKE, 0)
-                        done.append(f"révoqué {target} (pid {pid})")
+                        done.append(f"révoqué pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}")
                         continue
                     finally:
                         os.close(local)
@@ -251,7 +252,7 @@ def revoke_open(keep_uid):
             continue  # axes et boutons de manette, sans frappe : le jeu en arrière-plan garde la sienne
         try:
             os.kill(pid, signal.SIGKILL)  # hidraw : un clavier y envoie ses touches
-            done.append(f"arrêté pid {pid} ({target})")
+            done.append(f"arrêté pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}")
         except OSError:
             pass
     return done
@@ -268,7 +269,7 @@ def apply(uid):
         print(f"winlux-seat : {line}", file=sys.stderr)
         try:
             with open(STATE_DIR / "seat.log", "a") as log:
-                log.write(f"{line}\n")
+                log.write(f"{time.strftime('%H:%M:%S')} {line}\n")
         except OSError:
             pass
     save(uid)
