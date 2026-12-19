@@ -14,7 +14,8 @@ Vérifie que :
      pendant le lancement de la barre ;
   6. le lecteur est bien plus rapide qu'un calcul en Python (mesure indicative) ;
   7. la barre trouvée est gardée d'un tour à l'autre : /proc n'est reparcouru
-     que si elle disparaît ou toutes les PANEL_RESCAN secondes (#381) ;
+     que si elle disparaît ou toutes les PANEL_RESCAN secondes (#381), et un
+     client « xfce4-panel --plugin-event » n'est jamais pris pour la barre ;
   8. le service demande à la barre de relire un greffon seulement quand sa
      sortie change (période genmon longue, #381), numéros lus dans xfconf
      ou, à défaut, dans genmon-N.rc.
@@ -152,6 +153,23 @@ ok(len(scans) == 2, "barre : nouveau parcours après PANEL_RESCAN secondes")
 alive_pids.clear()
 ok(panel_pid(clock=lambda: now[0] + 1) is None and len(scans) == 3, "barre disparue : /proc reparcouru aussitôt")
 
+# 7 bis. Un client « xfce4-panel --plugin-event=… » (lancé par le service
+# lui-même) n'est pas la barre : le prendre pour une barre nouvelle relançait
+# un rafraîchissement de tous les greffons, en boucle (#381, mesuré en VM).
+with tempfile.TemporaryDirectory() as directory:
+    proc = Path(directory)
+    for pid, comm, cmdline in ((10, "xfce4-panel", b"xfce4-panel\0"),
+                               (11, "xfce4-panel", b"xfce4-panel\0--sm-client-id\0abc\0"),
+                               (12, "xfce4-panel", b"xfce4-panel\0--plugin-event=genmon-4:refresh:bool:true\0"),
+                               (13, "xfce4-panel", b"xfce4-panel\0-r\0"),
+                               (14, "python3", b"python3\0")):
+        (proc / str(pid)).mkdir()
+        (proc / str(pid) / "comm").write_text(comm + "\n")
+        (proc / str(pid) / "cmdline").write_bytes(cmdline)
+    is_panel = module["_is_panel"]
+    ok([pid for pid in range(10, 16) if is_panel(pid, proc=proc)] == [10, 11],
+       "barre : les clients --plugin-event et -r ne sont pas la barre")
+
 # 8. Rafraîchissement sur changement (#381).
 with tempfile.TemporaryDirectory() as directory:
     base = Path(directory)
@@ -170,10 +188,18 @@ with tempfile.TemporaryDirectory() as directory:
     module = runpy.run_path(str(SCRIPTS / "winlux-tray.py"), run_name="winlux_tray_refresh")
     ok(module["genmon_ids"]() == {"status": [4], "balance": [13]},
        f"rafraîchissement : greffons servis trouvés dans xfconf et genmon-N.rc ({module['genmon_ids']()})")
-    calls = []
-    module["refresh_genmon"](["status", "balance", "search"], run=lambda argv, **_: calls.append(argv) or type("P", (), {"poll": lambda self: 0})())
-    ok(calls == [["xfce4-panel", "--plugin-event=genmon-4:refresh:bool:true"],
-                 ["xfce4-panel", "--plugin-event=genmon-13:refresh:bool:true"]], f"rafraîchissement : un événement par greffon ({calls})")
+    calls, running = [], [None]
+    fake = lambda argv, **_: calls.append(argv) or type("P", (), {"poll": lambda self: running[0]})()
+    module["refresh_genmon"](["status", "balance", "search"], run=fake)
+    dbus = ["gdbus", "call", "--session", "--timeout", "5", "--dest", "org.xfce.Panel", "--object-path",
+            "/org/xfce/Panel", "--method", "org.xfce.Panel.PluginEvent"]
+    ok(calls == [dbus + ["genmon-4", "refresh", "<true>"], dbus + ["genmon-13", "refresh", "<true>"]],
+       f"rafraîchissement : un appel D-Bus par greffon, sans client xfce4-panel ({calls})")
+    module["refresh_genmon"](["status"], run=fake)
+    ok(len(calls) == 2, "rafraîchissement : pas de second appel tant que le premier n'a pas répondu")
+    running[0] = 0
+    module["refresh_genmon"](["status"], run=fake)
+    ok(len(calls) == 3, "rafraîchissement : nouvel appel une fois le précédent terminé")
     serve = module["serve"]
     g = serve.__globals__
     g["_panel_pid"] = lambda: os.getpid()

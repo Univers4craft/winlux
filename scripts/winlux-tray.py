@@ -775,11 +775,26 @@ _PANEL_SEEN = []  # (pid, instant du dernier parcours complet de /proc)
 PANEL_RESCAN = 15  # secondes entre deux parcours complets quand la barre vit
 
 
-def _panel_alive(pid):
+# Options d'un « xfce4-panel » qui ne fait que transmettre une commande à la
+# barre en place puis quitte (--plugin-event, -r…) : ce n'est pas la barre.
+PANEL_REMOTE = ("--plugin-event", "-r", "--restart", "-q", "--quit", "-p", "--preferences",
+                "-a", "--add-items", "--add", "-V", "--version", "-h", "--help")
+
+
+def _is_panel(pid, proc=Path("/proc")):
+    """Vrai si pid est la barre elle-même, pas un client « xfce4-panel
+    --plugin-event=… » lancé pour lui parler (#381 : le service en lance)."""
     try:
-        return Path(f"/proc/{pid}/comm").read_text().strip() == "xfce4-panel"
+        if (proc / str(pid) / "comm").read_text().strip() != "xfce4-panel":
+            return False
+        args = (proc / str(pid) / "cmdline").read_bytes().split(b"\0")[1:]
     except OSError:
         return False
+    return not any(a.decode(errors="replace").split("=", 1)[0] in PANEL_REMOTE for a in args)
+
+
+def _panel_alive(pid):
+    return _is_panel(pid)
 
 
 def _panel_pid(clock=time.monotonic):
@@ -811,7 +826,7 @@ def _scan_panel_pid():
         if not entry.name.isdigit():
             continue
         try:
-            if (entry / "comm").read_text().strip() != "xfce4-panel" or entry.stat().st_uid != os.getuid():
+            if not _is_panel(entry.name) or entry.stat().st_uid != os.getuid():
                 continue
             age = _seconds_since_start(int(entry.name))
         except (OSError, ValueError):
@@ -896,21 +911,31 @@ def genmon_ids():
     return ids
 
 
-_REFRESHING = []
+_REFRESHING = {}
 
 
 def refresh_genmon(kinds, run=subprocess.Popen):
-    """Demande à la barre de relire les greffons dont la sortie a changé."""
-    for process in list(_REFRESHING):
+    """Demande à la barre de relire les greffons dont la sortie a changé.
+
+    Appel D-Bus direct (gdbus) plutôt que « xfce4-panel --plugin-event » :
+    ce client charge GTK, ouvre une connexion X et s'arrête sur SIGABRT
+    quand la barre ne répond pas (barre relancée), chaque arrêt ouvrant
+    une fenêtre « s'est fermé de façon inattendue » (#381, mesuré en VM).
+    Un seul appel en cours par greffon."""
+    for number, process in list(_REFRESHING.items()):
         if process.poll() is not None:
-            _REFRESHING.remove(process)
+            del _REFRESHING[number]
     ids = genmon_ids()
     for kind in kinds:
         for number in ids.get(kind, []):
+            if number in _REFRESHING:
+                continue
             try:
-                _REFRESHING.append(run(["xfce4-panel", f"--plugin-event=genmon-{number}:refresh:bool:true"],
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                       stderr=subprocess.DEVNULL))
+                _REFRESHING[number] = run(
+                    ["gdbus", "call", "--session", "--timeout", "5", "--dest", "org.xfce.Panel",
+                     "--object-path", "/org/xfce/Panel", "--method", "org.xfce.Panel.PluginEvent",
+                     f"genmon-{number}", "refresh", "<true>"],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError:
                 pass
 
