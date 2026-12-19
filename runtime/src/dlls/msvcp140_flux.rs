@@ -259,6 +259,10 @@ static ID_CODECVT_C: AtomicUsize = AtomicUsize::new(0);
 static ID_CODECVT_W: AtomicUsize = AtomicUsize::new(0);
 static ID_COLLATE_C: AtomicUsize = AtomicUsize::new(0);
 static ID_TIME_PUT_C: AtomicUsize = AtomicUsize::new(0);
+// numpunct<char> et numpunct<wchar_t> : facettes construites dans le .exe
+// (en-têtes), seul leur identifiant vient de msvcp140.
+static ID_NUMPUNCT_C: AtomicUsize = AtomicUsize::new(0);
+static ID_NUMPUNCT_W: AtomicUsize = AtomicUsize::new(0);
 
 /// `locale::id::_Get_index` : numéro attribué au premier usage.
 fn id_index(id: &AtomicUsize) -> usize {
@@ -647,6 +651,32 @@ unsafe extern "win64" fn locinfo_getcvt(_this: P, out: P) -> P {
     out
 }
 const CVTVEC_SIZE: usize = 56;
+
+/// Noms des booléens de la locale « C » (`numpunct::truename`/`falsename`).
+unsafe extern "win64" fn locinfo_gettrue(_this: P) -> *const u8 {
+    b"true\0".as_ptr()
+}
+unsafe extern "win64" fn locinfo_getfalse(_this: P) -> *const u8 {
+    b"false\0".as_ptr()
+}
+
+/// `_Mbrtowc(pwc, s, n, state, cvt)` : un caractère multioctet en `wchar_t`.
+/// Notre `_Getcvt` ne rend que la locale « C » (un octet par caractère) :
+/// chaque octet devient le `wchar_t` de même valeur. Rend 0 pour le
+/// caractère nul, 1 sinon, -2 si `n` vaut 0 (caractère incomplet).
+unsafe extern "win64" fn mbrtowc_cvt(pwc: *mut u16, s: *const u8, n: usize, _state: P, _cvt: P) -> i32 {
+    if s.is_null() {
+        return 0;
+    }
+    if n == 0 {
+        return -2;
+    }
+    let b = *s;
+    if !pwc.is_null() {
+        *pwc = b as u16;
+    }
+    i32::from(b != 0)
+}
 
 // ---------- ctype<char> ----------
 
@@ -1061,6 +1091,13 @@ unsafe extern "win64" fn getcat_codecvt_c(ppf: *mut P, _ploc: *const usize) -> u
 
 // ---------- codecvt<wchar_t, char, mbstate_t> ----------
 
+unsafe extern "win64" fn getcat_codecvt_w(ppf: *mut P, _ploc: *const usize) -> usize {
+    if !ppf.is_null() && (*ppf).is_null() {
+        *ppf = new_codecvt_w();
+    }
+    2
+}
+
 unsafe fn new_codecvt_w() -> P {
     let p = alloc_zeroed(64);
     codecvt_w_ctor(p, 0)
@@ -1271,6 +1308,24 @@ unsafe extern "win64" fn time_put_do_put(
     }
     *out = it;
     out
+}
+
+/// `put(dest, ios, fill, tm, spec, modifier)` : un seul champ, par le
+/// `do_put` virtuel de la facette.
+#[allow(clippy::too_many_arguments)]
+unsafe extern "win64" fn time_put_put_one(
+    this: P,
+    out: *mut Obi,
+    dest: *const Obi,
+    ios: P,
+    fill: u8,
+    tm: *const [i32; 9],
+    spec: u8,
+    modifier: u8,
+) -> *mut Obi {
+    type DoPut = unsafe extern "win64" fn(P, *mut Obi, *const Obi, P, u8, *const [i32; 9], u8, u8) -> *mut Obi;
+    let do_put: DoPut = std::mem::transmute(slot(this, 3));
+    do_put(this, out, dest, ios, fill, tm, spec, modifier)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3223,6 +3278,13 @@ pub fn exports() -> Exports {
         "?_Getname@_Locinfo@std@@QEBAPEBDXZ" => fn locinfo_getname,
         "?_Getcoll@_Locinfo@std@@QEBA?AU_Collvec@@XZ" => fn locinfo_getcoll,
         "?_Getcvt@_Locinfo@std@@QEBA?AU_Cvtvec@@XZ" => fn locinfo_getcvt,
+        "?_Gettrue@_Locinfo@std@@QEBAPEBDXZ" => fn locinfo_gettrue,
+        "?_Getfalse@_Locinfo@std@@QEBAPEBDXZ" => fn locinfo_getfalse,
+        "_Mbrtowc" => fn mbrtowc_cvt,
+        "?id@?$numpunct@D@std@@2V0locale@2@A" => data ID_NUMPUNCT_C,
+        "?id@?$numpunct@_W@std@@2V0locale@2@A" => data ID_NUMPUNCT_W,
+        "?_Getcat@?$codecvt@_WDU_Mbstatet@@@std@@SA_KPEAPEBVfacet@locale@2@PEBV42@@Z" => fn getcat_codecvt_w,
+        "?put@?$time_put@DV?$ostreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@QEBA?AV?$ostreambuf_iterator@DU?$char_traits@D@std@@@2@V32@AEAVios_base@2@DPEBUtm@@DD@Z" => fn time_put_put_one,
         "??4?$_Yarn@D@std@@QEAAAEAV01@PEBD@Z" => fn yarn_assign,
         "?c_str@?$_Yarn@D@std@@QEBAPEBDXZ" => fn yarn_c_str,
         "??0facet@locale@std@@IEAA@_K@Z" => fn facet_ctor,

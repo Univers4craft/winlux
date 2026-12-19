@@ -268,6 +268,32 @@ fn getcvt_de_la_locale_c() {
 }
 
 #[test]
+fn booleens_et_mbrtowc_de_la_locale_c() {
+    unsafe {
+        let t = std::ffi::CStr::from_ptr(locinfo_gettrue(std::ptr::null_mut()).cast());
+        let f = std::ffi::CStr::from_ptr(locinfo_getfalse(std::ptr::null_mut()).cast());
+        assert_eq!((t.to_bytes(), f.to_bytes()), (&b"true"[..], &b"false"[..]));
+        let mut wc = 0u16;
+        let null = std::ptr::null_mut();
+        assert_eq!(mbrtowc_cvt(&mut wc, b"\xe9".as_ptr(), 1, null, null), 1);
+        assert_eq!(wc, 0xe9);
+        assert_eq!(mbrtowc_cvt(&mut wc, b"\0".as_ptr(), 1, null, null), 0);
+        assert_eq!(mbrtowc_cvt(&mut wc, b"a".as_ptr(), 0, null, null), -2);
+        assert_eq!(mbrtowc_cvt(&mut wc, std::ptr::null(), 1, null, null), 0);
+    }
+}
+
+#[test]
+fn getcat_codecvt_wchar() {
+    let _serie = serie();
+    let mut f: P = std::ptr::null_mut();
+    unsafe {
+        assert_eq!(getcat_codecvt_w(&mut f, std::ptr::null()), 2);
+    }
+    assert!(!f.is_null());
+}
+
+#[test]
 fn ids_de_facettes_distincts() {
     let _serie = serie();
     let ids = [
