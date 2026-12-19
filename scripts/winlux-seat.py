@@ -708,10 +708,14 @@ def stop_mappers(keep_uid):
             finally:
                 os.close(pidfd)
         if not acted:
-            # Rien d'arrêté : vrai seulement si un nouvel examen ne trouve
-            # plus rien ; sinon, le dernier recours.
+            # Rien d'arrêté : vrai seulement si deux nouveaux examens de
+            # suite ne trouvent plus rien (un fork né pendant l'examen) ;
+            # sinon, le dernier recours. Sans gel (#379), un fork qui
+            # échapperait encore est rattrapé par watch() 3 s plus tard.
             if not mappers(devices(), keep_uid):
-                return lines, []
+                time.sleep(0.05)
+                if not mappers(devices(), keep_uid):
+                    return lines, []
             break
         time.sleep(0.05)
     left = mappers(devices(), keep_uid)
