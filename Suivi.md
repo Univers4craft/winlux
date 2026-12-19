@@ -89,6 +89,7 @@
 - [ ] Revalider le rendu du bureau courant en 1080p, 1440p et 4K, avec captures et interactions ; les tests X11 généraux ne prouvent pas cette matrice complète (#29).
 - [ ] Démarrer avec la Corbeille seule sur le bureau (xfdesktop affiche encore ses icônes par défaut) ; rendre les autres icônes système facultatives dans Paramètres (#30).
 - [ ] Raccourcis d'applications sur le bureau : persistance et choix grille / placement libre (#30).
+- [ ] Startup sound at sign-in (Forgejo #605, 19/12/2026): five candidates synthesized by `scripts/render-startup-sounds.py` (Éveil, Givre, Lever du jour, Bois flotté, Souffle) in `assets/sounds/startup/`, played once by `winlux-startup-sound` from `winlux-session-startup`, **off by default**, switch and choice in Settings > System > Sound. Waiting for damien to pick one or two; then drop the others and turn it on by default. Test: `scripts/test-startup-sound.py`.
 
 ### Priorité 6 — Qualité et livraison
 

@@ -4,6 +4,13 @@ from pathlib import Path
 import shutil
 from gi.repository import Gio, GLib
 
+# Son de démarrage (#605) : coupé par défaut, réglage Paramètres > Son. Lancé
+# en premier et en arrière-plan : il attend le serveur son sans rien retarder.
+if shutil.which("winlux-startup-sound"):
+    try:Gio.Subprocess.new(["winlux-startup-sound","play"],
+                           Gio.SubprocessFlags.STDOUT_SILENCE|Gio.SubprocessFlags.STDERR_SILENCE)
+    except GLib.Error as error:print(f"winlux-startup-sound: {error}")
+
 for path in sorted((Path.home()/".config/autostart").glob("*.desktop")):
     try:
         key=GLib.KeyFile();key.load_from_file(str(path),GLib.KeyFileFlags.NONE)
