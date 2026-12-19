@@ -315,6 +315,8 @@ struct Vm<'a, 'b> {
     /// System::Call Wow64EnableWow64FsRedirection(i0)) : `$SYSDIR` vise
     /// alors System32 (#1800).
     fs_redirect_off: bool,
+    /// Recherches FindFirst en cours : numéro → noms restants.
+    finds: HashMap<i64, std::vec::IntoIter<String>>,
     /// Installation sans interface demandée (/S) : les boîtes de message du
     /// script prennent leur réponse /SD au lieu d'être montrées (#2882).
     silent: bool,
@@ -1283,20 +1285,49 @@ impl<'a, 'b> Vm<'a, 'b> {
                 self.set_var(p[0], String::new());
                 self.error();
             }
-            54 | 58 | 59 => {}
+            54 | 58 => {}
+            59 => {
+                // EW_FINDCLOSE : variable du numéro de recherche.
+                let h = hex_int(&self.vars.get(p[0] as usize).cloned().unwrap_or_default());
+                self.finds.remove(&h);
+            }
             55 => {
                 self.set_var(p[3], String::new());
                 self.error();
             }
             56 | 57 | 68 | 69 => self.error(),
             60 => {
-                self.set_var(p[0], String::new());
-                self.error();
+                // EW_FINDNEXT : nom suivant (p0), numéro de recherche (p1).
+                let h = hex_int(&self.vars.get(p[1] as usize).cloned().unwrap_or_default());
+                match self.finds.get_mut(&h).and_then(|it| it.next()) {
+                    Some(name) => self.set_var(p[0], name),
+                    None => {
+                        self.set_var(p[0], String::new());
+                        self.error();
+                    }
+                }
             }
             61 => {
-                self.set_var(p[1], String::new());
-                self.set_var(p[2], String::new());
-                self.error();
+                // EW_FINDFIRST : premier nom (p0), numéro (p1), motif (p2).
+                // Les noms sont lus d'un coup, comme FindFirstFile les
+                // donnerait (« . » et « .. » compris pour un dossier).
+                let spec = self.string(p[2]);
+                let mut names = find_files(&spec).into_iter();
+                match names.next() {
+                    Some(first) => {
+                        let h = (0x5000..)
+                            .find(|h| !self.finds.contains_key(h))
+                            .unwrap_or(0x5000);
+                        self.finds.insert(h, names);
+                        self.set_var(p[0], first);
+                        self.set_var(p[1], h.to_string());
+                    }
+                    None => {
+                        self.set_var(p[0], String::new());
+                        self.set_var(p[1], "0".into());
+                        self.error();
+                    }
+                }
             }
             62 => {
                 // EW_WRITEUNINSTALLER
@@ -1750,6 +1781,7 @@ fn execute(
         uninstall_ids: Vec::new(),
         skipped: Vec::new(),
         fs_redirect_off: false,
+        finds: HashMap::new(),
         silent: opts.silent,
     };
     vm.flags[F_SILENT] = 1;
@@ -1957,6 +1989,40 @@ fn fs_redirection_call(call: &str) -> Option<bool> {
     } else {
         Some(true)
     }
+}
+
+/// Noms trouvés par FindFirstFile pour un motif Windows (« C:\dir\* »,
+/// « C:\dir\*.dll », ou un chemin exact) : « . » et « .. » d'abord quand
+/// le motif les accepte et que le dossier n'est pas une racine, puis les
+/// entrées du dossier dans l'ordre des noms.
+fn find_files(spec: &str) -> Vec<String> {
+    let (dir, pattern) = match spec.rfind('\\') {
+        Some(i) => (&spec[..i], &spec[i + 1..]),
+        None => ("", spec),
+    };
+    if pattern.is_empty() {
+        return Vec::new();
+    }
+    // « *.* » prend aussi les noms sans point, comme sous Windows.
+    let pattern = if pattern == "*.*" { "*" } else { pattern };
+    let linux = crate::paths::to_linux(if dir.is_empty() { "." } else { dir });
+    let Ok(entries) = std::fs::read_dir(&linux) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| super::wildcard(pattern, n))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    let root = dir.len() <= 2;
+    let dots = ["..", "."]
+        .into_iter()
+        .filter(|d| !root && super::wildcard(pattern, d));
+    for d in dots {
+        names.insert(0, d.to_string());
+    }
+    names
 }
 
 /// CopyFiles (SHFileOperation FO_COPY) : la source est un fichier, un
@@ -2309,6 +2375,18 @@ mod tests {
             .files
             .contains(&dest.join("defaults/pref/p.js")));
         assert!(inst.manifest.dirs.contains(&dest.join("defaults")));
+
+        // FindFirst/FindNext (FileFunc.nsh ${Locate}, CopyFilesFromDir de Mozilla).
+        assert_eq!(
+            find_files(&format!("{}\\*", win(&core))),
+            vec![".", "..", "defaults", "thunderbird.exe"]
+        );
+        assert_eq!(
+            find_files(&format!("{}\\*.exe", win(&core))),
+            vec!["thunderbird.exe"]
+        );
+        assert!(find_files(&format!("{}\\*.dll", win(&core))).is_empty());
+        assert_eq!(find_files(&format!("{}\\*.*", win(&core))).len(), 4);
 
         let copie = root.join("copie");
         assert!(copy_files(&mut inst, &win(&core), &win(&copie)));
