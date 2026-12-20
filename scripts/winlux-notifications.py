@@ -18,6 +18,24 @@ STATE = Path(os.environ.get("XDG_STATE_HOME",Path.home()/".local/state")) / "win
 UNSEEN = STATE.with_name("notifications-nouvelles")
 PREF = Path(os.environ.get("XDG_CONFIG_HOME",Path.home()/".config")) / "winlux/do-not-disturb"
 SOUNDS_OFF = PREF.with_name("system-sounds-off")
+# Paramètres › Système › Notifications (#812) : tout couper, et par application
+# {"Nom": {"show": bool, "banner": bool, "sound": bool}}.
+OFF = PREF.with_name("notifications-off")
+APPS = PREF.with_name("notifications-apps.json")
+
+
+def app_policy(app):
+    """(garder dans l'historique, bulle, son) pour une notification de « app »."""
+    if OFF.exists(): return False, False, False
+    try:
+        rules = json.loads(APPS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rules = {}
+    rule = rules.get(app) if isinstance(rules, dict) else None
+    rule = rule if isinstance(rule, dict) else {}
+    if rule.get("show") is False: return False, False, False
+    banner = rule.get("banner") is not False and not PREF.exists()
+    return True, banner, banner and rule.get("sound") is not False
 SOUNDS = Path(os.environ.get("WINLUX_SOUNDS_DIR", "/usr/share/winlux/sounds"))
 
 def play_sound(name):
@@ -225,6 +243,13 @@ class Notifications:
             invocation.return_value(None)
         elif method == "Notify":
             app, replace, icon, title, body, actions, hints, timeout = values
+            keep, banner, sound = app_policy(app[:256])
+            if not keep:
+                # Notifications coupées (toutes, ou pour cette application) :
+                # rien à l'écran ni dans l'historique, un numéro quand même.
+                self.sequence = self.sequence % 4294967295 + 1
+                invocation.return_value(GLib.Variant("(u)", (self.sequence,)))
+                return
             if replace in self.live: identity = replace
             else:
                 self.sequence = self.sequence % 4294967295 + 1
@@ -237,11 +262,11 @@ class Notifications:
             retained = {item["id"] for item in self.history}
             self.live = {key: value for key, value in self.live.items() if key in retained}
             self.save()
-            if not PREF.exists():
+            if banner:
                 self.show(identity,title[:1024],body[:8192],timeout,app=app[:256],icon=icon,hints=hints)
                 # Indices standard : « suppress-sound » coupe le son,
                 # « sound-name » choisit un son système Winlux connu.
-                if not bool(hints.get("suppress-sound", False)):
+                if sound and not bool(hints.get("suppress-sound", False)):
                     wanted = str(hints.get("sound-name", "notification"))
                     play_sound(wanted if (SOUNDS / f"{wanted}.wav").is_file() and "/" not in wanted else "notification")
             invocation.return_value(GLib.Variant("(u)", (identity,)))
