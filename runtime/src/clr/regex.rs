@@ -16,7 +16,11 @@ use super::exceptions::ClrException;
 use super::gc;
 use super::il::{Interpreter, Value};
 use super::types;
-use crate::msi::script::regex::Regex;
+use crate::msi::script::regex::{Abort, Regex, DEFAULT_DEPTH};
+
+/// Pile du fil qui mène une recherche : la profondeur permise
+/// (DEFAULT_DEPTH) y tient, quelle que soit la pile du fil .NET appelant.
+const SEARCH_STACK: usize = 256 << 20;
 
 /// Le tableau managé : longueur à +0, données à +8.
 const DATA: usize = 8;
@@ -109,15 +113,49 @@ impl Interpreter {
                 Some(re) => alloc_string_array(&re.names),
                 None => Value::Null,
             },
-            // Chercher(h, texte, debut) : [début, longueur] par groupe (-1, 0
-            // pour un groupe non capturé), ou null sans correspondance.
+            // Chercher(h, texte, debut, délai en ms ou -1) : [début,
+            // longueur] par groupe (-1, 0 pour un groupe non capturé), ou
+            // null sans correspondance.
             "Chercher" => {
                 let Some(re) = t.regexes.get(arg_i64(args, 0) as usize) else {
                     return Some(Ok(Value::Null));
                 };
                 let text = units_to_chars(&managed_utf16(arg_ref(args, 1)));
                 let from = (arg_i64(args, 2).max(0) as usize).min(text.len());
-                match re.find_at(&text, from) {
+                let timeout = arg_i64(args, 3);
+                let deadline = (timeout >= 0).then(|| {
+                    std::time::Instant::now() + std::time::Duration::from_millis(timeout as u64)
+                });
+                // Sur un fil à part, à la pile connue : une recherche
+                // profonde s'arrête à la garde au lieu de déborder.
+                let re = re.clone();
+                let text = &text;
+                let found = std::thread::scope(|scope| {
+                    std::thread::Builder::new()
+                        .name("winlux-regex".into())
+                        .stack_size(SEARCH_STACK)
+                        .spawn_scoped(scope, move || re.find_guarded(text, from, DEFAULT_DEPTH, deadline))
+                        .ok()
+                        .and_then(|h| h.join().ok())
+                });
+                let found = match found {
+                    Some(Ok(f)) => f,
+                    Some(Err(Abort::Timeout)) => {
+                        return Some(Err(ClrException::new(
+                            "System.Text.RegularExpressions",
+                            "RegexMatchTimeoutException",
+                            "The regular expression search went over its time limit.",
+                        )))
+                    }
+                    Some(Err(Abort::Depth)) | None => {
+                        return Some(Err(ClrException::new(
+                            "System",
+                            "InsufficientExecutionStackException",
+                            "The regular expression needs more backtracking than Winlux allows for one search.",
+                        )))
+                    }
+                };
+                match found {
                     None => Value::Null,
                     Some(caps) => {
                         let mut flat = Vec::with_capacity(caps.len() * 2);

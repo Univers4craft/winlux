@@ -80,6 +80,20 @@ static class Program
         if (!Regex.IsMatch("été", @"^\w+$")) return 34;
         if (Regex.Match("abcD", @"\p{Lu}").Value != "D") return 35;
 
+        // Garde (#840, #841) : numéro de groupe démesuré refusé, délai
+        // respecté, recherche trop profonde arrêtée par une exception
+        // rattrapable au lieu d'un débordement de pile.
+        try { new Regex("(?<99999999999>x)"); return 36; } catch (ArgumentException) { }
+        try
+        {
+            new Regex("(a+)+$", RegexOptions.None, TimeSpan.FromMilliseconds(50)).IsMatch("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab");
+            return 37;
+        }
+        catch (RegexMatchTimeoutException) { }
+        try { Regex.IsMatch(new string('a', 1000000), "a*b?"); return 38; }
+        catch (InsufficientExecutionStackException) { }
+        if (!Regex.IsMatch(new string('a', 20000), "^a*b?$")) return 39;
+
         return 200;
     }
 }

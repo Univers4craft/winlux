@@ -74,6 +74,47 @@ pub struct Regex {
     start: std::cell::Cell<usize>,
     /// Dialecte .NET : une référence à un groupe non capturé échoue.
     net: bool,
+    /// Garde de la recherche en cours (profondeur, délai).
+    guard: Guard,
+}
+
+/// Raison d'une recherche interrompue.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Abort {
+    /// Retours arrière trop profonds pour la pile : un texte très long
+    /// sous une répétition faisait déborder la pile et tuait le processus.
+    Depth,
+    /// Délai de la recherche dépassé (matchTimeout de .NET).
+    Timeout,
+}
+
+/// Profondeur de récursion permise par défaut : tient dans les 256 Mo de
+/// pile des fils qui lancent une recherche (scripts, .NET).
+pub const DEFAULT_DEPTH: usize = 100_000;
+
+/// Plus grand numéro de groupe explicite `(?<n>…)` accepté : chaque
+/// recherche réserve une case par groupe jusqu'au plus grand numéro.
+pub const MAX_GROUP_NUMBER: usize = 10_000;
+
+#[derive(Debug, Clone)]
+struct Guard {
+    depth: std::cell::Cell<usize>,
+    limit: std::cell::Cell<usize>,
+    steps: std::cell::Cell<u64>,
+    deadline: std::cell::Cell<Option<std::time::Instant>>,
+    aborted: std::cell::Cell<Option<Abort>>,
+}
+
+impl Default for Guard {
+    fn default() -> Self {
+        Guard {
+            depth: std::cell::Cell::new(0),
+            limit: std::cell::Cell::new(DEFAULT_DEPTH),
+            steps: std::cell::Cell::new(0),
+            deadline: std::cell::Cell::new(None),
+            aborted: std::cell::Cell::new(None),
+        }
+    }
 }
 
 pub type Caps = Vec<Option<(usize, usize)>>;
@@ -381,17 +422,20 @@ impl Parser<'_> {
     }
 
     /// Numéro (provisoire pour un nom) d'un groupe nommé.
-    fn named_slot(&mut self, n: &str) -> usize {
-        if let Ok(k) = n.parse::<usize>() {
-            return k;
+    fn named_slot(&mut self, n: &str) -> Result<usize, String> {
+        if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() {
+            return match n.parse::<usize>() {
+                Ok(k) if k <= MAX_GROUP_NUMBER => Ok(k),
+                _ => Err(format!("numéro de groupe {n} trop grand")),
+            };
         }
-        match self.named.iter().position(|x| x == n) {
+        Ok(match self.named.iter().position(|x| x == n) {
             Some(p) => NAMED + p,
             None => {
                 self.named.push(n.to_string());
                 NAMED + self.named.len() - 1
             }
-        }
+        })
     }
 
     /// Lettres d'options `imnsx` ; rend vrai si `:` suit (groupe), faux si `)`.
@@ -453,7 +497,7 @@ impl Parser<'_> {
                     let end = if next == Some('<') { '>' } else { '\'' };
                     self.i += 2;
                     let n = self.name(end)?;
-                    slot = Some(self.named_slot(&n));
+                    slot = Some(self.named_slot(&n)?);
                     self.defined.push(n);
                 }
                 Some(c) if self.net() && "imnsx-".contains(c) => {
@@ -543,7 +587,7 @@ impl Parser<'_> {
                             };
                             self.i += 1;
                             let n = self.name(end)?;
-                            let slot = self.named_slot(&n);
+                            let slot = self.named_slot(&n)?;
                             return Ok(Some(Re::BackRef(slot, ic)));
                         }
                         'c' => {
@@ -830,6 +874,7 @@ impl Regex {
             names,
             start: std::cell::Cell::new(0),
             net: dialect == Dialect::Net,
+            guard: Guard::default(),
         })
     }
 
@@ -844,7 +889,39 @@ impl Regex {
         test(c) || icase && (c.to_lowercase().any(test) || c.to_uppercase().any(test))
     }
 
+    /// Un pas de la recherche, sous la garde : au-delà de la profondeur
+    /// permise ou du délai, la recherche s'arrête sans correspondance et
+    /// `aborted` dit pourquoi.
     fn m(
+        &self,
+        re: &Re,
+        s: &[char],
+        i: usize,
+        caps: &mut Caps,
+        k: &mut dyn FnMut(usize, &mut Caps) -> bool,
+    ) -> bool {
+        let g = &self.guard;
+        if g.aborted.get().is_some() {
+            return false;
+        }
+        let depth = g.depth.get() + 1;
+        if depth > g.limit.get() {
+            g.aborted.set(Some(Abort::Depth));
+            return false;
+        }
+        let steps = g.steps.get().wrapping_add(1);
+        g.steps.set(steps);
+        if steps & 0xFFF == 0 && g.deadline.get().is_some_and(|d| std::time::Instant::now() >= d) {
+            g.aborted.set(Some(Abort::Timeout));
+            return false;
+        }
+        g.depth.set(depth);
+        let r = self.step(re, s, i, caps, k);
+        g.depth.set(depth - 1);
+        r
+    }
+
+    fn step(
         &self,
         re: &Re,
         s: &[char],
@@ -1018,8 +1095,37 @@ impl Regex {
     /// Première correspondance à partir de `from` (indices en caractères) :
     /// groupe 0 = toute la correspondance.
     pub fn find_at(&self, s: &[char], from: usize) -> Option<Caps> {
+        self.find_guarded(s, from, DEFAULT_DEPTH, None).unwrap_or(None)
+    }
+
+    /// Comme `find_at`, avec une profondeur de récursion et un délai :
+    /// `Err` quand la recherche a dû s'arrêter.
+    pub fn find_guarded(
+        &self,
+        s: &[char],
+        from: usize,
+        depth: usize,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<Option<Caps>, Abort> {
+        let g = &self.guard;
+        g.depth.set(0);
+        g.limit.set(depth);
+        g.steps.set(0);
+        g.deadline.set(deadline);
+        g.aborted.set(None);
+        let found = self.search(s, from);
+        match g.aborted.get() {
+            Some(a) => Err(a),
+            None => Ok(found),
+        }
+    }
+
+    fn search(&self, s: &[char], from: usize) -> Option<Caps> {
         self.start.set(from);
         for start in from..=s.len() {
+            if self.guard.aborted.get().is_some() {
+                return None;
+            }
             let mut caps: Caps = vec![None; self.groups + 1];
             let mut end = None;
             if self.m(&self.re, s, start, &mut caps, &mut |j, _| {
@@ -1122,7 +1228,7 @@ impl Regex {
 
 #[cfg(test)]
 mod tests {
-    use super::Regex;
+    use super::{Abort, Regex, DEFAULT_DEPTH};
 
     #[test]
     fn regex_basics() {
@@ -1194,5 +1300,38 @@ mod tests {
         assert!(Regex::new_dotnet(&"(a".chars().collect::<Vec<_>>(), 0).is_err());
         assert!(Regex::new_dotnet(&"*a".chars().collect::<Vec<_>>(), 0).is_err());
         assert!(Regex::new_dotnet(&r"\k<rien>".chars().collect::<Vec<_>>(), 0).is_err());
+    }
+
+    #[test]
+    fn regex_garde() {
+        // Numéro de groupe démesuré : refusé, sans allocation géante.
+        assert!(Regex::new_dotnet(&"(?<99999999999>x)".chars().collect::<Vec<_>>(), 0).is_err());
+        assert!(Regex::new_dotnet(&r"(x)\k<99999999999>".chars().collect::<Vec<_>>(), 0).is_err());
+        assert!(Regex::new_dotnet(&"(?<12>x)".chars().collect::<Vec<_>>(), 0).is_ok());
+        // Texte très long sous une répétition : arrêt propre, pas de
+        // débordement de pile (fil à 256 Mo comme pour .NET et les scripts).
+        let r = std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(|| {
+                let re = net("a*b?", 0);
+                let long: Vec<char> = std::iter::repeat('a').take(1_000_000).collect();
+                let court: Vec<char> = std::iter::repeat('a').take(20_000).collect();
+                (
+                    re.find_guarded(&long, 0, DEFAULT_DEPTH, None).map(|c| c.map(|c| c[0])),
+                    re.find_guarded(&court, 0, DEFAULT_DEPTH, None).map(|c| c.map(|c| c[0])),
+                )
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(r.0, Err(Abort::Depth));
+        assert_eq!(r.1, Ok(Some(Some((0, 20_000)))));
+        // Retours arrière exponentiels : le délai les arrête.
+        let re = net("(a+)+$", 0);
+        let s: Vec<char> = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab".chars().collect();
+        let t = std::time::Instant::now();
+        let deadline = Some(t + std::time::Duration::from_millis(50));
+        assert_eq!(re.find_guarded(&s, 0, DEFAULT_DEPTH, deadline).map(|_| ()), Err(Abort::Timeout));
+        assert!(t.elapsed() < std::time::Duration::from_secs(5));
     }
 }

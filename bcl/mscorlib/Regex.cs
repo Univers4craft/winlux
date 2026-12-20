@@ -54,7 +54,7 @@ namespace System.Text.RegularExpressions
         internal static extern string[] Noms(long h);
         // [début, longueur] par groupe (-1 : non capturé), ou null.
         [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern int[] Chercher(long h, string input, int startat);
+        internal static extern int[] Chercher(long h, string input, int startat, long delaiMs);
     }
 
     public class RegexMatchTimeoutException : TimeoutException
@@ -160,7 +160,8 @@ namespace System.Text.RegularExpressions
         // les indices d'une sous-chaîne à ceux de l'original).
         internal Match Chercher(string original, string texte, int debut, int decalage)
         {
-            int[] r = RegexNatif.Chercher(_h, texte, debut);
+            long delai = internalMatchTimeout.Ticks < 0 ? -1 : (long)internalMatchTimeout.TotalMilliseconds;
+            int[] r = RegexNatif.Chercher(_h, texte, debut, delai);
             if (r == null) return System.Text.RegularExpressions.Match.Empty;
             return new Match(this, original, r, decalage, texte, debut);
         }
