@@ -900,6 +900,23 @@ pub unsafe extern "win64" fn enum_color_profiles_a(
     enum_color_profiles(machine, record, buffer, size, count, false)
 }
 
+/// `WcsGetUsePerUserProfiles(pDeviceName, dwDeviceClass,
+/// pUsePerUserProfiles)` : Winlux n'associe pas de profils par
+/// utilisateur à un périphérique ; la réponse est FALSE, avec succès
+/// (documentation Microsoft Learn). GIMP le demande pour l'écran (#677).
+unsafe extern "win64" fn wcs_get_use_per_user_profiles(
+    _device: *const u16,
+    _class: u32,
+    out: *mut i32,
+) -> i32 {
+    if out.is_null() {
+        crate::process::set_last_error(87);
+        return 0;
+    }
+    *out = 0;
+    1
+}
+
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "OpenColorProfileW" => fn open_color_profile_w,
@@ -924,12 +941,31 @@ pub fn exports() -> crate::dlls::Exports {
         "SelectCMM" => fn select_cmm,
         "EnumColorProfilesW" => fn enum_color_profiles_w,
         "EnumColorProfilesA" => fn enum_color_profiles_a,
+        "WcsGetUsePerUserProfiles" => fn wcs_get_use_per_user_profiles,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #677 : pas de profils par utilisateur, avec succès.
+    #[test]
+    fn pas_de_profils_par_utilisateur_677() {
+        let ecran: Vec<u16> = "\\\\.\\DISPLAY1".encode_utf16().chain([0]).collect();
+        let mut v = 7i32;
+        unsafe {
+            assert_eq!(
+                wcs_get_use_per_user_profiles(ecran.as_ptr(), 0x6d6e7472, &mut v),
+                1
+            );
+            assert_eq!(v, 0);
+            assert_eq!(
+                wcs_get_use_per_user_profiles(ecran.as_ptr(), 0, std::ptr::null_mut()),
+                0
+            );
+        }
+    }
 
     #[repr(C)]
     struct Profile {
