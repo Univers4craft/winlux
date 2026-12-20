@@ -701,7 +701,10 @@ mod tests {
                 ),
                 0
             );
-            assert_eq!(String::from_utf16_lossy(&wide_or_empty(out)), "ncalrpc:[OneDriveEp]");
+            assert_eq!(
+                String::from_utf16_lossy(&wide_or_empty(out)),
+                "ncalrpc:[OneDriveEp]"
+            );
             let mut h = 5usize;
             assert_eq!(rpc_binding_from_string_binding_w(out, &mut h), 1703);
             assert_eq!(h, 0);

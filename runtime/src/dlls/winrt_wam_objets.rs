@@ -481,7 +481,15 @@ unsafe fn str_map_drop(base: usize) {
     drop(Box::from_raw(base as *mut StrMap));
 }
 thunks!(StrMap, str_map_qi, str_map_drop, sm_qi, sm_add, sm_rel, 0);
-thunks!(StrMap, str_map_qi, str_map_drop, smi_qi, smi_add, smi_rel, 8);
+thunks!(
+    StrMap,
+    str_map_qi,
+    str_map_drop,
+    smi_qi,
+    smi_add,
+    smi_rel,
+    8
+);
 unsafe extern "win64" fn str_map_class(this: usize, out: *mut usize) -> i32 {
     if smap(this).view {
         class_out(
@@ -662,7 +670,10 @@ unsafe fn str_iter_qi(base: usize, iid: *const u8, out: *mut usize) -> i32 {
         Err(hr) => return hr,
     };
     if iid != kv_iids().iterator && !BASE.contains(&iid) {
-        super::comobj::log_no_interface("IIterator<IKeyValuePair<String, String>>", &iid as *const Guid);
+        super::comobj::log_no_interface(
+            "IIterator<IKeyValuePair<String, String>>",
+            &iid as *const Guid,
+        );
         *out = 0;
         return E_NOINTERFACE;
     }
@@ -673,7 +684,15 @@ unsafe fn str_iter_qi(base: usize, iid: *const u8, out: *mut usize) -> i32 {
 unsafe fn str_iter_drop(base: usize) {
     drop(Box::from_raw(base as *mut StrIter));
 }
-thunks!(StrIter, str_iter_qi, str_iter_drop, sit_qi, sit_add, sit_rel, 0);
+thunks!(
+    StrIter,
+    str_iter_qi,
+    str_iter_drop,
+    sit_qi,
+    sit_add,
+    sit_rel,
+    0
+);
 unsafe extern "win64" fn sit_class(_this: usize, out: *mut usize) -> i32 {
     class_out(
         "Windows.Foundation.Collections.IIterator`1<Windows.Foundation.Collections.IKeyValuePair`2<String, String>>",
@@ -726,7 +745,12 @@ unsafe extern "win64" fn sit_move_next(this: usize, out: *mut u8) -> i32 {
     S_OK
 }
 /// GetMany : jusqu'à `capacity` paires à partir de la courante.
-unsafe extern "win64" fn sit_get_many(this: usize, capacity: u32, items: *mut usize, actual: *mut u32) -> i32 {
+unsafe extern "win64" fn sit_get_many(
+    this: usize,
+    capacity: u32,
+    items: *mut usize,
+    actual: *mut u32,
+) -> i32 {
     if actual.is_null() || (capacity > 0 && items.is_null()) {
         return E_POINTER;
     }
@@ -779,9 +803,20 @@ unsafe fn str_pair_qi(base: usize, iid: *const u8, out: *mut usize) -> i32 {
 unsafe fn str_pair_drop(base: usize) {
     drop(Box::from_raw(base as *mut StrPair));
 }
-thunks!(StrPair, str_pair_qi, str_pair_drop, spr_qi, spr_add, spr_rel, 0);
+thunks!(
+    StrPair,
+    str_pair_qi,
+    str_pair_drop,
+    spr_qi,
+    spr_add,
+    spr_rel,
+    0
+);
 unsafe extern "win64" fn spr_class(_this: usize, out: *mut usize) -> i32 {
-    class_out("Windows.Foundation.Collections.IKeyValuePair`2<String, String>", out)
+    class_out(
+        "Windows.Foundation.Collections.IKeyValuePair`2<String, String>",
+        out,
+    )
 }
 unsafe extern "win64" fn spr_key(this: usize, out: *mut usize) -> i32 {
     hstr_out(&str_pair(this).key, out)
@@ -1446,7 +1481,9 @@ unsafe fn account_qi(base: usize, iid: *const u8, out: *mut usize) -> i32 {
         *out = 0;
         return E_NOINTERFACE;
     };
-    (*(base as *const Account)).refs.fetch_add(1, Ordering::AcqRel);
+    (*(base as *const Account))
+        .refs
+        .fetch_add(1, Ordering::AcqRel);
     *out = target;
     S_OK
 }
@@ -1456,7 +1493,15 @@ unsafe fn account_drop(base: usize) {
     release(a.properties);
 }
 thunks!(Account, account_qi, account_drop, ac_qi, ac_add, ac_rel, 0);
-thunks!(Account, account_qi, account_drop, ac2_qi, ac2_add, ac2_rel, 8);
+thunks!(
+    Account,
+    account_qi,
+    account_drop,
+    ac2_qi,
+    ac2_add,
+    ac2_rel,
+    8
+);
 unsafe fn acc<'a>(this: usize, off: usize) -> &'a Account {
     &*((this - off) as *const Account)
 }
@@ -1549,7 +1594,9 @@ unsafe fn token_response_qi(base: usize, iid: *const u8, out: *mut usize) -> i32
         *out = 0;
         return E_NOINTERFACE;
     }
-    (*(base as *const TokenResponse)).refs.fetch_add(1, Ordering::AcqRel);
+    (*(base as *const TokenResponse))
+        .refs
+        .fetch_add(1, Ordering::AcqRel);
     *out = base;
     S_OK
 }
@@ -1558,7 +1605,15 @@ unsafe fn token_response_drop(base: usize) {
     release(t.account);
     release(t.properties);
 }
-thunks!(TokenResponse, token_response_qi, token_response_drop, tr_qi, tr_add, tr_rel, 0);
+thunks!(
+    TokenResponse,
+    token_response_qi,
+    token_response_drop,
+    tr_qi,
+    tr_add,
+    tr_rel,
+    0
+);
 unsafe fn tresp<'a>(this: usize) -> &'a TokenResponse {
     &*(this as *const TokenResponse)
 }
@@ -1625,7 +1680,15 @@ unsafe fn one_view_drop(base: usize) {
         release(*i);
     }
 }
-thunks!(OneView, one_view_qi, one_view_drop, ov_qi, ov_add, ov_rel, 0);
+thunks!(
+    OneView,
+    one_view_qi,
+    one_view_drop,
+    ov_qi,
+    ov_add,
+    ov_rel,
+    0
+);
 unsafe extern "win64" fn ov_get_at(this: usize, i: u32, out: *mut usize) -> i32 {
     if out.is_null() {
         return E_POINTER;
@@ -1645,11 +1708,19 @@ unsafe extern "win64" fn ov_size(this: usize, out: *mut u32) -> i32 {
     *out = (&*(this as *const OneView)).items.len() as u32;
     S_OK
 }
-unsafe extern "win64" fn ov_index_of(this: usize, v: usize, index: *mut u32, found: *mut u8) -> i32 {
+unsafe extern "win64" fn ov_index_of(
+    this: usize,
+    v: usize,
+    index: *mut u32,
+    found: *mut u8,
+) -> i32 {
     if index.is_null() || found.is_null() {
         return E_POINTER;
     }
-    let pos = (&*(this as *const OneView)).items.iter().position(|&x| v != 0 && x == v);
+    let pos = (&*(this as *const OneView))
+        .items
+        .iter()
+        .position(|&x| v != 0 && x == v);
     *index = pos.unwrap_or(0) as u32;
     *found = pos.is_some() as u8;
     S_OK
@@ -1901,11 +1972,13 @@ mod tests {
             assert_eq!(get_h(pair, 6), "authority");
             assert_eq!(get_h(pair, 7), "https://x/");
             release(pair);
-            let next: unsafe extern "win64" fn(usize, *mut u8) -> i32 = std::mem::transmute(slot(iter, 8));
+            let next: unsafe extern "win64" fn(usize, *mut u8) -> i32 =
+                std::mem::transmute(slot(iter, 8));
             let mut more = 9u8;
             assert_eq!(next(iter, &mut more), S_OK);
             assert_eq!(more, 0);
-            let cur: unsafe extern "win64" fn(usize, *mut usize) -> i32 = std::mem::transmute(slot(iter, 6));
+            let cur: unsafe extern "win64" fn(usize, *mut usize) -> i32 =
+                std::mem::transmute(slot(iter, 6));
             let mut none = 5usize;
             assert_eq!(cur(iter, &mut none), E_BOUNDS);
             release(iter);

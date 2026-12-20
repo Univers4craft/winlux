@@ -78,7 +78,10 @@ fn is_cloud_tag(tag: u32) -> bool {
 /// CfGetPlaceholderStateFromAttributeTag : sans filtre, aucun fichier
 /// n'est un fichier fictif ; CF_PLACEHOLDER_STATE_NO_STATES (0), ou
 /// CF_PLACEHOLDER_STATE_INVALID pour une étiquette du nuage.
-pub unsafe extern "win64" fn cf_get_placeholder_state_from_attribute_tag(_attributes: u32, tag: u32) -> u32 {
+pub unsafe extern "win64" fn cf_get_placeholder_state_from_attribute_tag(
+    _attributes: u32,
+    tag: u32,
+) -> u32 {
     if is_cloud_tag(tag) {
         0xFFFF_FFFF
     } else {
@@ -86,7 +89,10 @@ pub unsafe extern "win64" fn cf_get_placeholder_state_from_attribute_tag(_attrib
     }
 }
 
-pub unsafe extern "win64" fn cf_get_placeholder_state_from_file_info(_info: usize, _class: u32) -> u32 {
+pub unsafe extern "win64" fn cf_get_placeholder_state_from_file_info(
+    _info: usize,
+    _class: u32,
+) -> u32 {
     0
 }
 
@@ -157,7 +163,10 @@ mod tests {
             assert_eq!(cf_get_platform_info(), NOT_SUPPORTED);
             assert_eq!(cf_register_sync_root(), NOT_SUPPORTED);
             assert_eq!(cf_get_placeholder_state_from_attribute_tag(0x20, 0), 0);
-            assert_eq!(cf_get_placeholder_state_from_attribute_tag(0x20, 0x9000_301A), 0xFFFF_FFFF);
+            assert_eq!(
+                cf_get_placeholder_state_from_attribute_tag(0x20, 0x9000_301A),
+                0xFFFF_FFFF
+            );
             assert_eq!(cf_get_win32_handle_from_protected_handle(5), usize::MAX);
         }
         assert_eq!(exports().len(), 35);

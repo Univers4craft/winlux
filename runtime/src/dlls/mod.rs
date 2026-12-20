@@ -250,11 +250,15 @@ pub mod rawinput;
 pub mod redist_dlls;
 pub mod tactile;
 // msvcp140_2 (#2187), rangée avec les autres redistribuables.
+pub mod cldapi;
+pub mod cryptxml;
+pub mod kernel32_differe;
 pub mod mdi;
 pub mod msvcp140_2;
 pub mod msvcp140_eptr;
 pub mod msvcp140_flux;
 pub mod msvcp140_ppl;
+pub mod ntdll_notification;
 pub mod remote_vm;
 pub mod resource;
 pub mod rpcrt4;
@@ -351,26 +355,22 @@ pub mod winrt_package_manager;
 pub mod winrt_ui;
 pub mod winrt_uri;
 pub mod winrt_wam;
-pub mod winrt_wam_objets;
-pub mod winrt_wam_fenetre;
 pub mod winrt_wam_comptes;
+pub mod winrt_wam_fenetre;
+pub mod winrt_wam_objets;
 pub mod winspool;
 pub mod wintab32;
 pub mod wintrust;
-pub mod xmllite;
-pub mod cryptxml;
-pub mod cldapi;
-pub mod kernel32_differe;
-pub mod ntdll_notification;
-pub mod xaml;
 pub mod winusb;
 pub mod wldap32;
 pub mod wpf_native;
 pub mod write_watch;
 pub mod ws2_32;
+pub mod xaml;
 pub mod xaudio2;
 pub mod xdnd;
 pub mod xinput;
+pub mod xmllite;
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -1058,7 +1058,11 @@ fn builtins() -> &'static Vec<Builtin> {
             // Windows.UI.Xaml.dll : couche XAML de Winlux (Forgejo #46, #307).
             Builtin {
                 name: "windows.ui.xaml",
-                exports: xaml::all().into_iter().next().map(|e| e.1).unwrap_or_default(),
+                exports: xaml::all()
+                    .into_iter()
+                    .next()
+                    .map(|e| e.1)
+                    .unwrap_or_default(),
                 handle: 0,
             },
             Builtin {

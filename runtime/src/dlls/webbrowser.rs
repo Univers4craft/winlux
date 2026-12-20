@@ -319,7 +319,10 @@ unsafe fn release_obj(b: &Browser) -> u32 {
         };
         drop(engine);
         let me = b as *const Browser as usize;
-        WITH_ENGINE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, x)| *x != me);
+        WITH_ENGINE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(_, x)| *x != me);
         if hwnd != 0 {
             super::user32::destroy_window(hwnd);
         }
@@ -526,7 +529,10 @@ unsafe fn navigate_web(b: &Browser, url: &str, via: &str) -> Option<i32> {
     let mut s = state(b);
     if s.engine.is_none() {
         s.engine = Some(moteur::Engine::start(hwnd)?);
-        WITH_ENGINE.lock().unwrap_or_else(|e| e.into_inner()).push((hwnd, b as *const Browser as usize));
+        WITH_ENGINE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((hwnd, b as *const Browser as usize));
         if s.edit != 0 {
             super::user32::show_window(s.edit, 0);
         }
@@ -536,7 +542,10 @@ unsafe fn navigate_web(b: &Browser, url: &str, via: &str) -> Option<i32> {
         e.navigate(url);
     }
     drop(s);
-    note(format_args!("{via} « {} » : moteur web", url.split('?').next().unwrap_or("")));
+    note(format_args!(
+        "{via} « {} » : moteur web",
+        url.split('?').next().unwrap_or("")
+    ));
     Some(S_OK)
 }
 
@@ -608,7 +617,10 @@ unsafe fn engine_events(hwnd: usize) {
                     continue;
                 }
                 if !moteur::flag(&ev, "ok") {
-                    note(format_args!("page web : échec ({})", moteur::text(&ev, "error")));
+                    note(format_args!(
+                        "page web : échec ({})",
+                        moteur::text(&ev, "error")
+                    ));
                 }
                 fire_navigation_events(b);
             }
@@ -653,7 +665,11 @@ unsafe fn fire_before_navigate(b: &Browser, url: &str) -> bool {
     for (_, sink) in &sinks {
         com_add_ref(*sink);
         let hr = invoke_event(*sink, 250, args.as_mut_ptr(), 7);
-        note(format_args!("BeforeNavigate2 « {} » : {hr:#x}, annulé {}", url.split('?').next().unwrap_or(""), cancel != 0));
+        note(format_args!(
+            "BeforeNavigate2 « {} » : {hr:#x}, annulé {}",
+            url.split('?').next().unwrap_or(""),
+            cancel != 0
+        ));
         com_release(*sink);
     }
     super::oleaut32::sys_free_string(bstr);
@@ -1074,7 +1090,11 @@ unsafe extern "win64" fn get_LocationName(this: usize, out: *mut usize) -> i32 {
         return E_POINTER;
     }
     let s = state(from(this, SLOT_BROWSER));
-    let t = if s.title.is_empty() { s.url.clone() } else { s.title.clone() };
+    let t = if s.title.is_empty() {
+        s.url.clone()
+    } else {
+        s.title.clone()
+    };
     drop(s);
     let w: Vec<u16> = t.encode_utf16().chain(std::iter::once(0)).collect();
     *out = super::oleaut32::sys_alloc_string(w.as_ptr()) as usize;
@@ -1133,7 +1153,10 @@ unsafe extern "win64" fn close(this: usize, _save: u32) -> i32 {
         (std::mem::take(&mut s.hwnd), s.engine.take())
     };
     drop(engine);
-    WITH_ENGINE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(h, _)| *h != hwnd);
+    WITH_ENGINE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(h, _)| *h != hwnd);
     if hwnd != 0 {
         super::user32::destroy_window(hwnd);
     }
@@ -1159,7 +1182,12 @@ unsafe extern "win64" fn embed_wnd_proc(hwnd: usize, msg: u32, wp: usize, lp: is
             if child != 0 {
                 super::user32::move_window(child, 0, 0, w, h, 1);
             }
-            let b = WITH_ENGINE.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(x, _)| *x == hwnd).map(|(_, b)| *b);
+            let b = WITH_ENGINE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .find(|(x, _)| *x == hwnd)
+                .map(|(_, b)| *b);
             if let Some(b) = b {
                 if let Some(e) = state(&*(b as *const Browser)).engine.as_ref() {
                     e.resize(w, h);

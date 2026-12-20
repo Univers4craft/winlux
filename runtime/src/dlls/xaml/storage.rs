@@ -44,10 +44,16 @@ fn finished(iface: &str, result: Option<Val>, error: i32) -> usize {
         ifaces.push(i);
     }
     if ifaces.len() < 2 {
-        crate::log_warn!("xaml", "opération asynchrone : interface {iface} absente de la table");
+        crate::log_warn!(
+            "xaml",
+            "opération asynchrone : interface {iface} absente de la table"
+        );
     }
     let o = new_object(iface, ifaces, 0);
-    o.set_prop("@status", u32_val(if error < 0 { ERROR } else { COMPLETED }));
+    o.set_prop(
+        "@status",
+        u32_val(if error < 0 { ERROR } else { COMPLETED }),
+    );
     o.set_prop("@error", Val::Raw(error.to_le_bytes().to_vec()));
     if let Some(r) = result {
         o.set_prop("@result", r);
@@ -87,7 +93,8 @@ fn app_dir() -> String {
     let Some(f) = crate::dlls::lookup("kernel32", "GetModuleFileNameW") else {
         return String::new();
     };
-    let f: unsafe extern "win64" fn(usize, *mut u16, u32) -> u32 = unsafe { std::mem::transmute(f) };
+    let f: unsafe extern "win64" fn(usize, *mut u16, u32) -> u32 =
+        unsafe { std::mem::transmute(f) };
     let mut buf = [0u16; 1024];
     let n = unsafe { f(0, buf.as_mut_ptr(), buf.len() as u32) } as usize;
     let s = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
@@ -116,7 +123,8 @@ fn uri_text(uri: usize) -> String {
         return String::new();
     }
     unsafe {
-        let f: unsafe extern "win64" fn(usize, *mut usize) -> i32 = std::mem::transmute(super::vfn(uri, 6));
+        let f: unsafe extern "win64" fn(usize, *mut usize) -> i32 =
+            std::mem::transmute(super::vfn(uri, 6));
         let mut h = 0usize;
         if f(uri, &mut h) < 0 {
             return String::new();
@@ -157,13 +165,15 @@ fn buffer_bytes(p: usize) -> Vec<u8> {
         let Some(ba) = super::query(p, &IID_BUFFER_BYTE_ACCESS) else {
             return Vec::new();
         };
-        let get: unsafe extern "win64" fn(usize, *mut *const u8) -> i32 = std::mem::transmute(super::vfn(ba, 3));
+        let get: unsafe extern "win64" fn(usize, *mut *const u8) -> i32 =
+            std::mem::transmute(super::vfn(ba, 3));
         let mut ptr = std::ptr::null();
         let ok = get(ba, &mut ptr) >= 0;
         super::release(ba);
         // IBuffer.get_Length : sixième entrée (après IInspectable :
         // Capacity, Length).
-        let len_f: unsafe extern "win64" fn(usize, *mut u32) -> i32 = std::mem::transmute(super::vfn(p, 7));
+        let len_f: unsafe extern "win64" fn(usize, *mut u32) -> i32 =
+            std::mem::transmute(super::vfn(p, 7));
         let mut len = 0u32;
         len_f(p, &mut len);
         if !ok || ptr.is_null() {
@@ -238,12 +248,17 @@ pub fn statics(c: &Call, class: &str) -> Option<i32> {
             std::mem::forget(v);
             Some(r)
         }
-        ("Windows.Storage.StorageFile", "GetFileFromPathAsync" | "GetFileFromApplicationUriAsync") => {
+        (
+            "Windows.Storage.StorageFile",
+            "GetFileFromPathAsync" | "GetFileFromApplicationUriAsync",
+        ) => {
             let path = if name == "GetFileFromPathAsync" {
                 // React Native passe « file:///C:\… » : le préfixe est
                 // retiré, le reste est un chemin Windows.
                 let p = c.value(0).text();
-                uri_path(&p).filter(|_| p.to_ascii_lowercase().starts_with("file:")).unwrap_or(p)
+                uri_path(&p)
+                    .filter(|_| p.to_ascii_lowercase().starts_with("file:"))
+                    .unwrap_or(p)
             } else {
                 let u = uri_text(c.raw(0) as usize);
                 match uri_path(&u) {
@@ -255,36 +270,58 @@ pub fn statics(c: &Call, class: &str) -> Option<i32> {
                 }
             };
             let exists = linux(&path).is_file();
-            trace(&format!("StorageFile.{name}(« {path} ») : {}", if exists { "trouvé" } else { "absent" }));
+            trace(&format!(
+                "StorageFile.{name}(« {path} ») : {}",
+                if exists { "trouvé" } else { "absent" }
+            ));
             if !exists {
                 return Some(out_finished(c, n - 1, None, E_FILE_NOT_FOUND));
             }
             let f = new_file(&path);
             // La référence de création passe au résultat de l'opération.
-            Some(out_finished(c, n - 1, Some(Val::Obj(f.default_ptr())), S_OK))
+            Some(out_finished(
+                c,
+                n - 1,
+                Some(Val::Obj(f.default_ptr())),
+                S_OK,
+            ))
         }
-        ("Windows.Storage.FileIO" | "Windows.Storage.PathIO", "ReadBufferAsync" | "ReadTextAsync") => {
+        (
+            "Windows.Storage.FileIO" | "Windows.Storage.PathIO",
+            "ReadBufferAsync" | "ReadTextAsync",
+        ) => {
             let path = if class == "Windows.Storage.PathIO" {
                 Some(c.value(0).text())
             } else {
                 file_path(c.raw(0) as usize)
             };
             let Some(path) = path else {
-                crate::log_warn!("xaml", "{class}.{name} : fichier venu d'ailleurs, non servi");
+                crate::log_warn!(
+                    "xaml",
+                    "{class}.{name} : fichier venu d'ailleurs, non servi"
+                );
                 return Some(out_finished(c, n - 1, None, E_NOTIMPL));
             };
             let data = match read(&path) {
                 Ok(d) => d,
                 Err(e) => return Some(out_finished(c, n - 1, None, e)),
             };
-            trace(&format!("{class}.{name}(« {path} ») : {} octets", data.len()));
+            trace(&format!(
+                "{class}.{name}(« {path} ») : {} octets",
+                data.len()
+            ));
             if name == "ReadTextAsync" {
                 let h = unsafe { super::new_hstring(&utf8_text(&data)) };
                 return Some(out_finished(c, n - 1, Some(Val::Str(h)), S_OK));
             }
             let b = new_buffer(data);
             // La référence de création passe au résultat de l'opération.
-            Some(out_finished(c, n - 1, Some(Val::Obj(b.default_ptr())), S_OK))
+            Some(out_finished(
+                c,
+                n - 1,
+                Some(Val::Obj(b.default_ptr())),
+                S_OK,
+            ))
         }
         ("Windows.Storage.Streams.DataReader", "FromBuffer") => {
             let data = buffer_bytes(c.raw(0) as usize);
@@ -307,18 +344,29 @@ fn new_data_reader(data: Vec<u8>) -> &'static Obj {
 /// Lit `want` octets d'un DataReader et avance.
 fn take(o: &Obj, want: usize) -> Result<Vec<u8>, i32> {
     let mut s = o.state.lock().unwrap_or_else(|e| e.into_inner());
-    let pos = s.props.get("@pos").and_then(|v| v.as_raw_u64()).unwrap_or(0) as usize;
+    let pos = s
+        .props
+        .get("@pos")
+        .and_then(|v| v.as_raw_u64())
+        .unwrap_or(0) as usize;
     let out = match s.props.get("@data") {
         Some(Val::Raw(b)) if pos + want <= b.len() => b[pos..pos + want].to_vec(),
         _ => return Err(E_BOUNDS),
     };
-    s.props.insert("@pos".into(), Val::Raw(((pos + want) as u64).to_le_bytes().to_vec()));
+    s.props.insert(
+        "@pos".into(),
+        Val::Raw(((pos + want) as u64).to_le_bytes().to_vec()),
+    );
     Ok(out)
 }
 
 fn unconsumed(o: &Obj) -> usize {
     let s = o.state.lock().unwrap_or_else(|e| e.into_inner());
-    let pos = s.props.get("@pos").and_then(|v| v.as_raw_u64()).unwrap_or(0) as usize;
+    let pos = s
+        .props
+        .get("@pos")
+        .and_then(|v| v.as_raw_u64())
+        .unwrap_or(0) as usize;
     match s.props.get("@data") {
         Some(Val::Raw(b)) => b.len().saturating_sub(pos),
         _ => 0,
@@ -331,17 +379,25 @@ pub fn instance(c: &Call) -> Option<i32> {
     let iface = c.iface.name;
     let name = c.method.name;
     if iface == "Windows.Foundation.IDeferral" && name == "Complete" {
-        let h = o.state.lock().unwrap_or_else(|e| e.into_inner()).props.remove("@handler");
+        let h = o
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .props
+            .remove("@handler");
         if let Some(Val::Obj(h)) = &h {
             // Invoke() : quatrième entrée du délégué.
             unsafe {
-                let f: unsafe extern "win64" fn(usize) -> i32 = std::mem::transmute(super::vfn(*h, 3));
+                let f: unsafe extern "win64" fn(usize) -> i32 =
+                    std::mem::transmute(super::vfn(*h, 3));
                 f(*h);
             }
         }
         return Some(S_OK);
     }
-    if iface.starts_with("Windows.Foundation.IAsyncOperation`1<") || iface == "Windows.Foundation.IAsyncAction" {
+    if iface.starts_with("Windows.Foundation.IAsyncOperation`1<")
+        || iface == "Windows.Foundation.IAsyncAction"
+    {
         return Some(match name {
             "put_Completed" => {
                 let h = c.raw(0) as usize;
@@ -353,7 +409,8 @@ pub fn instance(c: &Call) -> Option<i32> {
                 let status = o.prop("@status").and_then(|v| v.as_raw_u64()).unwrap_or(1) as u32;
                 // Invoke(asyncInfo, status) : quatrième entrée du délégué.
                 unsafe {
-                    let f: unsafe extern "win64" fn(usize, usize, u32) -> i32 = std::mem::transmute(super::vfn(h, 3));
+                    let f: unsafe extern "win64" fn(usize, usize, u32) -> i32 =
+                        std::mem::transmute(super::vfn(h, 3));
                     f(h, c.this, status);
                 }
                 S_OK
@@ -401,7 +458,12 @@ pub fn instance(c: &Call) -> Option<i32> {
             p.set_prop("ItemDate", Val::Raw(modified.to_le_bytes().to_vec()));
             let n = c.method.params.len();
             // La référence de création passe au résultat de l'opération.
-            Some(out_finished(c, n - 1, Some(Val::Obj(p.default_ptr())), S_OK))
+            Some(out_finished(
+                c,
+                n - 1,
+                Some(Val::Obj(p.default_ptr())),
+                S_OK,
+            ))
         }
         ("Windows.Storage.Streams.DataReader", "get_UnconsumedBufferLength") => {
             Some(c.out_raw(0, &(unconsumed(o) as u32).to_le_bytes()))
@@ -461,8 +523,15 @@ pub fn byte_access(obj: &Obj, slot: usize, f: &super::Frame) -> Option<i32> {
         return Some(crate::dlls::comobj::E_POINTER);
     }
     let mut s = obj.state.lock().unwrap_or_else(|e| e.into_inner());
-    let cap = s.props.get("Capacity").and_then(|v| v.as_raw_u64()).unwrap_or(0) as usize;
-    let data = s.props.entry("@data".into()).or_insert_with(|| Val::Raw(vec![0; cap]));
+    let cap = s
+        .props
+        .get("Capacity")
+        .and_then(|v| v.as_raw_u64())
+        .unwrap_or(0) as usize;
+    let data = s
+        .props
+        .entry("@data".into())
+        .or_insert_with(|| Val::Raw(vec![0; cap]));
     unsafe {
         *out = match data {
             Val::Raw(b) => {

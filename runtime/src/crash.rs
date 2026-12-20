@@ -370,8 +370,19 @@ pub(crate) unsafe fn report(sig: i32, info: *mut libc::siginfo_t, ctx: *mut libc
         // registres (nom de module ou de méthode appelé par un script…).
         if crash_strings_wanted() {
             let g = |r: i32| (*uc).uc_mcontext.gregs[r as usize] as usize;
-            for r in [libc::REG_RBX, libc::REG_RCX, libc::REG_RDX, libc::REG_RSI, libc::REG_RDI,
-                      libc::REG_R8, libc::REG_R9, libc::REG_R12, libc::REG_R13, libc::REG_R14, libc::REG_R15] {
+            for r in [
+                libc::REG_RBX,
+                libc::REG_RCX,
+                libc::REG_RDX,
+                libc::REG_RSI,
+                libc::REG_RDI,
+                libc::REG_R8,
+                libc::REG_R9,
+                libc::REG_R12,
+                libc::REG_R13,
+                libc::REG_R14,
+                libc::REG_R15,
+            ] {
                 write_text_at(g(r), 1);
             }
             let mut at = rsp & !7;
@@ -657,7 +668,9 @@ unsafe fn write_text_at(p: usize, depth: u32) {
     let mut n = 0;
     let mut wide = false;
     'scan: for w in 0..8 {
-        let Some(word) = safe_read(p + w * 8) else { break };
+        let Some(word) = safe_read(p + w * 8) else {
+            break;
+        };
         for b in word.to_le_bytes() {
             if n == 1 && b == 0 && buf[0] != 0 {
                 wide = true;
@@ -708,14 +721,22 @@ unsafe fn write_missing_tls() {
     if teb == 0 {
         return;
     }
-    let Some(array) = safe_read(teb + crate::process::TEB_TLS_POINTER) else { return };
-    let Ok(mods) = crate::loader::MODULES.try_lock() else { return };
+    let Some(array) = safe_read(teb + crate::process::TEB_TLS_POINTER) else {
+        return;
+    };
+    let Ok(mods) = crate::loader::MODULES.try_lock() else {
+        return;
+    };
     for m in mods.iter() {
         let Some(t) = &m.tls else { continue };
         if t.slot >= crate::loader::TLS_MODULE_SLOTS {
             continue;
         }
-        let entry = if array == 0 { None } else { safe_read(array + t.slot * 8) };
+        let entry = if array == 0 {
+            None
+        } else {
+            safe_read(array + t.slot * 8)
+        };
         if entry.unwrap_or(0) == 0 {
             write_literal(b"winlux: TLS absent dans ce fil : ");
             write_literal(m.name.as_bytes());

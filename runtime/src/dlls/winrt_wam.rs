@@ -601,7 +601,13 @@ unsafe extern "win64" fn request_token_account_for_window(
     riid: *const u8,
     out: *mut usize,
 ) -> i32 {
-    token_for_window("RequestTokenWithWebAccountForWindowAsync", hwnd, req, riid, out)
+    token_for_window(
+        "RequestTokenWithWebAccountForWindowAsync",
+        hwnd,
+        req,
+        riid,
+        out,
+    )
 }
 
 /// FindAccountAsync : aucun compte.
@@ -654,7 +660,12 @@ unsafe extern "win64" fn find_provider_user(
 }
 /// FindAllAccountsAsync : les comptes retenus par Winlux (#620), pour
 /// l'application `client` si elle est donnée.
-unsafe fn all_accounts(call: &str, provider: usize, client: Option<String>, out: *mut usize) -> i32 {
+unsafe fn all_accounts(
+    call: &str,
+    provider: usize,
+    client: Option<String>,
+    out: *mut usize,
+) -> i32 {
     use super::winrt_wam_objets as o;
     if provider == 0 || o::provider_info(provider).is_none() {
         return refused(call, out);
@@ -664,7 +675,10 @@ unsafe fn all_accounts(call: &str, provider: usize, client: Option<String>, out:
         note(format!("{call} → aucun compte"));
         return new_op(o::generic().op_find_all, o::no_accounts(), out);
     }
-    note(format!("{call} → {} compte(s) retenu(s) (#620)", saved.len()));
+    note(format!(
+        "{call} → {} compte(s) retenu(s) (#620)",
+        saved.len()
+    ));
     let accounts = saved
         .iter()
         .map(|s| o::new_account(provider, &s.user_id, &s.user_id))
@@ -680,7 +694,10 @@ unsafe fn silent_with_saved(call: &str, request: usize, out: *mut usize) -> bool
     let Some((scope, client)) = o::request_info(request) else {
         return false;
     };
-    let Some(saved) = super::winrt_wam_comptes::list(Some(&client)).into_iter().next() else {
+    let Some(saved) = super::winrt_wam_comptes::list(Some(&client))
+        .into_iter()
+        .next()
+    else {
         return false;
     };
     let provider = o::request_provider(request).unwrap_or(0);
@@ -688,7 +705,11 @@ unsafe fn silent_with_saved(call: &str, request: usize, out: *mut usize) -> bool
     note(format!("{call} → compte retenu, jeton renouvelé (#620)"));
     o::add_ref(provider);
     let job = (op, provider);
-    let scope = if scope.is_empty() { saved.scope.clone() } else { scope };
+    let scope = if scope.is_empty() {
+        saved.scope.clone()
+    } else {
+        scope
+    };
     // L'opération garde une référence pour le fil.
     (*(op as *mut Op)).refs.fetch_add(1, Ordering::AcqRel);
     let started = std::thread::Builder::new()
@@ -741,7 +762,10 @@ unsafe fn silent_with_saved(call: &str, request: usize, out: *mut usize) -> bool
     if !started {
         complete_pending(
             op,
-            o::token_result(o::STATUS_USER_INTERACTION_REQUIRED, "Aucun compte connecté."),
+            o::token_result(
+                o::STATUS_USER_INTERACTION_REQUIRED,
+                "Aucun compte connecté.",
+            ),
         );
         op_release(op as *mut Op);
         o::release(provider);

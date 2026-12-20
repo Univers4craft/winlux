@@ -313,7 +313,10 @@ mod tests {
             let n = normalize_string(2, src.as_ptr(), 4, std::ptr::null_mut(), 0);
             assert_eq!(n, 5);
             assert!(normalize_string(2, src.as_ptr(), 4, out.as_mut_ptr(), 2) < 0);
-            assert_eq!(normalize_string(3, src.as_ptr(), 4, out.as_mut_ptr(), 16), 0);
+            assert_eq!(
+                normalize_string(3, src.as_ptr(), 4, out.as_mut_ptr(), 16),
+                0
+            );
             let ok = w("chemin\\fichier.txt");
             assert_eq!(is_normalized_string(1, ok.as_ptr(), ok.len() as i32), 1);
             assert_eq!(is_normalized_string(1, src.as_ptr(), 4), 0);

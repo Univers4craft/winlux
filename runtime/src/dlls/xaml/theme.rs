@@ -48,6 +48,9 @@ mod tests {
     fn palette_par_mot() {
         assert_eq!(super::color_for("SystemControlTransparentBrush")[0], 0);
         assert_eq!(super::color_for("SystemAccentColorBrush")[3], 0xB5);
-        assert_eq!(super::color_for("TextControlForeground"), [0xFF, 0x20, 0x20, 0x24]);
+        assert_eq!(
+            super::color_for("TextControlForeground"),
+            [0xFF, 0x20, 0x20, 0x24]
+        );
     }
 }

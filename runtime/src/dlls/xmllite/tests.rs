@@ -17,7 +17,12 @@ unsafe extern "win64" fn fs_qi(this: *mut FakeStream, _iid: *const Guid, out: *m
 unsafe extern "win64" fn fs_ref(_this: *mut FakeStream) -> u32 {
     1
 }
-unsafe extern "win64" fn fs_read(this: *mut FakeStream, buf: *mut u8, n: u32, got: *mut u32) -> i32 {
+unsafe extern "win64" fn fs_read(
+    this: *mut FakeStream,
+    buf: *mut u8,
+    n: u32,
+    got: *mut u32,
+) -> i32 {
     let s = &mut *this;
     let k = (n as usize).min(s.data.len() - s.pos);
     std::ptr::copy_nonoverlapping(s.data[s.pos..].as_ptr(), buf, k);
@@ -29,8 +34,15 @@ unsafe extern "win64" fn fs_read(this: *mut FakeStream, buf: *mut u8, n: u32, go
         S_OK
     }
 }
-unsafe extern "win64" fn fs_write(this: *mut FakeStream, buf: *const u8, n: u32, done: *mut u32) -> i32 {
-    (*this).data.extend_from_slice(std::slice::from_raw_parts(buf, n as usize));
+unsafe extern "win64" fn fs_write(
+    this: *mut FakeStream,
+    buf: *const u8,
+    n: u32,
+    done: *mut u32,
+) -> i32 {
+    (*this)
+        .data
+        .extend_from_slice(std::slice::from_raw_parts(buf, n as usize));
     *done = n;
     S_OK
 }
@@ -70,13 +82,17 @@ unsafe fn string_at(obj: usize, index: usize) -> String {
 fn kinds(text: &str) -> Vec<(u32, String, String)> {
     let (nodes, fault) = lecture::parse(text, Options::default());
     assert_eq!(fault, None, "{text}");
-    nodes.into_iter().map(|n| (n.kind, lecture::qualified(&n.prefix, &n.local), n.value)).collect()
+    nodes
+        .into_iter()
+        .map(|n| (n.kind, lecture::qualified(&n.prefix, &n.local), n.value))
+        .collect()
 }
 
 #[test]
 fn xmllite_lit_les_noeuds_d_un_document() {
     use lecture::*;
-    let k = kinds("<?xml version=\"1.0\"?>\r\n<a x='1'><!--c--><b/>t&amp;u<![CDATA[<z>]]><?pi d?></a>");
+    let k =
+        kinds("<?xml version=\"1.0\"?>\r\n<a x='1'><!--c--><b/>t&amp;u<![CDATA[<z>]]><?pi d?></a>");
     assert_eq!(
         k,
         vec![
@@ -105,7 +121,10 @@ fn xmllite_resout_les_espaces_de_noms() {
     assert_eq!(nodes[0].attrs[1].prefix, "xmlns");
     assert_eq!(nodes[0].attrs[1].local, "p");
     let e = &nodes[1];
-    assert_eq!((e.prefix.as_str(), e.local.as_str(), e.ns.as_str()), ("p", "e", "urn:p"));
+    assert_eq!(
+        (e.prefix.as_str(), e.local.as_str(), e.ns.as_str()),
+        ("p", "e", "urn:p")
+    );
     assert!(e.empty);
     assert_eq!(e.depth, 1);
     assert_eq!(e.attrs[0].ns, "urn:p");
@@ -120,7 +139,10 @@ fn xmllite_signale_les_documents_mal_formes() {
     assert_eq!(fault("<a>"), Some(lecture::MX_E_INPUTEND));
     assert_eq!(fault(""), Some(lecture::MX_E_INPUTEND));
     assert_eq!(fault("<a/><b/>"), Some(lecture::WC_E_ROOTELEMENT));
-    assert_eq!(fault("<a x='1' x='2'/>"), Some(lecture::WC_E_UNIQUEATTRIBUTE));
+    assert_eq!(
+        fault("<a x='1' x='2'/>"),
+        Some(lecture::WC_E_UNIQUEATTRIBUTE)
+    );
     assert_eq!(fault("<p:a/>"), Some(lecture::NC_E_UNDECLAREDPREFIX));
     assert_eq!(fault("<a>&nbsp;</a>"), Some(lecture::WC_E_UNDECLAREDENTITY));
     assert_eq!(fault("<!DOCTYPE a><a/>"), Some(lecture::WC_E_DTDPROHIBITED));
@@ -128,7 +150,10 @@ fn xmllite_signale_les_documents_mal_formes() {
         dtd: true,
         fragment: false,
     };
-    assert_eq!(lecture::parse("<!DOCTYPE a SYSTEM 'x.dtd'><a/>", dtd).1, None);
+    assert_eq!(
+        lecture::parse("<!DOCTYPE a SYSTEM 'x.dtd'><a/>", dtd).1,
+        None
+    );
     let frag = Options {
         dtd: false,
         fragment: true,
@@ -141,7 +166,10 @@ fn xmllite_signale_les_documents_mal_formes() {
 
 #[test]
 fn xmllite_decode_utf16_et_marques() {
-    let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("<a>é</a>".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    let utf16: Vec<u8> = [0xFF, 0xFE]
+        .into_iter()
+        .chain("<a>é</a>".encode_utf16().flat_map(u16::to_le_bytes))
+        .collect();
     assert_eq!(lecture::decode(&utf16, false), "<a>é</a>");
     let bare: Vec<u8> = "<a/>".encode_utf16().flat_map(u16::to_le_bytes).collect();
     assert_eq!(lecture::decode(&bare, false), "<a/>");
@@ -153,7 +181,8 @@ fn xmllite_lecteur_com_parcourt_un_flux() {
     unsafe {
         let mut r = 0usize;
         assert_eq!(create_xml_reader(&IID_IXMLREADER, &mut r, 0), S_OK);
-        let mut s = stream(b"<?xml version='1.0' encoding='utf-8'?><cfg v='2'><n>x&lt;y</n><e/></cfg>");
+        let mut s =
+            stream(b"<?xml version='1.0' encoding='utf-8'?><cfg v='2'><n>x&lt;y</n><e/></cfg>");
         let set_input: unsafe extern "win64" fn(usize, usize) -> i32 = call(r, 3);
         assert_eq!(set_input(r, &mut *s as *mut FakeStream as usize), S_OK);
         let read: unsafe extern "win64" fn(usize, *mut u32) -> i32 = call(r, 6);
@@ -244,7 +273,10 @@ fn xmllite_lecteur_rend_l_erreur_au_bon_moment() {
         create_xml_reader(&IID_IXMLREADER, &mut r2, 0);
         let read2: unsafe extern "win64" fn(usize, *mut u32) -> i32 = call(r2, 6);
         assert_eq!(read2(r2, &mut k), 0x8000_FFFFu32 as i32);
-        assert_eq!(create_xml_reader(&IID_IXMLWRITER, &mut r2, 0), E_NOINTERFACE);
+        assert_eq!(
+            create_xml_reader(&IID_IXMLWRITER, &mut r2, 0),
+            E_NOINTERFACE
+        );
     }
 }
 
@@ -255,7 +287,8 @@ fn xmllite_redacteur_ecrit_un_document() {
     x.start_element(None, "root", Some("urn:r")).unwrap();
     x.attribute(None, "v", None, "a\"<b").unwrap();
     x.attribute(Some("xmlns"), "p", None, "urn:p").unwrap();
-    x.element_string(Some("p"), "e", Some("urn:p"), Some("1 & 2")).unwrap();
+    x.element_string(Some("p"), "e", Some("urn:p"), Some("1 & 2"))
+        .unwrap();
     x.start_element(None, "empty", None).unwrap();
     x.end_element().unwrap();
     x.start_element(None, "full", None).unwrap();
@@ -268,14 +301,26 @@ fn xmllite_redacteur_ecrit_un_document() {
          xmlns:p=\"urn:p\"><p:e>1 &amp; 2</p:e><empty /><full></full><!--c--></root>"
     );
     // Hors balise ouvrante, un attribut est refusé.
-    assert_eq!(x.attribute(None, "a", None, "b"), Err(ecriture::WR_E_INVALIDACTION));
+    assert_eq!(
+        x.attribute(None, "a", None, "b"),
+        Err(ecriture::WR_E_INVALIDACTION)
+    );
     assert_eq!(x.end_element(), Err(ecriture::WR_E_INVALIDACTION));
     // Ce qui casserait le balisage est refusé.
-    assert_eq!(x.start_element(None, "a><b", None), Err(ecriture::WC_E_NAMECHARACTER));
+    assert_eq!(
+        x.start_element(None, "a><b", None),
+        Err(ecriture::WC_E_NAMECHARACTER)
+    );
     assert_eq!(x.comment("a--b"), Err(ecriture::E_INVALIDARG));
     assert_eq!(x.comment("a-"), Err(ecriture::E_INVALIDARG));
-    assert_eq!(x.processing_instruction("pi", "x?>y"), Err(ecriture::E_INVALIDARG));
-    assert_eq!(x.doc_type("d", None, Some("a\"b"), None), Err(ecriture::E_INVALIDARG));
+    assert_eq!(
+        x.processing_instruction("pi", "x?>y"),
+        Err(ecriture::E_INVALIDARG)
+    );
+    assert_eq!(
+        x.doc_type("d", None, Some("a\"b"), None),
+        Err(ecriture::E_INVALIDARG)
+    );
 }
 
 #[test]
@@ -302,15 +347,22 @@ fn xmllite_redacteur_com_ecrit_dans_le_flux_et_recopie_un_lecteur() {
         let mut out = stream(b"");
         let set_output: unsafe extern "win64" fn(usize, usize) -> i32 = call(wr, 3);
         let set_prop: unsafe extern "win64" fn(usize, u32, isize) -> i32 = call(wr, 5);
-        let start_el: unsafe extern "win64" fn(usize, *const u16, *const u16, *const u16) -> i32 = call(wr, 27);
+        let start_el: unsafe extern "win64" fn(usize, *const u16, *const u16, *const u16) -> i32 =
+            call(wr, 27);
         let write_node: unsafe extern "win64" fn(usize, usize, i32) -> i32 = call(wr, 20);
         let end_doc: unsafe extern "win64" fn(usize) -> i32 = call(wr, 14);
         // Sans sortie : refus.
         let a = w("a");
-        assert_eq!(start_el(wr, std::ptr::null(), a.as_ptr(), std::ptr::null()), 0x8000_FFFFu32 as i32);
+        assert_eq!(
+            start_el(wr, std::ptr::null(), a.as_ptr(), std::ptr::null()),
+            0x8000_FFFFu32 as i32
+        );
         assert_eq!(set_output(wr, &mut *out as *mut FakeStream as usize), S_OK);
         set_prop(wr, 2, 0); // pas de marque d'ordre des octets
-        assert_eq!(start_el(wr, std::ptr::null(), a.as_ptr(), std::ptr::null()), S_OK);
+        assert_eq!(
+            start_el(wr, std::ptr::null(), a.as_ptr(), std::ptr::null()),
+            S_OK
+        );
 
         let mut r = 0usize;
         create_xml_reader(&IID_IXMLREADER, &mut r, 0);
@@ -319,14 +371,22 @@ fn xmllite_redacteur_com_ecrit_dans_le_flux_et_recopie_un_lecteur() {
         set_input(r, &mut *src as *mut FakeStream as usize);
         assert_eq!(write_node(wr, r, 0), S_OK);
         assert_eq!(end_doc(wr), S_OK);
-        assert_eq!(String::from_utf8_lossy(&out.data), "<a><x k=\"1\"><y>t</y></x></a>");
+        assert_eq!(
+            String::from_utf8_lossy(&out.data),
+            "<a><x k=\"1\"><y>t</y></x></a>"
+        );
 
         // Sortie UTF-16 avec marque, par CreateXmlWriterOutputWithEncodingName.
         let mut out16 = stream(b"");
         let mut wrap = 0usize;
         let name = w("utf-16");
         assert_eq!(
-            create_xml_writer_output_with_encoding_name(&mut *out16 as *mut FakeStream as usize, 0, name.as_ptr(), &mut wrap),
+            create_xml_writer_output_with_encoding_name(
+                &mut *out16 as *mut FakeStream as usize,
+                0,
+                name.as_ptr(),
+                &mut wrap
+            ),
             S_OK
         );
         let mut wr2 = 0usize;
@@ -335,9 +395,21 @@ fn xmllite_redacteur_com_ecrit_dans_le_flux_et_recopie_un_lecteur() {
         assert_eq!(set_output2(wr2, wrap), S_OK);
         let start_doc: unsafe extern "win64" fn(usize, u32) -> i32 = call(wr2, 26);
         start_doc(wr2, 0);
-        let elem_string: unsafe extern "win64" fn(usize, *const u16, *const u16, *const u16, *const u16) -> i32 = call(wr2, 13);
+        let elem_string: unsafe extern "win64" fn(
+            usize,
+            *const u16,
+            *const u16,
+            *const u16,
+            *const u16,
+        ) -> i32 = call(wr2, 13);
         let v = w("é");
-        elem_string(wr2, std::ptr::null(), a.as_ptr(), std::ptr::null(), v.as_ptr());
+        elem_string(
+            wr2,
+            std::ptr::null(),
+            a.as_ptr(),
+            std::ptr::null(),
+            v.as_ptr(),
+        );
         let flush: unsafe extern "win64" fn(usize) -> i32 = call(wr2, 31);
         assert_eq!(flush(wr2), S_OK);
         let text = lecture::decode(&out16.data, false);
@@ -349,7 +421,12 @@ fn xmllite_redacteur_com_ecrit_dans_le_flux_et_recopie_un_lecteur() {
 #[test]
 fn xmllite_exporte_ses_fonctions() {
     let e = exports();
-    for name in ["CreateXmlReader", "CreateXmlWriter", "CreateXmlReaderInputWithEncodingName", "CreateXmlWriterOutputWithEncodingCodePage"] {
+    for name in [
+        "CreateXmlReader",
+        "CreateXmlWriter",
+        "CreateXmlReaderInputWithEncodingName",
+        "CreateXmlWriterOutputWithEncodingCodePage",
+    ] {
         assert!(e.contains_key(name), "{name}");
     }
 }

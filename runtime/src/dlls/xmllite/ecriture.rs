@@ -68,7 +68,8 @@ fn check_name(name: &str) -> W {
     let start_ok = chars
         .next()
         .is_some_and(|c| c.is_alphabetic() || c == '_' || c == ':');
-    let rest_ok = chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '-' | '.' | '\u{B7}'));
+    let rest_ok =
+        chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '-' | '.' | '\u{B7}'));
     if start_ok && rest_ok {
         Ok(())
     } else {
@@ -138,7 +139,10 @@ impl Writer {
     fn flush_ns(&mut self) {
         for (p, u) in std::mem::take(&mut self.pending_ns) {
             self.out.push(' ');
-            self.out.push_str(&qualified(if p.is_empty() { "" } else { "xmlns" }, if p.is_empty() { "xmlns" } else { &p }));
+            self.out.push_str(&qualified(
+                if p.is_empty() { "" } else { "xmlns" },
+                if p.is_empty() { "xmlns" } else { &p },
+            ));
             self.out.push_str("=\"");
             escape(&u, true, &mut self.out);
             self.out.push('"');
@@ -257,7 +261,9 @@ impl Writer {
                 prefix = self
                     .prefix_for(ns)
                     .filter(|p| !p.is_empty())
-                    .unwrap_or_else(|| format!("p{}", self.scope.len() + self.pending_ns.len() + 1));
+                    .unwrap_or_else(|| {
+                        format!("p{}", self.scope.len() + self.pending_ns.len() + 1)
+                    });
             }
             if self.lookup(&prefix) != Some(ns) {
                 self.pending_ns.push((prefix.clone(), ns.to_string()));
@@ -279,7 +285,8 @@ impl Writer {
         };
         if self.in_start && !full {
             self.flush_ns();
-            self.out.push_str(if self.compact_empty { " />" } else { "></" });
+            self.out
+                .push_str(if self.compact_empty { " />" } else { "></" });
             if !self.compact_empty {
                 self.out.push_str(&o.qname);
                 self.out.push('>');
@@ -398,7 +405,13 @@ impl Writer {
         Ok(())
     }
 
-    pub fn doc_type(&mut self, name: &str, pubid: Option<&str>, sysid: Option<&str>, subset: Option<&str>) -> W {
+    pub fn doc_type(
+        &mut self,
+        name: &str,
+        pubid: Option<&str>,
+        sysid: Option<&str>,
+        subset: Option<&str>,
+    ) -> W {
         if name.is_empty() || !self.open.is_empty() {
             return Err(WR_E_INVALIDACTION);
         }

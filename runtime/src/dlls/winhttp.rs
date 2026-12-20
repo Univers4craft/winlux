@@ -1854,19 +1854,50 @@ mod tests {
             let session = open(w("Winlux test").as_ptr(), 1, null(), null(), 0);
             assert_ne!(session, 0);
             let size = std::mem::size_of::<ProxyInfo>() as u32;
-            let direct = ProxyInfo { access: 1, proxy: null(), bypass: null() };
-            assert_eq!(set_option(session, 38, (&direct as *const ProxyInfo).cast(), size), 1);
+            let direct = ProxyInfo {
+                access: 1,
+                proxy: null(),
+                bypass: null(),
+            };
+            assert_eq!(
+                set_option(session, 38, (&direct as *const ProxyInfo).cast(), size),
+                1
+            );
             let connection = connect(session, w("127.0.0.1").as_ptr(), 80, 0);
             assert_ne!(connection, 0);
-            let request = open_request(connection, w("GET").as_ptr(), w("/").as_ptr(), null(), null(), null(), 0);
+            let request = open_request(
+                connection,
+                w("GET").as_ptr(),
+                w("/").as_ptr(),
+                null(),
+                null(),
+                null(),
+                0,
+            );
             assert_ne!(request, 0);
-            assert_eq!(set_option(request, 38, (&direct as *const ProxyInfo).cast(), size), 1);
-            let nomme = ProxyInfo { access: 3, proxy: w("proxy:8080").as_ptr(), bypass: null() };
-            assert_eq!(set_option(request, 38, (&nomme as *const ProxyInfo).cast(), size), 0);
+            assert_eq!(
+                set_option(request, 38, (&direct as *const ProxyInfo).cast(), size),
+                1
+            );
+            let nomme = ProxyInfo {
+                access: 3,
+                proxy: w("proxy:8080").as_ptr(),
+                bypass: null(),
+            };
+            assert_eq!(
+                set_option(request, 38, (&nomme as *const ProxyInfo).cast(), size),
+                0
+            );
             assert_eq!(crate::process::last_error(), 50);
-            assert_eq!(set_option(request, 38, (&direct as *const ProxyInfo).cast(), 4), 0);
+            assert_eq!(
+                set_option(request, 38, (&direct as *const ProxyInfo).cast(), 4),
+                0
+            );
             assert_eq!(crate::process::last_error(), 87);
-            assert_eq!(set_option(connection, 38, (&direct as *const ProxyInfo).cast(), size), 0);
+            assert_eq!(
+                set_option(connection, 38, (&direct as *const ProxyInfo).cast(), size),
+                0
+            );
             assert_eq!(crate::process::last_error(), 12018);
             // Forgejo #458 : pas de certificat client sur la requête.
             assert_eq!(set_option(request, 47, null(), 0), 1);

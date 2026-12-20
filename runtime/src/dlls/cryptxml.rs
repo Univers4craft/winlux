@@ -60,7 +60,11 @@ pub unsafe extern "win64" fn crypt_xml_get_struct(_handle: usize, out: *mut usiz
     CRYPT_XML_E_HANDLE
 }
 
-pub unsafe extern "win64" fn crypt_xml_verify_signature(_signature: usize, _key: usize, _flags: u32) -> i32 {
+pub unsafe extern "win64" fn crypt_xml_verify_signature(
+    _signature: usize,
+    _key: usize,
+    _flags: u32,
+) -> i32 {
     CRYPT_XML_E_HANDLE
 }
 

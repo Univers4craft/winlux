@@ -91,7 +91,8 @@ pub fn notify(reason: u32, full_name: &str, base_name: &str, base: usize, size: 
     };
     for (_, function, context) in list {
         unsafe {
-            let f: unsafe extern "win64" fn(u32, *const LoadedData, usize) = std::mem::transmute(function);
+            let f: unsafe extern "win64" fn(u32, *const LoadedData, usize) =
+                std::mem::transmute(function);
             f(reason, &data, context);
         }
     }
@@ -123,11 +124,26 @@ mod tests {
     fn avis_de_chargement_de_dll() {
         unsafe {
             let mut cookie = 0usize;
-            assert_eq!(ldr_register_dll_notification(1, on_dll as usize, 7, &mut cookie), STATUS_INVALID_PARAMETER);
-            assert_eq!(ldr_register_dll_notification(0, on_dll as usize, 7, &mut cookie), STATUS_SUCCESS);
-            notify(REASON_LOADED, "C:\\x\\essai.dll", "essai.dll", 0x1000, 0x2000);
+            assert_eq!(
+                ldr_register_dll_notification(1, on_dll as usize, 7, &mut cookie),
+                STATUS_INVALID_PARAMETER
+            );
+            assert_eq!(
+                ldr_register_dll_notification(0, on_dll as usize, 7, &mut cookie),
+                STATUS_SUCCESS
+            );
+            notify(
+                REASON_LOADED,
+                "C:\\x\\essai.dll",
+                "essai.dll",
+                0x1000,
+                0x2000,
+            );
             assert_eq!(ldr_unregister_dll_notification(cookie), STATUS_SUCCESS);
-            assert_eq!(ldr_unregister_dll_notification(cookie), STATUS_INVALID_PARAMETER);
+            assert_eq!(
+                ldr_unregister_dll_notification(cookie),
+                STATUS_INVALID_PARAMETER
+            );
             notify(REASON_LOADED, "C:\\x\\autre.dll", "autre.dll", 0x3000, 0x10);
         }
         let seen = SEEN.lock().unwrap();

@@ -16,7 +16,12 @@ static FACTORIES: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
 
 /// Fabrique déjà créée de `class`, sans en créer.
 pub(super) fn existing_factory(class: &str) -> Option<usize> {
-    FACTORIES.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(class).copied()
+    FACTORIES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()?
+        .get(class)
+        .copied()
 }
 
 pub fn factory(class: &str, ifaces: Vec<usize>) -> usize {
@@ -66,7 +71,8 @@ pub fn extra_iface(obj: &Obj, iid: &Guid) -> Option<usize> {
         && (*iid == IID_XAML_SOURCE_NATIVE || *iid == IID_XAML_SOURCE_NATIVE2);
     let core = obj.class == "Windows.UI.Core.CoreWindow" && *iid == IID_CORE_WINDOW_INTEROP;
     let weak = *iid == crate::dlls::weak_ref::IID_IWEAK_REFERENCE_SOURCE;
-    let bytes = obj.class == "Windows.Storage.Streams.Buffer" && *iid == super::storage::IID_BUFFER_BYTE_ACCESS;
+    let bytes = obj.class == "Windows.Storage.Streams.Buffer"
+        && *iid == super::storage::IID_BUFFER_BYTE_ACCESS;
     (source || core || weak || bytes).then(|| obj.opaque_ptr(iid))
 }
 
@@ -134,7 +140,9 @@ pub fn native_call(obj: &Obj, iid: &Guid, slot: usize, f: &super::Frame) -> Opti
         let control = obj.weak.get_or_init(|| {
             crate::dlls::weak_ref::WeakControl::new(obj.default_ptr(), vtable_qi, obj.refs())
         });
-        return Some(unsafe { crate::dlls::weak_ref::get_weak_reference(control, f.int(1) as *mut usize) });
+        return Some(unsafe {
+            crate::dlls::weak_ref::get_weak_reference(control, f.int(1) as *mut usize)
+        });
     }
     let hwnd_of = || obj.prop("@hwnd").and_then(|v| v.as_raw_u64()).unwrap_or(0) as usize;
     if *iid == IID_CORE_WINDOW_INTEROP {
@@ -176,7 +184,10 @@ pub fn native_call(obj: &Obj, iid: &Guid, slot: usize, f: &super::Frame) -> Opti
             }
             obj.set_prop("@hwnd", Val::Raw((h as u64).to_le_bytes().to_vec()));
             super::render::attach(h, obj.default_ptr());
-            crate::log_info!("xaml", "îlot XAML attaché : fenêtre {h:#x} dans {parent:#x}");
+            crate::log_info!(
+                "xaml",
+                "îlot XAML attaché : fenêtre {h:#x} dans {parent:#x}"
+            );
             S_OK
         }
         // get_WindowHandle(HWND*)
@@ -217,7 +228,9 @@ pub(super) fn dependency_property(class: &str, name: &str) -> usize {
 /// Enfants visuels d'un objet du moteur : sa collection `Children`, ou son
 /// `Content`.
 pub(super) fn visual_children(p: usize) -> Vec<Val> {
-    let Some(o) = (unsafe { super::engine_obj(p) }) else { return Vec::new() };
+    let Some(o) = (unsafe { super::engine_obj(p) }) else {
+        return Vec::new();
+    };
     if let Some(Val::Obj(ch)) = o.prop("Children") {
         if let Some(co) = unsafe { super::obj_of(ch) } {
             let st = co.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -251,11 +264,16 @@ pub(super) fn fire(o: &Obj, name: &str, iface: &str, args_class: &str) {
         args.set_prop("OriginalSource", Val::Obj(sender));
     }
     if super::trace_on() {
-        eprintln!("winlux[xaml] {name} → {} ({} gestionnaire(s))", o.class, handlers.len());
+        eprintln!(
+            "winlux[xaml] {name} → {} ({} gestionnaire(s))",
+            o.class,
+            handlers.len()
+        );
     }
     for h in handlers {
         unsafe {
-            let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 = std::mem::transmute(super::vfn(h, 3));
+            let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 =
+                std::mem::transmute(super::vfn(h, 3));
             f(h, sender, args.default_ptr());
             super::release(h);
         }
@@ -269,7 +287,9 @@ pub(super) fn fire(o: &Obj, name: &str, iface: &str, args_class: &str) {
 /// Lance `Loaded` (RoutedEventHandler.Invoke(sender, RoutedEventArgs))
 /// sur un élément et ses enfants qui ne l'ont pas encore reçu.
 fn fire_loaded(p: usize, depth: u32) {
-    let Some(o) = (unsafe { super::engine_obj(p) }) else { return };
+    let Some(o) = (unsafe { super::engine_obj(p) }) else {
+        return;
+    };
     if depth > 64 || o.prop("@loaded").is_some() {
         return;
     }
@@ -283,11 +303,16 @@ fn fire_loaded(p: usize, depth: u32) {
             args.set_prop("OriginalSource", Val::Obj(sender));
         }
         if super::trace_on() {
-            eprintln!("winlux[xaml] Loaded → {} ({} gestionnaire(s))", o.class, handlers.len());
+            eprintln!(
+                "winlux[xaml] Loaded → {} ({} gestionnaire(s))",
+                o.class,
+                handlers.len()
+            );
         }
         for h in handlers {
             unsafe {
-                let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 = std::mem::transmute(super::vfn(h, 3));
+                let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 =
+                    std::mem::transmute(super::vfn(h, 3));
                 f(h, sender, args.default_ptr());
                 super::release(h);
             }
@@ -315,7 +340,10 @@ fn xaml_root(source: &Obj) -> usize {
         return r;
     }
     let r = new_instance("Windows.UI.Xaml.XamlRoot", 0);
-    let hwnd = source.prop("@hwnd").and_then(|v| v.as_raw_u64()).unwrap_or(0) as usize;
+    let hwnd = source
+        .prop("@hwnd")
+        .and_then(|v| v.as_raw_u64())
+        .unwrap_or(0) as usize;
     let (w, h) = crate::dlls::gui::window_client_rect(hwnd)
         .filter(|r| r.right > r.left)
         .map(|r| ((r.right - r.left) as f32, (r.bottom - r.top) as f32))
@@ -323,7 +351,10 @@ fn xaml_root(source: &Obj) -> usize {
     let mut size = w.to_le_bytes().to_vec();
     size.extend_from_slice(&h.to_le_bytes());
     r.set_prop("Size", Val::Raw(size));
-    r.set_prop("RasterizationScale", Val::Raw(1.0f64.to_le_bytes().to_vec()));
+    r.set_prop(
+        "RasterizationScale",
+        Val::Raw(1.0f64.to_le_bytes().to_vec()),
+    );
     r.set_prop("IsHostVisible", Val::Raw(vec![1]));
     let p = r.default_ptr();
     source.set_prop("@root", Val::Obj(p));
@@ -344,17 +375,28 @@ fn display_information() -> usize {
     let w = crate::dlls::user32::get_system_metrics(0).max(1) as u32;
     let h = crate::dlls::user32::get_system_metrics(1).max(1) as u32;
     o.set_prop("ScreenWidthInRawPixels", Val::Raw(w.to_le_bytes().to_vec()));
-    o.set_prop("ScreenHeightInRawPixels", Val::Raw(h.to_le_bytes().to_vec()));
+    o.set_prop(
+        "ScreenHeightInRawPixels",
+        Val::Raw(h.to_le_bytes().to_vec()),
+    );
     o.set_prop("LogicalDpi", Val::Raw(96.0f32.to_le_bytes().to_vec()));
     o.set_prop("RawDpiX", Val::Raw(96.0f32.to_le_bytes().to_vec()));
     o.set_prop("RawDpiY", Val::Raw(96.0f32.to_le_bytes().to_vec()));
     o.set_prop("ResolutionScale", Val::Raw(100u32.to_le_bytes().to_vec()));
-    o.set_prop("RawPixelsPerViewPixel", Val::Raw(1.0f64.to_le_bytes().to_vec()));
+    o.set_prop(
+        "RawPixelsPerViewPixel",
+        Val::Raw(1.0f64.to_le_bytes().to_vec()),
+    );
     // DisplayOrientations.Landscape = 1.
     o.set_prop("CurrentOrientation", Val::Raw(1u32.to_le_bytes().to_vec()));
     o.set_prop("NativeOrientation", Val::Raw(1u32.to_le_bytes().to_vec()));
     let p = o.default_ptr();
-    match DI.compare_exchange(0, p, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire) {
+    match DI.compare_exchange(
+        0,
+        p,
+        std::sync::atomic::Ordering::AcqRel,
+        std::sync::atomic::Ordering::Acquire,
+    ) {
         Ok(_) => p,
         Err(other) => {
             unsafe { super::release(p) };
@@ -437,21 +479,29 @@ fn factory_call(c: &Call, class: &str) -> i32 {
     }
     // Statiques : événements routés (UIElement.PointerPressedEvent…), un
     // objet par nom, comme les propriétés de dépendance.
-    if let Some(ev) = name.strip_prefix("get_").and_then(|p| p.strip_suffix("Event")) {
+    if let Some(ev) = name
+        .strip_prefix("get_")
+        .and_then(|p| p.strip_suffix("Event"))
+    {
         if params.len() == 1 && params[0].ty == "Windows.UI.Xaml.RoutedEvent" {
             let p = routed_event(class, ev);
             unsafe { super::add_ref(p) };
             return c.out_obj(0, p);
         }
     }
-    if let Some(dp) = name.strip_prefix("get_").and_then(|p| p.strip_suffix("Property")) {
+    if let Some(dp) = name
+        .strip_prefix("get_")
+        .and_then(|p| p.strip_suffix("Property"))
+    {
         if params.len() == 1 {
             let p = dependency_property(class, dp);
             unsafe { super::add_ref(p) };
             return c.out_obj(0, p);
         }
     }
-    statics(c, class).or_else(|| attached(c, class)).unwrap_or_else(|| generic(c))
+    statics(c, class)
+        .or_else(|| attached(c, class))
+        .unwrap_or_else(|| generic(c))
 }
 
 /// Valeur emballée (IPropertyValue, une référence) d'un paramètre de type
@@ -507,7 +557,10 @@ fn attached(c: &Call, class: &str) -> Option<i32> {
     let t = table::get();
     let cl = t.classes.get(class)?;
     let getter = format!("get_{prop}Property");
-    let known = cl.statics.iter().any(|i| t.iface(i).is_some_and(|i| i.methods.iter().any(|m| m.name == getter)));
+    let known = cl.statics.iter().any(|i| {
+        t.iface(i)
+            .is_some_and(|i| i.methods.iter().any(|m| m.name == getter))
+    });
     if !known {
         return None;
     }
@@ -553,7 +606,10 @@ fn created(class: &str, o: &'static Obj, c: &Call, args: usize) {
     }
     // InputScopeName(nameValue) (Forgejo #477).
     if class == "Windows.UI.Xaml.Input.InputScopeName" {
-        o.set_prop("NameValue", Val::Raw((c.raw(0) as u32).to_le_bytes().to_vec()));
+        o.set_prop(
+            "NameValue",
+            Val::Raw((c.raw(0) as u32).to_le_bytes().to_vec()),
+        );
         return;
     }
     // Deferral(handler) : IDeferralFactory est la fabrique d'activation de
@@ -657,14 +713,21 @@ fn statics(c: &Call, class: &str) -> Option<i32> {
                     Some(r)
                 }
                 None => {
-                    crate::log_warn!("xaml", "XamlReader.Load : balisage non lu « {} »", text.chars().take(300).collect::<String>());
+                    crate::log_warn!(
+                        "xaml",
+                        "XamlReader.Load : balisage non lu « {} »",
+                        text.chars().take(300).collect::<String>()
+                    );
                     Some(0x8000_4005u32 as i32) // E_FAIL
                 }
             }
         }
         // Pair d'automatisation d'un élément : un objet par élément, gardé
         // sur lui (Forgejo #477).
-        ("Windows.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer", "FromElement" | "CreatePeerForElement") => {
+        (
+            "Windows.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer",
+            "FromElement" | "CreatePeerForElement",
+        ) => {
             let el = c.raw(0) as usize;
             let Some(o) = (unsafe { super::engine_obj(el) }) else {
                 return Some(c.out(1, None));
@@ -672,7 +735,10 @@ fn statics(c: &Call, class: &str) -> Option<i32> {
             if let Some(v) = o.prop("@peer").filter(|v| v.as_obj() != 0) {
                 return Some(c.out_obj(1, v.as_obj()));
             }
-            let peer = new_instance("Windows.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer", 0);
+            let peer = new_instance(
+                "Windows.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer",
+                0,
+            );
             // Pas de référence du pair vers son élément : pas de cycle.
             o.set_prop("@peer", Val::Obj(peer.default_ptr()));
             Some(c.out_obj(1, peer.default_ptr()))
@@ -701,7 +767,12 @@ fn statics(c: &Call, class: &str) -> Option<i32> {
             super::colors::named(&n[4..]).map(|argb| c.out_raw(0, &argb))
         }
         ("Windows.UI.ColorHelper", "FromArgb") => {
-            let argb = [c.raw(0) as u8, c.raw(1) as u8, c.raw(2) as u8, c.raw(3) as u8];
+            let argb = [
+                c.raw(0) as u8,
+                c.raw(1) as u8,
+                c.raw(2) as u8,
+                c.raw(3) as u8,
+            ];
             Some(c.out_raw(4, &argb))
         }
         // Rect vide : X et Y à +∞, largeur et hauteur à −∞ (Learn,
@@ -730,7 +801,12 @@ fn statics(c: &Call, class: &str) -> Option<i32> {
         ("Windows.UI.Xaml.Media.VisualTreeHelper", "DisconnectChildrenRecursive") => Some(S_OK),
         ("Windows.UI.Xaml.RectHelper", "get_Empty") => {
             let mut b = Vec::with_capacity(16);
-            for v in [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY] {
+            for v in [
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ] {
                 b.extend_from_slice(&v.to_le_bytes());
             }
             Some(c.out_raw(0, &b))
@@ -754,17 +830,30 @@ fn statics(c: &Call, class: &str) -> Option<i32> {
             }
             Some(c.out_obj(0, w))
         }
-        ("Windows.Globalization.ApplicationLanguages", "get_Languages" | "get_ManifestLanguages" | "GetLanguagesForUser") => {
+        (
+            "Windows.Globalization.ApplicationLanguages",
+            "get_Languages" | "get_ManifestLanguages" | "GetLanguagesForUser",
+        ) => {
             // Une seule langue : celle de la session (GetUserDefaultLocaleName).
             let t = table::get();
-            let ifaces = ["Windows.Foundation.Collections.IVectorView`1<HSTRING>",
-                "Windows.Foundation.Collections.IIterable`1<HSTRING>"]
-                .iter()
-                .filter_map(|n| t.iface_by_name.get(*n).copied())
-                .collect();
-            let v = super::new_object("Windows.Foundation.Collections.IVectorView`1<HSTRING>", ifaces, 0);
+            let ifaces = [
+                "Windows.Foundation.Collections.IVectorView`1<HSTRING>",
+                "Windows.Foundation.Collections.IIterable`1<HSTRING>",
+            ]
+            .iter()
+            .filter_map(|n| t.iface_by_name.get(*n).copied())
+            .collect();
+            let v = super::new_object(
+                "Windows.Foundation.Collections.IVectorView`1<HSTRING>",
+                ifaces,
+                0,
+            );
             let tag = crate::intl::locale::current().name;
-            v.state.lock().unwrap_or_else(|e| e.into_inner()).items.push(Val::Str(unsafe { super::new_hstring(tag) }));
+            v.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .items
+                .push(Val::Str(unsafe { super::new_hstring(tag) }));
             let out = c.method.params.len() - 1;
             let r = c.out_obj(out, v.default_ptr());
             unsafe { super::release(v.default_ptr()) };
@@ -842,9 +931,23 @@ fn builtin_default(class: &str, name: &str) -> Option<usize> {
     let mut cl = t.classes.get(class);
     let mut code = None;
     while let (Some(c), None) = (cl, code) {
-        let instance = c.ifaces.iter().filter_map(|i| t.iface(i)).flat_map(|i| i.methods.iter()).find(|m| m.name == getter);
-        let stat = c.statics.iter().filter_map(|i| t.iface(i)).flat_map(|i| i.methods.iter()).find(|m| m.name == static_getter);
-        code = instance.or(stat).and_then(|m| m.params.last()).filter(|p| p.dir == b'<').map(|p| p.code);
+        let instance = c
+            .ifaces
+            .iter()
+            .filter_map(|i| t.iface(i))
+            .flat_map(|i| i.methods.iter())
+            .find(|m| m.name == getter);
+        let stat = c
+            .statics
+            .iter()
+            .filter_map(|i| t.iface(i))
+            .flat_map(|i| i.methods.iter())
+            .find(|m| m.name == static_getter);
+        code = instance
+            .or(stat)
+            .and_then(|m| m.params.last())
+            .filter(|p| p.dir == b'<')
+            .map(|p| p.code);
         cl = t.classes.get(c.base);
     }
     let text = match (code?, name) {
@@ -917,7 +1020,10 @@ fn dp_set(o: &'static Obj, dp: usize, new: Option<Val>) {
     // La propriété simple du même nom (put_X, get_X) suit : SetValue et
     // put_X, ClearValue et get_X parlent de la même valeur ; un type valeur
     // emballé y est gardé déballé (Forgejo #492).
-    let name = unsafe { super::obj_of(dp) }.and_then(|d| d.prop("Name")).map(|v| v.text()).unwrap_or_default();
+    let name = unsafe { super::obj_of(dp) }
+        .and_then(|d| d.prop("Name"))
+        .map(|v| v.text())
+        .unwrap_or_default();
     let plain = new.as_ref().map(|v| match v {
         Val::Obj(p) if *p != 0 => unbox_raw(*p).map(Val::Raw).unwrap_or_else(|| v.clone_val()),
         _ => v.clone_val(),
@@ -1008,7 +1114,9 @@ fn dependency_object(c: &Call) -> Option<i32> {
             let ah = f32::from_bits((avail >> 32) as u32) as f64;
             let pad = match o.prop("Padding") {
                 Some(Val::Raw(ref b)) if b.len() >= 32 => {
-                    let f = |i: usize| f64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]));
+                    let f = |i: usize| {
+                        f64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]))
+                    };
                     (f(0) + f(2), f(1) + f(3))
                 }
                 _ => (0.0, 0.0),
@@ -1094,23 +1202,48 @@ fn dependency_object(c: &Call) -> Option<i32> {
         // dessin ; React Native mesure ainsi ses vues (UIManager.measure)
         // avant de lancer l'action d'un bouton (Forgejo #531).
         ("Windows.UI.Xaml.IUIElement", "TransformToVisual") => {
-            let from = super::render::area_of(o).map(|a| (a[0], a[1])).unwrap_or((0.0, 0.0));
-            let to = unsafe { super::engine_obj(c.raw(0) as usize) }.and_then(super::render::area_of).map(|a| (a[0], a[1])).unwrap_or((0.0, 0.0));
+            let from = super::render::area_of(o)
+                .map(|a| (a[0], a[1]))
+                .unwrap_or((0.0, 0.0));
+            let to = unsafe { super::engine_obj(c.raw(0) as usize) }
+                .and_then(super::render::area_of)
+                .map(|a| (a[0], a[1]))
+                .unwrap_or((0.0, 0.0));
             let t = new_instance("Windows.UI.Xaml.Media.MatrixTransform", 0);
-            t.set_prop("@offset", Val::Raw([from.0 - to.0, from.1 - to.1].iter().flat_map(|v| v.to_le_bytes()).collect()));
+            t.set_prop(
+                "@offset",
+                Val::Raw(
+                    [from.0 - to.0, from.1 - to.1]
+                        .iter()
+                        .flat_map(|v| v.to_le_bytes())
+                        .collect(),
+                ),
+            );
             let r = c.out_obj(1, t.default_ptr());
             t.release_self();
             Some(r)
         }
-        ("Windows.UI.Xaml.Media.IGeneralTransform", "TransformPoint" | "TryTransform" | "TransformBounds") => {
+        (
+            "Windows.UI.Xaml.Media.IGeneralTransform",
+            "TransformPoint" | "TryTransform" | "TransformBounds",
+        ) => {
             let (dx, dy) = match o.prop("@offset") {
-                Some(Val::Raw(ref b)) if b.len() == 16 => {
-                    (f64::from_le_bytes(b[0..8].try_into().unwrap_or([0; 8])), f64::from_le_bytes(b[8..16].try_into().unwrap_or([0; 8])))
-                }
+                Some(Val::Raw(ref b)) if b.len() == 16 => (
+                    f64::from_le_bytes(b[0..8].try_into().unwrap_or([0; 8])),
+                    f64::from_le_bytes(b[8..16].try_into().unwrap_or([0; 8])),
+                ),
                 _ => (0.0, 0.0),
             };
-            let Val::Raw(ref b) = c.value(0) else { return Some(0x8000_4005u32 as i32) };
-            let f = |i: usize| f32::from_le_bytes(b.get(i * 4..i * 4 + 4).and_then(|s| s.try_into().ok()).unwrap_or([0; 4]));
+            let Val::Raw(ref b) = c.value(0) else {
+                return Some(0x8000_4005u32 as i32);
+            };
+            let f = |i: usize| {
+                f32::from_le_bytes(
+                    b.get(i * 4..i * 4 + 4)
+                        .and_then(|s| s.try_into().ok())
+                        .unwrap_or([0; 4]),
+                )
+            };
             let mut out = Vec::with_capacity(b.len());
             out.extend_from_slice(&((f(0) as f64 + dx) as f32).to_le_bytes());
             out.extend_from_slice(&((f(1) as f64 + dy) as f32).to_le_bytes());
@@ -1123,23 +1256,33 @@ fn dependency_object(c: &Call) -> Option<i32> {
         }
         // Capture du pointeur : toujours accordée (Forgejo #509).
         ("Windows.UI.Xaml.IUIElement", "CapturePointer") => Some(c.out_raw(1, &[1])),
-        ("Windows.UI.Xaml.IUIElement", "ReleasePointerCapture" | "ReleasePointerCaptures") => Some(S_OK),
+        ("Windows.UI.Xaml.IUIElement", "ReleasePointerCapture" | "ReleasePointerCaptures") => {
+            Some(S_OK)
+        }
         // Point courant du pointeur, relatif à `relativeTo` (sa zone au
         // dernier dessin), sinon à l'îlot.
         ("Windows.UI.Xaml.Input.IPointerRoutedEventArgs", "GetCurrentPoint") => {
             let pos = match o.prop("@pos") {
-                Some(Val::Raw(ref b)) if b.len() == 16 => {
-                    (f64::from_le_bytes(b[0..8].try_into().unwrap_or([0; 8])), f64::from_le_bytes(b[8..16].try_into().unwrap_or([0; 8])))
-                }
+                Some(Val::Raw(ref b)) if b.len() == 16 => (
+                    f64::from_le_bytes(b[0..8].try_into().unwrap_or([0; 8])),
+                    f64::from_le_bytes(b[8..16].try_into().unwrap_or([0; 8])),
+                ),
                 _ => (0.0, 0.0),
             };
-            let origin = unsafe { super::engine_obj(c.raw(0) as usize) }.and_then(super::render::area_of).map(|a| (a[0], a[1])).unwrap_or((0.0, 0.0));
-            let pressed = matches!(o.prop("@pressed"), Some(Val::Raw(ref b)) if b.first() == Some(&1));
+            let origin = unsafe { super::engine_obj(c.raw(0) as usize) }
+                .and_then(super::render::area_of)
+                .map(|a| (a[0], a[1]))
+                .unwrap_or((0.0, 0.0));
+            let pressed =
+                matches!(o.prop("@pressed"), Some(Val::Raw(ref b)) if b.first() == Some(&1));
             let props = new_instance("Windows.UI.Input.PointerPointProperties", 0);
             props.set_prop("IsLeftButtonPressed", Val::Raw(vec![pressed as u8]));
             props.set_prop("IsPrimary", Val::Raw(vec![1]));
             // PointerUpdateKind : LeftButtonPressed = 1, LeftButtonReleased = 2.
-            props.set_prop("PointerUpdateKind", Val::Raw((if pressed { 1u32 } else { 2 }).to_le_bytes().to_vec()));
+            props.set_prop(
+                "PointerUpdateKind",
+                Val::Raw((if pressed { 1u32 } else { 2 }).to_le_bytes().to_vec()),
+            );
             let device = new_instance("Windows.Devices.Input.PointerDevice", 0);
             device.set_prop("PointerDeviceType", Val::Raw(2u32.to_le_bytes().to_vec()));
             let pt = new_instance("Windows.UI.Input.PointerPoint", 0);
@@ -1150,7 +1293,10 @@ fn dependency_object(c: &Call) -> Option<i32> {
             pt.set_prop("PointerId", Val::Raw(1u32.to_le_bytes().to_vec()));
             pt.set_prop("IsInContact", Val::Raw(vec![pressed as u8]));
             static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-            let us = START.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64;
+            let us = START
+                .get_or_init(std::time::Instant::now)
+                .elapsed()
+                .as_micros() as u64;
             pt.set_prop("Timestamp", Val::Raw(us.to_le_bytes().to_vec()));
             pt.set_prop("Properties", Val::Obj(props.default_ptr()));
             pt.set_prop("PointerDevice", Val::Obj(device.default_ptr()));
@@ -1173,7 +1319,11 @@ fn dependency_object(c: &Call) -> Option<i32> {
             let key = format!("@re:{:x}", unsafe { super::identity(c.raw(0) as usize) });
             let h = c.raw(1) as usize;
             let mut s = o.state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(i) = s.events.iter().position(|e| e.1 == key && unsafe { super::identity(e.2) == super::identity(h) }) {
+            if let Some(i) = s
+                .events
+                .iter()
+                .position(|e| e.1 == key && unsafe { super::identity(e.2) == super::identity(h) })
+            {
                 let (_, _, old) = s.events.remove(i);
                 drop(s);
                 unsafe { super::release(old) };
@@ -1216,8 +1366,13 @@ fn instance(c: &Call) -> Option<i32> {
         return Some(c.out(0, v.as_ref()));
     }
     // Taille calculée par la mise en page de l'îlot (render::layout).
-    if matches!(c.method.name, "get_ActualWidth" | "get_ActualHeight") && c.method.params.len() == 1 {
-        let key = if c.method.name == "get_ActualWidth" { "@aw" } else { "@ah" };
+    if matches!(c.method.name, "get_ActualWidth" | "get_ActualHeight") && c.method.params.len() == 1
+    {
+        let key = if c.method.name == "get_ActualWidth" {
+            "@aw"
+        } else {
+            "@ah"
+        };
         let v = o.prop(key).and_then(|v| v.as_f64()).unwrap_or(0.0);
         return Some(c.out_raw(0, &v.to_le_bytes()));
     }
@@ -1241,20 +1396,27 @@ fn instance(c: &Call) -> Option<i32> {
         ("Windows.UI.Core.CoreDispatcher", "get_HasThreadAccess") => {
             let mine = crate::dlls::coremessaging::current_thread();
             let owner = o.prop("@thread").and_then(|v| match v {
-                Val::Raw(ref b) if b.len() == 4 => Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+                Val::Raw(ref b) if b.len() == 4 => {
+                    Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                }
                 _ => None,
             });
             Some(c.out_raw(0, &[(owner == Some(mine)) as u8]))
         }
         ("Windows.UI.Core.CoreDispatcher", "RunAsync" | "TryRunAsync") => {
             let owner = match o.prop("@thread") {
-                Some(Val::Raw(ref b)) if b.len() == 4 => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                Some(Val::Raw(ref b)) if b.len() == 4 => {
+                    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+                }
                 _ => return Some(E_NOTIMPL),
             };
             let handler = c.raw(1) as usize;
             let posted = unsafe { crate::dlls::coremessaging::post_to_thread(owner, handler) };
             if !posted {
-                crate::log_warn!("xaml", "CoreDispatcher.RunAsync : file du thread {owner} introuvable");
+                crate::log_warn!(
+                    "xaml",
+                    "CoreDispatcher.RunAsync : file du thread {owner} introuvable"
+                );
             }
             if c.method.name == "TryRunAsync" {
                 // IAsyncOperation<bool> : pas encore d'objet ; le délégué

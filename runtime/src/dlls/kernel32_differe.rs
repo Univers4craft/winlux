@@ -62,7 +62,11 @@ unsafe extern "win64" fn unresolved() -> usize {
 
 /// DelayLoadFailureHook(dll, proc) : adresse de la fonction de repli.
 pub unsafe extern "win64" fn delay_load_failure_hook(dll: *const u8, proc: *const u8) -> usize {
-    let dll = if dll.is_null() { String::new() } else { cstr(dll as usize) };
+    let dll = if dll.is_null() {
+        String::new()
+    } else {
+        cstr(dll as usize)
+    };
     // `proc` est un nom, ou un ordinal (pointeur < 0x10000).
     let proc = if (proc as usize) < 0x10000 {
         format!("#{}", proc as usize)
@@ -140,8 +144,16 @@ pub unsafe extern "win64" fn resolve_delay_loaded_api(
             "loader",
             "ResolveDelayLoadedAPI : {}!{} {}",
             cstr(dll_at),
-            if by_name { cstr(proc) } else { format!("#{proc}") },
-            if reason == DLI_FAIL_LOAD_LIB { "DLL introuvable" } else { "fonction introuvable" }
+            if by_name {
+                cstr(proc)
+            } else {
+                format!("#{proc}")
+            },
+            if reason == DLI_FAIL_LOAD_LIB {
+                "DLL introuvable"
+            } else {
+                "fonction introuvable"
+            }
         );
         if dll_hook != 0 {
             let mut info = DelayLoadInfo {
@@ -192,7 +204,9 @@ mod tests {
     #[test]
     fn resolution_differee_d_une_fonction_de_kernel32() {
         let mut img = vec![0u8; 512];
-        let put32 = |img: &mut Vec<u8>, at: usize, v: u32| img[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        let put32 = |img: &mut Vec<u8>, at: usize, v: u32| {
+            img[at..at + 4].copy_from_slice(&v.to_le_bytes())
+        };
         // Descripteur à 0 : attributs RVA, nom 64, module 96, IAT 128, INT 160.
         put32(&mut img, 0, 1);
         put32(&mut img, 4, 64);
@@ -207,12 +221,26 @@ mod tests {
         img[242..262].copy_from_slice(b"FonctionInexistante\0");
         let base = img.as_mut_ptr() as usize;
         unsafe {
-            let f = resolve_delay_loaded_api(base, base as *const u32, 0, 0, (base + 128) as *mut usize, 0);
+            let f = resolve_delay_loaded_api(
+                base,
+                base as *const u32,
+                0,
+                0,
+                (base + 128) as *mut usize,
+                0,
+            );
             assert_ne!(f, 0);
             assert_eq!(std::ptr::read_unaligned((base + 128) as *const usize), f);
             assert_ne!(std::ptr::read_unaligned((base + 96) as *const usize), 0);
             // Introuvable : la fonction de repli, jamais 0.
-            let g = resolve_delay_loaded_api(base, base as *const u32, 0, 0, (base + 136) as *mut usize, 0);
+            let g = resolve_delay_loaded_api(
+                base,
+                base as *const u32,
+                0,
+                0,
+                (base + 136) as *mut usize,
+                0,
+            );
             assert_eq!(g, unresolved as *const () as usize);
         }
     }

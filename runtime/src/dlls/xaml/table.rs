@@ -176,10 +176,7 @@ pub fn get() -> &'static Table {
                 "M" if f.len() >= 2 => {
                     let params = parse_params(f.get(2).copied().unwrap_or(""));
                     match cur {
-                        Cur::Iface(i) => t.ifaces[i].methods.push(Method {
-                            name: f[1],
-                            params,
-                        }),
+                        Cur::Iface(i) => t.ifaces[i].methods.push(Method { name: f[1], params }),
                         Cur::Delegate(d) => {
                             if let Some(e) = t.delegates.get_mut(d) {
                                 e.1 = params;
@@ -239,7 +236,8 @@ pub fn get() -> &'static Table {
                 params: parse_params("<o:Object"),
             }],
         });
-        t.iface_by_name.insert(super::classes::ACTIVATION_FACTORY, idx);
+        t.iface_by_name
+            .insert(super::classes::ACTIVATION_FACTORY, idx);
         t.iface_by_iid.insert(iid, idx);
         t
     })
@@ -282,7 +280,10 @@ mod tests {
     fn table_xaml_lisible() {
         let t = get();
         let app = t.iface("Windows.UI.Xaml.IApplicationFactory").unwrap();
-        assert_eq!(app.iid, parse_guid("{93BBE361-BE5A-4EE3-B4A3-95118DC97A89}").unwrap());
+        assert_eq!(
+            app.iid,
+            parse_guid("{93BBE361-BE5A-4EE3-B4A3-95118DC97A89}").unwrap()
+        );
         let m = &app.methods[0];
         assert_eq!(m.name, "CreateInstance");
         assert_eq!(m.params.len(), 3);

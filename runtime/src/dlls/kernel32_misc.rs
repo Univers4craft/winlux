@@ -1238,7 +1238,10 @@ pub unsafe extern "win64" fn app_policy_get_thread_initialization_type(
 /// `AppPolicyGetWindowingModel` (appmodel.h, Learn) : un programme de
 /// bureau non empaqueté a le modèle `AppPolicyWindowingModel_ClassicDesktop`
 /// (2). Jeton ou pointeur nul : ERROR_INVALID_PARAMETER (Forgejo #38).
-pub unsafe extern "win64" fn app_policy_get_windowing_model(process_token: usize, policy: *mut u32) -> u32 {
+pub unsafe extern "win64" fn app_policy_get_windowing_model(
+    process_token: usize,
+    policy: *mut u32,
+) -> u32 {
     if process_token == 0 || policy.is_null() {
         return 87;
     }

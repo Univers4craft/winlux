@@ -28,16 +28,34 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 use super::audio_com::VTable;
-use super::comobj::{guid, log_no_interface, Guid, E_INVALIDARG, E_NOINTERFACE, E_POINTER, IID_IUNKNOWN, S_FALSE, S_OK};
+use super::comobj::{
+    guid, log_no_interface, Guid, E_INVALIDARG, E_NOINTERFACE, E_POINTER, IID_IUNKNOWN, S_FALSE,
+    S_OK,
+};
 use ecriture::Writer;
 use lecture::{Node, Options};
 
 const E_UNEXPECTED: i32 = 0x8000_FFFFu32 as i32;
 
-pub const IID_IXMLREADER: Guid = guid(0x7279_FC81, 0x709D, 0x4095, [0xB6, 0x3D, 0x69, 0xFE, 0x4B, 0x0D, 0x90, 0x30]);
-pub const IID_IXMLWRITER: Guid = guid(0x7279_FC88, 0x709D, 0x4095, [0xB6, 0x3D, 0x69, 0xFE, 0x4B, 0x0D, 0x90, 0x30]);
+pub const IID_IXMLREADER: Guid = guid(
+    0x7279_FC81,
+    0x709D,
+    0x4095,
+    [0xB6, 0x3D, 0x69, 0xFE, 0x4B, 0x0D, 0x90, 0x30],
+);
+pub const IID_IXMLWRITER: Guid = guid(
+    0x7279_FC88,
+    0x709D,
+    0x4095,
+    [0xB6, 0x3D, 0x69, 0xFE, 0x4B, 0x0D, 0x90, 0x30],
+);
 const IID_ISTREAM: Guid = guid(0x0000_000C, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
-const IID_ISEQUENTIALSTREAM: Guid = guid(0x0C73_3A30, 0x2A1C, 0x11CE, [0xAD, 0xE5, 0x00, 0xAA, 0x00, 0x44, 0x77, 0x3D]);
+const IID_ISEQUENTIALSTREAM: Guid = guid(
+    0x0C73_3A30,
+    0x2A1C,
+    0x11CE,
+    [0xAD, 0xE5, 0x00, 0xAA, 0x00, 0x44, 0x77, 0x3D],
+);
 
 // ── Appels COM sur les objets du programme ─────────────────────────
 
@@ -59,7 +77,8 @@ unsafe fn release(p: usize) {
 
 /// IStream ou ISequentialStream de `p`, avec une référence.
 unsafe fn stream_of(p: usize) -> Option<usize> {
-    let qi: unsafe extern "win64" fn(usize, *const Guid, *mut usize) -> i32 = std::mem::transmute(method(p, 0));
+    let qi: unsafe extern "win64" fn(usize, *const Guid, *mut usize) -> i32 =
+        std::mem::transmute(method(p, 0));
     for iid in [IID_ISTREAM, IID_ISEQUENTIALSTREAM] {
         let mut s = 0usize;
         if qi(p, &iid, &mut s) >= 0 && s != 0 {
@@ -71,7 +90,8 @@ unsafe fn stream_of(p: usize) -> Option<usize> {
 
 /// Lit tout le flux (ISequentialStream::Read).
 unsafe fn read_all(stream: usize) -> Result<Vec<u8>, i32> {
-    let read: unsafe extern "win64" fn(usize, *mut u8, u32, *mut u32) -> i32 = std::mem::transmute(method(stream, 3));
+    let read: unsafe extern "win64" fn(usize, *mut u8, u32, *mut u32) -> i32 =
+        std::mem::transmute(method(stream, 3));
     let mut out = Vec::new();
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -89,7 +109,8 @@ unsafe fn read_all(stream: usize) -> Result<Vec<u8>, i32> {
 
 /// ISequentialStream::Write de tout `data`.
 unsafe fn write_all(stream: usize, data: &[u8]) -> i32 {
-    let write: unsafe extern "win64" fn(usize, *const u8, u32, *mut u32) -> i32 = std::mem::transmute(method(stream, 4));
+    let write: unsafe extern "win64" fn(usize, *const u8, u32, *mut u32) -> i32 =
+        std::mem::transmute(method(stream, 4));
     let mut done = 0usize;
     while done < data.len() {
         let mut n = 0u32;
@@ -129,7 +150,10 @@ fn not_served(what: &str) {
 /// Encodage demandé par nom (`utf-8`, `utf-16`, `unicode`…) : UTF-16 ?
 fn utf16_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    if !matches!(n.as_str(), "utf-8" | "utf8" | "utf-16" | "utf-16le" | "unicode" | "ucs-2") {
+    if !matches!(
+        n.as_str(),
+        "utf-8" | "utf8" | "utf-16" | "utf-16le" | "unicode" | "ucs-2"
+    ) {
         not_served(&format!("l'encodage {name} (UTF-8 utilisé)"));
     }
     matches!(n.as_str(), "utf-16" | "utf-16le" | "unicode" | "ucs-2")
@@ -148,7 +172,11 @@ struct Wrap {
     base: String,
 }
 
-static WRAP_VT: VTable<3> = VTable([wrap_qi as *const (), wrap_add_ref as *const (), wrap_release as *const ()]);
+static WRAP_VT: VTable<3> = VTable([
+    wrap_qi as *const (),
+    wrap_add_ref as *const (),
+    wrap_release as *const (),
+]);
 
 unsafe extern "win64" fn wrap_qi(this: *mut Wrap, iid: *const Guid, out: *mut usize) -> i32 {
     if out.is_null() {
@@ -214,7 +242,12 @@ pub unsafe extern "win64" fn create_xml_reader_input_with_encoding_code_page(
     base: *const u16,
     out: *mut usize,
 ) -> i32 {
-    new_wrap(stream, code_page == 1200, wstr(base).unwrap_or_default(), out)
+    new_wrap(
+        stream,
+        code_page == 1200,
+        wstr(base).unwrap_or_default(),
+        out,
+    )
 }
 
 pub unsafe extern "win64" fn create_xml_reader_input_with_encoding_name(
@@ -279,7 +312,8 @@ impl ReaderState {
     }
 
     fn attr(&self) -> Option<&lecture::Attr> {
-        self.node().and_then(|n| self.attr.and_then(|a| n.attrs.get(a)))
+        self.node()
+            .and_then(|n| self.attr.and_then(|a| n.attrs.get(a)))
     }
 
     fn reset_input(&mut self) {
@@ -338,10 +372,20 @@ impl ReaderState {
     /// Préfixe, local, espace, valeur du nœud ou de l'attribut courant.
     fn names(&self) -> (String, String, String, String) {
         if let Some(a) = self.attr() {
-            return (a.prefix.clone(), a.local.clone(), a.ns.clone(), a.value.clone());
+            return (
+                a.prefix.clone(),
+                a.local.clone(),
+                a.ns.clone(),
+                a.value.clone(),
+            );
         }
         match self.node() {
-            Some(n) => (n.prefix.clone(), n.local.clone(), n.ns.clone(), n.value.clone()),
+            Some(n) => (
+                n.prefix.clone(),
+                n.local.clone(),
+                n.ns.clone(),
+                n.value.clone(),
+            ),
             None => Default::default(),
         }
     }
@@ -549,7 +593,11 @@ unsafe extern "win64" fn r_move_to_next_attribute(this: *mut Reader) -> i32 {
     }
 }
 
-unsafe extern "win64" fn r_move_to_attribute_by_name(this: *mut Reader, local: *const u16, ns: *const u16) -> i32 {
+unsafe extern "win64" fn r_move_to_attribute_by_name(
+    this: *mut Reader,
+    local: *const u16,
+    ns: *const u16,
+) -> i32 {
     let Some(local) = wstr(local) else {
         return E_INVALIDARG;
     };
@@ -578,31 +626,51 @@ unsafe extern "win64" fn r_move_to_element(this: *mut Reader) -> i32 {
     }
 }
 
-unsafe extern "win64" fn r_get_qualified_name(this: *mut Reader, out: *mut *const u16, len: *mut u32) -> i32 {
+unsafe extern "win64" fn r_get_qualified_name(
+    this: *mut Reader,
+    out: *mut *const u16,
+    len: *mut u32,
+) -> i32 {
     let mut st = (*this).lock();
     let (p, l, _, _) = st.names();
     st.give(&lecture::qualified(&p, &l), out, len)
 }
 
-unsafe extern "win64" fn r_get_namespace_uri(this: *mut Reader, out: *mut *const u16, len: *mut u32) -> i32 {
+unsafe extern "win64" fn r_get_namespace_uri(
+    this: *mut Reader,
+    out: *mut *const u16,
+    len: *mut u32,
+) -> i32 {
     let mut st = (*this).lock();
     let (_, _, ns, _) = st.names();
     st.give(&ns, out, len)
 }
 
-unsafe extern "win64" fn r_get_local_name(this: *mut Reader, out: *mut *const u16, len: *mut u32) -> i32 {
+unsafe extern "win64" fn r_get_local_name(
+    this: *mut Reader,
+    out: *mut *const u16,
+    len: *mut u32,
+) -> i32 {
     let mut st = (*this).lock();
     let (_, l, _, _) = st.names();
     st.give(&l, out, len)
 }
 
-unsafe extern "win64" fn r_get_prefix(this: *mut Reader, out: *mut *const u16, len: *mut u32) -> i32 {
+unsafe extern "win64" fn r_get_prefix(
+    this: *mut Reader,
+    out: *mut *const u16,
+    len: *mut u32,
+) -> i32 {
     let mut st = (*this).lock();
     let (p, _, _, _) = st.names();
     st.give(&p, out, len)
 }
 
-unsafe extern "win64" fn r_get_value(this: *mut Reader, out: *mut *const u16, len: *mut u32) -> i32 {
+unsafe extern "win64" fn r_get_value(
+    this: *mut Reader,
+    out: *mut *const u16,
+    len: *mut u32,
+) -> i32 {
     let mut st = (*this).lock();
     let (_, _, _, v) = st.names();
     let u: Vec<u16> = v.encode_utf16().collect();
@@ -610,7 +678,12 @@ unsafe extern "win64" fn r_get_value(this: *mut Reader, out: *mut *const u16, le
     st.give_units(u[from..].to_vec(), out, len)
 }
 
-unsafe extern "win64" fn r_read_value_chunk(this: *mut Reader, buf: *mut u16, size: u32, read: *mut u32) -> i32 {
+unsafe extern "win64" fn r_read_value_chunk(
+    this: *mut Reader,
+    buf: *mut u16,
+    size: u32,
+    read: *mut u32,
+) -> i32 {
     if buf.is_null() || read.is_null() {
         return E_INVALIDARG;
     }
@@ -629,7 +702,11 @@ unsafe extern "win64" fn r_read_value_chunk(this: *mut Reader, buf: *mut u16, si
     }
 }
 
-unsafe extern "win64" fn r_get_base_uri(this: *mut Reader, out: *mut *const u16, len: *mut u32) -> i32 {
+unsafe extern "win64" fn r_get_base_uri(
+    this: *mut Reader,
+    out: *mut *const u16,
+    len: *mut u32,
+) -> i32 {
     let mut st = (*this).lock();
     let base = st.base.clone();
     st.give(&base, out, len)
@@ -641,7 +718,8 @@ unsafe extern "win64" fn r_is_default(_this: *mut Reader) -> i32 {
 
 unsafe extern "win64" fn r_is_empty_element(this: *mut Reader) -> i32 {
     let st = (*this).lock();
-    st.node().is_some_and(|n| n.kind == lecture::ELEMENT && n.empty && st.attr.is_none()) as i32
+    st.node()
+        .is_some_and(|n| n.kind == lecture::ELEMENT && n.empty && st.attr.is_none()) as i32
 }
 
 unsafe fn position(this: *mut Reader, out: *mut u32, line: bool) -> i32 {
@@ -691,7 +769,11 @@ unsafe extern "win64" fn r_is_eof(this: *mut Reader) -> i32 {
     ((*this).lock().read_state == 3) as i32
 }
 
-pub unsafe extern "win64" fn create_xml_reader(iid: *const Guid, out: *mut usize, _malloc: usize) -> i32 {
+pub unsafe extern "win64" fn create_xml_reader(
+    iid: *const Guid,
+    out: *mut usize,
+    _malloc: usize,
+) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
@@ -729,7 +811,11 @@ impl WriterState {
         let text = std::mem::take(&mut self.w.out);
         let mut bytes = Vec::new();
         if self.bom && !self.wrote_bom && !text.is_empty() {
-            bytes.extend_from_slice(if self.utf16 { &[0xFF, 0xFE][..] } else { &[0xEF, 0xBB, 0xBF][..] });
+            bytes.extend_from_slice(if self.utf16 {
+                &[0xFF, 0xFE][..]
+            } else {
+                &[0xEF, 0xBB, 0xBF][..]
+            });
             self.wrote_bom = true;
         }
         if self.utf16 {
@@ -746,7 +832,13 @@ impl WriterState {
     fn reset_output(&mut self) {
         self.flush();
         unsafe { release(self.stream) };
-        let keep = (self.w.indent, self.w.omit_declaration, self.w.compact_empty, self.bom, self.conformance);
+        let keep = (
+            self.w.indent,
+            self.w.omit_declaration,
+            self.w.compact_empty,
+            self.bom,
+            self.conformance,
+        );
         *self = WriterState::default();
         self.w.indent = keep.0;
         self.w.omit_declaration = keep.1;
@@ -925,7 +1017,11 @@ unsafe extern "win64" fn w_write_chars(this: *mut XmlWriter, text: *const u16, n
     if text.is_null() && n > 0 {
         return E_INVALIDARG;
     }
-    let t = if n == 0 { String::new() } else { String::from_utf16_lossy(std::slice::from_raw_parts(text, n as usize)) };
+    let t = if n == 0 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(std::slice::from_raw_parts(text, n as usize))
+    };
     with(this, |w| w.string(&t))
 }
 
@@ -943,7 +1039,9 @@ unsafe extern "win64" fn w_write_doc_type(
 ) -> i32 {
     let n = wstr(name).unwrap_or_default();
     let (p, s, sub) = (wstr(pubid), wstr(sysid), wstr(subset));
-    with(this, |w| w.doc_type(&n, p.as_deref(), s.as_deref(), sub.as_deref()))
+    with(this, |w| {
+        w.doc_type(&n, p.as_deref(), s.as_deref(), sub.as_deref())
+    })
 }
 
 unsafe extern "win64" fn w_write_element_string(
@@ -957,7 +1055,9 @@ unsafe extern "win64" fn w_write_element_string(
     let Some(l) = wstr(local) else {
         return E_INVALIDARG;
     };
-    with(this, |w| w.element_string(p.as_deref(), &l, n.as_deref(), v.as_deref()))
+    with(this, |w| {
+        w.element_string(p.as_deref(), &l, n.as_deref(), v.as_deref())
+    })
 }
 
 unsafe extern "win64" fn w_write_end_document(this: *mut XmlWriter) -> i32 {
@@ -1015,12 +1115,22 @@ fn write_one(w: &mut Writer, n: &Node, attrs_from: usize) -> ecriture::W {
         COMMENT => w.comment(&n.value),
         PROCESSING_INSTRUCTION => w.processing_instruction(&n.local, &n.value),
         DOCUMENT_TYPE => {
-            let get = |k: &str| n.attrs.iter().find(|a| a.local == k).map(|a| a.value.as_str());
+            let get = |k: &str| {
+                n.attrs
+                    .iter()
+                    .find(|a| a.local == k)
+                    .map(|a| a.value.as_str())
+            };
             let sub = (!n.value.is_empty()).then_some(n.value.as_str());
             w.doc_type(&n.local, get("PUBLIC"), get("SYSTEM"), sub)
         }
         XML_DECLARATION => {
-            let standalone = match n.attrs.iter().find(|a| a.local == "standalone").map(|a| a.value.as_str()) {
+            let standalone = match n
+                .attrs
+                .iter()
+                .find(|a| a.local == "standalone")
+                .map(|a| a.value.as_str())
+            {
                 Some("yes") => 1,
                 Some("no") => 2,
                 _ => 0,
@@ -1094,15 +1204,27 @@ unsafe fn copy_from(this: *mut XmlWriter, reader: usize, deep: bool) -> i32 {
     })
 }
 
-unsafe extern "win64" fn w_write_node(this: *mut XmlWriter, reader: usize, _default_attrs: i32) -> i32 {
+unsafe extern "win64" fn w_write_node(
+    this: *mut XmlWriter,
+    reader: usize,
+    _default_attrs: i32,
+) -> i32 {
     copy_from(this, reader, true)
 }
 
-unsafe extern "win64" fn w_write_node_shallow(this: *mut XmlWriter, reader: usize, _default_attrs: i32) -> i32 {
+unsafe extern "win64" fn w_write_node_shallow(
+    this: *mut XmlWriter,
+    reader: usize,
+    _default_attrs: i32,
+) -> i32 {
     copy_from(this, reader, false)
 }
 
-unsafe extern "win64" fn w_write_attributes(this: *mut XmlWriter, reader: usize, _default_attrs: i32) -> i32 {
+unsafe extern "win64" fn w_write_attributes(
+    this: *mut XmlWriter,
+    reader: usize,
+    _default_attrs: i32,
+) -> i32 {
     let Some(r) = reader_of(reader) else {
         not_served("WriteAttributes depuis un lecteur étranger");
         return E_INVALIDARG;
@@ -1116,7 +1238,11 @@ unsafe extern "win64" fn w_write_attributes(this: *mut XmlWriter, reader: usize,
         (n.attrs[from.min(n.attrs.len())..].to_vec(), n.kind)
     };
     if kind != lecture::ELEMENT {
-        return if kind == lecture::XML_DECLARATION { S_OK } else { E_UNEXPECTED };
+        return if kind == lecture::XML_DECLARATION {
+            S_OK
+        } else {
+            E_UNEXPECTED
+        };
     }
     with(this, |w| {
         for a in &attrs {
@@ -1126,13 +1252,21 @@ unsafe extern "win64" fn w_write_attributes(this: *mut XmlWriter, reader: usize,
     })
 }
 
-unsafe extern "win64" fn w_write_processing_instruction(this: *mut XmlWriter, name: *const u16, text: *const u16) -> i32 {
+unsafe extern "win64" fn w_write_processing_instruction(
+    this: *mut XmlWriter,
+    name: *const u16,
+    text: *const u16,
+) -> i32 {
     let n = wstr(name).unwrap_or_default();
     let t = wstr(text).unwrap_or_default();
     with(this, |w| w.processing_instruction(&n, &t))
 }
 
-unsafe extern "win64" fn w_write_qualified_name(this: *mut XmlWriter, local: *const u16, ns: *const u16) -> i32 {
+unsafe extern "win64" fn w_write_qualified_name(
+    this: *mut XmlWriter,
+    local: *const u16,
+    ns: *const u16,
+) -> i32 {
     let Some(l) = wstr(local).filter(|l| !l.is_empty()) else {
         return E_INVALIDARG;
     };
@@ -1149,7 +1283,11 @@ unsafe extern "win64" fn w_write_raw_chars(this: *mut XmlWriter, text: *const u1
     if text.is_null() && n > 0 {
         return E_INVALIDARG;
     }
-    let t = if n == 0 { String::new() } else { String::from_utf16_lossy(std::slice::from_raw_parts(text, n as usize)) };
+    let t = if n == 0 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(std::slice::from_raw_parts(text, n as usize))
+    };
     with(this, |w| w.raw(&t))
 }
 
@@ -1157,7 +1295,12 @@ unsafe extern "win64" fn w_write_start_document(this: *mut XmlWriter, standalone
     with(this, |w| w.start_document(standalone))
 }
 
-unsafe extern "win64" fn w_write_start_element(this: *mut XmlWriter, prefix: *const u16, local: *const u16, ns: *const u16) -> i32 {
+unsafe extern "win64" fn w_write_start_element(
+    this: *mut XmlWriter,
+    prefix: *const u16,
+    local: *const u16,
+    ns: *const u16,
+) -> i32 {
     let (p, n) = (wstr(prefix), wstr(ns));
     let Some(l) = wstr(local) else {
         return E_INVALIDARG;
@@ -1170,7 +1313,11 @@ unsafe extern "win64" fn w_write_string(this: *mut XmlWriter, text: *const u16) 
     with(this, |w| w.string(&t))
 }
 
-unsafe extern "win64" fn w_write_surrogate_char_entity(this: *mut XmlWriter, low: u16, high: u16) -> i32 {
+unsafe extern "win64" fn w_write_surrogate_char_entity(
+    this: *mut XmlWriter,
+    low: u16,
+    high: u16,
+) -> i32 {
     with(this, |w| w.surrogate_char_entity(low, high))
 }
 
@@ -1187,7 +1334,11 @@ unsafe extern "win64" fn w_flush(this: *mut XmlWriter) -> i32 {
     st.flush()
 }
 
-pub unsafe extern "win64" fn create_xml_writer(iid: *const Guid, out: *mut usize, _malloc: usize) -> i32 {
+pub unsafe extern "win64" fn create_xml_writer(
+    iid: *const Guid,
+    out: *mut usize,
+    _malloc: usize,
+) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }

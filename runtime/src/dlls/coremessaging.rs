@@ -938,7 +938,9 @@ mod tests {
     }
 
     unsafe extern "win64" fn tick_relance(this: usize, sender: usize, _args: usize) -> i32 {
-        (*(this as *mut Handler)).calls.fetch_add(1, Ordering::AcqRel);
+        (*(this as *mut Handler))
+            .calls
+            .fetch_add(1, Ordering::AcqRel);
         t_put_interval(sender, 500_000)
     }
     static TICK_VTBL: VTable<4> = VTable([
@@ -973,7 +975,10 @@ mod tests {
                 calls: AtomicU32::new(0),
             };
             let mut token = 0i64;
-            assert_eq!(t_add_tick(t, &h as *const Handler as usize, &mut token), S_OK);
+            assert_eq!(
+                t_add_tick(t, &h as *const Handler as usize, &mut token),
+                S_OK
+            );
             assert_eq!(t_start(t), S_OK);
             let id = (*(t as *mut Timer)).id;
             let hwnd = (*(*(t as *mut Timer)).queue).hwnd;

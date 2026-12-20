@@ -128,7 +128,9 @@ pub(crate) fn post(body: &str) -> Result<Reply, String> {
     if let Some(mut i) = child.stdin.take() {
         let _ = i.write_all(body.as_bytes());
     }
-    let out = child.wait_with_output().map_err(|e| format!("curl : {e}"))?;
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("curl : {e}"))?;
     read_reply(&String::from_utf8_lossy(&out.stdout))
 }
 
@@ -259,11 +261,19 @@ mod tests {
             "client_id=abc&refresh_token=M.R&grant_type=refresh_token&redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf&scope=s%3A%3Ax"
         );
         assert_eq!(
-            read_reply(r#"{"access_token":"EwA","refresh_token":"M.R","user_id":"u1","expires_in":3600}"#),
-            Ok(Reply { access: "EwA".into(), refresh: "M.R".into(), user_id: "u1".into() })
+            read_reply(
+                r#"{"access_token":"EwA","refresh_token":"M.R","user_id":"u1","expires_in":3600}"#
+            ),
+            Ok(Reply {
+                access: "EwA".into(),
+                refresh: "M.R".into(),
+                user_id: "u1".into()
+            })
         );
-        assert!(read_reply(r#"{"error":"invalid_grant","error_description":"bad"}"#)
-            .unwrap_err()
-            .contains("invalid_grant"));
+        assert!(
+            read_reply(r#"{"error":"invalid_grant","error_description":"bad"}"#)
+                .unwrap_err()
+                .contains("invalid_grant")
+        );
     }
 }

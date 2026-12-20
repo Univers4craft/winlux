@@ -40,7 +40,16 @@ pub fn changes_tree(method: &str) -> bool {
     method.starts_with("put_")
         || matches!(
             method,
-            "SetValue" | "ClearValue" | "Append" | "Insert" | "InsertAt" | "RemoveAt" | "RemoveAtEnd" | "Clear" | "SetAt" | "ReplaceAll"
+            "SetValue"
+                | "ClearValue"
+                | "Append"
+                | "Insert"
+                | "InsertAt"
+                | "RemoveAt"
+                | "RemoveAtEnd"
+                | "Clear"
+                | "SetAt"
+                | "ReplaceAll"
         )
 }
 
@@ -51,7 +60,10 @@ pub fn mark_dirty() {
 /// Note la fenêtre d'un îlot et lance la minuterie qui le redessine quand
 /// l'arbre change.
 pub fn attach(hwnd: usize, source: usize) {
-    ISLANDS.lock().unwrap_or_else(|e| e.into_inner()).push((hwnd, source));
+    ISLANDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((hwnd, source));
     mark_dirty();
     crate::dlls::gui::set_timer(hwnd, TIMER_ID, 33, 0);
 }
@@ -70,7 +82,10 @@ pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
     match msg {
         // WM_LBUTTONUP : PointerReleased sur l'élément sous le pointeur.
         0x0202 => {
-            let (x, y) = ((lp & 0xFFFF) as i16 as f64, ((lp >> 16) & 0xFFFF) as i16 as f64);
+            let (x, y) = (
+                (lp & 0xFFFF) as i16 as f64,
+                ((lp >> 16) & 0xFFFF) as i16 as f64,
+            );
             pointer_event(hwnd, x, y, false);
             crate::dlls::user32::release_capture();
             None
@@ -79,7 +94,10 @@ pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
         // focus, et le clavier à l'îlot (Forgejo #505) ; PointerPressed
         // part de l'élément sous le pointeur (Forgejo #509).
         0x0201 => {
-            let (x, y) = ((lp & 0xFFFF) as i16 as f64, ((lp >> 16) & 0xFFFF) as i16 as f64);
+            let (x, y) = (
+                (lp & 0xFFFF) as i16 as f64,
+                ((lp >> 16) & 0xFFFF) as i16 as f64,
+            );
             pointer_event(hwnd, x, y, true);
             crate::dlls::user32::set_focus(hwnd);
             crate::dlls::user32::set_capture(hwnd);
@@ -88,17 +106,29 @@ pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
                 .unwrap_or_else(|e| e.into_inner())
                 .iter()
                 .rev()
-                .find(|(h, _, a)| *h == hwnd && x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h.max(32.0))
+                .find(|(h, _, a)| {
+                    *h == hwnd && x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h.max(32.0)
+                })
                 .map(|f| f.1);
             if let Some(p) = hit {
                 if !super::storage::is_focused(p) {
                     let old = super::storage::focused();
                     super::storage::set_focused(p);
                     if let Some(o) = old.and_then(|q| engine_obj(q)) {
-                        super::classes::fire(o, "LostFocus", "Windows.UI.Xaml.IUIElement", "Windows.UI.Xaml.RoutedEventArgs");
+                        super::classes::fire(
+                            o,
+                            "LostFocus",
+                            "Windows.UI.Xaml.IUIElement",
+                            "Windows.UI.Xaml.RoutedEventArgs",
+                        );
                     }
                     if let Some(o) = engine_obj(p) {
-                        super::classes::fire(o, "GotFocus", "Windows.UI.Xaml.IUIElement", "Windows.UI.Xaml.RoutedEventArgs");
+                        super::classes::fire(
+                            o,
+                            "GotFocus",
+                            "Windows.UI.Xaml.IUIElement",
+                            "Windows.UI.Xaml.RoutedEventArgs",
+                        );
                     }
                     mark_dirty();
                 }
@@ -108,7 +138,9 @@ pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
         // WM_CHAR : le caractère va au champ de saisie qui a le focus ;
         // Retour arrière efface le dernier (Forgejo #505).
         0x0102 => {
-            let Some(p) = super::storage::focused() else { return None };
+            let Some(p) = super::storage::focused() else {
+                return None;
+            };
             let Some(o) = engine_obj(p) else { return None };
             let password = o.class.ends_with("PasswordBox");
             if !password && !o.class.ends_with("TextBox") {
@@ -129,11 +161,31 @@ pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
             }
             super::classes::set_text_value(o, owner, prop, &text);
             if password {
-                super::classes::fire(o, "PasswordChanging", "Windows.UI.Xaml.Controls.IPasswordBox", "Windows.UI.Xaml.Controls.PasswordBoxPasswordChangingEventArgs");
-                super::classes::fire(o, "PasswordChanged", "Windows.UI.Xaml.IUIElement", "Windows.UI.Xaml.RoutedEventArgs");
+                super::classes::fire(
+                    o,
+                    "PasswordChanging",
+                    "Windows.UI.Xaml.Controls.IPasswordBox",
+                    "Windows.UI.Xaml.Controls.PasswordBoxPasswordChangingEventArgs",
+                );
+                super::classes::fire(
+                    o,
+                    "PasswordChanged",
+                    "Windows.UI.Xaml.IUIElement",
+                    "Windows.UI.Xaml.RoutedEventArgs",
+                );
             } else {
-                super::classes::fire(o, "TextChanging", "Windows.UI.Xaml.Controls.ITextBox", "Windows.UI.Xaml.Controls.TextBoxTextChangingEventArgs");
-                super::classes::fire(o, "TextChanged", "Windows.UI.Xaml.Controls.ITextBox", "Windows.UI.Xaml.Controls.TextChangedEventArgs");
+                super::classes::fire(
+                    o,
+                    "TextChanging",
+                    "Windows.UI.Xaml.Controls.ITextBox",
+                    "Windows.UI.Xaml.Controls.TextBoxTextChangingEventArgs",
+                );
+                super::classes::fire(
+                    o,
+                    "TextChanged",
+                    "Windows.UI.Xaml.Controls.ITextBox",
+                    "Windows.UI.Xaml.Controls.TextChangedEventArgs",
+                );
             }
             mark_dirty();
             Some(0)
@@ -163,22 +215,37 @@ pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
             None
         }
         WM_PAINT => {
-            let Some((hdc, _)) = crate::dlls::gui::begin_paint(hwnd) else { return Some(0) };
+            let Some((hdc, _)) = crate::dlls::gui::begin_paint(hwnd) else {
+                return Some(0);
+            };
             let client = crate::dlls::gui::window_client_rect(hwnd).unwrap_or_default();
             let content = source_of(hwnd)
                 .and_then(|s| super::obj_of(s))
                 .and_then(|o| o.prop("Content"))
                 .map(|v| v.as_obj())
                 .unwrap_or(0);
-            let area = Area { x: 0.0, y: 0.0, w: (client.right - client.left) as f64, h: (client.bottom - client.top) as f64 };
+            let area = Area {
+                x: 0.0,
+                y: 0.0,
+                w: (client.right - client.left) as f64,
+                h: (client.bottom - client.top) as f64,
+            };
             // Pas de fond propre à l'îlot : là où l'arbre ne dessine rien,
             // ce qui est dessous reste visible (deux îlots se superposent
             // dans la fenêtre de OneDrive).
             if tree_trace() {
-                eprintln!("winlux[xaml/dessin] îlot {hwnd:#x} {}×{} contenu {content:#x}", area.w, area.h);
+                eprintln!(
+                    "winlux[xaml/dessin] îlot {hwnd:#x} {}×{} contenu {content:#x}",
+                    area.w, area.h
+                );
             }
-            FIELDS.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| f.0 != hwnd);
-            HITS.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| f.0 != hwnd);
+            FIELDS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|f| f.0 != hwnd);
+            HITS.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|f| f.0 != hwnd);
             if content != 0 {
                 CURRENT_ISLAND.with(|c| c.set(hwnd));
                 paint(hdc, content, area, 0, 0xFFFF_FFFF);
@@ -222,14 +289,19 @@ fn number(v: &Val) -> Option<f64> {
 fn value(o: &Obj, class: &str, name: &str) -> Option<Val> {
     // La propriété simple suit SetValue et ClearValue (Forgejo #492) : elle
     // porte la dernière valeur, d'où qu'elle vienne.
-    o.prop(name).filter(|v| !matches!(v, Val::Obj(0))).or_else(|| {
-        let dp = dependency_property(class, name);
-        o.prop(&dp_key(dp)).filter(|v| !matches!(v, Val::Obj(0)))
-    })
+    o.prop(name)
+        .filter(|v| !matches!(v, Val::Obj(0)))
+        .or_else(|| {
+            let dp = dependency_property(class, name);
+            o.prop(&dp_key(dp)).filter(|v| !matches!(v, Val::Obj(0)))
+        })
 }
 
 fn num(o: &Obj, class: &str, name: &str) -> Option<f64> {
-    value(o, class, name).as_ref().and_then(number).filter(|n| n.is_finite())
+    value(o, class, name)
+        .as_ref()
+        .and_then(number)
+        .filter(|n| n.is_finite())
 }
 
 /// Couleur ARGB d'un pinceau uni.
@@ -237,7 +309,11 @@ fn brush_color(v: Option<Val>) -> Option<u32> {
     let b = unsafe { engine_obj(v?.as_obj()) }?;
     match b.prop("Color")? {
         Val::Raw(ref c) if c.len() == 4 => {
-            let alpha = b.prop("Opacity").and_then(|o| o.as_f64()).unwrap_or(1.0).clamp(0.0, 1.0);
+            let alpha = b
+                .prop("Opacity")
+                .and_then(|o| o.as_f64())
+                .unwrap_or(1.0)
+                .clamp(0.0, 1.0);
             let a = (c[0] as f64 * alpha) as u32;
             Some(a << 24 | (c[1] as u32) << 16 | (c[2] as u32) << 8 | c[3] as u32)
         }
@@ -252,7 +328,12 @@ fn colorref(argb: u32) -> u32 {
 }
 
 fn rect(a: &Area) -> Rect {
-    Rect { left: a.x.round() as i32, top: a.y.round() as i32, right: (a.x + a.w).round() as i32, bottom: (a.y + a.h).round() as i32 }
+    Rect {
+        left: a.x.round() as i32,
+        top: a.y.round() as i32,
+        right: (a.x + a.w).round() as i32,
+        bottom: (a.y + a.h).round() as i32,
+    }
 }
 
 unsafe fn fill(hdc: usize, a: &Area, argb: u32) {
@@ -267,13 +348,26 @@ unsafe fn fill(hdc: usize, a: &Area, argb: u32) {
 
 /// Texte d'un TextBlock : Text, sinon le texte de ses Run.
 fn text_of(o: &Obj) -> String {
-    let t = value(o, "Windows.UI.Xaml.Controls.TextBlock", "Text").map(|v| v.text()).unwrap_or_default();
+    let t = value(o, "Windows.UI.Xaml.Controls.TextBlock", "Text")
+        .map(|v| v.text())
+        .unwrap_or_default();
     if !t.is_empty() {
         return t;
     }
-    let Some(Val::Obj(inl)) = o.prop("Inlines") else { return t };
-    let Some(list) = (unsafe { super::obj_of(inl) }) else { return t };
-    let items: Vec<usize> = list.state.lock().unwrap_or_else(|e| e.into_inner()).items.iter().map(|v| v.as_obj()).collect();
+    let Some(Val::Obj(inl)) = o.prop("Inlines") else {
+        return t;
+    };
+    let Some(list) = (unsafe { super::obj_of(inl) }) else {
+        return t;
+    };
+    let items: Vec<usize> = list
+        .state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .items
+        .iter()
+        .map(|v| v.as_obj())
+        .collect();
     items
         .into_iter()
         .filter_map(|p| unsafe { engine_obj(p) })
@@ -287,7 +381,8 @@ unsafe fn draw_text(hdc: usize, o: &Obj, a: &Area) {
         return;
     }
     let size = font_size(o);
-    let color = brush_color(value(o, "Windows.UI.Xaml.Controls.TextBlock", "Foreground")).unwrap_or(0xFF20_2024);
+    let color = brush_color(value(o, "Windows.UI.Xaml.Controls.TextBlock", "Foreground"))
+        .unwrap_or(0xFF20_2024);
     let font = text_font(o);
     let old = crate::dlls::gui::select_object(hdc, font);
     crate::dlls::gdi32::set_text_color(hdc, colorref(color));
@@ -307,7 +402,9 @@ unsafe fn draw_text(hdc: usize, o: &Obj, a: &Area) {
 }
 
 fn font_size(o: &Obj) -> f64 {
-    num(o, "Windows.UI.Xaml.Controls.TextBlock", "FontSize").unwrap_or(14.0).max(1.0)
+    num(o, "Windows.UI.Xaml.Controls.TextBlock", "FontSize")
+        .unwrap_or(14.0)
+        .max(1.0)
 }
 
 /// Police GDI d'un texte : taille et graisse de l'élément, famille sans
@@ -319,7 +416,22 @@ unsafe fn text_font(o: &Obj) -> usize {
         .filter(|w| *w > 0)
         .unwrap_or(400);
     let face: Vec<u16> = "Sans".encode_utf16().chain([0]).collect();
-    crate::dlls::gdi32::create_font_w(-(font_size(o).round() as i32), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr())
+    crate::dlls::gdi32::create_font_w(
+        -(font_size(o).round() as i32),
+        0,
+        0,
+        0,
+        weight,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        5,
+        0,
+        face.as_ptr(),
+    )
 }
 
 /// Taille voulue d'un texte (UIElement.Measure) : son étendue avec sa
@@ -332,21 +444,35 @@ pub fn measure_text(o: &Obj, max_w: f64) -> (f64, f64) {
         return (0.0, line);
     }
     // TextWrapping : NoWrap = 1, Wrap = 2, WrapWholeWords = 3.
-    let wrap = value(o, "Windows.UI.Xaml.Controls.TextBlock", "TextWrapping").and_then(|v| v.as_raw_u64()).is_some_and(|w| w != 1);
+    let wrap = value(o, "Windows.UI.Xaml.Controls.TextBlock", "TextWrapping")
+        .and_then(|v| v.as_raw_u64())
+        .is_some_and(|w| w != 1);
     unsafe {
         let dc = crate::dlls::gdi32::create_compatible_dc(0);
         let font = text_font(o);
         let old = crate::dlls::gui::select_object(dc, font);
         let w: Vec<u16> = text.encode_utf16().collect();
-        let limit = if wrap && max_w.is_finite() && max_w > 0.0 { max_w as i32 } else { 1 << 20 };
-        let mut r = Rect { left: 0, top: 0, right: limit, bottom: 0 };
+        let limit = if wrap && max_w.is_finite() && max_w > 0.0 {
+            max_w as i32
+        } else {
+            1 << 20
+        };
+        let mut r = Rect {
+            left: 0,
+            top: 0,
+            right: limit,
+            bottom: 0,
+        };
         // DT_CALCRECT | DT_NOPREFIX, et DT_WORDBREAK si le texte se coupe.
         let flags = 0x400 | 0x800 | if wrap { 0x10 } else { 0x20 };
         crate::dlls::user32::draw_text_w(dc, w.as_ptr(), w.len() as i32, &mut r, flags);
         crate::dlls::gui::select_object(dc, old);
         crate::dlls::gui::delete_object(font);
         crate::dlls::gdi32::delete_dc(dc);
-        ((r.right - r.left).max(0) as f64 + 1.0, ((r.bottom - r.top) as f64).max(line))
+        (
+            (r.right - r.left).max(0) as f64 + 1.0,
+            ((r.bottom - r.top) as f64).max(line),
+        )
     }
 }
 
@@ -365,8 +491,13 @@ fn fire_rendering() {
         }
         *last = Some(now);
     }
-    let Some(f) = super::classes::existing_factory("Windows.UI.Xaml.Media.CompositionTarget") else { return };
-    let Some(o) = (unsafe { engine_obj(f) }) else { return };
+    let Some(f) = super::classes::existing_factory("Windows.UI.Xaml.Media.CompositionTarget")
+    else {
+        return;
+    };
+    let Some(o) = (unsafe { engine_obj(f) }) else {
+        return;
+    };
     let handlers = o.handlers("Rendering");
     if handlers.is_empty() {
         return;
@@ -376,11 +507,15 @@ fn fire_rendering() {
     let ticks = (now.duration_since(*START.get_or_init(|| now)).as_nanos() / 100) as i64;
     args.set_prop("RenderingTime", Val::Raw(ticks.to_le_bytes().to_vec()));
     if super::trace_on() {
-        eprintln!("winlux[xaml] Rendering → {} gestionnaire(s)", handlers.len());
+        eprintln!(
+            "winlux[xaml] Rendering → {} gestionnaire(s)",
+            handlers.len()
+        );
     }
     for h in handlers {
         unsafe {
-            let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 = std::mem::transmute(super::vfn(h, 3));
+            let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 =
+                std::mem::transmute(super::vfn(h, 3));
             f(h, 0, args.default_ptr());
             super::release(h);
         }
@@ -402,7 +537,9 @@ fn hit_test(hwnd: usize, x: f64, y: f64) -> Option<usize> {
 pub(super) fn visual_parent(p: usize) -> Option<usize> {
     let o = unsafe { engine_obj(p) }?;
     match o.prop("@vparent") {
-        Some(Val::Raw(ref b)) if b.len() == 8 => Some(usize::from_le_bytes(b[..8].try_into().ok()?)).filter(|q| *q != 0),
+        Some(Val::Raw(ref b)) if b.len() == 8 => {
+            Some(usize::from_le_bytes(b[..8].try_into().ok()?)).filter(|q| *q != 0)
+        }
         _ => None,
     }
 }
@@ -422,11 +559,25 @@ pub(super) fn area_of(o: &Obj) -> Option<[f64; 4]> {
 /// position dans l'îlot), routés de l'élément touché jusqu'à la racine
 /// vers les gestionnaires posés par AddHandler (Forgejo #509).
 unsafe fn pointer_event(hwnd: usize, x: f64, y: f64, pressed: bool) {
-    let Some(hit) = hit_test(hwnd, x, y) else { return };
-    let name = if pressed { "PointerPressed" } else { "PointerReleased" };
-    let key = format!("@re:{:x}", super::identity(super::classes::routed_event_ptr("Windows.UI.Xaml.UIElement", name)));
+    let Some(hit) = hit_test(hwnd, x, y) else {
+        return;
+    };
+    let name = if pressed {
+        "PointerPressed"
+    } else {
+        "PointerReleased"
+    };
+    let key = format!(
+        "@re:{:x}",
+        super::identity(super::classes::routed_event_ptr(
+            "Windows.UI.Xaml.UIElement",
+            name
+        ))
+    );
     let args = super::new_instance("Windows.UI.Xaml.Input.PointerRoutedEventArgs", 0);
-    let src = engine_obj(hit).map(|o| super::classes::outward(o, "Windows.UI.Xaml.IUIElement")).unwrap_or(0);
+    let src = engine_obj(hit)
+        .map(|o| super::classes::outward(o, "Windows.UI.Xaml.IUIElement"))
+        .unwrap_or(0);
     if src != 0 {
         super::add_ref(src);
         args.set_prop("OriginalSource", Val::Obj(src));
@@ -438,12 +589,22 @@ unsafe fn pointer_event(hwnd: usize, x: f64, y: f64, pressed: bool) {
     args.set_prop("Pointer", Val::Obj(ptr.default_ptr()));
     args.set_prop("KeyModifiers", Val::Raw(0u32.to_le_bytes().to_vec()));
     args.set_prop("Handled", Val::Raw(vec![0]));
-    args.set_prop("@pos", Val::Raw([x, y].iter().flat_map(|v| v.to_le_bytes()).collect()));
+    args.set_prop(
+        "@pos",
+        Val::Raw([x, y].iter().flat_map(|v| v.to_le_bytes()).collect()),
+    );
     args.set_prop("@pressed", Val::Raw(vec![pressed as u8]));
     if super::trace_on() {
-        eprintln!("winlux[xaml] {name} {x:.0},{y:.0} → {}", engine_obj(hit).map(|o| o.class.as_str()).unwrap_or("?"));
+        eprintln!(
+            "winlux[xaml] {name} {x:.0},{y:.0} → {}",
+            engine_obj(hit).map(|o| o.class.as_str()).unwrap_or("?")
+        );
     }
-    let Some(iid) = super::table::get().delegates.get("Windows.UI.Xaml.Input.PointerEventHandler").map(|d| d.0) else {
+    let Some(iid) = super::table::get()
+        .delegates
+        .get("Windows.UI.Xaml.Input.PointerEventHandler")
+        .map(|d| d.0)
+    else {
         args.release_self();
         return;
     };
@@ -467,14 +628,16 @@ unsafe fn pointer_event(hwnd: usize, x: f64, y: f64, pressed: bool) {
             // get_Value (rang 6) rend le délégué.
             let d = super::query(h, &iid).or_else(|| {
                 let r = super::query(h, &boxed)?;
-                let get: unsafe extern "win64" fn(usize, *mut usize) -> i32 = std::mem::transmute(super::vfn(r, 6));
+                let get: unsafe extern "win64" fn(usize, *mut usize) -> i32 =
+                    std::mem::transmute(super::vfn(r, 6));
                 let mut d = 0usize;
                 let hr = get(r, &mut d);
                 super::release(r);
                 (hr >= 0 && d != 0).then_some(d)
             });
             if let Some(d) = d {
-                let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 = std::mem::transmute(super::vfn(d, 3));
+                let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 =
+                    std::mem::transmute(super::vfn(d, 3));
                 let sender = super::classes::outward(o, "Windows.UI.Xaml.IUIElement");
                 f(d, sender, args.default_ptr());
                 super::release(d);
@@ -506,37 +669,146 @@ fn thickness(v: Option<Val>) -> Option<[f64; 4]> {
 
 /// Bordure : BorderBrush sur BorderThickness, quatre bandes pleines.
 unsafe fn draw_border(hdc: usize, o: &Obj, a: &Area, under: u32) {
-    const OWNERS: [&str; 3] = ["Windows.UI.Xaml.Controls.Border", "Windows.UI.Xaml.Controls.Grid", "Windows.UI.Xaml.Controls.Control"];
-    let color = OWNERS.iter().find_map(|c| brush_color(value(o, c, "BorderBrush")));
-    let Some(color) = color.filter(|c| c >> 24 != 0) else { return };
-    let Some([l, t, r, b]) = OWNERS.iter().find_map(|c| thickness(value(o, c, "BorderThickness"))) else { return };
+    const OWNERS: [&str; 3] = [
+        "Windows.UI.Xaml.Controls.Border",
+        "Windows.UI.Xaml.Controls.Grid",
+        "Windows.UI.Xaml.Controls.Control",
+    ];
+    let color = OWNERS
+        .iter()
+        .find_map(|c| brush_color(value(o, c, "BorderBrush")));
+    let Some(color) = color.filter(|c| c >> 24 != 0) else {
+        return;
+    };
+    let Some([l, t, r, b]) = OWNERS
+        .iter()
+        .find_map(|c| thickness(value(o, c, "BorderThickness")))
+    else {
+        return;
+    };
     let c = blend(color, under);
-    fill(hdc, &Area { x: a.x, y: a.y, w: l, h: a.h }, c);
-    fill(hdc, &Area { x: a.x, y: a.y, w: a.w, h: t }, c);
-    fill(hdc, &Area { x: a.x + a.w - r, y: a.y, w: r, h: a.h }, c);
-    fill(hdc, &Area { x: a.x, y: a.y + a.h - b, w: a.w, h: b }, c);
+    fill(
+        hdc,
+        &Area {
+            x: a.x,
+            y: a.y,
+            w: l,
+            h: a.h,
+        },
+        c,
+    );
+    fill(
+        hdc,
+        &Area {
+            x: a.x,
+            y: a.y,
+            w: a.w,
+            h: t,
+        },
+        c,
+    );
+    fill(
+        hdc,
+        &Area {
+            x: a.x + a.w - r,
+            y: a.y,
+            w: r,
+            h: a.h,
+        },
+        c,
+    );
+    fill(
+        hdc,
+        &Area {
+            x: a.x,
+            y: a.y + a.h - b,
+            w: a.w,
+            h: b,
+        },
+        c,
+    );
 }
 
 /// Champ de saisie : cadre gris, trait d'accent en bas quand il a le
 /// focus, son texte ou, vide, son texte d'invite en gris.
 unsafe fn draw_text_box(hdc: usize, o: &Obj, p: usize, a: &Area) {
-    FIELDS.lock().unwrap_or_else(|e| e.into_inner()).push((CURRENT_ISLAND.with(|c| c.get()), p, *a));
+    FIELDS.lock().unwrap_or_else(|e| e.into_inner()).push((
+        CURRENT_ISLAND.with(|c| c.get()),
+        p,
+        *a,
+    ));
     let focused = super::storage::is_focused(p);
-    let frame = Area { x: a.x, y: a.y, w: a.w, h: a.h.max(32.0) };
+    let frame = Area {
+        x: a.x,
+        y: a.y,
+        w: a.w,
+        h: a.h.max(32.0),
+    };
     fill(hdc, &frame, 0xFFFF_FFFF);
     let line = 0xFF8A_8A8A;
-    fill(hdc, &Area { x: frame.x, y: frame.y, w: frame.w, h: 1.0 }, line);
-    fill(hdc, &Area { x: frame.x, y: frame.y, w: 1.0, h: frame.h }, line);
-    fill(hdc, &Area { x: frame.x + frame.w - 1.0, y: frame.y, w: 1.0, h: frame.h }, line);
-    let (bh, bc) = if focused { (2.0, 0xFF1F_6FB5) } else { (1.0, line) };
-    fill(hdc, &Area { x: frame.x, y: frame.y + frame.h - bh, w: frame.w, h: bh }, bc);
-    let text = if o.class.ends_with("PasswordBox") {
-        "\u{25CF}".repeat(value(o, "Windows.UI.Xaml.Controls.PasswordBox", "Password").map(|v| v.text().chars().count()).unwrap_or(0))
+    fill(
+        hdc,
+        &Area {
+            x: frame.x,
+            y: frame.y,
+            w: frame.w,
+            h: 1.0,
+        },
+        line,
+    );
+    fill(
+        hdc,
+        &Area {
+            x: frame.x,
+            y: frame.y,
+            w: 1.0,
+            h: frame.h,
+        },
+        line,
+    );
+    fill(
+        hdc,
+        &Area {
+            x: frame.x + frame.w - 1.0,
+            y: frame.y,
+            w: 1.0,
+            h: frame.h,
+        },
+        line,
+    );
+    let (bh, bc) = if focused {
+        (2.0, 0xFF1F_6FB5)
     } else {
-        value(o, "Windows.UI.Xaml.Controls.TextBox", "Text").map(|v| v.text()).unwrap_or_default()
+        (1.0, line)
+    };
+    fill(
+        hdc,
+        &Area {
+            x: frame.x,
+            y: frame.y + frame.h - bh,
+            w: frame.w,
+            h: bh,
+        },
+        bc,
+    );
+    let text = if o.class.ends_with("PasswordBox") {
+        "\u{25CF}".repeat(
+            value(o, "Windows.UI.Xaml.Controls.PasswordBox", "Password")
+                .map(|v| v.text().chars().count())
+                .unwrap_or(0),
+        )
+    } else {
+        value(o, "Windows.UI.Xaml.Controls.TextBox", "Text")
+            .map(|v| v.text())
+            .unwrap_or_default()
     };
     let (shown, color) = if text.is_empty() {
-        (value(o, "Windows.UI.Xaml.Controls.TextBox", "PlaceholderText").map(|v| v.text()).unwrap_or_default(), 0xFF6E_6E73)
+        (
+            value(o, "Windows.UI.Xaml.Controls.TextBox", "PlaceholderText")
+                .map(|v| v.text())
+                .unwrap_or_default(),
+            0xFF6E_6E73,
+        )
     } else {
         (text, 0xFF20_2024)
     };
@@ -545,15 +817,46 @@ unsafe fn draw_text_box(hdc: usize, o: &Obj, p: usize, a: &Area) {
     crate::dlls::gdi32::set_text_color(hdc, colorref(color));
     crate::dlls::gdi32::set_bk_mode(hdc, 1);
     let w: Vec<u16> = shown.encode_utf16().collect();
-    let mut r = rect(&Area { x: frame.x + 10.0, y: frame.y, w: (frame.w - 20.0).max(0.0), h: frame.h });
+    let mut r = rect(&Area {
+        x: frame.x + 10.0,
+        y: frame.y,
+        w: (frame.w - 20.0).max(0.0),
+        h: frame.h,
+    });
     // DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS
-    crate::dlls::user32::draw_text_w(hdc, w.as_ptr(), w.len() as i32, &mut r, 0x4 | 0x20 | 0x800 | 0x8000);
+    crate::dlls::user32::draw_text_w(
+        hdc,
+        w.as_ptr(),
+        w.len() as i32,
+        &mut r,
+        0x4 | 0x20 | 0x800 | 0x8000,
+    );
     if focused && !w.is_empty() {
         // Curseur après le texte.
-        let mut m = Rect { left: 0, top: 0, right: 1 << 20, bottom: 0 };
-        crate::dlls::user32::draw_text_w(hdc, w.as_ptr(), w.len() as i32, &mut m, 0x400 | 0x20 | 0x800);
+        let mut m = Rect {
+            left: 0,
+            top: 0,
+            right: 1 << 20,
+            bottom: 0,
+        };
+        crate::dlls::user32::draw_text_w(
+            hdc,
+            w.as_ptr(),
+            w.len() as i32,
+            &mut m,
+            0x400 | 0x20 | 0x800,
+        );
         let x = (frame.x + 10.0 + (m.right - m.left) as f64).min(frame.x + frame.w - 4.0);
-        fill(hdc, &Area { x, y: frame.y + 7.0, w: 1.0, h: frame.h - 14.0 }, 0xFF20_2024);
+        fill(
+            hdc,
+            &Area {
+                x,
+                y: frame.y + 7.0,
+                w: 1.0,
+                h: frame.h - 14.0,
+            },
+            0xFF20_2024,
+        );
     }
     crate::dlls::gui::select_object(hdc, old);
     crate::dlls::gui::delete_object(font);
@@ -569,7 +872,12 @@ unsafe fn draw_ring(hdc: usize, a: &Area) {
     let steps = 48;
     for i in 0..steps {
         let t = i as f64 / steps as f64 * std::f64::consts::TAU;
-        let dot = Area { x: cx + rad * t.cos() - 1.5, y: cy + rad * t.sin() - 1.5, w: 3.0, h: 3.0 };
+        let dot = Area {
+            x: cx + rad * t.cos() - 1.5,
+            y: cy + rad * t.sin() - 1.5,
+            w: 3.0,
+            h: 3.0,
+        };
         fill(hdc, &dot, 0xFF1F_6FB5);
     }
 }
@@ -589,14 +897,28 @@ unsafe fn layout_island(hwnd: usize) {
         return;
     }
     let mut changed = Vec::new();
-    measure(content, (client.right - client.left) as f64, (client.bottom - client.top) as f64, 0, &mut changed);
+    measure(
+        content,
+        (client.right - client.left) as f64,
+        (client.bottom - client.top) as f64,
+        0,
+        &mut changed,
+    );
     for (p, old, new) in changed {
         fire_size_changed(p, old, new);
     }
 }
 
-fn measure(p: usize, pw: f64, ph: f64, depth: u32, changed: &mut Vec<(usize, (f64, f64), (f64, f64))>) {
-    let Some(o) = (unsafe { engine_obj(p) }) else { return };
+fn measure(
+    p: usize,
+    pw: f64,
+    ph: f64,
+    depth: u32,
+    changed: &mut Vec<(usize, (f64, f64), (f64, f64))>,
+) {
+    let Some(o) = (unsafe { engine_obj(p) }) else {
+        return;
+    };
     if depth > 128 {
         return;
     }
@@ -627,7 +949,9 @@ fn size_bytes((w, h): (f64, f64)) -> Vec<u8> {
 
 /// SizeChangedEventHandler.Invoke(sender, SizeChangedEventArgs).
 fn fire_size_changed(p: usize, old: (f64, f64), new: (f64, f64)) {
-    let Some(o) = (unsafe { engine_obj(p) }) else { return };
+    let Some(o) = (unsafe { engine_obj(p) }) else {
+        return;
+    };
     let handlers = o.handlers("SizeChanged");
     if handlers.is_empty() {
         return;
@@ -641,11 +965,15 @@ fn fire_size_changed(p: usize, old: (f64, f64), new: (f64, f64)) {
         args.set_prop("OriginalSource", Val::Obj(sender));
     }
     if super::trace_on() {
-        eprintln!("winlux[xaml] SizeChanged → {} {:.0}×{:.0}", o.class, new.0, new.1);
+        eprintln!(
+            "winlux[xaml] SizeChanged → {} {:.0}×{:.0}",
+            o.class, new.0, new.1
+        );
     }
     for h in handlers {
         unsafe {
-            let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 = std::mem::transmute(super::vfn(h, 3));
+            let f: unsafe extern "win64" fn(usize, usize, usize) -> i32 =
+                std::mem::transmute(super::vfn(h, 3));
             f(h, sender, args.default_ptr());
             super::release(h);
         }
@@ -687,10 +1015,27 @@ unsafe fn paint(hdc: usize, p: usize, parent: Area, depth: u32, under: u32) {
     let top = num(o, "Windows.UI.Xaml.Controls.Canvas", "Top").unwrap_or(0.0);
     let w = num(o, FE, "Width").unwrap_or(parent.w - left).max(0.0);
     let h = num(o, FE, "Height").unwrap_or(parent.h - top).max(0.0);
-    let a = Area { x: parent.x + left, y: parent.y + top, w, h };
-    o.set_prop("@area", Val::Raw([a.x, a.y, a.w, a.h].iter().flat_map(|v| v.to_le_bytes()).collect()));
+    let a = Area {
+        x: parent.x + left,
+        y: parent.y + top,
+        w,
+        h,
+    };
+    o.set_prop(
+        "@area",
+        Val::Raw(
+            [a.x, a.y, a.w, a.h]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect(),
+        ),
+    );
     if a.w > 0.0 && a.h > 0.0 {
-        HITS.lock().unwrap_or_else(|e| e.into_inner()).push((CURRENT_ISLAND.with(|c| c.get()), p, a));
+        HITS.lock().unwrap_or_else(|e| e.into_inner()).push((
+            CURRENT_ISLAND.with(|c| c.get()),
+            p,
+            a,
+        ));
     }
     let class = o.class.as_str();
     let bg = brush_color(value(o, "Windows.UI.Xaml.Controls.Panel", "Background"))
@@ -718,8 +1063,12 @@ unsafe fn paint(hdc: usize, p: usize, parent: Area, depth: u32, under: u32) {
     }
     match class {
         "Windows.UI.Xaml.Controls.TextBlock" => draw_text(hdc, o, &a),
-        "Windows.UI.Xaml.Controls.ProgressRing" | "Microsoft.UI.Xaml.Controls.ProgressRing" => draw_ring(hdc, &a),
-        "Windows.UI.Xaml.Controls.TextBox" | "Windows.UI.Xaml.Controls.PasswordBox" => draw_text_box(hdc, o, p, &a),
+        "Windows.UI.Xaml.Controls.ProgressRing" | "Microsoft.UI.Xaml.Controls.ProgressRing" => {
+            draw_ring(hdc, &a)
+        }
+        "Windows.UI.Xaml.Controls.TextBox" | "Windows.UI.Xaml.Controls.PasswordBox" => {
+            draw_text_box(hdc, o, p, &a)
+        }
         _ => {}
     }
     for child in visual_children(p) {

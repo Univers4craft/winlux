@@ -372,7 +372,9 @@ impl Parser<'_> {
         for kw in ["PUBLIC", "SYSTEM"] {
             if self.eat(kw) {
                 let count = if kw == "PUBLIC" { 2 } else { 1 };
-                let mut names = ["PUBLIC", "SYSTEM"].iter().skip(if count == 2 { 0 } else { 1 });
+                let mut names = ["PUBLIC", "SYSTEM"]
+                    .iter()
+                    .skip(if count == 2 { 0 } else { 1 });
                 for _ in 0..count {
                     self.skip_space();
                     let q = self.peek().ok_or_else(|| self.end_err())?;

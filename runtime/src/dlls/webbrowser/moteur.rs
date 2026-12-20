@@ -31,7 +31,10 @@ impl Engine {
     /// Lance le moteur dans `hwnd` (fenêtre du contrôle), sur toute sa zone.
     pub fn start(hwnd: usize) -> Option<Engine> {
         if !helper_available() {
-            crate::log_warn!("webbrowser", "moteur web absent (winlux-webview introuvable)");
+            crate::log_warn!(
+                "webbrowser",
+                "moteur web absent (winlux-webview introuvable)"
+            );
             return None;
         }
         let mut rect = crate::dlls::gui::Rect::default();
@@ -53,13 +56,18 @@ impl Engine {
             .spawn(move || {
                 for line in std::io::BufReader::new(output).lines() {
                     let Ok(line) = line else { break };
-                    let Some(ev) = parse_flat(&line) else { continue };
+                    let Some(ev) = parse_flat(&line) else {
+                        continue;
+                    };
                     lock(&EVENTS).push((hwnd, ev));
                     unsafe { crate::dlls::user32::post_message_w(hwnd, WM_ENGINE, 0, 0) };
                 }
             })
             .ok()?;
-        let engine = Engine { input: Mutex::new(input), child: Mutex::new(Some(child)) };
+        let engine = Engine {
+            input: Mutex::new(input),
+            child: Mutex::new(Some(child)),
+        };
         let xid = crate::dlls::gui::native_window(hwnd).unwrap_or(0);
         engine.send(&format!(
             "{{\"op\":\"create\",\"parent\":{xid},\"x\":0,\"y\":0,\"w\":{},\"h\":{},\"visible\":true}}",
@@ -78,16 +86,26 @@ impl Engine {
     }
 
     pub fn navigate(&self, url: &str) {
-        self.send(&format!("{{\"op\":\"navigate\",\"uri\":{}}}", json_escape(url)));
+        self.send(&format!(
+            "{{\"op\":\"navigate\",\"uri\":{}}}",
+            json_escape(url)
+        ));
     }
 
     /// Affiche un document HTML écrit par l'hôte (document.write).
     pub fn html(&self, html: &str) {
-        self.send(&format!("{{\"op\":\"html\",\"html\":{}}}", json_escape(html)));
+        self.send(&format!(
+            "{{\"op\":\"html\",\"html\":{}}}",
+            json_escape(html)
+        ));
     }
 
     pub fn resize(&self, w: i32, h: i32) {
-        self.send(&format!("{{\"op\":\"bounds\",\"x\":0,\"y\":0,\"w\":{},\"h\":{}}}", w.max(1), h.max(1)));
+        self.send(&format!(
+            "{{\"op\":\"bounds\",\"x\":0,\"y\":0,\"w\":{},\"h\":{}}}",
+            w.max(1),
+            h.max(1)
+        ));
     }
 
     pub fn stop(&self) {
@@ -117,7 +135,9 @@ impl Drop for Engine {
 /// Événements en attente pour `hwnd`, dans l'ordre d'arrivée.
 pub fn take_events(hwnd: usize) -> Vec<HashMap<String, Val>> {
     let mut all = lock(&EVENTS);
-    let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut *all).into_iter().partition(|(h, _)| *h == hwnd);
+    let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut *all)
+        .into_iter()
+        .partition(|(h, _)| *h == hwnd);
     *all = rest;
     mine.into_iter().map(|(_, e)| e).collect()
 }

@@ -26,14 +26,16 @@
 #![allow(dead_code)]
 
 pub mod classes;
-pub mod storage;
 pub mod colors;
 pub mod reader;
-pub mod theme;
 pub mod render;
+pub mod storage;
 pub mod table;
+pub mod theme;
 
-use crate::dlls::comobj::{guid_str, Guid, E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, S_OK};
+use crate::dlls::comobj::{
+    guid_str, Guid, E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, S_OK,
+};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -555,7 +557,11 @@ impl Call<'_> {
                 // AutomationPeer, appelé ensuite par les entrées de
                 // IAutomationPeer (Forgejo #486). Sinon, tel quel.
                 (b'o', Some(Val::Obj(o))) => {
-                    let q = if *o != 0 { declared_iid(p.ty).and_then(|iid| query(*o, &iid)) } else { None };
+                    let q = if *o != 0 {
+                        declared_iid(p.ty).and_then(|iid| query(*o, &iid))
+                    } else {
+                        None
+                    };
                     match q {
                         Some(q) => *(dst as *mut usize) = q,
                         None => {
@@ -736,11 +742,13 @@ extern "win64" fn dispatch(slot: u32, frame: *const Frame) -> i32 {
             if trace_on() {
                 // Nom de la propriété de dépendance en premier argument.
                 let dp = match method.params.first() {
-                    Some(p) if p.code == b'o' && p.dir == b'>' => unsafe { obj_of(frame.int(1) as usize) }
-                        .filter(|o| o.class == "Windows.UI.Xaml.DependencyProperty")
-                        .and_then(|o| o.prop("Name"))
-                        .map(|v| format!(" ({})", v.text()))
-                        .unwrap_or_default(),
+                    Some(p) if p.code == b'o' && p.dir == b'>' => {
+                        unsafe { obj_of(frame.int(1) as usize) }
+                            .filter(|o| o.class == "Windows.UI.Xaml.DependencyProperty")
+                            .and_then(|o| o.prop("Name"))
+                            .map(|v| format!(" ({})", v.text()))
+                            .unwrap_or_default()
+                    }
                     _ => String::new(),
                 };
                 eprintln!(
@@ -836,7 +844,11 @@ pub fn generic(c: &Call) -> i32 {
     // acceptée sans effet, notée une fois. Rendre E_NOTIMPL ferait lever
     // une exception au programme pour une action sans résultat.
     if params.iter().all(|p| p.dir == b'>' || p.dir == b'[') {
-        not_served(c.iface.name, name, &format!("{}, acceptée sans effet", c.obj.class));
+        not_served(
+            c.iface.name,
+            name,
+            &format!("{}, acceptée sans effet", c.obj.class),
+        );
         return S_OK;
     }
     not_served(c.iface.name, name, &c.obj.class);
@@ -873,7 +885,10 @@ fn default_collection(ty: &str) -> Option<usize> {
         } else {
             let e = ty.split_once('<')?.1.strip_suffix('>')?;
             if ty.contains("IObservableVector") {
-                if let Some(&i) = t.iface_by_name.get(format!("Windows.Foundation.Collections.IVector`1<{e}>").as_str()) {
+                if let Some(&i) = t
+                    .iface_by_name
+                    .get(format!("Windows.Foundation.Collections.IVector`1<{e}>").as_str())
+                {
                     ifaces.push(i);
                 }
             }
@@ -920,15 +935,19 @@ unsafe fn boxed_text(p: usize) -> Option<String> {
         return None;
     }
     let pv = query(p, &IID_IPROPERTYVALUE)?;
-    let get_type: unsafe extern "win64" fn(usize, *mut i32) -> i32 = std::mem::transmute(vfn(pv, 6));
+    let get_type: unsafe extern "win64" fn(usize, *mut i32) -> i32 =
+        std::mem::transmute(vfn(pv, 6));
     let mut ty = 0;
     let mut out = None;
     if get_type(pv, &mut ty) >= 0 && ty == 12 {
         // GetString : 20e entrée (après les 12 lectures scalaires).
-        let get_string: unsafe extern "win64" fn(usize, *mut usize) -> i32 = std::mem::transmute(vfn(pv, 19));
+        let get_string: unsafe extern "win64" fn(usize, *mut usize) -> i32 =
+            std::mem::transmute(vfn(pv, 19));
         let mut h = 0usize;
         if get_string(pv, &mut h) >= 0 {
-            out = Some(String::from_utf16_lossy(crate::dlls::electron_win32::hstring_slice(h)));
+            out = Some(String::from_utf16_lossy(
+                crate::dlls::electron_win32::hstring_slice(h),
+            ));
             crate::dlls::electron_win32::WindowsDeleteString(h);
         }
     }
@@ -1034,7 +1053,11 @@ fn map(c: &Call) -> Option<i32> {
                 .filter_map(|n| t.iface_by_name.get(n).copied())
                 .collect();
             let o = new_object(&view, ifaces, 0);
-            let entries: Vec<(Val, Val)> = lock().map.iter().map(|(k, v)| (k.clone_val(), v.clone_val())).collect();
+            let entries: Vec<(Val, Val)> = lock()
+                .map
+                .iter()
+                .map(|(k, v)| (k.clone_val(), v.clone_val()))
+                .collect();
             o.state.lock().unwrap_or_else(|e| e.into_inner()).map = entries;
             c.out_obj(0, o.default_ptr())
         }
@@ -1071,9 +1094,7 @@ fn collection(c: &Call) -> Option<i32> {
     }
     let iface = c.iface.name;
     let generic_of = |prefix: &str| -> Option<&str> {
-        iface
-            .strip_prefix(prefix)
-            .and_then(|r| r.strip_suffix('>'))
+        iface.strip_prefix(prefix).and_then(|r| r.strip_suffix('>'))
     };
     let elem = generic_of("Windows.Foundation.Collections.IVector`1<")
         .or_else(|| generic_of("Windows.Foundation.Collections.IVectorView`1<"))
@@ -1153,11 +1174,19 @@ fn collection(c: &Call) -> Option<i32> {
             S_OK
         }
         "GetView" => {
-            let view = new_list(&format!("Windows.Foundation.Collections.IVectorView`1<{elem}>"), elem, obj);
+            let view = new_list(
+                &format!("Windows.Foundation.Collections.IVectorView`1<{elem}>"),
+                elem,
+                obj,
+            );
             c.out_obj(0, view)
         }
         "First" => {
-            let it = new_list(&format!("Windows.Foundation.Collections.IIterator`1<{elem}>"), elem, obj);
+            let it = new_list(
+                &format!("Windows.Foundation.Collections.IIterator`1<{elem}>"),
+                elem,
+                obj,
+            );
             if elem.starts_with("Windows.Foundation.Collections.IKeyValuePair`2<") {
                 let items = pairs(obj, elem);
                 if let Some(o) = unsafe { obj_of(it) } {
@@ -1218,7 +1247,9 @@ fn collection(c: &Call) -> Option<i32> {
                             *(at as *mut usize) = *o;
                         }
                         Val::Str(h) => *(at as *mut usize) = dup_hstring(*h),
-                        Val::Raw(b) => std::ptr::copy_nonoverlapping(b.as_ptr(), at, b.len().min(p.size)),
+                        Val::Raw(b) => {
+                            std::ptr::copy_nonoverlapping(b.as_ptr(), at, b.len().min(p.size))
+                        }
                     }
                 }
                 n += 1;
@@ -1261,21 +1292,24 @@ fn collection(c: &Call) -> Option<i32> {
 fn same(a: &Val, b: &Val) -> bool {
     match (a, b) {
         (Val::Obj(x), Val::Obj(y)) => {
-            x == y || (*x != 0 && *y != 0 && unsafe {
-                // Même objet vu par deux interfaces.
-                match (query(*x, &IID_IUNKNOWN), query(*y, &IID_IUNKNOWN)) {
-                    (Some(p), Some(q)) => {
-                        release(p);
-                        release(q);
-                        p == q
-                    }
-                    (p, q) => {
-                        p.map(|v| release(v));
-                        q.map(|v| release(v));
-                        false
-                    }
-                }
-            })
+            x == y
+                || (*x != 0
+                    && *y != 0
+                    && unsafe {
+                        // Même objet vu par deux interfaces.
+                        match (query(*x, &IID_IUNKNOWN), query(*y, &IID_IUNKNOWN)) {
+                            (Some(p), Some(q)) => {
+                                release(p);
+                                release(q);
+                                p == q
+                            }
+                            (p, q) => {
+                                p.map(|v| release(v));
+                                q.map(|v| release(v));
+                                false
+                            }
+                        }
+                    })
         }
         (Val::Str(_), Val::Str(_)) => a.text() == b.text(),
         (Val::Raw(x), Val::Raw(y)) => x == y,

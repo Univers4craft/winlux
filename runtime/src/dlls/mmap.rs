@@ -518,7 +518,14 @@ pub unsafe extern "win64" fn create_file_mapping_from_app(
     max_size: u64,
     name: *const u16,
 ) -> usize {
-    create_file_mapping_w(file, security, protect, (max_size >> 32) as u32, max_size as u32, name)
+    create_file_mapping_w(
+        file,
+        security,
+        protect,
+        (max_size >> 32) as u32,
+        max_size as u32,
+        name,
+    )
 }
 
 /// MapViewOfFileFromApp (Learn) : MapViewOfFile, décalage sur 64 bits.

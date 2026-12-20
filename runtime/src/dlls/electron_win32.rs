@@ -4465,9 +4465,13 @@ mod tests {
             }
             assert_eq!(WindowsIsStringEmpty(0), 1);
             assert_eq!(*WindowsGetStringRawBuffer(0, &mut n), 0);
+            // Chaîne neuve : `h` vient d'être libérée (Forgejo #720).
+            let mut h = 0usize;
+            assert_eq!(WindowsCreateString(a.as_ptr(), 6, &mut h), 0);
             let mut f = 1usize;
             assert_eq!(RoGetActivationFactory(h, 0, &mut f), REGDB_E_CLASSNOTREG);
             assert_eq!(f, 0);
+            assert_eq!(WindowsDeleteString(h), 0);
             // #2560 : RoActivateInstance active la classe demandée.
             let inconnue: Vec<u16> = "Pas.Une.Classe".encode_utf16().collect();
             let mut ih = 0usize;

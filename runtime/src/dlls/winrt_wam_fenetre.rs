@@ -332,7 +332,10 @@ unsafe fn finish(hwnd: usize, signed_in: Option<String>) {
             }
         }
     } else {
-        crate::log_warn!("com", "WebAuthenticationCoreManager : connexion annulée (#556)");
+        crate::log_warn!(
+            "com",
+            "WebAuthenticationCoreManager : connexion annulée (#556)"
+        );
         o::token_result(o::STATUS_USER_CANCEL, "")
     };
     super::winrt_wam::complete_pending(pending.op, result);
@@ -400,21 +403,51 @@ mod tests {
         assert_ne!(new_state(), new_state());
         // state absent ou faux : refusé ; adresse qui ne fait que commencer
         // comme l'adresse de retour : ignorée.
-        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?code=M.1", "s1"), Some(Err(())));
-        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?code=M.1&state=s2", "s1"), Some(Err(())));
-        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srfx?code=M.1&state=s1", "s1"), None);
+        assert_eq!(
+            outcome("https://login.live.com/oauth20_desktop.srf?code=M.1", "s1"),
+            Some(Err(()))
+        );
+        assert_eq!(
+            outcome(
+                "https://login.live.com/oauth20_desktop.srf?code=M.1&state=s2",
+                "s1"
+            ),
+            Some(Err(()))
+        );
+        assert_eq!(
+            outcome(
+                "https://login.live.com/oauth20_desktop.srfx?code=M.1&state=s1",
+                "s1"
+            ),
+            None
+        );
         assert!(url.ends_with("&scope=service%3A%3Assl.live.com%3A%3AMBI_SSL"));
         assert_eq!(
-            outcome("https://login.live.com/oauth20_desktop.srf?code=M.C5_a%2Db&lc=1036&state=s1", "s1"),
+            outcome(
+                "https://login.live.com/oauth20_desktop.srf?code=M.C5_a%2Db&lc=1036&state=s1",
+                "s1"
+            ),
             Some(Ok("M.C5_a-b".to_string()))
         );
-        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?error=access_denied", "s1"), Some(Err(())));
+        assert_eq!(
+            outcome(
+                "https://login.live.com/oauth20_desktop.srf?error=access_denied",
+                "s1"
+            ),
+            Some(Err(()))
+        );
         assert_eq!(
             comptes::code_body("abc", "M.x/y"),
             "client_id=abc&code=M.x%2Fy&grant_type=authorization_code&redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf"
         );
 
-        assert_eq!(outcome("https://login.live.com/oauth20_desktop.srf?lc=1036", "s1"), None);
-        assert_eq!(outcome("https://login.live.com/oauth20_authorize.srf?code=x", "s1"), None);
+        assert_eq!(
+            outcome("https://login.live.com/oauth20_desktop.srf?lc=1036", "s1"),
+            None
+        );
+        assert_eq!(
+            outcome("https://login.live.com/oauth20_authorize.srf?code=x", "s1"),
+            None
+        );
     }
 }

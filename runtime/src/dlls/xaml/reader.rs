@@ -8,7 +8,7 @@
 //! plateforme (Forgejo #472). Écrit pour Winlux d'après la description
 //! publique du langage XAML.
 
-use super::{new_instance, new_hstring, table, Val};
+use super::{new_hstring, new_instance, table, Val};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Element {
@@ -50,7 +50,11 @@ pub(crate) fn parse(text: &str) -> Option<Element> {
         // Balise ouvrante : nom, attributs (valeurs entre ' ou "), puis
         // « > » ou « /> ».
         let name_end = rest.find(|c: char| c.is_whitespace() || c == '>' || c == '/')?;
-        let mut el = Element { name: rest[..name_end].to_string(), attrs: Vec::new(), children: Vec::new() };
+        let mut el = Element {
+            name: rest[..name_end].to_string(),
+            attrs: Vec::new(),
+            children: Vec::new(),
+        };
         rest = &rest[name_end..];
         let closed;
         loop {
@@ -83,11 +87,19 @@ pub(crate) fn parse(text: &str) -> Option<Element> {
             stack.push(el);
         }
     }
-    if stack.is_empty() { root } else { None }
+    if stack.is_empty() {
+        root
+    } else {
+        None
+    }
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 /// Couleur { A, R, G, B } d'une valeur d'attribut.
@@ -97,7 +109,8 @@ pub(crate) fn color(v: &str) -> Option<[u8; 4]> {
         let mut it = inner.split_whitespace();
         let kind = it.next()?;
         let name = it.next()?;
-        return matches!(kind, "ThemeResource" | "StaticResource").then(|| super::theme::color_for(name));
+        return matches!(kind, "ThemeResource" | "StaticResource")
+            .then(|| super::theme::color_for(name));
     }
     if let Some(hex) = v.strip_prefix('#') {
         let n = u32::from_str_radix(hex, 16).ok()?;
@@ -117,14 +130,23 @@ pub(crate) fn color(v: &str) -> Option<[u8; 4]> {
 fn class_of(name: &str) -> Option<String> {
     let t = table::get();
     let short = name.rsplit(':').next()?;
-    ["Windows.UI.Xaml.Controls.", "Windows.UI.Xaml.Media.", "Windows.UI.Xaml.", "Windows.UI.Xaml.Documents.", "Windows.UI.Xaml.Shapes."]
-        .iter()
-        .map(|ns| format!("{ns}{short}"))
-        .find(|c| t.classes.contains_key(c.as_str()))
+    [
+        "Windows.UI.Xaml.Controls.",
+        "Windows.UI.Xaml.Media.",
+        "Windows.UI.Xaml.",
+        "Windows.UI.Xaml.Documents.",
+        "Windows.UI.Xaml.Shapes.",
+    ]
+    .iter()
+    .map(|ns| format!("{ns}{short}"))
+    .find(|c| t.classes.contains_key(c.as_str()))
 }
 
 fn number(v: &str) -> Option<Val> {
-    v.trim().parse::<f64>().ok().map(|n| Val::Raw(n.to_le_bytes().to_vec()))
+    v.trim()
+        .parse::<f64>()
+        .ok()
+        .map(|n| Val::Raw(n.to_le_bytes().to_vec()))
 }
 
 /// Construit l'objet d'un élément ; rend son pointeur par défaut, avec la
@@ -153,17 +175,29 @@ fn build(el: &Element) -> Option<usize> {
     }
     if class == "Windows.UI.Xaml.ResourceDictionary" {
         for child in &el.children {
-            let key = child.attrs.iter().find(|(k, _)| k == "x:Key").map(|(_, v)| v.clone());
+            let key = child
+                .attrs
+                .iter()
+                .find(|(k, _)| k == "x:Key")
+                .map(|(_, v)| v.clone());
             match (key, build(child)) {
                 (Some(key), Some(p)) => {
                     let k = Val::Str(unsafe { new_hstring(&key) });
-                    o.state.lock().unwrap_or_else(|e| e.into_inner()).map.push((k, Val::Obj(p)));
+                    o.state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .map
+                        .push((k, Val::Obj(p)));
                 }
                 (_, p) => {
                     if let Some(p) = p {
                         unsafe { super::release(p) };
                     }
-                    super::not_served("XamlReader", &format!("ressource {} sans clé", child.name), &class);
+                    super::not_served(
+                        "XamlReader",
+                        &format!("ressource {} sans clé", child.name),
+                        &class,
+                    );
                 }
             }
         }
@@ -190,12 +224,18 @@ mod tests {
         let e = parse(x).unwrap();
         assert_eq!(e.name, "ResourceDictionary");
         assert_eq!(e.children.len(), 1);
-        assert_eq!(e.children[0].attrs[0], ("x:Key".to_string(), "K".to_string()));
+        assert_eq!(
+            e.children[0].attrs[0],
+            ("x:Key".to_string(), "K".to_string())
+        );
         assert!(parse("<A><B></A>").is_none());
         assert_eq!(color("#80FF0000"), Some([0x80, 0xFF, 0, 0]));
         assert_eq!(color("#F00"), Some([0xFF, 0xFF, 0, 0]));
         assert_eq!(color("Red"), Some([0xFF, 0xFF, 0, 0]));
-        assert_eq!(color("{ThemeResource SystemAccentColor}"), Some([0xFF, 0x1F, 0x6F, 0xB5]));
+        assert_eq!(
+            color("{ThemeResource SystemAccentColor}"),
+            Some([0xFF, 0x1F, 0x6F, 0xB5])
+        );
     }
 
     #[test]
@@ -209,6 +249,9 @@ mod tests {
         assert_eq!(st.map[0].0.text(), "SystemAccentColor");
         let b = unsafe { super::super::obj_of(st.map[0].1.as_obj()) }.unwrap();
         assert_eq!(b.class, "Windows.UI.Xaml.Media.SolidColorBrush");
-        assert_eq!(b.prop("Color").and_then(|v| v.as_raw_u64()), Some(u32::from_le_bytes([0xFF, 0x1F, 0x6F, 0xB5]) as u64));
+        assert_eq!(
+            b.prop("Color").and_then(|v| v.as_raw_u64()),
+            Some(u32::from_le_bytes([0xFF, 0x1F, 0x6F, 0xB5]) as u64)
+        );
     }
 }
