@@ -140,16 +140,19 @@ pub unsafe extern "win64" fn get_process_affinity_mask(
 /// `mask` est un DWORD_PTR : 4 octets en x86, sinon wow32 lirait le mot
 /// suivant de la pile comme moitié haute (#1380).
 pub extern "win64" fn set_process_affinity_mask(h: usize, mask: usize) -> i32 {
-    let mask = mask as u64;
+    let mask = dword_ptr(mask);
     if mask == 0 || mask & !system_mask() != 0 {
         set_last_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
     let cpus = mask_to_cpus(mask);
     let ok = match super::kernel32::process_os_pid(h) {
-        Some(pid) if pid == std::process::id() as i32 => cpu::task_ids()
-            .into_iter()
-            .all(|tid| cpu::set_affinity(tid, &cpus)),
+        // Un fil du runtime qui se termine entre la liste et l'appel n'est
+        // pas un refus : ESRCH est ignoré pour lui (#601).
+        Some(pid) if pid == std::process::id() as i32 => cpu::task_ids().into_iter().all(|tid| {
+            cpu::set_affinity(tid, &cpus)
+                || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        }),
         Some(pid) => cpu::set_affinity(pid, &cpus),
         None => {
             set_last_error(ERROR_INVALID_HANDLE);
@@ -164,7 +167,19 @@ pub extern "win64" fn set_process_affinity_mask(h: usize, mask: usize) -> i32 {
 
 /// Retourne l'ancien masque, 0 en cas d'échec (comme Windows).
 pub extern "win64" fn set_thread_affinity_mask(h: usize, mask: usize) -> usize {
-    set_thread_affinity(h, mask as u64) as usize
+    set_thread_affinity(h, dword_ptr(mask)) as usize
+}
+
+/// Un DWORD_PTR venu d'un programme 32 bits n'a que 32 bits utiles : la
+/// moitié haute du registre peut porter une extension de signe (0xFFFFFFFF
+/// devenu -1), refusée sinon comme processeurs inexistants sur une machine
+/// de plus de 32 processeurs logiques (#601).
+fn dword_ptr(mask: usize) -> u64 {
+    if crate::wow32::active() {
+        mask as u64 & 0xFFFF_FFFF
+    } else {
+        mask as u64
+    }
 }
 fn set_thread_affinity(h: usize, mask: u64) -> u64 {
     let process = process_mask();

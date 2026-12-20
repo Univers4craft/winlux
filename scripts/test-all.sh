@@ -16,6 +16,11 @@ quick=0 filter=
 for argument in "$@"; do
     case "$argument" in --rapide) quick=1 ;; *) filter=$argument ;; esac
 done
+# Jamais sur l'écran de la session, et comme en CI, sans affichage : avec
+# DISPLAY, des tests Rust (boîte de tâche, boîte Ouvrir) ouvraient de vraies
+# fenêtres sur le bureau du développeur et attendaient un clic. Les étapes
+# graphiques lancent leur propre serveur X (xvfb-run).
+unset DISPLAY WAYLAND_DISPLAY
 logs=$(mktemp -d "${TMPDIR:-/tmp}/winlux-tests.XXXXXX")
 passed=0 failed=0 skipped=0
 failures= skips=
