@@ -72,6 +72,8 @@ from PIL import Image  # noqa: E402
 Image.new("RGB", (320, 180), (200, 40, 30)).save(work / "rouge.png")
 Image.new("RGB", (320, 180), (30, 60, 200)).save(work / "bleu.png")
 Image.new("RGB", (64, 48), (20, 160, 40)).save(desk / "photo.png")
+# 20000 x 20000 pixels mais quelques Ko : pas d'aperçu (mémoire au décodage).
+Image.new("1", (20000, 20000)).save(desk / "zz-geante.png", optimize=True)
 (config / "winlux/wallpaper.json").write_text(json.dumps({"default": str(work / "rouge.png")}))
 
 number = next(n for n in range(200, 260) if not Path(f"/tmp/.X11-unix/X{n}").exists() and not Path(f"/tmp/.X{n}-lock").exists())
@@ -81,9 +83,19 @@ server = subprocess.Popen(["Xvfb", display, "-screen", "0", "1600x900x24", "-nol
 env = {key: value for key, value in os.environ.items() if key not in ("WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
 env.update(DISPLAY=display, HOME=str(home), XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(home / ".local/share"),
            XDG_CACHE_HOME=str(home / ".cache"), WINLUX_LANG="en", GDK_BACKEND="x11", NO_AT_BRIDGE="1",
-           WINLUX_SHARE=str(work / "share"), WINLUX_DESKTOP_STATE=str(work / "state.json"), GIO_USE_VFS="local",
+           WINLUX_SHARE=str(work / "share"), WINLUX_DESKTOP_STATE=str(work / "state.json"),
            PATH=f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}")
 processes = []
+# Bus de session à part : les marques de confiance (métadonnées GIO) passent
+# par gvfsd-metadata. Sans bus, GIO reste en local et ces marques ne sont pas
+# vérifiables (seule leur partie est sautée).
+bus = None
+if shutil.which("dbus-daemon"):
+    bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"], env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    env["DBUS_SESSION_BUS_ADDRESS"] = bus.stdout.readline().strip()
+else:
+    env["GIO_USE_VFS"] = "local"
 
 
 def spawn(argv):
@@ -159,12 +171,14 @@ try:
     time.sleep(0.5)
     ok(pixel(800, 600) == (200, 40, 30), f"fond d'écran choisi ({pixel(800, 600)})")
     keys = [item["key"] for item in current.get("entries", [])]
-    ok(keys == ["system:trash", "file:calc.desktop", "file:notes.txt", "file:photo.png", "file:Projets"],
+    ok(keys == ["system:trash", "file:calc.desktop", "file:notes.txt", "file:photo.png", "file:Projets", "file:zz-geante.png"],
        f"Corbeille puis fichiers, sans caché ni .hidden ({keys})")
     ok(entry(current, "file:calc.desktop")["label"] == "Calculator", "nom du lanceur dans la langue de l'interface")
     ok(entry(current, "system:trash")["cell"] == [0, 0] and entry(current, "file:calc.desktop")["cell"] == [0, 1],
        "rangement en colonne depuis le coin haut gauche")
     ok(entry(current, "system:trash")["icon"] == ["user-trash"], "Corbeille vide")
+    ok(entry(current, "file:photo.png")["preview"] and not entry(current, "file:zz-geante.png")["preview"],
+       "aperçu d'image, sauf pour une image démesurée")
 
     (config / "winlux/wallpaper.json").write_text(json.dumps({"default": str(work / "bleu.png")}))
     wait(lambda s: s["windows"][0]["wallpaper"].endswith("bleu.png"))
@@ -197,8 +211,8 @@ try:
     ok(sorted(current["selected"]) == ["file:calc.desktop", "file:notes.txt"],
        f"rectangle de sélection ({current['selected']})")
     key("ctrl+a")
-    current = wait(lambda s: len(s["selected"]) == 5)
-    ok(len(current["selected"]) == 5, "Ctrl+A : tout")
+    current = wait(lambda s: len(s["selected"]) == 6)
+    ok(len(current["selected"]) == 6, "Ctrl+A : tout")
 
     click("file:notes.txt", double=True)
     time.sleep(0.6)
@@ -222,6 +236,29 @@ try:
     time.sleep(0.5)
     ok(not (work / "lanceur").exists(), "question refusée : lanceur non lancé")
     ok(not x("xdotool", "search", "--onlyvisible", "--name", "approved").split(), "question refusée : elle se ferme")
+    launcher = desk / "calc.desktop"
+    metadata = subprocess.run(["gio", "set", str(work / "rouge.png"), "metadata::winlux-test", "1"], env=env,
+                              capture_output=True, timeout=10).returncode == 0
+    if not metadata:
+        print("SAUTÉ approbation des lanceurs : métadonnées GIO indisponibles (gvfs)")
+    launcher.chmod(0o755)
+    import hashlib
+    good = hashlib.sha256(launcher.read_bytes()).hexdigest()
+    x("gio", "set", str(launcher), "metadata::trusted", "true")
+    x("gio", "set", str(launcher), "metadata::xfce-exe-checksum", "0" * 64)
+    click("file:calc.desktop", double=True)
+    time.sleep(1.0)
+    ok(bool(x("xdotool", "search", "--onlyvisible", "--name", "approved").split()) and not (work / "lanceur").exists(),
+       "lanceur modifié après approbation (ou marque absente) : la question revient")
+    key("Escape")
+    if metadata:
+        x("gio", "set", str(launcher), "metadata::xfce-exe-checksum", good)
+        click("file:calc.desktop", double=True)
+        end = time.monotonic() + 4
+        while not (work / "lanceur").exists() and time.monotonic() < end:
+            time.sleep(0.2)
+        ok((work / "lanceur").exists(), "lanceur approuvé et inchangé : lancé sans question")
+        launcher.chmod(0o644)
 
     click("file:notes.txt")
     active = x("xdotool", "getactivewindow", "getwindowname").strip()
@@ -330,6 +367,9 @@ finally:
             process.kill()
     server.terminate()
     server.wait(timeout=5)
+    if bus is not None:
+        bus.terminate()
+        bus.wait(timeout=5)
     log = work / "programs.log"
     if failures and log.exists():
         print("\n".join(line for line in log.read_text(errors="replace").splitlines()[-40:] if "Deprecat" not in line))

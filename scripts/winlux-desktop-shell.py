@@ -68,6 +68,7 @@ SYSTEM_DEFAULTS = {"trash": True, "filesystem": False, "home": False, "removable
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".tif", ".tiff", ".ico"}
 ARCHIVES = (".zip", ".7z", ".rar", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".tbz2", ".txz", ".cab", ".iso")
 THUMB_MAX = 40 * 1024 * 1024
+THUMB_PIXELS = 50_000_000   # au-delà, pas d'aperçu (mémoire au décodage)
 
 
 # ── Langue ──────────────────────────────────────────────────────────────────
@@ -123,10 +124,13 @@ TEXTS = {
     "Ce raccourci n’est pas encore approuvé": ("This shortcut isn't approved yet",
                                                "Este acceso directo aún no está aprobado",
                                                "Diese Verknüpfung ist noch nicht freigegeben"),
-    "« {name} » lance : {command}\nNe l’ouvrez que si vous savez d’où il vient.": (
-        "« {name} » runs: {command}\nOnly open it if you know where it comes from.",
-        "« {name} » ejecuta: {command}\nÁbralo solo si sabe de dónde viene.",
-        "« {name} » startet: {command}\nÖffnen Sie sie nur, wenn Sie wissen, woher sie stammt."),
+    "« {name} » ({file}) lance : {command}\nNe l’ouvrez que si vous savez d’où il vient.": (
+        "“{name}” ({file}) runs: {command}\nOnly open it if you know where it comes from.",
+        "«{name}» ({file}) ejecuta: {command}\nÁbralo solo si sabe de dónde viene.",
+        "„{name}“ ({file}) startet: {command}\nÖffnen Sie sie nur, wenn Sie wissen, woher sie stammt."),
+    "(commande coupée, {count} caractères au total)": ("(command cut, {count} characters in all)",
+                                                        "(orden cortada, {count} caracteres en total)",
+                                                        "(Befehl gekürzt, insgesamt {count} Zeichen)"),
     "Approuver et ouvrir": ("Approve and open", "Aprobar y abrir", "Freigeben und öffnen"),
     "Type": ("Type", "Tipo", "Typ"),
     "Emplacement": ("Location", "Ubicación", "Ort"),
@@ -257,6 +261,7 @@ class Entry:
         self.gfile = gfile
         self.mount = mount
         self.pixbuf = None
+        self.preview = False
         self.cell = None
         self.exec_line = None
         self.desktop = None
@@ -301,6 +306,11 @@ def image_thumbnail(path):
     except OSError:
         return None
     if stat.st_size > THUMB_MAX:
+        return None
+    # Le poids du fichier ne dit pas la taille une fois décodé : les
+    # dimensions sont lues d'abord, et une image trop grande n'a pas d'aperçu.
+    _format, width, height = GdkPixbuf.Pixbuf.get_file_info(str(path))
+    if not width or not height or width * height > THUMB_PIXELS:
         return None
     uri = Gio.File.new_for_path(str(path)).get_uri()
     cached = thumbnail_path(uri)
@@ -348,15 +358,38 @@ def desktop_file_info(path):
     return get("Name", True) or path.stem, get("Icon"), kind, target
 
 
+TRUST_SUM = "metadata::xfce-exe-checksum"   # nom gardé : déjà posé par le menu Démarrer et winlux-trust-shortcuts
+
+
+def content_sum(path):
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
 def trusted(path):
-    """Lanceur approuvé : exécutable et marqué (winlux-trust-shortcuts, Approuver)."""
+    """Lanceur approuvé : exécutable, marqué, et inchangé depuis l'approbation
+    (somme SHA-256 du contenu posée avec la marque)."""
     if not os.access(path, os.X_OK):
         return False
     try:
-        info = Gio.File.new_for_path(str(path)).query_info("metadata::trusted", Gio.FileQueryInfoFlags.NONE, None)
-        return info.get_attribute_string("metadata::trusted") == "true"
+        info = Gio.File.new_for_path(str(path)).query_info(f"metadata::trusted,{TRUST_SUM}", Gio.FileQueryInfoFlags.NONE, None)
     except GLib.Error:
         return False
+    if info.get_attribute_string("metadata::trusted") != "true":
+        return False
+    return info.get_attribute_string(TRUST_SUM) == content_sum(path)
+
+
+def shown_command(command, limit=600):
+    """Commande lisible et entière dans la question : caractères de contrôle
+    visibles, blancs resserrés, coupure signalée."""
+    text = "".join(ch if ch.isprintable() else "\\x%02x" % ord(ch) if ord(ch) < 256 else "\\u%04x" % ord(ch)
+                   for ch in " ".join(command.split()))
+    if len(text) > limit:
+        text = text[:limit] + "… " + _t("(commande coupée, {count} caractères au total)", count=len(text))
+    return text
 
 
 def file_entry(path):
@@ -657,6 +690,7 @@ class DesktopWindow(Gtk.Window):
         if entry.kind == "file" and entry.path is not None and entry.path.suffix.lower() in IMAGE_TYPES:
             thumb = image_thumbnail(entry.path)
             if thumb is not None:
+                entry.preview = True
                 # Aperçu aussi large que la case, à la hauteur d'une icône.
                 ratio = min((CELL[0] - 14) * scale / thumb.get_width(), size / thumb.get_height(), 1.0 * scale)
                 pixbuf = thumb.scale_simple(max(1, int(thumb.get_width() * ratio)),
@@ -1028,7 +1062,7 @@ class DesktopShell:
                     x, y, w, h = window.item_rect(entry)
                     gx, gy = window.geometry[:2]
                     state["entries"].append({"key": entry.key, "label": entry.label, "cell": list(entry.cell),
-                                             "kind": entry.kind, "icon": entry.icon_names[:1],
+                                             "kind": entry.kind, "icon": entry.icon_names[:1], "preview": entry.preview,
                                              "center": [gx + x + w // 2, gy + y + 24]})
         temporary = self.report_path + ".tmp"
         try:
@@ -1208,16 +1242,20 @@ class DesktopShell:
     def launch(self, entry):
         window = self.primary_window()
         if not trusted(entry.path):
-            command = entry.exec_line or ""
+            checksum = content_sum(entry.path)
             if not confirm(window, _t("Ce raccourci n’est pas encore approuvé"),
-                           _t("« {name} » lance : {command}\nNe l’ouvrez que si vous savez d’où il vient.",
-                              name=entry.label, command=command[:300]),
+                           _t("« {name} » ({file}) lance : {command}\nNe l’ouvrez que si vous savez d’où il vient.",
+                              name=shown_command(entry.label, 120), file=shown_command(entry.path.name, 120),
+                              command=shown_command(entry.exec_line or "")),
                            action=_t("Approuver et ouvrir"), destructive=False):
                 return
+            if checksum is None or checksum != content_sum(entry.path):
+                return   # changé pendant la question : rien n'est lancé
             try:
                 entry.path.chmod(entry.path.stat().st_mode | 0o100)
-                Gio.File.new_for_path(str(entry.path)).set_attribute_string(
-                    "metadata::trusted", "true", Gio.FileQueryInfoFlags.NONE, None)
+                target = Gio.File.new_for_path(str(entry.path))
+                target.set_attribute_string(TRUST_SUM, checksum, Gio.FileQueryInfoFlags.NONE, None)
+                target.set_attribute_string("metadata::trusted", "true", Gio.FileQueryInfoFlags.NONE, None)
             except (OSError, GLib.Error):
                 pass
         if entry.desktop == "Link" and entry.exec_line:
