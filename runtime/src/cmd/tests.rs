@@ -542,3 +542,172 @@ mod partie4_679 {
         let _ = std::fs::remove_dir_all(&d);
     }
 }
+
+/// Partie 5 (#684) : fichiers de commandes.
+mod partie5_684 {
+    use super::super::batch::*;
+    use super::super::parse::{parse, Cond, Node};
+    use super::super::*;
+
+    fn dossier(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("winlux-684-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Exécute un fichier de commandes ; rend le code et ce qu'il écrit
+    /// avec `echo`.
+    fn lancer(tag: &str, script: &str, args: &str) -> (i32, String) {
+        let d = dossier(tag);
+        let f = d.join("t.bat");
+        std::fs::write(&f, script.replace('\n', "\r\n")).unwrap();
+        let mut sh = Shell::new(true);
+        let mut out = Vec::new();
+        let code = match sh.run_batch(&f, &f.to_string_lossy(), args, &Io::inherit(), &mut out) {
+            Ok(c) => c,
+            Err(ExitRequest(c)) => -c,
+        };
+        let _ = std::fs::remove_dir_all(&d);
+        (code, String::from_utf8_lossy(&out).into_owned())
+    }
+
+    #[test]
+    fn analyse_if_for_et_blocs() {
+        match parse("if /i \"%x%\"==\"A\" (echo oui) else echo non").unwrap() {
+            Node::If {
+                cond: Cond::Compare { op, ignore_case, .. },
+                not,
+                otherwise,
+                ..
+            } => {
+                assert_eq!(op, "==");
+                assert!(ignore_case && !not && otherwise.is_some());
+            }
+            n => panic!("{n:?}"),
+        }
+        match parse("if not errorlevel 2 echo petit").unwrap() {
+            Node::If { cond: Cond::ErrorLevel(2), not: true, .. } => {}
+            n => panic!("{n:?}"),
+        }
+        match parse("for /f \"tokens=1,2 delims=,\" %a in ('dir /b') do echo %a %b").unwrap() {
+            Node::For(f) => {
+                assert_eq!((f.kind.as_str(), f.var), ("f", 'a'));
+                assert_eq!(f.options.as_deref(), Some("tokens=1,2 delims=,"));
+                assert_eq!(f.set, "'dir /b'");
+                assert_eq!(f.body, "echo %a %b");
+            }
+            n => panic!("{n:?}"),
+        }
+        assert!(parse("(\n echo a\n echo b\n)").is_ok());
+        assert!(parse("rem a & b | c > d").is_ok());
+        assert!(parse("if 1==").is_err());
+        assert!(parse("for %a in (1) do").is_err());
+    }
+
+    #[test]
+    fn lignes_logiques_et_etiquettes() {
+        let l: Vec<String> = ["echo a^", "b", "if 1==1 (", "  echo x", ")", ":fin x", "::rem"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(logical_line(&l, 0), ("echo ab".to_string(), 2));
+        assert_eq!(logical_line(&l, 2), ("if 1==1 (\n  echo x\n)".to_string(), 5));
+        assert_eq!(label_of(":Fin x"), Some("fin".into()));
+        assert_eq!(label_of("::rem"), None);
+        assert_eq!(find_label(&l, ":FIN", 6), Some(6));
+        assert_eq!(split_params("a, \"b c\";d=e"), ["a", "\"b c\"", "d", "e"]);
+    }
+
+    #[test]
+    fn modificateurs_de_parametres() {
+        assert_eq!(modify("\"C:\\Program Files\\a.txt\"", ""), "C:\\Program Files\\a.txt");
+        assert_eq!(modify("C:\\dir\\sous\\nom.tar.gz", "d"), "C:");
+        assert_eq!(modify("C:\\dir\\sous\\nom.tar.gz", "p"), "\\dir\\sous\\");
+        assert_eq!(modify("C:\\dir\\sous\\nom.tar.gz", "nx"), "nom.tar.gz");
+        assert_eq!(modify("C:\\dir\\sous\\nom.tar.gz", "dpn"), "C:\\dir\\sous\\nom.tar");
+        assert_eq!(full_windows_path("C:\\a\\..\\b\\.\\c"), "C:\\b\\c");
+        let vars = [('f', "C:\\x\\y.txt".to_string()), ('i', "3".to_string())];
+        assert_eq!(substitute("%i %~nf %~nxf %f %%", &vars), "3 y y.txt C:\\x\\y.txt %%");
+    }
+
+    #[test]
+    fn options_for_f() {
+        let o = parse_f_options("tokens=2,4* delims=;, skip=1 eol=#").unwrap();
+        assert_eq!((o.tokens.clone(), o.rest, o.skip, o.eol), (vec![2, 4], true, 1, Some('#')));
+        let v = f_tokens("a;b,c;d;e f", &parse_f_options("tokens=2,4* delims=;,").unwrap(), 'a').unwrap();
+        assert_eq!(v, [('a', "b".into()), ('b', "d".into()), ('c', "e f".into())]);
+        let o = parse_f_options("delims=").unwrap();
+        assert!(o.delims.is_empty());
+        assert!(parse_f_options("pas=1").is_err());
+    }
+
+    #[test]
+    fn fichier_de_commandes_complet() {
+        let (code, out) = lancer(
+            "complet",
+            "@echo off\n\
+             setlocal enabledelayedexpansion\n\
+             set n=0\n\
+             for /l %%i in (1,1,4) do set /a n+=%%i\n\
+             if %n% EQU 10 (echo dix) else echo autre\n\
+             if not \"%~1\"==\"\" echo un=%~1 deux=%2 tout=%*\n\
+             call :sous a \"b c\"\n\
+             echo retour=%errorlevel%\n\
+             set k=0\n\
+             :boucle\n\
+             set /a k+=1\n\
+             if !k! LSS 3 goto boucle\n\
+             echo k=!k!\n\
+             for %%x in (p q) do (\n\
+               echo [%%x]\n\
+             )\n\
+             for /f \"tokens=2 delims=-\" %%a in (\"x-y-z\") do echo f=%%a\n\
+             exit /b 7\n\
+             echo jamais\n\
+             :sous\n\
+             echo dans=%0 %~2\n\
+             shift\n\
+             echo apres=%1\n\
+             exit /b 3\n",
+            "\"premier\" second",
+        );
+        assert_eq!(
+            out,
+            "dix\nun=premier deux=second tout=\"premier\" second\ndans=:sous b c\napres=b c\n\
+             retour=3\nk=3\n[p]\n[q]\nf=y\n"
+                .replace("apres=b c", "apres=\"b c\"")
+        );
+        assert_eq!(code, 7);
+    }
+
+    #[test]
+    fn echo_actif_affiche_les_commandes_et_setlocal_se_ferme() {
+        std::env::remove_var("WINLUX_684_VAR");
+        let (code, out) = lancer("echo", "set WINLUX_684_VAR=1\nsetlocal\nset WINLUX_684_VAR=2\n@echo fin\n", "");
+        assert_eq!(code, 0);
+        assert!(out.contains(">set WINLUX_684_VAR=1\n"), "{out}");
+        assert!(out.ends_with("fin\n") && !out.contains(">@echo"), "{out}");
+        // setlocal sans endlocal : fermé à la fin du fichier.
+        assert_eq!(std::env::var("WINLUX_684_VAR").as_deref(), Ok("1"));
+        std::env::remove_var("WINLUX_684_VAR");
+    }
+
+    #[test]
+    fn for_f_sur_la_sortie_d_une_commande() {
+        let (code, out) = lancer(
+            "forf",
+            "@echo off\nfor /f \"tokens=1,*\" %%a in ('echo un deux trois') do echo a=%%a b=%%b\n",
+            "",
+        );
+        assert_eq!((code, out.as_str()), (0, "a=un b=deux trois\n"));
+    }
+
+    #[test]
+    fn etiquette_absente_et_goto_eof() {
+        let (code, out) = lancer("eof", "@echo off\ngoto :eof\necho non\n", "");
+        assert_eq!((code, out.as_str()), (0, ""));
+        let (code, out) = lancer("absente", "@echo off\ngoto nulle_part\necho non\n", "");
+        assert_eq!((code, out.as_str()), (1, ""));
+    }
+}
