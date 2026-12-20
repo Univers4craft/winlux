@@ -68,6 +68,14 @@ pub fn note_long_wait(what: &str) {
     }
 }
 
+/// Paquet posté ou retiré d'un port de complétion (#430) : une ligne par
+/// paquet, avec la trace des fils seulement (WINLUX_THREAD_TRACE).
+pub fn note_iocp(line: std::fmt::Arguments) {
+    if thread_trace_on() {
+        note(line);
+    }
+}
+
 /// Fin d'une attente notée par [`note_long_wait`].
 pub fn note_long_wait_end(what: &str, waited: std::time::Duration) {
     if active() {

@@ -692,6 +692,9 @@ pub unsafe extern "win64" fn RegisterWaitForSingleObject(
             };
             let Some(r) = result else { break };
             if r == u32::MAX {
+                crate::dlls::fil_trace::note_iocp(format_args!(
+                    "attente inscrite 0x{id:x} sur 0x{object:x} : attente en échec, rappel jamais appelé"
+                ));
                 break;
             }
             {
@@ -701,6 +704,11 @@ pub unsafe extern "win64" fn RegisterWaitForSingleObject(
                 }
                 s.running = true;
             }
+            crate::dlls::fil_trace::note_iocp(format_args!(
+                "attente inscrite 0x{id:x} sur 0x{object:x} ({}) : rappel{}",
+                crate::dlls::kernel32::describe_handle(object),
+                if r == 0x102 { " (délai écoulé)" } else { "" }
+            ));
             cb(context, (r == 0x102) as u8);
             let cancelled = {
                 let mut s = crate::dlls::lock(&w.state);

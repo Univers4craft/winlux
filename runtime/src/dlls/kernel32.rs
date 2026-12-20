@@ -2000,7 +2000,7 @@ fn running_threads(active: &HashMap<ThreadId, i32>) -> usize {
 /// pas le port.
 const IOCP_CONCURRENCY_RECHECK_MS: u32 = 10;
 fn dequeue_iocp(
-    port: &CompletionPort,
+    port: &Arc<CompletionPort>,
     max_packets: usize,
     timeout: u32,
 ) -> Result<Vec<CompletionPacket>, u32> {
@@ -2069,8 +2069,9 @@ fn dequeue_iocp(
         if watch && timed && state.queue.is_empty() && start.elapsed() >= long {
             told = true;
             let what = format!(
-                "GetQueuedCompletionStatus, port vide : {}",
-                iocp_pending_sources()
+                "GetQueuedCompletionStatus, port 0x{:x} vide : {}",
+                Arc::as_ptr(port) as usize,
+                iocp_pending_sources(Some(port))
             );
             drop(state);
             crate::dlls::fil_trace::note_long_wait(&what);
@@ -2086,11 +2087,20 @@ fn dequeue_iocp(
 /// Ce qui peut encore poster un paquet de fin : E/S avec OVERLAPPED non
 /// terminées et attentes inscrites (RegisterWaitForSingleObject), avec la
 /// nature de chaque handle. Pour la trace des longues attentes (#430).
-fn iocp_pending_sources() -> String {
+fn iocp_pending_sources(port: Option<&Arc<CompletionPort>>) -> String {
+    // E/S des seuls handles liés à ce port (CreateIoCompletionPort).
+    let bound: Option<std::collections::HashSet<usize>> = port.map(|port| {
+        lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+            .iter()
+            .filter(|(_, (p, _))| Arc::ptr_eq(p, port))
+            .map(|(h, _)| *h)
+            .collect()
+    });
     let mut ops: Vec<(usize, usize, bool)> =
         lock(IO_OPERATIONS.get_or_init(|| Mutex::new(HashMap::new())))
             .iter()
             .filter(|(_, op)| !lock(&op.state).done)
+            .filter(|(_, op)| bound.as_ref().is_none_or(|b| b.contains(&op.file_handle)))
             .map(|(ov, op)| (op.file_handle, *ov, op.cancelled.load(Ordering::Acquire)))
             .collect();
     ops.sort_unstable();
@@ -2109,8 +2119,13 @@ fn iocp_pending_sources() -> String {
         .map(|&(id, obj)| format!("0x{id:x} sur 0x{obj:x} ({})", describe_handle(obj)))
         .collect();
     format!(
-        "{} E/S en cours [{}] ; {} attentes inscrites [{}]",
+        "{} E/S en cours{} [{}] ; {} attentes inscrites dans le processus [{}]",
         ops.len(),
+        if bound.is_some() {
+            " liées à ce port"
+        } else {
+            ""
+        },
         ops.join(", "),
         waits.len(),
         waits.join(", ")
@@ -2186,6 +2201,11 @@ pub unsafe extern "win64" fn post_queued_completion_status(
         crate::process::set_last_error(6);
         return 0;
     };
+    crate::dlls::fil_trace::note_iocp(format_args!(
+        "PostQueuedCompletionStatus(port 0x{:x}, clé 0x{key:x}, ov 0x{:x}, {bytes} octets)",
+        Arc::as_ptr(&p) as usize,
+        overlapped as usize
+    ));
     post_iocp(
         &p,
         CompletionPacket {
@@ -2196,6 +2216,19 @@ pub unsafe extern "win64" fn post_queued_completion_status(
         },
     );
     1
+}
+/// Trace des fils : paquets retirés d'un port (#430).
+fn note_dequeued(port: &Arc<CompletionPort>, packets: &[CompletionPacket]) {
+    for p in packets {
+        crate::dlls::fil_trace::note_iocp(format_args!(
+            "GetQueuedCompletionStatus(port 0x{:x}) -> clé 0x{:x}, ov 0x{:x}, {} octets, erreur {}",
+            Arc::as_ptr(port) as usize,
+            p.key,
+            p.overlapped,
+            p.bytes,
+            p.error
+        ));
+    }
 }
 pub unsafe extern "win64" fn get_queued_completion_status(
     port: usize,
@@ -2213,7 +2246,10 @@ pub unsafe extern "win64" fn get_queued_completion_status(
         return 0;
     };
     let packet = match dequeue_iocp(&p, 1, timeout) {
-        Ok(mut packets) => packets.remove(0),
+        Ok(mut packets) => {
+            note_dequeued(&p, &packets);
+            packets.remove(0)
+        }
         Err(e) => {
             *bytes = 0;
             *key = 0;
@@ -2253,7 +2289,10 @@ pub unsafe extern "win64" fn get_queued_completion_status_ex(
         return 0;
     };
     let packets = match dequeue_iocp(&p, count as usize, timeout) {
-        Ok(p) => p,
+        Ok(packets) => {
+            note_dequeued(&p, &packets);
+            packets
+        }
         Err(e) => {
             *removed = 0;
             crate::process::set_last_error(e);
@@ -15879,12 +15918,45 @@ mod tests_sources_du_port_430 {
         let mut ov: Overlapped = unsafe { std::mem::zeroed() };
         let at = &mut ov as *mut Overlapped as usize;
         let pending = unsafe { begin_overlapped(r, at) }.expect("inscrite");
-        let text = iocp_pending_sources();
+        let text = iocp_pending_sources(None);
         let mark = format!("0x{r:x} ({}) ov 0x{at:x}", describe_handle(r));
         assert!(text.contains(&mark), "{text}");
         pending.finish(0, 0);
-        assert!(!iocp_pending_sources().contains(&mark));
+        assert!(!iocp_pending_sources(None).contains(&mark));
         close_handle(r);
         close_handle(w);
+    }
+
+    /// Pour un port donné, seules les E/S des handles liés à ce port sont
+    /// listées.
+    #[test]
+    fn seules_les_e_s_du_port_sont_listees() {
+        let (mut r1, mut w1, mut r2, mut w2) = (0usize, 0usize, 0usize, 0usize);
+        unsafe {
+            assert_eq!(create_pipe(&mut r1, &mut w1, std::ptr::null(), 0), 1);
+            assert_eq!(create_pipe(&mut r2, &mut w2, std::ptr::null(), 0), 1);
+        }
+        let port_h = create_io_completion_port(r1, 0, 7, 1);
+        assert_ne!(port_h, 0);
+        let Some(SyncHandle::CompletionPort(port)) = lookup_sync(port_h) else {
+            panic!("port");
+        };
+        let mut ov1: Overlapped = unsafe { std::mem::zeroed() };
+        let mut ov2: Overlapped = unsafe { std::mem::zeroed() };
+        let (a1, a2) = (
+            &mut ov1 as *mut Overlapped as usize,
+            &mut ov2 as *mut Overlapped as usize,
+        );
+        let p1 = unsafe { begin_overlapped(r1, a1) }.unwrap();
+        let p2 = unsafe { begin_overlapped(r2, a2) }.unwrap();
+        let text = iocp_pending_sources(Some(&port));
+        assert!(text.contains(&format!("ov 0x{a1:x}")), "{text}");
+        assert!(!text.contains(&format!("ov 0x{a2:x}")), "{text}");
+        assert!(text.contains("liées à ce port"), "{text}");
+        p1.abandon();
+        p2.abandon();
+        for h in [r1, w1, r2, w2, port_h] {
+            close_handle(h);
+        }
     }
 }
