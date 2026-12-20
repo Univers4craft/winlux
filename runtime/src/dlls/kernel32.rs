@@ -7320,7 +7320,19 @@ unsafe fn create_process_common(
     } else {
         None
     };
+    if pseudo_console {
+        crate::thunks::api_topic(
+            "pseudoconsole",
+            format_args!("CreateProcess on a pseudo console: {cmd:?}"),
+        );
+    }
     let spawned = cmd.spawn();
+    if pseudo_console {
+        match spawned.as_ref() {
+            Ok(c) => crate::thunks::api_topic("pseudoconsole", format_args!("pseudo console program pid {}", c.id())),
+            Err(e) => crate::thunks::api_topic("pseudoconsole", format_args!("pseudo console program not started: {e}")),
+        }
+    }
     match spawned.as_ref() {
         Ok(c) => remember_code_file(c.id(), code_file),
         Err(_) => {

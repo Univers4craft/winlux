@@ -708,9 +708,13 @@ pub unsafe extern "win64" fn create_pseudo_console(
                     );
                     break;
                 }
+                let shown = &buffer[..(n as usize).min(160)];
                 crate::thunks::api_topic(
                     "pseudoconsole",
-                    format_args!("pseudo console {tag:#x}: {n} bytes out"),
+                    format_args!(
+                        "pseudo console {tag:#x}: {n} bytes out: {}",
+                        shown.escape_ascii()
+                    ),
                 );
             }
             // Fin : `output` se ferme ici, l'appelant lit la fin du tube.
