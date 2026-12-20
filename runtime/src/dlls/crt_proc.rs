@@ -307,7 +307,10 @@ unsafe fn start(app: Option<&str>, line: &str, env: Option<&[String]>) -> Option
         b.push(0);
         b
     });
-    let startup: StartupInfoA = std::mem::zeroed();
+    // cb doit valoir la taille de la structure : CreateProcess refuse
+    // sinon (ERROR_INVALID_PARAMETER), et le lancement échouait toujours.
+    let mut startup: StartupInfoA = std::mem::zeroed();
+    startup.cb = std::mem::size_of::<StartupInfoA>() as u32;
     let mut info: ProcessInformation = std::mem::zeroed();
     const CREATE_UNICODE_ENVIRONMENT: u32 = 0x400;
     let ok = create_process_w(
@@ -501,6 +504,19 @@ mod tests {
             }
         }
         assert_eq!(got, ["a", "bc", "d"]);
+    }
+
+    /// #320 : _wspawnv lance vraiment le programme et rend son code de
+    /// sortie (STARTUPINFO.cb était laissé à zéro : refus systématique).
+    /// L'argument contenant une espace est cité par l'appelant, comme sous
+    /// Windows.
+    #[test]
+    fn wspawnv_lance_et_attend_320() {
+        let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (prog, a0, a1, a2) = (w("/bin/sh"), w("sh"), w("-c"), w("\"exit 7\""));
+        let argv = [a0.as_ptr(), a1.as_ptr(), a2.as_ptr(), std::ptr::null()];
+        let code = unsafe { wspawnv(P_WAIT, prog.as_ptr(), argv.as_ptr() as usize) };
+        assert_eq!(code, 7);
     }
 
     #[test]
