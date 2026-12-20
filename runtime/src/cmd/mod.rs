@@ -495,8 +495,22 @@ fn command_tail(args: &[String]) -> String {
         let (_, tail) = split_program_word(&line);
         return tail.to_string();
     }
+    linux_args_tail(args)
+}
+
+/// Ligne rebâtie depuis des arguments Linux (`winlux cmd.exe /c 'echo "a"'`).
+/// cmd ne connaît pas l'échappement `\"` de CommandLineToArgvW : un
+/// argument est repris tel quel, entouré de guillemets seulement s'il a des
+/// blancs et aucun guillemet.
+pub fn linux_args_tail(args: &[String]) -> String {
     args.iter()
-        .map(|a| crate::process::quote_arg(a))
+        .map(|a| {
+            if a.is_empty() || (a.contains(char::is_whitespace) && !a.contains('"')) {
+                format!("\"{a}\"")
+            } else {
+                a.clone()
+            }
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }

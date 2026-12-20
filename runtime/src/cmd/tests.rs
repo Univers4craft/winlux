@@ -138,3 +138,14 @@ fn shell_echo_et_exit() {
         .is_ok());
     assert_eq!(sh.errorlevel, NOT_FOUND);
 }
+
+#[test]
+fn ligne_rebatie_depuis_linux() {
+    let a = |v: &[&str]| linux_args_tail(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(a(&["/c", "exit 3"]), "/c \"exit 3\"");
+    assert_eq!(
+        a(&["/c", "echo a ^& b \"c | d\""]),
+        "/c echo a ^& b \"c | d\""
+    );
+    assert_eq!(a(&["/c", "echo", "x"]), "/c echo x");
+}
