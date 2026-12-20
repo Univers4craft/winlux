@@ -661,7 +661,10 @@ fn wow64_redirect(comps: &mut [String]) {
 fn network_etc(comps: &[String]) -> Option<PathBuf> {
     let head = ["Windows", "System32", "drivers", "etc"];
     if comps.len() < head.len()
-        || !comps.iter().zip(head).all(|(c, h)| c.eq_ignore_ascii_case(h))
+        || !comps
+            .iter()
+            .zip(head)
+            .all(|(c, h)| c.eq_ignore_ascii_case(h))
     {
         return None;
     }
