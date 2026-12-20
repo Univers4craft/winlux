@@ -23,7 +23,7 @@ jobs:
     # Seulement sur le Forgejo : sur GitHub, aucun runner linux302.
     if: github.server_url != 'https://github.com'
     runs-on: linux302
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - name: Récupérer le dépôt
         env:
@@ -45,7 +45,8 @@ jobs:
           # Réservation sous verrou : mémoire disponible, moins ce que les
           # suites en cours peuvent encore prendre jusqu'à leur borne de
           # 7 Go, doit laisser 7 Go à celle-ci et 3 Go au conteneur. On
-          # attend jusqu'à 30 min, sinon la suite est différée.
+          # attend jusqu'à 2 h (plusieurs paquets testés en même temps se
+          # passent la main), sinon la suite est différée.
           borne=7168; marge=3072
           libre() {
             dispo=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)
@@ -58,7 +59,7 @@ jobs:
           nom=winlux-suite-${{ github.run_id }}-$$
           docker volume create winlux-cargo >/dev/null
           pret=
-          for i in $(seq 1 60); do
+          for i in $(seq 1 240); do
             exec 9>/tmp/winlux-suite.lock
             flock 9
             if test "$(libre)" -ge $(( borne + marge )); then
