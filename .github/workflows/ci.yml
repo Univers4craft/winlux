@@ -939,6 +939,10 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-live-align|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-taskbar-live-align.py
 
+      - name: Bloc-notes et Visionneuse d'images à la place de Mousepad et Ristretto
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-default-apps|')
+        run: /usr/bin/python3 -B scripts/test-default-apps.py
+
       - name: Icônes cachées une par une derrière la flèche de la zone de notification
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-tray-overflow|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-tray-overflow.py
