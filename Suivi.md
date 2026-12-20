@@ -530,6 +530,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Glisser-déposer entre applis Windows et Linux, dans les deux sens et entre deux .exe : dépôt XDND (Thunar, bureau, navigateur) livré aux .exe par `IDropTarget` ou `WM_DROPFILES` (`DragAcceptFiles`, `DragQueryFile`, `DragQueryPoint`), `DoDragDrop` maison vers les fenêtres Linux ; presse-papiers OLE réel (`OleSetClipboard`, `OleGetClipboard`, `IDataObject` maison) utilisé par .NET/WinForms/WPF (#159).
 - [x] Outil Capture (Win+Maj+S, Impr. écran, menu Démarrer) : écran figé et assombri, modes rectangle, fenêtre, plein écran et forme libre, copie automatique dans le presse-papiers, éditeur rapide (rognage, stylo, surligneur, flèche, texte, couleurs, tailles, annuler, copier, PNG dans Images\Captures d'écran). Extensions runtime `WinluxCaptureScreen`, `WinluxDrawStroke`, `WinluxDrawText`, `WinluxSavePng`.
 - [x] Enregistrement vidéo de l'écran (Win+Maj+R ou bouton caméra de l'outil Capture) : zone ou plein écran, micro et son système (PulseAudio/PipeWire), MP4 (H.264/AAC) ou WebM (VP9/Opus) via le ffmpeg du système, indicateur rouge avec minuteur et bouton stop dans la barre des tâches, fichier dans Vidéos\Enregistrements d'écran. L'ISO embarque ffmpeg s'il est présent sur la machine de construction.
+- [x] Paramètres › Heure et langue : la date du système une seule fois, dans « Date et heure » (#817, `scripts/test-locale-date.py`).
 
 
 ---
