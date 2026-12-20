@@ -1142,6 +1142,8 @@ pub const CONTROL_VOLUME: u32 = 2;
 struct Session {
     shared: Arc<Shared>,
     start_ms: u64,
+    /// Durée sondée du fichier (0 si inconnue).
+    duration_ms: u64,
     speed_pct: u32,
     size: (u32, u32),
     supervisor: Option<std::thread::JoinHandle<()>>,
@@ -1164,7 +1166,13 @@ impl Session {
         } else {
             out_us / 1000
         };
-        let pos = self.start_ms + played * self.speed_pct as u64 / 100;
+        let mut pos = self.start_ms + played * self.speed_pct as u64 / 100;
+        // Lecture allée jusqu'au bout : la fin du fichier. Avec -copyts et
+        // deux sorties, le dernier out_time_us de ffmpeg 6.1 reste en deçà
+        // (497 ms pour 1 s jouée, #482).
+        if status == 2 && self.duration_ms > pos {
+            pos = self.duration_ms;
+        }
         PlaybackState {
             position_ms: pos.min(u32::MAX as u64) as u32,
             status,
@@ -1568,6 +1576,7 @@ fn open_session(path: &Path, o: &OpenOptions, sub_path: Option<PathBuf>) -> Opti
     Some(Session {
         shared,
         start_ms: o.start_ms as u64,
+        duration_ms: info.duration_ms,
         speed_pct: plan.speed_pct,
         size: size.unwrap_or((0, 0)),
         supervisor: Some(supervisor),
