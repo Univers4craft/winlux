@@ -448,3 +448,97 @@ mod partie3_675 {
         let _ = std::fs::remove_file(&d);
     }
 }
+
+mod partie4_679 {
+    use super::super::builtins::*;
+    use super::super::*;
+
+    #[test]
+    fn jokers_et_renommage() {
+        assert!(wildcard_match("*.TXT", "notes.txt"));
+        assert!(wildcard_match("a?c*", "abcdef"));
+        assert!(wildcard_match("*.*", "sans_point"));
+        assert!(!wildcard_match("*.txt", "notes.txt.bak"));
+        assert!(wildcard_match("*.", "sans_point"));
+        assert_eq!(rename_with("*.bak", "notes.txt"), "notes.bak");
+        assert_eq!(rename_with("nouveau.*", "notes.txt"), "nouveau.txt");
+        assert_eq!(rename_with("x?*.txt", "abc.doc"), "xbc.txt");
+        assert_eq!(rename_with("fixe.txt", "abc.doc"), "fixe.txt");
+    }
+
+    #[test]
+    fn noms_des_commandes() {
+        assert_eq!(split("cd.."), Some(("cd".into(), "..")));
+        assert_eq!(split("DIR /b"), Some(("dir".into(), " /b")));
+        assert_eq!(split("md\\a"), Some(("md".into(), "\\a")));
+        assert_eq!(split("dirx"), None);
+        assert_eq!(split("typo.exe"), None);
+    }
+
+    /// Fichiers et dossiers de bout en bout, dans un dossier temporaire
+    /// (le dossier courant du processus de test n'est pas changé).
+    #[test]
+    fn fichiers_et_dossiers() {
+        let d = std::env::temp_dir().join(format!("winlux-679-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = |s: &str| format!("{}/{s}", d.display());
+        let mut sh = Shell::new(true);
+        let run = |sh: &mut Shell, line: &str| -> (i32, String) {
+            let mut out = Vec::new();
+            let _ = sh.run_line(line, &mut out);
+            (sh.errorlevel, String::from_utf8_lossy(&out).into_owned())
+        };
+        assert_eq!(run(&mut sh, &format!("md {}", p("a/b/c"))).0, 0);
+        assert_eq!(run(&mut sh, &format!("md {}", p("a"))).0, 1);
+        std::fs::write(p("un.txt"), "un\n").unwrap();
+        std::fs::write(p("deux.txt"), "deux\n").unwrap();
+        assert_eq!(
+            run(&mut sh, &format!("copy {} {} >nul", p("*.txt"), p("a/b"))).0,
+            0
+        );
+        assert!(std::path::Path::new(&p("a/b/un.txt")).is_file());
+        assert_eq!(
+            run(
+                &mut sh,
+                &format!(
+                    "copy {}+{} {} >nul",
+                    p("un.txt"),
+                    p("deux.txt"),
+                    p("cat.txt")
+                )
+            )
+            .0,
+            0
+        );
+        assert_eq!(std::fs::read_to_string(p("cat.txt")).unwrap(), "un\ndeux\n");
+        assert_eq!(
+            run(
+                &mut sh,
+                &format!("move {} {} >nul", p("a/b/un.txt"), p("a"))
+            )
+            .0,
+            0
+        );
+        assert!(std::path::Path::new(&p("a/un.txt")).is_file());
+        assert_eq!(run(&mut sh, &format!("ren {} *.bak", p("a/un.txt"))).0, 0);
+        assert!(std::path::Path::new(&p("a/un.bak")).is_file());
+        assert_eq!(
+            run(&mut sh, &format!("type {}", p("a/un.bak"))),
+            (0, "un\n".into())
+        );
+        let (code, listing) = run(&mut sh, &format!("dir /b {}", p("*.txt")));
+        assert_eq!(code, 0);
+        assert_eq!(listing, "cat.txt\ndeux.txt\nun.txt\n");
+        let (code, listing) = run(&mut sh, &format!("dir /b /a:d {}", d.display()));
+        assert_eq!((code, listing.as_str()), (0, "a\n"));
+        assert_eq!(run(&mut sh, &format!("dir {}", p("*.rien"))).0, 1);
+        assert_eq!(run(&mut sh, &format!("del /q {}", p("*.txt"))).0, 0);
+        assert!(!std::path::Path::new(&p("un.txt")).exists());
+        assert_eq!(run(&mut sh, &format!("del {}", p("absent.txt"))).0, 1);
+        assert_eq!(run(&mut sh, &format!("rd {}", p("a"))).0, 1);
+        assert_eq!(run(&mut sh, &format!("rd /s /q {}", p("a"))).0, 0);
+        assert!(!std::path::Path::new(&p("a")).exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
