@@ -1570,7 +1570,8 @@ if [ "${grub_platform}-${grub_cpu}" = "efi-i386" ]; then
     # adresses tronquées à 32 bits ; avec de la mémoire au-delà de 4 Gio, les
     # variables UEFI échouent (INVALID_PARAMETER) et l'installateur ne crée pas
     # l'entrée de démarrage. Sur la clé seulement : le système installé garde
-    # toute sa mémoire, son entrée étant déjà créée (Forgejo #90).
+    # toute sa mémoire, son entrée étant déjà créée (Forgejo #90). Sans RAM au-delà
+    # de 4 Gio, le noyau ne peut pas non plus y être placé au hasard (panique, #673).
     set winlux_efi_args="$winlux_efi_args mem=4G"
     # Pilote vidéo GRUB obligatoire même en menu texte : sans lui, « no suitable
     # video mode found / Booting in blind mode » et le noyau n’a aucun écran (#1852).
