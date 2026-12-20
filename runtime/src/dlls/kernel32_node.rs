@@ -94,6 +94,41 @@ pub unsafe extern "win64" fn WaitOnAddress(
     if !same_value(addr, compare, size) {
         return 1;
     }
+    // Trace des fils : une attente sans délai sur WaitOnAddress est d'abord
+    // bornée à 5 s, notée si elle dure, puis reprise sans délai (#430). Un
+    // réveil sans changement est permis à l'appelant, qui revérifie.
+    if ms == u32::MAX && crate::dlls::fil_trace::active() {
+        let limit = crate::dlls::fil_trace::LONG_WAIT;
+        let ts = libc::timespec {
+            tv_sec: limit.as_secs() as libc::time_t,
+            tv_nsec: 0,
+        };
+        let start = std::time::Instant::now();
+        let rc = libc::syscall(
+            libc::SYS_futex,
+            word as *const u32,
+            libc::FUTEX_WAIT | libc::FUTEX_PRIVATE_FLAG,
+            current,
+            &ts as *const libc::timespec,
+        );
+        if !(rc != 0 && *libc::__errno_location() == libc::ETIMEDOUT) {
+            return 1;
+        }
+        let what = format!("WaitOnAddress 0x{addr:x} ({size} octets)");
+        crate::dlls::fil_trace::note_long_wait(&what);
+        let current = (*(word as *const AtomicU32)).load(Ordering::SeqCst);
+        if same_value(addr, compare, size) {
+            libc::syscall(
+                libc::SYS_futex,
+                word as *const u32,
+                libc::FUTEX_WAIT | libc::FUTEX_PRIVATE_FLAG,
+                current,
+                std::ptr::null::<libc::timespec>(),
+            );
+        }
+        crate::dlls::fil_trace::note_long_wait_end(&what, start.elapsed());
+        return 1;
+    }
     let ts;
     let tsp = if ms == u32::MAX {
         std::ptr::null()
