@@ -10,11 +10,15 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# Sur le Forgejo, la variable de dépôt CI_RUNNER désigne l'étiquette du runner
+# qui a la bonne image (Ubuntu 24.04) : un runner d'une autre image ne prend
+# plus ces jobs (#544). Sur GitHub, la variable n'existe pas et runs-on vaut
+# exactement ubuntu-latest, comme avant.
 jobs:
   # 1. Vérifications statiques rapides sur le code source.
   hygiene:
     name: Hygiène
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -81,7 +85,7 @@ jobs:
   # 2. Build + tests unitaires du runtime.
   unit-tests:
     name: Tests unitaires
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: hygiene
     steps:
       - uses: actions/checkout@v7
@@ -532,7 +536,7 @@ jobs:
   # 3. Compile les .exe Windows puis les exécute sous Winlux.
   runtime-tests:
     name: Tests runtime (PE)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: unit-tests
     steps:
       - uses: actions/checkout@v7
@@ -703,7 +707,7 @@ jobs:
   #    de master : alerte (sans échec) quand un écran change beaucoup.
   captures:
     name: Captures d'écran
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: hygiene
     permissions:
       contents: read
