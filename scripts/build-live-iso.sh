@@ -185,6 +185,8 @@ mkdir -p "$stage/usr/share/winlux"
 cp "$root/scripts/winlux-recovery.sh" "$stage/usr/share/winlux/winlux-recovery.sh"
 # Réinitialiser ce PC, clé de secours, réparation du démarrage (#283).
 install -m 755 "$root/scripts/winlux-reset.py" "$stage/usr/bin/winlux-reset"
+# Mot de passe administrateur avant le terminal et la réinitialisation du menu de secours.
+install -m 755 "$root/scripts/winlux-recovery-auth.py" "$stage/usr/bin/winlux-recovery-auth"
 # Fichiers de comptes abîmés par un arrêt brutal : réparés par l'init.
 install -m 755 "$root/scripts/winlux-accounts-repair.py" "$stage/usr/bin/winlux-accounts-repair"
 # Écran de secours quand le bureau ne s'ouvre pas (au lieu d'un écran noir).
