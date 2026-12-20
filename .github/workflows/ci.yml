@@ -299,6 +299,9 @@ jobs:
       - name: Vérifier Paramètres › Sauvegarde (destination, planification, restauration)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-backup-page|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-backup-page.py
+      - name: Paramètres › Bluetooth sans adaptateur, la page le dit (#815)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-bluetooth-page|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-bluetooth-page.py
       - name: Paramètres › Imprimantes et Partage affichés sans attendre leur état lent (#3021)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-settings-etat-lent|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-settings-etat-lent.py

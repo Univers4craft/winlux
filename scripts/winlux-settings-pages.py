@@ -441,6 +441,10 @@ _TR = {
     "Ordinateur": ("Computer", "Equipo", "Computer"),
     "Appareil": ("Device", "Dispositivo", "Gerät"),
     "Options Bluetooth avancées": ("More Bluetooth options", "Más opciones de Bluetooth", "Weitere Bluetooth-Optionen"),
+    "Bluetooth n’est pas disponible sur ce PC : aucun adaptateur Bluetooth n’a été trouvé.": (
+        "Bluetooth isn’t available on this PC: no Bluetooth adapter was found.",
+        "Bluetooth no está disponible en este equipo: no se encontró ningún adaptador Bluetooth.",
+        "Bluetooth ist auf diesem PC nicht verfügbar: Es wurde kein Bluetooth-Adapter gefunden."),
     "Appareils connectés à ce PC": ("Devices connected to this PC", "Dispositivos conectados a este equipo", "Mit diesem PC verbundene Geräte"),
     "Manettes de jeu": ("Game controllers", "Mandos de juego", "Gamecontroller"),
     "Webcams": ("Webcams", "Cámaras web", "Webcams"),
@@ -2250,6 +2254,10 @@ class ExtraPages:
                 box.pack_start(line, False, False, 0)
             if have("blueman-manager"):
                 self.actions(box, [(_t("Options Bluetooth avancées"), lambda: self.spawn(["blueman-manager"]))])
+        else:
+            # Pas d’adaptateur : la page le dit, comme Windows (#815).
+            box = self.card()
+            self.row(box, _t("Bluetooth"), None, _t("Bluetooth n’est pas disponible sur ce PC : aucun adaptateur Bluetooth n’a été trouvé."))
         self.section(_t("Appareils connectés à ce PC"), _t("Les programmes Windows (.exe) utilisent ces appareils directement."))
         box = self.card()
         status = self.status
