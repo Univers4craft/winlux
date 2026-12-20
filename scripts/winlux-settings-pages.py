@@ -3255,7 +3255,8 @@ class ExtraPages:
 
         def wait():
             if process.poll() is None: return True
-            if process.returncode:
+            # 199 : Contrôle de compte annulé, rien à signaler comme sous Windows (#786).
+            if process.returncode and process.returncode != 1223 % 256:
                 detail = read(run_file("action.log")).strip()[-2000:] or (process.stderr.read() or "").strip()
                 self.show_error(_t("L’opération a échoué"), detail)
             self.extra_refresh()

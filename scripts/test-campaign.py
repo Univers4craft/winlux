@@ -283,6 +283,9 @@ control = (SCRIPTS / "winlux-control.sh").read_text()
 ok("Opération terminée." in control and "Operation terminee" not in control, "messages d'opération accentués")
 settings_source = (SCRIPTS / "winlux-settings.py").read_text()
 ok("page_opened" in settings_source, "« Opération terminée. » ne suit plus d'une page à l'autre")
+ok(settings["UAC_CANCELLED"] == 199 and "result == UAC_CANCELLED" in (SCRIPTS / "winlux-settings.py").read_text()
+   and "returncode != 1223 % 256" in (SCRIPTS / "winlux-settings-pages.py").read_text(),
+   "Contrôle de compte annulé : pas de boîte « L'opération a échoué » (#786)")
 
 # ── Image et session ───────────────────────────────────────────────────────
 build = (SCRIPTS / "build-live-iso.sh").read_text()
