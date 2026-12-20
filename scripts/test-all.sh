@@ -16,6 +16,11 @@ quick=0 filter=
 for argument in "$@"; do
     case "$argument" in --rapide) quick=1 ;; *) filter=$argument ;; esac
 done
+# Jamais sur l'écran de la session, et comme en CI, sans affichage : avec
+# DISPLAY, des tests Rust (boîte de tâche, boîte Ouvrir) ouvraient de vraies
+# fenêtres sur le bureau du développeur et attendaient un clic. Les étapes
+# graphiques lancent leur propre serveur X (xvfb-run).
+unset DISPLAY WAYLAND_DISPLAY
 logs=$(mktemp -d "${TMPDIR:-/tmp}/winlux-tests.XXXXXX")
 passed=0 failed=0 skipped=0
 failures= skips=
@@ -219,6 +224,7 @@ step "scripts/test-notices.py" python3 -B scripts/test-notices.py
 step "scripts/test-native-catalogue.py (raccourcis du menu, #992)" python3 -B scripts/test-native-catalogue.py
 step "scripts/test-update-signature.py" python3 -B scripts/test-update-signature.py
 step "scripts/test-ab-update.py (mises à jour A/B)" python3 -B scripts/test-ab-update.py
+step "scripts/test-recovery-auth.py (menu de secours : mot de passe administrateur)" python3 -B scripts/test-recovery-auth.py
 
 # Applis WinForms et WPF .NET autonomes (#664–#666, #268) : télécharge une fois le runtime
 # .NET 9 de Paint.NET portable (132 Mo), donc pas en mode rapide.
