@@ -2011,6 +2011,7 @@ fn dequeue_iocp(
         port.changed.notify_all();
     }
     let mut noted = false;
+    let mut told = false;
     loop {
         let room = |state: &CompletionPortState| {
             state.active.len() < port.max_concurrency
@@ -2052,17 +2053,68 @@ fn dequeue_iocp(
             }
             timeout - elapsed
         };
+        // Trace des fils : une attente sans délai sur un port vide qui dure
+        // 5 s est notée une fois, avec ce qui pourrait encore y poster (#430).
+        let long = crate::dlls::fil_trace::LONG_WAIT;
+        let watch = left == u32::MAX && !gated && !told && crate::dlls::fil_trace::active();
         let wait = if gated {
             left.min(IOCP_CONCURRENCY_RECHECK_MS)
+        } else if watch {
+            long.saturating_sub(start.elapsed()).as_millis().max(1) as u32
         } else {
             left
         };
         let (next, timed) = wait_condvar(&port.changed, state, wait);
         state = next;
+        if watch && timed && state.queue.is_empty() && start.elapsed() >= long {
+            told = true;
+            let what = format!(
+                "GetQueuedCompletionStatus, port vide : {}",
+                iocp_pending_sources()
+            );
+            drop(state);
+            crate::dlls::fil_trace::note_long_wait(&what);
+            state = lock(&port.state);
+            continue;
+        }
         if timed && wait == left && (state.queue.is_empty() || !room(&state)) {
             return Err(258);
         }
     }
+}
+
+/// Ce qui peut encore poster un paquet de fin : E/S avec OVERLAPPED non
+/// terminées et attentes inscrites (RegisterWaitForSingleObject), avec la
+/// nature de chaque handle. Pour la trace des longues attentes (#430).
+fn iocp_pending_sources() -> String {
+    let mut ops: Vec<(usize, usize, bool)> =
+        lock(IO_OPERATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+            .iter()
+            .filter(|(_, op)| !lock(&op.state).done)
+            .map(|(ov, op)| (op.file_handle, *ov, op.cancelled.load(Ordering::Acquire)))
+            .collect();
+    ops.sort_unstable();
+    let ops: Vec<String> = ops
+        .iter()
+        .map(|&(h, ov, cancelled)| {
+            format!(
+                "0x{h:x} ({}) ov 0x{ov:x}{}",
+                describe_handle(h),
+                if cancelled { " annulée" } else { "" }
+            )
+        })
+        .collect();
+    let waits: Vec<String> = crate::dlls::kernel32_node::registered_wait_objects()
+        .iter()
+        .map(|&(id, obj)| format!("0x{id:x} sur 0x{obj:x} ({})", describe_handle(obj)))
+        .collect();
+    format!(
+        "{} E/S en cours [{}] ; {} attentes inscrites [{}]",
+        ops.len(),
+        ops.join(", "),
+        waits.len(),
+        waits.join(", ")
+    )
 }
 pub extern "win64" fn create_io_completion_port(
     file: usize,
@@ -15808,5 +15860,31 @@ mod tests_internal_avant_fin_2629 {
             lock(IO_OPERATIONS.get().unwrap()).remove(&key);
             close_handle(event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_sources_du_port_430 {
+    use super::*;
+
+    /// La note d'un port vide nomme les E/S encore en cours, avec la nature
+    /// de leur handle, et oublie celles qui sont finies.
+    #[test]
+    fn e_s_en_cours_nommees_puis_oubliees() {
+        let (mut r, mut w) = (0usize, 0usize);
+        assert_eq!(
+            unsafe { create_pipe(&mut r, &mut w, std::ptr::null(), 0) },
+            1
+        );
+        let mut ov: Overlapped = unsafe { std::mem::zeroed() };
+        let at = &mut ov as *mut Overlapped as usize;
+        let pending = unsafe { begin_overlapped(r, at) }.expect("inscrite");
+        let text = iocp_pending_sources();
+        let mark = format!("0x{r:x} ({}) ov 0x{at:x}", describe_handle(r));
+        assert!(text.contains(&mark), "{text}");
+        pending.finish(0, 0);
+        assert!(!iocp_pending_sources().contains(&mark));
+        close_handle(r);
+        close_handle(w);
     }
 }

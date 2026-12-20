@@ -578,6 +578,24 @@ struct WaitState {
     /// Un rappel est en cours sur le thread d'attente.
     running: bool,
     thread: Option<std::thread::ThreadId>,
+    /// Objet attendu (trace des longues attentes, #430).
+    object: usize,
+}
+
+/// Attentes inscrites par RegisterWaitForSingleObject encore actives :
+/// (identifiant, objet attendu). Pour la trace des longues attentes (#430).
+pub(crate) fn registered_wait_objects() -> Vec<(usize, usize)> {
+    let waits = crate::dlls::lock(&WAITS);
+    let mut out: Vec<(usize, usize)> = waits
+        .iter()
+        .flat_map(|m| m.iter())
+        .filter_map(|(id, w)| {
+            let s = crate::dlls::lock(&w.state);
+            (!s.cancelled).then_some((*id, s.object))
+        })
+        .collect();
+    out.sort_unstable();
+    out
 }
 
 #[derive(Default)]
@@ -643,6 +661,7 @@ pub unsafe extern "win64" fn RegisterWaitForSingleObject(
     }
     let id = NEXT_WAIT.fetch_add(4, Ordering::Relaxed);
     let w = std::sync::Arc::new(RegisteredWait::default());
+    crate::dlls::lock(&w.state).object = object;
     crate::dlls::lock(&WAITS)
         .get_or_insert_with(std::collections::HashMap::new)
         .insert(id, w.clone());
@@ -1666,5 +1685,26 @@ mod pid_client_tube_tests {
         assert_eq!(pid, std::process::id());
         let _ = listener.as_raw_fd();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tests_attentes_inscrites_430 {
+    unsafe extern "win64" fn rien(_: usize, _: u8) {}
+
+    /// Une attente inscrite apparaît avec son objet, puis disparaît une fois
+    /// retirée.
+    #[test]
+    fn attente_inscrite_listee_avec_son_objet() {
+        let ev = unsafe { crate::dlls::kernel32::create_event_w(0, 1, 0, std::ptr::null()) };
+        let mut id = 0usize;
+        let ok = unsafe {
+            super::RegisterWaitForSingleObject(&mut id, ev, rien as usize, 0, u32::MAX, 8)
+        };
+        assert_eq!(ok, 1);
+        assert!(super::registered_wait_objects().contains(&(id, ev)));
+        assert_eq!(unsafe { super::UnregisterWaitEx(id, usize::MAX) }, 1);
+        assert!(!super::registered_wait_objects().contains(&(id, ev)));
+        crate::dlls::kernel32::close_handle(ev);
     }
 }
