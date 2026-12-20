@@ -114,7 +114,16 @@ def main():
         xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", "1024x400x24", "-nolisten", "tcp"],
                                 pass_fds=(write,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         os.close(write)
-        display = os.read(read, 16).decode().strip()
+        # Xvfb écrit le numéro puis le saut de ligne en deux fois, et s'arrête
+        # (« Cannot write display number to fd ») si le tube est déjà fermé :
+        # lire jusqu'au saut de ligne avant de le fermer.
+        lu_xvfb = b""
+        while not lu_xvfb.endswith(b"\n"):
+            morceau = os.read(read, 16)
+            if not morceau:
+                break
+            lu_xvfb += morceau
+        display = lu_xvfb.decode().strip()
         os.environ["DISPLAY"] = f":{display}"
         env = dict(os.environ, HOME=str(work))
         procs = [xvfb]
