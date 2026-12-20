@@ -606,7 +606,12 @@ pub unsafe extern "win64" fn create_pseudo_console(
         return E_INVALIDARG;
     }
     *out = 0;
+    let (in_handle, out_handle) = (input, output);
     let (Some(input), Some(output)) = (dup_handle(input), dup_handle(output)) else {
+        crate::thunks::api_topic(
+            "pseudoconsole",
+            format_args!("CreatePseudoConsole: input {in_handle:#x} or output {out_handle:#x} has no descriptor"),
+        );
         return E_HANDLE;
     };
     let (mut master, mut slave) = (0, 0);
@@ -630,6 +635,7 @@ pub unsafe extern "win64" fn create_pseudo_console(
     // Entrée : tube de l'appelant → maître du pty (attente bornée pour voir
     // ClosePseudoConsole même si l'appelant garde son tube ouvert).
     let (to_master, stop) = (master.clone(), closed.clone());
+    let tag = NEXT_CONSOLE.load(Ordering::Relaxed);
     let _ = std::thread::Builder::new()
         .name("winlux-conpty-in".into())
         .spawn(move || {
@@ -651,8 +657,17 @@ pub unsafe extern "win64" fn create_pseudo_console(
                     )
                 };
                 if n <= 0 || !write_all(to_master.as_raw_fd(), &buffer[..n as usize]) {
+                    let e = std::io::Error::last_os_error();
+                    crate::thunks::api_topic(
+                        "pseudoconsole",
+                        format_args!("pseudo console {tag:#x}: input relay stops (read {n}, {e})"),
+                    );
                     break;
                 }
+                crate::thunks::api_topic(
+                    "pseudoconsole",
+                    format_args!("pseudo console {tag:#x}: {n} bytes in"),
+                );
             }
         });
     // Sortie : maître du pty → tube de l'appelant, jusqu'à la fermeture.
@@ -675,12 +690,28 @@ pub unsafe extern "win64" fn create_pseudo_console(
                     continue;
                 }
                 if n <= 0 || !write_all(output.as_raw_fd(), &buffer[..n as usize]) {
+                    let e = std::io::Error::last_os_error();
+                    crate::thunks::api_topic(
+                        "pseudoconsole",
+                        format_args!("pseudo console {tag:#x}: output relay stops (read {n}, {e})"),
+                    );
                     break;
                 }
+                crate::thunks::api_topic(
+                    "pseudoconsole",
+                    format_args!("pseudo console {tag:#x}: {n} bytes out"),
+                );
             }
             // Fin : `output` se ferme ici, l'appelant lit la fin du tube.
         });
     let handle = NEXT_CONSOLE.fetch_add(4, Ordering::Relaxed);
+    crate::thunks::api_topic(
+        "pseudoconsole",
+        format_args!(
+            "CreatePseudoConsole({}x{}, input {in_handle:#x}, output {out_handle:#x}, flags {_flags:#x}) = {handle:#x}",
+            size.ws_col, size.ws_row
+        ),
+    );
     crate::dlls::lock(&CONSOLES).push((
         handle,
         PseudoConsole {
@@ -730,6 +761,27 @@ pub extern "win64" fn close_pseudo_console(h: usize) {
     drop(console.slave);
 }
 
+/// `ReleasePseudoConsole` : la console lâche sa propre copie de l'esclave
+/// du pty. Seuls les programmes attachés le gardent ouvert : quand le
+/// dernier se termine, le tube de sortie se ferme et l'appelant lit la fin,
+/// sans attendre ClosePseudoConsole. Aucun programme ne peut plus s'y
+/// attacher ensuite.
+pub extern "win64" fn release_pseudo_console(h: usize) -> i32 {
+    let slave = {
+        let mut consoles = crate::dlls::lock(&CONSOLES);
+        let Some((_, console)) = consoles.iter_mut().find(|(handle, _)| *handle == h) else {
+            return 0x8007_0006u32 as i32; // E_HANDLE
+        };
+        console.slave.take()
+    };
+    crate::thunks::api_topic(
+        "pseudoconsole",
+        format_args!("ReleasePseudoConsole({h:#x}) slave held: {}", slave.is_some()),
+    );
+    drop(slave);
+    0
+}
+
 /// Prépare `cmd` pour un programme attaché à la pseudo-console `h` :
 /// l'esclave du pty devient son entrée, sa sortie, son erreur et son
 /// terminal de contrôle (nouvelle session). Faux si `h` est inconnu.
@@ -738,11 +790,14 @@ pub(crate) fn attach_pseudo_console(cmd: &mut std::process::Command, h: usize) -
     use std::os::unix::process::CommandExt;
     let consoles = crate::dlls::lock(&CONSOLES);
     let Some((_, console)) = consoles.iter().find(|(handle, _)| *handle == h) else {
+        crate::thunks::api_topic("pseudoconsole", format_args!("CreateProcess: unknown pseudo console {h:#x}"));
         return false;
     };
     let Some(slave) = console.slave.as_ref() else {
+        crate::thunks::api_topic("pseudoconsole", format_args!("CreateProcess: pseudo console {h:#x} already released"));
         return false;
     };
+    crate::thunks::api_topic("pseudoconsole", format_args!("CreateProcess: attached to pseudo console {h:#x}"));
     let copy = |fd: i32| {
         let c = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
         (c >= 0).then(|| unsafe { std::os::fd::OwnedFd::from_raw_fd(c) })
@@ -803,6 +858,7 @@ pub fn conpty_exports() -> crate::dlls::Exports {
         "ConptyCreatePseudoConsole" => fn create_pseudo_console,
         "ConptyResizePseudoConsole" => fn resize_pseudo_console,
         "ConptyClosePseudoConsole" => fn close_pseudo_console,
+        "ConptyReleasePseudoConsole" => fn release_pseudo_console,
     }
 }
 

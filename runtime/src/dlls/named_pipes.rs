@@ -151,6 +151,7 @@ pub(crate) fn create(
     });
     remote::mark(&name, h, default_timeout);
     crate::trace!("CreateNamedPipe({name}) = {h:#x}");
+    crate::thunks::api_topic("namedpipe", format_args!("CreateNamedPipe({name}) = {h:#x}"));
     h
 }
 
@@ -170,6 +171,7 @@ pub(crate) fn open_client(name: &str, flags: u32) -> usize {
                     crate::dlls::kernel32::mark_overlapped_handle(h);
                 }
                 crate::trace!("CreateFile(tube {name}, autre processus) = {h:#x}");
+                crate::thunks::api_topic("namedpipe", format_args!("CreateFile(pipe {name}, other process) = {h:#x}"));
                 crate::process::set_last_error(0);
                 h
             }
@@ -183,9 +185,11 @@ pub(crate) fn open_client(name: &str, flags: u32) -> usize {
                         crate::dlls::kernel32::mark_overlapped_handle(h);
                     }
                     crate::trace!("CreateFile(tube {name}, cédé à un enfant) = {h:#x}");
+                    crate::thunks::api_topic("namedpipe", format_args!("CreateFile(pipe {name}, handed to a child) = {h:#x}"));
                     crate::process::set_last_error(0);
                     return h;
                 }
+                crate::thunks::api_topic("namedpipe", format_args!("CreateFile(pipe {name}): no free instance (exists {exists}, seen {seen})"));
                 crate::process::set_last_error(if exists || seen {
                     ERROR_PIPE_BUSY
                 } else {
@@ -203,6 +207,7 @@ pub(crate) fn open_client(name: &str, flags: u32) -> usize {
     }
     reg.changed.notify_all();
     crate::trace!("CreateFile(tube {name}) = {h:#x}");
+    crate::thunks::api_topic("namedpipe", format_args!("CreateFile(pipe {name}) = {h:#x}"));
     crate::process::set_last_error(0);
     h
 }
@@ -216,6 +221,7 @@ fn find_server(st: &mut State, h: usize) -> Option<&mut Instance> {
 
 /// `ConnectNamedPipe(h, overlapped)` : attend qu'un client ouvre le tube.
 pub(crate) fn connect(h: usize, overlapped: usize) -> i32 {
+    crate::thunks::api_topic("namedpipe", format_args!("ConnectNamedPipe({h:#x}, overlapped {})", overlapped != 0));
     let reg = registry();
     let mut st = crate::dlls::lock(&reg.state);
     let Some(inst) = find_server(&mut st, h) else {
@@ -505,6 +511,7 @@ pub(crate) fn file_name(h: usize) -> Option<Vec<u16>> {
 /// handle reste un simple descripteur).
 pub(crate) fn release(h: usize) {
     if let Some((name, _, _)) = export(h) {
+        crate::thunks::api_topic("namedpipe", format_args!("pipe {name} ({h:#x}) handed to a child process"));
         crate::dlls::lock(handed_off()).insert(name, std::time::Instant::now());
     }
     close_server(h);
@@ -823,6 +830,7 @@ mod remote {
                     i.listening = false;
                     reg.changed.notify_all();
                     crate::trace!("tube {h:#x} : client d'un autre processus");
+                    crate::thunks::api_topic("namedpipe", format_args!("pipe {h:#x}: client from another process, server end replaced"));
                     break;
                 }
                 let _ = std::fs::remove_file(&path);
