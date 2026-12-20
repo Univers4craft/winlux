@@ -53,6 +53,9 @@ pub const WM_SHOWWINDOW: u32 = 0x0018;
 pub const WM_NCACTIVATE: u32 = 0x0086;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_KEYUP: u32 = 0x0101;
+pub const WM_SYSKEYDOWN: u32 = 0x0104;
+pub const WM_SYSKEYUP: u32 = 0x0105;
+pub const WM_SYSCHAR: u32 = 0x0106;
 #[allow(dead_code)]
 pub const WM_CHAR: u32 = 0x0102;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
@@ -492,6 +495,107 @@ pub struct Queue {
     /// Descripteur d'éveil (`eventfd`) : signalé à chaque dépôt pour sortir
     /// un `GetMessage` bloqué dans `poll` sur la connexion X11.
     wake: WakeFd,
+    /// Messages envoyés (SendMessage) par d'autres fils aux fenêtres de ce
+    /// fil, en attente d'être traités par lui (#2885).
+    sent: Mutex<VecDeque<Arc<Sent>>>,
+}
+
+/// Envoi d'un message à la fenêtre d'un autre fil : la procédure s'exécute
+/// sur le fil qui a créé la fenêtre, l'expéditeur attend le résultat
+/// (Learn, SendMessage, #2885).
+pub struct Sent {
+    job: Mutex<Option<SentJob>>,
+    result: Mutex<Option<isize>>,
+    done: Condvar,
+}
+
+type SentJob = Box<dyn FnOnce() -> isize + Send>;
+
+/// Délai au-delà duquel un fil propriétaire qui ne relève jamais ses
+/// messages est contourné : l'expéditeur appelle alors la procédure lui-même,
+/// comme avant #2885, plutôt que de rester bloqué pour toujours.
+const SENT_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(5);
+
+thread_local! {
+    /// Profondeur des messages envoyés par un autre fil en cours de
+    /// traitement sur ce fil (InSendMessage, InSendMessageEx, #3104).
+    static IN_SENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Le fil traite-t-il un message envoyé par un autre fil ?
+pub fn in_sent_message() -> bool {
+    IN_SENT.with(|d| d.get()) > 0
+}
+
+/// Traite les messages que d'autres fils ont envoyés aux fenêtres du fil
+/// appelant. Appelé là où Windows les délivre : GetMessage, PeekMessage,
+/// les attentes de messages et l'attente d'un SendMessage inter-fils.
+pub fn deliver_sent() {
+    let Some(q) = lock(queues()).get(&std::thread::current().id()).cloned() else {
+        return;
+    };
+    loop {
+        let next = lock(&q.sent).pop_front();
+        let Some(sent) = next else {
+            return;
+        };
+        let job = lock(&sent.job).take();
+        if let Some(job) = job {
+            IN_SENT.with(|d| d.set(d.get() + 1));
+            let r = job();
+            IN_SENT.with(|d| d.set(d.get() - 1));
+            *lock(&sent.result) = Some(r);
+            sent.done.notify_all();
+        }
+    }
+}
+
+/// SendMessage vers une fenêtre du fil `owner` depuis un autre fil : `job`
+/// (l'appel de la procédure) est confié au fil propriétaire et le résultat
+/// rendu. Pendant l'attente, l'expéditeur traite les messages qu'on lui
+/// envoie, comme sous Windows, pour que deux fils qui s'envoient des
+/// messages ne se bloquent pas. `Err(job)` : le fil propriétaire n'a pas
+/// relevé ses messages à temps ; l'appelant exécute `job` lui-même.
+pub fn send_to_owner(owner: ThreadId, job: SentJob) -> Result<isize, SentJob> {
+    let q = queue_for(owner);
+    let sent = Arc::new(Sent {
+        job: Mutex::new(Some(job)),
+        result: Mutex::new(None),
+        done: Condvar::new(),
+    });
+    lock(&q.sent).push_back(sent.clone());
+    q.changed.notify_all();
+    q.wake.signal();
+    let start = std::time::Instant::now();
+    loop {
+        {
+            let result = lock(&sent.result);
+            if let Some(r) = *result {
+                return Ok(r);
+            }
+            let (result, _) = sent
+                .done
+                .wait_timeout(result, std::time::Duration::from_millis(1))
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(r) = *result {
+                return Ok(r);
+            }
+        }
+        deliver_sent();
+        if start.elapsed() >= SENT_GIVE_UP {
+            // Pas encore pris par le propriétaire : l'expéditeur le reprend.
+            // Déjà pris : il est en cours, on attend sa fin.
+            if let Some(job) = lock(&sent.job).take() {
+                lock(&q.sent).retain(|s| !Arc::ptr_eq(s, &sent));
+                crate::log_warn!(
+                    "fenetres",
+                    "SendMessage inter-fils : le fil propriétaire n'a pas relevé ses messages en {} s, appel direct (#2885)",
+                    SENT_GIVE_UP.as_secs()
+                );
+                return Err(job);
+            }
+        }
+    }
 }
 
 /// `eventfd` non bloquant servant d'éveil à une file de messages.
@@ -534,6 +638,7 @@ fn new_queue() -> Arc<Queue> {
         items: Mutex::new(VecDeque::new()),
         changed: Condvar::new(),
         wake: WakeFd::new(),
+        sent: Mutex::new(VecDeque::new()),
     })
 }
 
@@ -780,7 +885,7 @@ pub fn observe_key_message(msg: &Msg) {
         }
         return;
     }
-    if msg.message == WM_KEYDOWN {
+    if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
         key_down_removed(msg.hwnd, msg.wparam, msg.lparam);
     }
     if msg.wparam >= KEY_STATE_COUNT {
@@ -1091,7 +1196,17 @@ pub unsafe fn call_wndproc(
             "winlux[fenetre] message {hwnd:#x} {msg:#06x} wparam={wparam:#x} lparam={lparam:#x}"
         );
     }
-    f(hwnd, msg, wparam, lparam)
+    let Some(seuil) = crate::dlls::user32::msg_timing() else {
+        return f(hwnd, msg, wparam, lparam);
+    };
+    let debut = crate::dlls::user32::monotonic_secs();
+    let r = f(hwnd, msg, wparam, lparam);
+    let ms = (crate::dlls::user32::monotonic_secs() - debut) * 1000.0;
+    if ms >= seuil {
+        let classe = window_class(hwnd).unwrap_or_default();
+        eprintln!("winlux[temps] {hwnd:#x} ({classe}) message {msg:#06x} {ms:.1} ms @{debut:.6}");
+    }
+    r
 }
 
 // ---------- Dessin : HDC, objets GDI, commandes ----------
@@ -1412,6 +1527,7 @@ pub fn window_from_dc(hdc: usize) -> usize {
 pub fn free_dc(hdc: usize) {
     lock(dcs()).remove(&hdc);
     lock(clips()).remove(&hdc);
+    super::gdi32_bounds::forget_dc(hdc);
 }
 
 // ---------- Découpage (clipping) des DC ----------
@@ -2182,6 +2298,159 @@ fn set_low_depth_color(bytes: &mut [u8], bit_count: u16, row_start: usize, x: us
     *b = (*b & !mask) | ((index << shift) & mask);
 }
 
+/// Remplissage et copie d'image en mode SRCCOPY dans une bitmap mémoire,
+/// ligne par ligne : Notepad++ et Scintilla préparent toute leur zone
+/// client dans un DC mémoire à chaque agrandissement, et le passage pixel
+/// par pixel (lecture, opération, écriture) coûtait une dizaine de
+/// millisecondes pour 800 000 pixels. `None` : cas laissé au chemin
+/// général (autre opération, DIB de moins de 24 bits).
+#[allow(clippy::too_many_arguments)]
+fn fast_bitmap_copy(
+    cmd: &DrawCmd,
+    width: usize,
+    height: usize,
+    pixels: &mut [u32],
+    dib_bits: &mut Option<DibBits>,
+    dib_bit_count: u16,
+    dib_stride: usize,
+    top_down: bool,
+) -> Option<bool> {
+    // Rectangle arrondi : chaque ligne est un seul segment plein, borné par
+    // le même test que le chemin général ; seules les lignes des coins
+    // demandent un calcul. Le corps des onglets (toute la zone client chez
+    // Notepad++) coûtait sinon 6 à 8 ms en mémoire.
+    if let DrawCmd::RoundRect {
+        rect,
+        color,
+        rx,
+        ry,
+    } = cmd
+    {
+        let w = rect.width();
+        let h = rect.height();
+        if w <= 0 || h <= 0 {
+            return Some(true);
+        }
+        let rxf = (*rx).min(w / 2).max(0) as f64;
+        let ryf = (*ry).min(h / 2).max(0) as f64;
+        let (wf, hf) = (w as f64, h as f64);
+        let inside = |lx: f64, ly: f64| {
+            let corner = |dx: f64, dy: f64| dx * dx + dy * dy <= 1.0;
+            if lx < rxf && ly < ryf {
+                corner((rxf - lx) / rxf, (ryf - ly) / ryf)
+            } else if lx > wf - rxf && ly < ryf {
+                corner((lx - (wf - rxf)) / rxf, (ryf - ly) / ryf)
+            } else if lx < rxf && ly > hf - ryf {
+                corner((rxf - lx) / rxf, (ly - (hf - ryf)) / ryf)
+            } else if lx > wf - rxf && ly > hf - ryf {
+                corner((lx - (wf - rxf)) / rxf, (ly - (hf - ryf)) / ryf)
+            } else {
+                true
+            }
+        };
+        let x_min = rect.left.max(0);
+        let x_max = rect.right.min(width as i32);
+        let y_min = rect.top.max(0);
+        let y_max = rect.bottom.min(height as i32);
+        let mut ok = true;
+        for y in y_min..y_max {
+            let ly = (y - rect.top) as f64;
+            let mut a = x_min;
+            while a < x_max && !inside((a - rect.left) as f64, ly) {
+                a += 1;
+            }
+            let mut b = x_max;
+            while b > a && !inside((b - 1 - rect.left) as f64, ly) {
+                b -= 1;
+            }
+            if a < b {
+                let span = DrawCmd::FillRect {
+                    rect: Rect {
+                        left: a,
+                        top: y,
+                        right: b,
+                        bottom: y + 1,
+                    },
+                    color: *color,
+                };
+                ok &= fast_bitmap_copy(
+                    &span,
+                    width,
+                    height,
+                    pixels,
+                    dib_bits,
+                    dib_bit_count,
+                    dib_stride,
+                    top_down,
+                )?;
+            }
+        }
+        return Some(ok);
+    }
+    let (rect, fill, source) = match cmd {
+        DrawCmd::FillRect { rect, color } => (*rect, *color, None),
+        DrawCmd::Bitmap {
+            rect,
+            pixels: source,
+            rop: RasterOp::Copy,
+        } => {
+            let sw = rect.width().max(0) as usize;
+            let sh = rect.height().max(0) as usize;
+            if sw.checked_mul(sh)? > source.len() {
+                return Some(false);
+            }
+            (*rect, 0, Some((source, sw)))
+        }
+        _ => return None,
+    };
+    if dib_bits.is_some() && dib_bit_count < 24 {
+        return None;
+    }
+    if pixels.len() < width.checked_mul(height)? {
+        return None;
+    }
+    let x0 = rect.left.max(0);
+    let x1 = rect.right.min(width as i32);
+    let y0 = rect.top.max(0);
+    let y1 = rect.bottom.min(height as i32);
+    if x0 >= x1 || y0 >= y1 {
+        return Some(true);
+    }
+    let (x0, x1) = (x0 as usize, x1 as usize);
+    let bytes_per_pixel = (dib_bit_count / 8) as usize;
+    for y in y0 as usize..y1 as usize {
+        let row = if top_down { y } else { height - 1 - y };
+        let line = &mut pixels[row * width + x0..row * width + x1];
+        match source {
+            None => line.fill(fill),
+            Some((source, sw)) => {
+                let sy = (y as i32 - rect.top) as usize;
+                let sx = (x0 as i32 - rect.left) as usize;
+                line.copy_from_slice(&source[sy * sw + sx..sy * sw + sx + (x1 - x0)]);
+            }
+        }
+        if let Some(bytes) = dib_bits.as_mut() {
+            let start = row * dib_stride + x0 * bytes_per_pixel;
+            let end = start + (x1 - x0) * bytes_per_pixel;
+            if end > bytes.len() {
+                return Some(false);
+            }
+            for (out, &color) in bytes[start..end]
+                .chunks_exact_mut(bytes_per_pixel)
+                .zip(line.iter())
+            {
+                out[0] = ((color >> 16) & 0xFF) as u8;
+                out[1] = ((color >> 8) & 0xFF) as u8;
+                out[2] = (color & 0xFF) as u8;
+                if bytes_per_pixel == 4 {
+                    out[3] = 0;
+                }
+            }
+        }
+    }
+    Some(true)
+}
+
 fn set_bitmap_color(
     width: usize,
     height: usize,
@@ -2414,6 +2683,31 @@ pub fn bitmap_snapshot(hdc: usize, rect: Rect) -> Option<BitmapSnapshot> {
         return None;
     };
     let mut copy = vec![0; count];
+    // Bitmap sans DIB : `pixels` fait foi, copie ligne par ligne.
+    if dib_bits.is_none() && pixels.len() >= bitmap_width.saturating_mul(*bitmap_height) {
+        let x0 = (rect.left as i64).clamp(0, *bitmap_width as i64) as usize;
+        let x1 = (rect.right as i64).clamp(0, *bitmap_width as i64) as usize;
+        for y in 0..height {
+            let sy = rect.top as i64 + y as i64;
+            if sy < 0 || sy >= *bitmap_height as i64 || x0 >= x1 {
+                continue;
+            }
+            let sy = sy as usize;
+            let row = if *top_down {
+                sy
+            } else {
+                *bitmap_height - 1 - sy
+            };
+            let dx = (x0 as i64 - rect.left as i64) as usize;
+            copy[y * width + dx..y * width + dx + (x1 - x0)]
+                .copy_from_slice(&pixels[row * bitmap_width + x0..row * bitmap_width + x1]);
+        }
+        return Some(BitmapSnapshot {
+            width,
+            height,
+            pixels: copy,
+        });
+    }
     for y in 0..height {
         let sy = rect.top as i64 + y as i64;
         if sy < 0 || sy >= *bitmap_height as i64 {
@@ -2789,8 +3083,19 @@ pub fn record(hdc: usize, cmd: DrawCmd) -> bool {
             return false;
         }
         let mut ok = true;
+        let seuil = crate::dlls::user32::msg_timing();
         for cmd in &cmds {
+            let debut = crate::dlls::user32::monotonic_secs();
             ok &= draw_to_bitmap(bitmap, cmd);
+            if let Some(seuil) = seuil {
+                let ms = (crate::dlls::user32::monotonic_secs() - debut) * 1000.0;
+                if ms >= seuil {
+                    eprintln!(
+                        "winlux[temps]   en mémoire {} {ms:.1} ms",
+                        draw_cmd_kind(cmd)
+                    );
+                }
+            }
         }
         return ok;
     }
@@ -2864,6 +3169,18 @@ fn draw_to_bitmap(handle: usize, cmd: &DrawCmd) -> bool {
         return false;
     };
     let bounds = Rect::from_size(0, 0, *width as i32, *height as i32);
+    if let Some(done) = fast_bitmap_copy(
+        cmd,
+        *width,
+        *height,
+        pixels,
+        dib_bits,
+        *dib_bit_count,
+        *dib_stride,
+        *top_down,
+    ) {
+        return done;
+    }
     let mut put = |x: i32, y: i32, source: u32, rop: RasterOp| {
         if x >= 0 && y >= 0 && x < bounds.right && y < bounds.bottom {
             let old = bitmap_color_at(
@@ -3338,6 +3655,16 @@ pub trait GuiBackend: Send {
     /// 0 aucun, 1 bordure seule, 2 complet (barre de titre). Une WS_POPUP
     /// sans WS_CAPTION n'a pas de barre de titre sous Windows.
     fn set_decorations(&mut self, _hwnd: usize, _level: u8) {}
+    /// Fenêtre de premier niveau que l'utilisateur ne peut ni
+    /// redimensionner ni agrandir (barre de titre sans WS_THICKFRAME ni
+    /// WS_MAXIMIZEBOX, #3011) : le gestionnaire retire son bouton Agrandir.
+    /// Le programme garde le droit de changer lui-même sa taille.
+    fn set_resizable(&mut self, _hwnd: usize, _resizable: bool) {}
+    /// Boutons Réduire et Agrandir de la barre de titre d'une fenêtre de
+    /// premier niveau (WS_MINIMIZEBOX et WS_MAXIMIZEBOX avec WS_SYSMENU,
+    /// #3064). Sans aucun des deux, Fermer seul ; avec un seul, le
+    /// gestionnaire montre l'autre grisé, comme Windows (KB Q130760).
+    fn set_caption_buttons(&mut self, _hwnd: usize, _minimize: bool, _maximize: bool) {}
     /// Fenêtre possédée (hwndParent d'une fenêtre de premier niveau) : le
     /// gestionnaire la garde au-dessus de sa propriétaire (WM_TRANSIENT_FOR).
     fn set_owner(&mut self, _hwnd: usize, _owner: usize) {}
@@ -3354,7 +3681,7 @@ pub trait GuiBackend: Send {
         None
     }
     /// Cadre que le gestionnaire poserait sur une fenêtre de premier niveau
-    /// du genre `kind` (FRAME_BORDER, FRAME_NORMAL, FRAME_TOOL), en pixels
+    /// du genre `kind` (FRAME_BORDER, FRAME_NORMAL, FRAME_TOOL, FRAME_FIXED), en pixels
     /// logiques : AdjustWindowRectEx en a besoin avant que la fenêtre
     /// existe (#3016). None : pas de gestionnaire, donc pas de cadre.
     fn frame_for_kind(&mut self, _kind: u8) -> Option<[i32; 4]> {
@@ -3466,7 +3793,25 @@ pub trait GuiBackend: Send {
 
 struct HeadlessBackend;
 
+#[cfg(test)]
+thread_local! {
+    /// Cadre de gestionnaire simulé pour les tests du fil courant : sans
+    /// affichage, aucun gestionnaire ne pose de cadre.
+    pub static TEST_FRAME: std::cell::Cell<Option<[i32; 4]>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(not(test))]
 impl GuiBackend for HeadlessBackend {}
+
+#[cfg(test)]
+impl GuiBackend for HeadlessBackend {
+    fn frame_extents(&mut self, _hwnd: usize) -> Option<[i32; 4]> {
+        TEST_FRAME.with(|f| f.get())
+    }
+    fn frame_for_kind(&mut self, _kind: u8) -> Option<[i32; 4]> {
+        TEST_FRAME.with(|f| f.get())
+    }
+}
 
 /// Construit le backend : X11 si `DISPLAY` est présent et qu'on n'a pas forcé
 /// `WINLUX_GUI=headless`; sinon headless. Retombe sur headless si la connexion
@@ -3688,6 +4033,10 @@ fn change_active_top(new_top: usize) {
         post_to_window(new_top, Msg::new(new_top, WM_ACTIVATE, 1, old as isize));
         crate::dlls::chromium_win32::notify_win_event(
             crate::dlls::chromium_win32::EVENT_SYSTEM_FOREGROUND,
+            new_top,
+        );
+        crate::dlls::user32_more::notify_shell_hook(
+            crate::dlls::user32_more::HSHELL_WINDOWACTIVATED,
             new_top,
         );
     }
@@ -3971,9 +4320,7 @@ pub fn pump_backend() {
         // Windows. Le clic livré à la fenêtre principale d'Audacity pendant
         // la boîte Tonalité y laissait un geste à moitié fait, et la piste
         // générée n'était plus jamais redessinée (#1120).
-        let mouse = (0x0200..=0x020E).contains(&e.message)
-            || (0x00A0..=0x00AD).contains(&e.message)
-            || (0x0245..=0x024A).contains(&e.message);
+        let mouse = is_mouse_message(e.message);
         // Souris sur une autre fenêtre (hors molette, livrée à la fenêtre
         // qui a le focus), ou sortie de la fenêtre signalée par le backend.
         if e.message == WM_MOUSELEAVE {
@@ -4052,7 +4399,13 @@ pub fn pump_backend() {
             lparam: e.lparam,
             time: 0,
             pt: Point::default(),
-            l_private: if geometry { BACKEND_GEOMETRY } else { promoted },
+            l_private: if geometry {
+                BACKEND_GEOMETRY
+            } else if promoted == 0 && (mouse || (0x0100..=0x0109).contains(&e.message)) {
+                BACKEND_INPUT
+            } else {
+                promoted
+            },
         };
         if e.message == WM_PAINT {
             request_paint(e.hwnd);
@@ -4194,6 +4547,7 @@ pub fn backend_is_interactive() -> bool {
 }
 
 pub fn wait_backend(timeout_ms: u32) -> bool {
+    deliver_sent();
     let fd = {
         let mut b = lock(backend());
         let Some(fd) = b.event_fd() else {
@@ -4207,9 +4561,31 @@ pub fn wait_backend(timeout_ms: u32) -> bool {
     // Le verrou du backend est relâché : les autres threads peuvent peindre
     // pendant que celui-ci dort sur la connexion X11 et sur son éveil.
     let q = current_queue();
+    if !lock(&q.sent).is_empty() {
+        deliver_sent();
+        return true;
+    }
     poll_fds(&[fd, q.wake.0], timeout_ms);
     q.wake.drain();
+    deliver_sent();
     true
+}
+
+/// Descripteurs qui signalent un message pour le fil appelant : la
+/// connexion X11 et l'éveil de sa file. `None` en headless, où rien n'arrive
+/// de l'hôte. Vrai aussi : un événement déjà lu de la connexion attend.
+pub fn message_wake_fds() -> Option<([i32; 2], bool)> {
+    let (fd, pending) = {
+        let mut b = lock(backend());
+        let fd = b.event_fd()?;
+        (fd, b.poll_pending())
+    };
+    Some(([fd, current_queue().wake.0], pending))
+}
+
+/// Vide l'éveil de la file du fil appelant après un sommeil.
+pub fn drain_queue_wake() {
+    current_queue().wake.drain();
 }
 
 /// Attend que l'un des descripteurs soit lisible (au plus `timeout_ms`) ;
@@ -4294,6 +4670,17 @@ const SYSTEM_PAINT: u32 = 0x5750;
 /// `l_private` d'un WM_SIZE ou WM_MOVE venu du gestionnaire de fenêtres, et
 /// non de SetWindowPos (qui envoie lui-même WM_WINDOWPOSCHANGED).
 pub const BACKEND_GEOMETRY: u32 = 0x5751;
+/// `l_private` d'un message clavier ou souris venu du serveur X, et non
+/// posté par un programme : GetCurrentInputMessageSource le rattache à son
+/// appareil (#1932).
+pub const BACKEND_INPUT: u32 = 0x5752;
+
+/// Messages souris de la zone client et du cadre, et WM_POINTER*.
+pub fn is_mouse_message(message: u32) -> bool {
+    (0x0200..=0x020E).contains(&message)
+        || (0x00A0..=0x00AD).contains(&message)
+        || (0x0245..=0x024A).contains(&message)
+}
 /// Message interne du backend : le cadre du gestionnaire autour d'une
 /// fenêtre a changé (lParam : gauche, droite, haut, bas sur 16 bits). Jamais
 /// distribué au programme (#2984).
@@ -4304,6 +4691,13 @@ pub const WM_WINLUX_FRAME: u32 = 0x5752;
 pub const FRAME_BORDER: u8 = 1;
 pub const FRAME_NORMAL: u8 = 2;
 pub const FRAME_TOOL: u8 = 3;
+/// Cadre complet d'une fenêtre que l'utilisateur ne peut pas redimensionner
+/// (barre de titre sans WS_THICKFRAME ni WS_MAXIMIZEBOX, #3011) : le
+/// gestionnaire ne lui pose pas de poignée, son bas est plus fin (#3222).
+pub const FRAME_FIXED: u8 = 4;
+/// Palette (fenêtre outil) sans WS_THICKFRAME : barre de titre d'outil et,
+/// comme FRAME_FIXED, pas de poignée en bas.
+pub const FRAME_TOOL_FIXED: u8 = 5;
 
 /// Fenêtres en cours de destruction : encore dans la table (IsWindow,
 /// GetWindowThreadProcessId…) jusqu'après leur WM_NCDESTROY, comme sous
@@ -5012,7 +5406,7 @@ pub fn take_message(q: &Queue, hwnd: usize, min: u32, max: u32) -> Option<Msg> {
     let taken = loop {
         let m = {
             let mut items = lock(&q.items);
-            let idx = items.iter().position(|m| match_filter(m, hwnd, min, max))?;
+            let idx = next_index(&items, hwnd, min, max)?;
             items.remove(idx)?
         };
         // Un WM_PAINT dont la fenêtre a déjà été peinte entre-temps (BeginPaint
@@ -5095,10 +5489,37 @@ pub fn prepend_message(q: &Queue, m: Msg) {
 /// Regarde sans retirer.
 pub fn peek_message(q: &Queue, hwnd: usize, min: u32, max: u32) -> Option<Msg> {
     let items = lock(&q.items);
-    items
+    next_index(&items, hwnd, min, max).map(|i| items[i])
+}
+
+/// Message clavier ou souris venu du matériel (classe « entrée » de GetMessage).
+fn is_input_message(message: u32) -> bool {
+    (0x0100..=0x0109).contains(&message)
+        || (0x0200..=0x020E).contains(&message)
+        || (0x00A0..=0x00AD).contains(&message)
+}
+
+/// WM_CHAR, WM_DEADCHAR, WM_SYSCHAR, WM_SYSDEADCHAR : postés par TranslateMessage.
+fn is_char_message(message: u32) -> bool {
+    matches!(message, 0x0102 | 0x0103 | 0x0106 | 0x0107)
+}
+
+/// Rang du prochain message à livrer. GetMessage sert les messages postés
+/// avant les entrées clavier et souris (Learn, GetMessage, Remarques) : le
+/// caractère que TranslateMessage vient de poster passe donc devant la touche
+/// suivante déjà en file, sinon Entrée arrivait avant le « . » tapé juste
+/// avant (#3072). Hors ce cas, l'ordre d'arrivée est gardé.
+fn next_index(items: &VecDeque<Msg>, hwnd: usize, min: u32, max: u32) -> Option<usize> {
+    let mut matching = items
         .iter()
-        .find(|m| match_filter(m, hwnd, min, max))
-        .copied()
+        .enumerate()
+        .filter(|(_, m)| match_filter(m, hwnd, min, max));
+    let (first, m) = matching.next()?;
+    if !is_input_message(m.message) {
+        return Some(first);
+    }
+    let char_after = matching.find(|(_, m)| is_char_message(m.message));
+    Some(char_after.map_or(first, |(i, _)| i))
 }
 
 fn match_filter(m: &Msg, hwnd: usize, min: u32, max: u32) -> bool {
@@ -5144,6 +5565,20 @@ pub fn default_nccalcsize_seen() -> bool {
 }
 
 /// `DefWindowProc` minimal : gère WM_CLOSE et laisse le reste au programme.
+/// Fenêtre de premier niveau d'une fenêtre : on remonte les parents tant que
+/// la fenêtre est un enfant (WS_CHILD).
+fn top_level_window(hwnd: usize) -> usize {
+    let mut current = hwnd;
+    for _ in 0..64 {
+        let child = window_style(current).is_some_and(|s| s & 0x4000_0000 != 0);
+        match window_parent(current) {
+            Some(parent) if child && parent != 0 => current = parent,
+            _ => break,
+        }
+    }
+    current
+}
+
 pub fn def_window_proc(hwnd: usize, message: u32, wparam: usize, lparam: isize) -> isize {
     crate::dlls::pointer::on_default(message);
     match message {
@@ -5340,6 +5775,14 @@ pub fn def_window_proc(hwnd: usize, message: u32, wparam: usize, lparam: isize) 
             send_context_menu(hwnd, hwnd, -1);
             0
         }
+        // Alt+F4 (WM_SYSKEYDOWN, VK_F4, Alt tenu : bit 29) : WM_SYSCOMMAND
+        // SC_CLOSE à la fenêtre de premier niveau, qui finit en WM_CLOSE
+        // (Learn : WM_SYSCOMMAND, SC_CLOSE ; #3054).
+        WM_SYSKEYDOWN if wparam == 0x73 && lparam & (1 << 29) != 0 => {
+            let top = top_level_window(hwnd);
+            unsafe { crate::dlls::user32::send_message_w(top, 0x0112, 0xF060, 0) };
+            0
+        }
         0x0101 if wparam == 0x5D => {
             send_context_menu(hwnd, hwnd, -1);
             0
@@ -5385,8 +5828,18 @@ fn send_context_menu(target: usize, hwnd: usize, lparam: isize) {
 // ---------- Accesseurs étendus pour les couches user32/gdi32 ----------
 
 /// Renvoie le style WS_* de la fenêtre.
+/// Style d'une fenêtre. WS_VISIBLE y suit l'état visible, comme sous
+/// Windows où ShowWindow et SetWindowPos posent et ôtent ce bit (Learn,
+/// « Window Styles », #3247).
 pub fn window_style(hwnd: usize) -> Option<u32> {
-    lock(windows()).get(&hwnd).map(|w| w.style)
+    const WS_VISIBLE: u32 = 0x1000_0000;
+    lock(windows()).get(&hwnd).map(|w| {
+        if w.visible {
+            w.style | WS_VISIBLE
+        } else {
+            w.style & !WS_VISIBLE
+        }
+    })
 }
 
 /// Enfant transparent qui laisse voir son parent : WS_CHILD et
@@ -5424,6 +5877,32 @@ pub fn set_window_ex_style(hwnd: usize, ex_style: u32) -> Option<u32> {
 }
 
 /// Nom de classe d'une fenêtre.
+/// Nature d'une commande GDI, pour les journaux de `WINLUX_MSG_TIMING`.
+pub fn draw_cmd_kind(cmd: &DrawCmd) -> String {
+    match cmd {
+        DrawCmd::FillRect { rect, .. } => format!("FillRect {}x{}", rect.width(), rect.height()),
+        DrawCmd::FrameRect { .. } => "FrameRect".to_string(),
+        DrawCmd::Ellipse { .. } => "Ellipse".to_string(),
+        DrawCmd::PatternRect { rect, rop, .. } => {
+            format!("PatternRect {}x{} {rop:?}", rect.width(), rect.height())
+        }
+        DrawCmd::Text { text, .. } => {
+            format!("Text {:?}", text.chars().take(30).collect::<String>())
+        }
+        DrawCmd::Blit {
+            source,
+            destination,
+            stretch,
+            ..
+        } => format!("Blit {source:?} -> {destination:?} etire {stretch}"),
+        DrawCmd::Bitmap { rect, rop, .. } => {
+            format!("Bitmap {}x{} {rop:?}", rect.width(), rect.height())
+        }
+        DrawCmd::Line { .. } => "Line".to_string(),
+        DrawCmd::RoundRect { .. } => "RoundRect".to_string(),
+    }
+}
+
 pub fn window_class(hwnd: usize) -> Option<String> {
     let own = lock(windows()).get(&hwnd).map(|w| w.class.clone());
     own.or_else(|| super::gui_shared::foreign_named(hwnd).map(|l| l.class))
@@ -5483,9 +5962,10 @@ pub fn enum_top_level_windows() -> Vec<usize> {
 /// Fenêtres de premier niveau de **tous** les processus du compte, du
 /// sommet vers le fond (EnumWindows, GetWindow, FindWindow, #2046), sans
 /// les fenêtres message-only. L'ordre est celui du gestionnaire de fenêtres
-/// (`_NET_CLIENT_LIST_STACKING`) ; viennent ensuite les fenêtres qu'il ne
-/// gère pas (cachées) : celles de ce processus dans son ordre Z, puis celles
-/// des autres, la plus récente d'abord.
+/// (`_NET_CLIENT_LIST_STACKING`), sous nos fenêtres surgissantes visibles
+/// qu'il ne gère pas (override-redirect, #3110) ; viennent ensuite les
+/// fenêtres qu'il ne gère pas (cachées) : celles de ce processus dans son
+/// ordre Z, puis celles des autres, la plus récente d'abord.
 pub fn all_top_level_windows() -> Vec<usize> {
     let own: Vec<usize> = enum_top_level_windows()
         .into_iter()
@@ -5498,15 +5978,24 @@ pub fn all_top_level_windows() -> Vec<usize> {
         stacking = b.client_stacking();
         own_tops = own.iter().map(|&h| b.native_top_window(h)).collect();
     });
-    merge_z_order(&stacking, &own, &own_tops, &foreign)
+    let own_shown: Vec<bool> = own.iter().map(|&h| is_window_visible(h)).collect();
+    merge_z_order(&stacking, &own, &own_tops, &own_shown, &foreign)
 }
 
 /// Fusion de l'ordre Z (voir `all_top_level_windows`). `stacking` va du
-/// fond vers le sommet ; `own_tops[i]` est la fenêtre X11 gérée de `own[i]`.
+/// fond vers le sommet ; `own_tops[i]` est la fenêtre X11 gérée de `own[i]`,
+/// `own_shown[i]` dit si elle est visible.
+///
+/// Une fenêtre à nous visible mais absente de la pile du gestionnaire est
+/// une fenêtre surgissante override-redirect (menu, liste déroulante) :
+/// affichée au-dessus des fenêtres gérées, elle passe en tête. Classée
+/// après elles, WindowFromPoint rendait la fenêtre principale pour un point
+/// du menu de Qt, qui livrait le clic à la mauvaise fenêtre (#3110).
 fn merge_z_order(
     stacking: &[u64],
     own: &[usize],
     own_tops: &[Option<u64>],
+    own_shown: &[bool],
     foreign: &[super::gui_shared::Listed],
 ) -> Vec<usize> {
     let rank: HashMap<u64, usize> = stacking
@@ -5515,8 +6004,9 @@ fn merge_z_order(
         .filter(|(_, &x)| x != 0)
         .map(|(i, &x)| (x, i))
         .collect();
-    // Clé : (0, sommet d'abord) pour les fenêtres gérées, (1, ordre) pour
-    // les nôtres non gérées, (2, HWND décroissant) pour les autres.
+    // Clé : (0, ordre) pour les nôtres visibles non gérées (surgissantes),
+    // (1, sommet d'abord) pour les fenêtres gérées, (2, ordre) pour les
+    // nôtres cachées, (3, HWND décroissant) pour les autres.
     let mut keyed: Vec<((u8, usize), usize)> = Vec::with_capacity(own.len() + foreign.len());
     for (i, &h) in own.iter().enumerate() {
         let key = match own_tops
@@ -5525,16 +6015,17 @@ fn merge_z_order(
             .flatten()
             .and_then(|x| rank.get(&x))
         {
-            Some(&r) => (0, usize::MAX - r),
-            None => (1, i),
+            Some(&r) => (1, usize::MAX - r),
+            None if own_shown.get(i).copied().unwrap_or(false) => (0, i),
+            None => (2, i),
         };
         keyed.push((key, h));
     }
     for l in foreign {
         let top = if l.f.top != 0 { l.f.top } else { l.f.xid };
         let key = match rank.get(&top) {
-            Some(&r) => (0, usize::MAX - r),
-            None => (2, usize::MAX - l.hwnd),
+            Some(&r) => (1, usize::MAX - r),
+            None => (3, usize::MAX - l.hwnd),
         };
         keyed.push((key, l.hwnd));
     }
@@ -6208,6 +6699,85 @@ pub(crate) mod tests {
             assert_eq!(ch.wparam, b'n' as usize);
         }
         assert!(take_message(&q, hwnd, WM_CHAR, WM_CHAR).is_none());
+        destroy_window(hwnd);
+    }
+
+    extern "win64" fn wnd_proc_par_defaut(
+        hwnd: usize,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+    ) -> isize {
+        def_window_proc(hwnd, msg, wparam, lparam)
+    }
+
+    /// #3054 : une frappe système (Alt tenu) donne WM_SYSCHAR, jamais
+    /// WM_CHAR, et Alt+F4 reçu par la fenêtre la ferme par SC_CLOSE puis
+    /// WM_CLOSE, comme DefWindowProc de Windows.
+    #[test]
+    fn alt_lettre_donne_wm_syschar_et_alt_f4_ferme_la_fenetre() {
+        let hwnd = fenetre_de_test();
+        let proc_addr: extern "win64" fn(usize, u32, usize, isize) -> isize = wnd_proc_par_defaut;
+        set_wnd_proc(hwnd, proc_addr as usize);
+        let q = current_queue();
+        let alt = 1 << 29;
+
+        let alt_f = (33isize << 16) | 1 | alt;
+        set_key_char(hwnd, 0x46, alt_f, Some(b'f' as u16));
+        let key = Msg::new(hwnd, WM_SYSKEYDOWN, 0x46, alt_f);
+        assert_eq!(unsafe { crate::dlls::user32::translate_message(&key) }, 1);
+        let ch = take_message(&q, hwnd, WM_SYSCHAR, WM_SYSCHAR).expect("WM_SYSCHAR généré");
+        assert_eq!(ch.wparam, b'f' as usize);
+        assert!(take_message(&q, hwnd, WM_CHAR, WM_CHAR).is_none());
+
+        // F4 seul ne ferme rien ; Alt+F4 poste WM_CLOSE.
+        def_window_proc(hwnd, WM_SYSKEYDOWN, 0x73, (62isize << 16) | 1);
+        assert!(take_message(&q, hwnd, WM_CLOSE, WM_CLOSE).is_none());
+        def_window_proc(hwnd, WM_SYSKEYDOWN, 0x73, (62isize << 16) | 1 | alt);
+        assert!(
+            take_message(&q, hwnd, WM_CLOSE, WM_CLOSE).is_some(),
+            "Alt+F4 doit poster WM_CLOSE"
+        );
+
+        destroy_window(hwnd);
+    }
+
+    /// #3072 : le WM_CHAR que TranslateMessage poste passe devant la touche
+    /// suivante déjà en file (Entrée), comme les messages postés devant les
+    /// entrées sous Windows. Un autre message posté garde son rang.
+    #[test]
+    fn le_caractere_traduit_passe_devant_la_touche_suivante_deja_en_file() {
+        let hwnd = fenetre_de_test();
+        let q = current_queue();
+        let (point, lp_point) = (0xBE, (0x34isize << 16) | 1);
+        let lp_entree = (0x1Cisize << 16) | 1;
+        set_key_char(hwnd, point, lp_point, Some(b'.' as u16));
+        let touche = Msg::new(hwnd, WM_KEYDOWN, point, lp_point);
+        observe_key_message(&touche);
+        // Entrée est arrivée du serveur X avant que l'application traduise « . ».
+        post_to_window(hwnd, Msg::new(hwnd, WM_KEYDOWN, VK_RETURN, lp_entree));
+        assert_eq!(
+            unsafe { crate::dlls::user32::translate_message(&touche) },
+            1
+        );
+        let vu = peek_message(&q, hwnd, 0, 0).expect("message en file");
+        assert_eq!((vu.message, vu.wparam), (WM_CHAR, b'.' as usize));
+        let pris = take_message(&q, hwnd, 0, 0).expect("WM_CHAR");
+        assert_eq!((pris.message, pris.wparam), (WM_CHAR, b'.' as usize));
+        let pris = take_message(&q, hwnd, 0, 0).expect("Entrée");
+        assert_eq!((pris.message, pris.wparam), (WM_KEYDOWN, VK_RETURN));
+        // Un message posté qui n'est pas un caractère reste derrière l'entrée.
+        post_to_window(hwnd, Msg::new(hwnd, WM_KEYDOWN, VK_RETURN, lp_entree));
+        post_to_window(hwnd, Msg::new(hwnd, 0x0400, 7, 0));
+        assert_eq!(
+            take_message(&q, hwnd, 0, 0).map(|m| m.message),
+            Some(WM_KEYDOWN)
+        );
+        assert_eq!(
+            take_message(&q, hwnd, 0, 0).map(|m| m.message),
+            Some(0x0400)
+        );
+        discard_key_chars(hwnd);
         destroy_window(hwnd);
     }
 
@@ -6932,7 +7502,11 @@ pub(crate) mod tests {
         let q = current_queue();
         assert!(pending_paint(hwnd, 0, 0).is_none());
         request_paint(hwnd);
-        let m = take_message(&q, hwnd, 0, 0).expect("WM_PAINT en file");
+        // Filtré sur WM_PAINT : un test voisin qui fait passer le programme
+        // au premier plan poste WM_ACTIVATEAPP à toutes ses fenêtres de
+        // premier niveau, celle-ci comprise, comme Windows le fait pour
+        // toutes les fenêtres de premier niveau de l'application.
+        let m = take_message(&q, hwnd, WM_PAINT, WM_PAINT).expect("WM_PAINT en file");
         assert_eq!(m.message, WM_PAINT);
         // Sans BeginPaint, la zone reste invalidée : WM_PAINT revient dès que
         // la file est vide, mais pas pour un filtre qui l'exclut.
@@ -6943,13 +7517,13 @@ pub(crate) mod tests {
         assert!(pending_paint(hwnd, 0, 0).is_none());
         // BeginPaint valide aussi.
         request_paint(hwnd);
-        assert!(take_message(&q, hwnd, 0, 0).is_some());
+        assert!(take_message(&q, hwnd, WM_PAINT, WM_PAINT).is_some());
         let (hdc, _) = begin_paint(hwnd).unwrap();
         end_paint(hwnd, hdc);
         assert!(pending_paint(hwnd, 0, 0).is_none());
         // DefWindowProc valide lui-même (comme BeginPaint/EndPaint sous Windows).
         request_paint(hwnd);
-        assert!(take_message(&q, hwnd, 0, 0).is_some());
+        assert!(take_message(&q, hwnd, WM_PAINT, WM_PAINT).is_some());
         def_window_proc(hwnd, WM_PAINT, 0, 0);
         assert!(pending_paint(hwnd, 0, 0).is_none());
         destroy_window(hwnd);
@@ -7404,6 +7978,109 @@ pub fn take_raw_mouse() -> (i32, i32, i32, [bool; 8]) {
 #[cfg(test)]
 mod tests_survol {
 
+    /// #29 : remplissage, copie et rectangle arrondi en mémoire passent par
+    /// des copies ligne par ligne ; le résultat doit rester celui du test
+    /// pixel par pixel d'origine, débordements compris.
+    #[test]
+    fn dessin_en_memoire_ligne_par_ligne_29() {
+        use super::*;
+        let (w, h) = (23usize, 13usize);
+        let bmp = create_compatible_bitmap(w as i32, h as i32).unwrap();
+        let mut want = vec![0u32; w * h];
+        assert!(draw_to_bitmap(
+            bmp,
+            &DrawCmd::FillRect {
+                rect: Rect {
+                    left: -3,
+                    top: 2,
+                    right: 9,
+                    bottom: 40
+                },
+                color: 0x11,
+            }
+        ));
+        for y in 2..h {
+            for x in 0..9 {
+                want[y * w + x] = 0x11;
+            }
+        }
+        let src: Vec<u32> = (0..6 * 4).map(|i| 0x100 + i).collect();
+        assert!(draw_to_bitmap(
+            bmp,
+            &DrawCmd::Bitmap {
+                rect: Rect {
+                    left: 20,
+                    top: -1,
+                    right: 26,
+                    bottom: 3
+                },
+                pixels: src.clone(),
+                rop: RasterOp::Copy,
+            }
+        ));
+        for y in 0..3usize {
+            for x in 20..w {
+                want[y * w + x] = src[(y + 1) * 6 + (x - 20)];
+            }
+        }
+        let r = Rect {
+            left: 1,
+            top: 1,
+            right: 18,
+            bottom: 12,
+        };
+        assert!(draw_to_bitmap(
+            bmp,
+            &DrawCmd::RoundRect {
+                rect: r,
+                color: 0x22,
+                rx: 5,
+                ry: 4
+            }
+        ));
+        let (rw, rh) = (r.width() as f64, r.height() as f64);
+        let (rx, ry) = (5.0f64, 4.0f64);
+        for y in r.top..r.bottom {
+            for x in r.left..r.right {
+                let (lx, ly) = ((x - r.left) as f64, (y - r.top) as f64);
+                let c = |dx: f64, dy: f64| dx * dx + dy * dy <= 1.0;
+                let inside = if lx < rx && ly < ry {
+                    c((rx - lx) / rx, (ry - ly) / ry)
+                } else if lx > rw - rx && ly < ry {
+                    c((lx - (rw - rx)) / rx, (ry - ly) / ry)
+                } else if lx < rx && ly > rh - ry {
+                    c((rx - lx) / rx, (ly - (rh - ry)) / ry)
+                } else if lx > rw - rx && ly > rh - ry {
+                    c((lx - (rw - rx)) / rx, (ly - (rh - ry)) / ry)
+                } else {
+                    true
+                };
+                if inside {
+                    want[y as usize * w + x as usize] = 0x22;
+                }
+            }
+        }
+        let (_, _, got, _) = bitmap_pixels(bmp).unwrap();
+        let got: Vec<u32> = got.iter().map(|p| p & 0x00FF_FFFF).collect();
+        assert_eq!(got, want);
+        let dc = crate::dlls::gdi32::create_compatible_dc(0);
+        crate::dlls::gdi32::select_object(dc, bmp);
+        let snap = bitmap_snapshot(
+            dc,
+            Rect {
+                left: 18,
+                top: 0,
+                right: 25,
+                bottom: 2,
+            },
+        )
+        .unwrap()
+        .pixels;
+        assert_eq!(snap[2], want[20]);
+        assert_eq!(snap[5], 0, "hors de la bitmap");
+        assert_eq!(snap[7 + 4], want[w + 22]);
+    }
+
     /// #2046 : ordre Z commun à tous les processus, d'après le gestionnaire
     /// de fenêtres ; puis nos fenêtres non gérées, puis celles des autres.
     #[test]
@@ -7428,14 +8105,32 @@ mod tests_survol {
             listed(0x5_0002, 0),
             listed(0x5_0003, 0x77),
         ];
+        let hidden = [false; 4];
         assert_eq!(
-            merge_z_order(&stacking, &own, &own_tops, &foreign),
+            merge_z_order(&stacking, &own, &own_tops, &hidden, &foreign),
             vec![0x4_0002, 0x5_0001, 0x4_0001, 0x4_0003, 0x4_0004, 0x5_0003, 0x5_0002]
         );
         // Sans serveur X : notre ordre, puis les autres.
         assert_eq!(
-            merge_z_order(&[], &own[..2], &[None, None], &foreign[..1]),
+            merge_z_order(&[], &own[..2], &[None, None], &hidden[..2], &foreign[..1]),
             vec![0x4_0001, 0x4_0002, 0x5_0001]
+        );
+    }
+
+    /// #3110 : un menu override-redirect visible (absent de la pile du
+    /// gestionnaire) passe au-dessus de la fenêtre principale gérée ; une
+    /// fenêtre cachée non gérée reste dessous.
+    #[test]
+    fn menu_surgissant_visible_au_dessus_des_fenetres_gerees() {
+        use super::merge_z_order;
+        let stacking = [0x10, 0x11];
+        // Principale gérée, menu visible non géré, fenêtre cachée.
+        let own = [0x4_0001, 0x4_0002, 0x4_0003];
+        let own_tops = [Some(0x11), None, None];
+        let shown = [true, true, false];
+        assert_eq!(
+            merge_z_order(&stacking, &own, &own_tops, &shown, &[]),
+            vec![0x4_0002, 0x4_0001, 0x4_0003]
         );
     }
 

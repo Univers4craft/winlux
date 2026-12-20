@@ -10,11 +10,15 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# Sur le Forgejo, la variable de dépôt CI_RUNNER désigne l'étiquette du runner
+# qui a la bonne image (Ubuntu 24.04) : un runner d'une autre image ne prend
+# plus ces jobs (#544). Sur GitHub, la variable n'existe pas et runs-on vaut
+# exactement ubuntu-latest, comme avant.
 jobs:
   # 1. Vérifications statiques rapides sur le code source.
   hygiene:
     name: Hygiène
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -81,7 +85,7 @@ jobs:
   # 2. Build + tests unitaires du runtime.
   unit-tests:
     name: Tests unitaires
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: hygiene
     steps:
       - uses: actions/checkout@v7
@@ -246,6 +250,8 @@ jobs:
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-backup-page.py
       - name: Paramètres › Imprimantes et Partage affichés sans attendre leur état lent (#3021)
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-settings-etat-lent.py
+      - name: Paramètres › bytecode des pages dans le cache du compte (Gain #3027)
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-settings-pycache.py
 
       - name: Vérifier le réseau depuis le compte (resolv.conf lisible, règle polkit posée)
         run: python3 -B scripts/test-network-perms.py
@@ -277,6 +283,8 @@ jobs:
 
       - name: Vérifier l'envoi automatique des plantages (file, anonymisation, dédoublonnage)
         run: python3 -B scripts/test-report-auto.py
+      - name: Udev rules shipped where updates deliver them
+        run: python3 -B scripts/test-udev-rules-payload.py
 
       - name: Vérifier le journal et l'état isolés entre comptes (#633)
         run: python3 -B scripts/test-journal-isolation.py
@@ -302,6 +310,8 @@ jobs:
         run: python3 -B scripts/test-init-power.py
       - name: Vérifier qu'une coupure après l'installation n'abîme plus les comptes (écran noir)
         run: python3 -B scripts/test-accounts-repair.py
+      - name: Check that the recovery menu asks for an administrator before its terminal and reset
+        run: python3 -B scripts/test-recovery-auth.py
       - name: Vérifier les pilotes de cet ordinateur ajoutés pendant l'installation (en ligne)
         run: python3 -B scripts/test-installer-drivers.py
       - name: Vérifier la date, l'heure et le fuseau dès l'installation
@@ -470,16 +480,19 @@ jobs:
           python3 -B scripts/test-systemctl-power.py
           python3 -B scripts/test-power-lock-handover.py
           sh scripts/test-fonts.sh
+          # Conteneur du runner Forgejo lancé en root : ces tests de la Boutique
+          # refusent root (elle passerait outre le relais), compte nobody (#506).
+          sans_root() { if [ "$(id -u)" = 0 ]; then setpriv --reuid=65534 --regid=65534 --clear-groups env HOME=/tmp "$@"; else "$@"; fi; }
           python3 -B scripts/test-store.py
           python3 -B scripts/test-store-paquet-systeme.py
-          python3 -B scripts/test-store-compagnons-autorisation.py
-          python3 -B scripts/test-store-libreoffice-traductions.py
+          sans_root python3 -B scripts/test-store-compagnons-autorisation.py
+          sans_root python3 -B scripts/test-store-libreoffice-traductions.py
           sudo apt-get update -q
           sudo sh scripts/test-store-apt-reel.sh
           python3 -B scripts/test-store-catalogs.py
           python3 -B scripts/test-store-description-windows.py
           python3 -B scripts/test-store-declencheurs.py
-          python3 -B scripts/test-store-listes-neuves.py
+          sans_root python3 -B scripts/test-store-listes-neuves.py
           python3 -B scripts/test-store-appstream-listes.py
           python3 -B scripts/test-store-editeurs.py
           python3 -B scripts/test-store-locale-session.py
@@ -527,7 +540,7 @@ jobs:
   # 3. Compile les .exe Windows puis les exécute sous Winlux.
   runtime-tests:
     name: Tests runtime (PE)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: unit-tests
     steps:
       - uses: actions/checkout@v7
@@ -558,6 +571,18 @@ jobs:
 
       - name: Exécuter les tests runtime
         run: bash scripts/test-runtime.sh
+
+      - name: Boutons Réduire et Agrandir selon le style Win32, sous l'openbox de Winlux (#3064)
+        run: |
+          deps="autoconf automake libtool gettext autopoint pkg-config libglib2.0-dev libxml2-dev
+            libpango1.0-dev libx11-dev libxft-dev libxrandr-dev libxinerama-dev libxcursor-dev
+            libstartup-notification0-dev libsm-dev libxext-dev libimlib2-dev librsvg2-dev libxi-dev
+            openbox xvfb xdotool x11-utils x11-apps imagemagick wmctrl python3-gi gir1.2-gtk-3.0 gcc-mingw-w64-x86-64-win32"
+          sudo apt-get install -y -q $deps || { sudo apt-get update -q && sudo apt-get install -y -q $deps; }
+          sh scripts/build-openbox.sh build/openbox
+          WINLUX_OPENBOX=build/openbox/openbox /usr/bin/python3 -B scripts/test-openbox-boutons.py
+          # Fenêtre affichée pendant le démarrage d'openbox, jamais gérée (#3190).
+          WINLUX_OPENBOX=build/openbox/openbox /usr/bin/python3 -B scripts/test-openbox-demarrage.py
 
       - name: Mémoire au lancement d'un gros .exe (#997)
         run: python3 -B scripts/test-image-memory.py
@@ -603,6 +628,9 @@ jobs:
 
       - name: Conserver les paquets MSI de la fiche de banc 833
         uses: actions/upload-artifact@v4
+        # Forgejo ne gère pas upload-artifact@v4 (GHESNotSupportedError) : la
+        # conservation des fichiers est facultative (expression refusée par Forgejo ici).
+        continue-on-error: true
         with:
           name: paquets-833
           path: build/paquets-833
@@ -658,6 +686,14 @@ jobs:
       - name: Programmes Windows 32 bits (#232)
         run: sh scripts/test-wow32.sh
 
+      - name: Cadre maison d'un programme 32 bits, WM_NCCALCSIZE sur SWP_FRAMECHANGED (#3353)
+        run: sh scripts/test-cadre-maison32.sh
+
+      - name: Programme 32 bits agrandi par openbox, WM_WINDOWPOSCHANGED avant WM_SIZE (#3394)
+        run: |
+          sudo apt-get install -y -q openbox wmctrl x11-utils xdotool || { sudo apt-get update -q && sudo apt-get install -y -q openbox wmctrl x11-utils xdotool; }
+          sh scripts/test-agrandie32.sh
+
       - name: winlux --inspect projette un gros .exe au lieu de le copier (#2918)
         run: sh scripts/test-inspect-projete.sh
 
@@ -675,7 +711,7 @@ jobs:
   #    de master : alerte (sans échec) quand un écran change beaucoup.
   captures:
     name: Captures d'écran
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: hygiene
     permissions:
       contents: read
@@ -813,11 +849,23 @@ jobs:
       - name: Recherche du menu Démarrer sans chemin AppData ni marque Microsoft (#2905)
         run: xvfb-run -a -s '-screen 0 1366x768x24' dbus-run-session --config-file=scripts/test-session-bus.conf -- /usr/bin/python3 -B scripts/test-start-search-appdata.py
 
+      - name: Recherche du menu Démarrer, Meilleur résultat application ou page des Paramètres (#3018)
+        run: xvfb-run -a -s '-screen 0 1366x768x24' dbus-run-session --config-file=scripts/test-session-bus.conf -- /usr/bin/python3 -B scripts/test-start-search-meilleur.py
+
       - name: Menu Démarrer préchargé, ouverture indépendante de l'historique (mesure, #2858)
         run: xvfb-run -a -s '-screen 0 1366x768x24' dbus-run-session --config-file=scripts/test-session-bus.conf -- /usr/bin/python3 -B scripts/test-start-menu-ouverture.py
 
+      - name: Menu Démarrer, liste construite une fois par ouverture (#3217)
+        run: xvfb-run -a -s '-screen 0 1366x768x24' dbus-run-session --config-file=scripts/test-session-bus.conf -- /usr/bin/python3 -B scripts/test-start-menu-rendu-unique.py
+
       - name: Menu Démarrer fermé tant que l'écran est verrouillé (#2994)
         run: xvfb-run -a -s '-screen 0 1366x768x24' dbus-run-session --config-file=scripts/test-session-bus.conf -- /usr/bin/python3 -B scripts/test-start-menu-verrou.py
+
+      - name: Fond Aurore animé coupé dès qu'on ne le voit pas (#3079)
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-fond-anime.py
+
+      - name: Menu Démarrer, catalogue des applications relu sur signal de GIO, pas à chaque ouverture (#3121)
+        run: xvfb-run -a -s '-screen 0 1366x768x24' dbus-run-session --config-file=scripts/test-session-bus.conf -- /usr/bin/python3 -B scripts/test-start-menu-catalogue.py
 
       - name: Menu Démarrer, déplacer une application épinglée (clic droit et glisser-déposer) (#925)
         run: xvfb-run -a -s '-screen 0 1366x768x24' dbus-run-session --config-file=scripts/test-session-bus.conf -- /usr/bin/python3 -B scripts/test-start-pin-move.py
@@ -859,6 +907,9 @@ jobs:
       - name: Ancrage à la souris sous openbox (bords, coins, barre des dispositions, survol d'Agrandir)
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-snap-mouse.py
 
+      - name: Ancrage au repos, aucun réveil souris immobile (#3279)
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-ancrage-repos.py
+
       - name: Touche Windows seule pour Démarrer sous openbox réel (Win+Gauche, Win+Z intacts)
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-super-key.py
 
@@ -867,6 +918,9 @@ jobs:
 
       - name: Raccourcis Windows (Win+I/S/R/X/P), boîte Exécuter et menu d'accès rapide
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-run-dialog.py
+
+      - name: Fenêtre affichée pendant le démarrage d'openbox gérée grâce à winlux-wm-reveil (#3190)
+        run: /usr/bin/python3 -B scripts/test-wm-reveil.py
 
       - name: Windows + X au-dessus du bouton Démarrer sous openbox réel
         run: /usr/bin/python3 -B scripts/test-quick-menu-position.py
@@ -919,6 +973,9 @@ jobs:
       - name: Conserver les captures
         if: always()
         uses: actions/upload-artifact@v4
+        # Forgejo ne gère pas upload-artifact@v4 (GHESNotSupportedError) : la
+        # conservation des fichiers est facultative (expression refusée par Forgejo ici).
+        continue-on-error: true
         with:
           name: captures-ui
           path: build/captures
@@ -927,6 +984,9 @@ jobs:
       - name: Conserver les différences
         if: always()
         uses: actions/upload-artifact@v4
+        # Forgejo ne gère pas upload-artifact@v4 (GHESNotSupportedError) : la
+        # conservation des fichiers est facultative (expression refusée par Forgejo ici).
+        continue-on-error: true
         with:
           name: captures-ui-diff
           path: build/captures-diff

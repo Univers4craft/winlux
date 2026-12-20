@@ -28,7 +28,6 @@ pub mod zip;
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 use util::*;
 
@@ -136,10 +135,11 @@ impl Format {
                 let ok = tools::find(&[self.filter_tool().unwrap().0]).is_some();
                 (ok, ok)
             }
-            Format::SevenZ => (
-                tools::sevenzip().is_some() || tools::bsdtar().is_some(),
-                tools::sevenzip().is_some(),
-            ),
+            // bsdtar (libarchive) écrit aussi le 7z, sans chiffrement (#3063).
+            Format::SevenZ => {
+                let ok = tools::sevenzip().is_some() || tools::bsdtar().is_some();
+                (ok, ok)
+            }
             Format::Rar => (
                 tools::unrar().is_some()
                     || tools::sevenzip().is_some()
@@ -158,23 +158,112 @@ impl Format {
 // ---------- Extraction ----------
 
 fn external_extract(archive: &Path, dest: &Path, pw: Option<&str>, progress: &Progress) -> Res<()> {
-    std::fs::create_dir_all(dest)?;
-    let pw_arg = |prefix: &str| format!("{prefix}{}", pw.unwrap_or(""));
-    if let Some(sz) = tools::sevenzip() {
-        let mut c = Command::new(sz);
-        c.arg("x")
-            .arg("-y")
-            .arg("-bsp1")
-            .arg("-bso0")
-            .arg(pw_arg("-p"));
-        c.arg(format!("-o{}", dest.display()))
-            .arg("--")
-            .arg(archive);
-        return tools::run_archiver(c, pw.is_some(), progress);
+    let r = external_tool_extract(archive, dest, pw, progress);
+    // L'outil crée les liens lui-même : ceux qui sortent du dossier sont
+    // retirés, même après un échec partiel (#3325).
+    if dest.is_dir() {
+        remove_escaping_links(dest)?;
     }
-    if Format::from_name(&archive.to_string_lossy()) == Some(Format::Rar) {
-        if let Some(u) = tools::unrar() {
-            let mut c = Command::new(u);
+    r
+}
+
+/// Outils d'archive externes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Tool {
+    Bsdtar,
+    SevenZip,
+    Unrar,
+    Unar,
+}
+
+fn have_tool(t: Tool) -> bool {
+    tool_path(t).is_some()
+}
+
+fn tool_path(t: Tool) -> Option<PathBuf> {
+    match t {
+        Tool::Bsdtar => tools::bsdtar(),
+        Tool::SevenZip => tools::sevenzip(),
+        Tool::Unrar => tools::unrar(),
+        Tool::Unar => tools::unar(),
+    }
+}
+
+/// Ordre d'essai des outils d'extraction (#3434) : bsdtar, le seul livré sur
+/// l'ISO, d'abord, pour que le comportement soit le même sur le PC, dans les
+/// tests et sur les runners ; 7-Zip, puis unrar et unar pour un RAR,
+/// seulement en repli quand bsdtar refuse l'archive et que l'utilisateur les
+/// a installés.
+fn extract_order(fmt: Option<Format>, have: impl Fn(Tool) -> bool) -> Vec<Tool> {
+    let mut v = vec![Tool::Bsdtar, Tool::SevenZip];
+    if fmt == Some(Format::Rar) {
+        v.extend([Tool::Unrar, Tool::Unar]);
+    }
+    v.retain(|&t| have(t));
+    v
+}
+
+/// Outil qui écrit un 7z (#3434) : bsdtar d'abord ; 7-Zip seulement pour un
+/// 7z chiffré, ou si bsdtar manque.
+fn create_7z_tool(encrypted: bool, have: impl Fn(Tool) -> bool) -> Option<Tool> {
+    let order: &[Tool] = if encrypted {
+        &[Tool::SevenZip]
+    } else {
+        &[Tool::Bsdtar, Tool::SevenZip]
+    };
+    order.iter().copied().find(|&t| have(t))
+}
+
+fn external_tool_extract(
+    archive: &Path,
+    dest: &Path,
+    pw: Option<&str>,
+    progress: &Progress,
+) -> Res<()> {
+    std::fs::create_dir_all(dest)?;
+    let order = extract_order(Format::from_name(&archive.to_string_lossy()), have_tool);
+    let mut last = ArcError::Unsupported("aucun outil d'archive installé".into());
+    for t in order {
+        let Some(path) = tool_path(t) else {
+            continue;
+        };
+        match run_extract_tool(t, &path, archive, dest, pw, progress) {
+            Ok(()) => return Ok(()),
+            Err(ArcError::Cancelled) => return Err(ArcError::Cancelled),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+fn run_extract_tool(
+    t: Tool,
+    tool: &Path,
+    archive: &Path,
+    dest: &Path,
+    pw: Option<&str>,
+    progress: &Progress,
+) -> Res<()> {
+    let pw_arg = |prefix: &str| format!("{prefix}{}", pw.unwrap_or(""));
+    let mut c = tools::archiver(tool);
+    match t {
+        Tool::Bsdtar => {
+            c.arg("-xf").arg(archive).arg("-C").arg(dest);
+            if let Some(p) = pw {
+                c.arg("--passphrase").arg(p);
+            }
+        }
+        Tool::SevenZip => {
+            c.arg("x")
+                .arg("-y")
+                .arg("-bsp1")
+                .arg("-bso0")
+                .arg(pw_arg("-p"))
+                .arg(format!("-o{}", dest.display()))
+                .arg("--")
+                .arg(archive);
+        }
+        Tool::Unrar => {
             c.arg("x").arg("-o+").arg("-y");
             c.arg(if pw.is_some() {
                 pw_arg("-p")
@@ -182,29 +271,16 @@ fn external_extract(archive: &Path, dest: &Path, pw: Option<&str>, progress: &Pr
                 "-p-".into()
             });
             c.arg("--").arg(archive).arg(format!("{}/", dest.display()));
-            return tools::run_archiver(c, pw.is_some(), progress);
         }
-        if let Some(u) = tools::unar() {
-            let mut c = Command::new(u);
+        Tool::Unar => {
             c.arg("-f").arg("-q").arg("-D").arg("-o").arg(dest);
             if let Some(p) = pw {
                 c.arg("-p").arg(p);
             }
             c.arg(archive);
-            return tools::run_archiver(c, pw.is_some(), progress);
         }
     }
-    if let Some(b) = tools::bsdtar() {
-        let mut c = Command::new(b);
-        c.arg("-xf").arg(archive).arg("-C").arg(dest);
-        if let Some(p) = pw {
-            c.arg("--passphrase").arg(p);
-        }
-        return tools::run_archiver(c, pw.is_some(), progress);
-    }
-    Err(ArcError::Unsupported(
-        "aucun outil d'archive installé".into(),
-    ))
+    tools::run_archiver(c, pw.is_some(), progress)
 }
 
 fn stem_of(archive: &Path) -> String {
@@ -264,7 +340,12 @@ pub fn extract_to(archive: &Path, dest: &Path, pw: Option<&str>, progress: &Prog
                 out.flush()?;
                 Ok(())
             } else {
-                tar::extract(BufReader::new(gz), dest, &dummy)
+                // tar s'arrête aux blocs nuls de fin : on lit la suite jusqu'au
+                // bout pour que gzip contrôle sa somme CRC et sa taille (#3324).
+                let mut rd = BufReader::new(gz);
+                tar::extract(&mut rd, dest, &dummy)?;
+                std::io::copy(&mut rd, &mut std::io::sink())?;
+                Ok(())
             }
         }
         Format::TarBz2
@@ -284,7 +365,14 @@ pub fn extract_to(archive: &Path, dest: &Path, pw: Option<&str>, progress: &Prog
                     .map_err(ArcError::from)
                     .and_then(|_| w.flush().map_err(ArcError::from))
             } else {
-                tar::extract(BufReader::new(out), dest, &dummy)
+                // Lire jusqu'au bout : l'outil contrôle sa somme à la fin du
+                // flux, après les blocs nuls de tar (#3324).
+                let mut rd = BufReader::new(out);
+                tar::extract(&mut rd, dest, &dummy).and_then(|()| {
+                    std::io::copy(&mut rd, &mut std::io::sink())
+                        .map(|_| ())
+                        .map_err(ArcError::from)
+                })
             };
             let _ = feeder.join();
             let st = child.wait()?;
@@ -409,9 +497,14 @@ pub fn create(out: &Path, sources: &[PathBuf], pw: Option<&str>, progress: &Prog
             Ok(())
         }
         Format::SevenZ => {
-            let sz = tools::sevenzip().ok_or(ArcError::ReadOnly)?;
+            // bsdtar, livré sur l'ISO, d'abord ; 7-Zip seulement pour un 7z
+            // chiffré, que libarchive ne sait pas écrire (#3434).
+            let sz = match (create_7z_tool(pw.is_some(), have_tool), tools::sevenzip()) {
+                (Some(Tool::SevenZip), Some(sz)) => sz,
+                _ => return create_7z_bsdtar(out, sources, pw, progress),
+            };
             let _ = std::fs::remove_file(out);
-            let mut c = Command::new(sz);
+            let mut c = tools::archiver(&sz);
             c.arg("a").arg("-t7z").arg("-y").arg("-bsp1").arg("-bso0");
             if let Some(p) = pw {
                 c.arg(format!("-p{p}")).arg("-mhe=on");
@@ -424,6 +517,39 @@ pub fn create(out: &Path, sources: &[PathBuf], pw: Option<&str>, progress: &Prog
         }
         Format::Rar | Format::Other => Err(ArcError::ReadOnly),
     }
+}
+
+/// 7z écrit par bsdtar quand 7-Zip manque (l'ISO n'a que libarchive-tools,
+/// #3063). libarchive ne chiffre pas le 7z : un mot de passe est refusé
+/// plutôt qu'ignoré. Chaque source garde son seul nom à la racine.
+fn create_7z_bsdtar(
+    out: &Path,
+    sources: &[PathBuf],
+    pw: Option<&str>,
+    progress: &Progress,
+) -> Res<()> {
+    if pw.is_some() {
+        return Err(ArcError::Unsupported(
+            "7z avec mot de passe : 7-Zip requis".into(),
+        ));
+    }
+    let tool = tools::bsdtar().ok_or(ArcError::ReadOnly)?;
+    let _ = std::fs::remove_file(out);
+    let mut c = tools::archiver(&tool);
+    c.arg("--format").arg("7zip").arg("-cf").arg(out);
+    for s in sources {
+        let (Some(dir), Some(name)) = (s.parent(), s.file_name()) else {
+            return Err(ArcError::Unsupported("source sans nom".into()));
+        };
+        // Un nom commençant par « - » serait lu comme une option.
+        let mut entry = std::ffi::OsString::new();
+        if name.to_string_lossy().starts_with('-') {
+            entry.push("./");
+        }
+        entry.push(name);
+        c.arg("-C").arg(dir).arg(entry);
+    }
+    tools::run_archiver(c, false, progress)
 }
 
 // ---------- Cache des archives ouvertes ----------
@@ -813,7 +939,12 @@ mod tests {
         let src = d.join("projet");
         std::fs::create_dir_all(src.join("doc")).unwrap();
         std::fs::write(src.join("doc/a.txt"), "un").unwrap();
-        for ext in ["zip", "tar", "tar.gz"] {
+        // 7z : par 7-Zip ou bsdtar quand l'un des deux est là (#3063).
+        let sept = Format::SevenZ.support().1;
+        for ext in ["zip", "tar", "tar.gz", "7z"] {
+            if ext == "7z" && !sept {
+                continue;
+            }
             let arc = d.join(format!("p.{ext}"));
             create(&arc, std::slice::from_ref(&src), None, &Progress::default()).unwrap();
             let root = open(&arc, None, &Progress::default()).unwrap();
@@ -868,6 +999,254 @@ mod tests {
                 "{ext}"
             );
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #3063 : sans 7-Zip, bsdtar écrit un 7z que l'on relit à l'identique
+    /// (dossier, fichier, nom en « - ») ; un mot de passe est refusé.
+    #[test]
+    fn sept_z_ecrit_par_bsdtar_3063() {
+        if tools::bsdtar().is_none() {
+            eprintln!("bsdtar absent : test 3063 sauté");
+            return;
+        }
+        let d = tmp("7z-bsdtar");
+        let src = d.join("projet");
+        std::fs::create_dir_all(src.join("doc")).unwrap();
+        std::fs::write(src.join("doc/a.txt"), "un").unwrap();
+        let tiret = d.join("-notes.txt");
+        std::fs::write(&tiret, "deux").unwrap();
+        let arc = d.join("p.7z");
+        create_7z_bsdtar(
+            &arc,
+            &[src.clone(), tiret.clone()],
+            None,
+            &Progress::default(),
+        )
+        .unwrap();
+        let head = std::fs::read(&arc).unwrap();
+        assert_eq!(&head[..6], b"7z\xBC\xAF\x27\x1C", "signature 7z");
+        let out = d.join("out");
+        extract_to(&arc, &out, None, &Progress::default()).unwrap();
+        eprintln!(
+            "3063 : {:?}",
+            walk(&out)
+                .unwrap()
+                .iter()
+                .map(|e| e.rel.clone())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            std::fs::read_to_string(out.join("projet/doc/a.txt")).unwrap(),
+            "un"
+        );
+        assert_eq!(
+            std::fs::read_to_string(out.join("-notes.txt")).unwrap(),
+            "deux"
+        );
+        assert!(matches!(
+            create_7z_bsdtar(
+                &d.join("q.7z"),
+                &[src],
+                Some("secret"),
+                &Progress::default()
+            ),
+            Err(ArcError::Unsupported(_))
+        ));
+        assert!(!d.join("q.7z").exists());
+        assert!(
+            Format::SevenZ.support().1,
+            "7z modifiable dès que bsdtar est là"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #3282 : un nom accentué traverse un 7z écrit puis relu par bsdtar,
+    /// quelle que soit la locale héritée. Le test tourne aussi sous
+    /// `LC_ALL=C` (scripts/test-all.d/3282-archives-locale-c.sh).
+    #[test]
+    fn sept_z_nom_accentue_locale_heritee_3282() {
+        let envs: Vec<_> = tools::archiver(Path::new("outil"))
+            .get_envs()
+            .map(|(k, v)| (k.to_owned(), v.map(|v| v.to_owned())))
+            .collect();
+        assert_eq!(envs, [("LC_ALL".into(), Some("C.UTF-8".into()))]);
+        if tools::bsdtar().is_none() {
+            eprintln!("bsdtar absent : test 3282 sauté");
+            return;
+        }
+        let d = tmp("7z-accents");
+        let src = d.join("Photos d'été");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("lisez-moi.txt"), "Bonjour").unwrap();
+        let arc = d.join("p.7z");
+        let ecrit = create_7z_bsdtar(&arc, &[src], None, &Progress::default());
+        let out = d.join("out");
+        let lu = ecrit
+            .as_ref()
+            .ok()
+            .map(|_| extract_to(&arc, &out, None, &Progress::default()));
+        let noms = walk(&out).map(|w| w.iter().map(|e| e.rel.clone()).collect::<Vec<_>>());
+        eprintln!(
+            "3282 : LC_ALL={:?} LANG={:?} écriture={:?} lecture={:?} noms={:?}",
+            std::env::var("LC_ALL"),
+            std::env::var("LANG"),
+            ecrit.as_ref().err().map(|e| e.to_string()),
+            lu.as_ref().map(|r| r.as_ref().err().map(|e| e.to_string())),
+            noms
+        );
+        assert_eq!(
+            std::fs::read_to_string(out.join("Photos d'été/lisez-moi.txt"))
+                .ok()
+                .as_deref(),
+            Some("Bonjour")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Données pseudo-aléatoires (incompressibles) reproductibles.
+    fn bruit(n: usize) -> Vec<u8> {
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        (0..n)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x as u8
+            })
+            .collect()
+    }
+
+    /// Un .tar.gz abîmé au milieu ne s'extrait pas « avec succès » : la
+    /// somme CRC de fin de gzip est contrôlée même quand tar s'arrête avant.
+    #[test]
+    fn tar_gz_abime_refuse() {
+        let d = tmp("targz-abime");
+        let src = d.join("dossier");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("gros.bin"), bruit(300_000)).unwrap();
+        let arc = d.join("a.tar.gz");
+        create(&arc, &[src], None, &Progress::default()).unwrap();
+        let mut b = std::fs::read(&arc).unwrap();
+        let mid = b.len() / 2;
+        b[mid] ^= 0xFF;
+        std::fs::write(&arc, &b).unwrap();
+        let r = extract_to(&arc, &d.join("out"), None, &Progress::default());
+        eprintln!(
+            "tar.gz abîmé à l'octet {mid} : {:?}",
+            r.as_ref().map_err(|e| e.to_string())
+        );
+        assert!(r.is_err(), "archive abîmée extraite sans erreur");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Les liens d'une archive extraite par un outil externe (7z, RAR…)
+    /// ne mènent pas hors du dossier d'extraction, comme pour ZIP et TAR.
+    #[test]
+    fn liens_sortants_outil_externe_retires() {
+        if tools::bsdtar().is_none() {
+            eprintln!("bsdtar absent : test sauté");
+            return;
+        }
+        let d = tmp("7z-liens");
+        let src = d.join("src");
+        std::fs::create_dir_all(src.join("sous")).unwrap();
+        std::fs::write(src.join("f.txt"), "f").unwrap();
+        for (t, n) in [
+            ("/etc", "absolu"),
+            ("../../..", "remonte"),
+            ("sous", "dedans"),
+            ("f.txt", "fichier"),
+        ] {
+            std::os::unix::fs::symlink(t, src.join(n)).unwrap();
+        }
+        let arc = d.join("l.7z");
+        let mut c = tools::archiver(&tools::bsdtar().unwrap());
+        c.arg("--format")
+            .arg("7zip")
+            .arg("-cf")
+            .arg(&arc)
+            .arg("-C")
+            .arg(&src)
+            .arg(".");
+        assert!(c.status().unwrap().success());
+        let out = d.join("out");
+        extract_to(&arc, &out, None, &Progress::default()).unwrap();
+        let liens: Vec<_> = walk(&out)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.meta.file_type().is_symlink())
+            .map(|e| (e.rel.clone(), std::fs::read_link(out.join(&e.rel)).unwrap()))
+            .collect();
+        eprintln!("liens après extraction : {liens:?}");
+        assert!(
+            liens.iter().all(|(r, _)| !util::link_escapes(&out, r)),
+            "lien sortant gardé"
+        );
+        assert_eq!(liens.len(), 2, "les liens internes restent");
+        assert_eq!(std::fs::read_to_string(out.join("f.txt")).unwrap(), "f");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #3434 : bsdtar d'abord, quel que soit ce qui est installé ; 7-Zip,
+    /// unrar et unar seulement en repli. Vérifié sur des installations
+    /// simulées, sans dépendre des outils de la machine.
+    #[test]
+    fn bsdtar_d_abord_7zip_en_repli_3434() {
+        use Tool::*;
+        let only = |set: &'static [Tool]| move |t: Tool| set.contains(&t);
+        let tous = only(&[Bsdtar, SevenZip, Unrar, Unar]);
+        assert_eq!(
+            extract_order(Some(Format::SevenZ), tous),
+            [Bsdtar, SevenZip]
+        );
+        assert_eq!(
+            extract_order(Some(Format::Rar), tous),
+            [Bsdtar, SevenZip, Unrar, Unar]
+        );
+        assert_eq!(extract_order(Some(Format::Other), tous), [Bsdtar, SevenZip]);
+        // L'ISO : bsdtar seul.
+        assert_eq!(
+            extract_order(Some(Format::SevenZ), only(&[Bsdtar])),
+            [Bsdtar]
+        );
+        // 7-Zip installé à la main, sans bsdtar.
+        assert_eq!(
+            extract_order(Some(Format::Rar), only(&[SevenZip, Unar])),
+            [SevenZip, Unar]
+        );
+        assert!(extract_order(Some(Format::SevenZ), only(&[])).is_empty());
+        // Création d'un 7z.
+        assert_eq!(create_7z_tool(false, tous), Some(Bsdtar));
+        assert_eq!(create_7z_tool(true, tous), Some(SevenZip));
+        assert_eq!(create_7z_tool(false, only(&[SevenZip])), Some(SevenZip));
+        assert_eq!(create_7z_tool(true, only(&[Bsdtar])), None);
+    }
+
+    /// #3434 : un 7z chiffré, que bsdtar refuse, passe par 7-Zip en repli.
+    /// Sauté, en le disant, quand 7-Zip n'est pas installé (cas de l'ISO).
+    #[test]
+    fn sept_z_chiffre_repli_7zip_3434() {
+        let (Some(sz), Some(_)) = (tools::sevenzip(), tools::bsdtar()) else {
+            eprintln!("7-Zip ou bsdtar absent : repli non testable ici, test sauté");
+            return;
+        };
+        let d = tmp("7z-repli");
+        std::fs::write(d.join("secret.txt"), "chut").unwrap();
+        let arc = d.join("s.7z");
+        let st = tools::archiver(&sz)
+            .current_dir(&d)
+            .args(["a", "-t7z", "-psecret", "-mhe=on", "s.7z", "secret.txt"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let out = d.join("out");
+        extract_to(&arc, &out, Some("secret"), &Progress::default()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(out.join("secret.txt")).unwrap(),
+            "chut"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

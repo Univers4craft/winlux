@@ -12,6 +12,15 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, Gtk, GLib
 
+# Bytecode des pages dans le cache du compte (Gain #3027) : installées dans
+# /usr/bin, non inscriptible, winlux-settings-pages et la dizaine de pages
+# livrées à part étaient recompilées à chaque ouverture (~140 ms). Python
+# relit le source quand il a changé ; sans cache inscriptible, rien ne change.
+# Après GTK : les modules du système gardent leur bytecode installé.
+if sys.pycache_prefix is None:
+    sys.pycache_prefix = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                                      "winlux", "pycache")
+
 
 _LIGATURES = str.maketrans({"œ": "oe", "æ": "ae", "ø": "o", "đ": "d", "ł": "l", "ı": "i"})
 
@@ -434,8 +443,8 @@ def permission_apps():
 
 
 def privacy_summary(status):
-    try: delay = int(status.get("lock_after", "300"))
-    except ValueError: delay = 300
+    try: delay = int(status.get("lock_after", "0"))
+    except ValueError: delay = 0
     lines = [_t("Compte protégé : {account}").format(account=status.get("lock_account") or "root"),
              _t("Verrouillage automatique : {delay}").format(delay=lock_delay_text(delay)),
              _t("Mot de passe au réveil : {state}").format(state=_t("oui") if status.get("lock_on_resume", "1") != "0" else _t("non"))]
@@ -594,6 +603,26 @@ def localize_update_text(text):
             line = _t(line)
         lines.append(line)
     return "\n".join(lines)
+
+def demand_status():
+    """Demande un relevé d'état (#3126) : winlux-control ne tourne plus toutes
+    les 3 s pour rien, seulement quand une fenêtre qui lit control.txt le
+    demande. Fichier du compte (control-<uid>, que lui seul peut écrire), jamais
+    suivi s'il est un lien ; une demande perdue ne coûte qu'un relevé en retard."""
+    uid = os.getuid()
+    path = os.environ.get("WINLUX_CONTROL_DEMAND") or (
+        f"/run/winlux/control-{uid}/demande" if uid else "/run/winlux-control-demande")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+    except OSError:
+        return
+    try:
+        os.utime(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
 
 def read(name):
     try: return Path(name).read_text(errors="replace")
@@ -938,6 +967,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         page_frame.set_name("content-frame")
         page_frame.pack_start(self.body, True, True, 0)
         scroll.add(page_frame)
+        demand_status()
         self.open_page(self.current)
         GLib.timeout_add(1000, self.poll)
         self.show_all()
@@ -1166,7 +1196,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
             for action, key in rows:
                 if action not in names: continue
                 value = status.get(key, "")
-                value = int(value) if value.isdigit() else 600
+                value = int(value) if value.isdigit() else 0
                 self.choice_row(card, names[action], delays, value, f"power-set-{action[len('power-'):]}-", delay_text)
             self.body.pack_start(card, False, False, 0)
             if not idle_sleep_available(power_hardware()[0]):
@@ -1193,9 +1223,9 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         row.pack_start(Gtk.Label(label=_t("Verrouiller automatiquement après"), xalign=0), True, True, 0)
         delays = Gtk.ComboBoxText()
         for seconds in LOCK_DELAYS: delays.append(str(seconds), lock_delay_text(seconds))
-        try: current = int(status.get("lock_after", "300"))
-        except ValueError: current = 300
-        delays.set_active_id(str(current if current in LOCK_DELAYS else 300))
+        try: current = int(status.get("lock_after", "0"))
+        except ValueError: current = 0
+        delays.set_active_id(str(current if current in LOCK_DELAYS else 0))
         delays.connect("changed", lambda combo: self.execute("lock-after-" + combo.get_active_id()))
         row.pack_start(delays, False, False, 0)
         self.body.pack_start(row, False, False, 0)
@@ -1360,6 +1390,8 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
             if not wanted: self.screen_cookie = None
 
     def poll(self):
+        # Fenêtre ouverte : l'état affiché reste frais (≤ 3 s), comme avant.
+        demand_status()
         status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
         self.busy = status.get("update_busy") == "1"
         if self.page == 2: self.refresh_network_hero(status)

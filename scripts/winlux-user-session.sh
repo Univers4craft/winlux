@@ -16,6 +16,14 @@
 set -eu
 export PATH="/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin:$PATH:/usr/games:/usr/local/games"
 uid=$(id -u)
+# Demande de relevé d'état (#3126), propre au compte : /run/winlux est
+# collant, seul ce compte peut écrire dans control-<uid> (créé par
+# winlux-control). Les fenêtres qui lisent control.txt en continu la touchent.
+control_demand="/run/winlux/control-$uid/demande"
+# En root : dans /run (à root), jamais dans /run/winlux collant.
+if test "$uid" = 0; then control_demand=/run/winlux-control-demande; fi
+WINLUX_CONTROL_DEMAND=$control_demand
+export WINLUX_CONTROL_DEMAND
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$uid}
 if ! mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || ! test -w "$XDG_RUNTIME_DIR"; then
     XDG_RUNTIME_DIR=$(mktemp -d "/tmp/winlux-runtime-$uid.XXXXXX")
@@ -85,14 +93,20 @@ if test -x /usr/bin/winlux-native-config; then /usr/bin/winlux-native-config >"$
 
 # Gestionnaire de fenêtres lancé tout de suite : il démarre pendant le son
 # et le service de fichiers, attendu seulement avant la barre des tâches.
+# Openbox de Winlux, ou celui d'Ubuntu en repli (#3064).
 rc="$HOME/.config/openbox/rc.xml"
+wm=/usr/lib/winlux/winlux-openbox
+test -x "$wm" || wm=/usr/bin/openbox
 if test -f "$rc"; then
-    /usr/bin/openbox --sm-disable --config-file "$rc" >"$logs/window-manager.log" 2>&1 &
+    "$wm" --sm-disable --config-file "$rc" >"$logs/window-manager.log" 2>&1 &
 else
-    /usr/bin/openbox --sm-disable >"$logs/window-manager.log" 2>&1 &
+    "$wm" --sm-disable >"$logs/window-manager.log" 2>&1 &
 fi
 wm_pid=$!
 pids="$pids $wm_pid"
+# Une fenêtre affichée pendant le démarrage d'openbox ne doit pas attendre un
+# autre événement X (#3190) : réveils tant qu'il démarre.
+if test -x /usr/bin/winlux-wm-reveil; then (/usr/bin/winlux-wm-reveil "$wm_pid" </dev/null >/dev/null 2>&1 &); fi
 # Son (#115) : PipeWire du compte, un flux par programme (volume par appli).
 if test -x /usr/bin/pipewire && test -x /usr/bin/wireplumber && ! pgrep -u "$uid" -x pipewire >/dev/null 2>&1; then
     start pipewire.log /usr/bin/pipewire
@@ -364,7 +378,7 @@ wait_desktop() {
                 /usr/bin/winlux-shell-app settings 11 >"$logs/browser-settings.log" 2>&1 &
             fi
             # Lien demandé sans navigateur : ouvert dès qu'un navigateur est installé.
-            if test -f "/run/winlux/browser-pending-$(id -u)"; then /usr/bin/winlux-browser --pending >/dev/null 2>&1 & fi
+            if test -f "/run/winlux/browser-pending-$uid"; then /usr/bin/winlux-browser --pending >/dev/null 2>&1 & fi
             # Mise à jour disponible ou redémarrage requis (#881) : une notification
             # par avis du moteur ; Python ne démarre que si l'avis a changé.
             if test -f /run/winlux/update-notice && test -x /usr/bin/winlux-update-page &&
@@ -376,11 +390,23 @@ wait_desktop() {
     ) </dev/null >/dev/null 2>&1 &
     pids="$pids $!"
     if test "$primary" = 1; then
-        # État publié pour les Paramètres et la barre des tâches.
+        # État publié pour les Paramètres (#3126) : un relevé à l'ouverture
+        # de session, puis seulement quand une fenêtre qui le lit le demande
+        # en touchant $WINLUX_CONTROL_DEMAND (Paramètres ouverts, bureau PE).
+        # Bureau immobile : aucun programme lancé hormis le sleep, et plus de
+        # « xrandr --query » qui resondait les écrans toutes les 3 s. Les
+        # actions de winlux-control refont leur propre relevé complet.
         (
+            served="$control_demand-servie"
+            WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status >/dev/null 2>&1 || true
+            # Dossier du compte (créé par winlux-control) : jamais celui d'un autre.
+            if test "$uid" = 0 || test -O "${control_demand%/*}"; then : >"$served" 2>/dev/null || true; fi
             while :; do
-                WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status >/dev/null 2>&1 || true
                 sleep 3
+                test "$control_demand" -nt "$served" || continue
+                test "$uid" = 0 || test -O "${control_demand%/*}" || continue
+                : >"$served" 2>/dev/null || true
+                WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status >/dev/null 2>&1 || true
             done
         ) </dev/null >/dev/null 2>&1 &
         pids="$pids $!"
@@ -411,7 +437,10 @@ gtk_scale() {
     dpi=$(awk -v s="$1" -v f="$factor" 'BEGIN { printf "%d", 96 * s / f + 0.5 }')
     current=$(/usr/bin/xfconf-query -c xsettings -p /Xft/DPI 2>/dev/null || true)
     previous=$(cat "$marker" 2>/dev/null || true)
-    if test -n "$current" && test "$current" != "${previous#*:}"; then return 0; fi
+    # Réglage manuel : une valeur différente de celle que nous avons posée.
+    # Sans marqueur, 96 est la valeur par défaut de xsettings, pas un choix (#3437).
+    if test -n "$current" && test "$current" != "${previous#*:}" &&
+        { test -n "$previous" || test "$current" != 96; }; then return 0; fi
     test "$previous" = "$factor:$dpi" && test "$current" = "$dpi" && return 0
     for setting in "/Gdk/WindowScalingFactor:$factor" "/Xft/DPI:$dpi"; do
         /usr/bin/xfconf-query -c xsettings -p "${setting%:*}" -s "${setting##*:}" 2>/dev/null ||
@@ -452,9 +481,33 @@ while kill -0 "$wm_pid" 2>/dev/null; do
                 done
                 sleep 1
                 kill -USR1 "$compositor_pid" 2>/dev/null || true
+                # Fond Aurore animé (#3079), seulement s'il est activé dans Paramètres.
+                if test -x /usr/bin/winlux-fond-anime; then /usr/bin/winlux-fond-anime ensure; fi
             ) </dev/null >/dev/null 2>&1 &
         fi
-        while kill -0 "$desktop_pid" 2>/dev/null && kill -0 "$wm_pid" 2>/dev/null; do sleep 1; done
+        # Attente sans « sleep 1 » à chaque seconde (#3297) : avec un piège
+        # sur SIGCHLD, « wait » rend la main dès qu'un enfant se termine, le
+        # bureau ou le gestionnaire de fenêtres (POSIX, wait : un signal piégé
+        # interrompt l'attente). Un enfant qui finirait entre le test et le
+        # wait est rattrapé par un réveil toutes les 10 s (un sleep, pas dix).
+        trap : CHLD
+        # Enfant parti hors du wait : le shell ne l'a pas encore récolté, il
+        # reste zombie et kill -0 réussit ; le wait suivant le récoltait sans
+        # rendre la main, jusqu'au réveil de 10 s (#484). L'état est lu dans
+        # /proc, sans lancer de programme.
+        vivant() {
+            test -n "$1" || return 1
+            read -r etat 2>/dev/null <"/proc/$1/stat" || return 1
+            etat=${etat##*") "}
+            case ${etat%% *} in Z|X) return 1 ;; esac
+        }
+        ticker=
+        while vivant "$desktop_pid" && vivant "$wm_pid"; do
+            vivant "$ticker" || { sleep 10 & ticker=$!; }
+            wait "$desktop_pid" 2>/dev/null
+        done
+        trap - CHLD
+        kill "$ticker" 2>/dev/null || true
         kill "$desktop_pid" 2>/dev/null || true
         wait "$desktop_pid" 2>/dev/null || true
     else
