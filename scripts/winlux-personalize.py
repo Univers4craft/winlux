@@ -300,7 +300,12 @@ def apply(kind,value):
     if source.is_file():
         replacements={"window.active.title.bg.color":surface,"window.active.client.color":surface,
                       "window.active.border.color":accent,"window.active.label.text.color":fg,
-                      "window.inactive.title.bg.color":bg,"window.inactive.label.text.color":fg}
+                      "window.inactive.title.bg.color":bg,"window.inactive.label.text.color":fg,
+                      # Alt+Tab (Forgejo #797) : fond et texte du thème, sélection à l'accent.
+                      "osd.bg.color":surface,"osd.label.text.color":fg,"osd.active.label.text.color":fg,
+                      "osd.hilight.bg.color":accent,"osd.unhilight.bg.color":surface,
+                      "osd.inactive.label.text.color":"#b6adbd" if dark else "#6b6676",
+                      "osd.border.color":"#48536b" if dark else "#c9c2d6"}
         lines=[]
         for line in source.read_text().splitlines():
             key=line.split(":",1)[0]
