@@ -131,6 +131,30 @@ fn watch(h: usize, label: String) {
     }
 }
 
+/// Nom sous lequel `h` est suivi, pour les notes de DuplicateHandle.
+pub(crate) fn watched_label(h: usize) -> Option<String> {
+    if !watching() {
+        return None;
+    }
+    crate::dlls::lock(watch_list()).get(&h).cloned()
+}
+
+/// Handle reçu d'un autre processus (DuplicateHandle) : suivi s'il repose
+/// sur une socket, comme les deux bouts d'un tube nommé, pour que ses
+/// lectures et écritures soient notées ici aussi (#653).
+pub(crate) fn watch_received(h: usize, from: &str) {
+    if !watching() {
+        return;
+    }
+    let Some(fd) = crate::dlls::kernel32::fd_of_handle(h) else {
+        return;
+    };
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(fd, &mut st) } == 0 && st.st_mode & libc::S_IFMT == libc::S_IFSOCK {
+        watch(h, format!("received from {from}"));
+    }
+}
+
 /// Note d'une lecture ou écriture sur un tube nommé suivi.
 pub(crate) fn note_io(h: usize, what: std::fmt::Arguments) {
     if !watching() {

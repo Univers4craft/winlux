@@ -12301,6 +12301,7 @@ pub unsafe extern "win64" fn duplicate_handle(
                 close_handle(src_handle);
             }
             crate::trace!("DuplicateHandle({src_handle:#x}) vers le processus {pid} : {sent:?}");
+            note_dup(src_handle, &format!("to process {pid}"), options, &sent);
             match sent {
                 Ok(h) => done(h),
                 Err(code) => fail(code),
@@ -12309,6 +12310,7 @@ pub unsafe extern "win64" fn duplicate_handle(
         (DupSide::Other(pid, _), Some(DupSide::Me)) => {
             let got = broker::get(pid, src_handle, access, options, inherit != 0);
             crate::trace!("DuplicateHandle({src_handle:#x}) depuis le processus {pid} : {got:?}");
+            note_dup(src_handle, &format!("from process {pid}"), options, &got);
             match got {
                 Ok(h) => done(h),
                 Err(code) => fail(code),
@@ -12329,12 +12331,30 @@ pub unsafe extern "win64" fn duplicate_handle(
                     suspended,
                 )
             };
+            note_dup(src_handle, &format!("from process {from} to process {to}"), options, &r);
             match r {
                 Ok(h) => done(h),
                 Err(code) => fail(code),
             }
         }
     }
+}
+
+/// Note de trace d'API d'un DuplicateHandle entre deux processus (#653) :
+/// handle d'origine (et nom du tube s'il est suivi), sens, options, et
+/// numéro obtenu ou code d'erreur.
+fn note_dup(src: usize, way: &str, options: u32, result: &Result<usize, u32>) {
+    let label = crate::dlls::named_pipes::watched_label(src)
+        .map(|l| format!(" ({l})"))
+        .unwrap_or_default();
+    let result = match result {
+        Ok(h) => format!("{h:#x}"),
+        Err(code) => format!("error {code}"),
+    };
+    crate::thunks::api_topic(
+        crate::dlls::handle_broker::TRACE_TOPIC,
+        format_args!("DuplicateHandle({src:#x}{label}) {way}, options {options:#x} = {result}"),
+    );
 }
 
 /// DuplicateHandle à l'intérieur du processus courant.
