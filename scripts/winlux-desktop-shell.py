@@ -68,6 +68,7 @@ SYSTEM_DEFAULTS = {"trash": True, "filesystem": False, "home": False, "removable
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".tif", ".tiff", ".ico"}
 ARCHIVES = (".zip", ".7z", ".rar", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".tbz2", ".txz", ".cab", ".iso")
 THUMB_MAX = 40 * 1024 * 1024
+LAUNCHER_MAX = 1024 * 1024    # un lanceur plus gros n'est pas lu
 THUMB_PIXELS = 50_000_000   # au-delà, pas d'aperçu (mémoire au décodage)
 
 
@@ -131,6 +132,8 @@ TEXTS = {
     "(commande coupée, {count} caractères au total)": ("(command cut, {count} characters in all)",
                                                         "(orden cortada, {count} caracteres en total)",
                                                         "(Befehl gekürzt, insgesamt {count} Zeichen)"),
+    "Ce raccourci est illisible.": ("This shortcut can't be read.", "No se puede leer este acceso directo.",
+                                    "Diese Verknüpfung ist nicht lesbar."),
     "Approuver et ouvrir": ("Approve and open", "Aprobar y abrir", "Freigeben und öffnen"),
     "Type": ("Type", "Tipo", "Typ"),
     "Emplacement": ("Location", "Ubicación", "Ort"),
@@ -337,12 +340,22 @@ def image_thumbnail(path):
     return pixbuf
 
 
-def desktop_file_info(path):
-    """(nom, icône, Exec) d'un lanceur .desktop, dans la langue de l'interface."""
+def load_keyfile(path, data=None):
+    keyfile = GLib.KeyFile()
     try:
-        keyfile = GLib.KeyFile()
-        keyfile.load_from_file(str(path), GLib.KeyFileFlags.KEEP_TRANSLATIONS)
+        if data is None:
+            keyfile.load_from_file(str(path), GLib.KeyFileFlags.KEEP_TRANSLATIONS)
+        else:
+            keyfile.load_from_bytes(GLib.Bytes.new(data), GLib.KeyFileFlags.KEEP_TRANSLATIONS)
     except GLib.Error:
+        return None
+    return keyfile
+
+
+def desktop_file_info(path, keyfile=None):
+    """(nom, icône, Exec) d'un lanceur .desktop, dans la langue de l'interface."""
+    keyfile = keyfile or load_keyfile(path)
+    if keyfile is None:
         return None
     group = "Desktop Entry"
 
@@ -368,9 +381,10 @@ def content_sum(path):
         return None
 
 
-def trusted(path):
+def trusted(path, checksum=None):
     """Lanceur approuvé : exécutable, marqué, et inchangé depuis l'approbation
-    (somme SHA-256 du contenu posée avec la marque)."""
+    (somme SHA-256 du contenu posée avec la marque ; checksum = somme du
+    contenu qui sera lancé)."""
     if not os.access(path, os.X_OK):
         return False
     try:
@@ -379,7 +393,7 @@ def trusted(path):
         return False
     if info.get_attribute_string("metadata::trusted") != "true":
         return False
-    return info.get_attribute_string(TRUST_SUM) == content_sum(path)
+    return info.get_attribute_string(TRUST_SUM) == (checksum or content_sum(path))
 
 
 def shown_command(command, limit=600):
@@ -1240,26 +1254,39 @@ class DesktopShell:
             open_file(entry.path)
 
     def launch(self, entry):
+        """Lanceur du Bureau. Le fichier est lu une seule fois : ce qui est
+        montré dans la question, ce qui est approuvé (somme) et ce qui est
+        lancé viennent des mêmes octets."""
         window = self.primary_window()
-        if not trusted(entry.path):
-            checksum = content_sum(entry.path)
+        try:
+            with open(entry.path, "rb") as stream:
+                data = stream.read(LAUNCHER_MAX + 1)
+        except OSError:
+            return
+        keyfile = load_keyfile(entry.path, data) if len(data) <= LAUNCHER_MAX else None
+        parsed = desktop_file_info(entry.path, keyfile) if keyfile is not None else None
+        if parsed is None:
+            message(window, _t("Ce raccourci est illisible."))
+            return
+        label, _icon, kind, target = parsed
+        checksum = hashlib.sha256(data).hexdigest()
+        if not trusted(entry.path, checksum):
             if not confirm(window, _t("Ce raccourci n’est pas encore approuvé"),
                            _t("« {name} » ({file}) lance : {command}\nNe l’ouvrez que si vous savez d’où il vient.",
-                              name=shown_command(entry.label, 120), file=shown_command(entry.path.name, 120),
-                              command=shown_command(entry.exec_line or "")),
+                              name=shown_command(label, 120), file=shown_command(entry.path.name, 120),
+                              command=shown_command(target or "")),
                            action=_t("Approuver et ouvrir"), destructive=False):
                 return
-            if checksum is None or checksum != content_sum(entry.path):
-                return   # changé pendant la question : rien n'est lancé
             try:
                 entry.path.chmod(entry.path.stat().st_mode | 0o100)
-                target = Gio.File.new_for_path(str(entry.path))
-                target.set_attribute_string(TRUST_SUM, checksum, Gio.FileQueryInfoFlags.NONE, None)
-                target.set_attribute_string("metadata::trusted", "true", Gio.FileQueryInfoFlags.NONE, None)
+                marked = Gio.File.new_for_path(str(entry.path))
+                marked.set_attribute_string(TRUST_SUM, checksum, Gio.FileQueryInfoFlags.NONE, None)
+                marked.set_attribute_string("metadata::trusted", "true", Gio.FileQueryInfoFlags.NONE, None)
             except (OSError, GLib.Error):
                 pass
-        if entry.desktop == "Link" and entry.exec_line:
-            target = entry.exec_line
+        if kind == "Link":
+            if not target:
+                return
             if target == "trash:///":
                 open_in_explorer(TRASH / "files")
             elif target.startswith("file://"):
@@ -1268,11 +1295,11 @@ class DesktopShell:
                 spawn(program("xdg-open") + [target])
             return
         try:
-            info = Gio.DesktopAppInfo.new_from_filename(str(entry.path))
+            info = Gio.DesktopAppInfo.new_from_keyfile(keyfile)
         except TypeError:
             info = None
         if info is None:
-            open_file(entry.path)
+            message(window, _t("Ce raccourci est illisible."))
             return
         context = Gdk.Display.get_default().get_app_launch_context()
         try:
