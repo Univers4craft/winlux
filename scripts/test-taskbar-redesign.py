@@ -145,14 +145,15 @@ taskbar = Path(os.environ["HOME"]) / ".config/winlux/taskbar.conf"
 taskbar.parent.mkdir(parents=True)
 taskbar.write_text("STYLE=floating\nSEARCH=hidden\n")
 ok("#XfcePanelWindow.xfce4-panel" in personalize["appearance_css"](True, "#6a3df0"), "taskbar.conf : style flottant appliqué au thème")
-ok(personalize["taskbar_preferences"]() == {"STYLE": "floating", "SEARCH": "hidden", "POSITION": "bottom"}, "taskbar.conf relu")
+ok(personalize["taskbar_preferences"]() == {"STYLE": "floating", "SEARCH": "hidden", "POSITION": "bottom", "AUTOHIDE": "off", "LABELS": "off"}, "taskbar.conf relu")
 taskbar.write_text("STYLE=floating\nSEARCH=box\nPOSITION=left\n")
 ok(personalize["taskbar_preferences"]()["POSITION"] == "left" and "#XfcePanelWindow.xfce4-panel" not in personalize["appearance_css"](True, "#6a3df0"),
    "barre à gauche : position relue, pas de capsule flottante dans le thème (#110)")
 taskbar.write_text("STYLE=nimporte\nSEARCH=\n")
-ok(personalize["taskbar_preferences"]() == {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom"}, "valeurs inconnues ignorées")
+ok(personalize["taskbar_preferences"]() == {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom", "AUTOHIDE": "off", "LABELS": "off"}, "valeurs inconnues ignorées")
 source = (HERE / "winlux-personalize.py").read_text()
-ok('kind in ("taskbar-style","search","taskbar-position")' in source and '("taskbar-position", "bottom"), ("taskbar-style", "classic"), ("search", "box")' in source,
+ok('elif kind in TASKBAR_KINDS:' in source and '"taskbar-autohide":"AUTOHIDE","taskbar-labels":"LABELS"' in source
+   and '("taskbar-autohide", "off"), ("taskbar-labels", "off"), ("taskbar-position", "bottom"), ("taskbar-style", "classic"), ("search", "box")' in source,
    "winlux-personalize taskbar-style / search, remis d'origine par « Rétablir »")
 shipped_css = (ROOT / "integration/native/config/gtk-3.0/gtk.css").read_text()
 block = shipped_css[shipped_css.index("/* Winlux panel */"):shipped_css.index("/* End Winlux panel */")]
@@ -312,6 +313,28 @@ align("center", "STYLE=floating\nSEARCH=box\nPOSITION=top\n")
 result, after, data = align("center", "STYLE=floating\nSEARCH=box\nPOSITION=bottom\n")
 ok(data.get("/panels/panel-1/position") == "p=10;x=0;y=0" and data.get("/panels/panel-2/position") == "p=4;x=0;y=0",
    "flottante, d'en haut à en bas : la zone de notification redescend en bas à droite (#110)")
+# Autres formats (damien, 20/12/2026) : barre d'état en haut et dock en bas,
+# barre masquée, noms des fenêtres ; par défaut rien ne change.
+data = json.loads(store.read_text()); data["/plugins/plugin-2"] = "tasklist"; store.write_text(json.dumps(data))
+result, after, data = align("center", "STYLE=statusbar\nSEARCH=box\nPOSITION=bottom\n")
+ok(result.returncode == 0 and data.get("/panels/panel-1/position") == "p=10;x=0;y=0" and data.get("/panels/panel-1/length") == "1"
+   and data.get("/panels/panel-2/position") == "p=6;x=0;y=0" and data.get("/panels/panel-2/length") == "100"
+   and data.get("/panels/panel-2/length-adjust") == "false" and data.get("/panels/panel-2/size") == "40"
+   and data.get("/plugins/plugin-40/expand") == "true",
+   f"barre d'état en haut sur toute la largeur, dock flottant en bas {result.stderr.strip()[:200]}")
+ok(data.get("/panels/panel-1/autohide-behavior", "0") == "0" and data.get("/plugins/plugin-2/show-labels", "false") == "false",
+   "par défaut : barre toujours visible, fenêtres sans nom")
+result, after, data = align("center", "STYLE=statusbar\nSEARCH=box\nPOSITION=bottom\nAUTOHIDE=on\nLABELS=on\n")
+ok(data.get("/panels/panel-1/autohide-behavior") == "2" and data.get("/panels/panel-2/autohide-behavior", "0") == "0"
+   and data.get("/plugins/plugin-2/show-labels") == "true",
+   "barre d'état : seul le dock se masque ; noms des fenêtres affichés")
+result, after, data = align("center", "STYLE=floating\nSEARCH=box\nPOSITION=bottom\nAUTOHIDE=on\n")
+ok(data.get("/panels/panel-2/position") == "p=4;x=0;y=0" and data.get("/panels/panel-2/length") == "1"
+   and data.get("/plugins/plugin-40/expand") == "false" and data.get("/panels/panel-2/autohide-behavior") == "2"
+   and data.get("/panels/panel-1/autohide-behavior") == "2" and data.get("/plugins/plugin-2/show-labels") == "false",
+   "retour à la barre flottante : zone de notification en capsule en bas à droite, les deux capsules masquées")
+result, after, data = align("center", "STYLE=classic\nSEARCH=box\nPOSITION=bottom\n")
+ok(data.get("/panels/panel-1/autohide-behavior") == "0", "barre masquée coupée : la barre reste affichée")
 (work / "home-align/.config/winlux/appearance.json").unlink()
 
 # Anciennes couleurs de ~/.config/gtk-3.0/gtk.css retirées, thème du compte réécrit.

@@ -484,6 +484,17 @@ _TR = {
     "Style": ("Style", "Estilo", "Stil"),
     "Classique, sur toute la largeur": ("Classic, full width", "Clásica, a lo ancho", "Klassisch, volle Breite"),
     "Flottante, au centre": ("Floating, centered", "Flotante, en el centro", "Schwebend, mittig"),
+    "Barre d’état en haut, dock en bas": ("Status bar at the top, dock at the bottom", "Barra de estado arriba, dock abajo", "Statusleiste oben, Dock unten"),
+    "En haut : l’heure, l’état et les notifications ; en bas : Démarrer, la recherche et les fenêtres.": (
+        "Top: clock, status and notifications. Bottom: Start, search and windows.",
+        "Arriba: la hora, el estado y las notificaciones; abajo: Inicio, la búsqueda y las ventanas.",
+        "Oben: Uhr, Status und Benachrichtigungen; unten: Start, Suche und Fenster."),
+    "Masquer automatiquement la barre des tâches": ("Automatically hide the taskbar", "Ocultar automáticamente la barra de tareas", "Taskleiste automatisch ausblenden"),
+    "Elle revient quand le pointeur touche le bord de l’écran.": ("It comes back when the pointer touches the screen edge.",
+        "Vuelve cuando el puntero toca el borde de la pantalla.", "Sie erscheint wieder, wenn der Zeiger den Bildschirmrand berührt."),
+    "Afficher le nom des fenêtres": ("Show window names", "Mostrar el nombre de las ventanas", "Fensternamen anzeigen"),
+    "Le titre de chaque fenêtre ouverte à côté de son icône.": ("Each open window’s title next to its icon.",
+        "El título de cada ventana abierta junto a su icono.", "Der Titel jedes offenen Fensters neben seinem Symbol."),
     "Flottante : la barre prend la largeur de ses boutons, au centre, coins arrondis.": ("Floating: the taskbar is as wide as its buttons, centered, with rounded corners.", "Flotante: la barra ocupa el ancho de sus botones, en el centro, con esquinas redondeadas.", "Schwebend: Die Taskleiste ist so breit wie ihre Schaltflächen, mittig, mit abgerundeten Ecken."),
     "Recherche": ("Search", "Búsqueda", "Suche"),
     "Zone de recherche": ("Search box", "Cuadro de búsqueda", "Suchfeld"),
@@ -836,14 +847,15 @@ START_STATE = HOME / ".config/winlux/start.json"
 
 
 def taskbar_preferences():
-    """STYLE (classic|floating), SEARCH (box|icon|hidden) et POSITION
-    (bottom|top|left|right, #110) de la barre (#703)."""
-    values = {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom"}
+    """STYLE (classic|floating|statusbar), SEARCH (box|icon|hidden), POSITION
+    (bottom|top|left|right, #110), AUTOHIDE et LABELS (off|on) de la barre (#703)."""
+    values = {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom", "AUTOHIDE": "off", "LABELS": "off"}
     path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
             key, _, value = line.partition("=")
-            if (key, value) in (("STYLE", "classic"), ("STYLE", "floating"), ("SEARCH", "box"), ("SEARCH", "icon"), ("SEARCH", "hidden"),
+            if (key, value) in (("STYLE", "classic"), ("STYLE", "floating"), ("STYLE", "statusbar"), ("AUTOHIDE", "off"),
+                                ("AUTOHIDE", "on"), ("LABELS", "off"), ("LABELS", "on"), ("SEARCH", "box"), ("SEARCH", "icon"), ("SEARCH", "hidden"),
                                 ("POSITION", "bottom"), ("POSITION", "top"), ("POSITION", "left"), ("POSITION", "right")):
                 values[key] = value
     except (OSError, UnicodeDecodeError):
@@ -2399,9 +2411,18 @@ class ExtraPages:
         # Barre verticale : largeur fixe (76 px), la taille choisie va aux icônes.
         size = prefs.get("panel-size", "40") if vertical else xfconf_get("xfce4-panel", "/panels/panel-1/size") or prefs.get("panel-size", "40")
         self.combo(box, _t("Taille"), sizes, size, lambda value: self.tool(["winlux-personalize", "panel-size", value]))
-        self.combo(box, _t("Style"), [("classic", _t("Classique, sur toute la largeur")), ("floating", _t("Flottante, au centre"))],
+        style_hint = {"floating": _t("Flottante : la barre prend la largeur de ses boutons, au centre, coins arrondis."),
+                      "statusbar": _t("En haut : l’heure, l’état et les notifications ; en bas : Démarrer, la recherche et les fenêtres.")}
+        self.combo(box, _t("Style"), [("classic", _t("Classique, sur toute la largeur")), ("floating", _t("Flottante, au centre")),
+                                      ("statusbar", _t("Barre d’état en haut, dock en bas"))],
                    taskbar["STYLE"], lambda value: self.tool(["winlux-personalize", "taskbar-style", value]),
-                   _t("Flottante : la barre prend la largeur de ses boutons, au centre, coins arrondis.") if taskbar["STYLE"] == "floating" else None)
+                   style_hint.get(taskbar["STYLE"]))
+        self.switch(box, _t("Masquer automatiquement la barre des tâches"), taskbar["AUTOHIDE"] == "on",
+                    lambda on: self.tool(["winlux-personalize", "taskbar-autohide", "on" if on else "off"]),
+                    _t("Elle revient quand le pointeur touche le bord de l’écran."))
+        self.switch(box, _t("Afficher le nom des fenêtres"), taskbar["LABELS"] == "on",
+                    lambda on: self.tool(["winlux-personalize", "taskbar-labels", "on" if on else "off"]),
+                    _t("Le titre de chaque fenêtre ouverte à côté de son icône."))
         self.combo(box, _t("Alignement"), [("center", _t("Centré")), ("left", _t("À gauche"))],
                    self.status.get("align") or "center", lambda value: self.execute("align-" + value))
         self.combo(box, _t("Recherche"), [("box", _t("Zone de recherche")), ("icon", _t("Icône seule")), ("hidden", _t("Masquée"))],

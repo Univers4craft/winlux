@@ -374,8 +374,8 @@ directory = tray_directory()
 
 
 def taskbar_preferences():
-    """Réglages de la barre du compte (Personnalisation) : STYLE, SEARCH et
-    POSITION (bottom, top, left ou right, #110)."""
+    """Réglages de la barre du compte (Personnalisation) : STYLE (classic,
+    floating ou statusbar), SEARCH et POSITION (bottom, top, left ou right, #110)."""
     path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
     values = {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom"}
     try:
@@ -708,7 +708,7 @@ def render(kind, parent=None):
         except (OSError, subprocess.SubprocessError):
             ids = []
         # Barre flottante : la barre se centre d'elle-même, pas de contrepoids.
-        floating = taskbar_preferences()["STYLE"] == "floating"
+        floating = taskbar_preferences()["STYLE"] in ("floating", "statusbar")
         # Barre à gauche : contrepoids d'un pixel, à la même place qu'au centre
         # (#920). winlux-control enregistre l'alignement avant de rafraîchir ce
         # greffon, puis seulement étire ou non le séparateur 3.

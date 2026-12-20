@@ -82,7 +82,8 @@ def palette(dark):
     return ("#181b24","#ecedf5","#242a38") if dark else ("#f3f5fa","#202430","#ffffff")
 
 TASKBAR=HOME/".config/winlux/taskbar.conf"
-TASKBAR_STYLES=("classic","floating")
+TASKBAR_STYLES=("classic","floating","statusbar")
+SWITCHES=("off","on")  # AUTOHIDE (barre masquée) et LABELS (noms des fenêtres)
 SEARCH_MODES=("box","icon","hidden")
 TASKBAR_POSITIONS=("bottom","top","left","right")
 # Barre verticale (#110) : largeur fixe, où l'heure et la date tiennent en
@@ -93,25 +94,30 @@ FLOAT_RADIUS=8  # coins des capsules de la barre flottante (rayon visible)
 FLOAT_MARGIN=(3,8,6)  # vide transparent autour de chaque capsule : haut, côtés, bas (px)
 
 def taskbar_preferences():
-    """STYLE (classic|floating), SEARCH (box|icon|hidden) et POSITION
-    (bottom|top|left|right, #110) de la barre du compte."""
-    values={"STYLE":"classic","SEARCH":"box","POSITION":"bottom"}
+    """STYLE (classic|floating|statusbar), SEARCH (box|icon|hidden), POSITION
+    (bottom|top|left|right, #110), AUTOHIDE et LABELS (off|on) de la barre du
+    compte. statusbar : barre d'état en haut et dock flottant en bas."""
+    values={"STYLE":"classic","SEARCH":"box","POSITION":"bottom","AUTOHIDE":"off","LABELS":"off"}
     try:
         for line in TASKBAR.read_text(encoding="utf-8").splitlines():
             key,_,value=line.partition("=")
             if key=="STYLE" and value in TASKBAR_STYLES: values[key]=value
             if key=="SEARCH" and value in SEARCH_MODES: values[key]=value
             if key=="POSITION" and value in TASKBAR_POSITIONS: values[key]=value
+            if key in ("AUTOHIDE","LABELS") and value in SWITCHES: values[key]=value
     except (OSError,UnicodeDecodeError): pass
     return values
+
+TASKBAR_KEYS=("STYLE","SEARCH","POSITION","AUTOHIDE","LABELS")
+TASKBAR_KINDS={"taskbar-style":"STYLE","search":"SEARCH","taskbar-position":"POSITION","taskbar-autohide":"AUTOHIDE","taskbar-labels":"LABELS"}
 
 def save_taskbar_preferences(values):
     TASKBAR.parent.mkdir(parents=True,exist_ok=True)
     temp=TASKBAR.with_suffix(".tmp")
     # Les autres clés du fichier (ALIGN, écrit par winlux-control, #32) restent.
-    try: others=[line for line in TASKBAR.read_text(encoding="utf-8").splitlines() if line.partition("=")[0] not in ("STYLE","SEARCH","POSITION") and line]
+    try: others=[line for line in TASKBAR.read_text(encoding="utf-8").splitlines() if line.partition("=")[0] not in TASKBAR_KEYS and line]
     except (OSError,UnicodeDecodeError): others=[]
-    temp.write_text("".join(f"{key}={values[key]}\n" for key in ("STYLE","SEARCH","POSITION"))+"".join(line+"\n" for line in others),encoding="utf-8")
+    temp.write_text("".join(f"{key}={values[key]}\n" for key in TASKBAR_KEYS)+"".join(line+"\n" for line in others),encoding="utf-8")
     temp.replace(TASKBAR)
 
 def mix(color,other,amount):
@@ -173,7 +179,7 @@ def appearance_css(dark,accent,floating=None):
     # Barre verticale (#110) : toujours classique, sans capsule.
     taskbar=taskbar_preferences()
     if floating is None:
-        floating=taskbar["STYLE"]=="floating" and taskbar["POSITION"] in ("bottom","top")
+        floating=taskbar["STYLE"] in ("floating","statusbar") and taskbar["POSITION"] in ("bottom","top")
     # Pas de « window box » : les fenêtres qui ont leurs propres couleurs (UAC,
     # autorisations, signalement) gardaient des boîtes repeintes sous leur texte.
     on_accent=text_on(accent)
@@ -227,7 +233,8 @@ def apply(kind,value):
     if kind=="taskbar-style" and value not in TASKBAR_STYLES: raise ValueError(_t("Réglage inconnu"))
     if kind=="search" and value not in SEARCH_MODES: raise ValueError(_t("Réglage inconnu"))
     if kind=="taskbar-position" and value not in TASKBAR_POSITIONS: raise ValueError(_t("Réglage inconnu"))
-    if kind not in ("theme","accent","wallpaper","panel-size","start-icon","taskbar-style","search","taskbar-position"): raise ValueError(_t("Réglage inconnu"))
+    if kind in ("taskbar-autohide","taskbar-labels") and value not in SWITCHES: raise ValueError(_t("Réglage inconnu"))
+    if kind not in ("theme","accent","wallpaper","panel-size","start-icon")+tuple(TASKBAR_KINDS): raise ValueError(_t("Réglage inconnu"))
     def query(channel,prop,value,typ):
         args=["xfconf-query","-c",channel,"-p",prop]
         exists=subprocess.run(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
@@ -255,16 +262,16 @@ def apply(kind,value):
         # sur un autre fond ; rien n'est lancé s'il est désactivé.
         if shutil.which("winlux-fond-anime"):
             subprocess.run(["winlux-fond-anime","ensure"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=False)
-    elif kind in ("taskbar-style","search","taskbar-position"):
+    elif kind in TASKBAR_KINDS:
         # Barre des tâches (#703) : réglage du compte dans taskbar.conf, lu par
         # winlux-tray (recherche) et winlux-control align-* (ordre, séparateurs).
         values=taskbar_preferences()
         before=dict(values)
-        values[{"taskbar-style":"STYLE","search":"SEARCH","taskbar-position":"POSITION"}[kind]]=value
+        values[TASKBAR_KINDS[kind]]=value
         save_taskbar_preferences(values)
         # Longueur, ancrage et second panneau de la barre flottante : posés
         # par winlux-control align-* ci-dessous, au même endroit que l'ordre.
-        if kind in ("taskbar-style","taskbar-position") or "hidden" in (before["SEARCH"],values["SEARCH"]):
+        if kind in ("taskbar-style","taskbar-position","taskbar-autohide","taskbar-labels") or "hidden" in (before["SEARCH"],values["SEARCH"]):
             # Séparateurs extensibles et présence de la recherche : winlux-control
             # remet l'ordre en place (et relance la barre seulement s'il change).
             # Alignement du compte (#32), à défaut celui du système, remis
@@ -439,7 +446,7 @@ if __name__=="__main__":
     try:
         if len(sys.argv)!=3: raise ValueError(_t("usage : winlux-personalize theme|accent|wallpaper|panel-size VALEUR"))
         if sys.argv[1] == "reset" and sys.argv[2] == "default":
-            for kind, value in (("taskbar-position", "bottom"), ("taskbar-style", "classic"), ("search", "box"), ("theme", "dark"), ("accent", "#6a3df0"), ("panel-size", "40"),
+            for kind, value in (("taskbar-autohide", "off"), ("taskbar-labels", "off"), ("taskbar-position", "bottom"), ("taskbar-style", "classic"), ("search", "box"), ("theme", "dark"), ("accent", "#6a3df0"), ("panel-size", "40"),
                                 ("start-icon", "default"), ("wallpaper", "/usr/share/winlux/wallpapers/winlux-prisme-aurore.png")):
                 apply(kind, value)
         else: apply(sys.argv[1],sys.argv[2])
