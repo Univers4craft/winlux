@@ -67,14 +67,24 @@ def dark_theme():
 
 
 def lock_path():
-    base = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/winlux-{os.getuid()}"
+    """Fichier du menu ouvert, dans le dossier privé de la session seulement
+    (pas de repli dans /tmp, lisible et piégeable par d'autres comptes)."""
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if not base: return None
+    try:
+        info = os.lstat(base)
+    except OSError:
+        return None
+    if not os.path.isdir(base) or os.path.islink(base) or info.st_uid != os.getuid(): return None
     return Path(base) / "winlux-menu.pid"
 
 
 def close_open_menu():
     """Un menu est déjà ouvert : le refermer et dire oui (bascule)."""
+    lock = lock_path()
+    if lock is None: return False
     try:
-        pid = int(lock_path().read_text().strip())
+        pid = int(lock.read_text().strip())
         cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
     except (OSError, ValueError):
         return False
@@ -216,11 +226,12 @@ def main(argv):
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
     lock = lock_path()
-    try:
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        lock.write_text(str(os.getpid()))
-    except OSError:
-        pass
+    if lock is not None:
+        try:
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w") as out: out.write(str(os.getpid()))
+        except OSError:
+            lock = None
     # Bascule : le deuxième appel envoie SIGTERM ; le minuteur rend la main à
     # Python pour que le gestionnaire s'exécute même pendant Gtk.main().
     signal.signal(signal.SIGTERM, lambda *_: GLib.idle_add(Gtk.main_quit))
@@ -229,7 +240,7 @@ def main(argv):
     menu.popup(at, anchor)
     Gtk.main()
     try:
-        if lock.read_text().strip() == str(os.getpid()): lock.unlink()
+        if lock is not None and lock.read_text().strip() == str(os.getpid()): lock.unlink()
     except OSError:
         pass
     return 0
