@@ -2356,11 +2356,17 @@ pub unsafe extern "win64" fn read_file(
     // en boucle et `claude.exe auth login` prenait 300 Mo par seconde (#1042).
     if b.is_empty() {
         if let Some(fd) = fd_of_handle(h).filter(|&fd| fd_is_pipe(fd)) {
-            if !wait_pipe_readable(fd) {
-                crate::process::set_last_error(109);
-                return 0;
-            }
-            return 1;
+            return match wait_pipe_readable_cancellable(fd) {
+                PipeWait::Readable => 1,
+                PipeWait::Closed => {
+                    crate::process::set_last_error(109);
+                    0
+                }
+                PipeWait::Cancelled => {
+                    crate::process::set_last_error(995);
+                    0
+                }
+            };
         }
     }
     // PIPE_NOWAIT : « ReadFile, WriteFile, and ConnectNamedPipe always
@@ -2409,6 +2415,14 @@ pub unsafe extern "win64" fn read_file(
         };
         f.clone()
     };
+    // Tube : l'attente des données est annulable par CancelSynchronousIo
+    // (#644) ; la fin du tube se lit ensuite comme 0 octet.
+    if let Some(fd) = fd_of_handle(h).filter(|&fd| fd_is_pipe(fd)) {
+        if wait_pipe_readable_cancellable(fd) == PipeWait::Cancelled {
+            crate::process::set_last_error(995);
+            return 0;
+        }
+    }
     let result = { lock(&f).read(b) };
     match result {
         Ok(0) if !b.is_empty() && fd_of_handle(h).is_some_and(fd_is_pipe) => {
@@ -6898,6 +6912,106 @@ pub(crate) fn fd_of_handle(h: usize) -> Option<i32> {
 /// y signifie que l'autre bout est fermé.
 /// Attend qu'un tube ait des données à lire. Faux : tube fermé à l'autre
 /// bout sans rien à lire (ERROR_BROKEN_PIPE).
+/// Lecture synchrone d'un tube en attente dans un fil : CancelSynchronousIo
+/// la réveille par son eventfd (#644).
+struct SyncPipeWait {
+    cancelled: std::sync::atomic::AtomicBool,
+    wake: std::os::fd::OwnedFd,
+}
+
+/// Attentes de lecture synchrone en cours, par identifiant de fil Windows.
+fn sync_pipe_waits() -> &'static Mutex<HashMap<u32, Arc<SyncPipeWait>>> {
+    static W: OnceLock<Mutex<HashMap<u32, Arc<SyncPipeWait>>>> = OnceLock::new();
+    W.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Issue de l'attente d'un tube lisible.
+#[derive(Debug, PartialEq)]
+enum PipeWait {
+    Readable,
+    Closed,
+    Cancelled,
+}
+
+/// Attend qu'un tube soit lisible, comme une lecture synchrone de Windows :
+/// CancelSynchronousIo sur ce fil l'interrompt (ERROR_OPERATION_ABORTED).
+/// libuv ferme ainsi ses tubes : il annule la lecture de zéro octet de son
+/// fil de lecture et attend qu'il en sorte (#644).
+fn wait_pipe_readable_cancellable(fd: i32) -> PipeWait {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let raw = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+    if raw < 0 {
+        return if wait_pipe_readable(fd) {
+            PipeWait::Readable
+        } else {
+            PipeWait::Closed
+        };
+    }
+    let me = get_current_thread_id();
+    let wait = Arc::new(SyncPipeWait {
+        cancelled: std::sync::atomic::AtomicBool::new(false),
+        wake: unsafe { OwnedFd::from_raw_fd(raw) },
+    });
+    lock(sync_pipe_waits()).insert(me, wait.clone());
+    let outcome = loop {
+        let mut p = [
+            libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: wait.wake.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        if wait.cancelled.load(Ordering::Acquire) {
+            break PipeWait::Cancelled;
+        }
+        let r = unsafe { libc::poll(p.as_mut_ptr(), 2, -1) };
+        if r < 0 {
+            if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            break PipeWait::Closed;
+        }
+        if wait.cancelled.load(Ordering::Acquire) {
+            break PipeWait::Cancelled;
+        }
+        if p[0].revents & libc::POLLIN != 0 {
+            break PipeWait::Readable;
+        }
+        if p[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+            break PipeWait::Closed;
+        }
+    };
+    let mut waits = lock(sync_pipe_waits());
+    if waits.get(&me).is_some_and(|w| Arc::ptr_eq(w, &wait)) {
+        waits.remove(&me);
+    }
+    outcome
+}
+
+/// CancelSynchronousIo : vrai si le fil `tid` attendait une lecture
+/// synchrone de tube, désormais annulée.
+pub(crate) fn cancel_sync_pipe_wait(tid: u32) -> bool {
+    use std::os::fd::AsRawFd;
+    let Some(wait) = lock(sync_pipe_waits()).get(&tid).cloned() else {
+        return false;
+    };
+    wait.cancelled.store(true, Ordering::Release);
+    let one: u64 = 1;
+    unsafe {
+        libc::write(
+            wait.wake.as_raw_fd(),
+            (&one as *const u64).cast(),
+            std::mem::size_of::<u64>(),
+        )
+    };
+    true
+}
+
 fn wait_pipe_readable(fd: i32) -> bool {
     loop {
         let mut p = libc::pollfd {
@@ -15711,5 +15825,63 @@ mod tests_internal_avant_fin_2629 {
             lock(IO_OPERATIONS.get().unwrap()).remove(&key);
             close_handle(event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_annule_lecture_644 {
+    use super::*;
+
+    /// #644 : CancelSynchronousIo interrompt la lecture de zéro octet qu'un
+    /// fil attend sur un tube (fil de lecture de libuv), qui rend
+    /// ERROR_OPERATION_ABORTED ; sans lecture en attente, ERROR_NOT_FOUND.
+    #[test]
+    fn lecture_de_tube_annulee_par_un_autre_fil() {
+        init();
+        crate::process::init_thread();
+        let (mut r, mut w) = (0usize, 0usize);
+        assert_eq!(
+            unsafe { create_pipe(&mut r, &mut w, std::ptr::null(), 0) },
+            1
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            crate::process::init_thread();
+            tx.send(get_current_thread_id()).unwrap();
+            let mut n = 7u32;
+            let ok = unsafe { read_file(r, std::ptr::null_mut(), 0, &mut n, 0) };
+            (ok, crate::process::last_error())
+        });
+        let tid = rx.recv().unwrap();
+        // Même chemin que libuv : annuler jusqu'à ce que le fil soit sorti.
+        let start = std::time::Instant::now();
+        while !cancel_sync_pipe_wait(tid) {
+            assert!(start.elapsed().as_secs() < 5, "lecture jamais en attente");
+            std::thread::yield_now();
+        }
+        let (ok, err) = reader.join().unwrap();
+        assert_eq!((ok, err), (0, 995));
+        assert!(!cancel_sync_pipe_wait(tid), "attente restée inscrite");
+        // Le tube reste utilisable : une écriture rend la lecture possible.
+        let mut written = 0u32;
+        assert_eq!(
+            unsafe { write_file(w, b"x".as_ptr(), 1, &mut written, 0) },
+            1
+        );
+        let mut n = 0u32;
+        assert_eq!(
+            unsafe { read_file(r, std::ptr::null_mut(), 0, &mut n, 0) },
+            1
+        );
+        let _ = close_handle(r);
+        let _ = close_handle(w);
+    }
+
+    #[test]
+    fn sans_lecture_en_attente_rien_a_annuler() {
+        init();
+        crate::process::init_thread();
+        let r = unsafe { crate::dlls::kernel32_node::CancelSynchronousIo(usize::MAX - 1) };
+        assert_eq!((r, crate::process::last_error()), (0, 1168));
     }
 }
