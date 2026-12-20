@@ -119,6 +119,8 @@ cp "$root/scripts/winlux-backup.sh" "$stage/usr/bin/winlux-backup"
 cp "$root/scripts/winlux-sessions.sh" "$stage/usr/bin/winlux-sessions"
 cp "$root/scripts/winlux-remote-config.sh" "$stage/usr/bin/winlux-remote-config"
 cp "$root/target/release/winlux-remote" "$stage/usr/bin/winlux-remote"
+cp "$root/target/release/winlux-fond-anime" "$stage/usr/bin/winlux-fond-anime"
+chmod 755 "$stage/usr/bin/winlux-fond-anime"
 chmod 755 "$stage/usr/bin/winlux-backup" "$stage/usr/bin/winlux-sessions" "$stage/usr/bin/winlux-remote-config" "$stage/usr/bin/winlux-remote"
 # Partage de dossiers (Samba si présent) et transfert des réglages par fichier.
 cp "$root/scripts/winlux-share.sh" "$stage/usr/bin/winlux-share"
@@ -142,6 +144,16 @@ cp "$root/integration/store-editeurs.json" "$stage/usr/share/winlux/store-editeu
 cp "$root/integration/store-windows-valides.json" "$stage/usr/share/winlux/store-windows-valides.json"
 install -D -m 755 "$root/scripts/winlux-store-confirm.py" "$stage/usr/lib/winlux/winlux-store-confirm"
 install -D -m 755 "$root/scripts/winlux-squirrel-update.py" "$stage/usr/lib/winlux/winlux-squirrel-update"
+# Openbox de Winlux (#3064) : boutons Réduire et Agrandir selon le style Win32.
+# Construit ici depuis la source Ubuntu vérifiée, sauf binaire fourni par
+# WINLUX_OPENBOX. Jamais dans /usr/bin, qui reste à Ubuntu.
+openbox_bin=${WINLUX_OPENBOX:-}
+if test -z "$openbox_bin"; then
+    sh "$root/scripts/build-openbox.sh" "$root/build/openbox"
+    openbox_bin=$root/build/openbox/openbox
+fi
+install -D -m 755 "$openbox_bin" "$stage/usr/lib/winlux/openbox/openbox"
+install -D -m 755 "$root/scripts/winlux-openbox.sh" "$stage/usr/lib/winlux/winlux-openbox"
 install -m 755 "$root/scripts/winlux-store-repos.py" "$stage/usr/bin/winlux-store-repos"
 chmod 755 "$stage/usr/bin/winlux-store" "$stage/usr/bin/winlux-fonts" "$stage/usr/bin/winlux-store-catalogs"
 # Claude Code (#255) : « winlux-claude-code install » télécharge et vérifie
@@ -173,6 +185,8 @@ mkdir -p "$stage/usr/share/winlux"
 cp "$root/scripts/winlux-recovery.sh" "$stage/usr/share/winlux/winlux-recovery.sh"
 # Réinitialiser ce PC, clé de secours, réparation du démarrage (#283).
 install -m 755 "$root/scripts/winlux-reset.py" "$stage/usr/bin/winlux-reset"
+# Mot de passe administrateur avant le terminal et la réinitialisation du menu de secours.
+install -m 755 "$root/scripts/winlux-recovery-auth.py" "$stage/usr/bin/winlux-recovery-auth"
 # Fichiers de comptes abîmés par un arrêt brutal : réparés par l'init.
 install -m 755 "$root/scripts/winlux-accounts-repair.py" "$stage/usr/bin/winlux-accounts-repair"
 # Écran de secours quand le bureau ne s'ouvre pas (au lieu d'un écran noir).
@@ -211,6 +225,7 @@ cp "$root"/assets/avatars/avatar-*.svg "$stage/usr/share/winlux/avatars/"
 mkdir -p "$stage/usr/share/winlux/brand" "$stage/usr/share/winlux/wallpapers"
 cp "$root"/assets/brand/winlux-logo*.svg "$root"/assets/brand/winlux-logo-*.png "$stage/usr/share/winlux/brand/"
 cp "$root"/assets/wallpapers/winlux-prisme-*.png "$stage/usr/share/winlux/wallpapers/"
+cp "$root/assets/wallpapers/winlux-prisme-aurore.etoiles" "$stage/usr/share/winlux/wallpapers/"
 sh "$root/scripts/winlux-grub-theme.sh" install "$root/assets/brand/grub" "$stage/usr/share/winlux/grub-theme"
 
 # Fond d'écran : conversion PNG → BMP 24-bit non compressé pour le shell et
@@ -240,7 +255,7 @@ chmod 755 \
     "$stage/opt/winlux/scripts/test-runtime.sh" \
     "$stage/opt/winlux/scripts/run-tls-suite.sh" \
     "$stage/opt/winlux/scripts/test-runtime-parallel.sh"
-for name in hello exitcode p1_suite dll_import dll_deps ntdll_exports register_wait taches_compte chromium_compat cabinet_lz delay_import findfiles crt_suite gui_suite controls_suite gui_demo explorer_regression imageviewer voicerecorder power_api audio_suite d3d_suite gl_vk_suite system32_suite tls_suite print_suite winpaths uac_suite comctl_suite bars_suite commdlg_suite menu_suite calc; do
+for name in hello exitcode p1_suite dll_import dll_deps ntdll_exports register_wait fil_etranger taches_compte chromium_compat cabinet_lz delay_import findfiles crt_suite gui_suite controls_suite gui_demo explorer_regression imageviewer voicerecorder power_api audio_suite d3d_suite gl_vk_suite system32_suite tls_suite print_suite winpaths uac_suite comctl_suite bars_suite commdlg_suite menu_suite calc palette_suite libelle_vide_suite; do
     cp "$root/target/x86_64-pc-windows-msvc/release/$name.exe" "$stage/opt/winlux/tests/$name.exe"
 done
 cp "$root/target/x86_64-pc-windows-msvc/release/testdll.dll" "$stage/opt/winlux/tests/testdll.dll"
@@ -331,6 +346,7 @@ zstd -q -d -c "$hid_generic_module" >"$stage/lib/modules/$kernel_release/hid-gen
 chmod 755 "$stage/usr/bin/Xvfb" "$stage/usr/bin/xkbcomp" "$stage/usr/bin/xrandr" "$stage/usr/bin/Xorg"
 copy_shared_libraries "$root/target/release/winlux"
 copy_shared_libraries "$root/target/release/winlux-remote"
+copy_shared_libraries "$root/target/release/winlux-fond-anime"
 sh "$root/scripts/copy-audio-libraries.sh" "$stage"
 sh "$root/scripts/stage-media.sh" "$stage" "$root"
 copy_shared_libraries /usr/bin/Xvfb
@@ -537,9 +553,12 @@ mkdir -p "$stage/etc/binfmt.d"
 cp "$root/integration/winlux-binfmt.conf" "$stage/etc/binfmt.d/winlux.conf"
 # Manettes lisibles par hid.dll (#271) : /dev/hidraw* des fabricants de jeu.
 mkdir -p "$stage/etc/udev/rules.d"
-cp "$root/integration/70-winlux-manettes.rules" "$stage/etc/udev/rules.d/70-winlux-manettes.rules"
+# Dans /usr/lib, pas /etc : une mise à jour ne livre jamais /etc, et un
+# système installé avant l'ajout d'une règle ne l'aurait jamais reçue (#396).
+mkdir -p "$stage/usr/lib/udev/rules.d"
+cp "$root/integration/70-winlux-manettes.rules" "$stage/usr/lib/udev/rules.d/70-winlux-manettes.rules"
 # Logiciels d'éclairage, claviers, souris et casques (#1522) : fabricants listés.
-cp "$root/integration/71-winlux-eclairage.rules" "$stage/etc/udev/rules.d/71-winlux-eclairage.rules"
+cp "$root/integration/71-winlux-eclairage.rules" "$stage/usr/lib/udev/rules.d/71-winlux-eclairage.rules"
 # Type MIME pour les .exe.
 mkdir -p "$stage/usr/share/mime/packages"
 cp "$root/integration/x-ms-dos-executable.xml" "$stage/usr/share/mime/packages/winlux.xml"
@@ -698,6 +717,16 @@ while ! (umask 022; /usr/bin/winlux-update --boot) >/run/winlux/boot-update.log 
     /bin/sh
 done
 boot_mark recovery
+# Anciennes copies de nos règles udev dans /etc (installations d'avant #396) :
+# à nom égal, /etc l'emporte sur /usr/lib et masquerait toute version livrée
+# par une mise à jour. Retirées seulement si c'est bien notre fichier
+# (première ligne « # Winlux (#… »), jamais une règle écrite à la main.
+for rule in 70-winlux-manettes.rules 71-winlux-eclairage.rules; do
+    if test -f "/etc/udev/rules.d/$rule" && test -f "/usr/lib/udev/rules.d/$rule" \
+        && /bin/busybox head -n 1 "/etc/udev/rules.d/$rule" | /bin/busybox grep -q '^# Winlux (#'; then
+        /bin/busybox rm -f "/etc/udev/rules.d/$rule"
+    fi
+done
 /usr/lib/systemd/systemd-udevd --daemon 2>/dev/null || true
 kernel_modules=/lib/modules/$(/bin/busybox uname -r)
 /bin/busybox insmod "$kernel_modules"/virtio_dma_buf.ko 2>/dev/null || true
@@ -1263,10 +1292,18 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
     if test -x /usr/bin/nice; then status_nice='/usr/bin/nice -n 10'; fi
     # Session du compte : son bureau publie lui-même l'état et suit les écrans.
     if test -z "$desktop_user"; then
+    # Relevé à l'ouverture, puis seulement à la demande d'une fenêtre qui
+    # le lit (Paramètres, bureau PE) : un bureau immobile ne lance plus
+    # rien toutes les 3 s (#3126). Fichiers dans /run (à root), jamais dans
+    # /run/winlux collant où un compte pourrait poser un lien.
     (
+        DISPLAY=:0 WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status 2>/dev/null || true
+        : >/run/winlux-control-demande-servie 2>/dev/null || true
         while /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; do
-            DISPLAY=:0 WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status 2>/dev/null || true
             /bin/busybox sleep 3
+            test /run/winlux-control-demande -nt /run/winlux-control-demande-servie || continue
+            : >/run/winlux-control-demande-servie 2>/dev/null || true
+            DISPLAY=:0 WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status 2>/dev/null || true
         done
     ) &
     # Écrans : branchement à chaud, capot et taille de la fenêtre VM (QEMU
@@ -1532,7 +1569,7 @@ if [ "${grub_platform}-${grub_cpu}" = "efi-i386" ]; then
     # Pilote vidéo GRUB obligatoire même en menu texte : sans lui, « no suitable
     # video mode found / Booting in blind mode » et le noyau n’a aucun écran (#1852).
     insmod efi_gop
-    insmod efi_uga
+    # Pas d'efi_uga : le paquet grub-efi-ia32-bin d'Ubuntu ne le fournit plus (#2957).
     set gfxpayload=keep
 fi
 # 5 s : le temps de lire le menu et d'appuyer sur une flèche sur un vrai PC.
@@ -1571,7 +1608,10 @@ fi
 set winlux_root=
 search --no-floppy --label WINLUX_ROOT --set=winlux_root
 menuentry "Winlux diagnostic (headless + Xvfb)" --hotkey=d {
-    linux /boot/vmlinuz console=ttyS0,115200n8 rootfstype=ramfs rdinit=/init panic=1 loglevel=4 $winlux_efi_args
+    # Diagnostic de #3199 (panique rare en UEFI 32 bits) : carte mémoire EFI et
+    # journal du noyau complets, sur cette seule entrée, celle que la CI démarre.
+    # À retirer d'un bloc une fois le diagnostic fini.
+    linux /boot/vmlinuz console=ttyS0,115200n8 rootfstype=ramfs rdinit=/init panic=1 loglevel=7 efi=debug $winlux_efi_args
     initrd /boot/winlux-initramfs.cpio.gz
 }
 function winlux_live {

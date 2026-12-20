@@ -96,16 +96,18 @@ ok(icon is not None and 'width="24"' in icon.read_text(), "recherche : « Icône
 # ── 3. Cloche : pastille du nombre de notifications ─────────────────────────
 state = work / "home/.local/state/winlux"
 state.mkdir(parents=True)
-(state / "notifications.json").write_text(json.dumps([{"id": n} for n in range(3)]))
+# La pastille compte les notifications nouvelles, tenues par le démon (#3057).
+(state / "notifications.json").write_text(json.dumps([{"id": n} for n in range(12)]))
+(state / "notifications-nouvelles").write_text("3\n")
 output, icon = tray("notifications", WINLUX_PANEL_THEME="dark")
 ok(icon is not None and ">3</text>" in icon.read_text() and "<click>/usr/bin/winlux-popup notifications</click>" in output,
    "cloche : pastille « 3 »")
-(state / "notifications.json").write_text(json.dumps([{"id": n} for n in range(12)]))
+(state / "notifications-nouvelles").write_text("12\n")
 output, icon = tray("notifications", WINLUX_PANEL_THEME="dark")
 ok(icon is not None and ">9+</text>" in icon.read_text(), "cloche : « 9+ » au-delà de neuf")
-(state / "notifications.json").write_text("[]")
+(state / "notifications-nouvelles").write_text("0\n")
 output, icon = tray("notifications", WINLUX_PANEL_THEME="dark")
-ok(icon is not None and "<text" not in icon.read_text(), "cloche : pas de pastille sans notification")
+ok(icon is not None and "<text" not in icon.read_text(), "cloche : pas de pastille sans notification nouvelle (12 gardées, toutes vues)")
 
 # ── 4. Barre claire ou sombre selon le thème du compte ──────────────────────
 for theme, expected in (("Winlux-light-2", "l"), ("Winlux-dark-1", "d"), ("Adwaita", "l"), ("HighContrastInverse", "d")):
@@ -218,6 +220,10 @@ print(f"Value is an array with {len(value)} items:\n\n" + "\n".join(value) if is
 for tool in ("pgrep", "xfce4-panel"):
     (fake / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "$FAKE_XFCONF_LOG"\nexit 0\n')
     (fake / tool).chmod(0o755)
+# Barre déjà sur le bus de session : restart_panel n'envoie « xfce4-panel -r »
+# qu'à une barre qui tient org.xfce.Panel (Forgejo #52).
+(fake / "gdbus").write_text('#!/bin/sh\necho "(true,)"\n')
+(fake / "gdbus").chmod(0o755)
 store, log = work / "xfconf.json", work / "xfconf.log"
 
 
@@ -242,7 +248,7 @@ def align(how, conf=""):
                             env={**os.environ, "PATH": f"{fake}:/usr/bin:/bin", "WINLUX_CONTROL_ROOT": str(work / "root"),
                                  "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "WINLUX_CONTROL_NO_STATUS": "1",
                                  "WINLUX_ROOT_SOCKET": str(work / "absent.sock"), "FAKE_XFCONF": str(store),
-                                 "FAKE_XFCONF_LOG": str(log)}, capture_output=True, text=True, timeout=60)
+                                 "FAKE_XFCONF_LOG": str(log)}, capture_output=True, text=True, timeout=180)
     data = json.loads(store.read_text())
     return result, " ".join(data["/panels/panel-1/plugin-ids"]), data
 

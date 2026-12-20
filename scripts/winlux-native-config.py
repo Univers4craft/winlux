@@ -2,6 +2,7 @@
 """Seed native desktop defaults once; retain personal configuration afterwards."""
 from pathlib import Path
 import os
+import re
 import shutil
 import subprocess
 import pwd
@@ -32,6 +33,7 @@ _COL = {"en": 0, "es": 1, "de": 2}
 # Texte français -> (anglais, espagnol, allemand).
 _TR = {
     'Configuration Openbox personnalisée illisible : migration des raccourcis ignorée.': ('Custom Openbox configuration unreadable: shortcut migration skipped.', 'Configuración personalizada de Openbox ilegible: se omite la migración de los atajos.', 'Benutzerdefinierte Openbox-Konfiguration nicht lesbar: Übernahme der Tastenkürzel übersprungen.'),
+    'Bureau {n}': ('Desktop {n}', 'Escritorio {n}', 'Desktop {n}'),
 }
 
 
@@ -847,6 +849,45 @@ def migrate_openbox(openbox_config, default_rc):
 
 
 migrate_openbox(openbox_config, source / "config/openbox/rc.xml")
+# Noms des bureaux virtuels qu'openbox affiche dans sa bulle (Win+Ctrl+←/→) et
+# son menu de fenêtre : « Bureau Winlux » était figé en français pour le
+# premier, alors que la vue des tâches dit « Bureau 1 » (#3351). Un nom livré
+# ou générique suit la langue de la session ; un nom choisi reste.
+GENERIC_DESKTOP_NAME = re.compile(r"\s*((desktop|bureau|workspace|espace de travail|escritorio|[áa]rea de trabajo"
+                                  r"|arbeitsfl[äa]che|arbeitsbereich|schreibtisch)\s*\d*|bureau winlux)?\s*", re.I)
+
+
+def localize_desktop_names(openbox_config):
+    """Renomme dans le texte même du rc.xml : le reste du fichier (commentaires,
+    mise en forme) reste octet pour octet celui du compte."""
+    try:
+        text = openbox_config.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    block = re.search(r"<desktops>.*?</desktops>", text, re.S)
+    names = re.search(r"<names>(.*?)</names>", block.group(0), re.S) if block else None
+    if names is None:
+        return False
+    count = iter(range(1, 1000))
+
+    def rename(match):
+        wanted = _t("Bureau {n}").format(n=next(count))
+        return f"<name>{wanted}</name>" if GENERIC_DESKTOP_NAME.fullmatch(match.group(1)) else match.group(0)
+
+    inner = re.sub(r"<name>([^<]*)</name>", rename, names.group(1))
+    if inner == names.group(1):
+        return False
+    start, end = block.start() + names.start(1), block.start() + names.end(1)
+    temporary = openbox_config.with_suffix(".xml.tmp")
+    try:
+        temporary.write_text(text[:start] + inner + text[end:], encoding="utf-8")
+        temporary.replace(openbox_config)
+    except OSError:
+        return False
+    return True
+
+
+localize_desktop_names(openbox_config)
 # Action « Open Terminal Here » d'origine (anglaise) du menu des dossiers et du
 # bureau : remplacée par celle livrée, traduite.
 uca = home / ".config/Thunar/uca.xml"
@@ -855,9 +896,10 @@ try:
         shutil.copyfile(source / "config/Thunar/uca.xml", uca)
 except (OSError, UnicodeDecodeError):
     pass
-# Actions Thunar livrées après coup (#279 renommage, #280 texte d'une image) :
+# Actions Thunar livrées après coup (#279 renommage, #280 texte d'une image,
+# « Extraire tout… » des archives) :
 # ajoutées une fois aux actions déjà copiées, sans toucher aux actions personnelles.
-UCA_ADDED = ("winlux-rename", "winlux-ocr")
+UCA_ADDED = ("winlux-rename", "winlux-ocr", "winlux-shell-app explorer --extraire")
 def migrate_uca(uca, shipped_file):
     if not uca.is_file(): return
     try:
@@ -906,7 +948,8 @@ if not (home / ".xscreensaver").exists(): shutil.copyfile(source / "xscreensaver
 def migrate_xscreensaver(path, template):
     try:
         text = path.read_text(encoding="utf-8")
-        wanted = [line for line in template.read_text(encoding="utf-8").splitlines() if line.startswith("dpms")]
+        template_lines = template.read_text(encoding="utf-8").splitlines()
+        wanted = [line for line in template_lines if line.startswith("dpms")]
     except (OSError, UnicodeDecodeError):
         return
     lines = text.splitlines()
@@ -914,9 +957,18 @@ def migrate_xscreensaver(path, template):
     value = lambda line: line.split(":", 1)[1].strip() if ":" in line else ""
     delays = ("dpmsStandby", "dpmsSuspend", "dpmsOff")
     template_values = {key(line): line for line in wanted}
+    template_mode = next((value(line) for line in template_lines if key(line) == "mode"), "")
     old = [line for line in lines if key(line) in delays]
     if len(old) == 3 and all(value(line) == "0:10:00" for line in old) and all(k in template_values for k in delays):
         lines = [template_values[key(line)] if key(line) in delays else line for line in lines]
+    # #3454 : l'économiseur « tuyaux 3D » du modèle (mode one, 10 min) ne se
+    # lance plus sur inactivité. Un compte qui garde exactement ces valeurs
+    # du modèle passe en « off » ; un autre mode ou délai choisi est gardé.
+    # L'économiseur reste disponible à la demande et dans ses réglages.
+    modes = [line for line in lines if key(line) == "mode"]
+    timeouts = [value(line) for line in lines if key(line) == "timeout"]
+    if len(modes) == 1 and value(modes[0]) == "one" and timeouts == ["0:10:00"] and template_mode == "off":
+        lines = ["mode:           off" if key(line) == "mode" else line for line in lines]
     if not any(key(line) == "dpmsEnabled" for line in lines):
         present = {key(line) for line in lines if ":" in line}
         lines += [line for line in wanted if key(line) not in present]
