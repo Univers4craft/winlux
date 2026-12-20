@@ -6115,7 +6115,7 @@ class InstallerApp(Gtk.Application):
             self._mounts.append(efi_dir)
             if os.path.isfile(f"{efi_dir}/EFI/Microsoft/Boot/bootmgfw.efi"):
                 esp_uuid = blkid_value(layout["esp"], "UUID")
-                windows_entry = f"""menuentry "Windows" --hotkey=w {{
+                windows_entry = f"""menuentry "Windows" --unrestricted --hotkey=w {{
     insmod part_gpt
     insmod fat
     insmod chain
@@ -6140,6 +6140,12 @@ if [ "${{grub_platform}}-${{grub_cpu}}" = "efi-i386" ]; then
 fi
 set timeout={menu_timeout}
 set timeout_style={menu_style}
+# Entrées du menu en lecture seule (#237) : sans ce verrou, « e » au menu
+# ajoutait init=/bin/sh à la ligne du noyau et ouvrait un shell root. Les
+# entrées démarrent sans mot de passe (--unrestricted) ; modifier une entrée
+# ou ouvrir la console GRUB demande un compte qui n'a pas de mot de passe,
+# donc personne. Un administrateur lève le verrou avec /etc/winlux/grub-unlocked.
+set superusers="winlux-verrou"
 # Terminal série seulement en machine virtuelle : sur un vrai PC il ralentit le clavier du menu.
 set winlux_vendor=
 smbios --type 1 --get-string 4 --set winlux_vendor
@@ -6149,17 +6155,17 @@ if [ "$winlux_vendor" = "QEMU" ]; then
         terminal_output console serial
     fi
 fi
-menuentry "Winlux Desktop" {{
+menuentry "Winlux Desktop" --unrestricted {{
     search --no-floppy --fs-uuid {search_uuid} --set=root
     linux /boot/vmlinuz root={root_arg} rw rootwait rootfstype=ext4 init=/init console=tty1 console=ttyS0,115200n8 quiet loglevel=3 vt.global_cursor_default=0 winlux.interactive=1{extra} $winlux_efi_args
     {initrd}
 }}
-{windows_entry}menuentry "Winlux diagnostic" --hotkey=d {{
+{windows_entry}menuentry "Winlux diagnostic" --unrestricted --hotkey=d {{
     search --no-floppy --fs-uuid {search_uuid} --set=root
     linux /boot/vmlinuz root={root_arg} rw rootwait rootfstype=ext4 init=/init console=ttyS0,115200n8{extra} $winlux_efi_args
     {initrd}
 }}
-menuentry "Winlux secours (restauration ou console)" --hotkey=s {{
+menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {{
     search --no-floppy --fs-uuid {search_uuid} --set=root
     linux /boot/vmlinuz root={root_arg} rw rootwait rootfstype=ext4 console=tty1 console=ttyS0,115200n8 winlux.recovery=1{extra} $winlux_efi_args
     initrd /boot/winlux-initramfs.cpio.gz
