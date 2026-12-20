@@ -6411,9 +6411,17 @@ mod tests {
             get_window_rect(hwnd, &mut w);
             client_to_screen(hwnd, &mut p);
         }
-        assert_eq!((c.width(), c.height()), (739, 597), "client d'une fenêtre cachée");
+        assert_eq!(
+            (c.width(), c.height()),
+            (739, 597),
+            "client d'une fenêtre cachée"
+        );
         assert_eq!(p.x - w.left, frame[0]);
-        assert_eq!(p.y - w.top, frame[2] + crate::dlls::menus::BAR_HEIGHT, "sous la barre de menus");
+        assert_eq!(
+            p.y - w.top,
+            frame[2] + crate::dlls::menus::BAR_HEIGHT,
+            "sous la barre de menus"
+        );
         let mut back = Point { x: p.x, y: p.y };
         unsafe { screen_to_client(hwnd, &mut back) };
         assert_eq!((back.x, back.y), (0, 0));
