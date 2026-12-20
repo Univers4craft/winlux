@@ -1060,6 +1060,8 @@ pub fn windows_env() -> Vec<(String, String)> {
             "CommonProgramFiles(x86)".into(),
             "C:\\Program Files (x86)\\Common Files".into(),
         ),
+        // cmd.exe intégré au runtime (#428).
+        ("ComSpec".into(), "C:\\Windows\\System32\\cmd.exe".into()),
         ("COMPUTERNAME".into(), host.clone()),
         ("HOMEDRIVE".into(), "C:".into()),
         ("HOMEPATH".into(), profile[2..].to_string()),
