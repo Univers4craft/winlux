@@ -639,7 +639,7 @@ TRANSLATIONS = {
         "progress_extracting": "Extraction de l'ISO...",
         "progress_copying": "Copie du système (peut prendre plusieurs minutes)...",
         "progress_kernel": "Installation du noyau et initramfs...",
-        "progress_grub": "Configuration du bootloader GRUB...",
+        "progress_grub": "Configuration du chargeur de démarrage GRUB...",
         "progress_account": "Configuration du compte utilisateur...",
         "progress_firstboot": "Configuration du premier démarrage...",
         "progress_sync": "Synchronisation et démontage...",
