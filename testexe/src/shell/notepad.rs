@@ -2417,12 +2417,18 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
 
     // Caractères imprimables : la fenêtre est ANSI, WM_CHAR donne du
     // Windows-1252 (é, €, ’…), écrit en UTF-8 dans le document (#837).
-    if ch >= 0x20 && ch != 0x7F && ch < 0x100 {
+    // Une valeur au-delà de 0xFF est déjà un caractère Unicode (€ en U+20AC).
+    if ch >= 0x20 && ch != 0x7F && !(0xD800..0xE000).contains(&ch) {
         if ch < 0x7F {
             insert_char(d, ch as u8);
         } else {
+            let cp = if ch < 0x100 {
+                cp1252_char(ch as u8)
+            } else {
+                ch as u32
+            };
             let mut b = [0u8; 4];
-            let n = encode_utf8(cp1252_char(ch as u8), &mut b);
+            let n = encode_utf8(cp, &mut b);
             insert_bytes(d, &b[..n]);
         }
         ensure_cursor_visible(d, 400);
@@ -2772,7 +2778,11 @@ unsafe fn utf8_checks(path: &[u8]) {
     d.cursor = d.len;
     d.anchor = d.cursor;
     key(0, 0xE9); // « é » tapé (WM_CHAR d'une fenêtre ANSI)
-    key(0, 0x80); // « € »
+    key(0, 0x80); // « € » en Windows-1252
+    key(0, 0x20AC); // « € » en Unicode
+    key(0, 0x08);
+    key(0, 0x2019); // « ’ »
+    key(0, 0x08);
     let d = doc();
     check!(
         d.text[..d.len].ends_with("é€".as_bytes()),
