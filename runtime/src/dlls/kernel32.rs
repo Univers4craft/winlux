@@ -3769,6 +3769,7 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
         if by_ordinal {
             let symbol = format!("#{}", name as usize);
             if let Some(a) = crate::dlls::lookup(dll, &symbol) {
+                crate::thunks::api_trace_lookup(dll, &symbol, true);
                 return crate::thunks::api_trace(dll, &symbol, a);
             }
             crate::thunks::api_trace_missing(dll, &symbol);
@@ -3784,7 +3785,10 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
             crate::dlls::lookup(dll, &symbol)
         };
         return match found {
-            Some(a) => crate::thunks::api_trace(dll, &symbol, a),
+            Some(a) => {
+                crate::thunks::api_trace_lookup(dll, &symbol, true);
+                crate::thunks::api_trace(dll, &symbol, a)
+            }
             None => {
                 crate::trace!("GetProcAddress: {dll}!{symbol} non disponible");
                 crate::thunks::api_trace_missing(dll, &symbol);
@@ -4166,7 +4170,9 @@ pub unsafe extern "win64" fn load_library_ex_w(name: *const u16, file: usize, fl
             return 0;
         }
     };
-    load_library_ex_a(name.as_ptr().cast(), file, flags)
+    let h = load_library_ex_a(name.as_ptr().cast(), file, flags);
+    crate::thunks::api_trace_load(&name.to_string_lossy(), flags, h);
+    h
 }
 pub extern "win64" fn free_library(module: usize) -> i32 {
     if module & crate::loader::DATA_HANDLE_BITS != 0 {
