@@ -156,9 +156,27 @@ Look and behaviour
 24. Idle cost close to zero: redraw only on change (no polling every 2 s).
     *(issue 381)*
 
-Not present today, to decide (appearance, so damien's call): auto-hide, window
-titles next to icons, combine windows of one program, bar on every screen.
-They are not part of the first version unless damien asks.
+Validated by damien on 2026-12-20, coded on the local branch
+`claude/barre-formats` of the "appearance and taskbar" thread (not yet on the
+Forgejo), all per account in `taskbar.conf`, default unchanged:
+
+25. Third style "status bar at the top, dock at the bottom"
+    (`STYLE=statusbar`): floating dock at the bottom with Start, search and
+    windows; full-width 40 px bar at the top with tray, status, clock and
+    bell. Left/right positions keep the vertical classic bar.
+26. Auto-hide (`AUTOHIDE=on`): the bar hides and comes back when the pointer
+    touches its edge; with the status bar only the dock hides.
+27. Window names (`LABELS=on`): window buttons show the title next to the
+    icon.
+
+The new taskbar reads the same `taskbar.conf` keys (`ALIGN`, `STYLE`,
+`SEARCH`, `POSITION`, `AUTOHIDE`, `LABELS`) and the same size: the open PRs
+above define the settings contract, the new program only replaces what draws
+it. They should be merged first by the merge queue; nothing is rewritten on
+top of them.
+
+Left aside (never asked): combining the windows of one program, a bar on
+every screen.
 
 ## 4. Desktop acceptance list
 
