@@ -501,7 +501,7 @@ impl Interpreter {
 
     /// MethodBase.Invoke : arguments encadrés convertis selon la signature,
     /// paramètres `ref`/`out` recopiés dans le tableau, résultat encadré.
-    fn invoke_member(
+    pub(super) fn invoke_member(
         &mut self,
         asm: usize,
         row: u32,

@@ -1520,7 +1520,7 @@ namespace System.Globalization
     // Culture minimale : nom et cultures invariante et courante, pour les
     // signatures qui la demandent (MethodBase.Invoke…). Les formats
     // restent ceux de la culture invariante.
-    public class CultureInfo : IFormatProvider
+    public partial class CultureInfo : IFormatProvider, ICloneable
     {
         private readonly string _nom;
         private static readonly CultureInfo s_invariante = new CultureInfo("");
@@ -1557,7 +1557,7 @@ namespace System.Globalization
         }
         public virtual string Name { get { return _nom; } }
         public virtual string TwoLetterISOLanguageName { get { return _nom.Length >= 2 ? _nom.Substring(0, 2) : "iv"; } }
-        public virtual object GetFormat(Type formatType) { return null; }
+        public virtual object GetFormat(Type formatType) { return Format(formatType); }
         public override string ToString() { return _nom; }
     }
 }

@@ -35,9 +35,21 @@ namespace System.Windows.Forms
         NumPad7 = 103, NumPad8 = 104, NumPad9 = 105, Multiply = 106, Add = 107, Separator = 108, Subtract = 109,
         Decimal = 110, Divide = 111,
         F1 = 112, F2 = 113, F3 = 114, F4 = 115, F5 = 116, F6 = 117, F7 = 118, F8 = 119, F9 = 120, F10 = 121,
-        F11 = 122, F12 = 123,
+        F11 = 122, F12 = 123, F13 = 124, F14 = 125, F15 = 126, F16 = 127, F17 = 128, F18 = 129, F19 = 130,
+        F20 = 131, F21 = 132, F22 = 133, F23 = 134, F24 = 135,
         NumLock = 144, Scroll = 145, LShiftKey = 160, RShiftKey = 161, LControlKey = 162, RControlKey = 163,
         LMenu = 164, RMenu = 165,
+        BrowserBack = 166, BrowserForward = 167, BrowserRefresh = 168, BrowserStop = 169, BrowserSearch = 170,
+        BrowserFavorites = 171, BrowserHome = 172, VolumeMute = 173, VolumeDown = 174, VolumeUp = 175,
+        MediaNextTrack = 176, MediaPreviousTrack = 177, MediaStop = 178, MediaPlayPause = 179,
+        LaunchMail = 180, SelectMedia = 181, LaunchApplication1 = 182, LaunchApplication2 = 183,
+        OemSemicolon = 186, Oem1 = 186, Oemplus = 187, Oemcomma = 188, OemMinus = 189, OemPeriod = 190,
+        OemQuestion = 191, Oem2 = 191, Oemtilde = 192, Oem3 = 192, OemOpenBrackets = 219, Oem4 = 219,
+        OemPipe = 220, Oem5 = 220, OemCloseBrackets = 221, Oem6 = 221, OemQuotes = 222, Oem7 = 222, Oem8 = 223,
+        OemBackslash = 226, Oem102 = 226, ProcessKey = 229, Packet = 231, Attn = 246, Crsel = 247, Exsel = 248,
+        EraseEof = 249, Play = 250, Zoom = 251, NoName = 252, Pa1 = 253, OemClear = 254,
+        KanaMode = 21, HanguelMode = 21, HangulMode = 21, JunjaMode = 23, FinalMode = 24, HanjaMode = 25, KanjiMode = 25,
+        IMEConvert = 28, IMENonconvert = 29, IMEAccept = 30, IMEAceept = 30, IMEModeChange = 31, Sleep = 95, XButton1 = 5, XButton2 = 6,
         KeyCode = 0xFFFF, Shift = 0x10000, Control = 0x20000, Alt = 0x40000, Modifiers = unchecked((int)0xFFFF0000)
     }
 
@@ -82,7 +94,7 @@ namespace System.Windows.Forms
 
     // ── Boutons ──
 
-    public class ButtonBase : Control
+    public partial class ButtonBase : Control
     {
         private bool _defaut;
 
@@ -161,6 +173,8 @@ namespace System.Windows.Forms
         private ProgressBarStyle _style = ProgressBarStyle.Blocks;
 
         public ProgressBar() { }
+
+        public virtual bool RightToLeftLayout { get; set; }
 
         protected override Size DefaultSize { get { return new Size(100, 23); } }
 

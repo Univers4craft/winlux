@@ -74,6 +74,12 @@ namespace System.Drawing
             _h = height;
         }
 
+        // Poignée que l'icône possède et détruit (ExtractAssociatedIcon).
+        private Icon(IntPtr handle, int width, int height, bool proprietaire) : this(handle, width, height)
+        {
+            _proprietaire = proprietaire;
+        }
+
         private static byte[] Lire(Stream stream)
         {
             if (stream == null) throw new ArgumentNullException("stream");
@@ -178,6 +184,26 @@ namespace System.Drawing
             _handle = IntPtr.Zero;
         }
 
+        // Learn « Icon.ToBitmap » : l'icône en Bitmap 32 bits avec alpha,
+        // par notre gdiplus (#733).
+        public Bitmap ToBitmap() { return Bitmap.FromHicon(Handle); }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr ExtractAssociatedIconW(IntPtr instance, System.Text.StringBuilder path, ref short index);
+
+        // Learn « Icon.ExtractAssociatedIcon » : l'icône que le shell montre
+        // pour ce fichier (notre shell32).
+        public static Icon ExtractAssociatedIcon(string filePath)
+        {
+            if (filePath == null) throw new ArgumentNullException("filePath");
+            if (!File.Exists(filePath)) throw new FileNotFoundException(filePath);
+            System.Text.StringBuilder chemin = new System.Text.StringBuilder(Path.GetFullPath(filePath), 260);
+            short index = 0;
+            IntPtr h = ExtractAssociatedIconW(IntPtr.Zero, chemin, ref index);
+            if (h == IntPtr.Zero) return null;
+            return new Icon(h, 32, 32, true);
+        }
+
         public override string ToString() { return "(Icon)"; }
     }
 }
@@ -200,7 +226,7 @@ namespace System.Windows.Forms
 {
     public enum TextDataFormat { Text = 0, UnicodeText = 1, Rtf = 2, Html = 3, CommaSeparatedValue = 4 }
 
-    public sealed class Clipboard
+    public sealed partial class Clipboard
     {
         [DllImport("user32.dll")] private static extern bool OpenClipboard(IntPtr owner);
         [DllImport("user32.dll")] private static extern bool CloseClipboard();

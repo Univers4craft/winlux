@@ -30,6 +30,14 @@ namespace System
         int CompareTo(T other);
     }
 
+    // Learn « OutOfMemoryException » (#733).
+    public class OutOfMemoryException : SystemException
+    {
+        public OutOfMemoryException() : base("Insufficient memory to continue the execution of the program.") { }
+        public OutOfMemoryException(string message) : base(message) { }
+        public OutOfMemoryException(string message, Exception innerException) : base(message, innerException) { }
+    }
+
     public class NotSupportedException : SystemException
     {
         public NotSupportedException() { }

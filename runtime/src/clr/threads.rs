@@ -471,7 +471,11 @@ impl Interpreter {
                 run,
                 with_teb,
             } = launch;
-            if with_teb && crate::process::teb() == 0 {
+            // Un fil neuf hérite de la base GS, donc du TEB, de son créateur :
+            // `teb()` n'y est jamais nul. Il lui faut toujours le sien, sinon
+            // GetCurrentThreadId, la dernière erreur et le TLS sont ceux du
+            // fil principal, et Control.InvokeRequired reste faux (#738).
+            if with_teb {
                 crate::process::init_thread();
             }
             gil_acquire();
