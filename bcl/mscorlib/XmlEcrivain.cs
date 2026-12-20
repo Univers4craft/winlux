@@ -485,6 +485,13 @@ namespace System.Xml
         public override void WriteDocType(string name, string pubid, string sysid, string subset)
         {
             VerifierOuvert();
+            XmlConvert.VerifyName(name);
+            // Les identifiants sont écrits entre guillemets : un guillemet
+            // dedans fermerait la valeur et injecterait du balisage.
+            if (pubid != null && pubid.IndexOf('"') >= 0 || sysid != null && sysid.IndexOf('"') >= 0)
+                throw new ArgumentException("A DOCTYPE public or system identifier cannot contain a double quote.");
+            if (subset != null && subset.IndexOf("]>", StringComparison.Ordinal) >= 0)
+                throw new ArgumentException("A DOCTYPE internal subset cannot contain ']>'.");
             DeclarationAuto();
             RetraitAvantBalisage();
             Ecrire("<!DOCTYPE ");
@@ -502,6 +509,9 @@ namespace System.Xml
         {
             VerifierOuvert();
             if (string.IsNullOrEmpty(localName)) throw new ArgumentException("The empty string '' is not a valid local name.");
+            // Un nom n'est jamais échappé : il doit être un nom XML valide.
+            XmlConvert.VerifyNCName(localName);
+            if (!string.IsNullOrEmpty(prefix)) XmlConvert.VerifyNCName(prefix);
             FermerBalise();
             DeclarationAuto();
             RetraitAvantBalisage();
@@ -560,6 +570,8 @@ namespace System.Xml
             if (!_baliseOuverte) throw new InvalidOperationException("Token StartAttribute in state Content would result in an invalid XML document.");
             if (_dansAttribut) WriteEndAttribute();
             if (localName == null) throw new ArgumentNullException("localName");
+            XmlConvert.VerifyNCName(localName);
+            if (!string.IsNullOrEmpty(prefix)) XmlConvert.VerifyNCName(prefix);
             string p = prefix;
             bool decl = Namespaces && (p == "xmlns" || (string.IsNullOrEmpty(p) && localName == "xmlns") || ns == XmlNamespaceManager.NsXmlns);
             if (decl)
@@ -755,6 +767,9 @@ namespace System.Xml
         {
             VerifierOuvert();
             if (string.IsNullOrEmpty(name)) throw new ArgumentException("The empty string '' is not a valid name.");
+            XmlConvert.VerifyNCName(name);
+            if (text != null && text.IndexOf("?>", StringComparison.Ordinal) >= 0)
+                throw new ArgumentException("Cannot have '?>' inside an XML processing instruction.");
             FermerBalise();
             if (string.Equals(name, "xml", StringComparison.OrdinalIgnoreCase))
             {

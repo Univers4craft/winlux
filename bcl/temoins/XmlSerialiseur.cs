@@ -125,6 +125,20 @@ static class Program
         }
         catch (InvalidOperationException) { }
 
+        // xsi:type inconnu : refusé, jamais cherché dans l'assembly.
+        try
+        {
+            s.Deserialize(new StringReader("<Reglages xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'><Principale xsi:type='Program'/></Reglages>"));
+            return 24;
+        }
+        catch (InvalidOperationException) { }
+
+        // L'écrivain refuse ce qui sortirait du balisage.
+        XmlWriter xw = XmlWriter.Create(new StringWriter());
+        try { xw.WriteProcessingInstruction("pi", "a ?><x/>"); return 25; } catch (ArgumentException) { }
+        try { xw.WriteStartElement("a b"); return 26; } catch (XmlException) { } catch (ArgumentException) { }
+        try { xw.WriteDocType("r", null, "a\" x=\"", null); return 27; } catch (ArgumentException) { }
+
         return 200;
     }
 }

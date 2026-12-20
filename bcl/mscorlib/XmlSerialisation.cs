@@ -792,7 +792,11 @@ namespace System.Xml.Serialization
             }
         }
 
-        private static Type TypeXsi(XmlReader r, Type declare)
+        // xsi:type ne désigne qu'un type connu d'avance : le type déclaré,
+        // les types simples, ceux des [XmlInclude] du type déclaré et de ses
+        // bases, et les extraTypes du constructeur. Un autre nom est refusé :
+        // le document ne choisit jamais la classe instanciée.
+        private Type TypeXsi(XmlReader r, Type declare)
         {
             string xt = r.GetAttribute("type", NsXsi);
             if (string.IsNullOrEmpty(xt)) return declare;
@@ -809,13 +813,20 @@ namespace System.Xml.Serialization
                 case "decimal": return typeof(decimal);
                 case "dateTime": return typeof(DateTime);
             }
-            if (declare != null && declare.Assembly != null)
+            if (declare != null && NomDeType(declare) == local) return declare;
+            List<Type> permis = new List<Type>(_autres);
+            for (Type b = declare; b != null && b != typeof(object); b = b.BaseType)
             {
-                Type[] tous = declare.Assembly.GetTypes();
-                for (int i = 0; i < tous.Length; i++)
-                    if (tous[i].Name == local && declare.IsAssignableFrom(tous[i])) return tous[i];
+                object[] inc = b.GetCustomAttributes(typeof(XmlIncludeAttribute), false);
+                for (int i = 0; i < inc.Length; i++)
+                {
+                    Type t = ((XmlIncludeAttribute)inc[i]).Type;
+                    if (t != null) permis.Add(t);
+                }
             }
-            return declare;
+            for (int i = 0; i < permis.Count; i++)
+                if (NomDeType(permis[i]) == local && (declare == null || declare.IsAssignableFrom(permis[i]))) return permis[i];
+            throw new InvalidOperationException(string.Concat("The specified type was not recognized: name='", local, "'."));
         }
 
         // Le lecteur est sur l'élément ; il en ressort après sa fin.
