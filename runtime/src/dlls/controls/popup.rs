@@ -611,10 +611,16 @@ unsafe fn finish(menu: usize, flags: u32, owner: usize, picked: u32) -> u32 {
 
 fn paint_level(hwnd: usize) {
     let Some((items, rows, sel, width, menu, owner)) = STACK.with(|s| {
-        s.borrow()
-            .iter()
-            .find(|l| l.hwnd == hwnd)
-            .map(|l| (l.items.clone(), l.rows.clone(), l.sel, l.width, l.menu, l.owner))
+        s.borrow().iter().find(|l| l.hwnd == hwnd).map(|l| {
+            (
+                l.items.clone(),
+                l.rows.clone(),
+                l.sel,
+                l.width,
+                l.menu,
+                l.owner,
+            )
+        })
     }) else {
         return;
     };
