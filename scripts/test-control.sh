@@ -22,7 +22,7 @@ esac
 MOCK
 cat > "$work/bin/wpctl" <<'MOCK'
 #!/bin/sh
-case "$1" in get-volume) echo 'Volume: 0.45' ;; *) printf 'wpctl %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG" ;; esac
+case "$1" in get-volume) echo 'Volume: 0.45' ;; inspect) printf '%b' "${WINLUX_TEST_SOURCE:-}" ;; *) printf 'wpctl %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG" ;; esac
 MOCK
 cat > "$work/bin/setxkbmap" <<'MOCK'
 #!/bin/sh
@@ -87,6 +87,11 @@ printf 'rootfs / rootfs rw 0 0\n' > "$work/root/proc/mounts"
 control status
 grep -q '^persistent=0$' "$work/root/run/winlux/control.txt"
 grep -q '^audio=Volume: 0.45$' "$work/root/run/winlux/control.txt"
+# Micro par défaut (#783) : le moniteur de la sortie factice n'est pas un micro.
+WINLUX_TEST_SOURCE='id 34, type PipeWire:Interface:Node\n  * media.class = "Audio/Sink"\n  * node.description = "Dummy Output"\n' control status
+grep -qx 'microphone=Aucun micro détecté' "$work/root/run/winlux/control.txt"
+WINLUX_TEST_SOURCE='id 51, type PipeWire:Interface:Node\n  * media.class = "Audio/Source"\n  * node.description = "Micro USB"\n' control status
+grep -qx 'microphone=Micro USB' "$work/root/run/winlux/control.txt"
 control keyboard-us
 control mouse-fast
 grep -qx 'MOUSE_SPEED=75' "$work/root/etc/winlux/input.conf"

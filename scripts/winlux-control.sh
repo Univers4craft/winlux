@@ -278,11 +278,18 @@ status() {
         done
         printf 'cameras=%s\n' "$cams"
         printf 'microphone='
-        if have wpctl && mic=$(wpctl inspect @DEFAULT_AUDIO_SOURCE@ 2>/dev/null | sed -n '/.*node.description = "\(.*\)".*/{s//\1/p;q;}') && test -n "$mic"; then
+        # Sans vraie entrée, la source par défaut de PipeWire est le moniteur
+        # d'une sortie (« Dummy Output ») : ce n'est pas un micro (#783).
+        mic=
+        if have wpctl && source=$(wpctl inspect @DEFAULT_AUDIO_SOURCE@ 2>/dev/null) \
+            && printf '%s\n' "$source" | grep -q 'media.class = "Audio/Source'; then
+            mic=$(printf '%s\n' "$source" | sed -n '/.*node.description = "\(.*\)".*/{s//\1/p;q;}')
+        fi
+        if test -n "$mic"; then
             printf '%s\n' "$mic"
         elif test -r "$root/proc/asound/pcm" && grep -q 'capture' "$root/proc/asound/pcm"; then
             grep 'capture' "$root/proc/asound/pcm" | head -n 1 | cut -d: -f3 | sed 's/^ *//'
-        else printf 'Aucun micro detecte\n'; fi
+        else printf 'Aucun micro détecté\n'; fi
         bluetooth="$run/bluetooth.txt"
         # Sans adaptateur, l'état « absent » déjà publié reste vrai : le relevé
         # périodique ne relance pas winlux-bluetooth pour rien.
