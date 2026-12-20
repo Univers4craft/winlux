@@ -105,6 +105,43 @@ fn socket_pair() -> Option<(OwnedFd, OwnedFd)> {
     unsafe { Some((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))) }
 }
 
+/// Handles des tubes nommés, avec leur nom, quand la trace d'API vise
+/// `namedpipe` : leurs lectures et écritures y sont notées (#653).
+fn watch_list() -> &'static Mutex<HashMap<usize, String>> {
+    static W: std::sync::OnceLock<Mutex<HashMap<usize, String>>> = std::sync::OnceLock::new();
+    W.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn watching() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let mut on = false;
+        crate::thunks::api_topic("namedpipe", format_args!("named pipe I/O notes on"));
+        if let Ok(v) = std::env::var("WINLUX_APITRACE") {
+            let v = v.to_ascii_lowercase();
+            on = v.is_empty() || v == "1" || v.split(',').any(|w| !w.is_empty() && "namedpipe".contains(w.trim()));
+        }
+        on
+    })
+}
+
+fn watch(h: usize, label: String) {
+    if watching() {
+        crate::dlls::lock(watch_list()).insert(h, label);
+    }
+}
+
+/// Note d'une lecture ou écriture sur un tube nommé suivi.
+pub(crate) fn note_io(h: usize, what: std::fmt::Arguments) {
+    if !watching() {
+        return;
+    }
+    let Some(label) = crate::dlls::lock(watch_list()).get(&h).cloned() else {
+        return;
+    };
+    crate::thunks::api_topic("namedpipe", format_args!("{label} {h:#x}: {what}"));
+}
+
 /// `CreateNamedPipe` : nouvelle instance du tube `name`.
 pub(crate) fn create(
     path: &str,
@@ -152,6 +189,7 @@ pub(crate) fn create(
     remote::mark(&name, h, default_timeout);
     crate::trace!("CreateNamedPipe({name}) = {h:#x}");
     crate::thunks::api_topic("namedpipe", format_args!("CreateNamedPipe({name}) = {h:#x}"));
+    watch(h, format!("server {name}"));
     h
 }
 
@@ -208,6 +246,7 @@ pub(crate) fn open_client(name: &str, flags: u32) -> usize {
     reg.changed.notify_all();
     crate::trace!("CreateFile(tube {name}) = {h:#x}");
     crate::thunks::api_topic("namedpipe", format_args!("CreateFile(pipe {name}) = {h:#x}"));
+    watch(h, format!("client {name}"));
     crate::process::set_last_error(0);
     h
 }

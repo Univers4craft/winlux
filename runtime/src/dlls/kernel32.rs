@@ -200,6 +200,10 @@ impl IoOperation {
     /// Résultat noté : l'OVERLAPPED n'est plus « en cours » pour une
     /// nouvelle opération (Internal déjà écrit par l'appelant).
     fn note_result(&self, bytes: u32, error: u32) {
+        crate::dlls::named_pipes::note_io(
+            self.file_handle,
+            format_args!("overlapped I/O done: {bytes} bytes, error {error}"),
+        );
         let mut state = lock(&self.state);
         state.bytes = bytes;
         state.error = error;
@@ -2256,6 +2260,25 @@ pub unsafe extern "win64" fn write_file(
     written: *mut u32,
     ov: usize,
 ) -> i32 {
+    let r = write_file_inner(h, buf, len, written, ov);
+    crate::dlls::named_pipes::note_io(
+        h,
+        format_args!(
+            "WriteFile({len}, overlapped {}) = {r}, {} bytes, error {}",
+            ov != 0,
+            if written.is_null() { 0 } else { *written },
+            if r == 0 { crate::process::last_error() } else { 0 }
+        ),
+    );
+    r
+}
+unsafe fn write_file_inner(
+    h: usize,
+    buf: *const u8,
+    len: u32,
+    written: *mut u32,
+    ov: usize,
+) -> i32 {
     let h = canon_std(h);
     if !written.is_null() {
         *written = 0;
@@ -2330,6 +2353,25 @@ pub unsafe extern "win64" fn write_file(
     }
 }
 pub unsafe extern "win64" fn read_file(
+    h: usize,
+    buf: *mut u8,
+    len: u32,
+    read: *mut u32,
+    ov: usize,
+) -> i32 {
+    let r = read_file_inner(h, buf, len, read, ov);
+    crate::dlls::named_pipes::note_io(
+        h,
+        format_args!(
+            "ReadFile({len}, overlapped {}) = {r}, {} bytes, error {}",
+            ov != 0,
+            if read.is_null() { 0 } else { *read },
+            if r == 0 { crate::process::last_error() } else { 0 }
+        ),
+    );
+    r
+}
+unsafe fn read_file_inner(
     h: usize,
     buf: *mut u8,
     len: u32,
