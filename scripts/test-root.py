@@ -34,6 +34,18 @@ check(control(["volume-up"]) is None, "le son reste dans la session")
 check(control(["keyboard-fr;reboot"]) is None, "action composée refusée")
 check(control(["tz-Europe/Paris\nx"]) is None, "retour à la ligne refusé")
 check(control(["anything"]) is None, "action inconnue refusée")
+# Contrôle de compte d'utilisateur : ce qui est annoncé (#790).
+subject = lib["elevation_subject"]
+saved_app = os.environ.pop("WINLUX_ROOT_APP", None)
+check(subject("control", ["theme-dark"]) == ["--app", "Paramètres Winlux"], "Paramètres pour winlux-control")
+check(subject("exec", ["winlux-wifi", "connect", "x"]) == ["--app", "Paramètres Winlux"], "outil winlux-* = Paramètres")
+check(subject("exec", ["apt-get", "install", "-y", "--", "/tmp/a b.deb"])
+      == ["--command", "apt-get install -y -- '/tmp/a b.deb'"], "commande tapée montrée telle quelle")
+os.environ["WINLUX_ROOT_APP"] = "Store Winlux"
+check(subject("exec", ["apt-get", "install", "gimp"]) == ["--app", "Store Winlux"], "outil Winlux nommé")
+os.environ.pop("WINLUX_ROOT_APP")
+if saved_app is not None:
+    os.environ["WINLUX_ROOT_APP"] = saved_app
 apt = lib["exec_level"]
 check(apt(["apt-get", "-y", "-q", "-o", "DPkg::Lock::Timeout=120", "-o", "APT::Status-Fd=5",
            "install", "--no-install-recommends", "--", "gimp"]) == "admin", "installation APT")
