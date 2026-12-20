@@ -1196,7 +1196,17 @@ pub unsafe fn call_wndproc(
             "winlux[fenetre] message {hwnd:#x} {msg:#06x} wparam={wparam:#x} lparam={lparam:#x}"
         );
     }
-    f(hwnd, msg, wparam, lparam)
+    let Some(seuil) = crate::dlls::user32::msg_timing() else {
+        return f(hwnd, msg, wparam, lparam);
+    };
+    let debut = crate::dlls::user32::monotonic_secs();
+    let r = f(hwnd, msg, wparam, lparam);
+    let ms = (crate::dlls::user32::monotonic_secs() - debut) * 1000.0;
+    if ms >= seuil {
+        let classe = window_class(hwnd).unwrap_or_default();
+        eprintln!("winlux[temps] {hwnd:#x} ({classe}) message {msg:#06x} {ms:.1} ms @{debut:.6}");
+    }
+    r
 }
 
 // ---------- Dessin : HDC, objets GDI, commandes ----------
@@ -2288,6 +2298,159 @@ fn set_low_depth_color(bytes: &mut [u8], bit_count: u16, row_start: usize, x: us
     *b = (*b & !mask) | ((index << shift) & mask);
 }
 
+/// Remplissage et copie d'image en mode SRCCOPY dans une bitmap mémoire,
+/// ligne par ligne : Notepad++ et Scintilla préparent toute leur zone
+/// client dans un DC mémoire à chaque agrandissement, et le passage pixel
+/// par pixel (lecture, opération, écriture) coûtait une dizaine de
+/// millisecondes pour 800 000 pixels. `None` : cas laissé au chemin
+/// général (autre opération, DIB de moins de 24 bits).
+#[allow(clippy::too_many_arguments)]
+fn fast_bitmap_copy(
+    cmd: &DrawCmd,
+    width: usize,
+    height: usize,
+    pixels: &mut [u32],
+    dib_bits: &mut Option<DibBits>,
+    dib_bit_count: u16,
+    dib_stride: usize,
+    top_down: bool,
+) -> Option<bool> {
+    // Rectangle arrondi : chaque ligne est un seul segment plein, borné par
+    // le même test que le chemin général ; seules les lignes des coins
+    // demandent un calcul. Le corps des onglets (toute la zone client chez
+    // Notepad++) coûtait sinon 6 à 8 ms en mémoire.
+    if let DrawCmd::RoundRect {
+        rect,
+        color,
+        rx,
+        ry,
+    } = cmd
+    {
+        let w = rect.width();
+        let h = rect.height();
+        if w <= 0 || h <= 0 {
+            return Some(true);
+        }
+        let rxf = (*rx).min(w / 2).max(0) as f64;
+        let ryf = (*ry).min(h / 2).max(0) as f64;
+        let (wf, hf) = (w as f64, h as f64);
+        let inside = |lx: f64, ly: f64| {
+            let corner = |dx: f64, dy: f64| dx * dx + dy * dy <= 1.0;
+            if lx < rxf && ly < ryf {
+                corner((rxf - lx) / rxf, (ryf - ly) / ryf)
+            } else if lx > wf - rxf && ly < ryf {
+                corner((lx - (wf - rxf)) / rxf, (ryf - ly) / ryf)
+            } else if lx < rxf && ly > hf - ryf {
+                corner((rxf - lx) / rxf, (ly - (hf - ryf)) / ryf)
+            } else if lx > wf - rxf && ly > hf - ryf {
+                corner((lx - (wf - rxf)) / rxf, (ly - (hf - ryf)) / ryf)
+            } else {
+                true
+            }
+        };
+        let x_min = rect.left.max(0);
+        let x_max = rect.right.min(width as i32);
+        let y_min = rect.top.max(0);
+        let y_max = rect.bottom.min(height as i32);
+        let mut ok = true;
+        for y in y_min..y_max {
+            let ly = (y - rect.top) as f64;
+            let mut a = x_min;
+            while a < x_max && !inside((a - rect.left) as f64, ly) {
+                a += 1;
+            }
+            let mut b = x_max;
+            while b > a && !inside((b - 1 - rect.left) as f64, ly) {
+                b -= 1;
+            }
+            if a < b {
+                let span = DrawCmd::FillRect {
+                    rect: Rect {
+                        left: a,
+                        top: y,
+                        right: b,
+                        bottom: y + 1,
+                    },
+                    color: *color,
+                };
+                ok &= fast_bitmap_copy(
+                    &span,
+                    width,
+                    height,
+                    pixels,
+                    dib_bits,
+                    dib_bit_count,
+                    dib_stride,
+                    top_down,
+                )?;
+            }
+        }
+        return Some(ok);
+    }
+    let (rect, fill, source) = match cmd {
+        DrawCmd::FillRect { rect, color } => (*rect, *color, None),
+        DrawCmd::Bitmap {
+            rect,
+            pixels: source,
+            rop: RasterOp::Copy,
+        } => {
+            let sw = rect.width().max(0) as usize;
+            let sh = rect.height().max(0) as usize;
+            if sw.checked_mul(sh)? > source.len() {
+                return Some(false);
+            }
+            (*rect, 0, Some((source, sw)))
+        }
+        _ => return None,
+    };
+    if dib_bits.is_some() && dib_bit_count < 24 {
+        return None;
+    }
+    if pixels.len() < width.checked_mul(height)? {
+        return None;
+    }
+    let x0 = rect.left.max(0);
+    let x1 = rect.right.min(width as i32);
+    let y0 = rect.top.max(0);
+    let y1 = rect.bottom.min(height as i32);
+    if x0 >= x1 || y0 >= y1 {
+        return Some(true);
+    }
+    let (x0, x1) = (x0 as usize, x1 as usize);
+    let bytes_per_pixel = (dib_bit_count / 8) as usize;
+    for y in y0 as usize..y1 as usize {
+        let row = if top_down { y } else { height - 1 - y };
+        let line = &mut pixels[row * width + x0..row * width + x1];
+        match source {
+            None => line.fill(fill),
+            Some((source, sw)) => {
+                let sy = (y as i32 - rect.top) as usize;
+                let sx = (x0 as i32 - rect.left) as usize;
+                line.copy_from_slice(&source[sy * sw + sx..sy * sw + sx + (x1 - x0)]);
+            }
+        }
+        if let Some(bytes) = dib_bits.as_mut() {
+            let start = row * dib_stride + x0 * bytes_per_pixel;
+            let end = start + (x1 - x0) * bytes_per_pixel;
+            if end > bytes.len() {
+                return Some(false);
+            }
+            for (out, &color) in bytes[start..end]
+                .chunks_exact_mut(bytes_per_pixel)
+                .zip(line.iter())
+            {
+                out[0] = ((color >> 16) & 0xFF) as u8;
+                out[1] = ((color >> 8) & 0xFF) as u8;
+                out[2] = (color & 0xFF) as u8;
+                if bytes_per_pixel == 4 {
+                    out[3] = 0;
+                }
+            }
+        }
+    }
+    Some(true)
+}
+
 fn set_bitmap_color(
     width: usize,
     height: usize,
@@ -2520,6 +2683,31 @@ pub fn bitmap_snapshot(hdc: usize, rect: Rect) -> Option<BitmapSnapshot> {
         return None;
     };
     let mut copy = vec![0; count];
+    // Bitmap sans DIB : `pixels` fait foi, copie ligne par ligne.
+    if dib_bits.is_none() && pixels.len() >= bitmap_width.saturating_mul(*bitmap_height) {
+        let x0 = (rect.left as i64).clamp(0, *bitmap_width as i64) as usize;
+        let x1 = (rect.right as i64).clamp(0, *bitmap_width as i64) as usize;
+        for y in 0..height {
+            let sy = rect.top as i64 + y as i64;
+            if sy < 0 || sy >= *bitmap_height as i64 || x0 >= x1 {
+                continue;
+            }
+            let sy = sy as usize;
+            let row = if *top_down {
+                sy
+            } else {
+                *bitmap_height - 1 - sy
+            };
+            let dx = (x0 as i64 - rect.left as i64) as usize;
+            copy[y * width + dx..y * width + dx + (x1 - x0)]
+                .copy_from_slice(&pixels[row * bitmap_width + x0..row * bitmap_width + x1]);
+        }
+        return Some(BitmapSnapshot {
+            width,
+            height,
+            pixels: copy,
+        });
+    }
     for y in 0..height {
         let sy = rect.top as i64 + y as i64;
         if sy < 0 || sy >= *bitmap_height as i64 {
@@ -2895,8 +3083,19 @@ pub fn record(hdc: usize, cmd: DrawCmd) -> bool {
             return false;
         }
         let mut ok = true;
+        let seuil = crate::dlls::user32::msg_timing();
         for cmd in &cmds {
+            let debut = crate::dlls::user32::monotonic_secs();
             ok &= draw_to_bitmap(bitmap, cmd);
+            if let Some(seuil) = seuil {
+                let ms = (crate::dlls::user32::monotonic_secs() - debut) * 1000.0;
+                if ms >= seuil {
+                    eprintln!(
+                        "winlux[temps]   en mémoire {} {ms:.1} ms",
+                        draw_cmd_kind(cmd)
+                    );
+                }
+            }
         }
         return ok;
     }
@@ -2970,6 +3169,18 @@ fn draw_to_bitmap(handle: usize, cmd: &DrawCmd) -> bool {
         return false;
     };
     let bounds = Rect::from_size(0, 0, *width as i32, *height as i32);
+    if let Some(done) = fast_bitmap_copy(
+        cmd,
+        *width,
+        *height,
+        pixels,
+        dib_bits,
+        *dib_bit_count,
+        *dib_stride,
+        *top_down,
+    ) {
+        return done;
+    }
     let mut put = |x: i32, y: i32, source: u32, rop: RasterOp| {
         if x >= 0 && y >= 0 && x < bounds.right && y < bounds.bottom {
             let old = bitmap_color_at(
@@ -4484,6 +4695,9 @@ pub const FRAME_TOOL: u8 = 3;
 /// (barre de titre sans WS_THICKFRAME ni WS_MAXIMIZEBOX, #3011) : le
 /// gestionnaire ne lui pose pas de poignée, son bas est plus fin (#3222).
 pub const FRAME_FIXED: u8 = 4;
+/// Palette (fenêtre outil) sans WS_THICKFRAME : barre de titre d'outil et,
+/// comme FRAME_FIXED, pas de poignée en bas.
+pub const FRAME_TOOL_FIXED: u8 = 5;
 
 /// Fenêtres en cours de destruction : encore dans la table (IsWindow,
 /// GetWindowThreadProcessId…) jusqu'après leur WM_NCDESTROY, comme sous
@@ -5663,6 +5877,32 @@ pub fn set_window_ex_style(hwnd: usize, ex_style: u32) -> Option<u32> {
 }
 
 /// Nom de classe d'une fenêtre.
+/// Nature d'une commande GDI, pour les journaux de `WINLUX_MSG_TIMING`.
+pub fn draw_cmd_kind(cmd: &DrawCmd) -> String {
+    match cmd {
+        DrawCmd::FillRect { rect, .. } => format!("FillRect {}x{}", rect.width(), rect.height()),
+        DrawCmd::FrameRect { .. } => "FrameRect".to_string(),
+        DrawCmd::Ellipse { .. } => "Ellipse".to_string(),
+        DrawCmd::PatternRect { rect, rop, .. } => {
+            format!("PatternRect {}x{} {rop:?}", rect.width(), rect.height())
+        }
+        DrawCmd::Text { text, .. } => {
+            format!("Text {:?}", text.chars().take(30).collect::<String>())
+        }
+        DrawCmd::Blit {
+            source,
+            destination,
+            stretch,
+            ..
+        } => format!("Blit {source:?} -> {destination:?} etire {stretch}"),
+        DrawCmd::Bitmap { rect, rop, .. } => {
+            format!("Bitmap {}x{} {rop:?}", rect.width(), rect.height())
+        }
+        DrawCmd::Line { .. } => "Line".to_string(),
+        DrawCmd::RoundRect { .. } => "RoundRect".to_string(),
+    }
+}
+
 pub fn window_class(hwnd: usize) -> Option<String> {
     let own = lock(windows()).get(&hwnd).map(|w| w.class.clone());
     own.or_else(|| super::gui_shared::foreign_named(hwnd).map(|l| l.class))
@@ -7737,6 +7977,109 @@ pub fn take_raw_mouse() -> (i32, i32, i32, [bool; 8]) {
 
 #[cfg(test)]
 mod tests_survol {
+
+    /// #29 : remplissage, copie et rectangle arrondi en mémoire passent par
+    /// des copies ligne par ligne ; le résultat doit rester celui du test
+    /// pixel par pixel d'origine, débordements compris.
+    #[test]
+    fn dessin_en_memoire_ligne_par_ligne_29() {
+        use super::*;
+        let (w, h) = (23usize, 13usize);
+        let bmp = create_compatible_bitmap(w as i32, h as i32).unwrap();
+        let mut want = vec![0u32; w * h];
+        assert!(draw_to_bitmap(
+            bmp,
+            &DrawCmd::FillRect {
+                rect: Rect {
+                    left: -3,
+                    top: 2,
+                    right: 9,
+                    bottom: 40
+                },
+                color: 0x11,
+            }
+        ));
+        for y in 2..h {
+            for x in 0..9 {
+                want[y * w + x] = 0x11;
+            }
+        }
+        let src: Vec<u32> = (0..6 * 4).map(|i| 0x100 + i).collect();
+        assert!(draw_to_bitmap(
+            bmp,
+            &DrawCmd::Bitmap {
+                rect: Rect {
+                    left: 20,
+                    top: -1,
+                    right: 26,
+                    bottom: 3
+                },
+                pixels: src.clone(),
+                rop: RasterOp::Copy,
+            }
+        ));
+        for y in 0..3usize {
+            for x in 20..w {
+                want[y * w + x] = src[(y + 1) * 6 + (x - 20)];
+            }
+        }
+        let r = Rect {
+            left: 1,
+            top: 1,
+            right: 18,
+            bottom: 12,
+        };
+        assert!(draw_to_bitmap(
+            bmp,
+            &DrawCmd::RoundRect {
+                rect: r,
+                color: 0x22,
+                rx: 5,
+                ry: 4
+            }
+        ));
+        let (rw, rh) = (r.width() as f64, r.height() as f64);
+        let (rx, ry) = (5.0f64, 4.0f64);
+        for y in r.top..r.bottom {
+            for x in r.left..r.right {
+                let (lx, ly) = ((x - r.left) as f64, (y - r.top) as f64);
+                let c = |dx: f64, dy: f64| dx * dx + dy * dy <= 1.0;
+                let inside = if lx < rx && ly < ry {
+                    c((rx - lx) / rx, (ry - ly) / ry)
+                } else if lx > rw - rx && ly < ry {
+                    c((lx - (rw - rx)) / rx, (ry - ly) / ry)
+                } else if lx < rx && ly > rh - ry {
+                    c((rx - lx) / rx, (ly - (rh - ry)) / ry)
+                } else if lx > rw - rx && ly > rh - ry {
+                    c((lx - (rw - rx)) / rx, (ly - (rh - ry)) / ry)
+                } else {
+                    true
+                };
+                if inside {
+                    want[y as usize * w + x as usize] = 0x22;
+                }
+            }
+        }
+        let (_, _, got, _) = bitmap_pixels(bmp).unwrap();
+        let got: Vec<u32> = got.iter().map(|p| p & 0x00FF_FFFF).collect();
+        assert_eq!(got, want);
+        let dc = crate::dlls::gdi32::create_compatible_dc(0);
+        crate::dlls::gdi32::select_object(dc, bmp);
+        let snap = bitmap_snapshot(
+            dc,
+            Rect {
+                left: 18,
+                top: 0,
+                right: 25,
+                bottom: 2,
+            },
+        )
+        .unwrap()
+        .pixels;
+        assert_eq!(snap[2], want[20]);
+        assert_eq!(snap[5], 0, "hors de la bitmap");
+        assert_eq!(snap[7 + 4], want[w + 22]);
+    }
 
     /// #2046 : ordre Z commun à tous les processus, d'après le gestionnaire
     /// de fenêtres ; puis nos fenêtres non gérées, puis celles des autres.
