@@ -27,6 +27,7 @@
 - [ ] **Centre de réglages rapides plus complet** (#12) : réseau, volume, batterie, luminosité et « Ethernet virtuel » livrés ; reste un vrai panneau (tuiles et curseurs, Windows+A) à la place de la liste de boutons.
 
 
+- [x] `/root` is private again (#228): the image created it 0755 with `mkdir -p`, so every account could list root's files. The build sets 0700 and `BASE_MODES` (version 4) fixes installed systems at the next boot after the update. Found in the VM stress run (security part). Test: `scripts/test-su-sudo.py`.
 ### État actuel
 
 - [x] Installed-disk boot menu entries are read-only (Forgejo #237, found by the 2026-12-19 VM campaign): pressing `e` let anyone add `init=/bin/sh` to the kernel line and get a root shell. `set superusers` names an account with no password, so the entry editor and the GRUB console refuse everyone, and `--unrestricted` keeps every entry bootable. Written by the installer, `install.sh` and Reset this PC; `winlux-boot-menu.sh` locks existing installs unless `/etc/winlux/grub-unlocked` exists. Checked in the test VM (editor and console refused, desktop boots). Test: `scripts/test-grub-locked.py`.

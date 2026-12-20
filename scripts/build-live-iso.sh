@@ -214,6 +214,9 @@ done
 cp "$root/integration/winlux-installer.desktop" "$stage/usr/share/applications/winlux-installer.desktop"
 cp "$root/integration/winlux-migrate.desktop" "$stage/usr/share/applications/winlux-migrate.desktop"
 mkdir -p "$stage/root/Bureau"
+# Comme sur Ubuntu : le dossier de root n'est lisible que par root (mkdir -p
+# le créait en 0755, lisible par tous les comptes du système installé).
+chmod 700 "$stage/root"
 cp "$root/integration/winlux-installer.desktop" "$stage/root/Bureau/winlux-installer.desktop"
 mkdir -p "$stage/usr/share/winlux"
 printf '%s\n' "${WINLUX_BUILD_VERSION:-$(cat "$root/VERSION")}" >"$stage/usr/share/winlux/version"
