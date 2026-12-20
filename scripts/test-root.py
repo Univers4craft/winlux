@@ -147,6 +147,26 @@ try:
         answer = _json.loads(sock.makefile().readline())
     check(answer.get("ok") is False and log.read_text().splitlines()[-1].endswith("session-switch bob"),
           f"bascule ratée signalée comme ratée : {answer}")
+    # Son propre mot de passe (#763) : un compte standard le change avec
+    # l'actuel, sans administrateur ; un mauvais mot de passe actuel n'exécute rien.
+    def own_password(current, new):
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.connect(str(work / "root.sock"))
+            sock.sendall((_json.dumps({"op": "own-password", "current": current, "password": new}) + "\n").encode())
+            return _json.loads(sock.makefile().readline())
+    before = len(log.read_text().splitlines())
+    answer = own_password("faux", "nouveau")
+    check(answer == {"ok": False, "error": "wrong-password"} and len(log.read_text().splitlines()) == before,
+          f"mot de passe actuel faux : rien n'est changé ({answer})")
+    check(own_password("bob", "a\nb") == {"ok": False}, "retour à la ligne refusé dans le nouveau mot de passe")
+    answer = own_password("bob", "nouveau")
+    check(log.read_text().splitlines()[-1].endswith("account-password bob"),
+          f"compte standard : son mot de passe changé sans administrateur ({answer})")
+    # Par l'action générique, même pendant le délai de grâce : refusé.
+    check(lib["effective_level"]("control", ["account-password", "bob"], 1002, "bob") is None,
+          "account-password sur son propre compte refusé (passe par own-password)")
+    check(lib["effective_level"]("control", ["account-password", "alice"], 1002, "bob") == "admin",
+          "mot de passe d'un autre compte : administrateur")
     # La Boutique : refus d'une commande hors liste, même élevé.
     check(client("exec", "sh", "-c", "id").returncode != 0, "commande quelconque refusée par le serveur")
 finally:

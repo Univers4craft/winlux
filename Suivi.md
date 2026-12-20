@@ -148,6 +148,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Comptes : changer son propre mot de passe demande le mot de passe actuel, vérifié par le relais root (op `own-password`), et plus celui d'un administrateur : un compte standard peut le faire seul, et le délai de grâce de l'élévation ne permet plus de remplacer le mot de passe d'une session laissée ouverte (#763).
 - [x] Suite du 302 : attente de mémoire portée de 30 min à 2 h (#701), pour que plusieurs paquets testés en même temps se passent la main au lieu d'échouer.
 - [x] CI Forgejo : installation.yml, site.yml et wiki.yml suivent aussi `CI_RUNNER` pour leurs jobs ubuntu-latest, comme ci.yml (#544) ; sur GitHub, rien ne change.
 - [x] Test unitaire `codes_d_erreur_des_tubes` instable : il attend que le raccrochage du client soit visible avant de vérifier le code de PeekNamedPipe ; un autre test qui fork sans exec gardait une copie du bout client (#657).
