@@ -711,3 +711,56 @@ mod partie5_684 {
         assert_eq!((code, out.as_str()), (1, ""));
     }
 }
+
+/// Partie 6 (#688) : invite interactive.
+mod partie6_688 {
+    use super::super::prompt::*;
+    use super::super::*;
+
+    #[test]
+    fn codes_de_l_invite() {
+        assert_eq!(render("$P$G", "C:\\Users\\a", 0), "C:\\Users\\a>");
+        assert_eq!(render("$n$q$s$l$b$a$c$f$$x$_y", "D:\\x", 0), "D= <|&()$x\ny");
+        assert_eq!(render("[$+]$p$Gab$H", "C:\\", 2), "[++]C:\\>a");
+        assert_eq!(render("$V", "", 0), "Winlux cmd.exe [Version 10.0.19045]");
+        assert_eq!(render("fin$", "", 0), "fin");
+    }
+
+    #[test]
+    fn suite_de_ligne() {
+        assert_eq!(needs_more("echo a^\r\n"), Some("echo a".into()));
+        assert_eq!(needs_more("echo a^^\n"), None);
+        assert_eq!(needs_more("if 1==1 (\n"), Some("if 1==1 (\n".into()));
+        assert_eq!(needs_more("(echo a)\n"), None);
+        assert_eq!(needs_more("echo \"(\"\n"), None);
+    }
+
+    fn session(input: &str) -> (i32, String) {
+        let mut sh = Shell::new(true);
+        let mut out = Vec::new();
+        let mut inp = std::io::Cursor::new(input.as_bytes().to_vec());
+        let code = interactive(&mut sh, &mut inp, &mut out, true, false);
+        (code, String::from_utf8_lossy(&out).into_owned())
+    }
+
+    #[test]
+    fn session_redirigee() {
+        let (code, out) = session("prompt 688$G\r\necho un\r\n(\r\necho deux\r\n)\r\necho a^\r\nb\r\nexit 3\r\necho jamais\r\n");
+        std::env::remove_var("PROMPT");
+        assert_eq!(code, 3);
+        let cwd = crate::paths::to_windows(&std::env::current_dir().unwrap());
+        assert_eq!(
+            out,
+            format!(
+                "{BANNER}\n{cwd}>prompt 688$G\n\n688>echo un\nun\n\n688>(\nMore? echo deux\nMore? )\ndeux\n\n688>echo a^\nMore? b\nab\n\n688>exit 3\n"
+            )
+        );
+    }
+
+    #[test]
+    fn echo_off_masque_l_invite() {
+        let (code, out) = session("@echo off\necho x\n");
+        assert_eq!(code, 0);
+        assert!(out.ends_with(">@echo off\nx\n"), "{out}");
+    }
+}

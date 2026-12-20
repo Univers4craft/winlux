@@ -24,6 +24,7 @@ use std::process::Command;
 pub mod batch;
 pub mod builtins;
 pub mod parse;
+pub mod prompt;
 pub mod vars;
 
 /// Code rendu quand la commande n'est ni interne ni un programme trouvé.
@@ -1601,26 +1602,71 @@ pub fn main(args: &[String]) -> i32 {
     if opts.mode == Mode::RunAndExit {
         return shell.errorlevel;
     }
-    // `/k` ou sans option : lire les commandes ligne à ligne jusqu'à la fin
-    // de l'entrée ou `exit`. L'invite complète vient avec la partie 6.
+    // `/k` ou sans option : invite interactive (partie 6, #688).
     let stdin = std::io::stdin();
-    let interactive = unsafe { libc::isatty(0) } == 1;
+    let mut input = stdin.lock();
+    let tty = unsafe { libc::isatty(0) } == 1;
+    if tty {
+        prompt::keep_alive_on_interrupt();
+    }
+    interactive(&mut shell, &mut input, &mut stdout.lock(), opts.mode == Mode::Interactive, tty)
+}
+
+/// Boucle de l'invite : lit les commandes jusqu'à la fin de l'entrée ou
+/// `exit`. Sur un terminal, celui-ci affiche la frappe ; sur une entrée
+/// redirigée, la commande lue suit l'invite, pour qu'un journal montre ce
+/// qui a tourné.
+pub fn interactive(
+    shell: &mut Shell,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    banner: bool,
+    tty: bool,
+) -> i32 {
+    if banner {
+        let _ = write!(out, "{}", prompt::BANNER);
+    }
     let mut line = String::new();
     loop {
-        if interactive {
+        if shell.echo {
             let cwd = std::env::current_dir()
                 .map(|d| crate::paths::to_windows(&d))
                 .unwrap_or_default();
-            let mut out = stdout.lock();
-            let _ = write!(out, "{cwd}>");
+            let spec = std::env::var("PROMPT")
+                .ok()
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| prompt::DEFAULT.to_string());
+            let _ = write!(out, "\n{}", prompt::render(&spec, &cwd, shell.dir_stack.len()));
             let _ = out.flush();
         }
-        line.clear();
-        match stdin.lock().read_line(&mut line) {
-            Ok(0) | Err(_) => return shell.errorlevel,
-            Ok(_) => {}
+        let mut text = String::new();
+        loop {
+            line.clear();
+            match input.read_line(&mut line) {
+                Ok(0) | Err(_) if text.is_empty() => {
+                    if shell.echo && tty {
+                        let _ = writeln!(out);
+                    }
+                    return shell.errorlevel;
+                }
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            if shell.echo && !tty {
+                let _ = writeln!(out, "{}", line.trim_end_matches(['\r', '\n']));
+            }
+            text.push_str(&line);
+            match prompt::needs_more(&text) {
+                Some(kept) => {
+                    text = kept;
+                    let _ = write!(out, "{}", prompt::MORE);
+                    let _ = out.flush();
+                }
+                None => break,
+            }
         }
-        if let Err(ExitRequest(code)) = shell.run_line(&line, &mut stdout.lock()) {
+        let text = text.trim_end_matches(['\r', '\n']);
+        if let Err(ExitRequest(code)) = shell.run_line(text, out) {
             return code;
         }
     }
