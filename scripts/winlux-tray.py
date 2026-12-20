@@ -308,17 +308,53 @@ OVERFLOW_KINDS = (("legacy", "known-legacy-items", "hidden-legacy-items"), ("sni
 OVERFLOW_SKIP = {"nm-applet", "winlux-notify-icon.py", "winlux-notify-icon"}
 
 
+def overflow_store():
+    """Même liste pour la barre de Winlux (winlux-taskbar, #799), sans xfconf."""
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/tray-overflow.json"
+
+
+def _overflow_file():
+    try:
+        data = json.loads(overflow_store().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _overflow_write(prop, values):
+    data = _overflow_file()
+    data[prop] = list(values)
+    path = overflow_store()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + f".{os.getpid()}")
+        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(path)
+    except OSError:
+        pass
+
+
 def _overflow_values(prop):
+    stored = [value for value in _overflow_file().get(prop, []) if isinstance(value, str)]
     try:
         result = subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", f"/plugins/plugin-10/{prop}"],
                                 capture_output=True, text=True, timeout=3)
     except (OSError, subprocess.SubprocessError):
-        return []
+        return stored
     if result.returncode:
-        return []
+        return stored
     lines = result.stdout.splitlines()
     # « Value is an array with N items: » puis une ligne vide, traduits.
-    return [line.strip() for line in lines[2:] if line.strip()] if lines and ":" in lines[0] else [line.strip() for line in lines if line.strip()]
+    values = [line.strip() for line in lines[2:] if line.strip()] if lines and ":" in lines[0] else [line.strip() for line in lines if line.strip()]
+    return values + [value for value in stored if value not in values]
+
+
+def overflow_seen(name, kind="legacy"):
+    """Icône vue par winlux-taskbar : proposée ensuite dans Personnalisation."""
+    known = dict((entry[0], entry[1]) for entry in OVERFLOW_KINDS)[kind]
+    values = [value for value in _overflow_file().get(known, []) if isinstance(value, str)]
+    if name and name not in values:
+        _overflow_write(known, values + [name])
 
 
 def overflow_list():
@@ -337,14 +373,18 @@ def overflow_set(name, hide):
         if name not in _overflow_values(known):
             continue
         values = [value for value in _overflow_values(hidden) if value != name] + ([name] if hide else [])
+        _overflow_write(hidden, values)
         args = ["xfconf-query", "-c", "xfce4-panel", "-p", f"/plugins/plugin-10/{hidden}"]
-        if values:
-            command = args + ["-n", "-a"] + [part for value in values for part in ("-t", "string", "-s", value)]
-            if subprocess.run(command, capture_output=True, timeout=3).returncode:
-                subprocess.run(args + ["-a"] + [part for value in values for part in ("-t", "string", "-s", value)],
-                               capture_output=True, timeout=3)
-        else:
-            subprocess.run(args + ["-r"], capture_output=True, timeout=3)
+        try:
+            if values:
+                command = args + ["-n", "-a"] + [part for value in values for part in ("-t", "string", "-s", value)]
+                if subprocess.run(command, capture_output=True, timeout=3).returncode:
+                    subprocess.run(args + ["-a"] + [part for value in values for part in ("-t", "string", "-s", value)],
+                                   capture_output=True, timeout=3)
+            else:
+                subprocess.run(args + ["-r"], capture_output=True, timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            pass  # barre de Winlux seule : la liste du fichier suffit
         changed = True
     return changed
 
