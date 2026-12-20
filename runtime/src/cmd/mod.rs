@@ -14,11 +14,14 @@
 //!
 //! Les enchaînements (`&`, `&&`, `||`), les redirections, les autres
 //! commandes internes, les fichiers `.bat` et l'invite interactive viennent
-//! dans les parties suivantes (#428).
+//! dans les parties suivantes (#428). Partie 2 (#672) : enchaînements,
+//! blocs, redirections et tubes (module `parse`).
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+pub mod parse;
 
 /// Code rendu quand la commande n'est ni interne ni un programme trouvé.
 pub const NOT_FOUND: i32 = 9009;
@@ -379,6 +382,179 @@ pub struct Shell {
 /// Fin demandée par `exit`.
 pub struct ExitRequest(pub i32);
 
+/// Où va un descripteur standard d'une commande.
+#[derive(Debug)]
+pub enum Stream {
+    /// Celui de cmd.exe lui-même (pour une commande interne : le `out`
+    /// donné à `run_line`).
+    Inherit,
+    File(std::fs::File),
+}
+
+impl Stream {
+    fn dup(&self, fd: i32) -> std::io::Result<Stream> {
+        match self {
+            Stream::File(f) => f.try_clone().map(Stream::File),
+            Stream::Inherit => {
+                // SAFETY: dup d'un descripteur standard ouvert.
+                let n = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+                if n < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                use std::os::fd::FromRawFd;
+                Ok(Stream::File(unsafe { std::fs::File::from_raw_fd(n) }))
+            }
+        }
+    }
+
+    fn stdio(&self) -> std::io::Result<std::process::Stdio> {
+        Ok(match self {
+            Stream::Inherit => std::process::Stdio::inherit(),
+            Stream::File(f) => f.try_clone()?.into(),
+        })
+    }
+}
+
+/// Entrée, sortie et erreur d'une commande.
+#[derive(Debug)]
+pub struct Io {
+    pub streams: [Stream; 3],
+}
+
+impl Io {
+    pub fn inherit() -> Io {
+        Io {
+            streams: [Stream::Inherit, Stream::Inherit, Stream::Inherit],
+        }
+    }
+
+    fn try_clone(&self) -> std::io::Result<Io> {
+        Ok(Io {
+            streams: [
+                self.streams[0].dup(0)?,
+                self.streams[1].dup(1)?,
+                self.streams[2].dup(2)?,
+            ],
+        })
+    }
+
+    /// Hérite de tout, sauf ce qui est déjà un fichier (copié).
+    fn child(&self) -> std::io::Result<Io> {
+        let one = |i: usize| match &self.streams[i] {
+            Stream::Inherit => Ok(Stream::Inherit),
+            Stream::File(f) => f.try_clone().map(Stream::File),
+        };
+        Ok(Io {
+            streams: [one(0)?, one(1)?, one(2)?],
+        })
+    }
+
+    /// Applique les redirections, dans l'ordre écrit.
+    fn redirect(&self, redirs: &[parse::Redir]) -> Result<Io, String> {
+        let mut io = self.child().map_err(|e| e.to_string())?;
+        for r in redirs {
+            let fd = r.fd as usize;
+            if fd > 2 {
+                // Descripteurs 3 à 9 : pas de sens hors des fichiers de
+                // commandes ; ignorés.
+                continue;
+            }
+            let stream = match &r.kind {
+                parse::RedirKind::Dup(src) => {
+                    let src = *src as usize;
+                    if src > 2 {
+                        continue;
+                    }
+                    io.streams[src].dup(src as i32).map_err(|e| e.to_string())?
+                }
+                parse::RedirKind::Read(name) => Stream::File(
+                    std::fs::File::open(redirect_path(name))
+                        .map_err(|_| format!("{name} : fichier introuvable."))?,
+                ),
+                parse::RedirKind::Write(name) | parse::RedirKind::Append(name) => {
+                    let append = matches!(r.kind, parse::RedirKind::Append(_));
+                    let f = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .append(append)
+                        .truncate(!append)
+                        .open(redirect_path(name))
+                        .map_err(|e| format!("{name} : écriture impossible ({e})."))?;
+                    Stream::File(f)
+                }
+            };
+            io.streams[fd] = stream;
+        }
+        Ok(io)
+    }
+}
+
+/// Fichier d'une redirection : `nul` (avec ou sans extension, dans
+/// n'importe quel dossier) est le périphérique nul.
+fn redirect_path(name: &str) -> PathBuf {
+    let base = name.rsplit(['\\', '/']).next().unwrap_or(name);
+    let stem = base.split('.').next().unwrap_or(base);
+    if stem.eq_ignore_ascii_case("nul") {
+        return PathBuf::from("/dev/null");
+    }
+    if name.starts_with('/') {
+        return PathBuf::from(name);
+    }
+    crate::paths::to_linux(name)
+}
+
+/// Commande lancée et pas encore attendue (tubes).
+enum Running {
+    Done(i32),
+    Child {
+        child: std::process::Child,
+        linux: bool,
+    },
+}
+
+impl Running {
+    fn wait(self) -> i32 {
+        match self {
+            Running::Done(code) => code,
+            Running::Child { mut child, linux } => {
+                let pid = child.id();
+                match child.wait() {
+                    Ok(status) if status.code().is_some() => {
+                        if linux {
+                            status.code().unwrap_or(1)
+                        } else {
+                            crate::dlls::kernel32::child_exit_code(pid, status) as i32
+                        }
+                    }
+                    Ok(status) => {
+                        if !linux {
+                            let _ = crate::dlls::kernel32::child_exit_code(pid, status);
+                        }
+                        128 + std::os::unix::process::ExitStatusExt::signal(&status).unwrap_or(0)
+                    }
+                    Err(_) => 1,
+                }
+            }
+        }
+    }
+}
+
+fn write_to(io: &Io, fd: usize, out: &mut dyn Write, text: &str) {
+    match &io.streams[fd] {
+        Stream::File(f) => {
+            let mut f = f;
+            let _ = f.write_all(text.as_bytes());
+        }
+        Stream::Inherit if fd == 2 => {
+            let _ = std::io::stderr().write_all(text.as_bytes());
+        }
+        Stream::Inherit => {
+            let _ = out.write_all(text.as_bytes());
+            let _ = out.flush();
+        }
+    }
+}
+
 impl Shell {
     pub fn new(echo: bool) -> Self {
         Shell {
@@ -391,35 +567,193 @@ impl Shell {
     pub fn run_line(&mut self, line: &str, out: &mut dyn Write) -> Result<(), ExitRequest> {
         let level = self.errorlevel;
         let expanded = expand_vars(line, &|n| env_lookup(n, level));
-        match classify(&expanded) {
-            Action::Nothing => {}
-            Action::Echo(text) => {
-                let _ = writeln!(out, "{}", text.trim_end_matches(['\r', '\n']));
-                let _ = out.flush();
+        match parse::parse(&expanded) {
+            Ok(node) => {
+                self.errorlevel = self.exec(&node, &Io::inherit(), out)?;
             }
-            Action::SetEcho(on) => self.echo = on,
+            Err(parse::SyntaxError(what)) => {
+                eprintln!("{what} : syntaxe de la commande incorrecte.");
+                self.errorlevel = 255;
+            }
+        }
+        Ok(())
+    }
+
+    fn exec(
+        &mut self,
+        node: &parse::Node,
+        io: &Io,
+        out: &mut dyn Write,
+    ) -> Result<i32, ExitRequest> {
+        use parse::Node;
+        match node {
+            Node::Seq(a, b) => {
+                self.errorlevel = self.exec(a, io, out)?;
+                self.exec(b, io, out)
+            }
+            Node::And(a, b) => {
+                let code = self.exec(a, io, out)?;
+                self.errorlevel = code;
+                if code == 0 {
+                    self.exec(b, io, out)
+                } else {
+                    Ok(code)
+                }
+            }
+            Node::Or(a, b) => {
+                let code = self.exec(a, io, out)?;
+                self.errorlevel = code;
+                if code != 0 {
+                    self.exec(b, io, out)
+                } else {
+                    Ok(code)
+                }
+            }
+            Node::Pipe(..) => self.exec_pipe(node, io, out),
+            _ => self.start(node, io, out).map(Running::wait),
+        }
+    }
+
+    /// `a | b | c` : les commandes sont lancées de la dernière à la
+    /// première, chacune écrivant dans le tube que lit la suivante, puis
+    /// attendues ; le code est celui de la dernière.
+    fn exec_pipe(
+        &mut self,
+        node: &parse::Node,
+        io: &Io,
+        out: &mut dyn Write,
+    ) -> Result<i32, ExitRequest> {
+        let mut stages = Vec::new();
+        let mut cur = node;
+        while let parse::Node::Pipe(a, b) = cur {
+            stages.push(&**b);
+            cur = a;
+        }
+        stages.push(cur);
+        let count = stages.len();
+        let mut stdout_for_next: Option<Stream> = None;
+        let mut running = Vec::new();
+        for (i, stage) in stages.into_iter().enumerate() {
+            let Ok(mut stage_io) = io.child() else {
+                return Ok(1);
+            };
+            if let Some(w) = stdout_for_next.take() {
+                stage_io.streams[1] = w;
+            }
+            if i + 1 < count {
+                match std::io::pipe() {
+                    Ok((r, w)) => {
+                        stage_io.streams[0] =
+                            Stream::File(std::fs::File::from(std::os::fd::OwnedFd::from(r)));
+                        stdout_for_next = Some(Stream::File(std::fs::File::from(
+                            std::os::fd::OwnedFd::from(w),
+                        )));
+                    }
+                    Err(e) => {
+                        eprintln!("tube impossible ({e}).");
+                        return Ok(1);
+                    }
+                }
+            }
+            let started = self.start(stage, &stage_io, out);
+            drop(stage_io);
+            running.push(started?);
+        }
+        let mut code = 0;
+        for (i, r) in running.into_iter().enumerate() {
+            let c = r.wait();
+            if i == 0 {
+                code = c;
+            }
+        }
+        Ok(code)
+    }
+
+    /// Lance une commande simple ou un bloc ; un programme n'est pas
+    /// attendu.
+    fn start(
+        &mut self,
+        node: &parse::Node,
+        io: &Io,
+        out: &mut dyn Write,
+    ) -> Result<Running, ExitRequest> {
+        use parse::Node;
+        match node {
+            Node::Group { body, redirs } => {
+                let io = match io.redirect(redirs) {
+                    Ok(io) => io,
+                    Err(msg) => {
+                        eprintln!("{msg}");
+                        return Ok(Running::Done(1));
+                    }
+                };
+                self.exec(body, &io, out).map(Running::Done)
+            }
+            Node::Simple { text, redirs } => {
+                let io = match io.redirect(redirs) {
+                    Ok(io) => io,
+                    Err(msg) => {
+                        eprintln!("{msg}");
+                        return Ok(Running::Done(1));
+                    }
+                };
+                self.start_simple(text, &io, out)
+            }
+            other => {
+                let io = io.try_clone().map_err(|_| ExitRequest(1))?;
+                self.exec(other, &io, out).map(Running::Done)
+            }
+        }
+    }
+
+    fn start_simple(
+        &mut self,
+        text: &str,
+        io: &Io,
+        out: &mut dyn Write,
+    ) -> Result<Running, ExitRequest> {
+        Ok(match classify(text) {
+            Action::Nothing => Running::Done(self.errorlevel),
+            Action::Echo(t) => {
+                write_to(
+                    io,
+                    1,
+                    out,
+                    &format!("{}\n", t.trim_end_matches(['\r', '\n'])),
+                );
+                Running::Done(0)
+            }
+            Action::SetEcho(on) => {
+                self.echo = on;
+                Running::Done(0)
+            }
             Action::EchoState => {
-                let _ = writeln!(out, "ECHO is {}.", if self.echo { "on" } else { "off" });
-                let _ = out.flush();
+                let state = if self.echo { "on" } else { "off" };
+                write_to(io, 1, out, &format!("ECHO is {state}.\n"));
+                Running::Done(0)
             }
             Action::Exit { code, .. } => {
                 return Err(ExitRequest(code.unwrap_or(self.errorlevel)));
             }
             Action::Run { program, args } => {
                 let _ = out.flush();
-                self.errorlevel = run_program(&program, &args);
+                start_program(&program, &args, io)
             }
-        }
-        Ok(())
+        })
     }
 }
 
-/// Lance un programme et attend sa fin ; rend son code de sortie.
-fn run_program(program: &str, args: &str) -> i32 {
+/// Lance un programme sans l'attendre.
+fn start_program(program: &str, args: &str, io: &Io) -> Running {
     let shown = program.trim_matches('"');
     let Some(target) = resolve(program) else {
-        eprintln!("'{shown}' : commande, programme ou fichier de commandes inconnu.");
-        return NOT_FOUND;
+        write_to(
+            io,
+            2,
+            &mut std::io::sink(),
+            &format!("'{shown}' : commande, programme ou fichier de commandes inconnu.\n"),
+        );
+        return Running::Done(NOT_FOUND);
     };
     let argv = crate::dlls::kernel32::split_windows_command_line(args);
     let runtime = || std::env::current_exe().unwrap_or_else(|_| PathBuf::from("winlux"));
@@ -450,35 +784,49 @@ fn run_program(program: &str, args: &str) -> i32 {
             c
         }
         Launch::Batch(p) => {
-            eprintln!(
-                "{} : les fichiers de commandes ne sont pas encore pris en charge par cmd.exe de Winlux.",
-                crate::paths::to_windows(p)
+            write_to(
+                io,
+                2,
+                &mut std::io::sink(),
+                &format!(
+                    "{} : les fichiers de commandes ne sont pas encore pris en charge par cmd.exe de Winlux.\n",
+                    crate::paths::to_windows(p)
+                ),
             );
-            return 1;
+            return Running::Done(1);
         }
     };
+    for (i, s) in io.streams.iter().enumerate() {
+        let Ok(stdio) = s.stdio() else {
+            return Running::Done(1);
+        };
+        match i {
+            0 => cmd.stdin(stdio),
+            1 => cmd.stdout(stdio),
+            _ => cmd.stderr(stdio),
+        };
+    }
     // Code complet d'un programme Windows (3010, 1602…), que le statut
     // Linux tronque à 8 bits (#2267).
-    let code_file = match target {
-        Launch::Linux(_) => None,
-        _ => crate::dlls::kernel32::exit_code_channel(&mut cmd),
+    let linux = matches!(target, Launch::Linux(_));
+    let code_file = if linux {
+        None
+    } else {
+        crate::dlls::kernel32::exit_code_channel(&mut cmd)
     };
-    let spawned = cmd.spawn().and_then(|mut child| {
-        crate::dlls::kernel32::remember_code_file(child.id(), code_file);
-        let pid = child.id();
-        child.wait().map(|status| (pid, status))
-    });
-    match spawned {
-        Ok((pid, status)) if status.code().is_some() || status.success() => {
-            crate::dlls::kernel32::child_exit_code(pid, status) as i32
-        }
-        Ok((pid, status)) => {
-            let _ = crate::dlls::kernel32::child_exit_code(pid, status);
-            128 + std::os::unix::process::ExitStatusExt::signal(&status).unwrap_or(0)
+    match cmd.spawn() {
+        Ok(child) => {
+            crate::dlls::kernel32::remember_code_file(child.id(), code_file);
+            Running::Child { child, linux }
         }
         Err(e) => {
-            eprintln!("'{shown}' : lancement impossible ({e}).");
-            NOT_FOUND
+            write_to(
+                io,
+                2,
+                &mut std::io::sink(),
+                &format!("'{shown}' : lancement impossible ({e}).\n"),
+            );
+            Running::Done(NOT_FOUND)
         }
     }
 }
