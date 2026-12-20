@@ -793,6 +793,19 @@ pub fn exports() -> crate::dlls::Exports {
     }
 }
 
+/// `conpty.dll` livrée par un programme (le terminal de VSCodium, #653) :
+/// la sienne ouvre le pilote de console de Windows, que Winlux n'a pas, et
+/// lance son propre hôte de console. La nôtre sert à sa place les mêmes
+/// fonctions que kernel32, avec la pseudo-console de Winlux. Les noms sont
+/// ceux que le programme a demandés, relevés par la trace d'API.
+pub fn conpty_exports() -> crate::dlls::Exports {
+    crate::exports! {
+        "ConptyCreatePseudoConsole" => fn create_pseudo_console,
+        "ConptyResizePseudoConsole" => fn resize_pseudo_console,
+        "ConptyClosePseudoConsole" => fn close_pseudo_console,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
