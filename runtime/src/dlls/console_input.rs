@@ -553,6 +553,17 @@ struct PseudoConsole {
     /// sortie reste ouverte même après la fin du programme.
     slave: Option<std::os::fd::OwnedFd>,
     closed: std::sync::Arc<AtomicBool>,
+    /// Handles d'entrée et de sortie donnés par l'appelant.
+    pipes: [usize; 2],
+}
+
+/// Le handle `h` est-il l'entrée ou la sortie d'une pseudo-console ? Un
+/// tube nommé qui la sert reste alors chez l'appelant, qui s'y connecte
+/// lui-même, même quand le programme lancé hérite des handles (#714).
+pub(crate) fn serves_pseudo_console(h: usize) -> bool {
+    crate::dlls::lock(&CONSOLES)
+        .iter()
+        .any(|(_, c)| c.pipes.contains(&h))
 }
 
 static CONSOLES: Mutex<Vec<(usize, PseudoConsole)>> = Mutex::new(Vec::new());
@@ -718,6 +729,7 @@ pub unsafe extern "win64" fn create_pseudo_console(
             master,
             slave: Some(slave),
             closed,
+            pipes: [in_handle, out_handle],
         },
     ));
     crate::trace!(
@@ -889,6 +901,43 @@ mod tests {
             text.extend_from_slice(&buffer[..n as usize]);
         }
         String::from_utf8_lossy(&text).into_owned()
+    }
+
+    /// Tubes nommés héritables d'une pseudo-console : l'héritage ne les
+    /// cède pas au programme lancé, l'appelant s'y connecte ensuite et lit
+    /// sa sortie ; ReleasePseudoConsole ferme la sortie à la fin du
+    /// programme (#714).
+    #[test]
+    fn tubes_nommes_restent_chez_l_appelant_714() {
+        use super::super::named_pipes::{create, export, open_client, pipe_name};
+        let name_in = format!("\\\\.\\pipe\\essai-714-in-{}", std::process::id());
+        let name_out = format!("\\\\.\\pipe\\essai-714-out-{}", std::process::id());
+        let server_in = create(&name_in, 3, 0, 1, 0);
+        let server_out = create(&name_out, 3, 0, 1, 0);
+        assert_ne!(server_in, usize::MAX);
+        let mut console = 0usize;
+        let hr = unsafe { create_pseudo_console(80 | (25 << 16), server_in, server_out, 0, &mut console) };
+        assert_eq!(hr, 0);
+        // Ce que fait l'héritage des handles au lancement.
+        for h in [server_in, server_out] {
+            let _ = crate::dlls::inherit::describe(h, true);
+            assert!(export(h).is_some(), "tube {h:#x} cédé à l'enfant");
+        }
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.arg("-c").arg("read ligne; echo \"lu:$ligne\"");
+        assert!(attach_pseudo_console(&mut cmd, console));
+        let mut child = cmd.spawn().unwrap();
+        assert_eq!(release_pseudo_console(console), 0);
+        let client_in = open_client(&pipe_name(&name_in).unwrap(), 0);
+        let client_out = open_client(&pipe_name(&name_out).unwrap(), 0);
+        assert_ne!(client_in, usize::MAX);
+        assert_ne!(client_out, usize::MAX);
+        let fd = super::super::kernel32::fd_of_handle(client_in).unwrap();
+        assert!(write_all(fd, b"bonjour\r"));
+        let text = read_until(client_out, "lu:bonjour");
+        assert!(text.contains("lu:bonjour"), "sortie : {text:?}");
+        assert!(child.wait().unwrap().success());
+        close_pseudo_console(console);
     }
 
     #[test]
