@@ -188,6 +188,7 @@ _TR = {
     'Se déconnecter': ('Sign out', 'Cerrar sesión', 'Abmelden'),
     'Changer d’utilisateur': ('Switch user', 'Cambiar de usuario', 'Benutzer wechseln'),
     'Mettre en veille': ('Sleep', 'Suspender', 'Energie sparen'),
+    'Modifier les paramètres du compte': ('Change account settings', 'Cambiar la configuración de la cuenta', 'Kontoeinstellungen ändern'),
     'Arrêter': ('Shut down', 'Apagar', 'Herunterfahren'),
     # Menu à deux volets et volet « Pour vous » (#685).
     'Pour vous': ('For you', 'Para ti', 'Für Sie'),
@@ -359,6 +360,7 @@ MENU_CSS = Template("""
   #winlux-start .card, #winlux-start box.side .card { background: $card; border: 1px solid $border; border-radius: 8px; }
   #winlux-start button.card:hover, #winlux-start button.card:focus { background: $card_hover; }
   #winlux-start box.avatar { background: $selected; border-radius: 17px; }
+  #winlux-start button.account { padding: 2px 10px 2px 2px; border-radius: 8px; }
   #winlux-start box.avatar label { color: $on_selected; font-weight: bold; }
   #winlux-start box.views { background: $field; border: 1px solid $border; border-radius: 8px; padding: 2px; }
   #winlux-start box.views button { padding: 4px 10px; }
@@ -761,13 +763,25 @@ class Start(Gtk.Application):
         body.pack_start(scroll, True, True, 0)
         footer = Gtk.Box(spacing=8)
         footer.get_style_context().add_class("footer")
+        # Avatar et nom : un bouton qui ouvre le menu du compte (Paramètres du
+        # compte, Verrouiller, Se déconnecter, Changer d'utilisateur), comme
+        # Windows 11 (#829). Avant, un simple libellé qui ne faisait rien.
+        account = Gtk.Button()
+        account.get_style_context().add_class("account")
+        account.set_relief(Gtk.ReliefStyle.NONE)
+        account.set_tooltip_text(account_name())
+        identity = Gtk.Box(spacing=8)
         avatar = Gtk.Box()
         avatar.get_style_context().add_class("avatar")
         avatar.set_size_request(34, 34)
         initial = Gtk.Label(label=(account_name()[:1] or "W").upper())
         avatar.set_center_widget(initial)
-        footer.pack_start(avatar, False, False, 0)
-        footer.pack_start(Gtk.Label(label=account_name(), xalign=0, margin_start=4), True, True, 0)
+        identity.pack_start(avatar, False, False, 0)
+        identity.pack_start(Gtk.Label(label=account_name(), xalign=0, margin_start=4), False, False, 0)
+        account.add(identity)
+        on_click(account, lambda: self.account(account))
+        footer.pack_start(account, False, False, 0)
+        footer.pack_start(Gtk.Box(), True, True, 0)
         # Raccourcis du bas comme Windows 11 : Explorateur, Paramètres, alimentation.
         for icon, tip, action in (("folder-symbolic", "Explorateur", lambda: self.run_tool(["winlux-shell-app", "explorer"])),
                                   ("emblem-system-symbolic", "Paramètres", lambda: self.run_tool(["winlux-shell-app", "settings"]))):
@@ -1437,7 +1451,7 @@ class Start(Gtk.Application):
             self.file_results = matches
             self.render()
 
-    def menu(self, widget, event, actions):
+    def menu(self, widget, event, actions, widget_anchor=Gdk.Gravity.NORTH_EAST, menu_anchor=Gdk.Gravity.SOUTH_EAST):
         if self.window.has_grab():self.window.grab_remove()
         self.window.get_display().get_default_seat().ungrab()
         menu = Gtk.Menu()
@@ -1472,7 +1486,7 @@ class Start(Gtk.Application):
         menu.connect("deactivate", deactivate)
         menu.show_all()
         if event: menu.popup_at_pointer(event)
-        else: menu.popup_at_widget(widget, Gdk.Gravity.NORTH_EAST, Gdk.Gravity.SOUTH_EAST, None)
+        else: menu.popup_at_widget(widget, widget_anchor, menu_anchor, None)
 
     def move_pin(self, identifier, target):
         """Nouvel ordre des épingles enregistré dans start.json et affiché (#925)."""
@@ -1556,11 +1570,11 @@ class Start(Gtk.Application):
         self.menu(widget, event, entries + [(_t("Créer un raccourci sur le bureau"), shortcut)])
         return True
 
-    def power(self, widget):
-        # Confirmation, fermeture des applications et arrêt réel : winlux-power
-        # (l'ancien chemin appelait le poweroff de systemd, absent, et rien ne
-        # s'éteignait).
+    def session_actions(self):
+        """Actions de session partagées par le menu du compte et l'alimentation."""
         def action(name):
+            # Confirmation, fermeture des applications et arrêt réel : winlux-power
+            # (l'ancien chemin appelait le poweroff de systemd, absent).
             self.hide()
             subprocess.Popen(["/usr/bin/winlux-power", "ask", name], start_new_session=True)
         def lock(how="now"):
@@ -1578,18 +1592,30 @@ class Start(Gtk.Application):
             self.hide()
             subprocess.Popen(["winlux-control", "session-logoff", current_account()], start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        # Ordre de Windows 11 : Verrouiller, Se déconnecter, Changer
-        # d'utilisateur, Mettre en veille, Redémarrer, Arrêter.
-        entries = [(_t("Verrouiller"), lock, "system-lock-screen-symbolic")]
+        return action, lock, sleep, logoff
+
+    def account(self, widget):
+        """Menu du compte, ordre de Windows 11 : Modifier les paramètres du
+        compte, Verrouiller, Se déconnecter, Changer d'utilisateur (#829)."""
+        _action, lock, _sleep, logoff = self.session_actions()
+        entries = [(_t("Modifier les paramètres du compte"), lambda: self.run_tool(["winlux-shell-app", "settings", "33"]),
+                    "avatar-default-symbolic"),
+                   (_t("Verrouiller"), lock, "system-lock-screen-symbolic")]
         if power_menu_has_logoff():
             entries.append((_t("Se déconnecter"), logoff, "system-log-out-symbolic"))
         if power_menu_has_switch():
             entries.append((_t("Changer d’utilisateur"), lambda: lock("switch"), "system-switch-user-symbolic"))
+        self.menu(widget, None, entries, Gdk.Gravity.NORTH_WEST, Gdk.Gravity.SOUTH_WEST)
+
+    def power(self, widget):
+        """Menu d'alimentation : Mettre en veille, Redémarrer, Arrêter. Le
+        verrouillage et la fin de session sont dans le menu du compte (#829)."""
+        action, _lock, sleep, _logoff = self.session_actions()
+        entries = []
         if power_menu_has_sleep():
             entries.append((_t("Mettre en veille"), sleep, "weather-clear-night-symbolic"))
         self.menu(widget, None, entries + [(_t("Redémarrer"), lambda: action("reboot"), "view-refresh-symbolic"),
                                            (_t("Arrêter"), lambda: action("shutdown"), "system-shutdown-symbolic")])
-
 
 # Anciennes épingles par défaut remplacées : l'épingle Edge des premières
 # versions devient le « Navigateur » générique (aucune marque imposée).
