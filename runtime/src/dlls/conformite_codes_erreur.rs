@@ -250,6 +250,21 @@ fn codes_d_erreur_des_tubes() {
         let r = k::connect_named_pipe(srv, 0);
         s.code("ConnectNamedPipe, client déjà connecté", r, 535);
         k::close_handle(cli);
+        // Un autre test qui fork (TerminateProcess dans un enfant) garde une
+        // copie du bout client jusqu'à sa sortie : on attend que le
+        // raccrochage soit visible avant de vérifier le code (#657).
+        if let Some(fd) = k::fd_of_handle(srv) {
+            let mut p = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            for _ in 0..50 {
+                if libc::poll(&mut p, 1, 100) == 1 && p.revents & libc::POLLHUP != 0 {
+                    break;
+                }
+            }
+        }
         let (mut a, mut t, mut l) = (0u32, 0u32, 0u32);
         s.poison();
         let r = k::peek_named_pipe(srv, std::ptr::null_mut(), 0, &mut a, &mut t, &mut l);

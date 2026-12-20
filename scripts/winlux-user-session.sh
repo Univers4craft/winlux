@@ -493,9 +493,19 @@ while kill -0 "$wm_pid" 2>/dev/null; do
         # interrompt l'attente). Un enfant qui finirait entre le test et le
         # wait est rattrapé par un réveil toutes les 10 s (un sleep, pas dix).
         trap : CHLD
+        # Enfant parti hors du wait : le shell ne l'a pas encore récolté, il
+        # reste zombie et kill -0 réussit ; le wait suivant le récoltait sans
+        # rendre la main, jusqu'au réveil de 10 s (#484). L'état est lu dans
+        # /proc, sans lancer de programme.
+        vivant() {
+            test -n "$1" || return 1
+            read -r etat 2>/dev/null <"/proc/$1/stat" || return 1
+            etat=${etat##*") "}
+            case ${etat%% *} in Z|X) return 1 ;; esac
+        }
         ticker=
-        while kill -0 "$desktop_pid" 2>/dev/null && kill -0 "$wm_pid" 2>/dev/null; do
-            kill -0 "$ticker" 2>/dev/null || { sleep 10 & ticker=$!; }
+        while vivant "$desktop_pid" && vivant "$wm_pid"; do
+            vivant "$ticker" || { sleep 10 & ticker=$!; }
             wait "$desktop_pid" 2>/dev/null
         done
         trap - CHLD
