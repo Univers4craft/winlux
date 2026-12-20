@@ -397,13 +397,16 @@ extern "C" fn quality_crash_handler(sig: i32, info: *mut libc::siginfo_t, ctx: *
                 Some(c) => c.as_ptr(),
                 None => c"/tmp/winlux-crashes".as_ptr(),
             },
-            0o755,
+            0o700,
         );
 
         let fd = libc::open(
             path_buf.as_ptr() as *const i8,
-            libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_CLOEXEC,
-            0o644,
+            // Le dump contient de la mémoire du programme (pile) : lisible
+            // par l'utilisateur seul, jamais à travers un lien posé
+            // d'avance ni par-dessus un fichier existant (#717).
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600,
         );
 
         if fd >= 0 {
