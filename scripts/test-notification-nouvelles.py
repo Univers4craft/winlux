@@ -87,7 +87,11 @@ try:
           "historique gardé, les trois notifications marquées vues")
     line = tray["render"]("notifications")
     print(f"cloche : {line}", flush=True)
-    check("nouvelle" not in line and re.search(r"/notifications-\d", line) is None,
+    # Infobulle et nom de l'icône seulement : le dossier temporaire du test
+    # (« notifications-nouvelles-… ») contient lui-même « nouvelle ».
+    tool = re.search(r"<tool>(.*?)</tool>", line, re.S)
+    icon = re.search(r"<img>.*/([^/]*)</img>", line)
+    check(tool and "nouvelle" not in tool.group(1) and icon and re.match(r"notifications-\d", icon.group(1)) is None,
           "cloche sans pastille une fois vues")
     popup.kill(); popup.wait(); popup = None
     notify("Après le centre")
