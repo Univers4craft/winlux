@@ -99,14 +99,22 @@ if test "$(cat /run/winlux/hw/has-bluetooth 2>/dev/null)" = 1; then
 elif test -d /sys/class/bluetooth && test -n "$(ls -A /sys/class/bluetooth/ 2>/dev/null)"; then
     has_bluetooth=true
 fi
-/usr/bin/xfsettingsd --daemon >/run/winlux/xfsettings.log 2>&1
+# Réglages XSETTINGS (thème, icônes, polices, échelle) du compte, servis
+# par xsettingsd ; répétition des touches et touches d'accessibilité.
+if test -x /usr/bin/winlux-xsettings; then
+    /usr/bin/winlux-xsettings apply >/run/winlux/xsettings.log 2>&1 || true
+    /usr/bin/winlux-xsettings keys >/dev/null 2>&1 || true
+    if test -x /usr/bin/xsettingsd; then
+        /usr/bin/xsettingsd -c "${XDG_CONFIG_HOME:-$HOME/.config}/winlux/xsettingsd.conf" >>/run/winlux/xsettings.log 2>&1 &
+    fi
+fi
 # Thème d'icônes Winlux par défaut, sans écraser un choix de l'utilisateur :
 # Winlux-Sombre en mode sombre (le défaut), Winlux en mode clair. Un compte
 # resté sur l'un des deux suit le mode de Personnalisation, sinon celui du
 # système (THEME= de /etc/winlux/preferences.conf).
 # Le défaut d'XFCE (elementary-xfce-dark) n'est pas livré : sans thème réel,
 # les icônes retombaient sur les silhouettes noires d'Adwaita (Installer…).
-icon_theme=$(/usr/bin/xfconf-query -c xsettings -p /Net/IconThemeName 2>/dev/null || true)
+icon_theme=$(/usr/bin/winlux-xsettings get /Net/IconThemeName 2>/dev/null || true)
 icon_wanted=Winlux-Sombre
 if test -f "$HOME/.config/winlux/appearance.json"; then
     if grep -q '"theme": *"light"' "$HOME/.config/winlux/appearance.json" 2>/dev/null; then icon_wanted=Winlux; fi
@@ -115,13 +123,13 @@ elif grep -qx 'THEME=light' /etc/winlux/preferences.conf 2>/dev/null; then
 fi
 test -d "/usr/share/icons/$icon_wanted" || icon_wanted=Winlux
 case "$icon_theme" in Winlux|Winlux-Sombre|'') icon_reset=1 ;; *) icon_reset=0; test -d "/usr/share/icons/$icon_theme" || icon_reset=1 ;; esac
-if test -d "/usr/share/icons/$icon_wanted" && test -x /usr/bin/xfconf-query && test "$icon_reset" = 1 && test "$icon_theme" != "$icon_wanted"; then
-    /usr/bin/xfconf-query -c xsettings -p /Net/IconThemeName -n -t string -s "$icon_wanted" || true
+if test -d "/usr/share/icons/$icon_wanted" && test -x /usr/bin/winlux-xsettings && test "$icon_reset" = 1 && test "$icon_theme" != "$icon_wanted"; then
+    /usr/bin/winlux-xsettings set /Net/IconThemeName string "$icon_wanted" || true
 fi
 # Thème GTK : le défaut d'XFCE (Greybird) n'est pas livré et GTK retombait
 # sur Adwaita clair, même en thème sombre (Boutique, Jeux, éditeur…). Un thème
 # absent est remplacé par Adwaita.
-gtk_theme=$(/usr/bin/xfconf-query -c xsettings -p /Net/ThemeName 2>/dev/null || true)
+gtk_theme=$(/usr/bin/winlux-xsettings get /Net/ThemeName 2>/dev/null || true)
 # Thème absent (défaut XFCE Greybird, « Adwaita-dark » d'anciennes versions) :
 # le thème Winlux du compte est créé d'après Personnalisation (clair ou
 # sombre), sinon Adwaita. Une installation neuve restait claire en mode sombre.
@@ -131,7 +139,7 @@ case "$gtk_theme" in Adwaita|HighContrast|HighContrastInverse) ;; *)
         mode=dark
         if grep -qx 'THEME=light' /etc/winlux/preferences.conf 2>/dev/null; then mode=light; fi
         if ! { test -x /usr/bin/winlux-personalize && WINLUX_PERSONALIZE_NO_SYSTEM=1 /usr/bin/winlux-personalize theme "$mode" >/dev/null 2>&1; }; then
-            /usr/bin/xfconf-query -c xsettings -p /Net/ThemeName -n -t string -s Adwaita 2>/dev/null || true
+            /usr/bin/winlux-xsettings set /Net/ThemeName string Adwaita 2>/dev/null || true
         fi
     fi ;;
 esac
@@ -172,12 +180,12 @@ done
 # (200 % en 4K), le reste par la densité des polices (150 % → 144 ppp).
 # Un réglage fait à la main dans xsettings est gardé.
 gtk_scale() {
-    test -x /usr/bin/xfconf-query || return 0
+    test -x /usr/bin/winlux-xsettings || return 0
     marker="$HOME/.local/share/winlux/gtk-scale"
     case "$1" in 1|1.25|1.5|1.75|2|2.5|3) ;; *) return 0 ;; esac
     factor=$(awk -v s="$1" 'BEGIN { print (s >= 2) ? 2 : 1 }')
     dpi=$(awk -v s="$1" -v f="$factor" 'BEGIN { printf "%d", 96 * s / f + 0.5 }')
-    current=$(/usr/bin/xfconf-query -c xsettings -p /Xft/DPI 2>/dev/null || true)
+    current=$(/usr/bin/winlux-xsettings get /Xft/DPI 2>/dev/null || true)
     previous=$(cat "$marker" 2>/dev/null || true)
     # Réglage manuel : une valeur différente de celle que nous avons posée.
     # Sans marqueur, 96 est la valeur par défaut de xsettings, pas un choix (#3437).
@@ -185,8 +193,7 @@ gtk_scale() {
         { test -n "$previous" || test "$current" != 96; }; then return 0; fi
     test "$previous" = "$factor:$dpi" && test "$current" = "$dpi" && return 0
     for setting in "/Gdk/WindowScalingFactor:$factor" "/Xft/DPI:$dpi"; do
-        /usr/bin/xfconf-query -c xsettings -p "${setting%:*}" -s "${setting##*:}" 2>/dev/null ||
-            /usr/bin/xfconf-query -c xsettings -p "${setting%:*}" -n -t int -s "${setting##*:}" || true
+        /usr/bin/winlux-xsettings set "${setting%:*}" int "${setting##*:}" || true
     done
     mkdir -p "${marker%/*}" && printf '%s:%s\n' "$factor" "$dpi" >"$marker"
 }

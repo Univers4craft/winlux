@@ -1244,14 +1244,21 @@ def run(args, timeout=5, env=None):
     return result if result.returncode == 0 else None
 
 
-# ── xsettings (xfsettingsd) et Openbox ──────────────────────────────────────
+# ── xsettings (winlux-xsettings) et Openbox ──────────────────────────────────────
 
 def xfconf_get(channel, prop):
+    if channel == "xsettings":
+        # Réglages XSETTINGS du compte : winlux-xsettings (xsettingsd).
+        result = run(["winlux-xsettings", "get", prop], timeout=5) if have("winlux-xsettings") else None
+        return result.stdout.strip() if result else None
     result = run(["xfconf-query", "-c", channel, "-p", prop], timeout=2) if have("xfconf-query") else None
     return result.stdout.strip() if result else None
 
 
 def xfconf_set(channel, prop, kind, value):
+    if channel == "xsettings":
+        if not have("winlux-xsettings"): return False
+        return run(["winlux-xsettings", "set", prop, kind, str(value)], timeout=10) is not None
     if not have("xfconf-query"): return False
     args = ["xfconf-query", "-c", channel, "-p", prop]
     create = [] if run(args, timeout=2) else ["-n", "-t", kind]
@@ -2856,7 +2863,7 @@ class ExtraPages:
         self.section(_t("Interaction"))
         box = self.card()
         self.switch(box, _t("Touches rémanentes"), values.get("sticky", 0) == 1,
-                    lambda on: (a11y_write(sticky=on), xfconf_set("accessibility", "/StickyKeys", "bool", str(on).lower())),
+                    lambda on: (a11y_write(sticky=on), run(["winlux-xsettings", "keys"], timeout=10)),
                     _t("Appuyez sur Ctrl, Maj ou Alt l’une après l’autre au lieu de les maintenir."))
         self.switch(box, _t("Touches filtres"), values.get("filter", 0) == 1, self.set_filter_keys,
                     _t("Ignore les frappes trop brèves ou répétées."))
@@ -2941,7 +2948,7 @@ class ExtraPages:
 
     def set_filter_keys(self, on):
         a11y_write(filter=on)
-        for prop in ("/SlowKeys", "/BounceKeys"): xfconf_set("accessibility", prop, "bool", str(on).lower())
+        run(["winlux-xsettings", "keys"], timeout=10)  # touches lentes et à rebond (XKB)
 
     # ── Effets visuels ──
 
@@ -2954,7 +2961,7 @@ class ExtraPages:
                         openbox_get("resize", "drawContents") != "no",
                         lambda on: openbox_set("resize", "drawContents", "yes" if on else "no"))
         antialias = xfconf_get("xsettings", "/Xft/Antialias")
-        if antialias is not None or have("xfconf-query"):
+        if antialias is not None or have("winlux-xsettings"):
             self.switch(box, _t("Lisser les polices de l’écran"), antialias != "0",
                         lambda on: xfconf_set("xsettings", "/Xft/Antialias", "int", 1 if on else 0))
             hint = xfconf_get("xsettings", "/Xft/HintStyle") or "hintslight"

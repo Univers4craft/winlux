@@ -45,7 +45,7 @@ LANGUAGE_PACKS = [f"language-pack{kind}-{lang}-base"
 PACKAGES += LANGUAGE_PACKS
 DESKTOP_REQUIRED = ["apt", "dpkg", "bash", "busybox-static", "curl", "ca-certificates",
     "python3", "python3-gi", "gir1.2-gtk-3.0", "openbox", "xfdesktop4", "xfce4-panel",
-    "xfce4-genmon-plugin", "xfconf", "xfce4-settings", "dbus-x11", "wmctrl", "xdotool",
+    "xfce4-genmon-plugin", "xfconf", "xfce4-settings", "xsettingsd", "dbus-x11", "wmctrl", "xdotool",
     "x11-utils", "x11-xserver-utils", "x11-xkb-utils", "xinput", "xserver-xorg-core",
     "xserver-xorg-input-libinput", "xterm", "fonts-dejavu-core", "util-linux", "thunar",
     "network-manager", "network-manager-gnome", "udisks2", "gvfs", "libfaad2", "libmpg123-0",
