@@ -90,8 +90,25 @@ demand_status() {
 # panneau tienne une seconde, sinon on en lance un.
 restart_panel() {
     uid=$(id -u)
+    # « xfce4-panel -r » envoyé à une barre qui n'a pas encore pris son nom
+    # sur le bus ouvrait la même boîte D-Bus que --plugin-event (#42, #52) :
+    # on attend qu'elle y soit, 10 s au plus (panel_on_bus, plus bas).
+    if have gdbus; then
+        for attempt in $(seq 1 50); do
+            panel_on_bus && break
+            sleep 0.2
+        done
+    fi
     old=" $(pgrep -u "$uid" -x xfce4-panel | tr '\n' ' ') "
-    xfce4-panel -r >/dev/null 2>&1 || true
+    if ! have gdbus || panel_on_bus; then
+        # Sans barre à relancer, xfce4-panel -r peut rester au premier plan
+        # (Forgejo #186) : 15 s au plus.
+        if have timeout; then
+            timeout 15 xfce4-panel -r >/dev/null 2>&1 || true
+        else
+            xfce4-panel -r >/dev/null 2>&1 || true
+        fi
+    fi
     last= stable=0
     for attempt in $(seq 1 50); do
         sleep 0.2
@@ -107,6 +124,15 @@ restart_panel() {
         test "$stable" -ge 5 && return 0
     done
     setsid -f xfce4-panel --disable-wm-check </dev/null >/dev/null 2>&1 || true
+}
+# La barre répond-elle sur le bus de session ? Le processus xfce4-panel
+# existe un moment avant de prendre son nom org.xfce.Panel : un
+# « xfce4-panel --plugin-event » envoyé entre les deux ouvrait la boîte
+# « Impossible d'envoyer un message D-Bus » au démarrage de la session.
+panel_on_bus() {
+    have gdbus || return 1
+    gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.NameHasOwner --timeout 2 org.xfce.Panel 2>/dev/null | grep -q true
 }
 trust_desktop() {
     chmod 755 "$1" || return
@@ -763,8 +789,10 @@ perform() {
                 # sans attendre sa période de 2 s, juste avant d'étirer ou non
                 # le séparateur 3 : les deux changements arrivent ensemble.
                 save_align "$alignment"
+                # Seulement si la barre est déjà sur le bus : celle qui démarre
+                # lit l'alignement enregistré ci-dessus d'elle-même.
                 if test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-3/expand 2>/dev/null || true)" != "$expand" &&
-                    pgrep -u "$(id -u)" -x xfce4-panel >/dev/null 2>&1; then
+                    panel_on_bus; then
                     # La sortie déposée par le service résident date de
                     # l'alignement précédent (1 px à gauche) : servie telle
                     # quelle, le groupe sautait le temps du calcul suivant

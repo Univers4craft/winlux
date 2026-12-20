@@ -2232,7 +2232,12 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!(got, Ok(crate::paths::to_windows(&exe)));
-        if unsafe { libc::getuid() } != 0 {
+        // Le processus 1 d'un autre compte est illisible. Dans un conteneur
+        // (Docker, runner Forgejo), il appartient souvent au même compte.
+        use std::os::unix::fs::MetadataExt;
+        let pid1_a_nous =
+            std::fs::metadata("/proc/1").map(|m| m.uid()).ok() == Some(unsafe { libc::getuid() });
+        if unsafe { libc::getuid() } != 0 && !pid1_a_nous {
             assert_eq!(super::foreign_image_path(1), Err(5));
         }
     }
