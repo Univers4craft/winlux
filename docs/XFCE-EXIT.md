@@ -1,7 +1,7 @@
 # Leaving XFCE: inventory, acceptance list and plan
 
-Status: plan, 2026-12-20. Nothing is replaced yet. Tracking issue on the
-local Forgejo: see the link in the pull request that adds this file.
+Status: plan, 2026-12-20. Nothing is replaced yet. Tracking issue: Forgejo
+#799.
 
 Goal set by damien: at the end, **no XFCE package is left in Winlux**. The
 taskbar and the desktop are rewritten as Winlux components, with the same
