@@ -1432,6 +1432,10 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         # l'écran au milieu d'une mise à jour lancée ici).
         self.keep_screen_on(self.busy or (self.process is not None and self.active_action in UPDATE_ACTIONS))
         fields = FIELDS.get(self.page, [])
+        # Écrans détaillés : définition et échelle ont leurs menus plus bas,
+        # pas une seconde fois en texte (#803).
+        if self.page == 8 and status.get("display_1_name"):
+            fields = []
         if self.page == 23:
             hardware = power_hardware()
             fields, _ = power_page_items(fields, [], hardware, idle_sleep=idle_sleep_available(hardware[0]))

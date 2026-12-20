@@ -145,6 +145,7 @@ _TR = {
     "Écran principal": ("Main display", "Pantalla principal", "Hauptanzeige"),
     "écran intégré": ("built-in display", "pantalla integrada", "integrierte Anzeige"),
     "Définition de l’écran": ("Display resolution", "Resolución de pantalla", "Bildschirmauflösung"),
+    "Mise à l’échelle et disposition": ("Scale & layout", "Escala y diseño", "Skalierung und Anordnung"),
     "Fréquence d’actualisation": ("Refresh rate", "Frecuencia de actualización", "Bildwiederholfrequenz"),
     "Plus elle est élevée, plus les mouvements sont fluides (jeux, défilement).": ("The higher it is, the smoother motion looks (games, scrolling).", "Cuanto más alta, más fluidos son los movimientos (juegos, desplazamiento).", "Je höher, desto flüssiger wirken Bewegungen (Spiele, Bildlauf)."),
     "La nouvelle échelle s’applique complètement à la prochaine ouverture de session.": ("The new scale fully applies at the next sign-in.", "La nueva escala se aplica por completo en el próximo inicio de sesión.", "Die neue Skalierung gilt vollständig ab der nächsten Anmeldung."),
@@ -3593,7 +3594,9 @@ class ExtraPages:
                        lambda value: display_set("primary", value))
         for n, name in enumerate(names, 1):
             if not name: continue
-            title = name if count > 1 else _t("Écran")
+            # Un seul écran : le groupe de Windows 11, pas un second « Écran »
+            # sous le titre de la page (#803).
+            title = name if count > 1 else _t("Mise à l’échelle et disposition")
             if status.get(f"display_{n}_internal") == "1": title += " · " + _t("écran intégré")
             self.section(title)
             box = self.card()
