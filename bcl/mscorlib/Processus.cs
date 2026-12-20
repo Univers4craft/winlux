@@ -308,6 +308,69 @@ namespace System.Diagnostics
 
         public IntPtr Handle { get { return new IntPtr(Poignee()); } }
 
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern int GetProcessHandleCount(IntPtr process, out uint count);
+
+        // PROCESS_MEMORY_COUNTERS (Learn, psapi.h) : compteurs mémoire du
+        // processus, demandés à notre psapi (GetProcessMemoryInfo).
+        [StructLayout(LayoutKind.Sequential)]
+        private struct CompteursMemoire
+        {
+            public uint cb, PageFaultCount;
+            public UIntPtr PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
+                QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage;
+        }
+
+        [DllImport("psapi.dll")]
+        private static extern int GetProcessMemoryInfo(IntPtr process, ref CompteursMemoire counters, int cb);
+
+        private CompteursMemoire Memoire()
+        {
+            CompteursMemoire c = new CompteursMemoire();
+            c.cb = (uint)Marshal.SizeOf(typeof(CompteursMemoire));
+            GetProcessMemoryInfo(Handle, ref c, (int)c.cb);
+            return c;
+        }
+
+        public long WorkingSet64 { get { return (long)Memoire().WorkingSetSize.ToUInt64(); } }
+        public long PeakWorkingSet64 { get { return (long)Memoire().PeakWorkingSetSize.ToUInt64(); } }
+        public long PagedMemorySize64 { get { return (long)Memoire().PagefileUsage.ToUInt64(); } }
+        public long PeakPagedMemorySize64 { get { return (long)Memoire().PeakPagefileUsage.ToUInt64(); } }
+        public long PrivateMemorySize64 { get { return (long)Memoire().PagefileUsage.ToUInt64(); } }
+        public long PagedSystemMemorySize64 { get { return (long)Memoire().QuotaPagedPoolUsage.ToUInt64(); } }
+        public long NonpagedSystemMemorySize64 { get { return (long)Memoire().QuotaNonPagedPoolUsage.ToUInt64(); } }
+        public long VirtualMemorySize64 { get { return (long)Memoire().PagefileUsage.ToUInt64(); } }
+        public long PeakVirtualMemorySize64 { get { return (long)Memoire().PeakPagefileUsage.ToUInt64(); } }
+        public int WorkingSet { get { return (int)WorkingSet64; } }
+        public int PrivateMemorySize { get { return (int)PrivateMemorySize64; } }
+        public int VirtualMemorySize { get { return (int)VirtualMemorySize64; } }
+
+        // Temps du processus (Learn : GetProcessTimes, en FILETIME).
+        [DllImport("kernel32.dll")]
+        private static extern int GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+
+        private long[] Temps()
+        {
+            long c, e, k, u;
+            if (GetProcessTimes(Handle, out c, out e, out k, out u) == 0) return new long[4];
+            return new long[] { c, e, k, u };
+        }
+
+        public DateTime StartTime { get { return DateTime.FromFileTime(Temps()[0]); } }
+        public TimeSpan TotalProcessorTime { get { long[] t = Temps(); return new TimeSpan(t[2] + t[3]); } }
+        public TimeSpan UserProcessorTime { get { return new TimeSpan(Temps()[3]); } }
+        public TimeSpan PrivilegedProcessorTime { get { return new TimeSpan(Temps()[2]); } }
+
+        // Nombre de poignées ouvertes, demandé à notre kernel32.
+        public int HandleCount
+        {
+            get
+            {
+                uint n;
+                return GetProcessHandleCount(Handle, out n) != 0 ? (int)n : 0;
+            }
+        }
+
         public ProcessModule MainModule
         {
             get

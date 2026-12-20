@@ -166,6 +166,9 @@ pub struct MethodInfo {
     /// Types des paramètres, pour départager deux surcharges de même
     /// arité (Equals(object) et Equals(int), #1956).
     pub params: Vec<super::metadata::ElementType>,
+    /// Même liste, sous forme de noms (« System.IO.Stream ») : deux jetons
+    /// de classe ne se comparent qu'ainsi d'une assembly à l'autre (#751).
+    pub param_keys: Vec<String>,
 }
 
 /// Deux types de paramètre peuvent-ils désigner le même type ? Les types
@@ -203,6 +206,27 @@ fn same_param(a: &super::metadata::ElementType, b: &super::metadata::ElementType
         (true, false) => generic(b),
         (false, true) => generic(a),
         (false, false) => true,
+    }
+}
+
+/// Comme `same_param`, avec les noms des deux types quand on les a : deux
+/// classes différentes (Save(Stream) et Save(TextWriter)) ne se confondent
+/// plus (#751). Un paramètre générique ou un TypeSpec reste accepté.
+fn same_param_key(
+    a: &super::metadata::ElementType,
+    ka: Option<&String>,
+    b: &super::metadata::ElementType,
+    kb: Option<&String>,
+) -> bool {
+    if !same_param(a, b) {
+        return false;
+    }
+    match (ka, kb) {
+        (Some(x), Some(y)) => {
+            let vague = |k: &str| k.contains("Var(") || k.contains("spec");
+            vague(x) || vague(y) || x == y
+        }
+        _ => true,
     }
 }
 
@@ -395,7 +419,7 @@ impl TypeRegistry {
         name: &str,
         param_count: usize,
     ) -> Option<(usize, u32, TypeId)> {
-        self.find_override_of(type_id, name, param_count, None, &[])
+        self.find_override_of(type_id, name, param_count, None, &[], &[])
     }
 
     /// Comme `find_override`, pour une méthode de l'interface `iface`
@@ -409,6 +433,7 @@ impl TypeRegistry {
         param_count: usize,
         iface: Option<&str>,
         params: &[super::metadata::ElementType],
+        keys: &[String],
     ) -> Option<(usize, u32, TypeId)> {
         let explicit = iface.map(|i| format!("{i}.{name}"));
         let mut current = type_id;
@@ -429,7 +454,9 @@ impl TypeRegistry {
                             && m.name == name
                             && m.param_count == param_count
                             && (params.len() != m.params.len()
-                                || params.iter().zip(&m.params).all(|(a, b)| same_param(a, b)))
+                                || params.iter().enumerate().all(|(i, a)| {
+                                    same_param_key(a, keys.get(i), &m.params[i], m.param_keys.get(i))
+                                }))
                     })
                 });
             if let Some(m) = found {

@@ -328,7 +328,7 @@ namespace System.Windows.Forms
                 cp.ExStyle = StyleEtendu;
                 Rectangle b = BornesCreation;
                 cp.X = b.X; cp.Y = b.Y; cp.Width = b.Width; cp.Height = b.Height;
-                cp.Parent = _parent != null ? _parent.Handle : IntPtr.Zero;
+                cp.Parent = _parent != null ? _parent.Handle : NiveauSuperieur ? IntPtr.Zero : Stationnement;
                 return cp;
             }
         }

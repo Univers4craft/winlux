@@ -38,6 +38,13 @@ namespace System
             return a == b;
         }
 
+        public static bool Equals(object objA, object objB)
+        {
+            if (objA == objB) return true;
+            if (objA == null || objB == null) return false;
+            return objA.Equals(objB);
+        }
+
         ~Object() { }
     }
 

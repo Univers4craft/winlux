@@ -169,6 +169,10 @@ fn load_types(assembly: &Assembly, asm_index: usize, info: &mut domain::AsmInfo)
                 let md = assembly.get_method_def(m);
                 let params =
                     metadata::decode_method_sig(assembly.get_blob(md.signature)).param_types;
+                let param_keys = params
+                    .iter()
+                    .map(|p| resolve::type_key(&assembly, p))
+                    .collect();
                 types::MethodInfo {
                     name: assembly.get_string(md.name).to_string(),
                     assembly: asm_index,
@@ -176,6 +180,7 @@ fn load_types(assembly: &Assembly, asm_index: usize, info: &mut domain::AsmInfo)
                     is_virtual: md.is_virtual(),
                     param_count: params.len(),
                     params,
+                    param_keys,
                 }
             })
             .collect();

@@ -344,7 +344,7 @@ fn sig_key(a: &Assembly, blob: &[u8]) -> String {
     key
 }
 
-fn type_key(a: &Assembly, et: &ElementType) -> String {
+pub(crate) fn type_key(a: &Assembly, et: &ElementType) -> String {
     let named = |coded: u32| {
         let (table, row) = CodedIndex::TypeDefOrRef.decode(coded);
         let (ns, name) = match table {

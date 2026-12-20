@@ -667,6 +667,9 @@ namespace System.Windows.Forms
         // Fenêtre cachée qui reçoit les messages de l'icône.
         private sealed class FenetreIcone : Control
         {
+        // Fenêtre de premier niveau, jamais garée sous la fenêtre de stationnement.
+        internal override bool NiveauSuperieur { get { return true; } }
+
             private readonly NotifyIcon _icone;
             public FenetreIcone(NotifyIcon icone) { _icone = icone; }
 

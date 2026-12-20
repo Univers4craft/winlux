@@ -615,7 +615,9 @@ namespace System.Windows.Forms
             {
                 int s = Natif.WS_CLIPCHILDREN | Natif.WS_CLIPSIBLINGS;
                 // Un enfant visible naît visible : personne ne l'affichera après.
-                if (_parent != null) s |= Natif.WS_CHILD | (_visible ? Natif.WS_VISIBLE : 0);
+                // Sans parent, un contrôle qui n'est pas une fenêtre de premier
+                // niveau naît aussi enfant, sous la fenêtre de stationnement.
+                if (_parent != null || !NiveauSuperieur) s |= Natif.WS_CHILD | (_visible ? Natif.WS_VISIBLE : 0);
                 if (!_actif) s |= 0x08000000; // WS_DISABLED
                 if (TabStopEffectif) s |= 0x00010000; // WS_TABSTOP
                 return s;
@@ -624,6 +626,50 @@ namespace System.Windows.Forms
 
         internal virtual int StyleEtendu { get { return 0; } }
         internal virtual string ClasseFenetre { get { return Natif.Classe; } }
+
+        // Fenêtre de premier niveau (Form) ou contrôle qui vit dans un parent.
+        internal virtual bool NiveauSuperieur { get { return false; } }
+
+        // Learn (« Control.CreateControl », remarques sur les handles) : un
+        // contrôle dont la fenêtre est créée avant qu'il ait un parent attend
+        // sous une fenêtre de stationnement cachée, puis est rattaché par
+        // SetParent quand on l'ajoute à un parent. La fenêtre de stationnement
+        // est une fenêtre « message seulement » de notre user32 : ses enfants
+        // n'ont pas de fenêtre X tant qu'ils n'ont pas de vrai parent.
+        private static IntPtr s_stationnement;
+
+        internal static IntPtr Stationnement
+        {
+            get
+            {
+                if (s_stationnement == IntPtr.Zero)
+                    s_stationnement = Natif.CreateWindowExW(0, "Static", "WinluxFormsParking", 0, 0, 0, 0, 0,
+                        new IntPtr(-3), IntPtr.Zero, Natif.GetModuleHandleW(null), IntPtr.Zero);
+                return s_stationnement;
+            }
+        }
+
+        // Place la fenêtre déjà créée sous celle de son parent (ou la cache
+        // quand elle n'en a plus).
+        internal void Rattacher()
+        {
+            if (_handle == IntPtr.Zero) return;
+            if (_parent == null)
+            {
+                if (!NiveauSuperieur) Natif.ShowWindow(_handle, Natif.SW_HIDE);
+                return;
+            }
+            if (!_parent.IsHandleCreated) return;
+            IntPtr p = _parent.Handle;
+            if (Natif.GetParent(_handle) == p) return;
+            int style = Natif.GetWindowLongW(_handle, Natif.GWL_STYLE);
+            style = (style | Natif.WS_CHILD) & ~Natif.WS_POPUP;
+            Natif.SetWindowLongW(_handle, Natif.GWL_STYLE, style);
+            Natif.SetWindowLongPtrW(_handle, -12, new IntPtr(Identifiant)); // GWLP_ID
+            Natif.SetParent(_handle, p);
+            Natif.SetWindowPos(_handle, IntPtr.Zero, _x, _y, _l, _h, Natif.SWP_NOZORDER | Natif.SWP_NOACTIVATE);
+            Natif.ShowWindow(_handle, _visible ? Natif.SW_SHOW : Natif.SW_HIDE);
+        }
 
         // Position à la création (CW_USEDEFAULT pour une Form sans position).
         internal virtual Rectangle BornesCreation { get { return new Rectangle(_x, _y, _l, _h); } }
@@ -657,7 +703,11 @@ namespace System.Windows.Forms
             // Bornes réelles (CW_USEDEFAULT, cadre ajusté par le système).
             LireBornes();
             if (_enfants != null)
-                foreach (Control c in _enfants) c.CreateControl();
+                foreach (Control c in _enfants)
+                {
+                    if (c.IsHandleCreated) c.Rattacher();
+                    else c.CreateControl();
+                }
             OnHandleCreated(EventArgs.Empty);
         }
 
@@ -693,7 +743,7 @@ namespace System.Windows.Forms
         {
             if (_handle == IntPtr.Zero) return;
             Rectangle r = Natif.Rect(_handle, false);
-            if (_parent == null) { _x = r.X; _y = r.Y; }
+            if (_parent == null && NiveauSuperieur) { _x = r.X; _y = r.Y; }
             _l = r.Width; _h = r.Height;
         }
 
@@ -1143,7 +1193,8 @@ namespace System.Windows.Forms
                 if (_liste.Contains(value)) return;
                 _liste.Add(value);
                 value.PoserParent(_proprietaire);
-                if (_proprietaire.IsHandleCreated) value.CreateControl();
+                if (value.IsHandleCreated) value.Rattacher();
+                else if (_proprietaire.IsHandleCreated) value.CreateControl();
                 value.NoterAncre();
                 _proprietaire.SignalerAjout(value);
                 _proprietaire.PerformLayout(value, "Parent");
@@ -1161,6 +1212,7 @@ namespace System.Windows.Forms
             {
                 if (value == null || !_liste.Remove(value)) return;
                 value.PoserParent(null);
+                value.Rattacher();
                 _proprietaire.SignalerRetrait(value);
                 _proprietaire.PerformLayout(value, "Parent");
             }
@@ -1321,6 +1373,9 @@ namespace System.Windows.Forms
 
     public partial class Form : ContainerControl
     {
+        // Fenêtre de premier niveau, jamais garée sous la fenêtre de stationnement.
+        internal override bool NiveauSuperieur { get { return true; } }
+
         private static readonly List<Form> s_ouvertes = new List<Form>();
 
         private FormBorderStyle _bordure = FormBorderStyle.Sizable;

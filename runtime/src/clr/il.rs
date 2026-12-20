@@ -666,6 +666,10 @@ impl Interpreter {
         };
         let name = self.method_name(token);
         let params = self.get_method_sig(token).param_types;
+        let keys: Vec<String> = params
+            .iter()
+            .map(|p| super::resolve::type_key(&self.assembly, p))
+            .collect();
         let argc = params.len();
         let (iface, declared) = match target {
             Target::Managed(asm, row) => {
@@ -683,7 +687,7 @@ impl Interpreter {
         };
         let found = types::with_types(|reg| {
             let (asm, tok, decl) =
-                reg.find_override_of(type_id, &name, argc, iface.as_deref(), &params)?;
+                reg.find_override_of(type_id, &name, argc, iface.as_deref(), &params, &keys)?;
             // Une redéfinition se trouve dans le type qui déclare la méthode
             // appelée ou plus bas, jamais au-dessus : sinon une méthode
             // virtuelle de même nom d'une base (Collection<T>.Contains)
@@ -1821,6 +1825,11 @@ impl Interpreter {
                         // Seule une redéfinition de la méthode appelée (même
                         // signature) compte : Int32.Equals(int) ne remplace
                         // pas Object.Equals(object) (#1956).
+                        let keys: Vec<String> = sig
+                            .param_types
+                            .iter()
+                            .map(|p| super::resolve::type_key(&self.assembly, p))
+                            .collect();
                         let own = types::with_types(|reg| {
                             let t = reg.get(ct)?;
                             let (asm, tok, decl) = reg.find_override_of(
@@ -1829,6 +1838,7 @@ impl Interpreter {
                                 argc,
                                 iface.as_deref(),
                                 &sig.param_types,
+                                &keys,
                             )?;
                             (decl == ct).then(|| (asm, tok, t.type_args.clone()))
                         });

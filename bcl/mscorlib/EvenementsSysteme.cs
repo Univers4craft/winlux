@@ -122,6 +122,9 @@ namespace Microsoft.Win32
 
         private sealed class FenetreSysteme : Control
         {
+        // Fenêtre de premier niveau, jamais garée sous la fenêtre de stationnement.
+        internal override bool NiveauSuperieur { get { return true; } }
+
             protected override void WndProc(ref Message m)
             {
                 switch (m.Msg)

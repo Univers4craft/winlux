@@ -518,6 +518,9 @@ namespace System.Windows.Forms
 
         private sealed class FenetreMinuteur : Control
         {
+        // Fenêtre de premier niveau, jamais garée sous la fenêtre de stationnement.
+        internal override bool NiveauSuperieur { get { return true; } }
+
             protected override void WndProc(ref Message m)
             {
                 if (m.Msg == 0x0113) // WM_TIMER
@@ -542,4 +545,68 @@ namespace System.Threading
     }
 
     public delegate void ThreadExceptionEventHandler(object sender, ThreadExceptionEventArgs e);
+}
+
+namespace System.Windows.Forms
+{
+    // FeatureSupport / OSFeature : Learn décrit des objets de fonction
+    // (LayeredWindows, Themes) qu'on interroge par IsPresent. Winlux dessine
+    // ses contrôles lui-même : les fenêtres en couches sont là, les thèmes
+    // visuels (contextes d'activation de comctl32 v6) ne le sont pas.
+    public abstract class FeatureSupport : IFeatureSupport
+    {
+        protected FeatureSupport() { }
+
+        public abstract Version GetVersionPresent(object feature);
+        public virtual bool IsPresent(object feature) { return GetVersionPresent(feature) != null; }
+        public virtual bool IsPresent(object feature, Version minimumVersion)
+        {
+            Version v = GetVersionPresent(feature);
+            return v != null && (minimumVersion == null || v >= minimumVersion);
+        }
+
+        public static bool IsPresent(string featureClassName, string featureConstName) { return false; }
+        public static bool IsPresent(string featureClassName, string featureConstName, Version minimumVersion) { return false; }
+        public static Version GetVersionPresent(string featureClassName, string featureConstName) { return null; }
+    }
+
+    public interface IFeatureSupport
+    {
+        Version GetVersionPresent(object feature);
+        bool IsPresent(object feature);
+        bool IsPresent(object feature, Version minimumVersion);
+    }
+
+    public enum SystemParameter
+    {
+        DropShadow = 0, FlatMenu = 1, FontSmoothingContrastMetric = 2, FontSmoothingTypeMetric = 3,
+        MenuFadeEnabled = 4, SelectionFade = 5, ToolTipAnimationMetric = 6, UIEffects = 7,
+        CaretWidthMetric = 8, VerticalFocusThicknessMetric = 9, HorizontalFocusThicknessMetric = 10,
+    }
+
+    public class OSFeature : FeatureSupport
+    {
+        public static readonly object LayeredWindows = new object();
+        public static readonly object Themes = new object();
+        private static OSFeature _instance;
+
+        protected OSFeature() { }
+
+        public static OSFeature Feature
+        {
+            get
+            {
+                if (_instance == null) _instance = new OSFeature();
+                return _instance;
+            }
+        }
+
+        public override Version GetVersionPresent(object feature)
+        {
+            if (feature == LayeredWindows) return new Version(5, 0, 0, 0);
+            return null;
+        }
+
+        public static bool IsPresent(SystemParameter enumVal) { return true; }
+    }
 }
