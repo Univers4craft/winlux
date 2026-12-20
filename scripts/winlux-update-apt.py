@@ -572,6 +572,13 @@ def rollback_offline(reason):
         TRIAL.unlink(missing_ok=True)
         print("Aucune version précédente conservée : retour automatique impossible", file=sys.stderr)
         return False
+    missing = missing_depends(previous)
+    if missing:
+        # Version précédente d'avant le retrait d'XFCE : dpkg la laisserait à
+        # moitié installée. La version actuelle reste (#799).
+        TRIAL.unlink(missing_ok=True)
+        print("Retour automatique impossible, composants retirés depuis : " + ", ".join(missing[:6]), file=sys.stderr)
+        return False
     failed = installed_version()
     phase("restoring", -1, "Retour à la version précédente")
     subprocess.run(["dpkg", "--force-confold", "--install", str(previous)], check=True,
@@ -705,11 +712,51 @@ def boot_guard():
     trial["boots"] = str(boots)
     write_fields(TRIAL, trial)
 
+# Paquets d'XFCE que la nouvelle version de winlux-desktop remplace et déclare
+# en conflit (#799) : seuls ceux-là peuvent être retirés pendant une mise à
+# jour, avec leur configuration. Toute autre suppression demandée par APT
+# arrête la mise à jour, comme avant.
+XFCE_REMOVABLE = re.compile(r"^(xfce4[a-z0-9.+-]*|xfdesktop4[a-z0-9.+-]*|xfconf|xfwm4[a-z0-9.+-]*|thunar[a-z0-9.+-]*|"
+                            r"tumbler[a-z0-9.+-]*|exo-utils|mousepad|ristretto|"
+                            r"lib(exo|garcon|thunarx|tumbler|xfce4|xfconf|mousepad)[a-z0-9.+-]*)(:amd64)?$")
+
+def planned_removals(output):
+    """Paquets qu'APT retirerait, d'après `apt-get -s` (lignes « Remv » / « Purg »)."""
+    return sorted({line.split()[1] for line in output.splitlines()
+                   if line.startswith(("Remv ", "Purg ")) and len(line.split()) > 1})
+
+def missing_depends(package):
+    """Dépendances du paquet qu'aucun paquet installé ne satisfait (nom seul,
+    sans comparer les versions) : un retour vers une version qui demandait
+    XFCE ne peut pas se faire sur place une fois XFCE retiré."""
+    try:
+        depends = subprocess.check_output(["dpkg-deb", "-f", str(package), "Depends"], text=True,
+                                          stderr=subprocess.DEVNULL)
+        listing = subprocess.check_output(["dpkg-query", "-W", "-f", "${Package} ${db:Status-Status}\n"],
+                                          text=True, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    installed = {line.split()[0].split(":")[0] for line in listing.splitlines()
+                 if len(line.split()) == 2 and line.split()[1] == "installed"}
+    missing = []
+    for group in depends.replace("\n", " ").split(","):
+        names = [choice.split("(")[0].strip().split(":")[0] for choice in group.split("|")]
+        names = [name for name in names if name]
+        if names and not any(name in installed for name in names):
+            missing.append(group.strip())
+    return missing
+
 def install(package, rollback=False, version=None):
     if subprocess.check_output(["dpkg-deb", "-f", str(package), "Package"], text=True).strip() != "winlux-desktop":
         raise ValueError("Le paquet téléchargé n’est pas Winlux")
     actual = subprocess.check_output(["dpkg-deb", "-f", str(package), "Version"], text=True).strip()
     if version and actual != version.removeprefix("v"): raise ValueError("Version du paquet incorrecte")
+    if rollback:
+        missing = missing_depends(package)
+        if missing:
+            raise RuntimeError("Cette version précédente a besoin de composants retirés depuis ("
+                               + ", ".join(missing[:6]) + ") : le retour n’est pas possible sur place. "
+                               "Utilisez un point de restauration (Paramètres > Récupération).")
     command = ["apt-get", "--no-remove", "--reinstall", "-y", "-o", "Dpkg::Options::=--force-confold"]
     if rollback: command.append("--allow-downgrades")
     # APT n'accepte un fichier local que s'il se termine par .deb : le
@@ -722,6 +769,17 @@ def install(package, rollback=False, version=None):
         staged.unlink(missing_ok=True)
         os.link(package, staged)
     try:
+        if not rollback:
+            # Une version qui remplace XFCE le retire (#799) : APT est d'abord
+            # interrogé à blanc ; seules les suppressions de la liste XFCE
+            # sont acceptées, avec leur configuration (--purge).
+            simulated = subprocess.run(["apt-get", "-s", "--reinstall", "-o", "Dpkg::Options::=--force-confold",
+                                        "install", str(staged or package)], capture_output=True, text=True,
+                                       env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
+            removals = planned_removals(simulated.stdout) if simulated.returncode == 0 else []
+            if removals and all(XFCE_REMOVABLE.match(name) for name in removals):
+                print("Composants XFCE retirés : " + " ".join(removals), file=sys.stderr)
+                command = [item for item in command if item != "--no-remove"] + ["--purge"]
         subprocess.run(command + ["install", str(staged or package)], check=True,
                        env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
     finally:
