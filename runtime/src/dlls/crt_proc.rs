@@ -262,31 +262,14 @@ const P_OVERLAY: i32 = 2;
 const P_NOWAITO: i32 = 3;
 const P_DETACH: i32 = 4;
 
-/// Un argument cité selon les règles de CommandLineToArgvW.
-fn quote(arg: &str) -> String {
-    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
-        return arg.to_string();
-    }
-    let mut out = String::from("\"");
-    let mut slashes = 0;
-    for c in arg.chars() {
-        match c {
-            '\\' => slashes += 1,
-            '"' => {
-                out.extend(std::iter::repeat_n('\\', slashes * 2 + 1));
-                out.push('"');
-                slashes = 0;
-            }
-            _ => {
-                out.extend(std::iter::repeat_n('\\', slashes));
-                out.push(c);
-                slashes = 0;
-            }
-        }
-    }
-    out.extend(std::iter::repeat_n('\\', slashes * 2));
-    out.push('"');
-    out
+/// Ligne de commande des fonctions `_spawn*` / `_exec*` : les arguments
+/// sont joints par une espace, sans guillemets ajoutés. La documentation
+/// de `_spawn` le précise (une chaîne « hi there » donne deux arguments à
+/// l'enfant) ; c'est au programme de citer ses arguments. GLib le fait
+/// (GIMP : « "C:\Program Files\…\warp.exe" ») : les citer une seconde
+/// fois rendait le chemin introuvable (#320).
+fn command_line(args: &[String]) -> String {
+    args.join(" ")
 }
 
 /// Tableau de chaînes larges terminé par NULL (pointeurs du programme).
@@ -368,7 +351,7 @@ unsafe fn spawn(mode: i32, path: *const u16, argv: usize, envp: usize) -> isize 
     }
     let app = super::wstr(path);
     let args = wide_list(argv);
-    let line = args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
+    let line = command_line(&args);
     let env = (envp != 0).then(|| wide_list(envp));
     let Some(process) = start(Some(&app), &line, env.as_deref()) else {
         return -1;
@@ -487,14 +470,20 @@ mod tests {
         assert_eq!(x86, sse);
     }
 
+    /// #320 : arguments joints tels quels, guillemets du programme gardés.
     #[test]
-    fn citation_des_arguments() {
-        assert_eq!(quote("simple"), "simple");
-        assert_eq!(quote("deux mots"), "\"deux mots\"");
-        assert_eq!(quote(""), "\"\"");
-        assert_eq!(quote("a\"b"), "\"a\\\"b\"");
-        assert_eq!(quote("C:\\dir\\"), "C:\\dir\\");
-        assert_eq!(quote("C:\\mon dir\\"), "\"C:\\mon dir\\\\\"");
+    fn arguments_joints_sans_citation_320() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(command_line(&a(&["prog", "simple"])), "prog simple");
+        assert_eq!(
+            command_line(&a(&[
+                "\"C:\\Program Files\\GIMP 3\\warp.exe\"",
+                "-gimp",
+                "279"
+            ])),
+            "\"C:\\Program Files\\GIMP 3\\warp.exe\" -gimp 279"
+        );
+        assert_eq!(command_line(&a(&["deux mots"])), "deux mots");
     }
 
     #[test]
