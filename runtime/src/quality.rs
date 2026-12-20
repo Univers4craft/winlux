@@ -228,24 +228,35 @@ unsafe fn write_crash_fd(fd: i32, s: &[u8]) {
     let _ = libc::write(fd, s.as_ptr() as *const libc::c_void, s.len());
 }
 
-/// Octets de pile écrits dans un dump de plantage, à partir de rsp.
-const STACK_DUMP_BYTES: usize = 0x800;
+/// Octets de pile écrits dans un dump de plantage : `STACK_DUMP_BELOW`
+/// sous rsp (pile morte), puis la suite jusqu'à `STACK_DUMP_BYTES` en tout.
+const STACK_DUMP_BYTES: usize = 0x1800;
+const STACK_DUMP_BELOW: usize = 0x1000;
 
-/// Écrit `len` octets de pile à partir de `rsp`, quatre mots par ligne.
-/// Sûr dans un gestionnaire de signal : rien n'est alloué, et la lecture
-/// passe par process_vm_readv, qui échoue sans faute sur une page absente.
-unsafe fn write_stack_words(fd: i32, rsp: usize, len: usize) {
+/// Écrit `len` octets de pile à partir de `rsp - below`, quatre mots par
+/// ligne, chaque ligne repérée par son écart à rsp (`-0x…` sous rsp). Sûr
+/// dans un gestionnaire de signal : rien n'est alloué, et la lecture passe
+/// par process_vm_readv, qui échoue sans faute sur une page absente (le
+/// début est alors avancé jusqu'à rsp).
+unsafe fn write_stack_words(fd: i32, rsp: usize, below: usize, len: usize) {
     let mut buf = [0u8; STACK_DUMP_BYTES];
     let len = len.min(buf.len());
-    let local = libc::iovec {
-        iov_base: buf.as_mut_ptr().cast(),
-        iov_len: len,
+    let mut below = below.min(len).min(rsp) / 8 * 8;
+    let got = loop {
+        let local = libc::iovec {
+            iov_base: buf.as_mut_ptr().cast(),
+            iov_len: len,
+        };
+        let remote = libc::iovec {
+            iov_base: (rsp - below) as *mut libc::c_void,
+            iov_len: len,
+        };
+        let got = libc::process_vm_readv(libc::getpid(), &local, 1, &remote, 1, 0);
+        if got > 0 || below == 0 {
+            break got;
+        }
+        below = 0;
     };
-    let remote = libc::iovec {
-        iov_base: rsp as *mut libc::c_void,
-        iov_len: len,
-    };
-    let got = libc::process_vm_readv(libc::getpid(), &local, 1, &remote, 1, 0);
     if got <= 0 {
         write_crash_fd(fd, b"  (unreadable)\n");
         return;
@@ -253,8 +264,13 @@ unsafe fn write_stack_words(fd: i32, rsp: usize, len: usize) {
     let got = got as usize / 8 * 8;
     let mut off = 0;
     while off < got {
-        write_crash_fd(fd, b"  +0x");
-        write_hex_fd(fd, off as u64);
+        if off < below {
+            write_crash_fd(fd, b"  -0x");
+            write_hex_fd(fd, (below - off) as u64);
+        } else {
+            write_crash_fd(fd, b"  +0x");
+            write_hex_fd(fd, (off - below) as u64);
+        }
         write_crash_fd(fd, b":");
         for k in 0..4 {
             let at = off + 8 * k;
@@ -454,8 +470,10 @@ extern "C" fn quality_crash_handler(sig: i32, info: *mut libc::siginfo_t, ctx: *
             // Pile au moment de la faute, lue par process_vm_readv (sans
             // risque de faute sur une page absente) : un témoin /GS écrasé
             // (__fastfail(2), #717) y montre ce qui a été écrit à sa place.
-            write_crash_fd(fd, b"\nStack memory (rsp + offset: 8-byte words):\n");
-            write_stack_words(fd, rsp as usize, STACK_DUMP_BYTES);
+            // La pile morte sous rsp garde les cadres des dernières
+            // fonctions appelées, celles de Winlux comprises.
+            write_crash_fd(fd, b"\nStack memory (rsp + offset: 8-byte words, offset 0 = rsp):\n");
+            write_stack_words(fd, rsp as usize, STACK_DUMP_BELOW, STACK_DUMP_BYTES);
             write_crash_fd(fd, b"\nLoaded modules:\n");
             if let Ok(guard) = crate::loader::MODULES.try_lock() {
                 for m in guard.iter() {
@@ -748,8 +766,8 @@ mod tests {
         let file = std::fs::File::create(&path).unwrap();
         use std::os::fd::AsRawFd;
         unsafe {
-            write_stack_words(file.as_raw_fd(), words.as_ptr() as usize, 48);
-            write_stack_words(file.as_raw_fd(), 8, 64);
+            write_stack_words(file.as_raw_fd(), words.as_ptr() as usize + 16, 16, 48);
+            write_stack_words(file.as_raw_fd(), 8, 0, 64);
         }
         drop(file);
         let text = std::fs::read_to_string(&path).unwrap();
@@ -757,9 +775,9 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
             lines[0],
-            "  +0x0000000000000000: 0000000000000001 1122334455667788 0000000000000003 0000000000000004"
+            "  -0x0000000000000010: 0000000000000001 1122334455667788 0000000000000003 0000000000000004"
         );
-        assert_eq!(lines[1], "  +0x0000000000000020: 00000000deadbeef 0000000000000006");
+        assert_eq!(lines[1], "  +0x0000000000000010: 00000000deadbeef 0000000000000006");
         assert_eq!(lines[2], "  (unreadable)");
     }
 
