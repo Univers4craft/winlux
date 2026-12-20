@@ -431,6 +431,13 @@ esac
 # verrou, ni message, ni etat (le bureau s'en charge de son cote).
 relayed=0
 if test "${WINLUX_CONTROL_RELAYED:-}" = 1 && test "$(id -u)" = 0; then relayed=1; umask 022; fi
+# Relevés en lecture seule (share-status, transfer-status… lancés par les
+# pages des Paramètres à leur ouverture) : ni message ni journal d'action.
+# Sinon « Opération terminée. » s'affichait sur une page où l'on n'avait
+# rien fait, et le journal de la dernière vraie action était écrasé (#780).
+probe=0
+case "${1:-}" in *-status|*-list) probe=1 ;; esac
+if test "$probe" = 1; then message() { :; }; fi
 if test "$relayed" = 0; then
 # Une seule action a la fois. Le bureau reste reactif pendant les appels
 # reseau et voit le journal quand la commande detachee se termine.
@@ -992,6 +999,7 @@ fi
 log="$mine/action.log"
 case "$action" in update-*) log="$mine/update.log" ;; sysupdate-*) log="$mine/sysupdate.log" ;; esac
 case "$action" in update-check|update-apply|update-rollback) rm -f "$run/update-error-phase" ;; esac
+test "$probe" = 0 || log="$mine/probe.log"
 if perform "$@" > "$log" 2>&1; then
     message 'Opération terminée.'
     result=0
