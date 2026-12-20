@@ -482,6 +482,20 @@ namespace System.Xml
             _etat = WriteState.Start;
         }
 
+        // « ] », des blancs XML facultatifs puis « > » fermeraient le DOCTYPE
+        // avant la fin du sous-ensemble interne écrit entre crochets.
+        private static bool FermeDocType(string subset)
+        {
+            for (int i = 0; i < subset.Length; i++)
+            {
+                if (subset[i] != ']') continue;
+                int j = i + 1;
+                while (j < subset.Length && (subset[j] == ' ' || subset[j] == '\t' || subset[j] == '\r' || subset[j] == '\n')) j++;
+                if (j < subset.Length && subset[j] == '>') return true;
+            }
+            return false;
+        }
+
         public override void WriteDocType(string name, string pubid, string sysid, string subset)
         {
             VerifierOuvert();
@@ -490,8 +504,8 @@ namespace System.Xml
             // dedans fermerait la valeur et injecterait du balisage.
             if (pubid != null && pubid.IndexOf('"') >= 0 || sysid != null && sysid.IndexOf('"') >= 0)
                 throw new ArgumentException("A DOCTYPE public or system identifier cannot contain a double quote.");
-            if (subset != null && subset.IndexOf("]>", StringComparison.Ordinal) >= 0)
-                throw new ArgumentException("A DOCTYPE internal subset cannot contain ']>'.");
+            if (subset != null && FermeDocType(subset))
+                throw new ArgumentException("A DOCTYPE internal subset cannot contain ']' followed by '>'.");
             DeclarationAuto();
             RetraitAvantBalisage();
             Ecrire("<!DOCTYPE ");

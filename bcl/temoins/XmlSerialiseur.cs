@@ -139,6 +139,8 @@ static class Program
         try { xw.WriteStartElement("a b"); return 26; } catch (XmlException) { } catch (ArgumentException) { }
         try { xw.WriteDocType("r", null, "a\" x=\"", null); return 27; } catch (ArgumentException) { }
 
+        try { xw.WriteDocType("r", null, null, "<!ENTITY a 'b'>] \n><x/"); return 28; } catch (ArgumentException) { }
+
         return 200;
     }
 }
