@@ -22,6 +22,7 @@ pub mod opcodes;
 pub mod pinvoke;
 pub mod processus;
 pub mod reflection;
+pub mod regex;
 pub mod registre;
 pub mod resolve;
 pub mod tableaux;

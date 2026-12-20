@@ -768,6 +768,9 @@ impl Interpreter {
         if let Some(r) = self.process_call(namespace, class, name, &args) {
             return r;
         }
+        if let Some(r) = self.regex_call(namespace, class, name, &args) {
+            return r;
+        }
         if let Some(r) = self.marshal_call(namespace, class, name, &args, None) {
             return r;
         }
@@ -1111,6 +1114,13 @@ impl Interpreter {
         let Some(actual) = gc::type_of(obj) else {
             return true;
         };
+        // Type `elem[]` (#834) : un tableau à une dimension dont les
+        // éléments conviennent.
+        if let Some(elem) = types::with_types(|reg| reg.array_elem(target)) {
+            return actual == types::TYPE_ARRAY
+                && gc::array_bounds(obj).is_none()
+                && self.array_elements_fit(elem, obj);
+        }
         if types::with_types(|reg| reg.get(target).is_some_and(|t| t.is_interface)) {
             // Interfaces suivies par la table InterfaceImpl (#1975) ; un
             // type sans définition connue reste accepté.
@@ -2004,7 +2014,9 @@ impl Interpreter {
                 if length < 0 {
                     return Err(overflow());
                 }
-                let elem = if kind == Kind::Ref { 0 } else { elem };
+                // Références : 0 pour le moteur, le type gardé pour la
+                // réflexion (`GetType()` d'un string[]).
+                let elem = if kind == Kind::Ref { gc::REF_ELEM | elem } else { elem };
                 let ptr =
                     gc::with_gc(|gc| gc.alloc_array_of(elem, kind.elem_size(), length as usize));
                 push!(Value::Ref(ptr));
@@ -2309,6 +2321,15 @@ impl Interpreter {
             // --- Exceptions ---
             O::Throw => match pop!() {
                 Value::Ref(p) if gc::type_of(p).is_some() => {
+                    // Journal « trace » : quelle exception part d'où, même
+                    // quand le programme la rattrape et n'en montre qu'un
+                    // message (#733).
+                    if crate::log::enabled(crate::log::Level::Trace) {
+                        let ty = gc::type_of(p)
+                            .and_then(|id| types::with_types(|reg| reg.get(id).map(|t| t.full_name())))
+                            .unwrap_or_default();
+                        crate::trace!("clr : {} levée par {}", ty, self.location(offset));
+                    }
                     StepResult::Throw(ClrException { obj_ptr: p })
                 }
                 _ => StepResult::Throw(ClrException::null_reference()),

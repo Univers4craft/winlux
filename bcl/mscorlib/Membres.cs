@@ -170,6 +170,8 @@ namespace System.Reflection
         [MethodImpl(MethodImplOptions.InternalCall)] internal static extern Type DefinitionGenerique(Type t);
         [MethodImpl(MethodImplOptions.InternalCall)] internal static extern Type Instancier(Type definition, Type[] arguments);
         [MethodImpl(MethodImplOptions.InternalCall)] internal static extern bool Assignable(Type cible, Type depuis);
+        [MethodImpl(MethodImplOptions.InternalCall)] internal static extern Type ElementTableau(Type t);
+        [MethodImpl(MethodImplOptions.InternalCall)] internal static extern Type TypeTableau(Type t);
         [MethodImpl(MethodImplOptions.InternalCall)] internal static extern Type[] Interfaces(Type t);
         [MethodImpl(MethodImplOptions.InternalCall)] internal static extern object[] AttributsType(Type t);
         [MethodImpl(MethodImplOptions.InternalCall)] internal static extern object[] AttributsAssembly(long assembly);
@@ -791,8 +793,12 @@ namespace System
         public bool IsPointer { get { return false; } }
         public bool IsCOMObject { get { return false; } }
         public virtual bool IsGenericParameter { get { return false; } }
-        public bool HasElementType { get { return false; } }
-        public virtual Type GetElementType() { return null; }
+        public bool HasElementType { get { return (object)GetElementType() != null; } }
+        // Type des éléments d'un tableau (string pour string[]) ; null pour
+        // un type qui n'est pas un tableau, ou pour System.Array lui-même.
+        public virtual Type GetElementType() { return Rtti.ElementTableau(this); }
+        public virtual Type MakeArrayType() { return Rtti.TypeTableau(this); }
+        public virtual int GetArrayRank() { if (!IsArray) throw new ArgumentException("Must be an array type."); return 1; }
         public virtual Type UnderlyingSystemType { get { return this; } }
 
         public bool IsPrimitive

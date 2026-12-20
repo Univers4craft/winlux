@@ -32,6 +32,10 @@ namespace System
         [MethodImpl(MethodImplOptions.InternalCall)]
         public static extern void Clear(Array array, int index, int length);
 
+        // Énumérateur des éléments, servi par le moteur (tableaux.rs).
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        public extern System.Collections.IEnumerator GetEnumerator();
+
         [MethodImpl(MethodImplOptions.InternalCall)]
         public static extern void Reverse(Array array);
 

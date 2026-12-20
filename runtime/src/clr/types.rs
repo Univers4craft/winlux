@@ -235,6 +235,10 @@ pub struct TypeRegistry {
     name_map: HashMap<String, TypeId>,
     instances: HashMap<(TypeId, Vec<TypeId>), TypeId>,
     next_id: TypeId,
+    /// Types tableau à une dimension vus par la réflexion (#733) : élément
+    /// → tableau, et l'inverse. Les objets tableau gardent TYPE_ARRAY.
+    arrays: HashMap<TypeId, TypeId>,
+    array_elems: HashMap<TypeId, TypeId>,
     /// Champs statiques de chaque type, alloués une fois pour toutes : une
     /// adresse prise par `ldsflda` reste valable.
     pub static_data: HashMap<TypeId, Box<[u64]>>,
@@ -251,6 +255,8 @@ impl TypeRegistry {
             name_map: HashMap::new(),
             instances: HashMap::new(),
             next_id: FIRST_USER_TYPE,
+            arrays: HashMap::new(),
+            array_elems: HashMap::new(),
             static_data: HashMap::new(),
             implements: HashMap::new(),
         };
@@ -330,6 +336,40 @@ impl TypeRegistry {
         self.types.insert(id, info);
         self.instances.insert((def, args), id);
         id
+    }
+
+    /// Type `elem[]` pour la réflexion (typeof(string[]), PropertyType…),
+    /// fils de System.Array.
+    pub fn ensure_array(&mut self, elem: TypeId) -> TypeId {
+        if let Some(&id) = self.arrays.get(&elem) {
+            return id;
+        }
+        let (name, namespace) = self
+            .get(elem)
+            .map_or(("Object".to_string(), "System".to_string()), |t| {
+                (t.name.clone(), t.namespace.clone())
+            });
+        let id = self.next_id;
+        self.next_id += 1;
+        self.types.insert(
+            id,
+            TypeInfo {
+                name: format!("{name}[]"),
+                namespace,
+                parent: TYPE_ARRAY,
+                instance_size: 8,
+                laid_out: true,
+                ..TypeInfo::default()
+            },
+        );
+        self.arrays.insert(elem, id);
+        self.array_elems.insert(id, elem);
+        id
+    }
+
+    /// Type des éléments d'un type tableau de la réflexion.
+    pub fn array_elem(&self, id: TypeId) -> Option<TypeId> {
+        self.array_elems.get(&id).copied()
     }
 
     pub fn ensure_external(&mut self, namespace: &str, name: &str) -> TypeId {

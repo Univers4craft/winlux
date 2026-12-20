@@ -160,7 +160,16 @@ impl Interpreter {
                 .get(*n as usize)
                 .copied()
                 .unwrap_or(types::TYPE_OBJECT),
-            E::SzArray(_) | E::Array(..) => types::TYPE_ARRAY,
+            // Tableau à une dimension : un type `elem[]` fils de
+            // System.Array (#834), pour que typeof(T), GetType() et les
+            // arguments génériques (List<byte[]>) le distinguent. Les objets
+            // tableau restent de type TYPE_ARRAY ; is_instance et
+            // value_fits les acceptent pour ces types.
+            E::SzArray(inner) => {
+                let elem = self.resolve_sig(asm, inner, gen);
+                types::with_types(|reg| reg.ensure_array(elem))
+            }
+            E::Array(..) => types::TYPE_ARRAY,
         }
     }
 
