@@ -346,6 +346,15 @@ grep -qx 'dernier journal' "$work/root/run/winlux/action.log"
 grep -qx 'share status' "$work/root/run/winlux/probe.log"
 if WINLUX_TEST_SHARE_FAIL=1 control share-status; then echo 'ERROR: failed probe reported success' >&2; exit 1; fi
 test "$(cat "$work/root/run/winlux/action.txt")" = avant
+# Page Sauvegarde : le relevé des disques (backup-drives) est muet lui aussi.
+cat > "$work/bin/winlux-backup" <<'MOCK'
+#!/bin/sh
+echo "backup $*"
+MOCK
+chmod +x "$work/bin/winlux-backup"
+control backup-drives
+test "$(cat "$work/root/run/winlux/action.txt")" = avant
+grep -qx 'backup drives' "$work/root/run/winlux/probe.log"
 # winlux-prime-run : exporte uniquement des variables sûres, puis exécute.
 cat > "$work/bin/winlux" <<'MOCK'
 #!/bin/sh

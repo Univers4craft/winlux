@@ -436,7 +436,7 @@ if test "${WINLUX_CONTROL_RELAYED:-}" = 1 && test "$(id -u)" = 0; then relayed=1
 # Sinon « Opération terminée. » s'affichait sur une page où l'on n'avait
 # rien fait, et le journal de la dernière vraie action était écrasé (#780).
 probe=0
-case "${1:-}" in *-status|*-list) probe=1 ;; esac
+case "${1:-}" in *-status|*-list|backup-drives) probe=1 ;; esac
 if test "$probe" = 1; then message() { :; }; fi
 if test "$relayed" = 0; then
 # Une seule action a la fois. Le bureau reste reactif pendant les appels
