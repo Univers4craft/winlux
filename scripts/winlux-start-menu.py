@@ -346,6 +346,7 @@ MENU_CSS = Template("""
   #winlux-start .heading { font-weight: bold; font-size: 12pt; }
   #winlux-start .footer { background: $footer; padding: 12px 25px; border-top: 1px solid $border; }
   #winlux-start .app-name { font-size: 9pt; }
+  #winlux-start button.tile { padding: 7px 2px; }
   #winlux-start label.dim { color: $dim; font-size: 8.5pt; }
   #winlux-start label.accent { color: $accent; font-weight: bold; }
   #winlux-start button.pin-target { background: $chip; box-shadow: inset 0 0 0 2px $accent; border-radius: 8px; }
@@ -891,6 +892,9 @@ class Start(Gtk.Application):
     def app_button(self, app, grid=False, badge=False, pinned=False):
         button = Gtk.Button()
         if grid: button.set_size_request(80, 82)  # six colonnes tiennent dans 560 px (1366x768)
+        # Tuile : marges latérales réduites, pour que « Paramètres » ou
+        # « Explorateur » tiennent sur une ligne au lieu de « Paramètre-/s » (Forgejo #768).
+        if grid: button.get_style_context().add_class("tile")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if grid else Gtk.Orientation.HORIZONTAL, spacing=6)
         icon = app.get_icon() or Gio.ThemedIcon.new("application-x-executable")
         image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.DIALOG if grid else Gtk.IconSize.LARGE_TOOLBAR)
