@@ -3800,11 +3800,20 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
         crate::process::set_last_error(6);
         return 0;
     };
+    let symbol = if by_ordinal {
+        format!("#{}", name as usize)
+    } else {
+        crate::dlls::cstr(name)
+    };
     let found = if by_ordinal {
         crate::loader::export_by_ordinal(&m, name as usize as u32)
     } else {
-        crate::loader::export_by_name(&m, &crate::dlls::cstr(name))
+        crate::loader::export_by_name(&m, &symbol)
     };
+    // Avec WINLUX_APITRACE : le nom demandé à une DLL du programme (pas
+    // seulement aux DLL intégrées), pour savoir ce qu'un module attend
+    // d'une autre (#653 : conpty.node et le conpty.dll de VSCodium).
+    crate::thunks::api_trace_lookup(&m.name, &symbol, found.is_some());
     found.unwrap_or_else(|| {
         crate::process::set_last_error(127);
         0

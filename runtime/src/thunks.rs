@@ -902,6 +902,21 @@ pub fn api_trace_missing(dll: &str, func: &str) {
     }
 }
 
+/// Journalise un GetProcAddress sur une DLL du programme, quand le
+/// traçage d'API est actif.
+pub fn api_trace_lookup(module: &str, func: &str, found: bool) {
+    if api_trace_filter().is_some() {
+        let line = format!(
+            "winlux[api] GetProcAddress {module}!{func} : {}",
+            if found { "trouvée" } else { "absent" }
+        );
+        if !found {
+            eprintln!("{line}");
+        }
+        api_log(&line);
+    }
+}
+
 /// Copie du code machine dans une zone exécutable.
 pub fn alloc_code(code: &[u8]) -> usize {
     let mut p = POOL.lock().unwrap();
