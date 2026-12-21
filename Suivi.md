@@ -151,6 +151,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [ ] Dictée vocale (Windows + H) et sous-titres en direct (Windows + Ctrl + L), en local (#662) : `winlux-speech`, moteur whisper.cpp (paquet Ubuntu, installé par le Store) et modèle Whisper base q5_1 (57 Mo) ou small q5_1 (181 Mo) téléchargés depuis Paramètres › Accessibilité › Voix, empreinte SHA-256 vérifiée, rien dans l'ISO ; saisie par xdotool dans la fenêtre active, sous-titres lus sur le moniteur de la sortie PipeWire (parec, LC_ALL=C) ; dictée masquée sans micro ; `test-speech.py` en CI. PR ouverte, fusion après le tag v0.2.20 ; reste la validation en VM sur un fichier son enregistré.
 - [ ] Direct3D, suite de #92 : shaders DXBC/DXIL, profondeur et alias de ressources placées en D3D12, décodage matériel Media Foundation, codecs DXVA2 autres que H.264, validation sur vrai GPU (#137).
 
+- [x] Notification centre: the Do not disturb switch has a white knob like Settings; the dark knob made it look on in the light theme (Forgejo #836).
+
 ## DÉJÀ FAIT
 
 - [x] Suite du 302 : la compilation passe par le limiteur commun `/opt/compil/rustc-verrou` (au plus 3 compilations de winlux à la fois sur le 302) (#721).
