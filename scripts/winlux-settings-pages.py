@@ -3343,9 +3343,8 @@ class ExtraPages:
         try: me = pwd.getpwuid(os.getuid()).pw_name
         except KeyError: me = os.environ.get("USER", "")
         everyone = module.accounts()
-        open_sessions = set()
-        try: open_sessions = set(os.listdir(RUN / "sessions"))
-        except OSError: pass
+        open_sessions = self.open_sessions()
+        self.watch_open_sessions(open_sessions)
 
         def kind(account):
             return _t("Administrateur") if account["admin"] else _t("Standard")
@@ -3419,6 +3418,33 @@ class ExtraPages:
         self.row(box, _t("Reconnaissance d’empreinte digitale"), None, subtitle)
         self.actions(box, [(_t("Ajouter un doigt") if count else _t("Configurer"), lambda: self.finger_enroll(me), count < 10),
                            (_t("Supprimer"), lambda: self.signin_remove(me, "fp-delete"), count > 0)])
+
+    SESSIONS_WATCH_MS = 2000
+
+    @staticmethod
+    def open_sessions():
+        """Comptes dont la session est ouverte (/run/winlux/sessions/<compte>)."""
+        try: return set(os.listdir(RUN / "sessions"))
+        except OSError: return set()
+
+    def watch_open_sessions(self, shown):
+        """Un autre compte ouvre ou ferme sa session pendant que la page
+        Comptes est affichée (« Changer d’utilisateur ») : « Session ouverte »
+        et « Supprimer » suivent sans quitter la page (#874). Relu toutes les
+        2 s ; la page n’est pas reconstruite sous une boîte de dialogue."""
+        self._sessions_shown = set(shown)
+        if getattr(self, "_sessions_watch", None): return
+
+        def check():
+            if self.page != PAGE_ACCOUNTS:
+                self._sessions_watch = None
+                return False
+            if any(w.get_visible() and w.get_transient_for() is self for w in Gtk.Window.list_toplevels()):
+                return True
+            if self.open_sessions() != self._sessions_shown:
+                self.extra_refresh()
+            return True
+        self._sessions_watch = GLib.timeout_add(self.SESSIONS_WATCH_MS, check)
 
     SIGNIN_WATCH_MS = 3000
 

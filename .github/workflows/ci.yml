@@ -256,6 +256,9 @@ jobs:
       - name: Imprimantes, administrateurs dans lpadmin et refus de CUPS affiché (#622)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-printer-perms|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-printer-perms.py
+      - name: Paramètres › Comptes, sessions des autres comptes suivies page ouverte (#874)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-accounts-live|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-accounts-live.py
 
       - name: Vérifier qu'aucune marque Microsoft n'est épinglée par défaut
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-no-microsoft-branding|')
