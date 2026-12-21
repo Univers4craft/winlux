@@ -111,7 +111,9 @@ CONTROL_POLICY = (
     (r"remote-[a-z-]+", "admin"),
     (r"share-(status|list|state|ensure)", "user"),
     (r"share-[a-z-]+", "admin"),
-    (r"transfer-[a-z-]+", "user"),
+    # transfer-* : action locale de winlux-control (#1100), jamais relayée. En
+    # root, elle lisait le fichier qu'un compte standard désignait et
+    # travaillait dans le dossier de root (#239).
     (r"phone-firewall-(on|off)", "user"),
     # Type de réseau (#1103) : passer en Public ne fait que fermer ; Privé
     # ouvre partage et découverte, donc un administrateur confirme.
