@@ -18,7 +18,7 @@ D1; option C roughly doubles phases 4, 5 and 11 and adds a permanent cost.
 
 | Phase | Title | Tasks | Done | Effort (weeks) |
 |---|---|---:|---:|---|
-| 0 | Audit | 7 | 6 | CORE-0.6 left (VM measurement) |
+| 0 | Audit | 7 | 7 | done 21/12/2026 |
 | 1 | Toolchain and isolated build | 8 | 0 | 4-8 |
 | 2 | Winlux kernel | 13 | 0 | 4-7 (shim review runs in parallel, months) |
 | 3 | Minimal system | 9 | 0 | 3-5 |
@@ -42,7 +42,7 @@ D1; option C roughly doubles phases 4, 5 and 11 and adds a permanent cost.
 - [x] CORE-0.3 Ubuntu-specific paths, commands and scripts (`DEPENDENCY_AUDIT.md` §5-7)
 - [x] CORE-0.4 Licence inventory (`LICENSE_INVENTORY.md`)
 - [x] CORE-0.5 Baseline from existing measurements (`BASELINE_BENCHMARKS.md`)
-- [ ] CORE-0.6 Measure on the current installed system, in one VM (approved by damien 21/12): RAM used at rest, available and cache memory, CPU at rest, boot to desktop, processes and services running, disk used, launch time of Windows and Linux applications, runtime performance; conditions written down so phase 12 repeats them (`core/bench/`)
+- [x] CORE-0.6 Measure on the current installed system, in one VM (approved by damien 21/12): RAM used at rest, available and cache memory, CPU at rest, boot to desktop, processes and services running, disk used, launch time of Windows and Linux applications, runtime performance; conditions written down so phase 12 repeats them (`core/bench/`). Done 21/12/2026: `BASELINE_BENCHMARKS.md`, raw outputs in `docs/core/baseline-2026-12-21/`
 - [x] CORE-0.7 Architecture without systemd, migration plan, decisions D1-D8, contradictions with the external roadmap
 
 ## Phase 1: toolchain and isolated build
