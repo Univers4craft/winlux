@@ -500,7 +500,9 @@ while kill -0 "$wm_pid" 2>/dev/null; do
         ticker=
         while vivant "$desktop_pid" && vivant "$wm_pid"; do
             vivant "$ticker" || { sleep 10 & ticker=$!; }
-            wait "$desktop_pid" 2>/dev/null
+            # Interrompu par SIGCHLD, wait rend 128+17 : sous set -e, la
+            # session entière s'arrêtait dès qu'un de ses enfants finissait (#864).
+            wait "$desktop_pid" 2>/dev/null || true
         done
         trap - CHLD
         kill "$ticker" 2>/dev/null || true
