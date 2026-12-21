@@ -5992,7 +5992,9 @@ impl gui::GuiBackend for X11Backend {
         // partiel : au-delà d'un plafond, on garde les plus récents.
         const CONTENT_MAX: usize = 50_000;
         if let Some(content) = self.content.get_mut(&hwnd) {
+            let start = content.len();
             content.extend_from_slice(cmds);
+            gui::prune_covered(content, start);
             if content.len() > CONTENT_MAX {
                 let excess = content.len() - CONTENT_MAX;
                 content.drain(..excess);
