@@ -38,6 +38,7 @@ for dark in (False, True):
     ok(theme["window.inactive.handle.bg.color"] == theme["window.inactive.title.bg.color"]
        == theme["window.inactive.grip.bg.color"], f"{mode}: bottom handle and corners in the title colour (inactive)")
     ok(theme["window.active.border.color"] == "#6a3df0", f"{mode}: accent border kept")
+    ok(theme["window.handle.width"] == "0", f"{mode}: no band under windows, only the 1 px border")
 light = values(personalize["openbox_themerc"](SOURCE.read_text(), False, "#6a3df0"))
 ok(all(light[key] not in ("#242a38", "#202430", "#343b4b") for key in
        ("window.active.handle.bg.color", "window.inactive.handle.bg.color", "window.inactive.border.color")),
