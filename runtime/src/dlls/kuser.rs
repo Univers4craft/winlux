@@ -89,6 +89,7 @@ unsafe fn ecrit_temps(p: *mut u8, v: u64) {
 ///
 /// # Safety
 /// `p` désigne 12 octets lisibles, alignés sur 4.
+#[cfg(test)]
 pub unsafe fn lit_temps(p: *const u8) -> u64 {
     loop {
         let haut1 = std::ptr::read_volatile(p.add(4) as *const u32);
