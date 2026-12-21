@@ -612,6 +612,235 @@ namespace System
             return TryParseCore(s, DateTimeFormatInfo.GetInstance(provider), out result, out offset, out hasOffset);
         }
 
+        // ── Lecture selon un format exact (Learn « DateTime.ParseExact »,
+        // « Custom date and time format strings ») ──
+
+        public static DateTime ParseExact(string s, string format, IFormatProvider provider)
+        {
+            return ParseExact(s, format, provider, DateTimeStyles.None);
+        }
+
+        public static DateTime ParseExact(string s, string format, IFormatProvider provider, DateTimeStyles style)
+        {
+            if ((object)s == null) throw new ArgumentNullException("s");
+            if ((object)format == null) throw new ArgumentNullException("format");
+            DateTime r;
+            if (!TryParseExact(s, format, provider, style, out r))
+                throw new FormatException(string.Concat("String '", s, "' was not recognized as a valid DateTime."));
+            return r;
+        }
+
+        public static DateTime ParseExact(string s, string[] formats, IFormatProvider provider, DateTimeStyles style)
+        {
+            if ((object)s == null) throw new ArgumentNullException("s");
+            DateTime r;
+            if (!TryParseExact(s, formats, provider, style, out r))
+                throw new FormatException(string.Concat("String '", s, "' was not recognized as a valid DateTime."));
+            return r;
+        }
+
+        public static bool TryParseExact(string s, string[] formats, IFormatProvider provider, DateTimeStyles style, out DateTime result)
+        {
+            result = MinValue;
+            if (formats == null) throw new ArgumentNullException("formats");
+            for (int i = 0; i < formats.Length; i++)
+                if (TryParseExact(s, formats[i], provider, style, out result)) return true;
+            return false;
+        }
+
+        public static bool TryParseExact(string s, string format, IFormatProvider provider, DateTimeStyles style, out DateTime result)
+        {
+            result = MinValue;
+            if (s == null || string.IsNullOrEmpty(format)) return false;
+            DateTimeFormatInfo dtfi = DateTimeFormatInfo.GetInstance(provider);
+            if (format.Length == 1)
+            {
+                switch (format[0])
+                {
+                    case 'd': format = dtfi.ShortDatePattern; break;
+                    case 'D': format = dtfi.LongDatePattern; break;
+                    case 'f': format = dtfi.LongDatePattern + " " + dtfi.ShortTimePattern; break;
+                    case 'F': format = dtfi.FullDateTimePattern; break;
+                    case 'g': format = dtfi.ShortDatePattern + " " + dtfi.ShortTimePattern; break;
+                    case 'G': format = dtfi.ShortDatePattern + " " + dtfi.LongTimePattern; break;
+                    case 'm': case 'M': format = dtfi.MonthDayPattern; break;
+                    case 'o': case 'O': format = "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'fffffffK"; dtfi = DateTimeFormatInfo.InvariantInfo; break;
+                    case 'r': case 'R': format = "ddd, dd MMM yyyy HH':'mm':'ss 'GMT'"; dtfi = DateTimeFormatInfo.InvariantInfo; style |= DateTimeStyles.AssumeUniversal; break;
+                    case 's': format = "yyyy'-'MM'-'dd'T'HH':'mm':'ss"; dtfi = DateTimeFormatInfo.InvariantInfo; break;
+                    case 't': format = dtfi.ShortTimePattern; break;
+                    case 'T': format = dtfi.LongTimePattern; break;
+                    case 'u': format = "yyyy'-'MM'-'dd HH':'mm':'ss'Z'"; dtfi = DateTimeFormatInfo.InvariantInfo; style |= DateTimeStyles.AssumeUniversal; break;
+                    case 'U': format = dtfi.FullDateTimePattern; break;
+                    case 'y': case 'Y': format = dtfi.YearMonthPattern; break;
+                    default: return false;
+                }
+            }
+            if ((style & DateTimeStyles.AllowLeadingWhite) != 0) s = s.TrimStart();
+            if ((style & DateTimeStyles.AllowTrailingWhite) != 0) s = s.TrimEnd();
+            int an = -1, mois = -1, jour = -1, heure = 0, minute = 0, seconde = 0, pm = -1;
+            long fraction = 0;
+            long decalage = 0;
+            bool aDecalage = false, utc = false;
+            int i = 0, f = 0;
+            while (f < format.Length)
+            {
+                char c = format[f];
+                int n = 1;
+                while (f + n < format.Length && format[f + n] == c && "dMyhHmsfFtzK".IndexOf(c) >= 0) n++;
+                switch (c)
+                {
+                    case 'd':
+                        if (n <= 2) { if (!ReadNumber(s, ref i, n, 2, out jour)) return false; }
+                        else if (Nom(s, ref i, n == 3 ? dtfi.AbbreviatedDayNames : dtfi.DayNames) < 0) return false;
+                        break;
+                    case 'M':
+                        if (n <= 2) { if (!ReadNumber(s, ref i, n, 2, out mois)) return false; }
+                        else
+                        {
+                            int k = Nom(s, ref i, n == 3 ? dtfi.AbbreviatedMonthNames : dtfi.MonthNames);
+                            if (k < 0) k = Nom(s, ref i, n == 3 ? dtfi.AbbreviatedMonthGenitiveNames : dtfi.MonthGenitiveNames);
+                            if (k < 0) return false;
+                            mois = k + 1;
+                        }
+                        break;
+                    case 'y':
+                        if (!ReadNumber(s, ref i, n == 1 ? 1 : n, n <= 2 ? 2 : Math.Max(n, 4), out an)) return false;
+                        if (n <= 2) an = dtfi.Calendar.ToFourDigitYear(an);
+                        break;
+                    case 'h': case 'H':
+                        if (!ReadNumber(s, ref i, n, 2, out heure)) return false;
+                        break;
+                    case 'm': if (!ReadNumber(s, ref i, n, 2, out minute)) return false; break;
+                    case 's': if (!ReadNumber(s, ref i, n, 2, out seconde)) return false; break;
+                    case 'f': case 'F':
+                        {
+                            int debut = i, v;
+                            if (!ReadNumber(s, ref i, c == 'f' ? n : 0, n, out v)) return false;
+                            int lu = i - debut;
+                            long t = v;
+                            for (int k = lu; k < 7; k++) t *= 10;
+                            fraction = t;
+                            break;
+                        }
+                    case 't':
+                        {
+                            string am = dtfi.AMDesignator, pmd = dtfi.PMDesignator;
+                            if (n == 1) { am = am.Length > 0 ? am.Substring(0, 1) : am; pmd = pmd.Length > 0 ? pmd.Substring(0, 1) : pmd; }
+                            if (am.Length > 0 && string.Compare(s, i, am, 0, am.Length, StringComparison.OrdinalIgnoreCase) == 0) { pm = 0; i += am.Length; }
+                            else if (pmd.Length > 0 && string.Compare(s, i, pmd, 0, pmd.Length, StringComparison.OrdinalIgnoreCase) == 0) { pm = 1; i += pmd.Length; }
+                            else return false;
+                            break;
+                        }
+                    case 'z': case 'K':
+                        {
+                            if (i < s.Length && (s[i] == 'Z' || s[i] == 'z') && c == 'K') { i++; utc = true; break; }
+                            if (i >= s.Length) { if (c == 'K') break; return false; }
+                            if (s[i] != '+' && s[i] != '-') { if (c == 'K') break; return false; }
+                            int signe = s[i] == '-' ? -1 : 1, hh, mm = 0;
+                            i++;
+                            if (!ReadNumber(s, ref i, 1, 2, out hh)) return false;
+                            if (i < s.Length && s[i] == ':') { i++; if (!ReadNumber(s, ref i, 2, 2, out mm)) return false; }
+                            else if (n >= 3 || c == 'K') { int d = i; if (ReadNumber(s, ref i, 2, 2, out mm) == false) i = d; }
+                            decalage = signe * (hh * 60L + mm) * TimeSpan.TicksPerMinute;
+                            aDecalage = true;
+                            break;
+                        }
+                    case ':':
+                        if (!Litteral(s, ref i, dtfi.TimeSeparator)) return false;
+                        break;
+                    case '/':
+                        if (!Litteral(s, ref i, dtfi.DateSeparator)) return false;
+                        break;
+                    case '\'':
+                    case '"':
+                        {
+                            int fin = format.IndexOf(c, f + 1);
+                            if (fin < 0) return false;
+                            if (!Litteral(s, ref i, format.Substring(f + 1, fin - f - 1))) return false;
+                            n = fin - f + 1;
+                            break;
+                        }
+                    case '\\':
+                        if (f + 1 >= format.Length || i >= s.Length || s[i] != format[f + 1]) return false;
+                        i++;
+                        n = 2;
+                        break;
+                    case '%':
+                        break;
+                    default:
+                        if (char.IsWhiteSpace(c) && (style & DateTimeStyles.AllowInnerWhite) != 0)
+                        {
+                            while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
+                            break;
+                        }
+                        if (i >= s.Length || s[i] != c) return false;
+                        i++;
+                        break;
+                }
+                f += n;
+            }
+            if (i != s.Length) return false;
+            if (pm == 1 && heure < 12) heure += 12;
+            else if (pm == 0 && heure == 12) heure = 0;
+            // Sans aucune partie de date : la date du jour (ou le 1/1/1 avec
+            // NoCurrentDateDefault) ; sinon l'année courante et le premier
+            // mois ou jour pour ce qui manque.
+            if (an < 0 && mois < 0 && jour < 0)
+            {
+                DateTime aujourd = Now;
+                bool vide = (style & DateTimeStyles.NoCurrentDateDefault) != 0;
+                an = vide ? 1 : aujourd.Year; mois = vide ? 1 : aujourd.Month; jour = vide ? 1 : aujourd.Day;
+            }
+            if (an < 0) an = Now.Year;
+            if (mois < 0) mois = 1;
+            if (jour < 0) jour = 1;
+            if (an < 1 || an > 9999 || mois < 1 || mois > 12 || jour < 1 || jour > DaysInMonth(an, mois)
+                || heure > 23 || minute > 59 || seconde > 59) return false;
+            long ticks = new DateTime(an, mois, jour, heure, minute, seconde).Ticks + fraction;
+            if (aDecalage || utc)
+            {
+                DateTime u = new DateTime(ticks - decalage, DateTimeKind.Utc);
+                result = (style & (DateTimeStyles.AdjustToUniversal | DateTimeStyles.RoundtripKind)) != 0 && (utc || (style & DateTimeStyles.AdjustToUniversal) != 0) ? u : u.ToLocalTime();
+                return true;
+            }
+            if ((style & DateTimeStyles.AssumeUniversal) != 0)
+            {
+                DateTime u = new DateTime(ticks, DateTimeKind.Utc);
+                result = (style & DateTimeStyles.AdjustToUniversal) != 0 ? u : u.ToLocalTime();
+                return true;
+            }
+            if ((style & DateTimeStyles.AssumeLocal) != 0)
+            {
+                DateTime l = new DateTime(ticks, DateTimeKind.Local);
+                result = (style & DateTimeStyles.AdjustToUniversal) != 0 ? l.ToUniversalTime() : l;
+                return true;
+            }
+            result = new DateTime(ticks, DateTimeKind.Unspecified);
+            return true;
+        }
+
+        private static bool Litteral(string s, ref int i, string t)
+        {
+            if (t.Length == 0) return true;
+            if (i + t.Length > s.Length || string.CompareOrdinal(s, i, t, 0, t.Length) != 0) return false;
+            i += t.Length;
+            return true;
+        }
+
+        // Le plus long nom de la liste qui commence en i, sans casse.
+        private static int Nom(string s, ref int i, string[] noms)
+        {
+            int meilleur = -1, longueur = 0;
+            for (int k = 0; noms != null && k < noms.Length; k++)
+            {
+                string n = noms[k];
+                if (string.IsNullOrEmpty(n) || n.Length <= longueur || i + n.Length > s.Length) continue;
+                if (string.Compare(s, i, n, 0, n.Length, StringComparison.CurrentCultureIgnoreCase) == 0) { meilleur = k; longueur = n.Length; }
+            }
+            if (meilleur >= 0) i += longueur;
+            return meilleur;
+        }
+
         // Ordre jour, mois, année du motif de date courte de la culture :
         // 0 = mois/jour/année, 1 = jour/mois/année, 2 = année/mois/jour.
         private static int OrdreDate(DateTimeFormatInfo dtfi)

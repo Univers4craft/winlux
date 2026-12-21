@@ -46,6 +46,8 @@ namespace System
         public int Port { get { throw new InvalidOperationException("façade"); } }
         public string PathAndQuery { get { throw new InvalidOperationException("façade"); } }
         public string AbsoluteUri { get { throw new InvalidOperationException("façade"); } }
+        public bool IsFile { get { throw new InvalidOperationException("façade"); } }
+        public string LocalPath { get { throw new InvalidOperationException("façade"); } }
         public Uri(string uriString, UriKind uriKind) { throw new InvalidOperationException("façade"); }
         public Uri(Uri baseUri, string relativeUri) { throw new InvalidOperationException("façade"); }
         public Uri(Uri baseUri, Uri relativeUri) { throw new InvalidOperationException("façade"); }
