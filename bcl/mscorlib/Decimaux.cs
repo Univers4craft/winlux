@@ -570,8 +570,7 @@ namespace System
 
         public TypeCode GetTypeCode() { return TypeCode.Decimal; }
 
-        // Séparateurs de la culture, lus dans l'écriture d'un double par le
-        // moteur (la mscorlib n'a pas encore NumberFormatInfo).
+        // Séparateurs de la culture (NumberFormatInfo du fournisseur).
         private struct Separateurs
         {
             public string NumberDecimalSeparator, NumberGroupSeparator, NegativeSign, PositiveSign, PercentSymbol;
@@ -579,14 +578,13 @@ namespace System
 
             public Separateurs(IFormatProvider provider)
             {
-                string d = (1.5).ToString(provider);
-                NumberDecimalSeparator = d.Length == 3 ? d.Substring(1, 1) : ".";
-                string g = (1000.0).ToString("N0", provider);
-                NumberGroupSeparator = g.Length > 4 ? g.Substring(1, g.Length - 4) : "";
-                NegativeSign = "-";
-                PositiveSign = "+";
-                PercentSymbol = "%";
-                NumberDecimalDigits = 2;
+                NumberFormatInfo n = NumberFormatInfo.GetInstance(provider);
+                NumberDecimalSeparator = n.NumberDecimalSeparator;
+                NumberGroupSeparator = n.NumberGroupSeparator;
+                NegativeSign = n.NegativeSign;
+                PositiveSign = n.PositiveSign;
+                PercentSymbol = n.PercentSymbol;
+                NumberDecimalDigits = n.NumberDecimalDigits;
             }
         }
     }

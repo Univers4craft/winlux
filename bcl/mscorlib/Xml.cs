@@ -444,7 +444,7 @@ namespace System.Xml
             DateTime d;
             long offset;
             bool avecDecalage;
-            if (!DateTime.TryParseCore(t, out d, out offset, out avecDecalage))
+            if (!DateTime.TryParseCore(t, DateTimeFormatInfo.InvariantInfo, out d, out offset, out avecDecalage))
                 throw Format(s, "DateTime");
             // TryParseCore rend une heure locale quand le texte porte Z ou un
             // décalage, l'heure telle quelle sinon.

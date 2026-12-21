@@ -22,6 +22,9 @@ namespace Temoins
     {
         static int Main()
         {
+            // Formats attendus : ceux de la culture invariante, quelle que soit
+            // la langue de la session (#849).
+            System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
             if (Comparer<int>.Default.Compare(3, 5) >= 0 || Comparer<int>.Default.Compare(5, 5) != 0) return 1;
             if (Comparer<string>.Default.Compare("b", "a") <= 0 || Comparer<string>.Default.Compare(null, "a") >= 0) return 2;
             List<Version> vs = new List<Version> { new Version(3), new Version(1), new Version(2) };

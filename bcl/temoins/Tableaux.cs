@@ -23,6 +23,9 @@ namespace Temoins
     {
         static int Main()
         {
+            // Formats attendus : ceux de la culture invariante, quelle que soit
+            // la langue de la session (#849).
+            System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
             int[] a = { 1, 2, 3, 4, 5 };
             int[] b = new int[7];
             Array.Copy(a, 1, b, 2, 3);

@@ -1,13 +1,16 @@
 // System.Globalization de la mscorlib Winlux (#733) : informations de
 // format des nombres et des dates, comparaison de chaînes, calendrier
-// grégorien, catégories Unicode, et le reste de CultureInfo. Les données
-// sont celles de la culture invariante, plus quelques noms ; Winlux ne
-// porte pas encore de données de culture. Licence GPL 3.
+// grégorien, catégories Unicode, et le reste de CultureInfo. La culture
+// invariante a ses données ici ; les autres cultures lisent les leurs dans
+// les locales de Winlux par GetLocaleInfoEx (runtime/src/intl), les mêmes
+// que celles des programmes natifs (#849). Licence GPL 3.
 //
 // Écrit d'après la documentation publique de .NET Framework 4.x (MS Learn :
 // « NumberFormatInfo », « DateTimeFormatInfo », « CompareInfo »,
 // « Calendar », « GregorianCalendar », « CharUnicodeInfo »,
-// « UnicodeCategory », « CultureInfo »). Aucun code de Microsoft, de Mono
+// « UnicodeCategory », « CultureInfo », « Standard date and time format
+// strings ») et de la documentation Win32 de GetLocaleInfoEx et des
+// constantes LOCALE_*. Aucun code de Microsoft, de Mono
 // ou de Wine.
 using System;
 using System.Collections.Generic;
@@ -99,6 +102,94 @@ namespace System.Globalization
         public static double GetNumericValue(char ch) { return ch >= '0' && ch <= '9' ? ch - '0' : -1; }
     }
 
+    // Lecture des données d'une locale de Winlux (kernel32, GetLocaleInfoEx).
+    internal static class DonneesLocale
+    {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int GetLocaleInfoEx(string lpLocaleName, uint LCType, StringBuilder lpLCData, int cchData);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int GetUserDefaultLocaleName(StringBuilder lpLocaleName, int cchLocaleName);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern ushort GetUserDefaultUILanguage();
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int LCIDToLocaleName(uint Locale, StringBuilder lpName, int cchName, uint dwFlags);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern uint LocaleNameToLCID(string lpName, uint dwFlags);
+
+        // Texte de la donnée `type` de la locale `nom`, ou null si Winlux ne
+        // la connaît pas.
+        internal static string Texte(string nom, uint type)
+        {
+            try
+            {
+                StringBuilder sb = new StringBuilder(128);
+                return GetLocaleInfoEx(nom, type, sb, sb.Capacity) > 0 ? sb.ToString() : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        internal static int Nombre(string nom, uint type, int defaut)
+        {
+            string t = Texte(nom, type);
+            int n;
+            return t != null && int.TryParse(t, NumberStyles.Integer, CultureInfo.InvariantCulture, out n) ? n : defaut;
+        }
+
+        internal static bool Connue(string nom) { return nom.Length > 0 && Texte(nom, 0x5C) != null; }
+
+        internal static string NomCanonique(string nom) { return Texte(nom, 0x5C) ?? nom; } // LOCALE_SNAME
+
+        internal static string NomUtilisateur()
+        {
+            try
+            {
+                StringBuilder sb = new StringBuilder(85);
+                return GetUserDefaultLocaleName(sb, sb.Capacity) > 0 ? sb.ToString() : "";
+            }
+            catch (Exception) { return ""; }
+        }
+
+        internal static string NomInterface()
+        {
+            try { return NomDeLcid(GetUserDefaultUILanguage()) ?? NomUtilisateur(); }
+            catch (Exception) { return NomUtilisateur(); }
+        }
+
+        internal static string NomDeLcid(int lcid)
+        {
+            if (lcid == 0x7F) return "";
+            try
+            {
+                StringBuilder sb = new StringBuilder(85);
+                return LCIDToLocaleName((uint)lcid, sb, sb.Capacity, 0) > 0 ? sb.ToString() : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        internal static int Lcid(string nom)
+        {
+            if (nom.Length == 0) return 0x7F;
+            try { uint l = LocaleNameToLCID(nom, 0); return l == 0 ? 0x1000 : (int)l; }
+            catch (Exception) { return 0x1000; }
+        }
+
+        // Groupes « 3;0 » ou « 3;2;0 » de LOCALE_SGROUPING en tailles .NET.
+        internal static int[] Groupes(string t)
+        {
+            if (t == null) return new int[] { 3 };
+            string[] parts = t.Split(';');
+            List<int> l = new List<int>();
+            foreach (string p in parts)
+            {
+                int n;
+                if (int.TryParse(p, NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) l.Add(n);
+            }
+            if (l.Count > 1 && l[l.Count - 1] == 0) l.RemoveAt(l.Count - 1);
+            else if (l.Count > 0) l.Add(0);
+            return l.Count == 0 ? new int[] { 3 } : l.ToArray();
+        }
+    }
+
     public sealed class NumberFormatInfo : IFormatProvider, ICloneable
     {
         private static readonly NumberFormatInfo s_invariante = Lecture(new NumberFormatInfo());
@@ -116,6 +207,51 @@ namespace System.Globalization
         }
 
         private static NumberFormatInfo Lecture(NumberFormatInfo n) { n._lectureSeule = true; return n; }
+
+        // Données de la locale `nom` de Winlux (LOCALE_SDECIMAL, STHOUSAND…).
+        internal static NumberFormatInfo DeLocale(string nom)
+        {
+            NumberFormatInfo n = new NumberFormatInfo();
+            if (!DonneesLocale.Connue(nom)) return n;
+            string dec = DonneesLocale.Texte(nom, 0x0E), grp = DonneesLocale.Texte(nom, 0x0F);
+            if (!string.IsNullOrEmpty(dec)) n.NumberDecimalSeparator = n.PercentDecimalSeparator = dec;
+            if (grp != null) n.NumberGroupSeparator = n.PercentGroupSeparator = grp;
+            n.NumberGroupSizes = n.PercentGroupSizes = DonneesLocale.Groupes(DonneesLocale.Texte(nom, 0x10));
+            n.NumberDecimalDigits = n.PercentDecimalDigits = DonneesLocale.Nombre(nom, 0x11, 2);
+            string mdec = DonneesLocale.Texte(nom, 0x16), mgrp = DonneesLocale.Texte(nom, 0x17);
+            n.CurrencyDecimalSeparator = string.IsNullOrEmpty(mdec) ? n.NumberDecimalSeparator : mdec;
+            n.CurrencyGroupSeparator = mgrp ?? n.NumberGroupSeparator;
+            n.CurrencyGroupSizes = DonneesLocale.Groupes(DonneesLocale.Texte(nom, 0x18));
+            n.CurrencyDecimalDigits = DonneesLocale.Nombre(nom, 0x19, 2);
+            n.CurrencySymbol = DonneesLocale.Texte(nom, 0x14) ?? n.CurrencySymbol;
+            n.CurrencyPositivePattern = DonneesLocale.Nombre(nom, 0x1B, 0);
+            n.CurrencyNegativePattern = DonneesLocale.Nombre(nom, 0x1C, 0);
+            n.NumberNegativePattern = DonneesLocale.Nombre(nom, 0x1010, 1);
+            n.PercentPositivePattern = DonneesLocale.Nombre(nom, 0x75, 0);
+            n.PercentNegativePattern = DonneesLocale.Nombre(nom, 0x74, 0);
+            n.PercentSymbol = DonneesLocale.Texte(nom, 0x76) ?? "%";
+            n.PerMilleSymbol = DonneesLocale.Texte(nom, 0x77) ?? n.PerMilleSymbol;
+            string neg = DonneesLocale.Texte(nom, 0x51), pos = DonneesLocale.Texte(nom, 0x50);
+            if (!string.IsNullOrEmpty(neg)) n.NegativeSign = neg;
+            if (!string.IsNullOrEmpty(pos)) n.PositiveSign = pos;
+            n.NaNSymbol = DonneesLocale.Texte(nom, 0x69) ?? n.NaNSymbol;
+            n.PositiveInfinitySymbol = DonneesLocale.Texte(nom, 0x6A) ?? n.PositiveInfinitySymbol;
+            n.NegativeInfinitySymbol = DonneesLocale.Texte(nom, 0x6B) ?? n.NegativeInfinitySymbol;
+            return n;
+        }
+
+        // Vrai quand les nombres s'écrivent comme dans la culture invariante :
+        // le moteur les écrit alors sans retouche.
+        internal bool CommeInvariante
+        {
+            get
+            {
+                return NumberDecimalSeparator == "." && NumberGroupSeparator == "," && NegativeSign == "-"
+                    && CurrencySymbol == "\u00A4" && CurrencyPositivePattern == 0 && CurrencyNegativePattern == 0
+                    && PercentSymbol == "%" && PercentPositivePattern == 0 && PercentNegativePattern == 0
+                    && NaNSymbol == "NaN" && PositiveInfinitySymbol == "Infinity" && NegativeInfinitySymbol == "-Infinity";
+            }
+        }
 
         public static NumberFormatInfo InvariantInfo { get { return s_invariante; } }
         public static NumberFormatInfo CurrentInfo { get { return CultureInfo.CurrentCulture.NumberFormat; } }
@@ -199,6 +335,52 @@ namespace System.Globalization
         }
 
         private static DateTimeFormatInfo Lecture(DateTimeFormatInfo d) { d._lectureSeule = true; return d; }
+
+        // Données de la locale `nom` de Winlux : motifs (LOCALE_SSHORTDATE,
+        // SLONGDATE, STIMEFORMAT, SSHORTTIME, SYEARMONTH, SMONTHDAY), noms
+        // des jours et des mois, AM/PM et premier jour de la semaine.
+        internal static DateTimeFormatInfo DeLocale(string nom)
+        {
+            DateTimeFormatInfo d = new DateTimeFormatInfo();
+            if (!DonneesLocale.Connue(nom)) return d;
+            d.ShortDatePattern = DonneesLocale.Texte(nom, 0x1F) ?? d.ShortDatePattern;
+            d.LongDatePattern = DonneesLocale.Texte(nom, 0x20) ?? d.LongDatePattern;
+            d.LongTimePattern = DonneesLocale.Texte(nom, 0x1003) ?? d.LongTimePattern;
+            d.ShortTimePattern = DonneesLocale.Texte(nom, 0x79) ?? d.ShortTimePattern;
+            d.YearMonthPattern = DonneesLocale.Texte(nom, 0x1006) ?? d.YearMonthPattern;
+            d.MonthDayPattern = DonneesLocale.Texte(nom, 0x78) ?? d.MonthDayPattern;
+            d.FullDateTimePattern = d.LongDatePattern + " " + d.LongTimePattern;
+            d.DateSeparator = DonneesLocale.Texte(nom, 0x1D) ?? d.DateSeparator;
+            d.TimeSeparator = DonneesLocale.Texte(nom, 0x1E) ?? d.TimeSeparator;
+            string am = DonneesLocale.Texte(nom, 0x28), pm = DonneesLocale.Texte(nom, 0x29);
+            d.AMDesignator = am ?? d.AMDesignator;
+            d.PMDesignator = pm ?? d.PMDesignator;
+            // LOCALE_SDAYNAME1..7 et SABBREVDAYNAME1..7 commencent au lundi ;
+            // .NET range les jours à partir du dimanche.
+            string[] jours = new string[7], abr = new string[7], courts = new string[7];
+            for (int i = 0; i < 7; i++)
+            {
+                int w = (i + 6) % 7;
+                jours[i] = DonneesLocale.Texte(nom, (uint)(0x2A + w)) ?? d.DayNames[i];
+                abr[i] = DonneesLocale.Texte(nom, (uint)(0x31 + w)) ?? d.AbbreviatedDayNames[i];
+                courts[i] = DonneesLocale.Texte(nom, (uint)(0x60 + w)) ?? d.ShortestDayNames[i];
+            }
+            d.DayNames = jours; d.AbbreviatedDayNames = abr; d.ShortestDayNames = courts;
+            string[] mois = new string[13], mabr = new string[13];
+            for (int i = 0; i < 12; i++)
+            {
+                mois[i] = DonneesLocale.Texte(nom, (uint)(0x38 + i)) ?? d.MonthNames[i];
+                mabr[i] = DonneesLocale.Texte(nom, (uint)(0x44 + i)) ?? d.AbbreviatedMonthNames[i];
+            }
+            mois[12] = ""; mabr[12] = "";
+            d.MonthNames = mois; d.AbbreviatedMonthNames = mabr;
+            d.MonthGenitiveNames = mois; d.AbbreviatedMonthGenitiveNames = mabr;
+            // LOCALE_IFIRSTDAYOFWEEK : 0 = lundi … 6 = dimanche.
+            d.FirstDayOfWeek = (DayOfWeek)((DonneesLocale.Nombre(nom, 0x100C, 6) + 1) % 7);
+            int semaine = DonneesLocale.Nombre(nom, 0x100D, 0);
+            d.CalendarWeekRule = semaine == 2 ? CalendarWeekRule.FirstFourDayWeek : semaine == 1 ? CalendarWeekRule.FirstFullWeek : CalendarWeekRule.FirstDay;
+            return d;
+        }
 
         public static DateTimeFormatInfo InvariantInfo { get { return s_invariante; } }
         public static DateTimeFormatInfo CurrentInfo { get { return CultureInfo.CurrentCulture.DateTimeFormat; } }
@@ -473,7 +655,7 @@ namespace System.Globalization
         {
             get
             {
-                if (_nombres == null) _nombres = Name.Length == 0 ? NumberFormatInfo.InvariantInfo : new NumberFormatInfo();
+                if (_nombres == null) _nombres = Name.Length == 0 ? NumberFormatInfo.InvariantInfo : NumberFormatInfo.DeLocale(Name);
                 return _nombres;
             }
             set { if (value == null) throw new ArgumentNullException("value"); _nombres = value; }
@@ -483,7 +665,7 @@ namespace System.Globalization
         {
             get
             {
-                if (_dates == null) _dates = Name.Length == 0 ? DateTimeFormatInfo.InvariantInfo : new DateTimeFormatInfo();
+                if (_dates == null) _dates = Name.Length == 0 ? DateTimeFormatInfo.InvariantInfo : DateTimeFormatInfo.DeLocale(Name);
                 return _dates;
             }
             set { if (value == null) throw new ArgumentNullException("value"); _dates = value; }
@@ -495,12 +677,19 @@ namespace System.Globalization
         public virtual bool IsNeutralCulture { get { return Name.Length > 0 && Name.IndexOf('-') < 0; } }
         public bool IsReadOnly { get { return false; } }
         public bool UseUserOverride { get { return true; } }
-        public virtual int LCID { get { return Name.Length == 0 ? 0x7F : 0x409; } }
-        public virtual string DisplayName { get { return EnglishName; } }
-        public virtual string NativeName { get { return EnglishName; } }
-        public virtual string EnglishName { get { return Name.Length == 0 ? "Invariant Language (Invariant Country)" : Name; } }
-        public virtual string ThreeLetterISOLanguageName { get { return Name.Length == 0 ? "ivl" : TwoLetterISOLanguageName; } }
-        public virtual string ThreeLetterWindowsLanguageName { get { return Name.Length == 0 ? "IVL" : TwoLetterISOLanguageName.ToUpperInvariant(); } }
+        public virtual int LCID { get { return DonneesLocale.Lcid(Name); } }
+        public virtual string DisplayName { get { return Name.Length == 0 ? EnglishName : DonneesLocale.Texte(Name, 0x02) ?? EnglishName; } }
+        public virtual string NativeName { get { return Name.Length == 0 ? EnglishName : DonneesLocale.Texte(Name, IsNeutralCulture ? 0x04u : 0x73u) ?? EnglishName; } }
+        public virtual string EnglishName
+        {
+            get
+            {
+                if (Name.Length == 0) return "Invariant Language (Invariant Country)";
+                return DonneesLocale.Texte(Name, IsNeutralCulture ? 0x1001u : 0x72u) ?? Name;
+            }
+        }
+        public virtual string ThreeLetterISOLanguageName { get { return Name.Length == 0 ? "ivl" : DonneesLocale.Texte(Name, 0x67) ?? TwoLetterISOLanguageName; } }
+        public virtual string ThreeLetterWindowsLanguageName { get { return Name.Length == 0 ? "IVL" : DonneesLocale.Texte(Name, 0x03) ?? TwoLetterISOLanguageName.ToUpperInvariant(); } }
         public virtual string IetfLanguageTag { get { return Name; } }
         public CultureTypes CultureTypes { get { return IsNeutralCulture ? CultureTypes.NeutralCultures : CultureTypes.SpecificCultures; } }
         public virtual TextInfo TextInfo { get { return new TextInfo(Name); } }
@@ -540,7 +729,17 @@ namespace System.Globalization
 
         public static CultureInfo[] GetCultures(CultureTypes types)
         {
-            return new CultureInfo[] { InvariantCulture, new CultureInfo("en"), new CultureInfo("en-US"), new CultureInfo("fr"), new CultureInfo("fr-FR") };
+            List<CultureInfo> l = new List<CultureInfo>();
+            string[] noms = { "", "en", "en-US", "en-GB", "fr", "fr-FR", "fr-BE", "fr-CH", "fr-CA", "de", "de-DE", "de-AT", "de-CH", "es", "es-ES", "es-MX", "it", "it-IT", "pt", "pt-PT", "pt-BR" };
+            foreach (string n in noms)
+            {
+                bool neutre = n.Length > 0 && n.IndexOf('-') < 0;
+                if (n.Length == 0 ? (types & (CultureTypes.NeutralCultures | CultureTypes.InstalledWin32Cultures)) == 0 : !DonneesLocale.Connue(n)) continue;
+                if (n.Length > 0 && neutre && (types & CultureTypes.NeutralCultures) == 0) continue;
+                if (n.Length > 0 && !neutre && (types & CultureTypes.SpecificCultures) == 0) continue;
+                l.Add(new CultureInfo(n));
+            }
+            return l.ToArray();
         }
 
         public virtual object Clone() { return new CultureInfo(Name); }

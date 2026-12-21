@@ -9,6 +9,7 @@
 // Les textes suivent la culture invariante (« 11/11/2026 20:30:00 »).
 // L'horloge et le fuseau horaire viennent du moteur (bcl.rs).
 
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 
@@ -93,8 +94,6 @@ namespace System
         public static readonly DateTime MinValue = new DateTime(0L, DateTimeKind.Unspecified);
         public static readonly DateTime MaxValue = new DateTime(MaxTicks, DateTimeKind.Unspecified);
 
-        private static readonly string[] MonthNames = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
-        private static readonly string[] DayNames = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
 
         private readonly long _ticks;
         private readonly DateTimeKind _kind;
@@ -375,9 +374,9 @@ namespace System
 
         // ── Texte ──
 
-        public override string ToString() { return ToString("G"); }
-        public string ToString(IFormatProvider provider) { return ToString("G"); }
-        public string ToString(string format, IFormatProvider provider) { return ToString(format); }
+        public override string ToString() { return Format(this, "G", null, null); }
+        public string ToString(IFormatProvider provider) { return Format(this, "G", null, provider); }
+        public string ToString(string format, IFormatProvider provider) { return Format(this, format, null, provider); }
         public string ToShortDateString() { return ToString("d"); }
         public string ToShortTimeString() { return ToString("t"); }
         public string ToLongDateString() { return ToString("D"); }
@@ -385,35 +384,37 @@ namespace System
 
         public string ToString(string format)
         {
-            return Format(this, format, null);
+            return Format(this, format, null, null);
         }
 
-        private static string Expand(string format, bool hasOffset)
+        // Formats standard (MS Learn, « Standard date and time format
+        // strings ») : motifs de la culture, sauf o, r, s et u qui sont fixes.
+        private static string Expand(string format, bool hasOffset, DateTimeFormatInfo dtfi)
         {
             if ((object)format == null || format.Length == 0)
-                return "MM/dd/yyyy HH:mm:ss";
+                format = "G";
             if (format.Length != 1)
                 return format;
             switch (format[0])
             {
-                case 'd': return "MM/dd/yyyy";
-                case 'D': return "dddd, dd MMMM yyyy";
-                case 'f': return "dddd, dd MMMM yyyy HH:mm";
-                case 'F': return "dddd, dd MMMM yyyy HH:mm:ss";
-                case 'g': return "MM/dd/yyyy HH:mm";
-                case 'G': return hasOffset ? "MM/dd/yyyy HH:mm:ss zzz" : "MM/dd/yyyy HH:mm:ss";
+                case 'd': return dtfi.ShortDatePattern;
+                case 'D': return dtfi.LongDatePattern;
+                case 'f': return dtfi.LongDatePattern + " " + dtfi.ShortTimePattern;
+                case 'F': return dtfi.FullDateTimePattern;
+                case 'g': return dtfi.ShortDatePattern + " " + dtfi.ShortTimePattern;
+                case 'G': return hasOffset ? dtfi.ShortDatePattern + " " + dtfi.LongTimePattern + " zzz" : dtfi.ShortDatePattern + " " + dtfi.LongTimePattern;
                 case 'm':
-                case 'M': return "MMMM dd";
+                case 'M': return dtfi.MonthDayPattern;
                 case 'o':
                 case 'O': return hasOffset ? "yyyy'-'MM'-'dd'T'HH':'mm':'ss.fffffffzzz" : "yyyy'-'MM'-'dd'T'HH':'mm':'ss.fffffffK";
                 case 'r':
                 case 'R': return "ddd, dd MMM yyyy HH':'mm':'ss 'GMT'";
                 case 's': return "yyyy'-'MM'-'dd'T'HH':'mm':'ss";
-                case 't': return "HH:mm";
-                case 'T': return "HH:mm:ss";
+                case 't': return dtfi.ShortTimePattern;
+                case 'T': return dtfi.LongTimePattern;
                 case 'u': return "yyyy'-'MM'-'dd HH':'mm':'ss'Z'";
                 case 'y':
-                case 'Y': return "yyyy MMMM";
+                case 'Y': return dtfi.YearMonthPattern;
             }
             throw new FormatException("Input string was not in a correct format.");
         }
@@ -448,7 +449,16 @@ namespace System
         // `offset` : décalage d'un DateTimeOffset (null pour un DateTime).
         internal static string Format(DateTime dt, string format, object offset)
         {
-            string f = Expand(format, offset != null);
+            return Format(dt, format, offset, null);
+        }
+
+        // `provider` : culture des noms, motifs et séparateurs (courante s'il
+        // est nul) ; o, r, s et u restent invariants.
+        internal static string Format(DateTime dt, string format, object offset, IFormatProvider provider)
+        {
+            DateTimeFormatInfo dtfi = format == "o" || format == "O" || format == "r" || format == "R" || format == "s" || format == "u"
+                ? DateTimeFormatInfo.InvariantInfo : DateTimeFormatInfo.GetInstance(provider);
+            string f = Expand(format, offset != null, dtfi);
             if (format == "r" || format == "R" || format == "u")
             {
                 if (offset != null)
@@ -469,11 +479,11 @@ namespace System
                         i += n;
                         continue;
                     case 'M':
-                        sb.Append(n <= 2 ? Pad(mo, n) : (n == 3 ? MonthNames[mo - 1].Substring(0, 3) : MonthNames[mo - 1]));
+                        sb.Append(n <= 2 ? Pad(mo, n) : (n == 3 ? dtfi.AbbreviatedMonthNames[mo - 1] : dtfi.MonthNames[mo - 1]));
                         i += n;
                         continue;
                     case 'd':
-                        sb.Append(n <= 2 ? Pad(d, n) : (n == 3 ? DayNames[(int)dt.DayOfWeek].Substring(0, 3) : DayNames[(int)dt.DayOfWeek]));
+                        sb.Append(n <= 2 ? Pad(d, n) : (n == 3 ? dtfi.AbbreviatedDayNames[(int)dt.DayOfWeek] : dtfi.DayNames[(int)dt.DayOfWeek]));
                         i += n;
                         continue;
                     case 'H':
@@ -510,8 +520,8 @@ namespace System
                             continue;
                         }
                     case 't':
-                        string ampm = dt.Hour < 12 ? "AM" : "PM";
-                        sb.Append(n == 1 ? ampm.Substring(0, 1) : ampm);
+                        string ampm = dt.Hour < 12 ? dtfi.AMDesignator : dtfi.PMDesignator;
+                        sb.Append(n == 1 && ampm.Length > 0 ? ampm.Substring(0, 1) : ampm);
                         i += n;
                         continue;
                     case 'z':
@@ -549,6 +559,14 @@ namespace System
                     case '%':
                         i++;
                         continue;
+                    case '/':
+                        sb.Append(dtfi.DateSeparator);
+                        i++;
+                        continue;
+                    case ':':
+                        sb.Append(dtfi.TimeSeparator);
+                        i++;
+                        continue;
                     default:
                         sb.Append(c);
                         i++;
@@ -570,13 +588,54 @@ namespace System
             return result;
         }
 
-        public static DateTime Parse(string s, IFormatProvider provider) { return Parse(s); }
+        public static DateTime Parse(string s, IFormatProvider provider)
+        {
+            if ((object)s == null)
+                throw new ArgumentNullException("s");
+            DateTime result;
+            if (!TryParse(s, provider, DateTimeStyles.None, out result))
+                throw new FormatException(string.Concat("String '", s, "' was not recognized as a valid DateTime."));
+            return result;
+        }
+
+        public static DateTime Parse(string s, IFormatProvider provider, DateTimeStyles styles) { return Parse(s, provider); }
 
         public static bool TryParse(string s, out DateTime result)
         {
+            return TryParse(s, null, DateTimeStyles.None, out result);
+        }
+
+        public static bool TryParse(string s, IFormatProvider provider, DateTimeStyles styles, out DateTime result)
+        {
             long offset;
             bool hasOffset;
-            return TryParseCore(s, out result, out offset, out hasOffset);
+            return TryParseCore(s, DateTimeFormatInfo.GetInstance(provider), out result, out offset, out hasOffset);
+        }
+
+        // Ordre jour, mois, année du motif de date courte de la culture :
+        // 0 = mois/jour/année, 1 = jour/mois/année, 2 = année/mois/jour.
+        private static int OrdreDate(DateTimeFormatInfo dtfi)
+        {
+            string p = dtfi.ShortDatePattern;
+            int d = p.IndexOf('d'), m = p.IndexOf('M'), y = p.IndexOf('y');
+            if (y >= 0 && (y < d || d < 0) && (y < m || m < 0)) return 2;
+            if (d >= 0 && m >= 0 && d < m) return 1;
+            return 0;
+        }
+
+        private static bool Separateur(string s, ref int i, string sep)
+        {
+            if (sep.Length > 0 && i + sep.Length <= s.Length && string.CompareOrdinal(s, i, sep, 0, sep.Length) == 0)
+            {
+                i += sep.Length;
+                return true;
+            }
+            if (i < s.Length && (s[i] == '/' || s[i] == '.' || s[i] == '-'))
+            {
+                i++;
+                return true;
+            }
+            return false;
         }
 
         private static bool ReadNumber(string s, ref int i, int min, int max, out int value)
@@ -597,6 +656,11 @@ namespace System
         // ou d'un décalage donne une heure locale, comme DateTime.Parse.
         internal static bool TryParseCore(string s, out DateTime result, out long offset, out bool hasOffset)
         {
+            return TryParseCore(s, DateTimeFormatInfo.CurrentInfo, out result, out offset, out hasOffset);
+        }
+
+        internal static bool TryParseCore(string s, DateTimeFormatInfo dtfi, out DateTime result, out long offset, out bool hasOffset)
+        {
             result = MinValue;
             offset = 0;
             hasOffset = false;
@@ -614,10 +678,25 @@ namespace System
             }
             else
             {
-                if (!ReadNumber(s, ref i, 1, 2, out mo) || i >= s.Length || s[i++] != '/'
-                    || !ReadNumber(s, ref i, 1, 2, out d) || i >= s.Length || s[i++] != '/'
-                    || !ReadNumber(s, ref i, 4, 4, out y))
+                // Date courte de la culture : trois nombres séparés par son
+                // séparateur de date (ou « / », « . », « - »).
+                int a, b, c;
+                int ordre = OrdreDate(dtfi);
+                string sep = dtfi.DateSeparator;
+                int la = ordre == 2 ? 4 : 2;
+                if (!ReadNumber(s, ref i, 1, la, out a) || !Separateur(s, ref i, sep)
+                    || !ReadNumber(s, ref i, 1, 2, out b) || !Separateur(s, ref i, sep))
                     return false;
+                int debut = i;
+                if (!ReadNumber(s, ref i, 1, ordre == 2 ? 2 : 4, out c))
+                    return false;
+                if (ordre == 2) { y = a; mo = b; d = c; }
+                else
+                {
+                    if (ordre == 1) { d = a; mo = b; } else { mo = a; d = b; }
+                    y = c;
+                    if (i - debut <= 2) y = dtfi.Calendar.ToFourDigitYear(c);
+                }
             }
             if (y < 1 || mo < 1 || mo > 12 || d < 1 || d > DaysInMonth(y, mo))
                 return false;
@@ -650,11 +729,14 @@ namespace System
                             frac *= 10;
                     }
                 }
-                if (i < s.Length && (s[i] == ' ') && s.Length - i >= 3)
+                if (i < s.Length && (s[i] == ' ') && s.Length - i >= 2)
                 {
-                    string ampm = s.Substring(i + 1).ToUpperInvariant();
-                    if (ampm == "PM" && h < 12) { h += 12; i = s.Length; }
-                    else if (ampm == "AM") { if (h == 12) h = 0; i = s.Length; }
+                    string ampm = s.Substring(i + 1).Trim();
+                    bool pm = ampm.Length > 0 && (string.Compare(ampm, "PM", StringComparison.OrdinalIgnoreCase) == 0 || string.Compare(ampm, dtfi.PMDesignator, StringComparison.OrdinalIgnoreCase) == 0);
+                    bool am = ampm.Length > 0 && (string.Compare(ampm, "AM", StringComparison.OrdinalIgnoreCase) == 0 || string.Compare(ampm, dtfi.AMDesignator, StringComparison.OrdinalIgnoreCase) == 0);
+                    if (pm && h < 12) { h += 12; i = s.Length; }
+                    else if (pm) i = s.Length;
+                    else if (am) { if (h == 12) h = 0; i = s.Length; }
                 }
             }
             if (h > 23 || mi > 59 || se > 59)
@@ -851,8 +933,8 @@ namespace System
 
         public override string ToString() { return DateTime.Format(_local, "G", _offset); }
         public string ToString(string format) { return DateTime.Format(_local, format, _offset); }
-        public string ToString(IFormatProvider provider) { return ToString(); }
-        public string ToString(string format, IFormatProvider provider) { return ToString(format); }
+        public string ToString(IFormatProvider provider) { return DateTime.Format(_local, "G", _offset, provider); }
+        public string ToString(string format, IFormatProvider provider) { return DateTime.Format(_local, format, _offset, provider); }
 
         public static DateTimeOffset Parse(string input)
         {

@@ -1523,9 +1523,9 @@ namespace System.Reflection
 
 namespace System.Globalization
 {
-    // Culture minimale : nom et cultures invariante et courante, pour les
-    // signatures qui la demandent (MethodBase.Invoke…). Les formats
-    // restent ceux de la culture invariante.
+    // Nom et cultures invariante et courante. La culture courante est
+    // celle de la session (GetUserDefaultLocaleName, GetUserDefaultUILanguage
+    // de Winlux) tant que le programme n'en choisit pas une autre (#849).
     public partial class CultureInfo : IFormatProvider, ICloneable
     {
         private readonly string _nom;
@@ -1534,10 +1534,53 @@ namespace System.Globalization
         public CultureInfo(string name)
         {
             if (name == null) throw new ArgumentNullException("name");
-            _nom = name;
+            _nom = Normaliser(name);
         }
 
-        public CultureInfo(int culture) : this(culture == 0x7F ? "" : "en-US") { }
+        public CultureInfo(string name, bool useUserOverride) : this(name) { }
+
+        public CultureInfo(int culture) : this(culture == 0x7F ? "" : (DonneesLocale.NomDeLcid(culture) ?? Inconnue(culture))) { }
+
+        public CultureInfo(int culture, bool useUserOverride) : this(culture) { }
+
+        private static string Inconnue(int lcid)
+        {
+            throw new ArgumentOutOfRangeException("culture", "Culture is not supported.");
+        }
+
+        // « fr_fr » → « fr-FR » (langue en minuscules, région en majuscules).
+        private static string Normaliser(string nom)
+        {
+            string[] p = nom.Replace('_', '-').Split('-');
+            if (p.Length < 2) return nom.ToLowerInvariant();
+            p[0] = p[0].ToLowerInvariant();
+            p[p.Length - 1] = p[p.Length - 1].Length == 2 ? p[p.Length - 1].ToUpperInvariant() : p[p.Length - 1];
+            return string.Join("-", p);
+        }
+
+        private static CultureInfo s_systeme, s_systemeInterface;
+
+        private static CultureInfo Systeme
+        {
+            get
+            {
+                if (s_systeme == null) s_systeme = new CultureInfo(DonneesLocale.NomUtilisateur());
+                return s_systeme;
+            }
+        }
+
+        private static CultureInfo SystemeInterface
+        {
+            get
+            {
+                if (s_systemeInterface == null)
+                {
+                    string n = DonneesLocale.NomInterface();
+                    s_systemeInterface = n == Systeme.Name ? Systeme : new CultureInfo(n);
+                }
+                return s_systemeInterface;
+            }
+        }
 
         // Cultures par défaut des threads du domaine (#2279) : null tant que
         // rien n'y est écrit. Un thread de Winlux n'a pas de culture propre,
@@ -1547,8 +1590,17 @@ namespace System.Globalization
         private static CultureInfo s_defautInterface;
 
         public static CultureInfo InvariantCulture { get { return s_invariante; } }
-        public static CultureInfo CurrentCulture { get { return s_defaut ?? s_invariante; } }
-        public static CultureInfo CurrentUICulture { get { return s_defautInterface ?? s_invariante; } }
+        public static CultureInfo CurrentCulture
+        {
+            get { return s_defaut ?? Systeme; }
+            set { if (value == null) throw new ArgumentNullException("value"); s_defaut = value; }
+        }
+
+        public static CultureInfo CurrentUICulture
+        {
+            get { return s_defautInterface ?? SystemeInterface; }
+            set { if (value == null) throw new ArgumentNullException("value"); s_defautInterface = value; }
+        }
 
         public static CultureInfo DefaultThreadCurrentCulture
         {
