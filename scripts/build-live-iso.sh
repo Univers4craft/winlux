@@ -214,6 +214,9 @@ done
 cp "$root/integration/winlux-installer.desktop" "$stage/usr/share/applications/winlux-installer.desktop"
 cp "$root/integration/winlux-migrate.desktop" "$stage/usr/share/applications/winlux-migrate.desktop"
 mkdir -p "$stage/root/Bureau"
+# Comme sur Ubuntu : le dossier de root n'est lisible que par root (mkdir -p
+# le créait en 0755, lisible par tous les comptes du système installé).
+chmod 700 "$stage/root"
 cp "$root/integration/winlux-installer.desktop" "$stage/root/Bureau/winlux-installer.desktop"
 mkdir -p "$stage/usr/share/winlux"
 printf '%s\n' "${WINLUX_BUILD_VERSION:-$(cat "$root/VERSION")}" >"$stage/usr/share/winlux/version"
@@ -633,6 +636,20 @@ fi
 boot_mark() {
     read -r boot_uptime boot_idle </proc/uptime 2>/dev/null || return 0
     echo "$1 $boot_uptime" >>/run/winlux/boot-times
+}
+# Demande déposée dans /run/winlux, ouvert en écriture à tous les comptes
+# (#238) : lue seulement si root ou le compte du bureau ($2) l'a écrite.
+# Celle d'un autre compte est effacée sans suite ; sinon n'importe quel
+# compte fermait la session ouverte, applications comprises.
+run_request() {
+    request_file=/run/winlux/$1
+    test -f "$request_file" && ! test -L "$request_file" || return 0
+    request_owner=$(/bin/busybox stat -c %u "$request_file" 2>/dev/null)
+    if test "$request_owner" != 0 && test "$request_owner" != "${2:-0}"; then
+        /bin/busybox rm -f "$request_file"
+        return 0
+    fi
+    /bin/busybox cat "$request_file" 2>/dev/null
 }
 /bin/busybox rm -f /run/winlux/boot-times /run/winlux/boot-recorded
 boot_mark init
@@ -1364,8 +1381,8 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
                 echo "WINLUX_BOOT_PHASES=$(/usr/bin/winlux --boot-time | /bin/busybox sed -n 's/^boot_phases=//p')"
             fi
             while /bin/busybox kill -0 "$session_pid" 2>/dev/null; do
-                request=$(/bin/busybox cat /run/winlux/session-action 2>/dev/null)
-                update=$(/bin/busybox cat /run/winlux/update-action 2>/dev/null)
+                request=$(run_request session-action "$user_uid")
+                update=$(run_request update-action)
                 # « Se déconnecter » (#1564) : la session se ferme, applications
                 # comprises, et la suivante s'ouvre sur l'écran de connexion.
                 if test "$request" = logoff-session; then
@@ -1446,8 +1463,8 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
             echo "WINLUX_BOOT_PHASES=$(/usr/bin/winlux --boot-time | /bin/busybox sed -n 's/^boot_phases=//p')"
         fi
         while /bin/busybox kill -0 "$desktop_pid" 2>/dev/null; do
-            request=$(/bin/busybox cat /run/winlux/session-action 2>/dev/null)
-            update=$(/bin/busybox cat /run/winlux/update-action 2>/dev/null)
+            request=$(run_request session-action)
+            update=$(run_request update-action)
             if test "$request" = restart-session && ! /usr/bin/winlux-update --busy; then
                 /bin/busybox rm -f /run/winlux/session-action
                 if test "$update" = restart-session; then /bin/busybox rm -f /run/winlux/update-action; fi
@@ -1566,6 +1583,13 @@ set default=1
 set winlux_efi_args=
 if [ "${grub_platform}-${grub_cpu}" = "efi-i386" ]; then
     set winlux_efi_args=no5lvl
+    # mem=4G : en mode mixte, le noyau 7.0 passe au micrologiciel 32 bits des
+    # adresses tronquées à 32 bits ; avec de la mémoire au-delà de 4 Gio, les
+    # variables UEFI échouent (INVALID_PARAMETER) et l'installateur ne crée pas
+    # l'entrée de démarrage. Sur la clé seulement : le système installé garde
+    # toute sa mémoire, son entrée étant déjà créée (Forgejo #90). Sans RAM au-delà
+    # de 4 Gio, le noyau ne peut pas non plus y être placé au hasard (panique, #673).
+    set winlux_efi_args="$winlux_efi_args mem=4G"
     # Pilote vidéo GRUB obligatoire même en menu texte : sans lui, « no suitable
     # video mode found / Booting in blind mode » et le noyau n’a aucun écran (#1852).
     insmod efi_gop
