@@ -156,6 +156,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] CI ciblée : test-campaign installe GTK s'il manque (#921).
 - [x] Droits de base version 4 (/root 0700) : le démarrage rapide de winlux-update.sh et les tests attendent 4, plus 3 (#884).
 - [x] Test write_watch : jusqu'à 10 essais quand le noyau remarque des pages comme écrites sur une machine chargée (#860).
+- [x] test-window-performance.py : openbox tué s'il ne s'arrête pas en 5 s, au lieu de faire échouer un test réussi (#855).
 - [x] Suite du 302 : la compilation passe par le limiteur commun `/opt/compil/rustc-verrou` (au plus 3 compilations de winlux à la fois sur le 302) (#721).
 - [x] test-sessions.sh : attente bornée du faux serveur X et du bureau d'alice au lieu d'un délai fixe, qui échouait sur le 302 chargé (#778).
 - [x] Suite du 302 : attente de mémoire portée de 30 min à 2 h (#701), pour que plusieurs paquets testés en même temps se passent la main au lieu d'échouer.
