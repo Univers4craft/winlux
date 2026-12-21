@@ -382,7 +382,9 @@ GRAPHICS_PAGE = 24
 # Paramètres PE, testexe/src/shell/settings.rs). Tout se règle ici : plus de
 # fenêtre « Réglages avancés » ni d’outil séparé.
 # Pages 29 à 42 n’existent que dans les Paramètres natifs.
-CATEGORIES = [(_t("Système"), [8, 16, 23, 24, 32, 19, 34, 0, 27, 31, 9]),
+# Fin de Système dans l’ordre de Windows 11 : Récupération, Bureau à distance,
+# Presse-papiers, À propos (#892).
+CATEGORIES = [(_t("Système"), [8, 16, 23, 24, 19, 34, 0, 31, 27, 32, 9]),
               (_t("Bluetooth et appareils"), [22, 4, 26, 37]),
               (_t("Réseau et Internet"), [35, 2, 40, 41, 20, 28]),
               (_t("Personnalisation"), [21, 13]),
