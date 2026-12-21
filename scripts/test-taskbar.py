@@ -217,6 +217,10 @@ Gtk.main()
         names = {item["name"] for item in current.get("items", [])}
         ok({"start", "search", "taskview", "status", "clock", "notifications"} <= names,
            f"Démarrer, Rechercher, Vue des tâches, état, heure, cloche ({sorted(names)})")
+        # openbox publie la zone de travail un peu après la réservation.
+        end = time.monotonic() + 8
+        while workarea() != [0, 0, 1600, 860] and time.monotonic() < end:
+            time.sleep(0.2)
         ok(workarea() == [0, 0, 1600, 860], f"zone de travail réduite de 40 px ({workarea()})")
         xids = x("xdotool", "search", "--class", "winlux-taskbar").split()
         types = " ".join(x("xprop", "-id", xid, "_NET_WM_WINDOW_TYPE") for xid in xids)
@@ -270,6 +274,23 @@ Gtk.main()
             main, status = roles["main"], roles["status"]
             ok(abs(main["origin"][0] + main["size"][0] / 2 - 800) <= 1, f"capsule principale centrée ({main})")
             ok(status["origin"][0] + status["size"][0] == 1600, "capsule d'état contre le bord droit")
+            # Sans compositeur (Xvfb seul) : fenêtre découpée à la capsule,
+            # pas de rectangle noir autour (#873).
+            def bounding(xid):
+                from Xlib import display as xdisplay
+                from Xlib.ext import shape as xshape
+                connection = xdisplay.Display(display)
+                try:
+                    rectangles = connection.create_resource_object("window", xid).shape_get_rectangles(xshape.SK.Bounding)
+                    return [(r.x, r.y, r.width, r.height) for r in rectangles.rectangles]
+                finally:
+                    connection.close()
+            rows = bounding(main["xid"]) if main.get("xid") else []
+            width, height = main["size"]
+            ok(len(rows) > 1 and min(r[0] for r in rows) > 0 and max(r[0] + r[2] for r in rows) < width
+               and min(r[1] for r in rows) > 0 and max(r[1] + r[3] for r in rows) < height
+               and rows[0][2] < max(r[2] for r in rows),
+               f"capsule sans compositeur : fenêtre découpée, coins arrondis, rien autour ({len(rows)} bandes)")
         write_conf(STYLE="floating", ALIGN="left")
         current = wait(lambda s: any(w["role"] == "main" and w["origin"][0] == 0 for w in s["windows"]))
         ok(any(w["role"] == "main" and w["origin"][0] == 0 for w in current["windows"]), "flottante alignée à gauche")
