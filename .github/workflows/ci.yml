@@ -422,7 +422,12 @@ jobs:
 
       - name: Vérifier les régressions de la campagne de tests v0.2.13
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-campaign|')
-        run: python3 -B scripts/test-campaign.py
+        # Le menu Démarrer qu'il charge demande GTK : en CI ciblée, aucune
+        # étape précédente ne l'a forcément installé (#921).
+        run: |
+          python3 -c 'import gi; gi.require_version("Gtk", "3.0")' 2>/dev/null \
+            || { sudo apt-get update -q && sudo apt-get install -y -q python3-gi gir1.2-gtk-3.0; }
+          python3 -B scripts/test-campaign.py
 
       # Tests présents dans le dépôt mais lancés nulle part jusqu'ici.
       - name: Vérifier l'icône du menu Démarrer, la progression des mises à jour et Bienvenue
