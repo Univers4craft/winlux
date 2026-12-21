@@ -190,3 +190,17 @@ D1; option C roughly doubles phases 4, 5 and 11 and adds a permanent cost.
 - [ ] CORE-14.2 Release notes and migration guide
 - [ ] CORE-14.3 Ubuntu build path removed from `master` after one release where both bases are built
 - [ ] CORE-14.4 GitHub update when damien says so
+
+## Display server (D5, decided 21/12/2026)
+
+Winlux's own display server speaking the Wayland protocol, replacing Xorg
+progressively. Scheduled after the kernel steps (CORE-2.x). Estimate, to be
+refined after the prototype: 16-30 weeks.
+
+- [ ] CORE-D.1 Choose the compositor library (Smithay favoured: Rust, MIT) and write the design note
+- [ ] CORE-D.2 Prototype in a VM: outputs, input, windows, Xwayland
+- [ ] CORE-D.3 Wayland back end for the Windows runtime (today X11)
+- [ ] CORE-D.4 Winlux desktop programs (taskbar, Start menu, notifications, snapping) on Wayland
+- [ ] CORE-D.5 Boot option "Winlux display (test)", Xorg stays the default
+- [ ] CORE-D.6 Measure against the CORE-0.6 baseline; real machines (Intel, AMD, NVIDIA)
+- [ ] CORE-D.7 Default display once proven; Xorg kept as fallback for one release
