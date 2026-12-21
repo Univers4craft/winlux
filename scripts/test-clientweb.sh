@@ -1,7 +1,7 @@
 #!/bin/sh
 # Réseau du .NET intégré (#733) : le témoin bcl/temoins/ClientWeb.cs contre
 # un serveur HTTP et un serveur FTP locaux, écrits ici. HTTP : corps POST,
-# cookie, authentification Basic après un défi 401. FTP (RFC 959, mode
+# cookie, redirection suivie avec ses cookies, authentification Basic après un défi 401. FTP (RFC 959, mode
 # passif) : STOR, SIZE, RNFR/RNTO, RETR, DELE, refus de connexion. Les deux
 # serveurs ne servent que 127.0.0.1, et le FTP n'écrit que dans un dossier
 # temporaire.
@@ -45,7 +45,11 @@ class H(http.server.BaseHTTPRequestHandler):
         else:
             self.repondre(404, "")
     def do_GET(self):
-        if self.path == "/cookie":
+        if self.path == "/saut":
+            self.repondre(302, "", [("Location", "/cible"), ("Set-Cookie", "saut=1; Path=/")])
+        elif self.path == "/cible":
+            self.repondre(200, self.headers.get("Cookie", ""))
+        elif self.path == "/cookie":
             self.repondre(200, "ok", [("Set-Cookie", "session=7; Path=/; HttpOnly")])
         elif self.path == "/prive":
             a = self.headers.get("Authorization", "")

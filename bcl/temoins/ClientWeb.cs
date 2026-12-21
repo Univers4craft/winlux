@@ -61,6 +61,10 @@ static class Program
         if (cc.GetCookieHeader(new Uri("http://sous.exemple.test/")) != "parent=1") return 9;
         if (cc.GetCookieHeader(new Uri("http://exemple.test/c")) != "id=42; parent=1" || cc.GetCookies(site).Count != 4) return 9;
 
+        // Injection d'en-tête refusée.
+        try { h.Add("X-Deux", "a\r\nX-Glisse: b"); return 8; } catch (ArgumentException) { }
+        try { h.Add("X Mauvais", "a"); return 8; } catch (ArgumentException) { }
+
         // 10 : DateTime.ParseExact.
         DateTime d = DateTime.ParseExact("20261221 143005", "yyyyMMdd HHmmss", CultureInfo.InvariantCulture);
         if (d != new DateTime(2026, 12, 21, 14, 30, 5)) return 10;
@@ -95,6 +99,12 @@ static class Program
         q.CookieContainer = new CookieContainer();
         q.GetResponse().Close();
         if (q.CookieContainer.GetCookieHeader(new Uri(http + "/")) != "session=7") return 14;
+        // Redirection suivie par nous : le cookie posé par le saut repart vers la cible.
+        q = (HttpWebRequest)WebRequest.Create(http + "/saut");
+        q.CookieContainer = new CookieContainer();
+        using (HttpWebResponse rr = (HttpWebResponse)q.GetResponse())
+        using (StreamReader sr = new StreamReader(rr.GetResponseStream()))
+            if (sr.ReadToEnd() != "saut=1" || q.Address.AbsolutePath != "/cible") return 14;
         wc.Credentials = new NetworkCredential("ana", "s3cret");
         if (wc.DownloadString(http + "/prive") != "bienvenue ana") return 15;
 

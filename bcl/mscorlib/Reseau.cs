@@ -632,6 +632,8 @@ namespace System.Net
         public static extern bool WinHttpSetCredentials(IntPtr request, int targets, int scheme, IntPtr user, IntPtr password, IntPtr param);
         [DllImport("winhttp.dll")]
         public static extern bool WinHttpCloseHandle(IntPtr handle);
+        [DllImport("winhttp.dll", SetLastError = true)]
+        public static extern bool WinHttpSetOption(IntPtr handle, int option, IntPtr buffer, int length);
 
         public const int QUERY_CONTENT_TYPE = 1, QUERY_CONTENT_LENGTH = 5, QUERY_STATUS_CODE = 19,
             QUERY_STATUS_TEXT = 20, QUERY_CUSTOM = 65535, QUERY_FLAG_NUMBER = 0x20000000;
@@ -678,6 +680,8 @@ namespace System.Net
     public class HttpWebRequest : WebRequest
     {
         private readonly Uri _uri;
+        // Adresse visée : celle de la demande, puis celle de chaque redirection.
+        private Uri _adresse;
         private string _methode = "GET";
         private int _delai = 100000, _delaiLecture = 300000;
         private IWebProxy _mandataire;
@@ -693,6 +697,7 @@ namespace System.Net
         internal HttpWebRequest(Uri uri)
         {
             _uri = uri;
+            _adresse = uri;
             UserAgent = null;
             AllowAutoRedirect = true;
             KeepAlive = true;
@@ -700,7 +705,7 @@ namespace System.Net
         }
 
         public override Uri RequestUri { get { return _uri; } }
-        public Uri Address { get { return _uri; } }
+        public Uri Address { get { return _adresse; } }
 
         public override string Method
         {
@@ -848,22 +853,58 @@ namespace System.Net
         public override WebResponse GetResponse()
         {
             if (_session != IntPtr.Zero) throw new InvalidOperationException("This operation cannot be performed after the request has been submitted.");
-            string auth = PreAuthenticate ? Autorisation() : null;
-            HttpWebResponse r = Envoyer(auth);
-            if (r.StatusCode == HttpStatusCode.Unauthorized && auth == null && Autorisation() != null
-                && r.GetResponseHeader("WWW-Authenticate").StartsWith("Basic", StringComparison.OrdinalIgnoreCase))
+            HttpWebResponse r;
+            int sauts = 0;
+            while (true)
             {
+                // Les identifiants ne partent que vers l'hôte de la demande.
+                bool memeHote = string.Equals(_adresse.Host, _uri.Host, StringComparison.OrdinalIgnoreCase) && _adresse.Port == _uri.Port && _adresse.Scheme == _uri.Scheme;
+                string auth = PreAuthenticate && memeHote ? Autorisation() : null;
+                r = Envoyer(auth);
+                if (r.StatusCode == HttpStatusCode.Unauthorized && auth == null && memeHote && Autorisation() != null
+                    && r.GetResponseHeader("WWW-Authenticate").StartsWith("Basic", StringComparison.OrdinalIgnoreCase))
+                {
+                    r.Close();
+                    r = Envoyer(Autorisation());
+                }
+                // Témoins de chaque réponse rangés pour l'adresse qui les a posés.
+                if (CookieContainer != null)
+                    foreach (string c in r.LignesEntete("Set-Cookie"))
+                    {
+                        try { CookieContainer.SetCookies(_adresse, c); } catch (CookieException) { }
+                    }
+                // Redirections suivies ici (WinHTTP ne les suit pas), une à une.
+                int code = (int)r.StatusCode;
+                string cible = r.GetResponseHeader("Location");
+                if (!AllowAutoRedirect || (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) || cible.Length == 0) break;
+                Uri suivante;
+                if (!Uri.TryCreate(_adresse, cible, out suivante) || (suivante.Scheme != "http" && suivante.Scheme != "https")) break;
+                // Pas de passage de https à http (le contenu chiffré resterait sur un canal clair).
+                if (_adresse.Scheme == "https" && suivante.Scheme == "http") break;
+                if (++sauts > MaximumAutomaticRedirections)
+                {
+                    r.Close();
+                    throw new WebException("Too many automatic redirections were attempted.", WebExceptionStatus.ProtocolError);
+                }
                 r.Close();
-                r = Envoyer(Autorisation());
+                _adresse = suivante;
+                if (code == 303 || ((code == 301 || code == 302) && _methode == "POST")) { _methode = "GET"; _corps = null; }
             }
-            if (CookieContainer != null)
-                foreach (string c in r.LignesEntete("Set-Cookie")) CookieContainer.SetCookies(_uri, c);
             if ((int)r.StatusCode >= 400)
             {
                 throw new WebException("The remote server returned an error: (" + (int)r.StatusCode + ") " + r.StatusDescription + ".",
                     null, WebExceptionStatus.ProtocolError, r);
             }
             return r;
+        }
+
+        // Une valeur d'en-tête sans CR, LF ni NUL : sinon elle glisserait un
+        // en-tête de plus dans la requête.
+        private static string Propre(string v)
+        {
+            if (v.IndexOfAny(new char[] { '\r', '\n', '\0' }) >= 0)
+                throw new ArgumentException("Specified value has invalid CRLF characters.");
+            return v;
         }
 
         private HttpWebResponse Envoyer(string autorisation)
@@ -875,31 +916,36 @@ namespace System.Net
             IWebProxy m = Proxy;
             if (_mandatairePose || m != WebRequest.DefaultWebProxy)
             {
-                Uri via = m == null || m.IsBypassed(_uri) ? null : m.GetProxy(_uri);
-                if (via == null || via == _uri) acces = 1; // WINHTTP_ACCESS_TYPE_NO_PROXY
+                Uri via = m == null || m.IsBypassed(_adresse) ? null : m.GetProxy(_adresse);
+                if (via == null || via == _adresse) acces = 1; // WINHTTP_ACCESS_TYPE_NO_PROXY
                 else { acces = 3; nomMandataire = via.Host + ":" + via.Port; }
             }
             string agent = string.IsNullOrEmpty(UserAgent) ? "Mozilla/4.0 (compatible; MSIE 6.0; MS Web Services Client Protocol)" : UserAgent;
+            Propre(agent);
+            if (Referer != null) Propre(Referer);
             _session = WinHttp.WinHttpOpen(agent, acces, nomMandataire, null, 0);
             if (_session == IntPtr.Zero) throw WinHttp.Echec(Marshal.GetLastWin32Error());
             int delai = _delai < 0 ? 0 : _delai, lecture = _delaiLecture < 0 ? 0 : _delaiLecture;
             WinHttp.WinHttpSetTimeouts(_session, delai, delai, delai, Math.Max(delai, lecture));
-            _connexion = WinHttp.WinHttpConnect(_session, _uri.DnsSafeHost, _uri.Port, 0);
+            _connexion = WinHttp.WinHttpConnect(_session, _adresse.DnsSafeHost, _adresse.Port, 0);
             if (_connexion == IntPtr.Zero) { int e = Marshal.GetLastWin32Error(); Fermer(); throw WinHttp.Echec(e); }
-            int drapeaux = _uri.Scheme == "https" ? 0x00800000 : 0; // WINHTTP_FLAG_SECURE
-            _requete = WinHttp.WinHttpOpenRequest(_connexion, _methode, _uri.PathAndQuery, null, Referer, IntPtr.Zero, drapeaux);
+            int drapeaux = _adresse.Scheme == "https" ? 0x00800000 : 0; // WINHTTP_FLAG_SECURE
+            _requete = WinHttp.WinHttpOpenRequest(_connexion, _methode, _adresse.PathAndQuery, null, Referer, IntPtr.Zero, drapeaux);
             if (_requete == IntPtr.Zero) { int e = Marshal.GetLastWin32Error(); Fermer(); throw WinHttp.Echec(e); }
+            IntPtr jamais = Marshal.AllocHGlobal(4);
+            try { Marshal.WriteInt32(jamais, 0); WinHttp.WinHttpSetOption(_requete, 88, jamais, 4); } // WINHTTP_OPTION_REDIRECT_POLICY : jamais
+            finally { Marshal.FreeHGlobal(jamais); }
             System.Text.StringBuilder h = new System.Text.StringBuilder();
             if (_plage != null) h.Append("Range: ").Append(_plage).Append("\r\n");
-            if (!string.IsNullOrEmpty(Accept)) h.Append("Accept: ").Append(Accept).Append("\r\n");
-            if (!string.IsNullOrEmpty(ContentType)) h.Append("Content-Type: ").Append(ContentType).Append("\r\n");
-            foreach (string e in _entetes) h.Append(e).Append("\r\n");
+            if (!string.IsNullOrEmpty(Accept)) h.Append("Accept: ").Append(Propre(Accept)).Append("\r\n");
+            if (!string.IsNullOrEmpty(ContentType)) h.Append("Content-Type: ").Append(Propre(ContentType)).Append("\r\n");
+            foreach (string e in _entetes) h.Append(Propre(e)).Append("\r\n");
             for (int i = 0; i < _enTetes.Count; i++)
-                foreach (string v in _enTetes.GetValues(i) ?? new string[0]) h.Append(_enTetes.GetKey(i)).Append(": ").Append(v).Append("\r\n");
+                foreach (string v in _enTetes.GetValues(i) ?? new string[0]) h.Append(Propre(_enTetes.GetKey(i))).Append(": ").Append(Propre(v)).Append("\r\n");
             if (autorisation != null) h.Append("Authorization: ").Append(autorisation).Append("\r\n");
             if (CookieContainer != null)
             {
-                string c = CookieContainer.GetCookieHeader(_uri);
+                string c = CookieContainer.GetCookieHeader(_adresse);
                 if (c.Length > 0) h.Append("Cookie: ").Append(c).Append("\r\n");
             }
             if (h.Length > 0) WinHttp.WinHttpAddRequestHeaders(_requete, h.ToString(), -1, 0x20000000); // WINHTTP_ADDREQ_FLAG_ADD
@@ -920,7 +966,7 @@ namespace System.Net
                 throw WinHttp.Echec(e);
             }
             // La réponse garde les poignées ; elle les fermera.
-            return new HttpWebResponse(this, _requete, _uri, _methode);
+            return new HttpWebResponse(this, _requete, _adresse, _methode);
         }
     }
 

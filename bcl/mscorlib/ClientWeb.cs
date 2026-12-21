@@ -48,10 +48,31 @@ namespace System.Net
             Add(header.Substring(0, dp).Trim(), header.Substring(dp + 1).Trim());
         }
 
-        public override void Add(string name, string value)
+        public override void Add(string name, string value) { base.Add(Nom(name), Valeur(value)); }
+        public override void Set(string name, string value) { base.Set(Nom(name), Valeur(value)); }
+
+        // Nom : un « token » de la RFC 9110 ; valeur : sans CR, LF ni NUL,
+        // pour qu'aucun en-tête ne puisse en glisser un autre.
+        private static string Nom(string name)
         {
             if (string.IsNullOrEmpty(name)) throw new ArgumentNullException("name");
-            base.Add(name, value ?? "");
+            name = name.Trim();
+            for (int i = 0; i < name.Length; i++)
+            {
+                char c = name[i];
+                if (c <= ' ' || c >= 127 || "()<>@,;:\\\"/[]?={}".IndexOf(c) >= 0)
+                    throw new ArgumentException("Specified value has invalid HTTP Header characters.", "name");
+            }
+            if (name.Length == 0) throw new ArgumentNullException("name");
+            return name;
+        }
+
+        private static string Valeur(string value)
+        {
+            value = (value ?? "").Trim();
+            if (value.IndexOfAny(new char[] { '\r', '\n', '\0' }) >= 0)
+                throw new ArgumentException("Specified value has invalid CRLF characters.", "value");
+            return value;
         }
 
         public static bool IsRestricted(string headerName)
