@@ -1,6 +1,6 @@
 # Migration plan: from the Ubuntu base to the Winlux base
 
-Status: **proposal** (phase 0). It turns the external 15-phase roadmap into a
+Status: phase 0 proposal, **decisions of 21 December 2026 recorded** below. It turns the external 15-phase roadmap into a
 plan that fits Winlux as it is: no systemd, X11, .deb/APT, existing folders.
 Task identifiers refer to `WINLUX_CORE_ROADMAP.md`.
 
@@ -98,18 +98,52 @@ Hardening flags from step 4 on; measurements against
 `BASELINE_BENCHMARKS.md`; the full matrix; Ubuntu leaves `master` only when
 phase 14's criteria hold.
 
-## Decisions that belong to damien
+## Decisions (damien, 21 December 2026)
 
-| Id | Question | Recommendation |
+Goal restated by damien: Winlux becomes a genuinely independent Linux
+distribution, not a derivative of Ubuntu or Debian. Debian and upstream
+projects may be used as **verified sources**; no Ubuntu or Debian binary
+repository may be needed by the final system.
+
+| Id | Decision | Status |
 |---|---|---|
-| D1 | Source of ordinary packages: A (Debian), B (hybrid), C (all ours) | **B**, moving packages to C one by one |
-| D2 | Secure Boot: our own shim through shim-review and Microsoft signing (months, public review, requires an organisation), MOK enrolment by the user, or Secure Boot off | keep Ubuntu's signed chain **only** until ours is signed; start shim-review early because it is slow |
-| D3 | Device manager: udev from systemd sources, eudev, or libudev-zero + mdev | udev from systemd sources (best hardware support, no systemd PID 1) |
-| D4 | Where the archive and the signing key live (Forgejo container 302, a public host, an offline key) | public mirror for packages, offline primary key, CI holds only a subkey |
-| D5 | Wayland | not in this plan (X11 line); revisit only after 1.0 |
-| D6 | Mandatory access control (AppArmor or SELinux) | AppArmor later, for services and for the Windows runtime sandbox |
-| D7 | Existing installations: migrate in place by A/B update, or fresh install only | in-place A/B migration, with a fresh-install fallback |
-| D8 | Separate numbering for the base (Core 0.1 … 1.0) as the external roadmap proposes | keep Winlux's version for users; the base gets an internal version in manifests only |
+| D1 | **Hybrid (option B).** Strategic components built and maintained by us; the others rebuilt from verified upstream or Debian sources, in our infrastructure, served from our repositories, versions and dependencies controlled by Winlux, signed by Winlux. dpkg, APT and the .deb format are kept; no new package manager. Automated watch of Debian, Ubuntu and upstream security updates. The 437 Ubuntu-patched packages are reviewed **one by one** (keep, replace or drop each patch; never drop blindly: some fix vulnerabilities or hardware) | decided |
+| D2 | **Progressive Secure Boot.** Short term: Winlux signing infrastructure, manual key enrolment (MOK) documented, boot with Secure Boot off supported, the current Ubuntu-based Secure Boot left intact. Medium term: our own GRUB, kernel and needed modules signed, full chain of trust, key revocation and rotation, private keys outside ordinary CI runners. Long term: a Winlux shim, its documentation and audit, the official shim review, a signature recognised by UEFI firmware if accepted. Never blocks the other work | decided |
+| D3 | **Keep systemd's udev**; our init stays the official init. No rewrite, no fork without a technical reason. Analyse why BlueZ, PipeWire and polkit pull the `systemd` package and whether fewer components can be installed without hurting function, security or maintenance. Removing the `systemd` package is not a priority while it never runs as PID 1 | decided |
+| D4 | Where the archive and the private keys live | **partly decided**: private keys outside ordinary CI runners (D2). Still open: which machine or token holds the primary key, and where the public repository is hosted |
+| D5 | Wayland | **open**: not addressed on 21/12; the plan stays on X11 (project line) |
+| D6 | **AppArmor kept** at first; compatibility to check with our init, our kernel and the Windows runtime; confinement profiles for Windows executables developed progressively; no SELinux without a demonstrated benefit. Note: today the image ships `libapparmor1` only, no `apparmor` userspace and no profiles; the Ubuntu kernel has the AppArmor LSM. So "keep" means: enable it in our kernel and add the userspace and profiles | decided |
+| D7 | **Progressive migration** of current installations: personal data, installed applications and settings kept, Ubuntu packages replaced progressively, dependencies checked, restore on failure. No promise of migration without reinstallation until it has been demonstrated | decided |
+| D8 | Numbering and naming of the new base | **open**: damien's message of 21/12 calls it "Winlux Core", while the coordinator recorded "Winlux, not Winlux Core" earlier the same day; which name is public, and does the base get its own numbering (0.1 → 1.0)? |
+
+### Order of work (damien, 21/12)
+
+1. Finish the phase 0 baseline measurements (CORE-0.6).
+2. Update the roadmap with the decisions.
+3. Check D1-D8 and report those still open (D4, D5, D8).
+4. Create the experimental branch.
+5. Kernel build.
+6. Kernel .deb packages (image, modules, headers).
+7. Boot test with our init and initramfs.
+8. Windows runtime check.
+9. Performance and compatibility versus the Ubuntu kernel.
+10. Independent build environment.
+11. Vulnerability watch infrastructure.
+12. Progressive rebuild of the system packages.
+
+Standing rules: master is never broken, no feature removed, no silent
+regression, no unnecessary fork, no reinvented open source component, no phase
+closed without proof, a successful build is not a working system, tests are
+never bent to pass, Windows compatibility stays the priority, every important
+decision is written down. The transition stays progressive, measurable and
+reversible.
+
+### Experimental branch
+
+`core/main` on the Forgejo holds the base work. It is merged from `master`
+regularly and only merged back into `master` in pieces that do not change the
+shipped image (documents, scripts that nothing calls yet), or behind an
+explicit build option, until phase 14.
 
 ## Contradictions with the external roadmap (our line applies)
 

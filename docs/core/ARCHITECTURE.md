@@ -1,6 +1,6 @@
 # Architecture of the independent Winlux base
 
-Status: **proposal** (phase 0). Nothing here is built yet. It starts from
+Status: proposal (phase 0), updated with damien's decisions of 21 December 2026. Nothing here is built yet. It starts from
 Winlux as it runs today (see `DEPENDENCY_AUDIT.md`) and keeps the project's
 standing decisions:
 
@@ -46,7 +46,7 @@ called `core` only because it needs a folder name.
 | Initramfs | ours: static BusyBox + `winlux-live-init.sh` | same, BusyBox and `cryptsetup` built by us (statically where possible) | already independent of Ubuntu's tools |
 | PID 1 | `/init` shell script (stages `recovery`, `drivers`, `hardware`, `services`, `xorg`, `session`, `desktop`) | same script, split into `/usr/lib/winlux/init.d/NN-stage` files so each stage can be tested and replaced; services supervised (restart on crash) by a small supervisor in the `winlux` binary | keeps the boot we already measured and tuned; adds the one thing it lacks, supervision |
 | Service definitions | unit files of Debian packages, started by `winlux-systemctl` | unchanged: the shim keeps reading `[Service]` sections, so upstream packages need no per-package init scripts | 55 packages ship units; rewriting them as scripts would be endless |
-| Device manager | systemd's `udevd` + BusyBox `mdev` | decision D3: **udev built from the systemd source tree without the rest** (recommended), or eudev, or libudev-zero + mdev | libinput, Xorg, BlueZ, NetworkManager link `libudev` |
+| Device manager | systemd's `udevd` + BusyBox `mdev` | **systemd's udev kept** (D3, decided 21/12/2026), built from the systemd source tree; systemd never runs as PID 1 | libinput, Xorg, BlueZ, NetworkManager link `libudev` |
 | `libsystemd` | `libsystemd0` (38 reverse dependencies) | build it from the same source tree as a plain library, or build those packages with systemd support off | a library does not start systemd; removing it means patching 38 packages |
 | Seats and sessions | none: init `chgrp`s devices to the desktop account; polkit without seat tracking | **seatd** (MIT, tiny) for device access, plus elogind only if polkit/UDisks need session state | keeps "no logind daemon" unless a real need appears |
 | IPC | dbus-daemon | dbus-daemon (not dbus-broker, which expects systemd) | |
@@ -55,9 +55,9 @@ called `core` only because it needs a folder name.
 | Graphics | Xorg, Mesa, libinput, picom | same upstream projects, our build | X11 line |
 | Logs | files in `/run/winlux` and `/var/log`, `winlux-journal` | unchanged; add rotation in the supervisor | no journald |
 | Time, hostname, locale | files written by the installer and Settings | unchanged | no `timedated`/`localed` needed |
-| Package manager | dpkg/APT on `archive.ubuntu.com` | dpkg/APT on **our** signed archive (`apt.winlux.…`, D4 for the hosting) | the store, updates, A/B slots and drivers already speak APT |
+| Package manager | dpkg/APT on `archive.ubuntu.com` | dpkg/APT on **our** signed archive (D1 decided: hybrid, no Ubuntu or Debian binary repository; hosting still open, D4) | the store, updates, A/B slots and drivers already speak APT |
 | Updates | `winlux-update-apt.py`, A/B slots, manifest `base=ubuntu-resolute` | same engine, manifest `base=winlux-core-N`; a base change is one A/B update | keeps restore and rollback |
-| Security | nftables firewall (ours), per-app permissions, UAC | add: hardened build flags (PIE, RELRO, stack protector, `_FORTIFY_SOURCE=3`) in every recipe; AppArmor later (D6) | |
+| Security | nftables firewall (ours), per-app permissions, UAC | add: hardened build flags (PIE, RELRO, stack protector, `_FORTIFY_SOURCE=3`) in every recipe; **AppArmor** (D6, decided): LSM in our kernel, userspace and profiles, Windows executables first | |
 | C library and compilers | Ubuntu glibc 2.4x, GCC 15 | upstream glibc, GCC, Binutils, Rust from source, bootstrapped in `core/toolchain/` | the runtime only needs glibc + libgcc |
 | Identity | `os-release` says Ubuntu (`ID_LIKE`), logos diverted | `NAME=Winlux`, `ID=winlux`, `ID_LIKE=debian` (keeps third-party .deb installers working) | |
 
