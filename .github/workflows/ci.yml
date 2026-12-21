@@ -953,6 +953,10 @@ jobs:
       - name: Barre des tâches de Winlux sans xfce4-panel (positions, styles, masquage, zone de notification)
         run: /usr/bin/python3 -B scripts/test-taskbar.py
 
+      - name: Bureau de Winlux sans xfdesktop (fond, icônes, sélection, clavier, menus, glisser)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-desktop-shell|')
+        run: /usr/bin/python3 -B scripts/test-desktop-shell.py
+
       - name: « Ne répond pas » après la croix, fermeture forcée limitée au compte
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-force-close|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-force-close.py
