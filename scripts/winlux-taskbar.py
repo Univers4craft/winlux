@@ -19,7 +19,8 @@ winlux-tray, l'heure celle de winlux-clock : même apparence, mêmes textes.
 La barre réserve sa place à l'écran (fenêtres agrandies au-dessus d'elle),
 sauf masquée automatiquement. Un changement de réglage est appliqué à chaud.
 
-  winlux-taskbar            lance la barre
+  winlux-taskbar            lance la barre (une seule par écran X)
+  winlux-taskbar --keep     la lance et la relance si elle s'arrête (session)
   winlux-taskbar --geometry écrit la place prévue de chaque fenêtre (tests)
 """
 import importlib.machinery
@@ -1303,7 +1304,63 @@ class Taskbar:
         return False
 
 
+def claim_screen():
+    """Une seule barre par écran X : la sélection _WINLUX_TASKBAR_S<n>, tenue
+    tant que la barre tourne (relance, double lancement de la session)."""
+    try:
+        from Xlib import X, display as xdisplay
+    except ImportError:
+        return True, None
+    connection = xdisplay.Display()
+    atom = connection.intern_atom(f"_WINLUX_TASKBAR_S{connection.get_default_screen()}")
+    if connection.get_selection_owner(atom) != X.NONE:
+        connection.close()
+        return False, None
+    screen = connection.screen()
+    holder = screen.root.create_window(-1, -1, 1, 1, 0, screen.root_depth)
+    holder.set_selection_owner(atom, X.CurrentTime)
+    connection.flush()
+    return connection.get_selection_owner(atom) == holder, connection
+
+
+KEEP_CRASHES = 5        # arrêts anormaux tolérés…
+KEEP_WINDOW = 120       # …en deux minutes, puis la relance cesse
+
+
+def keep(argv):
+    """Relance la barre quand elle s'arrête anormalement (plantage, signal) ;
+    une sortie normale (0, ou une autre barre déjà là) termine la garde.
+    SIGTERM arrête la barre avec la garde (fin de session)."""
+    import signal
+    child = None
+
+    def stop(number, _frame):
+        if child is not None and child.poll() is None:
+            child.terminate()
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    crashes = []
+    while True:
+        # Lancée par son chemin : le processus garde le nom winlux-taskbar.
+        program = os.path.abspath(argv[0])
+        child = subprocess.Popen([program] if os.access(program, os.X_OK) else [sys.executable, program])
+        code = child.wait()
+        if code == 0:
+            return 0
+        now = time.monotonic()
+        crashes = [moment for moment in crashes if now - moment < KEEP_WINDOW] + [now]
+        print(f"winlux-taskbar : arrêt ({code}), relance", file=sys.stderr, flush=True)
+        if len(crashes) > KEEP_CRASHES:
+            print("winlux-taskbar : trop d'arrêts, relance abandonnée", file=sys.stderr)
+            return 1
+        time.sleep(min(2 ** (len(crashes) - 1), 10) * 0.5)
+
+
 def main(argv):
+    if len(argv) > 1 and argv[1] == "--keep":
+        return keep(argv)
     if len(argv) > 1 and argv[1] == "--geometry":
         prefs = preferences()
         monitor = tuple(int(v) for v in argv[2].split(",")) if len(argv) > 2 else (0, 0, 1920, 1080)
@@ -1315,7 +1372,12 @@ def main(argv):
     if not Gtk.init_check(argv)[0]:
         print("winlux-taskbar : pas d'affichage", file=sys.stderr)
         return 1
-    Taskbar()
+    alone, claim = claim_screen()
+    if not alone:
+        print("winlux-taskbar : une barre tourne déjà sur cet écran", file=sys.stderr)
+        return 0
+    bar = Taskbar()
+    bar.claim = claim
     Gtk.main()
     return 0
 

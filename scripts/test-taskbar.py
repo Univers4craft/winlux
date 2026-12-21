@@ -23,6 +23,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import signal
 from pathlib import Path
 import shutil
 import subprocess
@@ -342,6 +343,44 @@ Gtk.main()
         used = (after - before) / os.sysconf("SC_CLK_TCK")
         ok(used < 0.5, f"au repos : {used:.2f} s de processeur en 10 s")
         ok(taskbar.poll() is None, "la barre tourne toujours après tous ces changements")
+
+        # Une seule barre par écran (session relancée, double lancement).
+        second = subprocess.run([sys.executable, str(HERE / "winlux-taskbar.py")], env=env,
+                                capture_output=True, text=True, timeout=30)
+        ok(second.returncode == 0 and "déjà" in second.stderr, "deuxième barre : refusée, la première reste")
+        ok(taskbar.poll() is None, "deuxième barre : la première tourne toujours")
+        taskbar.terminate()
+        taskbar.wait(timeout=10)
+
+        # Garde de session : barre relancée après un plantage, arrêtée avec elle.
+        def bars():
+            found = []
+            for entry in Path("/proc").iterdir():
+                try:
+                    argv = (entry / "cmdline").read_bytes().split(b"\0")
+                except OSError:
+                    continue
+                if any(item.endswith(b"winlux-taskbar.py") for item in argv) and b"--keep" not in argv \
+                        and (entry / "environ").read_bytes().find(f"DISPLAY={display}\0".encode()) >= 0:
+                    found.append(int(entry.name))
+            return found
+        keeper = spawn([sys.executable, str(HERE / "winlux-taskbar.py"), "--keep"])
+        end = time.monotonic() + 20
+        while not bars() and time.monotonic() < end:
+            time.sleep(0.2)
+        first = bars()
+        ok(len(first) == 1, f"garde : une barre lancée ({first})")
+        if first:
+            os.kill(first[0], signal.SIGSEGV)
+            end = time.monotonic() + 20
+            while time.monotonic() < end and not [pid for pid in bars() if pid not in first]:
+                time.sleep(0.2)
+            again = bars()
+            ok(len(again) == 1 and again[0] not in first, f"garde : barre relancée après un plantage ({again})")
+        keeper.terminate()
+        keeper.wait(timeout=10)
+        time.sleep(1.0)
+        ok(not bars(), "garde arrêtée (fin de session) : la barre s'arrête avec elle")
     finally:
         for process in reversed(processes):
             process.terminate()

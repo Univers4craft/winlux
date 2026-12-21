@@ -89,6 +89,9 @@ demand_status() {
 # disparaissait jusqu'à la session suivante (#848). On attend qu'un nouveau
 # panneau tienne une seconde, sinon on en lance un.
 restart_panel() {
+    # Barre de Winlux (#799) : elle suit ses fichiers de réglages à chaud, il
+    # n'y a rien à relancer ; surtout pas un xfce4-panel en plus d'elle.
+    if have winlux-taskbar; then return 0; fi
     uid=$(id -u)
     # « xfce4-panel -r » envoyé à une barre qui n'a pas encore pris son nom
     # sur le bus ouvrait la même boîte D-Bus que --plugin-event (#42, #52) :

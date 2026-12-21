@@ -1120,7 +1120,7 @@ if /bin/busybox grep -qw 'winlux.native-smoke=1' /proc/cmdline; then
     for service in catalogue panel screensaver window-manager; do
         if test -f "/run/winlux/$service.pid"; then /bin/busybox kill "$(/bin/busybox cat "/run/winlux/$service.pid")" 2>/dev/null || true; fi
     done
-    /bin/busybox killall xfdesktop mousepad xterm winlux msedge chrome firefox xfconfd dconf-service 2>/dev/null || true
+    /bin/busybox killall xfdesktop winlux-desktop-shell winlux-taskbar mousepad xterm winlux msedge chrome firefox xfconfd dconf-service 2>/dev/null || true
     /bin/busybox sleep 1
     /bin/busybox killall Xvfb 2>/dev/null || true
     /bin/busybox sync
@@ -1444,7 +1444,12 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
             if test -r "$state" && test "$(/bin/busybox cat "$state")" = up; then tray_network=1; break; fi
         done
         export WINLUX_UI_SCALE="$ui_scale" WINLUX_THEME="$desktop_theme"
-        /usr/bin/xfdesktop --disable-wm-check >/run/winlux/desktop.log 2>&1 &
+        # Bureau de Winlux (#799) ; xfdesktop sur une image qui ne l'a pas.
+        if test -x /usr/bin/winlux-desktop-shell; then
+            /usr/bin/winlux-desktop-shell >/run/winlux/desktop.log 2>&1 &
+        else
+            /usr/bin/xfdesktop --disable-wm-check >/run/winlux/desktop.log 2>&1 &
+        fi
         desktop_pid=$!
         # Bureau relancé (plantage, redémarrage de session) : picom gardait
         # alors toutes les fenêtres noires ; une remise à zéro les repeint.
