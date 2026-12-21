@@ -2013,11 +2013,61 @@ impl Interpreter {
                 let v = self.invoke(token, callee, args, false)?;
                 StepResult::Return(if returns { v } else { Value::Null })
             }
+            // Appel indirect d'un pointeur de fonction non managé (C#
+            // `delegate* unmanaged[Stdcall]<…>`, ECMA-335 §III.3.20) : la
+            // mscorlib s'en sert pour appeler les méthodes d'un objet COM
+            // natif de Winlux. Convention Win64 ; arguments entiers,
+            // pointeurs et flottants.
             O::Calli => {
-                return Err(exception(
-                    "InvalidProgramException",
-                    &format!("{op:?} n'est pas encore pris en charge"),
-                ));
+                let token = tok1();
+                frame!().ip = next_ip;
+                if Token(token).table() != TableId::StandAloneSig as u8 {
+                    return Err(exception("InvalidProgramException", "calli sans signature autonome"));
+                }
+                let blob = self.assembly.get_standalone_sig(Token(token).rid()).signature;
+                let sig = metadata::decode_method_sig(self.assembly.get_blob(blob));
+                let conv = sig.calling_convention & 0x0F;
+                if !matches!(conv, 1..=4 | 9) {
+                    return Err(exception(
+                        "InvalidProgramException",
+                        "calli d'un pointeur de fonction managé : pas encore pris en charge",
+                    ));
+                }
+                let addr = pop!().as_i64() as usize;
+                let f = frame!();
+                let n = sig.param_types.len() + sig.has_this() as usize;
+                let split = f.eval_stack.len().saturating_sub(n);
+                let args = f.eval_stack.split_off(split);
+                if addr == 0 {
+                    return Err(ClrException::null_reference());
+                }
+                let words: Vec<u64> = args
+                    .iter()
+                    .map(|v| match v {
+                        Value::F32(x) => x.to_bits() as u64,
+                        Value::F64(x) => x.to_bits(),
+                        Value::Ref(p) => *p as u64,
+                        Value::Null => 0,
+                        other => other.as_i64() as u64,
+                    })
+                    .collect();
+                let raw = super::callbacks::with_interpreter(self, || {
+                    let depth = threads::gil_release_all();
+                    let raw = unsafe { super::pinvoke::call_win64(addr, &words) };
+                    threads::gil_restore(depth);
+                    raw
+                });
+                let gen = self.current_gen();
+                match sig.ret_type {
+                    ElementType::Void => {}
+                    ElementType::R4 => push!(Value::F32(f32::from_bits(raw.float as u32))),
+                    ElementType::R8 => push!(Value::F64(f64::from_bits(raw.float))),
+                    ref et => {
+                        let kind = self.kind_of_sig(self.current, et, &gen);
+                        push!(load(&raw.int as *const u64 as *const u8, kind));
+                    }
+                }
+                return Ok(StepResult::Continue);
             }
 
             // --- Champs ---

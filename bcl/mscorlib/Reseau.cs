@@ -46,6 +46,8 @@ namespace System
         // Référence relative (Learn « Uri.IsAbsoluteUri ») : seul le texte
         // d'origine est gardé (#2844).
         private bool _relative;
+        // Forme « schéma:chemin » sans autorité (about:blank, mailto:…).
+        private bool _opaque;
 
         public static readonly string UriSchemeHttp = "http";
         public static readonly string UriSchemeHttps = "https";
@@ -109,8 +111,31 @@ namespace System
         private string Analyser(string uriString, UriKind uriKind)
         {
             string s = uriString.Trim();
+            // Chemins de fichier Windows (Learn « Uri(String) » : un chemin
+            // absolu devient une URI file:) : « C:\x » et « \\serveur\x ».
+            if (uriKind != UriKind.Relative && s.Length >= 2 && char.IsLetter(s[0]) && s[1] == ':' && (s.Length == 2 || s[2] == '\\' || s[2] == '/'))
+                s = "file:///" + s.Replace('\\', '/');
+            else if (uriKind != UriKind.Relative && s.StartsWith("\\\\", StringComparison.Ordinal))
+                s = "file:" + s.Replace('\\', '/');
             int sep = s.IndexOf("://", StringComparison.Ordinal);
             bool absolue = sep > 0 && SchemaValide(s.Substring(0, sep));
+            int dp = s.IndexOf(':');
+            if (!absolue && uriKind != UriKind.Relative && dp > 1 && SchemaValide(s.Substring(0, dp)) && (sep < 0 || sep > dp))
+            {
+                _original = uriString;
+                _opaque = true;
+                _schema = s.Substring(0, dp).ToLowerInvariant();
+                _hote = _utilisateur = "";
+                _port = -1;
+                string r = s.Substring(dp + 1);
+                int d = r.IndexOf('#');
+                _fragment = d >= 0 ? r.Substring(d) : "";
+                if (d >= 0) r = r.Substring(0, d);
+                int q = r.IndexOf('?');
+                _requete = q >= 0 ? r.Substring(q) : "";
+                _chemin = (q >= 0 ? r.Substring(0, q) : r).Replace(" ", "%20");
+                return null;
+            }
             if (!absolue)
             {
                 if (uriKind == UriKind.Absolute || s.IndexOf("://", StringComparison.Ordinal) == 0)
@@ -264,7 +289,19 @@ namespace System
         public bool IsAbsoluteUri { get { return !_relative; } }
         public bool IsFile { get { Absolue(); return _schema == "file"; } }
         public bool IsLoopback { get { Absolue(); return _hote == "localhost" || _hote == "127.0.0.1" || _hote == "[::1]"; } }
-        public string LocalPath { get { Absolue(); return IsFile ? Uri.UnescapeDataString(_chemin) : _chemin; } }
+        public string LocalPath
+        {
+            get
+            {
+                Absolue();
+                if (!IsFile) return _chemin;
+                string c = Uri.UnescapeDataString(_chemin);
+                // file:///C:/x → C:\x ; file://serveur/x → \\serveur\x.
+                if (c.Length >= 3 && c[0] == '/' && char.IsLetter(c[1]) && c[2] == ':') return c.Substring(1).Replace('/', '\\');
+                if (_hote.Length > 0) return "\\\\" + _hote + c.Replace('/', '\\');
+                return c;
+            }
+        }
 
         public string Authority
         {
@@ -273,7 +310,7 @@ namespace System
 
         public string AbsoluteUri
         {
-            get { Absolue(); return _schema + "://" + (_utilisateur.Length > 0 ? _utilisateur + "@" : "") + Authority + _chemin + _requete + _fragment; }
+            get { Absolue(); if (_opaque) return _schema + ":" + _chemin + _requete + _fragment; return _schema + "://" + (_utilisateur.Length > 0 ? _utilisateur + "@" : "") + Authority + _chemin + _requete + _fragment; }
         }
 
         public string[] Segments
