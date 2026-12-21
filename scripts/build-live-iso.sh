@@ -21,14 +21,21 @@ fi
 iso_root="$work/iso-root"
 kernel=${WINLUX_KERNEL:-/boot/vmlinuz}
 kernel_release=${WINLUX_KERNEL_RELEASE:-$(uname -r)}
-virtio_dma_module="/lib/modules/$kernel_release/kernel/drivers/virtio/virtio_dma_buf.ko.zst"
-virtio_gpu_module="/lib/modules/$kernel_release/kernel/drivers/gpu/drm/virtio/virtio-gpu.ko.zst"
-virtio_input_module="/lib/modules/$kernel_release/kernel/drivers/virtio/virtio_input.ko.zst"
-serio_raw_module="/lib/modules/$kernel_release/kernel/drivers/input/serio/serio_raw.ko.zst"
-psmouse_module="/lib/modules/$kernel_release/kernel/drivers/input/mouse/psmouse.ko.zst"
-hid_module="/lib/modules/$kernel_release/kernel/drivers/hid/hid.ko.zst"
-usbhid_module="/lib/modules/$kernel_release/kernel/drivers/hid/usbhid/usbhid.ko.zst"
-hid_generic_module="/lib/modules/$kernel_release/kernel/drivers/hid/hid-generic.ko.zst"
+# Modules of another kernel than the host's (Winlux kernel, CORE-2.7): the
+# directory that holds lib/modules/$kernel_release, e.g. an extracted
+# linux-image .deb. Empty: the host's /lib/modules, as before.
+WINLUX_MODULES_ROOT=${WINLUX_MODULES_ROOT:-}
+export WINLUX_MODULES_ROOT
+WINLUX_HOST_MODULES=${WINLUX_HOST_MODULES:-$WINLUX_MODULES_ROOT/lib/modules}
+export WINLUX_HOST_MODULES
+virtio_dma_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/virtio/virtio_dma_buf.ko.zst"
+virtio_gpu_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/gpu/drm/virtio/virtio-gpu.ko.zst"
+virtio_input_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/virtio/virtio_input.ko.zst"
+serio_raw_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/input/serio/serio_raw.ko.zst"
+psmouse_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/input/mouse/psmouse.ko.zst"
+hid_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/hid/hid.ko.zst"
+usbhid_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/hid/usbhid/usbhid.ko.zst"
+hid_generic_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/hid/hid-generic.ko.zst"
 fonts=${WINLUX_X11_FONTS:-/usr/share/fonts/X11/misc}
 xkb=${WINLUX_XKB_DATA:-/usr/share/X11/xkb}
 xorg=${WINLUX_XORG:-/usr/lib/xorg/Xorg}
@@ -396,9 +403,10 @@ fi
 # si le matériel est là.
 hardware_modules=$(sed 's/#.*//' "$root/scripts/hardware-modules.list" | tr '\n' ' ')
 for driver in virtio_net e1000 e1000e r8169 virtio_input hid_generic usbhid psmouse snd_hda_intel snd_intel8x0 snd_virtio vfat nls_cp437 nls_ascii nls_iso8859_1 nls_utf8 usb_storage uas bochs qxl vmwgfx cifs nfs nfsv3 nfsv4 $hardware_modules; do
-    modprobe -S "$kernel_release" --show-depends "$driver" 2>/dev/null | while read -r directive module rest; do
+    modprobe ${WINLUX_MODULES_ROOT:+-d "$WINLUX_MODULES_ROOT"} -S "$kernel_release" --show-depends "$driver" 2>/dev/null | while read -r directive module rest; do
         test "$directive" = insmod || continue
-        destination="$stage${module%.zst}"
+        destination="$stage${module#"$WINLUX_MODULES_ROOT"}"
+        destination="${destination%.zst}"
         mkdir -p "$(dirname -- "$destination")"
         case "$module" in *.zst) zstd -q -d -c "$module" >"$destination" ;; *) cp "$module" "$destination" ;; esac
     done
@@ -421,9 +429,10 @@ done
 # ipheth pour l'iPhone) et Bluetooth (bnep) sont dans drivers/net/usb et
 # net/bluetooth.
 for directory in sound drivers/soundwire crypto arch/x86/crypto lib/crypto net/wireless net/mac80211 drivers/net/wireless drivers/staging net/netfilter net/ipv4/netfilter net/ipv6/netfilter net/bridge drivers/net/usb net/bluetooth; do
-    test -d "/lib/modules/$kernel_release/kernel/$directory" || continue
-    find "/lib/modules/$kernel_release/kernel/$directory" -name '*.ko*' | while read -r module; do
-        destination="$stage${module%.zst}"
+    test -d "$WINLUX_HOST_MODULES/$kernel_release/kernel/$directory" || continue
+    find "$WINLUX_HOST_MODULES/$kernel_release/kernel/$directory" -name '*.ko*' | while read -r module; do
+        destination="$stage${module#"$WINLUX_MODULES_ROOT"}"
+        destination="${destination%.zst}"
         test -e "$destination" && continue
         mkdir -p "$(dirname -- "$destination")"
         case "$module" in *.zst) zstd -q -d -c "$module" >"$destination" ;; *) cp "$module" "$destination" ;; esac
@@ -437,7 +446,7 @@ sh "$root/scripts/stage-storage-tools.sh" "$stage" "$kernel_release"
 python3 "$root/scripts/stage-kernel-modules.py" "$stage" "$kernel_release" "$root/scripts/hardware-module-dirs.list"
 depmod -b "$stage" "$kernel_release" 2>/dev/null
 for metadata in modules.builtin modules.builtin.modinfo; do
-    if test -f "/lib/modules/$kernel_release/$metadata"; then cp "/lib/modules/$kernel_release/$metadata" "$stage/lib/modules/$kernel_release/$metadata"; fi
+    if test -f "$WINLUX_HOST_MODULES/$kernel_release/$metadata"; then cp "$WINLUX_HOST_MODULES/$kernel_release/$metadata" "$stage/lib/modules/$kernel_release/$metadata"; fi
 done
 cat >"$stage/etc/passwd" <<'PASSWD'
 root:x:0:0:Winlux:/root:/bin/sh

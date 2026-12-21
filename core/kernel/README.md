@@ -54,5 +54,8 @@ CORE-2.9, in a VM and then on real machines.
   7.x is listed in `config-report.txt` ("enabled in the reference, not in the
   final config"). CORE-2.1 compares with the next longterm line once
   kernel.org names it.
-- The ISO build (`scripts/build-live-iso.sh`) still reads modules from the
-  host's `/lib/modules`; feeding it this kernel is CORE-2.7.
+- Boot test (CORE-2.7): `scripts/build-live-iso.sh` takes another kernel with
+  `WINLUX_KERNEL=<vmlinuz> WINLUX_KERNEL_RELEASE=<release>
+  WINLUX_MODULES_ROOT=<extracted linux-image .deb>` (the directory holding
+  `lib/modules/<release>`); unset, it uses the host's kernel as before. The
+  installed system's kernel package (`stage-apt-root.py`) is not switched yet.
