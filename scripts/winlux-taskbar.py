@@ -911,6 +911,11 @@ class BarWindow(Gtk.Window):
             self.set_visual(visual)
         self.set_app_paintable(True)
         self.connect("draw", self.on_draw)
+        # Compositeur lancé ou arrêté après la barre : transparence ou
+        # découpe de la fenêtre suivant le cas (#873).
+        screen.connect("composited-changed", self.on_composited)
+        self.connect("size-allocate", lambda *_args: self.update_shape())
+        self.connect("realize", lambda *_args: self.update_shape())
         self.place = None
         self.hidden = False
         self.hide_timer = None
@@ -933,6 +938,45 @@ class BarWindow(Gtk.Window):
             self.content.set_margin_start(side + 2)
             self.content.set_margin_end(side + 2)
         self.add(self.content)
+
+    def capsule_box(self, width, height):
+        """Rectangle (x, y, w, h) et rayon de la capsule dans la fenêtre."""
+        top, side, bottom = FLOAT_MARGIN
+        if self.prefs["POSITION"] == "top":
+            top, bottom = bottom, top
+        x, y, w, h = side, top, width - 2 * side, height - top - bottom
+        return x, y, w, h, min(FLOAT_RADIUS, h / 2)
+
+    def on_composited(self, screen):
+        self.rgba = screen.get_rgba_visual() is not None and screen.is_composited()
+        self.update_shape()
+        self.queue_draw()
+
+    def update_shape(self):
+        """Sans compositeur, pas de transparence : la fenêtre est découpée à la
+        forme de la capsule (forme X), le bureau se voit autour et dans les
+        coins arrondis au lieu d'un rectangle noir (#873)."""
+        if self.get_window() is None:
+            return
+        try:
+            import cairo
+        except ImportError:
+            return
+        if self.shape != "capsule" or self.rgba:
+            self.shape_combine_region(None)
+            return
+        width, height = self.get_allocated_width(), self.get_allocated_height()
+        x, y, w, h, radius = self.capsule_box(width, height)
+        if w <= 0 or h <= 0:
+            return
+        rows = []
+        for row in range(int(h)):
+            # Retrait de la ligne dans les coins arrondis (cercle de rayon radius).
+            dy = max(radius - row - 0.5, row + 0.5 - (h - radius), 0)
+            inset = radius - math.sqrt(max(radius * radius - dy * dy, 0)) if dy else 0
+            inset = int(round(inset))
+            rows.append(cairo.RectangleInt(int(x) + inset, int(y) + row, max(int(w) - 2 * inset, 0), 1))
+        self.shape_combine_region(cairo.Region(rows))
 
     # Peinture : fond plein (classique, barre d'état) ou capsule arrondie.
     def on_draw(self, _widget, cr):
@@ -960,16 +1004,8 @@ class BarWindow(Gtk.Window):
                 cr.rectangle(0, 0, 1, height)
             cr.fill()
             return False
-        top, side, bottom = FLOAT_MARGIN
-        if self.prefs["POSITION"] == "top":
-            top, bottom = bottom, top
-        if not self.rgba:
-            # Sans compositeur, pas de transparence : le vide autour de la
-            # capsule prend la couleur la plus proche du bureau (noir).
-            cr.set_source_rgb(0, 0, 0)
-            cr.paint()
-        x, y, w, h = side, top, width - 2 * side, height - top - bottom
-        radius = min(FLOAT_RADIUS, h / 2)
+        # Sans compositeur, la fenêtre est découpée à la capsule (update_shape).
+        x, y, w, h, radius = self.capsule_box(width, height)
         cr.new_sub_path()
         cr.arc(x + w - radius, y + radius, radius, -math.pi / 2, 0)
         cr.arc(x + w - radius, y + h - radius, radius, 0, math.pi / 2)
@@ -1124,7 +1160,11 @@ class Taskbar:
         for window in self.windows:
             frame = window.get_window()
             position = list(frame.get_root_origin()) if frame is not None else None
-            state["windows"].append({"role": window.role, "shape": window.shape, "place": window.place,
+            try:
+                xid = frame.get_xid() if frame is not None else None
+            except AttributeError:
+                xid = None
+            state["windows"].append({"role": window.role, "shape": window.shape, "place": window.place, "xid": xid,
                                      "hidden": window.hidden, "origin": position,
                                      "size": [window.get_allocated_width(), window.get_allocated_height()]})
             walk(window)
