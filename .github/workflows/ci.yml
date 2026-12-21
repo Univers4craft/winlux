@@ -212,6 +212,8 @@ jobs:
 
       - name: Vérifier que les entrées du menu GRUB installé ne se modifient pas (init=/bin/sh)
         run: python3 -B scripts/test-grub-locked.py
+      - name: Vérifier qu'un autre compte ne ferme pas la session ouverte (/run/winlux)
+        run: python3 -B scripts/test-run-requests.py
 
       - name: Vérifier que la clé démarre son live même si Winlux est installé
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-live-boot-target|')

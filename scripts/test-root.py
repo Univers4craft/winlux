@@ -34,6 +34,12 @@ check(control(["volume-up"]) is None, "le son reste dans la session")
 check(control(["keyboard-fr;reboot"]) is None, "action composée refusée")
 check(control(["tz-Europe/Paris\nx"]) is None, "retour à la ligne refusé")
 check(control(["anything"]) is None, "action inconnue refusée")
+check(control(["transfer-import-file", "/etc/shadow"]) is None, "transfert : action locale, jamais en root")
+journal_sh = (TOOL.parent / "winlux-journal.sh").read_text(encoding="utf-8")
+control_sh = (TOOL.parent / "winlux-control.sh").read_text(encoding="utf-8")
+check('if test "$relayed" = 1; then winlux-journal export -;' in control_sh,
+      "export du journal par le relais : sortie standard, pas de chemin choisi par l'appelant")
+check('if test "$dest" = -; then dest=/dev/stdout; fi' in journal_sh, "winlux-journal export -")
 apt = lib["exec_level"]
 check(apt(["apt-get", "-y", "-q", "-o", "DPkg::Lock::Timeout=120", "-o", "APT::Status-Fd=5",
            "install", "--no-install-recommends", "--", "gimp"]) == "admin", "installation APT")

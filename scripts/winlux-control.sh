@@ -934,7 +934,10 @@ perform() {
             "${WINLUX_POWER:-/usr/bin/winlux-power}" now "$action" ;;
         journal-status|journal-list|journal-errors|journal-crashes|journal-clear|journal-rotate)
             winlux-journal "${action#journal-}" "$2" ;;
-        journal-export) winlux-journal export "$2" ;;
+        # En root (relais), jamais vers un chemin donné par l'appelant (#239) :
+        # le journal sort sur la sortie standard, que l'appelant écrit lui-même.
+        journal-export)
+            if test "$relayed" = 1; then winlux-journal export -; else winlux-journal export "${2:--}"; fi ;;
         restore-create) winlux-restore create "$2" ;;
         restore-list|restore-status) winlux-restore "${action#restore-}" ;;
         restore-restore|restore-delete) winlux-restore "${action#restore-}" "$2" ;;

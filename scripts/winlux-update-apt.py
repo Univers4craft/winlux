@@ -47,7 +47,7 @@ ACTIVE_HOURS = (8, 18)
 # figuraient dans apt-base-permissions.json. Version 2 du marqueur : un
 # système déjà installé les reçoit aussi au démarrage qui suit la mise à jour.
 # Version 3 : « su » vers root passe par sudo (install_su_wrapper).
-BASE_MODES_VERSION = "3"
+BASE_MODES_VERSION = "4"
 BASE_MODES = (
     ("etc/shadow", "root", "shadow", 0o640),
     ("etc/gshadow", "root", "shadow", 0o640),
@@ -71,6 +71,9 @@ BASE_MODES = (
     ("var/log/lastlog", "root", "utmp", 0o664),
     ("var/log/wtmp", "root", "utmp", 0o664),
     ("var/mail", "root", "mail", 0o2775),
+    # Dossier de root fermé aux autres comptes (Ubuntu : 0700) ; l'image le
+    # créait en 0755 par mkdir -p (épreuve en VM du 19/12/2026).
+    ("root", "root", "root", 0o700),
 )
 
 def run(*args):

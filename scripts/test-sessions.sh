@@ -28,11 +28,14 @@ chmod 755 "$work/bin/"*
 export WINLUX_XORG="$work/bin/Xorg" WINLUX_SESSION_SHELL="$work/bin/desktop"
 sessions() { sh "$project/scripts/winlux-sessions.sh" "$@"; }
 fail() { echo "ÉCHEC : $*" >&2; cat "$root/run/winlux/sessions.txt" >&2 2>/dev/null || true; exit 1; }
+# Attend qu'une condition devienne vraie (jusqu'à 10 s) : un délai fixe ne
+# suffit pas quand la machine est chargée (#778).
+attendre() { i=0; until "$@"; do i=$((i + 1)); test "$i" -lt 100 || return 0; sleep 0.1; done; }
 
 # Bureau principal : root se connecte sur :0 (terminal 1).
 python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(1); time.sleep(600)' "$work/x11/X0" &
 echo $! >> "$work/pids"
-sleep 0.3
+attendre test -S "$work/x11/X0"
 DISPLAY=:0 WINLUX_TEST_VT=1 sessions register root
 grep -qx 'session=root|:0|1|active' "$root/run/winlux/sessions.txt" || fail "session principale absente"
 if sessions switch '../x' 2>/dev/null; then fail "compte invalide accepté"; fi
@@ -41,7 +44,7 @@ if sessions switch mallory 2>/dev/null; then fail "compte inconnu accepté"; fi
 # Changement rapide : alice obtient son propre écran sans fermer celui de root.
 WINLUX_TEST_VT=1 sessions switch alice
 grep -qx 'chvt 2' "$work/log" || fail "pas de bascule vers le terminal d'alice"
-sleep 0.3
+attendre grep -q '^:1 alice /home/alice$' "$work/desktop-alice"
 grep -q '^:1 alice /home/alice$' "$work/desktop-alice" || fail "bureau d'alice mal lancé"
 test -d "$root/home/alice/Documents" || fail "dossiers personnels absents"
 WINLUX_TEST_VT=2 sessions list

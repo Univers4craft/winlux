@@ -38,6 +38,7 @@ for relative, expected in {
         "usr/bin/expiry": ("root", "shadow", 0o2755), "usr/sbin/unix_chkpwd": ("root", "shadow", 0o2755),
         "usr/sbin/pam_extrausers_chkpwd": ("root", "shadow", 0o2755),
         "etc/shadow": ("root", "shadow", 0o640), "etc/gshadow": ("root", "shadow", 0o640),
+        "root": ("root", "root", 0o700),
         "usr/bin/sudo.ws": ("root", "root", 0o4755), "usr/bin/pkexec": ("root", "root", 0o4755)}.items():
     ok(modes.get(relative) == expected, f"droits rétablis : {relative} {oct(expected[2])}")
 
@@ -67,7 +68,7 @@ with tempfile.TemporaryDirectory() as directory:
     ok(stat.S_IMODE((root / "etc/shadow").stat().st_mode) == 0o600, "groupe shadow absent : fichier inchangé")
 
 apt = (ROOT / "scripts/winlux-update-apt.py").read_text()
-ok('BASE_MODES_VERSION = "3"' in apt and "if read(restored) != BASE_MODES_VERSION:" in apt,
+ok('BASE_MODES_VERSION = "4"' in apt and "if read(restored) != BASE_MODES_VERSION:" in apt,
    "un système déjà installé reçoit les droits au démarrage suivant la mise à jour")
 ok("except (OSError, subprocess.CalledProcessError)" in apt[apt.index("if read(restored) != BASE_MODES_VERSION:"):][:600],
    "une erreur de droits ne bloque jamais le démarrage")
