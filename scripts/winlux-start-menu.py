@@ -347,6 +347,7 @@ MENU_CSS = Template("""
   #winlux-start .footer { background: $footer; padding: 12px 25px; border-top: 1px solid $border; }
   #winlux-start .app-name { font-size: 9pt; }
   #winlux-start label.dim { color: $dim; font-size: 8.5pt; }
+  #winlux-start label.search-hint { color: $dim; }
   #winlux-start label.accent { color: $accent; font-weight: bold; }
   #winlux-start button.pin-target { background: $chip; box-shadow: inset 0 0 0 2px $accent; border-radius: 8px; }
   #winlux-start button.pin-dragged { opacity: 0.4; }
@@ -695,7 +696,9 @@ class Start(Gtk.Application):
         # Deux volets (#685) : le menu à gauche, « Pour vous » à droite.
         panes = Gtk.Box(spacing=0)
         outer.pack_start(panes, True, True, 0)
-        self.left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        # Largeur fixe comme « Pour vous » : le menu ne bouge plus quand on
+        # passe d'Épinglé à Catégories ou à la Liste A-Z (#771).
+        self.left = FixedWidthBox(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         panes.pack_start(self.left, True, True, 0)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_start=26, margin_end=26)
         self.body = body
@@ -704,7 +707,20 @@ class Start(Gtk.Application):
         self.search_changed = self.search.connect("search-changed", lambda *_: self.render())
         self.search.connect("activate", self.first_result)
         search_row = Gtk.Box(spacing=8)
-        search_row.pack_start(self.search, True, True, 0)
+        # GTK 3 cache le texte indicatif dès que le champ a le clavier, donc
+        # toujours dans Épinglé, qui ouvre la recherche prête à taper (#771).
+        # Une étiquette posée par-dessus le garde affiché tant que le champ est vide.
+        self.search.set_placeholder_text("")
+        overlay = Gtk.Overlay()
+        overlay.add(self.search)
+        self.search_hint = Gtk.Label(label=_t("Applications, fichiers et paramètres"), xalign=0)
+        self.search_hint.get_style_context().add_class("search-hint")
+        self.search_hint.set_halign(Gtk.Align.START)
+        self.search_hint.set_margin_start(36)
+        overlay.add_overlay(self.search_hint)
+        overlay.set_overlay_pass_through(self.search_hint, True)
+        self.search.connect("changed", lambda entry: self.search_hint.set_visible(not entry.get_text()))
+        search_row.pack_start(overlay, True, True, 0)
         body.pack_start(search_row, False, False, 0)
         self.osk = osk_module()
         self.osk_widget, self.osk_height = None, 0
@@ -752,8 +768,11 @@ class Start(Gtk.Application):
         # Visible seulement dans « Toutes les applications » (render()) :
         # no_show_all, ses boutons sont donc montrés ci-dessus.
         self.views.set_no_show_all(True)
-        header.pack_end(self.views, False, False, 0)
         body.pack_start(header, False, False, 0)
+        # Sur sa propre ligne : à côté du titre, il le coupait en
+        # « Toutes les appli… » dans la largeur fixe du menu (#771).
+        self.views.set_halign(Gtk.Align.START)
+        body.pack_start(self.views, False, False, 0)
         scroll = self.scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
