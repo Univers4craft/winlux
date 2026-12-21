@@ -268,7 +268,9 @@ if test "$primary" = 1 && test -x /usr/bin/winlux-control; then (
     if test -s /etc/winlux/cpu.conf; then /usr/bin/winlux-control cpu-restore >/dev/null 2>&1 || true; fi
     ) </dev/null >"$logs/session-settings.log" 2>&1 &
 fi
-if test "$primary" = 1 && test ! -f "$HOME/.config/winlux/welcome-complete" && test "${WINLUX_NO_WELCOME:-0}" != 1 && test -x /usr/bin/winlux-welcome; then
+# Bienvenue : à la première ouverture de CHAQUE compte, y compris un compte
+# ouvert par « Changer d'utilisateur » (#875) ; l'état est propre au compte.
+if test ! -f "$HOME/.config/winlux/welcome-complete" && test "${WINLUX_NO_WELCOME:-0}" != 1 && test -x /usr/bin/winlux-welcome; then
     # Bienvenue s'ouvre une fois le bureau dessiné : ouverte avant, sa
     # fenêtre restait parfois noire (cadre vide au centre de l'écran).
     (

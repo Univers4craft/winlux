@@ -274,6 +274,9 @@ jobs:
       - name: Vérifier la fenêtre Bienvenue et sa réouverture depuis le menu Démarrer
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-welcome|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-welcome.py
+      - name: Bienvenue à la première ouverture de chaque compte (#875)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-welcome-every-account|')
+        run: python3 -B scripts/test-welcome-every-account.py
 
       - name: Vérifier « Afficher dans le dossier » (FileManager1, xdg) vers l'Explorateur
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-filemanager1|')
