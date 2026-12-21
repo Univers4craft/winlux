@@ -140,6 +140,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [ ] Démarrer en moins de 10 s (bureau utilisable) : menu GRUB caché 1 s, noyau silencieux, inventaire matériel et services hors du chemin critique, premier démarrage sans installation bloquante (`docs/PERFORMANCES.md`, objectif 10 s).
 - [ ] v0.2.14 en préparation pour une installation sur un vrai ordinateur : démarrage le plus court possible, campagne de tests terminée, Claude Code dans Winlux (#255–#257 livrés) ; PR #262, #263, #264. v0.2.13 publiée le 01/11/2026.
 - [ ] Faire tourner Paint.NET 5.1 sur le runtime .NET qu'il embarque : étapes 1 à 4 livrées (#133, #143, #191, #201) ; personne dessus pour l'instant, suite dans #265 à #268 (#138, `docs/PAINTNET.md`).
+  - [x] Forgejo #224 (urgence:1): Paint.NET 5.2.1 save stalled in an endless layout loop of its saving dialog. A 50 ms frame-extents probe that timed out during a busy start-up disabled frame probing for the whole process; it is now retried when the WM declares `_NET_REQUEST_FRAME_EXTENTS`. 66/66 saves with the fix, 22 of them with openbox frozen at start-up.
 - [x] Toutes les applications en FR/EN/ES/DE (#120, #130, #131, #134, #135, puis #219 et #239 ; issue #139 fermée).
 - [x] Installateur traduit en entier en 6 langues, langue appliquée au système installé (issue #140 fermée).
 - [ ] Partage de dossiers : valider dans une VM avec un vrai PC Windows (panneau Réseau via wsdd) et un Mac (Finder) sur le même réseau (#171).
@@ -156,6 +157,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] CI ciblée : test-campaign installe GTK s'il manque (#921).
 - [x] Droits de base version 4 (/root 0700) : le démarrage rapide de winlux-update.sh et les tests attendent 4, plus 3 (#884).
 - [x] Test write_watch : jusqu'à 10 essais quand le noyau remarque des pages comme écrites sur une machine chargée (#860).
+- [x] test-window-performance.py : openbox tué s'il ne s'arrête pas en 5 s, au lieu de faire échouer un test réussi (#855).
 - [x] Suite du 302 : la compilation passe par le limiteur commun `/opt/compil/rustc-verrou` (au plus 3 compilations de winlux à la fois sur le 302) (#721).
 - [x] test-sessions.sh : attente bornée du faux serveur X et du bureau d'alice au lieu d'un délai fixe, qui échouait sur le 302 chargé (#778).
 - [x] Suite du 302 : attente de mémoire portée de 30 min à 2 h (#701), pour que plusieurs paquets testés en même temps se passent la main au lieu d'échouer.
