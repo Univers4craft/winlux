@@ -203,6 +203,8 @@ _TR = {
     'Supprimer le compte {name} ?': ('Remove the account {name}?', '¿Quitar la cuenta {name}?', 'Konto {name} entfernen?'),
     'Effacer aussi ses fichiers (Bureau, Documents, Images…)': ('Also delete their files (Desktop, Documents, Pictures…)', 'Borrar también sus archivos (Escritorio, Documentos, Imágenes…)', 'Auch die Dateien löschen (Desktop, Dokumente, Bilder…)'),
     'Il faut garder au moins un compte administrateur.': ('At least one administrator account must remain.', 'Debe quedar al menos una cuenta de administrador.', 'Mindestens ein Administratorkonto muss bleiben.'),
+    'Supprimer le compte': ('Remove account', 'Quitar la cuenta', 'Konto entfernen'),
+    'Son bureau et ses réglages disparaissent de ce PC. Ses fichiers sont gardés, sauf si vous cochez la case ci-dessous.': ('Their desktop and settings are removed from this PC. Their files are kept unless you tick the box below.', 'Su escritorio y su configuración desaparecen de este equipo. Sus archivos se conservan, salvo si marca la casilla de abajo.', 'Desktop und Einstellungen werden von diesem PC entfernt. Die Dateien bleiben erhalten, außer Sie aktivieren das Kästchen unten.'),
     'Session ouverte': ('Signed in', 'Sesión iniciada', 'Angemeldet'),
     'Nouveau mot de passe pour {name}': ('New password for {name}', 'Nueva contraseña para {name}', 'Neues Kennwort für {name}'),
     'Annuler': ('Cancel', 'Cancelar', 'Abbrechen'),
@@ -1731,6 +1733,12 @@ def games_module():
 
 
 _ACCOUNTS = []
+
+def account_label(account):
+    """« Nom complet (identifiant) », ou l’identifiant seul : le même nom dans
+    la liste « Autres utilisateurs » et dans la boîte de suppression (#867)."""
+    fullname = account.get("fullname") or ""
+    return f"{fullname} ({account['name']})" if fullname and fullname != account["name"] else account["name"]
 
 
 def accounts_module():
@@ -3327,8 +3335,16 @@ class ExtraPages:
         self.account_action(["account-role", account["name"], "user" if account["admin"] else "admin"])
 
     def remove_account(self, account):
-        dialog = Gtk.MessageDialog(transient_for=self, modal=True, buttons=Gtk.ButtonsType.OK_CANCEL,
-                                   text=_t("Supprimer le compte {name} ?").format(name=account["name"]))
+        # Question destructive (#867) : titre, icône d’avertissement, le nom
+        # affiché dans la liste et un bouton qui dit ce qu’il fait.
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.WARNING,
+                                   buttons=Gtk.ButtonsType.NONE, title=_t("Supprimer le compte"),
+                                   text=_t("Supprimer le compte {name} ?").format(name=account_label(account)))
+        dialog.format_secondary_text(_t("Son bureau et ses réglages disparaissent de ce PC. Ses fichiers sont gardés, sauf si vous cochez la case ci-dessous."))
+        dialog.add_button(_t("Annuler"), Gtk.ResponseType.CANCEL)
+        confirm = dialog.add_button(_t("Supprimer"), Gtk.ResponseType.OK)
+        confirm.get_style_context().add_class("destructive-action")
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
         wipe = Gtk.CheckButton(label=_t("Effacer aussi ses fichiers (Bureau, Documents, Images…)"))
         dialog.get_message_area().pack_start(wipe, False, False, 0)
         dialog.show_all()
@@ -3368,7 +3384,7 @@ class ExtraPages:
         accent = appearance().get("accent", "#6a3df0")
         for account in others:
             box.pack_start(Gtk.Separator(), False, False, 0)
-            title = f"{account['fullname']} ({account['name']})" if account["fullname"] and account["fullname"] != account["name"] else account["name"]
+            title = account_label(account)
             subtitle = kind(account) + (" · " + _t("Session ouverte") if account["name"] in open_sessions else "")
             line = self.row(box, title, None, subtitle)
             line.pack_start(Gtk.Image.new_from_pixbuf(svg_pixbuf(line_svg("user", accent), 28)), False, False, 0)
