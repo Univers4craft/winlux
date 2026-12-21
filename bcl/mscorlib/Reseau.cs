@@ -860,12 +860,12 @@ namespace System.Net
                 // Les identifiants ne partent que vers l'hôte de la demande.
                 bool memeHote = string.Equals(_adresse.Host, _uri.Host, StringComparison.OrdinalIgnoreCase) && _adresse.Port == _uri.Port && _adresse.Scheme == _uri.Scheme;
                 string auth = PreAuthenticate && memeHote ? Autorisation() : null;
-                r = Envoyer(auth);
+                r = Envoyer(auth, memeHote);
                 if (r.StatusCode == HttpStatusCode.Unauthorized && auth == null && memeHote && Autorisation() != null
                     && r.GetResponseHeader("WWW-Authenticate").StartsWith("Basic", StringComparison.OrdinalIgnoreCase))
                 {
                     r.Close();
-                    r = Envoyer(Autorisation());
+                    r = Envoyer(Autorisation(), true);
                 }
                 // Témoins de chaque réponse rangés pour l'adresse qui les a posés.
                 if (CookieContainer != null)
@@ -881,6 +881,9 @@ namespace System.Net
                 if (!Uri.TryCreate(_adresse, cible, out suivante) || (suivante.Scheme != "http" && suivante.Scheme != "https")) break;
                 // Pas de passage de https à http (le contenu chiffré resterait sur un canal clair).
                 if (_adresse.Scheme == "https" && suivante.Scheme == "http") break;
+                // 307 et 308 renverraient le corps : seulement vers la même origine.
+                bool autreOrigine = !string.Equals(suivante.Host, _uri.Host, StringComparison.OrdinalIgnoreCase) || suivante.Port != _uri.Port || suivante.Scheme != _uri.Scheme;
+                if ((code == 307 || code == 308) && _corps != null && autreOrigine) break;
                 if (++sauts > MaximumAutomaticRedirections)
                 {
                     r.Close();
@@ -907,7 +910,15 @@ namespace System.Net
             return v;
         }
 
-        private HttpWebResponse Envoyer(string autorisation)
+        private static bool Sensible(string nom)
+        {
+            string n = nom.Trim();
+            return string.Equals(n, "Authorization", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(n, "Proxy-Authorization", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(n, "Cookie", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private HttpWebResponse Envoyer(string autorisation, bool memeHote)
         {
             // Mandataire : par défaut celui du système ; une WebProxy sans
             // adresse ou contournée : aucun ; sinon le mandataire nommé.
@@ -939,9 +950,15 @@ namespace System.Net
             if (_plage != null) h.Append("Range: ").Append(_plage).Append("\r\n");
             if (!string.IsNullOrEmpty(Accept)) h.Append("Accept: ").Append(Propre(Accept)).Append("\r\n");
             if (!string.IsNullOrEmpty(ContentType)) h.Append("Content-Type: ").Append(Propre(ContentType)).Append("\r\n");
-            foreach (string e in _entetes) h.Append(Propre(e)).Append("\r\n");
+            // Vers un autre hôte (après une redirection), les en-têtes
+            // d'identité posés par l'appelant ne suivent pas.
+            foreach (string e in _entetes)
+                if (memeHote || !Sensible(e.Split(':')[0])) h.Append(Propre(e)).Append("\r\n");
             for (int i = 0; i < _enTetes.Count; i++)
+            {
+                if (!memeHote && Sensible(_enTetes.GetKey(i))) continue;
                 foreach (string v in _enTetes.GetValues(i) ?? new string[0]) h.Append(Propre(_enTetes.GetKey(i))).Append(": ").Append(Propre(v)).Append("\r\n");
+            }
             if (autorisation != null) h.Append("Authorization: ").Append(autorisation).Append("\r\n");
             if (CookieContainer != null)
             {

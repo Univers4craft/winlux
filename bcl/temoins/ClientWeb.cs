@@ -105,6 +105,13 @@ static class Program
         using (HttpWebResponse rr = (HttpWebResponse)q.GetResponse())
         using (StreamReader sr = new StreamReader(rr.GetResponseStream()))
             if (sr.ReadToEnd() != "saut=1" || q.Address.AbsolutePath != "/cible") return 14;
+        // Vers une autre origine, Authorization et Cookie posés par l'appelant ne suivent pas.
+        q = (HttpWebRequest)WebRequest.Create(http + "/ailleurs");
+        q.Headers.Add("Authorization", "Bearer secret");
+        q.Headers.Add("Cookie", "x=1");
+        using (HttpWebResponse rr = (HttpWebResponse)q.GetResponse())
+        using (StreamReader sr = new StreamReader(rr.GetResponseStream()))
+            if (sr.ReadToEnd() != "auth= cookie=") return 14;
         wc.Credentials = new NetworkCredential("ana", "s3cret");
         if (wc.DownloadString(http + "/prive") != "bienvenue ana") return 15;
 

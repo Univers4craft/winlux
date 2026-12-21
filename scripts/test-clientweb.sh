@@ -49,6 +49,11 @@ class H(http.server.BaseHTTPRequestHandler):
             self.repondre(302, "", [("Location", "/cible"), ("Set-Cookie", "saut=1; Path=/")])
         elif self.path == "/cible":
             self.repondre(200, self.headers.get("Cookie", ""))
+        elif self.path == "/ailleurs":
+            # Saut vers une autre origine (localhost au lieu de 127.0.0.1).
+            self.repondre(302, "", [("Location", "http://localhost:%d/montre" % self.server.server_address[1])])
+        elif self.path == "/montre":
+            self.repondre(200, "auth=%s cookie=%s" % (self.headers.get("Authorization", ""), self.headers.get("Cookie", "")))
         elif self.path == "/cookie":
             self.repondre(200, "ok", [("Set-Cookie", "session=7; Path=/; HttpOnly")])
         elif self.path == "/prive":
