@@ -154,6 +154,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] test-all.sh : une même commande (ci.yml et test-all.d) ne tourne qu'une fois ; BCL, état lent des Paramètres et quelques cargo test lancés deux fois, environ 4 min 30 par suite de la 302 (#945).
 - [x] CI ciblée : test-campaign installe GTK s'il manque (#921).
 - [x] Droits de base version 4 (/root 0700) : le démarrage rapide de winlux-update.sh et les tests attendent 4, plus 3 (#884).
 - [x] Test write_watch : jusqu'à 10 essais quand le noyau remarque des pages comme écrites sur une machine chargée (#860).
