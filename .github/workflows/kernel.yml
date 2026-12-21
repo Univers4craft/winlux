@@ -1,0 +1,69 @@
+# Winlux kernel build (CORE-2.5), Forgejo only, on the 302 runner: never on
+# damien's PCs. Started by hand (workflow_dispatch) so the coordinator can slot
+# it between two batches of the test queue: it takes up to 16 CPUs, 10 GB of
+# RAM and ~25 GB of disk for 30-60 minutes.
+# Kept in .github/workflows: as soon as .forgejo/workflows exists, Forgejo
+# ignores .github/workflows (see tests-302.yml).
+name: Kernel
+on:
+  workflow_dispatch:
+concurrency:
+  group: kernel
+  cancel-in-progress: false
+jobs:
+  kernel:
+    if: github.server_url != 'https://github.com'
+    runs-on: linux302
+    timeout-minutes: 240
+    steps:
+      - name: Get the repository
+        env:
+          JETON: ${{ github.token }}
+        run: |
+          rm -rf src && mkdir src && cd src
+          git init -q
+          git fetch -q --depth 1 "http://jeton:${JETON}@192.168.1.78:3000/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+          git log --oneline -1
+      - name: Build image (Debian, not Ubuntu)
+        run: |
+          cd src
+          tag=winlux-kernel-build:$(sha256sum core/kernel/Dockerfile | cut -c1-12)
+          docker image inspect "$tag" >/dev/null 2>&1 || docker build -q -t "$tag" -f core/kernel/Dockerfile core/kernel
+          echo "IMAGE=$tag" >> "$GITHUB_ENV"
+      - name: Build the kernel
+        run: |
+          # Same rule as the test suites: start only when 10 GB stay for the
+          # build and 3 GB for the rest of the container; wait up to 2 h.
+          borne=10240; marge=3072
+          for i in $(seq 1 240); do
+            dispo=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)
+            test "$dispo" -ge $(( borne + marge )) && break
+            echo "Available memory ${dispo} MB, ${borne}+${marge} needed: waiting"
+            sleep 30
+          done
+          test "$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)" -ge $(( borne + marge )) || { echo "Not enough free memory on the 302: kernel build postponed"; exit 1; }
+          docker volume create winlux-kernel-cache >/dev/null
+          docker run --rm --user 0 -v winlux-kernel-cache:/cache "$IMAGE" chown 1001:1001 /cache
+          mkdir -p out && chmod 777 out
+          nom=winlux-kernel-${{ github.run_id }}
+          trap 'docker rm -f "$nom" >/dev/null 2>&1' EXIT
+          docker run --name "$nom" --init --cpus=16 --memory="${borne}m" --memory-swap="${borne}m" \
+            -e WINLUX_KERNEL_JOBS=16 -e SOURCE_DATE_EPOCH="$(cd src && git log -1 --format=%ct)" \
+            -v "$PWD/src:/src:ro" -v "$PWD/out:/out" -v winlux-kernel-cache:/cache \
+            "$IMAGE" sh /src/core/kernel/build.sh /out/kernel /cache
+      - name: Keep the packages on the 302
+        if: always()
+        run: |
+          dest="$HOME/winlux-kernel/${{ github.run_number }}-$(cd src && git rev-parse --short HEAD)"
+          mkdir -p "$dest"
+          cp -a out/kernel/. "$dest"/ 2>/dev/null || true
+          ls -la "$dest"
+          # Keep the five most recent builds.
+          ls -1dt "$HOME"/winlux-kernel/*/ | tail -n +6 | xargs -r rm -rf
+      - name: Reports
+        if: always()
+        run: |
+          cat out/kernel/config-report.txt 2>/dev/null | head -60 || true
+          cat out/kernel/modules-report.txt 2>/dev/null || true
+          cat out/kernel/SHA256SUMS 2>/dev/null || true
