@@ -663,6 +663,34 @@ impl Interpreter {
                         &format!("Method not found: {namespace}.{class}::.ctor"),
                     ));
                 }
+                // Culture d'un fil : notre Thread est servi par le moteur,
+                // la culture par CultureInfo de la mscorlib (#849). Les fils
+                // de Winlux partagent la culture courante du processus.
+                if namespace == "System.Threading" && class == "Thread" {
+                    let culture = match name.as_str() {
+                        "get_CurrentCulture" | "set_CurrentCulture" | "get_CurrentUICulture"
+                        | "set_CurrentUICulture" => Some(name.clone()),
+                        _ => None,
+                    };
+                    if let Some(m) = culture {
+                        let argc = usize::from(m.starts_with("set_"));
+                        let found = types::with_types(|reg| {
+                            let id = reg.find_by_name("System.Globalization", "CultureInfo")?;
+                            let t = reg.get(id)?;
+                            t.methods
+                                .iter()
+                                .find(|x| x.name == m && x.param_count == argc)
+                                .map(|x| (x.assembly, x.token))
+                        });
+                        if let Some((asm, tok)) = found {
+                            let rest: Vec<Value> = args.iter().skip(1).copied().collect();
+                            return match self.execute_in(asm, Token(tok).rid(), rest, Gen::default()) {
+                                ExecResult::Return(v) => Ok(v),
+                                ExecResult::Exception(e) => Err(e),
+                            };
+                        }
+                    }
+                }
                 let params = self.get_method_sig(token).param_types;
                 self.call_native(&namespace, &class, &name, args, &params)
             }

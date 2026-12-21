@@ -1191,17 +1191,18 @@ namespace System.Windows.Forms
                 case -114: // LVN_ITEMACTIVATE
                     OnItemActivate(EventArgs.Empty);
                     break;
+                // NMITEMACTIVATE : ptAction (position du clic) à l'octet 44.
                 case -3: // NM_DBLCLK
                     if (_activation == ItemActivation.Standard && SelectedIndices.Count > 0) OnItemActivate(EventArgs.Empty);
                     OnDoubleClick(EventArgs.Empty);
-                    OnMouseDoubleClick(new MouseEventArgs(MouseButtons.Left, 2, 0, 0, 0));
+                    OnMouseDoubleClick(new MouseEventArgs(MouseButtons.Left, 2, Marshal.ReadInt32(p, 44), Marshal.ReadInt32(p, 48), 0));
                     break;
                 case -2: // NM_CLICK
                     OnClick(EventArgs.Empty);
-                    OnMouseClick(new MouseEventArgs(MouseButtons.Left, 1, 0, 0, 0));
+                    OnMouseClick(new MouseEventArgs(MouseButtons.Left, 1, Marshal.ReadInt32(p, 44), Marshal.ReadInt32(p, 48), 0));
                     break;
                 case -5: // NM_RCLICK
-                    OnMouseClick(new MouseEventArgs(MouseButtons.Right, 1, 0, 0, 0));
+                    OnMouseClick(new MouseEventArgs(MouseButtons.Right, 1, Marshal.ReadInt32(p, 44), Marshal.ReadInt32(p, 48), 0));
                     break;
                 case -175: // LVN_BEGINLABELEDITW : NMLVDISPINFOW, LVITEMW à l'octet 24
                     {

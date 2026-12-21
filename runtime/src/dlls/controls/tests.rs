@@ -1838,6 +1838,23 @@ fn clic_droit_menu_contextuel_et_renommage_dans_une_liste() {
     let mut r = [0i32; 4];
     assert_eq!(sendw(lv, 0x100E, 1, r.as_mut_ptr() as isize), 1);
     assert!(r[1] <= y && y < r[3] && r[2] > r[0], "{r:?}");
+    // LVM_GETSUBITEMRECT : cellule de la deuxième colonne, à droite de la
+    // première, sur la même ligne (champ d'édition d'une grille).
+    col.cx = 80;
+    sendw(lv, 0x1061, 1, &mut col as *mut LvColumnW as isize);
+    let mut c = [0i32, 1, 0, 0];
+    assert_eq!(sendw(lv, 0x1038, 1, c.as_mut_ptr() as isize), 1);
+    assert_eq!(c, [200, r[1], 280, r[3]]);
+    // LVM_SUBITEMHITTEST : la colonne sous le point (#868).
+    let mut hit = [230i32, (r[1] + r[3]) / 2, 0, 0, 0, 0];
+    assert_eq!(sendw(lv, 0x1039, 0, hit.as_mut_ptr() as isize), 1);
+    assert_eq!((hit[3], hit[4]), (1, 1), "ligne 1, colonne 1");
+    let mut hit = [20i32, (r[1] + r[3]) / 2, 0, 0, 0, 0];
+    sendw(lv, 0x1039, 0, hit.as_mut_ptr() as isize);
+    assert_eq!(hit[4], 0);
+    let mut c = [0i32, 5, 0, 0];
+    assert_eq!(sendw(lv, 0x1038, 1, c.as_mut_ptr() as isize), 0, "colonne absente");
+    sendw(lv, 0x101C, 1, 0);
     // Touche Applications : WM_CONTEXTMENU au clavier (lParam = -1),
     // remonté au parent par DefWindowProc.
     sendw(lv, 0x0101, 0x5D, 0);
