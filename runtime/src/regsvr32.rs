@@ -96,12 +96,18 @@ pub fn entries(o: &Options) -> Vec<&'static str> {
     v
 }
 
+/// regsvr32 is usually started by an installer, not by the user: the DLL
+/// path goes through the personal-folder guard like any guest path.
 fn dll_path(name: &str) -> PathBuf {
     let p = crate::paths::launch_path(name.as_ref());
-    if p.exists() {
-        return p;
+    if !p.exists() {
+        return crate::paths::to_linux(name);
     }
-    crate::paths::to_linux(name)
+    if crate::permissions::path_allowed(&p) {
+        p
+    } else {
+        crate::permissions::denied_path(&p)
+    }
 }
 
 /// `winlux regsvr32.exe [/s] [/u] [/n] [/i[:ligne]] DLL…` : ne revient pas.
