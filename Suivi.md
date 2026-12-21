@@ -154,6 +154,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Paquets du 302 : ci.yml ne rejoue plus le cargo test complet ni les tests runtime des PE, déjà joués par la suite complète (tests-302.yml) sur le même commit (#947).
 - [x] CI ciblée : test-campaign installe GTK s'il manque (#921).
 - [x] Droits de base version 4 (/root 0700) : le démarrage rapide de winlux-update.sh et les tests attendent 4, plus 3 (#884).
 - [x] Test write_watch : jusqu'à 10 essais quand le noyau remarque des pages comme écrites sur une machine chargée (#860).
