@@ -70,8 +70,69 @@ namespace System.Windows.Forms
 
         internal override string ClasseFenetre { get { return "STATIC"; } }
 
-        // SS_LEFT | SS_NOPREFIX : le texte tel quel, sans « & » souligné.
-        internal override int StyleFenetre { get { return base.StyleFenetre | 0x80; } }
+        private ContentAlignment _alignTexte = ContentAlignment.TopLeft;
+        private BorderStyle _bord;
+        private bool _ellipse, _mnemonique = true;
+        private Image _image;
+        private ContentAlignment _alignImage = ContentAlignment.MiddleCenter;
+        private FlatStyle _plat = FlatStyle.Standard;
+
+        public event EventHandler TextAlignChanged;
+
+        // SS_LEFT/SS_CENTER/SS_RIGHT selon la colonne de TextAlign,
+        // SS_CENTERIMAGE (0x200) pour le milieu, SS_NOPREFIX (0x80) sans
+        // UseMnemonic, SS_ENDELLIPSIS (0x4000) pour AutoEllipsis ;
+        // WS_BORDER ou SS_SUNKEN (0x1000) pour BorderStyle.
+        internal override int StyleFenetre
+        {
+            get
+            {
+                int s = base.StyleFenetre;
+                int a = (int)_alignTexte;
+                if ((a & 0x222) != 0) s |= 1;
+                else if ((a & 0x444) != 0) s |= 2;
+                if ((a & 0x070) != 0) s |= 0x200;
+                if (!_mnemonique) s |= 0x80;
+                if (_ellipse) s |= 0x4000;
+                if (_bord == BorderStyle.FixedSingle) s |= 0x00800000;
+                else if (_bord == BorderStyle.Fixed3D) s |= 0x1000;
+                return s;
+            }
+        }
+
+        private void Restyler() { if (IsHandleCreated) RecreateHandle(); }
+
+        public virtual ContentAlignment TextAlign
+        {
+            get { return _alignTexte; }
+            set
+            {
+                if (_alignTexte == value) return;
+                _alignTexte = value;
+                Restyler();
+                EventHandler h = TextAlignChanged; if (h != null) h(this, EventArgs.Empty);
+            }
+        }
+
+        public virtual BorderStyle BorderStyle { get { return _bord; } set { if (_bord == value) return; _bord = value; Restyler(); } }
+        public bool AutoEllipsis { get { return _ellipse; } set { if (_ellipse == value) return; _ellipse = value; Restyler(); } }
+        public bool UseMnemonic { get { return _mnemonique; } set { if (_mnemonique == value) return; _mnemonique = value; Restyler(); } }
+        public FlatStyle FlatStyle { get { return _plat; } set { _plat = value; } }
+        public bool UseCompatibleTextRendering { get; set; }
+
+        // L'image se dessine par-dessus le texte du STATIC, après son WM_PAINT.
+        public Image Image { get { return _image; } set { _image = value; Invalidate(); } }
+        public ContentAlignment ImageAlign { get { return _alignImage; } set { _alignImage = value; Invalidate(); } }
+        private int _indexImage = -1;
+        public int ImageIndex { get { return _indexImage; } set { _indexImage = value; Invalidate(); } }
+        public string ImageKey { get; set; }
+        public ImageList ImageList { get; set; }
+
+        public virtual int PreferredWidth { get { return GetPreferredSize(Size.Empty).Width; } }
+        public virtual int PreferredHeight { get { return GetPreferredSize(Size.Empty).Height; } }
+
+        // TabStop : un Label ne prend pas le focus, la valeur est gardée.
+        public new bool TabStop { get { return base.TabStop; } set { base.TabStop = value; } }
 
         // Learn : Label redéfinit AutoSize ; vrai, il prend la taille de son
         // texte (coupé aux mots si MaximumSize.Width est fixée).
@@ -89,6 +150,23 @@ namespace System.Windows.Forms
         {
             base.OnHandleCreated(e);
             AjusterTaille();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            Image img = _image;
+            if (img == null && ImageList != null && ImageIndex >= 0 && ImageIndex < ImageList.Images.Count) img = ImageList.Images[ImageIndex];
+            if (m.Msg == 0x000F && img != null && IsHandleCreated)
+            {
+                using (Graphics g = Graphics.FromHwnd(Handle))
+                {
+                    int a = (int)_alignImage;
+                    int x = (a & 0x111) != 0 ? 0 : (a & 0x444) != 0 ? Width - img.Width : (Width - img.Width) / 2;
+                    int y = (a & 0x007) != 0 ? 0 : (a & 0x700) != 0 ? Height - img.Height : (Height - img.Height) / 2;
+                    g.DrawImage(img, x, y);
+                }
+            }
         }
     }
 

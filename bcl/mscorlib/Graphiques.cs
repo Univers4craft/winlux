@@ -131,6 +131,7 @@ namespace System.Drawing
         [DllImport("gdiplus.dll")] public static extern int GdipCloneBrush(IntPtr brush, out IntPtr clone);
         [DllImport("gdiplus.dll")] public static extern int GdipDeleteBrush(IntPtr brush);
         [DllImport("gdiplus.dll")] public static extern int GdipCreateLineBrushFromRect(IntPtr rect, int c1, int c2, int mode, int wrap, out IntPtr brush);
+        [DllImport("gdiplus.dll")] public static extern int GdipCreateLineBrush(IntPtr point1, IntPtr point2, int c1, int c2, int wrap, out IntPtr brush);
         [DllImport("gdiplus.dll")] public static extern int GdipCreateLineBrushFromRectWithAngle(IntPtr rect, int c1, int c2, float angle, bool scalable, int wrap, out IntPtr brush);
         [DllImport("gdiplus.dll")] public static extern int GdipSetLinePresetBlend(IntPtr brush, IntPtr colors, IntPtr positions, int count);
         [DllImport("gdiplus.dll")] public static extern int GdipCreatePathGradientFromPath(IntPtr path, out IntPtr brush);
@@ -1630,8 +1631,30 @@ namespace System.Drawing.Drawing2D
             finally { Marshal.FreeHGlobal(r); }
         }
 
+        // Dégradé d'un point à l'autre (#850) : GdipCreateLineBrush.
+        public LinearGradientBrush(Point point1, Point point2, Color color1, Color color2)
+            : this(new PointF(point1.X, point1.Y), new PointF(point2.X, point2.Y), color1, color2) { }
+
+        public LinearGradientBrush(PointF point1, PointF point2, Color color1, Color color2)
+        {
+            Gdip.Demarrer();
+            _c1 = color1; _c2 = color2;
+            IntPtr p = Marshal.AllocHGlobal(16);
+            try
+            {
+                Gdip.EcrireFloat(p, 0, point1.X); Gdip.EcrireFloat(p, 4, point1.Y);
+                Gdip.EcrireFloat(p, 8, point2.X); Gdip.EcrireFloat(p, 12, point2.Y);
+                IntPtr b;
+                Gdip.Verifier(Gdip.GdipCreateLineBrush(p, new IntPtr(p.ToInt64() + 8), color1.ToArgb(), color2.ToArgb(), 0, out b));
+                _natif = b;
+            }
+            finally { Marshal.FreeHGlobal(p); }
+        }
+
         public LinearGradientBrush(Rectangle rect, Color color1, Color color2, float angle) : this((RectangleF)rect, color1, color2, angle, false) { }
         public LinearGradientBrush(RectangleF rect, Color color1, Color color2, float angle) : this(rect, color1, color2, angle, false) { }
+        public LinearGradientBrush(Rectangle rect, Color color1, Color color2, float angle, bool isAngleScaleable)
+            : this((RectangleF)rect, color1, color2, angle, isAngleScaleable) { }
 
         public LinearGradientBrush(RectangleF rect, Color color1, Color color2, float angle, bool isAngleScaleable)
         {

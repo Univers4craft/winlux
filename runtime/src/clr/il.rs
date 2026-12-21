@@ -646,6 +646,23 @@ impl Interpreter {
                 if let Some(r) = self.marshal_call(&namespace, &class, &name, &args, Some(&gen)) {
                     return r;
                 }
+                // Constructeur d'un type défini dans une assembly chargée
+                // dont aucune surcharge n'a cette signature : il manque.
+                // Le laisser au constructeur générique de la BCL créerait un
+                // objet vide (pinceau sans handle GDI+ de KeePass, #850).
+                if name == ".ctor" && self.declares_constructors(&namespace, &class) {
+                    crate::log_warn!(
+                        "clr",
+                        "constructeur introuvable {}.{}::.ctor ({} paramètres)",
+                        namespace,
+                        class,
+                        args.len().saturating_sub(1)
+                    );
+                    return Err(exception(
+                        "MissingMethodException",
+                        &format!("Method not found: {namespace}.{class}::.ctor"),
+                    ));
+                }
                 let params = self.get_method_sig(token).param_types;
                 self.call_native(&namespace, &class, &name, args, &params)
             }
@@ -914,6 +931,16 @@ impl Interpreter {
                 "MissingMethodException",
                 &format!("Method not found: {namespace}.{class}::{name}"),
             )
+        })
+    }
+
+    /// Le type « namespace.class » est défini dans une assembly chargée et y
+    /// déclare au moins un constructeur.
+    fn declares_constructors(&self, namespace: &str, class: &str) -> bool {
+        types::with_types(|reg| {
+            reg.find_by_name(namespace, class)
+                .and_then(|id| reg.get(id))
+                .is_some_and(|t| t.def.is_some() && t.methods.iter().any(|m| m.name == ".ctor"))
         })
     }
 

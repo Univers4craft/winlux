@@ -33,6 +33,9 @@ namespace System
 
 namespace System.Threading
 {
+    // Modèle d'appartement COM d'un fil (Thread.GetApartmentState).
+    public enum ApartmentState { STA = 0, MTA = 1, Unknown = 2 }
+
     public class AbandonedMutexException : SystemException
     {
         public AbandonedMutexException() : base("The wait completed due to an abandoned mutex.") { }

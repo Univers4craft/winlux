@@ -623,7 +623,43 @@ namespace System.Windows.Forms
 
         public FlatStyle FlatStyle { get { return _plat; } set { _plat = value; } }
         public virtual ContentAlignment TextAlign { get { return _alignTexte; } set { _alignTexte = value; } }
-        public Image Image { get { return _image; } set { _image = value; Invalidate(); } }
+        // L'image va au BUTTON natif par BM_SETIMAGE, en icône (HICON) pour
+        // garder sa transparence (#848).
+        public Image Image { get { return _image; } set { _image = value; PousserImage(); } }
+        public ImageList ImageList { get; set; }
+        private int _indexImage = -1;
+        public int ImageIndex { get { return _indexImage; } set { _indexImage = value; PousserImage(); } }
+        private IntPtr _hicon;
+
+        [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
+
+        private Image ImageEffective
+        {
+            get
+            {
+                if (_image != null) return _image;
+                if (ImageList != null && _indexImage >= 0 && _indexImage < ImageList.Images.Count) return ImageList.Images[_indexImage];
+                return null;
+            }
+        }
+
+        internal void PousserImage()
+        {
+            if (!IsHandleCreated) return;
+            IntPtr ancien = _hicon;
+            Bitmap b = ImageEffective as Bitmap;
+            _hicon = b != null ? b.GetHicon() : IntPtr.Zero;
+            Natif.SendMessageW(Handle, 0x00F7, new IntPtr(1), _hicon); // BM_SETIMAGE, IMAGE_ICON
+            if (ancien != IntPtr.Zero) DestroyIcon(ancien);
+        }
+
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); PousserImage(); }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (_hicon != IntPtr.Zero) { DestroyIcon(_hicon); _hicon = IntPtr.Zero; }
+            base.OnHandleDestroyed(e);
+        }
         public ContentAlignment ImageAlign { get; set; }
         public bool UseVisualStyleBackColor { get; set; }
         public bool UseMnemonic { get; set; }
@@ -906,8 +942,11 @@ namespace System.Windows.Forms
 
     // ── PictureBox : notre fenêtre, l'image dessinée par Graphics ──
 
-    public class PictureBox : Control
+    public class PictureBox : Control, ISupportInitialize
     {
+        void ISupportInitialize.BeginInit() { }
+        void ISupportInitialize.EndInit() { }
+
         private Image _image, _imageErreur, _imageAttente;
         private PictureBoxSizeMode _mode;
         private BorderStyle _bord;
@@ -1971,8 +2010,9 @@ namespace System.Windows.Forms
         internal int PreferredHeight() { return Font.Height + (BorderStyle == BorderStyle.None ? 0 : 6); }
     }
 
-    public class NumericUpDown : UpDownBase
+    public class NumericUpDown : UpDownBase, ISupportInitialize
     {
+
         private decimal _valeur, _min, _max = 100, _pas = 1;
         private int _decimales;
         private bool _milliers, _hexa, _initialisation;
@@ -1986,7 +2026,7 @@ namespace System.Windows.Forms
             get { if (UserEdit) ValidateEditText(); return _valeur; }
             set
             {
-                if (value < _min || value > _max)
+                if (!_initialisation && (value < _min || value > _max))
                     throw new ArgumentOutOfRangeException("Value", "Value of '" + value + "' is not valid for 'Value'. 'Value' should be between 'Minimum' and 'Maximum'.");
                 PoserValeur(value);
             }
@@ -2004,13 +2044,13 @@ namespace System.Windows.Forms
         public decimal Minimum
         {
             get { return _min; }
-            set { _min = value; if (_max < value) _max = value; if (_valeur < value) PoserValeur(value); }
+            set { _min = value; if (_initialisation) return; if (_max < value) _max = value; if (_valeur < value) PoserValeur(value); }
         }
 
         public decimal Maximum
         {
             get { return _max; }
-            set { _max = value; if (_min > value) _min = value; if (_valeur > value) PoserValeur(value); }
+            set { _max = value; if (_initialisation) return; if (_min > value) _min = value; if (_valeur > value) PoserValeur(value); }
         }
 
         public decimal Increment
@@ -2023,6 +2063,8 @@ namespace System.Windows.Forms
         public bool ThousandsSeparator { get { return _milliers; } set { _milliers = value; MettreAJourTexte(); } }
         public bool Hexadecimal { get { return _hexa; } set { _hexa = value; MettreAJourTexte(); } }
 
+        // Entre BeginInit et EndInit, les bornes ne sont pas vérifiées : le
+        // code du concepteur peut poser Value avant Minimum et Maximum.
         public void BeginInit() { _initialisation = true; }
         public void EndInit() { _initialisation = false; PoserValeur(decimal.Max(_min, decimal.Min(_max, _valeur))); }
 
@@ -2076,8 +2118,11 @@ namespace System.Windows.Forms
 
     // ── TrackBar : msctls_trackbar32 ──
 
-    public class TrackBar : Control
+    public class TrackBar : Control, ISupportInitialize
     {
+        public void BeginInit() { }
+        public void EndInit() { }
+
         private int _min, _max = 10, _valeur, _petitPas = 1, _grandPas = 5, _frequence = 1;
         private Orientation _orientation = Orientation.Horizontal;
         private TickStyle _graduations = TickStyle.BottomRight;
@@ -2208,8 +2253,11 @@ namespace System.Windows.Forms
         public int SplitY { get { return _sy; } set { _sy = value; } }
     }
 
-    public class SplitContainer : ContainerControl
+    public class SplitContainer : ContainerControl, ISupportInitialize
     {
+        public void BeginInit() { }
+        public void EndInit() { }
+
         private readonly SplitterPanel _p1, _p2;
         private Orientation _orientation = Orientation.Vertical;
         private int _distance = 50, _largeurBarre = 4, _min1 = 25, _min2 = 25, _pas = 1;

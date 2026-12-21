@@ -206,6 +206,13 @@ namespace System.Threading
             workerThreads = 32767;
             completionPortThreads = 1000;
         }
+
+        // Notre pool lance un fil par élément : il n'est jamais à court, les
+        // fils disponibles sont toujours le maximum.
+        public static void GetAvailableThreads(out int workerThreads, out int completionPortThreads)
+        {
+            GetMaxThreads(out workerThreads, out completionPortThreads);
+        }
     }
 
     public static class Interlocked
