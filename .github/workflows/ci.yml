@@ -941,6 +941,10 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-live-align|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-taskbar-live-align.py
 
+      - name: Bord bas des fenêtres aux couleurs du mode clair ou sombre
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-window-edge|')
+        run: /usr/bin/python3 -B scripts/test-window-edge.py
+
       - name: Icônes cachées une par une derrière la flèche de la zone de notification
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-tray-overflow|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-tray-overflow.py
