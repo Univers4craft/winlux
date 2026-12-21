@@ -41,6 +41,7 @@ def check(condition, label, detail=""):
     print(("OK   " if condition else "FAIL ") + label + (f" ({detail})" if detail and not condition else ""))
     if not condition:
         failures.append(label)
+    return condition
 
 
 def image_lists():
@@ -117,6 +118,9 @@ def updater_checks():
 def staged(root):
     status = Path(root, "var/lib/dpkg/status")
     package, installed = None, []
+    # A wrong path must not pass as a clean image.
+    if not check(status.is_file(), f"stage {root}: dpkg status found", str(status)):
+        return
     if status.is_file():
         for line in status.read_text(errors="replace").splitlines():
             if line.startswith("Package: "):
