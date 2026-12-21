@@ -99,3 +99,5 @@ The Windows runtime, the shell, the installer's user flow, the update and
 recovery UX, the store, and the project rules (clean room, branding, English
 public docs). The change is underneath: who builds the binaries and who signs
 them.
+
+What pulls the `systemd` package in, and how it could be removed later: `SYSTEMD_PULL_IN.md`.
