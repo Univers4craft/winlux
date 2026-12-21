@@ -253,6 +253,9 @@ jobs:
       - name: Vérifier les comptes locaux, « Changer d'utilisateur » et la veille du menu Démarrer
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-accounts|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-accounts.py
+      - name: Paramètres › Comptes, erreur du formulaire Ajouter un compte (#866)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-account-form|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-account-form.py
       - name: Imprimantes, administrateurs dans lpadmin et refus de CUPS affiché (#622)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-printer-perms|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-printer-perms.py

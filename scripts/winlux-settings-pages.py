@@ -200,6 +200,11 @@ _TR = {
     'Lettres minuscules, chiffres, - et _ (32 au plus), en commençant par une lettre.': ('Lowercase letters, digits, - and _ (32 at most), starting with a letter.', 'Letras minúsculas, cifras, - y _ (32 como máximo), empezando por una letra.', 'Kleinbuchstaben, Ziffern, - und _ (höchstens 32), beginnend mit einem Buchstaben.'),
     'Les deux mots de passe sont différents.': ('The two passwords don’t match.', 'Las dos contraseñas no coinciden.', 'Die beiden Kennwörter stimmen nicht überein.'),
     'Ce nom de compte existe déjà.': ('This user name already exists.', 'Este nombre de usuario ya existe.', 'Dieser Benutzername existiert bereits.'),
+    'Nom du compte : entrez un nom.': ('Account name: enter a name.', 'Nombre de la cuenta: escriba un nombre.', 'Kontoname: Geben Sie einen Namen ein.'),
+    'Nom du compte : pas de majuscules (« {suggestion} » convient).': ('Account name: no capital letters (“{suggestion}” works).', 'Nombre de la cuenta: sin mayúsculas («{suggestion}» sirve).', 'Kontoname: keine Großbuchstaben („{suggestion}“ geht).'),
+    'Nom du compte : seulement des lettres minuscules, des chiffres, - et _ (32 au plus), en commençant par une lettre.': ('Account name: only lowercase letters, digits, - and _ (32 at most), starting with a letter.', 'Nombre de la cuenta: solo letras minúsculas, cifras, - y _ (32 como máximo), empezando por una letra.', 'Kontoname: nur Kleinbuchstaben, Ziffern, - und _ (höchstens 32), beginnend mit einem Buchstaben.'),
+    'Nom du compte : « {name} » existe déjà sur ce PC.': ('Account name: “{name}” already exists on this PC.', 'Nombre de la cuenta: «{name}» ya existe en este equipo.', 'Kontoname: „{name}“ gibt es auf diesem PC schon.'),
+    'Confirmer le mot de passe : les deux mots de passe sont différents.': ('Confirm password: the two passwords don’t match.', 'Confirmar la contraseña: las dos contraseñas no coinciden.', 'Kennwort bestätigen: Die beiden Kennwörter stimmen nicht überein.'),
     'Supprimer le compte {name} ?': ('Remove the account {name}?', '¿Quitar la cuenta {name}?', 'Konto {name} entfernen?'),
     'Effacer aussi ses fichiers (Bureau, Documents, Images…)': ('Also delete their files (Desktop, Documents, Pictures…)', 'Borrar también sus archivos (Escritorio, Documentos, Imágenes…)', 'Auch die Dateien löschen (Desktop, Dokumente, Bilder…)'),
     'Il faut garder au moins un compte administrateur.': ('At least one administrator account must remain.', 'Debe quedar al menos una cuenta de administrador.', 'Mindestens ein Administratorkonto muss bleiben.'),
@@ -1781,6 +1786,25 @@ def signin_module():
 ACCOUNT_NAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 
 
+def account_form_problem(values, existing, name_field=True):
+    """(champ, message) du premier défaut de « Ajouter un compte » /
+    « Changer le mot de passe », ou None (#866) : le message nomme le champ
+    et dit ce qui ne va pas, au lieu de répéter l’aide sous le nom."""
+    if name_field:
+        name = values.get("name", "")
+        if not name:
+            return "name", _t("Nom du compte : entrez un nom.")
+        if not ACCOUNT_NAME.match(name):
+            if name != name.lower() and ACCOUNT_NAME.match(name.lower()) and name.lower() not in existing:
+                return "name", _t("Nom du compte : pas de majuscules (« {suggestion} » convient).").format(suggestion=name.lower())
+            return "name", _t("Nom du compte : seulement des lettres minuscules, des chiffres, - et _ (32 au plus), en commençant par une lettre.")
+        if name in existing:
+            return "name", _t("Nom du compte : « {name} » existe déjà sur ce PC.").format(name=name)
+    if values.get("password", "") != values.get("confirm", ""):
+        return "confirm", _t("Confirmer le mot de passe : les deux mots de passe sont différents.")
+    return None
+
+
 _ASSISTANT = []
 
 
@@ -3290,21 +3314,25 @@ class ExtraPages:
             area.pack_start(check, False, False, 0)
             self.hint(_t("Un administrateur installe des logiciels et change les réglages du système ; un compte standard en a besoin pour ces actions."), area)
             fields["admin"] = check
-        error = Gtk.Label(xalign=0, wrap=True)
+        # Place réservée pour deux lignes de message, comme les boîtes du
+        # code PIN (#1501) : Valider ne bouge pas quand l’erreur s’affiche.
+        error = Gtk.Label(xalign=0, yalign=0, wrap=True, width_chars=44, max_width_chars=60)
+        error.set_name("winlux-account-error")
+        error.set_size_request(-1, error.create_pango_layout("\n").get_pixel_size()[1])
         area.pack_start(error, False, False, 0)
         dialog.show_all()
         existing = {account["name"] for account in accounts_module().accounts()}
         while dialog.run() == Gtk.ResponseType.OK:
             values = {key: (w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_text()) for key, w in fields.items()}
-            if name_field and not ACCOUNT_NAME.match(values["name"]):
-                error.set_text(_t("Lettres minuscules, chiffres, - et _ (32 au plus), en commençant par une lettre."))
-            elif name_field and values["name"] in existing:
-                error.set_text(_t("Ce nom de compte existe déjà."))
-            elif values["password"] != values["confirm"]:
-                error.set_text(_t("Les deux mots de passe sont différents."))
-            else:
+            for widget in fields.values(): widget.get_style_context().remove_class("error")
+            problem = account_form_problem(values, existing, name_field)
+            if problem is None:
                 dialog.destroy()
                 return values
+            field, message = problem
+            error.set_markup('<span foreground="#e5484d" weight="bold">' + GLib.markup_escape_text(message) + "</span>")
+            fields[field].get_style_context().add_class("error")
+            fields[field].grab_focus()
         dialog.destroy()
         return None
 
