@@ -53,6 +53,8 @@ install -m 644 "$project/integration/native/network/50-winlux-network.rules" "$s
 # Dans /usr pour arriver aussi par la mise à jour.
 mkdir -p "$stage/usr/share/polkit-1/rules.d"
 install -m 644 "$project/integration/native/fprint/49-winlux-fprint.rules" "$stage/usr/share/polkit-1/rules.d/49-winlux-fprint.rules"
+# Cartes à puce (#3486) : pcscd ouvert aux comptes du bureau (groupe plugdev).
+install -m 644 "$project/integration/native/pcsc/50-winlux-pcsc.rules" "$stage/usr/share/polkit-1/rules.d/50-winlux-pcsc.rules"
 # Clé publique des mises à jour signées (#31) : présente, elle rend la
 # signature Ed25519 du manifeste obligatoire.
 if test -f "$project/integration/native/keys/update-signing.pub"; then

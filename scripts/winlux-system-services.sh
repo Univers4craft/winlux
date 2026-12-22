@@ -150,6 +150,13 @@ fi
 if test -x /usr/sbin/cups-browsed && ! pgrep -x cups-browsed >/dev/null 2>&1; then
     /usr/sbin/cups-browsed >/run/winlux/cups-browsed.log 2>&1 &
 fi
+# Cartes à puce (#3486) : systemd lançait pcscd à la demande par son socket ;
+# ici il tourne dès le démarrage (116 Ko) et suit les lecteurs branchés.
+# Sans logind, polkit ne sait pas quelle session est active : la règle
+# 50-winlux-pcsc.rules ouvre le lecteur aux seuls comptes du bureau (plugdev).
+if test -x /usr/sbin/pcscd && ! test -S /run/pcscd/pcscd.comm; then
+    /usr/sbin/pcscd --foreground >/run/winlux/pcscd.log 2>&1 &
+fi
 has_bluetooth=false
 if test "$(cat /run/winlux/hw/has-bluetooth 2>/dev/null)" = 1; then
     has_bluetooth=true
