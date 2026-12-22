@@ -438,7 +438,7 @@ if ! mkdir "$mine/control.lock" 2>/dev/null; then message 'Une opération est d�
 trap 'rmdir "$mine/control.lock" 2>/dev/null || true' EXIT HUP INT TERM
 fi
 action=$1
-# Alias accepte par les menus XFCE (whiskermenu) : « shutdown » = poweroff.
+# Alias « shutdown » = poweroff (anciens menus et scripts).
 case "$action" in shutdown) action=poweroff ;; esac
 test "$relayed" = 1 || message 'Opération en cours…'
 # Actions du bureau lui-meme (X, son, dossier personnel) : sous le compte.
