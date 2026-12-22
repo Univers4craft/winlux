@@ -826,7 +826,19 @@ jobs:
           sudo sh scripts/test-host-install.sh
 
       - name: Installer MinGW-w64
-        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 gcc-mingw-w64-i686 g++-mingw-w64-i686 clang lld llvm xvfb xauth libgl1-mesa-dri
+        # 157 Mo : un miroir qui ne rend plus que quelques octets par seconde
+        # bloquait le job plus d'une heure (#1020). Chaque essai est borné à
+        # 8 min ; trois essais, puis échec franc.
+        run: |
+          for essai in 1 2 3; do
+            sudo dpkg --configure -a || true
+            if sudo timeout 120 apt-get update -q &&
+              sudo timeout 480 apt-get install -y -q -o Acquire::http::Timeout=30 -o Acquire::Retries=3 gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 gcc-mingw-w64-i686 g++-mingw-w64-i686 clang lld llvm xvfb xauth libgl1-mesa-dri; then
+              exit 0
+            fi
+            echo "Installation MinGW : essai $essai interrompu, nouvel essai"
+          done
+          exit 1
 
       - name: Compiler et exécuter les tests C MinGW
         if: env.CI_LOT != '1' && (env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-mingw|'))
