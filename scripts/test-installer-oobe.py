@@ -58,6 +58,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # ── Profils ──────────────────────────────────────────────────────
 assert profiles.ORDER == ["gaming", "office", "dev", "server"]
+# Une seule calculatrice : celle de l'image (#102), aucune autre dans un profil.
+assert not any("calc" in app for pid in profiles.ORDER for app in profiles.PROFILES[pid]["apps"]), \
+    "un profil installe une deuxième calculatrice"
 for pid in profiles.ORDER:
     p = profiles.PROFILES[pid]
     assert {"nvme", "ssd", "hdd"} == set(p["io"]) and p["apps"] and "vm.swappiness" in p["sysctl"]
