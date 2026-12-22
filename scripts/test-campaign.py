@@ -384,8 +384,8 @@ ok("apt_candidate(target[4:])" in (SCRIPTS / "winlux-store.py").read_text(),
 ok('chmod 644 "$resolver"' in (SCRIPTS / "winlux-dhcp-hook.sh").read_text(),
    "DHCP : resolv.conf lisible par apt (_apt) après un renouvellement")
 
-ok("Éditeur vérifié : Winlux" in (SCRIPTS / "winlux-uac.py").read_text(),
-   "UAC : un outil de Winlux (Store, Paramètres) affiche un éditeur vérifié, pas « inconnu »")
+ok("Éditeur reconnu : Winlux" in (SCRIPTS / "winlux-uac.py").read_text(),
+   "UAC : un outil de Winlux (Store, Paramètres) affiche un éditeur reconnu, pas « non identifié »")
 
 ok('"LC_ALL": "C"' in (SCRIPTS / "winlux-store.py").read_text(),
    "Boutique : version candidate APT lue en anglais (session en français : « Candidat : »)")

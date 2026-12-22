@@ -22,6 +22,7 @@ cat > "$work/bin/desktop" <<MOCK
 #!/bin/sh
 echo \$\$ >> "$work/pids"
 printf '%s %s %s\n' "\$DISPLAY" "\$WINLUX_SESSION_USER" "\$HOME" > "$work/desktop-\$WINLUX_SESSION_USER"
+printf '%s|%s\n' "\${WINLUX_CONTROL_RELAYED:-}" "\${WINLUX_PEER_USER:-}" > "$work/env-\$WINLUX_SESSION_USER"
 exec sleep 600
 MOCK
 chmod 755 "$work/bin/"*
@@ -42,11 +43,13 @@ if sessions switch '../x' 2>/dev/null; then fail "compte invalide accepté"; fi
 if sessions switch mallory 2>/dev/null; then fail "compte inconnu accepté"; fi
 
 # Changement rapide : alice obtient son propre écran sans fermer celui de root.
-WINLUX_TEST_VT=1 sessions switch alice
+# Lancé par le relais root (#825) : ses variables ne passent pas au bureau.
+WINLUX_CONTROL_RELAYED=1 WINLUX_PEER_USER=root WINLUX_TEST_VT=1 sessions switch alice
 grep -qx 'chvt 2' "$work/log" || fail "pas de bascule vers le terminal d'alice"
 attendre grep -q '^:1 alice /home/alice$' "$work/desktop-alice"
 grep -q '^:1 alice /home/alice$' "$work/desktop-alice" || fail "bureau d'alice mal lancé"
 test -d "$root/home/alice/Documents" || fail "dossiers personnels absents"
+grep -qx '|' "$work/env-alice" || fail "bureau d'alice lancé avec l'environnement du relais root (#825)"
 WINLUX_TEST_VT=2 sessions list
 grep -qx 'session=alice|:1|2|active' "$root/run/winlux/sessions.txt" || fail "session alice absente"
 grep -qx 'session=root|:0|1|background' "$root/run/winlux/sessions.txt" || fail "session root perdue"

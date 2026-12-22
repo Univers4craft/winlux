@@ -14,11 +14,13 @@ env:
 # qui a la bonne image (Ubuntu 24.04) : un runner d'une autre image ne prend
 # plus ces jobs (#544). Sur GitHub, la variable n'existe pas et runs-on vaut
 # exactement ubuntu-latest, comme avant.
+# Un paquet de test léger (titre de PR contenant « [light] ») part sur
+# CI_RUNNER_LIGHT, l'étiquette des exécutants d'appoint, quand elle existe.
 jobs:
   # 1. Vérifications statiques rapides sur le code source.
   hygiene:
     name: Hygiène
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -85,7 +87,7 @@ jobs:
   # 2. Build + tests unitaires du runtime.
   unit-tests:
     name: Tests unitaires
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: hygiene
     steps:
       - uses: actions/checkout@v7
@@ -96,6 +98,7 @@ jobs:
         run: python3 -B scripts/ci-selection.py >> "$GITHUB_ENV"
         env:
           CI_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_TITRE: ${{ github.event.pull_request.title }}
 
       - name: Installer Rust
         uses: dtolnay/rust-toolchain@stable
@@ -118,13 +121,13 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q glslang-tools
 
       - name: Compiler les tests unitaires
-        if: env.CI_TESTS == ''
+        if: env.CI_LOT != '1' && env.CI_TESTS == ''
         run: cargo test -p winlux --no-run
 
       # Borne de 10 min : un gel fait échouer l'étape avec les piles de
       # chaque fil au lieu de bloquer la file (#2839, voir #2225).
       - name: Lancer les tests unitaires
-        if: env.CI_TESTS == ''
+        if: env.CI_LOT != '1' && env.CI_TESTS == ''
         run: scripts/tests-bornes.sh cargo test -p winlux
 
       - name: BCL Winlux en C# et ses témoins (étape 7 du moteur .NET)
@@ -422,7 +425,12 @@ jobs:
 
       - name: Vérifier les régressions de la campagne de tests v0.2.13
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-campaign|')
-        run: python3 -B scripts/test-campaign.py
+        # Le menu Démarrer qu'il charge demande GTK : en CI ciblée, aucune
+        # étape précédente ne l'a forcément installé (#921).
+        run: |
+          python3 -c 'import gi; gi.require_version("Gtk", "3.0")' 2>/dev/null \
+            || { sudo apt-get update -q && sudo apt-get install -y -q python3-gi gir1.2-gtk-3.0; }
+          python3 -B scripts/test-campaign.py
 
       # Tests présents dans le dépôt mais lancés nulle part jusqu'ici.
       - name: Vérifier l'icône du menu Démarrer, la progression des mises à jour et Bienvenue
@@ -652,7 +660,7 @@ jobs:
   # 3. Compile les .exe Windows puis les exécute sous Winlux.
   runtime-tests:
     name: Tests runtime (PE)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: unit-tests
     steps:
       - uses: actions/checkout@v7
@@ -663,6 +671,7 @@ jobs:
         run: python3 -B scripts/ci-selection.py >> "$GITHUB_ENV"
         env:
           CI_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_TITRE: ${{ github.event.pull_request.title }}
 
       - name: Installer Rust
         uses: dtolnay/rust-toolchain@stable
@@ -687,7 +696,7 @@ jobs:
         run: bash scripts/build-tests.sh
 
       - name: Exécuter les tests runtime
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-runtime|')
+        if: env.CI_LOT != '1' && (env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-runtime|'))
         run: bash scripts/test-runtime.sh
 
       - name: Boutons Réduire et Agrandir selon le style Win32, sous l'openbox de Winlux (#3064)
@@ -791,11 +800,11 @@ jobs:
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-pick-selection.py
 
       - name: Exécuter les dix PE en parallèle
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-runtime-parallel|')
+        if: env.CI_LOT != '1' && (env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-runtime-parallel|'))
         run: bash scripts/test-runtime-parallel.sh
 
       - name: Tester l'intégration bureau (double-clic)
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-integration|')
+        if: env.CI_LOT != '1' && (env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-integration|'))
         run: sh scripts/test-integration.sh
 
       - name: Code de sortie complet pour le parent Windows (#2267)
@@ -820,7 +829,7 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 gcc-mingw-w64-i686 g++-mingw-w64-i686 clang lld llvm xvfb xauth libgl1-mesa-dri
 
       - name: Compiler et exécuter les tests C MinGW
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-mingw|')
+        if: env.CI_LOT != '1' && (env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-mingw|'))
         run: |
           sh scripts/build-mingw-tests.sh
           sh scripts/test-mingw.sh
@@ -858,7 +867,7 @@ jobs:
   #    de master : alerte (sans échec) quand un écran change beaucoup.
   captures:
     name: Captures d'écran
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: hygiene
     permissions:
       contents: read
@@ -872,6 +881,7 @@ jobs:
         run: python3 -B scripts/ci-selection.py >> "$GITHUB_ENV"
         env:
           CI_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_TITRE: ${{ github.event.pull_request.title }}
 
       - name: Installer Rust
         uses: dtolnay/rust-toolchain@stable
