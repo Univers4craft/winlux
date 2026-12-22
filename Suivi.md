@@ -603,6 +603,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Changer d’utilisateur : le bureau du second compte ne garde plus WINLUX_CONTROL_RELAYED du relais root, la luminosité revient (#825).
 - [x] Retour sur une session ouverte par « Changer d’utilisateur » (20/12/2026, #762) : un seul mot de passe. Après une bascule réussie, le relais root dépose un jeton de libération (fichier root, nom de l’utilisateur) que le verrouillage de la session visée accepte s’il est plus récent que lui ; Win+L continue de demander le mot de passe. Test : `scripts/test-lock.py`, `scripts/test-root.py`.
 - [x] Paramètres › Matériel et pilotes : renvois vers Processeur et Graphismes seulement quand ces pages ont la section annoncée (rien en machine virtuelle) (#810, `scripts/test-drivers.py`).
+- [x] Pages Partage et Sauvegarde sans « Opération terminée. » à l’ouverture (20/12/2026, #780) : les relevés en lecture seule (`*-status`, `*-list`) n’écrivent plus de message d’opération et ont leur propre journal (`probe.log`) ; le journal de la dernière vraie action reste lisible. Test : `scripts/test-control.sh`.
 
 
 ---
