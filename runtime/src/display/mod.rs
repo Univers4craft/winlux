@@ -23,6 +23,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub mod rescue;
+pub mod wallpaper;
 #[cfg(test)]
 mod tests;
 
@@ -1082,6 +1083,9 @@ pub fn watch(root: &Path) -> i32 {
                         if let Err(e) = rescue::bring_back(&now, primary) {
                             eprintln!("winlux-display : {e}");
                         }
+                        // Écran branché en cours de session : le fond du
+                        // principal plutôt qu'un écran noir (#476).
+                        wallpaper::apply(&outputs);
                     }
                     screens = Some(now);
                 }
