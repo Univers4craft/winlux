@@ -268,7 +268,10 @@ Gtk.main()
         ok(current["windows"][0]["origin"] == [1524, 0], "à droite")
 
         write_conf(STYLE="floating")
-        current = wait(lambda s: len(s["windows"]) == 2 and s["windows"][0]["origin"][1] == 860)
+        # Les deux capsules sont placées l'une après l'autre : attendre que la
+        # capsule d'état ait rejoint le bord droit, pas seulement la hauteur.
+        current = wait(lambda s: len(s["windows"]) == 2 and s["windows"][0]["origin"][1] == 860
+                       and any(w["role"] == "status" and w["origin"][0] + w["size"][0] == 1600 for w in s["windows"]))
         roles = {window["role"]: window for window in current.get("windows", [])}
         ok(set(roles) == {"main", "status"}, "flottante : deux capsules")
         if set(roles) == {"main", "status"}:
