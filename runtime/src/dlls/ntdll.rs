@@ -804,6 +804,51 @@ unsafe fn slist_depth(head: *const u8) -> u16 {
 // l'adresse du SRWLOCK). Un programme qui mélange AcquireSRWLockExclusive et
 // RtlReleaseSRWLockExclusive voit donc le même verrou.
 
+// --- Rtl : exécution unique (RTL_RUN_ONCE) ---
+// Même objet et même rappel que INIT_ONCE de kernel32 (le rappel rend une
+// valeur non nulle en cas de succès) ; seules les réponses changent : un
+// NTSTATUS au lieu d'un BOOL. Firefox 146 l'appelle dès son lanceur.
+
+const RUN_ONCE_PENDING: i32 = 0x103;
+
+pub extern "win64" fn rtl_run_once_initialize(run_once: usize) {
+    super::kernel32::init_once_initialize(run_once);
+}
+
+pub unsafe extern "win64" fn rtl_run_once_execute_once(
+    run_once: usize,
+    callback: usize,
+    parameter: usize,
+    context: *mut usize,
+) -> i32 {
+    if super::kernel32::init_once_execute_once(run_once, callback, parameter, context) != 0 {
+        0
+    } else {
+        STATUS_UNSUCCESSFUL
+    }
+}
+
+pub extern "win64" fn rtl_run_once_begin_initialize(
+    run_once: usize,
+    flags: u32,
+    context: *mut usize,
+) -> i32 {
+    let mut pending = 0;
+    match super::kernel32::init_once_begin_initialize(run_once, flags, &mut pending, context) {
+        0 => STATUS_UNSUCCESSFUL,
+        _ if pending != 0 => RUN_ONCE_PENDING,
+        _ => 0,
+    }
+}
+
+pub extern "win64" fn rtl_run_once_complete(run_once: usize, flags: u32, context: usize) -> i32 {
+    if super::kernel32::init_once_complete(run_once, flags, context) != 0 {
+        0
+    } else {
+        STATUS_UNSUCCESSFUL
+    }
+}
+
 pub unsafe extern "win64" fn rtl_initialize_srw_lock(lock_ptr: *mut c_void) {
     if lock_ptr.is_null() {
         return;
@@ -2988,6 +3033,10 @@ pub fn exports() -> crate::dlls::Exports {
         "RtlInterlockedPopEntrySList" => fn rtl_interlocked_pop_entry_slist,
         "RtlInterlockedFlushSList" => fn rtl_interlocked_flush_slist,
         "RtlQueryDepthSList" => fn rtl_query_depth_slist,
+        "RtlRunOnceInitialize" => fn rtl_run_once_initialize,
+        "RtlRunOnceExecuteOnce" => fn rtl_run_once_execute_once,
+        "RtlRunOnceBeginInitialize" => fn rtl_run_once_begin_initialize,
+        "RtlRunOnceComplete" => fn rtl_run_once_complete,
         // --- Rtl : SRW Locks ---
         "RtlInitializeSRWLock" => fn rtl_initialize_srw_lock,
         "RtlAcquireSRWLockExclusive" => fn rtl_acquire_srw_lock_exclusive,
@@ -3083,6 +3132,38 @@ pub fn exports() -> crate::dlls::Exports {
 
 #[cfg(test)]
 mod section_tests {
+
+    /// RtlRunOnceExecuteOnce : le rappel n'est appelé qu'une fois, son
+    /// contexte est rendu, et un échec donne STATUS_UNSUCCESSFUL.
+    #[test]
+    fn rtl_run_once_execute_once_une_seule_fois() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static APPELS: AtomicUsize = AtomicUsize::new(0);
+        extern "win64" fn reussit(_ro: usize, _p: usize, ctx: *mut usize) -> u32 {
+            APPELS.fetch_add(1, Ordering::SeqCst);
+            unsafe { *ctx = 0x40 };
+            1
+        }
+        extern "win64" fn echoue(_ro: usize, _p: usize, _ctx: *mut usize) -> u32 {
+            0
+        }
+        let mut once = 0usize;
+        let ro = &mut once as *mut usize as usize;
+        rtl_run_once_initialize(ro);
+        let mut ctx = 0usize;
+        for _ in 0..2 {
+            let st = unsafe { rtl_run_once_execute_once(ro, reussit as usize, 0, &mut ctx) };
+            assert_eq!(st, 0);
+        }
+        assert_eq!(APPELS.load(Ordering::SeqCst), 1);
+        assert_eq!(ctx, 0x40);
+        let mut autre = 0usize;
+        let ro2 = &mut autre as *mut usize as usize;
+        let st =
+            unsafe { rtl_run_once_execute_once(ro2, echoue as usize, 0, std::ptr::null_mut()) };
+        assert_eq!(st, STATUS_UNSUCCESSFUL);
+    }
+
     use super::*;
 
     /// UNICODE_STRING (16 octets) + OBJECT_ATTRIBUTES (48 octets).
