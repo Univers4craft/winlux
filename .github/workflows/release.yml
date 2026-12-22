@@ -181,6 +181,8 @@ jobs:
         run: |
           # Le test VM installe ce paquet puis lance « Mettre à jour » des
           # Paramètres avec l'outil de cette version vers le nouveau paquet.
+          # Sans gh (runners Forgejo), pas de version publiée à lire (#982).
+          if ! command -v gh >/dev/null 2>&1; then echo "gh absent : test de mise à jour ignoré"; exit 0; fi
           previous=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           if [ "$previous" = "$(cat VERSION)" ]; then echo "Version $previous déjà publiée : test de mise à jour ignoré"; exit 0; fi
           mkdir -p build/previous-release

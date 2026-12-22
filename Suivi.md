@@ -156,6 +156,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 - [x] Release et Base APT : « Autoriser KVM » ne tombe plus dans un conteneur sans udevd (302, renfort avec /dev/kvm) ; le périphérique est ouvert directement (#951).
 - [x] test-live-iso-qemu.sh : démarrage des ISO sous KVM quand le runner l'offre, TCG sinon (#979).
+- [x] Release : sans gh (runners Forgejo), le test de mise à jour est ignoré au lieu de faire tomber le job (#982).
 - [x] CI ciblée : test-campaign installe GTK s'il manque (#921).
 - [x] Droits de base version 4 (/root 0700) : le démarrage rapide de winlux-update.sh et les tests attendent 4, plus 3 (#884).
 - [x] Test write_watch : jusqu'à 10 essais quand le noyau remarque des pages comme écrites sur une machine chargée (#860).
