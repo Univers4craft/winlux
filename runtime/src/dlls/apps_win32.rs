@@ -839,7 +839,7 @@ unsafe extern "win64" fn sh_get_special_folder_location(
         return 0x8007_0057; // E_INVALIDARG
     }
     *out = 0;
-    let Some(path) = crate::dlls::knownfolders::csidl_path(csidl) else {
+    let Some(path) = crate::dlls::knownfolders::csidl_location(csidl) else {
         return 0x8000_4005; // E_FAIL
     };
     match pidl_from_path(&path) {
@@ -852,7 +852,11 @@ unsafe extern "win64" fn sh_get_special_folder_location(
 }
 
 unsafe extern "win64" fn sh_get_path_from_id_list_w(pidl: *const u8, out: *mut u16) -> i32 {
-    match (path_from_pidl(pidl), out.is_null()) {
+    // Un dossier virtuel (« ::{CLSID} ») n'a pas de chemin de fichier.
+    match (
+        path_from_pidl(pidl).filter(|p| !p.starts_with("::")),
+        out.is_null(),
+    ) {
         (Some(p), false) => {
             put_fixed(&p, out, 260);
             1
