@@ -341,6 +341,44 @@ pub unsafe extern "win64" fn str_cmp_niw(s1: *const u16, s2: *const u16, n: i32)
     a.to_lowercase().cmp(&b.to_lowercase()) as i32
 }
 
+/// StrPBrkW : premier caractère de `s` qui figure dans `set`, ou NULL
+/// (Setup.exe des vcredist 2010).
+pub unsafe extern "win64" fn str_pbrk_w(s: *const u16, set: *const u16) -> *const u16 {
+    if s.is_null() || set.is_null() {
+        return std::ptr::null();
+    }
+    let mut n = 0;
+    while *set.add(n) != 0 {
+        n += 1;
+    }
+    let set = std::slice::from_raw_parts(set, n);
+    let mut p = s;
+    while *p != 0 {
+        if set.contains(&*p) {
+            return p;
+        }
+        p = p.add(1);
+    }
+    std::ptr::null()
+}
+
+/// StrPBrkA : comme StrPBrkW, octet par octet (les caractères de tête des
+/// pages de code multioctets ne sont pas distingués).
+pub unsafe extern "win64" fn str_pbrk_a(s: *const u8, set: *const u8) -> *const u8 {
+    if s.is_null() || set.is_null() {
+        return std::ptr::null();
+    }
+    let set = std::ffi::CStr::from_ptr(set as *const std::ffi::c_char).to_bytes();
+    let mut p = s;
+    while *p != 0 {
+        if set.contains(&*p) {
+            return p;
+        }
+        p = p.add(1);
+    }
+    std::ptr::null()
+}
+
 /// StrStrIW (recherche insensible à la casse dans une chaîne large)
 pub unsafe extern "win64" fn str_str_iw(haystack: *const u16, needle: *const u16) -> *const u16 {
     if haystack.is_null() || needle.is_null() {
@@ -821,6 +859,8 @@ pub fn exports() -> crate::dlls::Exports {
         "PathSkipRootW" => fn path_skip_root_w,
         "StrCmpNIW" => fn str_cmp_niw,
         "StrStrIW" => fn str_str_iw,
+        "StrPBrkW" => fn str_pbrk_w,
+        "StrPBrkA" => fn str_pbrk_a,
     };
     // SHGetValue, SHRegGetUSValue, AssocQueryString… : voir shlwapi_reg.rs.
     m.extend(super::shlwapi_reg::exports());
@@ -837,6 +877,21 @@ pub fn exports() -> crate::dlls::Exports {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn str_pbrk_trouve_le_premier_caractere_de_l_ensemble() {
+        unsafe {
+            let w: Vec<u16> = "a/b\\c\0".encode_utf16().collect();
+            let set: Vec<u16> = "\\/\0".encode_utf16().collect();
+            let r = super::str_pbrk_w(w.as_ptr(), set.as_ptr());
+            assert_eq!(r, w.as_ptr().add(1));
+            let none: Vec<u16> = "xyz\0".encode_utf16().collect();
+            assert!(super::str_pbrk_w(w.as_ptr(), none.as_ptr()).is_null());
+            let a = b"chemin:fichier\0";
+            assert_eq!(super::str_pbrk_a(a.as_ptr(), b":\0".as_ptr()), a.as_ptr().add(6));
+            assert!(super::str_pbrk_a(a.as_ptr(), b"\0".as_ptr()).is_null());
+        }
+    }
+
     #[test]
     fn is_os_poste_nt_hors_domaine() {
         let f = crate::dlls::lookup("shlwapi", "#437").expect("shlwapi!#437");
