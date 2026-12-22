@@ -29,6 +29,13 @@ enum Source<'a> {
 }
 
 impl Source<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Source::Bytes(d) => d.len(),
+            Source::File(_, size) => *size as usize,
+        }
+    }
+
     fn get(&self, start: usize, len: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
         match self {
             Source::Bytes(d) => d.get(start..start.checked_add(len)?).map(Into::into),
@@ -54,7 +61,15 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn sector(&self, n: u32) -> Option<std::borrow::Cow<'_, [u8]>> {
         let start = (n as usize + 1).checked_mul(self.sector)?;
-        self.data.get(start, self.sector)
+        if let Some(s) = self.data.get(start, self.sector) {
+            return Some(s);
+        }
+        // Dernier secteur coupé à la fin du fichier : certains outils
+        // n'écrivent pas le bourrage final (#1129). On complète par des zéros.
+        let rest = self.data.len().checked_sub(start).filter(|&r| r > 0)?;
+        let mut buf = self.data.get(start, rest)?.into_owned();
+        buf.resize(self.sector, 0);
+        Some(buf.into())
     }
 
     fn chain(&self, table: &[u32], first: u32) -> Option<Vec<u32>> {
@@ -296,5 +311,22 @@ mod tests {
         let raw = [0x4840, pair(15, 44), pair(47, 40)];
         assert_eq!(decode_name(&raw), "!File");
         assert_eq!(decode_name(&[0x0005, b'S' as u16]), "\u{5}S");
+    }
+
+    #[test]
+    fn dernier_secteur_coupe_en_fin_de_fichier() {
+        // Secteurs de 512 octets ; le secteur 0 n'a que 100 octets écrits.
+        let data: Vec<u8> = (0..512 + 100).map(|i| i as u8).collect();
+        let reader = Reader {
+            data: Source::Bytes(&data),
+            sector: 512,
+            fat: vec![END],
+        };
+        let s = reader.sector(0).expect("secteur complété");
+        assert_eq!(s.len(), 512);
+        assert_eq!(&s[..100], &data[512..]);
+        assert!(s[100..].iter().all(|&b| b == 0));
+        assert_eq!(reader.read(0, 80).map(|v| v.len()), Some(80));
+        assert!(reader.sector(1).is_none());
     }
 }
