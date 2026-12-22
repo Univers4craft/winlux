@@ -163,6 +163,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] kernel32 : GetSystemCpuSetInformation inscrite dans la surface de kernel32 (Forgejo #1008, PR 416).
+- [x] kernel32 : GetSystemCpuSetInformation (un ensemble par processeur logique : cœur, cache de dernier niveau, nœud NUMA, classe d'efficacité) ; premier arrêt de Thunderbird 162 et de Firefox 146 après OLEAUT32 (#404, Forgejo).
 - [x] Release et Base APT : « Autoriser KVM » ne tombe plus dans un conteneur sans udevd (302, renfort avec /dev/kvm) ; le périphérique est ouvert directement (#951).
 - [x] test-live-iso-qemu.sh : démarrage des ISO sous KVM quand le runner l'offre, TCG sinon (#979).
 - [x] Release : sans gh (runners Forgejo), le test de mise à jour est ignoré au lieu de faire tomber le job (#982).
