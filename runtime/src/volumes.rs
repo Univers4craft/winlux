@@ -511,6 +511,56 @@ pub fn ntfs_volume(node: &Path, boot: &[u8]) -> Option<NtfsVolume> {
     parse_volume_record(&raw, g.bytes_per_sector)
 }
 
+// ---------- Nom d'un volume exFAT ----------
+
+/// Où chercher le nom d'un volume exFAT, d'après son secteur d'amorçage
+/// (spécification exFAT publiée par Microsoft, § 3.1) : décalage en octets du
+/// premier cluster du répertoire racine et taille d'un cluster.
+pub fn exfat_root(boot: &[u8]) -> Option<(u64, usize)> {
+    if boot.len() < 512 || &boot[3..11] != b"EXFAT   " {
+        return None;
+    }
+    let sector_shift = boot[108] as u32;
+    let cluster_shift = boot[109] as u32;
+    if !(9..=12).contains(&sector_shift) || sector_shift + cluster_shift > 25 {
+        return None;
+    }
+    let heap = le32(boot, 88) as u64;
+    let root = le32(boot, 96) as u64;
+    if root < 2 {
+        return None;
+    }
+    let cluster = 1usize << (sector_shift + cluster_shift);
+    Some(((heap << sector_shift) + (root - 2) * cluster as u64, cluster))
+}
+
+/// Nom du volume dans le répertoire racine : entrée « Volume Label » (type
+/// 0x83, § 7.3), nombre de caractères puis 11 caractères UTF-16 au plus.
+/// La lecture s'arrête à la fin du répertoire (type 0x00).
+pub fn exfat_label(root: &[u8]) -> String {
+    for entry in root.chunks_exact(32) {
+        match entry[0] {
+            0x00 => break,
+            0x83 => {
+                let count = (entry[1] as usize).min(11);
+                let units: Vec<u16> = (0..count).map(|i| le16(entry, 2 + 2 * i)).collect();
+                return String::from_utf16_lossy(&units).trim().to_string();
+            }
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+fn exfat_volume_label(node: &Path, boot: &[u8]) -> String {
+    let Some((offset, cluster)) = exfat_root(boot) else {
+        return String::new();
+    };
+    read_at(node, offset, cluster.min(64 * 1024))
+        .map(|root| exfat_label(&root))
+        .unwrap_or_default()
+}
+
 // ---------- Pilotes et montage ----------
 
 fn find_tool(names: &[&str]) -> Option<PathBuf> {
@@ -962,6 +1012,9 @@ fn attach(d: &Device, cfg: &Config, owner: &(String, u32, u32)) -> Option<char> 
             dirty = v.dirty;
         }
     }
+    if probe.fs == Fs::Exfat {
+        label = exfat_volume_label(&node, &head);
+    }
     if label.is_empty() {
         label = d.model.clone();
     }
@@ -1375,6 +1428,30 @@ pub fn cli(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exfat_lit_le_nom_du_volume() {
+        let mut boot = vec![0u8; 512];
+        boot[3..11].copy_from_slice(b"EXFAT   ");
+        boot[88..92].copy_from_slice(&128u32.to_le_bytes()); // tas à 128 secteurs
+        boot[96..100].copy_from_slice(&5u32.to_le_bytes()); // racine : cluster 5
+        boot[108] = 9; // 512 octets par secteur
+        boot[109] = 3; // 8 secteurs par cluster
+        assert_eq!(exfat_root(&boot), Some((128 * 512 + 3 * 4096, 4096)));
+        let mut root = vec![0u8; 4096];
+        root[0] = 0x81; // bitmap d'allocation, avant le nom
+        root[32] = 0x83;
+        let name: Vec<u16> = "Clé Été".encode_utf16().collect();
+        root[33] = name.len() as u8;
+        for (i, u) in name.iter().enumerate() {
+            root[34 + 2 * i..36 + 2 * i].copy_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(exfat_label(&root), "Clé Été");
+        root[32] = 0x03; // nom supprimé (bit « en service » à 0)
+        assert_eq!(exfat_label(&root), "");
+        boot[108] = 20;
+        assert_eq!(exfat_root(&boot), None);
+    }
 
     #[test]
     fn unescape_mount_decode_tous_les_echappements() {
