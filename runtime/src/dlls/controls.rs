@@ -926,6 +926,20 @@ pub fn is_backdrop(hwnd: usize) -> bool {
     }
 }
 
+/// Contrôle que la souris traverse, comme sous Windows où il répond
+/// HTTRANSPARENT à WM_NCHITTEST : un statique sans SS_NOTIFY et un cadre de
+/// groupe. Le message souris va à la fenêtre de dessous, son parent. PuTTYgen
+/// compte les mouvements sur sa boîte de dialogue pour son aléa ; posés sur le
+/// cadre « Key », ils n'arrivaient jamais et la clé ne se générait pas (#1049).
+pub fn passes_mouse_to_parent(hwnd: usize) -> bool {
+    const SS_NOTIFY: u32 = 0x100;
+    match kind_of(hwnd) {
+        Some(Kind::Static) => style(hwnd) & SS_NOTIFY == 0,
+        Some(Kind::Button) => button_type(hwnd) == BS_GROUPBOX,
+        _ => false,
+    }
+}
+
 fn button_type(hwnd: usize) -> u32 {
     style(hwnd) & 0xF
 }

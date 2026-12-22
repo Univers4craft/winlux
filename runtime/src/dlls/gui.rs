@@ -4346,7 +4346,8 @@ pub fn pump_backend() {
             }
         })
         .collect();
-    for (e, promoted) in events {
+    for (mut e, promoted) in events {
+        through_transparent_control(&mut e);
         if e.message == WM_HOTKEY && e.hwnd == 0 {
             hotkey_pressed(e.lparam as u32, e.wparam as u32);
             continue;
@@ -4452,6 +4453,38 @@ pub fn pump_backend() {
 }
 
 const SIZE_MINIMIZED: usize = 1;
+
+/// Message souris de la zone client (coordonnées clientes) : de WM_MOUSEMOVE
+/// à WM_XBUTTONDBLCLK, sans les molettes qui sont en coordonnées écran.
+fn is_client_mouse_message(message: u32) -> bool {
+    (0x0200..=0x020D).contains(&message) && message != 0x020A
+}
+
+/// Un message souris posé sur un contrôle que la souris traverse (statique
+/// sans SS_NOTIFY, cadre de groupe) va au parent, en coordonnées du parent,
+/// comme sous Windows (HTTRANSPARENT, #1049). La fenêtre qui a la capture
+/// garde ses messages.
+fn through_transparent_control(e: &mut PendingEvent) {
+    if !is_client_mouse_message(e.message) || e.hwnd == get_capture() {
+        return;
+    }
+    let mut hops = 0;
+    while hops < 8 && super::controls::passes_mouse_to_parent(e.hwnd) {
+        let parent = window_parent(e.hwnd).unwrap_or(0);
+        if parent == 0 {
+            return;
+        }
+        let (Some((cx, cy)), Some((px, py))) = (content_origin(e.hwnd), content_origin(parent))
+        else {
+            return;
+        };
+        let x = e.lparam as u32 as u16 as i16 as i32 + cx - px;
+        let y = (e.lparam as u32 >> 16) as u16 as i16 as i32 + cy - py;
+        e.lparam = ((y as u16 as isize) << 16) | (x as u16 as isize);
+        e.hwnd = parent;
+        hops += 1;
+    }
+}
 
 /// Événements SetWinEventHook d'un changement de géométrie venu du
 /// gestionnaire de fenêtres (fenêtres de premier niveau) : déplacement ou
