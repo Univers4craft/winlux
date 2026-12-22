@@ -2298,7 +2298,7 @@ fn plugin_call_with(
                                 structs.insert(addr, os_version_info(&size));
                             });
                         }
-                        outs.truncate(0);
+                        outs.clear();
                         outs.resize(sources.len(), "0".into());
                     }
                     (outs, ret.to_string())
