@@ -639,11 +639,19 @@ impl GlContext {
             // zone cliente). Repli : valeur brute, puis racine.
             let found = if hwnd != 0 { drawable_for(hwnd) } else { None };
             let drawable = found.unwrap_or_else(|| (glx.XDefaultRootWindow)(display));
-            let pending = if hwnd != 0 && found.is_none() { hwnd } else { 0 };
+            let pending = if hwnd != 0 && found.is_none() {
+                hwnd
+            } else {
+                0
+            };
             if let Some(x) = found {
                 crate::dlls::gui::mark_direct3d_window(x);
             } else if pending != 0 {
-                log_warn!("dxgi", "fenêtre 0x{:x} sans fenêtre X : présentation différée", hwnd);
+                log_warn!(
+                    "dxgi",
+                    "fenêtre 0x{:x} sans fenêtre X : présentation différée",
+                    hwnd
+                );
             }
 
             if (glx.MakeCurrent)(display, drawable, context) == 0 {
@@ -747,7 +755,12 @@ impl GlContext {
         crate::dlls::gui::mark_direct3d_window(x);
         self.late.store(x, Ordering::Release);
         self.pending_hwnd.store(0, Ordering::Release);
-        log_info!("dxgi", "fenêtre 0x{:x} : fenêtre X 0x{:x} trouvée, présentation reprise", hwnd, x);
+        log_info!(
+            "dxgi",
+            "fenêtre 0x{:x} : fenêtre X 0x{:x} trouvée, présentation reprise",
+            hwnd,
+            x
+        );
         true
     }
 
