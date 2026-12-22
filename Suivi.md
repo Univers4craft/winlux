@@ -603,6 +603,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Changer d’utilisateur : le bureau du second compte ne garde plus WINLUX_CONTROL_RELAYED du relais root, la luminosité revient (#825).
 - [x] Retour sur une session ouverte par « Changer d’utilisateur » (20/12/2026, #762) : un seul mot de passe. Après une bascule réussie, le relais root dépose un jeton de libération (fichier root, nom de l’utilisateur) que le verrouillage de la session visée accepte s’il est plus récent que lui ; Win+L continue de demander le mot de passe. Test : `scripts/test-lock.py`, `scripts/test-root.py`.
 - [x] Paramètres › Matériel et pilotes : renvois vers Processeur et Graphismes seulement quand ces pages ont la section annoncée (rien en machine virtuelle) (#810, `scripts/test-drivers.py`).
+- [x] Sauvegarde ne renvoie plus à des points de restauration absents de Récupération (20/12/2026, #784) : le texte dit que chaque mise à jour garde un point de restauration et la version précédente, et que « Revenir en arrière » apparaît alors dans Système › Récupération. Test : `scripts/test-backup-page.py`.
 
 
 ---
