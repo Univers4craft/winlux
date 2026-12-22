@@ -2638,9 +2638,7 @@ fn runtime_com_object(v: u64) -> bool {
     };
     let start = std::ptr::addr_of!(__executable_start) as u64;
     let end = std::ptr::addr_of!(etext) as u64;
-    (0..3).all(|i| {
-        read_u64_checked(vt.wrapping_add(8 * i)).is_some_and(|m| m >= start && m < end)
-    })
+    (0..3).all(|i| read_u64_checked(vt.wrapping_add(8 * i)).is_some_and(|m| m >= start && m < end))
 }
 
 /// Objets du runtime qui servent aussi de handle, laissés passer par la
