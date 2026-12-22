@@ -1,18 +1,67 @@
-# Winlux kernel build (CORE-2.5), Forgejo only, on the 302 runner: never on
-# damien's PCs. Started by hand (workflow_dispatch) so the coordinator can slot
-# it between two batches of the test queue: it takes up to 16 CPUs, 10 GB of
-# RAM and ~25 GB of disk for 30-60 minutes.
+# Winlux kernel build (CORE-2.5), never on damien's PCs. On GitHub: hosted
+# runner, started by a push of core/main touching the kernel build. On the
+# Forgejo: 302 runner, started by hand only (workflow_dispatch), so the
+# coordinator can slot it between two batches of the test queue: it takes up
+# to 16 CPUs, 10 GB of RAM and ~25 GB of disk for 30-60 minutes.
 # Kept in .github/workflows: as soon as .forgejo/workflows exists, Forgejo
 # ignores .github/workflows (see tests-302.yml).
 name: Kernel
 on:
   workflow_dispatch:
+  # GitHub: a push of the experimental branch that touches the kernel build
+  # starts it (workflow_dispatch only works there for workflows on master).
+  push:
+    branches: [core/main]
+    paths: ['core/kernel/**', '.github/workflows/kernel.yml']
 concurrency:
   group: kernel
   cancel-in-progress: false
 jobs:
+  # GitHub's hosted runners (4 CPUs, 16 GB): since 22/12/2026 the heavy work
+  # goes there, never on damien's PCs. Packages come back as an artifact.
+  kernel-github:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space (the build needs ~25 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af >/dev/null
+          df -h /
+      - name: Build image (Debian, not Ubuntu)
+        run: docker build -q -t winlux-kernel-build -f core/kernel/Dockerfile core/kernel
+      - name: Build the kernel
+        run: |
+          mkdir -p out/tmp cache && chmod 777 out out/tmp cache
+          docker run --rm --init -e TMPDIR=/out/tmp -e WINLUX_KERNEL_JOBS="$(nproc)" \
+            -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
+            -v "$PWD:/src:ro" -v "$PWD/out:/out" -v "$PWD/cache:/cache" \
+            winlux-kernel-build sh /src/core/kernel/build.sh /out/kernel /cache
+      - name: Reports
+        if: always()
+        run: |
+          cat out/kernel/config-report.txt 2>/dev/null | head -80 || true
+          cat out/kernel/modules-report.txt 2>/dev/null || true
+          cat out/kernel/SHA256SUMS 2>/dev/null || true
+          ls -la out/kernel 2>/dev/null || true
+      - name: Keep the packages
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winlux-kernel-${{ github.run_number }}
+          path: |
+            out/kernel/*.deb
+            out/kernel/*.txt
+            out/kernel/config-*
+            out/kernel/SHA256SUMS
+            out/kernel/SOURCE-SHA256
+            out/kernel/kernel-release
+          if-no-files-found: warn
+          retention-days: 30
   kernel:
-    if: github.server_url != 'https://github.com'
+    if: github.server_url != 'https://github.com' && github.event_name == 'workflow_dispatch'
     runs-on: linux302
     timeout-minutes: 240
     steps:
