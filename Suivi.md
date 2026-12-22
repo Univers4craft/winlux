@@ -169,6 +169,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] `regsvr32.exe` intégré au runtime (`/s`, `/u`, `/n`, `/i[:ligne]`, plusieurs DLL) : charge la DLL et appelle DllRegisterServer / DllUnregisterServer / DllInstall ; les installateurs ne sautent plus cette étape (#913). L'inscription de la caméra virtuelle d'OBS échoue encore faute d'IFilterMapper2 (#916).
 - [x] Suite du 302 : la compilation passe par le limiteur commun `/opt/compil/rustc-verrou` (au plus 3 compilations de winlux à la fois sur le 302) (#721).
 - [x] test-sessions.sh : attente bornée du faux serveur X et du bureau d'alice au lieu d'un délai fixe, qui échouait sur le 302 chargé (#778).
+- [x] Folder watching: clippy fixes in dirwatch.rs : clippy -D warnings vert (Forgejo #1001, PR 743).
 - [x] Suite du 302 : attente de mémoire portée de 30 min à 2 h (#701), pour que plusieurs paquets testés en même temps se passent la main au lieu d'échouer.
 - [x] CI Forgejo : installation.yml, site.yml et wiki.yml suivent aussi `CI_RUNNER` pour leurs jobs ubuntu-latest, comme ci.yml (#544) ; sur GitHub, rien ne change.
 - [x] Test unitaire `codes_d_erreur_des_tubes` instable : il attend que le raccrochage du client soit visible avant de vérifier le code de PeekNamedPipe ; un autre test qui fork sans exec gardait une copie du bout client (#657).
