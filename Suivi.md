@@ -7,9 +7,9 @@
 ## Statistiques
 
 - Réalisé : **322**
-- À faire ou en cours : **46**
-- Total : **368**
-- Progression : **87.5%**
+- À faire ou en cours : **47**
+- Total : **369**
+- Progression : **87.3%**
 - Dernière mise à jour : 18/12/2026 (remise à plat du suivi : étiquettes `urgence:1/2/3` unifiées sur GitHub et Forgejo, 15 issues GitHub livrées fermées, 4 doublons Forgejo fermés, ROADMAP.md et CONTRIBUTING.md en anglais, README en anglais avec captures, README.fr.md gardé) ; 15/11/2026 (codes d'erreur Win32 #2112 à #2118, dossiers système d'un profil neuf #2478) ; 11/11/2026 (WASAPI pour les programmes 32 bits, #1660) ; 09/11/2026 (lecteur multimédia : un seul flux audio, bouchonné en pause, volume sur le flux, #1013) ; 08/11/2026 (applis .NET autonomes et WinForms #269 : suspension de threads, contexte, WaitMessage, page de garde de pile, MEM_WRITE_WATCH, issues #954 à #965) ; 07/11/2026 (installateurs NSIS/Inno/MSI : actions personnalisées EXE et DLL, services, assistant au double-clic, PR #813 ; anciens jeux #237 : DirectDraw, Direct3D 8, MIDI, D3DX9, D3D9/DirectSound 32 bits, DirectShow, DirectPlay ; tri des issues GitHub sur master 14d19b7 : #29, #30, #233, #266, #267, #270, #272 fermées comme livrées, #498 doublon de #521 ; PR #564 pour #209, #214, #14, #26, #575, #590, #591, #592 ; 14 idées d'ajouts proposées à damien, issues #274 à #287 en attente de son choix ; issues GitHub revues une à une sur master : #13, #21, #25, #32, #139 et #140 fermées, #265 à #272 ouvertes pour Paint.NET et les manques de `docs/`, libellés `urgence:1-quotidien` / `urgence:2-confort` / `urgence:3-long-terme` ; Paramètres réorganisés en une seule application, audit scripts #214 hors fil de release, audit Winsock/registre #212, audit kernel32/CRT #211, audit runtime graphique #210, audit Paramètres du shell #209, audit complet du code #206, audit : menu Démarrer et barre des tâches du shell PE, audit décodeurs #213, toutes les PRs jusqu'à #135 mergées, PR 2 Paint.NET #143, issues #77 à #98 fermées, nouvelles issues #137 à #140, écran de verrouillage et autorisations des applications #158, presse-papiers Windows ↔ Linux #161, applis Windows au bureau #152, identité visuelle #172, disques branchés #169, Éditeur du Registre #185, installateurs NSIS/Inno et Applications installées #179, WIC, Direct2D et DirectWrite maison pour Paint.NET, exceptions C++ MSVC, outils système #180, #197, #198, #199 (issue #178 close), chemins et droits Windows ↔ Linux, UAC #175, glisser-déposer Windows ↔ Linux #189, partage de dossiers et transfert des réglages #174, portable : veille, écrans multiples et pavé tactile #147, réseau local partagé #168, barre native : horloge, calendrier, modes d'alimentation, mélangeur audio #228, stabilité de la session native #203)
 
 ## À FAIRE (par priorité)
@@ -127,6 +127,7 @@ Gros chantiers :
 - [ ] Coin jeux : bibliothèque de jeux .exe, puis client Steam Windows après #232, #236 et #137 (#285).
 - [ ] Assistant Winlux intégré (Claude) depuis la barre des tâches (#286).
 - [ ] Site web et guide utilisateur en quatre langues (#287).
+- [ ] **Later, asked by damien on 2026-12-19**: a real sandbox in the OS, with its own Start menu entry and icon, where an .exe or a Linux program is installed and run closed off; nothing gets out (files, network, devices, clipboard, screen) without an explicit permission, deny by default, controls visible in Settings. Does not exist today (the 2026-12-18 sandbox was a bench tool). Forgejo #345, GitHub #3492. Not to be built yet.
 
 ## EN COURS
 
@@ -166,8 +167,10 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Test write_watch : jusqu'à 10 essais quand le noyau remarque des pages comme écrites sur une machine chargée (#860).
 - [x] test-window-performance.py : openbox tué s'il ne s'arrête pas en 5 s, au lieu de faire échouer un test réussi (#855).
 - [x] CI : les paquets « [light] » partent sur les exécutants d'appoint (CI_RUNNER_LIGHT) (#931).
+- [x] Fenêtres : une image recopiée hors WM_PAINT (GetDC + BitBlt) retire de la liste rejouée les dessins qu'elle recouvre entièrement ; OBS Studio (Qt) n'y empile plus chaque image de ses vumètres, sa mémoire reste stable (~458 Mo) au lieu de grossir de ~4 Mo/s jusqu'à l'arrêt forcé (#912).
 - [x] Suite du 302 : la compilation passe par le limiteur commun `/opt/compil/rustc-verrou` (au plus 3 compilations de winlux à la fois sur le 302) (#721).
 - [x] test-sessions.sh : attente bornée du faux serveur X et du bureau d'alice au lieu d'un délai fixe, qui échouait sur le 302 chargé (#778).
+- [x] Folder watching: clippy fixes in dirwatch.rs : clippy -D warnings vert (Forgejo #1001, PR 743).
 - [x] Suite du 302 : attente de mémoire portée de 30 min à 2 h (#701), pour que plusieurs paquets testés en même temps se passent la main au lieu d'échouer.
 - [x] CI Forgejo : installation.yml, site.yml et wiki.yml suivent aussi `CI_RUNNER` pour leurs jobs ubuntu-latest, comme ci.yml (#544) ; sur GitHub, rien ne change.
 - [x] Test unitaire `codes_d_erreur_des_tubes` instable : il attend que le raccrochage du client soit visible avant de vérifier le code de PeekNamedPipe ; un autre test qui fork sans exec gardait une copie du bout client (#657).
@@ -192,6 +195,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] crypt32 : un contexte de certificat porte le codage X509_ASN_ENCODING seul (et non 0x10001) ; gnutls (VLC) retrouve les racines du magasin système pour HTTPS (Forgejo #156).
 - [x] BCL : SortedDictionary<TKey,TValue>, Exception.GetType, Application.OpenForms (FormCollection, ReadOnlyCollectionBase) ; témoin DictionnairesTries. KeePass 2.62 va plus loin et s'arrête maintenant sur la cryptographie (Aes.Create : aucune classe System.Security.Cryptography dans notre BCL) (#167, Forgejo).
 - [x] Cabinets MSI/CAB décompressés au fil des trames, fichier par fichier, sans garder le dossier entier : LibreOffice 26.8 (un dossier LZX de 1,5 Go, 19 433 fichiers) s'installe en 23 s avec 0,58 Go de mémoire au plus (2,6 Go avant, tué par le système) : tables seules lues à l'ouverture du paquet, cabinet intégré lu à part et rassemblé en place ; extraction identique à cabextract (Forgejo #178).
+- [x] wer.dll : WerAddExcludedApplication et WerRemoveExcludedApplication (exclusion retenue, aucun rapport envoyé) ; LibreOffice 26.8 démarre sans contournement (#465, Forgejo).
 - [x] Fond « Winlux Aurore » animé, désactivé par défaut (Paramètres › Personnalisation › Arrière-plan) : `winlux-fond-anime` (Rust, 3,3 Mo) fait scintiller les étoiles et passer une étoile filante ; aucune image en plein écran, fenêtre agrandie, économiseur actif, écran éteint ou batterie ≤ 20 %, arrêt sur un autre fond ou sans compositeur. Mesuré par le banc 2 sur le PC Winlux de damien (120 s au repos, `mesure-fond-anime.sh`, Xorg + picom + xfdesktop + animation) : 3,241 % d'un cœur coupé, 5,022 % fond visible (surcoût ≈ 1,8 %, surtout dans Xorg), 3,407 % fond caché ; reconnu aussi par son contenu (copie wallpaper.bmp de l'installation) ; `test-fond-anime.py` (#3079).
 - [x] DLL intégrées : image PE construite à la première demande de son HMODULE, dans une case d'adresse fixe par DLL (ntdll et kernel32 d'avance pour le bac à sable de Chromium) ; programme vide x64 14,8 → 10,8 ms, premier pixel de la sonde x64 ~−3 ms, mémoire anonyme −1,5 Mo par programme (#3050).
 - [x] Vue des polices du registre : police déjà inscrite reconnue par ensembles au lieu d'un `format!` par paire police × valeur (quadratique) ; programme vide x64 user 8,4 → 7,8 ms avec 228 polices (#3091).
