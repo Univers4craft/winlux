@@ -178,7 +178,7 @@ unsafe extern "win64" fn sh_get_folder_location(
         return E_INVALIDARG;
     }
     *out = 0;
-    match super::knownfolders::csidl_path(csidl) {
+    match super::knownfolders::csidl_location(csidl) {
         Some(p) => put_pidl(&p, out),
         None => E_INVALIDARG,
     }
@@ -197,7 +197,11 @@ unsafe extern "win64" fn sh_get_name_from_id_list(
     let Some(path) = path_from_pidl(pidl) else {
         return E_INVALIDARG;
     };
-    co_string(&super::filedialog_com::display_name(&path, sigdn), out)
+    let name = match super::knownfolders::virtual_display_name(&path) {
+        Some(n) if sigdn != 0x8005_8000 && sigdn != 0x8002_8000 => n.to_string(), // hors FILESYSPATH, DESKTOPABSOLUTEPARSING
+        _ => super::filedialog_com::display_name(&path, sigdn),
+    };
+    co_string(&name, out)
 }
 
 unsafe fn co_string(s: &str, out: *mut *mut u16) -> i32 {
