@@ -3711,7 +3711,22 @@ pub unsafe extern "win64" fn move_file_ex_w(src: *const u16, dst: *const u16, fl
     move_file_ex_impl(&s.to_string_lossy(), &d.to_string_lossy(), flags)
 }
 
-pub extern "win64" fn exit_process(code: u32) -> ! {
+/// ExitProcess : la pile est d'abord réalignée sur 16 octets. Certains
+/// chargeurs de programmes compressés l'appellent avec une pile décalée ;
+/// le code Rust y range des registres XMM par movaps et la fin du programme
+/// devenait un plantage (Rufus 4.6 portable, #1059).
+#[unsafe(naked)]
+pub extern "win64" fn exit_process(_code: u32) -> ! {
+    core::arch::naked_asm!(
+        "and rsp, -16",
+        "sub rsp, 0x20",
+        "call {inner}",
+        "ud2",
+        inner = sym exit_process_aligned,
+    )
+}
+
+extern "win64" fn exit_process_aligned(code: u32) -> ! {
     flush_and_exit(code as i32)
 }
 pub extern "win64" fn get_command_line_a() -> usize {
