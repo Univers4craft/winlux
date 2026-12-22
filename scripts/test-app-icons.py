@@ -62,7 +62,7 @@ shell_app = (project / "scripts/winlux-shell-app.sh").read_text(encoding="utf-8"
 modes = set()
 for line in re.findall(r"^    ([a-z0-9|]+)\)$", shell_app, re.M):
     modes.update(line.split("|"))
-modes.discard("editor")  # Mousepad : sa propre icône
+modes.discard("editor")  # renvoie au Bloc-notes (notepad)
 modes.add("regedit")
 for mode in sorted(modes):
     name = catalogue.SHELL_APP_ICONS.get(mode)

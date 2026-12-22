@@ -245,6 +245,7 @@ SHELL_APP_ICONS = {
     "fonts": "font-x-generic", "taskschd": "x-office-calendar", "firewall": "security-high",
     "welcome": "winlux-welcome", "regedit": "preferences-system", "taskmgr": "utilities-system-monitor",
     "eventviewer": "utilities-system-monitor", "msinfo32": "computer", "notepad": "accessories-text-editor",
+    "photos": "image-x-generic",
 }
 ICON_ROOT = Path(os.environ.get("WINLUX_ICON_ROOT", "/usr/share/icons"))
 

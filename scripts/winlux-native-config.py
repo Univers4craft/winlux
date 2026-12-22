@@ -1060,7 +1060,7 @@ for line in user_dirs.read_text(encoding="utf-8").splitlines():
 # Defaults for file opening, not a rewrite of the user's selected associations.
 mimeapps = home / ".config/mimeapps.list"
 if not mimeapps.exists():
-    mimeapps.write_text("[Default Applications]\ntext/plain=org.xfce.mousepad.desktop;\ntext/x-python=org.xfce.mousepad.desktop;\ntext/x-shellscript=org.xfce.mousepad.desktop;\ninode/directory=winlux-explorer.desktop;\napplication/x-ms-dos-executable=winlux.desktop;\napplication/x-msdownload=winlux.desktop;\napplication/vnd.microsoft.portable-executable=winlux.desktop;\napplication/x-ms-shortcut=winlux.desktop;\ntext/x-ms-regedit=winlux-regedit.desktop;\nx-scheme-handler/http=winlux-browser.desktop;\nx-scheme-handler/https=winlux-browser.desktop;\n")
+    mimeapps.write_text("[Default Applications]\ntext/plain=winlux-notepad.desktop;\ntext/x-python=winlux-notepad.desktop;\ntext/x-shellscript=winlux-notepad.desktop;\ninode/directory=winlux-explorer.desktop;\napplication/x-ms-dos-executable=winlux.desktop;\napplication/x-msdownload=winlux.desktop;\napplication/vnd.microsoft.portable-executable=winlux.desktop;\napplication/x-ms-shortcut=winlux.desktop;\ntext/x-ms-regedit=winlux-regedit.desktop;\nx-scheme-handler/http=winlux-browser.desktop;\nx-scheme-handler/https=winlux-browser.desktop;\n")
 
 
 def folder_handler(text):
@@ -1083,9 +1083,32 @@ def folder_handler(text):
     return "\n".join(lines) + "\n"
 
 
+# Mousepad et Ristretto retirés (#799) : une association vers eux passe au
+# Bloc-notes et à la Visionneuse d'images de Winlux ; les autres choix restent.
+REPLACED_HANDLERS = {"org.xfce.mousepad.desktop": "winlux-notepad.desktop",
+                     "org.xfce.ristretto.desktop": "winlux-photos.desktop"}
+
+
+def replaced_handlers(text):
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        key, sep, value = line.partition("=")
+        if not sep or key.startswith(("[", "#")):
+            continue
+        handlers = []
+        for handler in value.split(";"):
+            handler = REPLACED_HANDLERS.get(handler.strip(), handler.strip())
+            if handler and handler not in handlers:
+                handlers.append(handler)
+        fixed = key + "=" + "".join(item + ";" for item in handlers)
+        if fixed != line and any(old in value for old in REPLACED_HANDLERS):
+            lines[index] = fixed
+    return "\n".join(lines) + ("\n" if text.endswith("\n") or lines else "")
+
+
 try:
     current = mimeapps.read_text(encoding="utf-8")
-    fixed = folder_handler(current)
+    fixed = replaced_handlers(folder_handler(current))
     if fixed != current:
         mimeapps.write_text(fixed, encoding="utf-8")
 except (OSError, UnicodeDecodeError):
