@@ -169,6 +169,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [ ] Chasse aux défauts de l'OS lui-même en VM (20/12/2026, hors programmes .exe) : bureau, barre, Démarrer, Explorateur, verrouillage, arrêt, mises à jour, notifications, outils. Installateur : UUID lus par udev et blkid patient (#759), page d'erreur qui n'affiche plus ✓ ni « Redémarrer » (#760), `scripts/test-installer-blkid.py`.
 
 - [x] Installer: the expected first « target is busy » umount failure, repaired by the retry, no longer appears in the log right before « success »; it is printed only when every attempt fails (Forgejo #823).
+- [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Explorateur, filtres de Récent en boutons à coins arrondis au lieu de pastilles ovales (Forgejo #787).
 
 ## DÉJÀ FAIT
 
