@@ -168,8 +168,11 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [ ] Direct3D, suite de #92 : shaders DXBC/DXIL, profondeur et alias de ressources placées en D3D12, décodage matériel Media Foundation, codecs DXVA2 autres que H.264, validation sur vrai GPU (#137).
 - [ ] Chasse aux défauts de l'OS lui-même en VM (20/12/2026, hors programmes .exe) : bureau, barre, Démarrer, Explorateur, verrouillage, arrêt, mises à jour, notifications, outils. Installateur : UUID lus par udev et blkid patient (#759), page d'erreur qui n'affiche plus ✓ ni « Redémarrer » (#760), `scripts/test-installer-blkid.py`.
 
+- [x] Installer: the expected first « target is busy » umount failure, repaired by the retry, no longer appears in the log right before « success »; it is printed only when every attempt fails (Forgejo #823).
+
 ## DÉJÀ FAIT
 
+- [x] Test du volume en direct : la commande part sur le rapport -progress de ffmpeg, plus sur un délai fixe (Forgejo #1066).
 - [x] CI : installation MinGW bornée à 8 min par essai, trois essais, au lieu d'un job bloqué une heure par un miroir lent (Forgejo #1020).
 - [x] Tests ConnectEx refusé et TEB de la réserve : plus sensibles aux tests lancés en parallèle (Forgejo #1023, #1024).
 - [x] Test __dllonexit : vérifie qu'aucune de ses fonctions n'est dans la liste du processus, au lieu de sa longueur partagée (Forgejo #1012).
@@ -234,6 +237,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] UCRT : nexttoward, nexttowardf et nexttowardl ; Thunderbird s'arrêtait dessus (#539, Forgejo).
 - [x] Démarrage : la boîte « Impossible d'envoyer un message D-Bus » (org.xfce.Panel) ne s'ouvre plus ; `winlux-control align-*` ne rafraîchit la barre que si elle a pris son nom sur le bus, au lieu de rester bloqué sur la boîte avec son verrou (barre centrée sous une préférence « gauche », menu Démarrer décalé, réglages refusés) ; `test-second-session-taskbar.py` (#42).
 - [x] d3dcompiler for 32-bit programs: D3D_SHADER_MACRO read as 4-byte pointer pairs, code and error blobs returned as x86 ID3DBlob proxies (D3DCompile, D3DCompile2, D3DCompileFromFile, D3DPreprocess, D3DCreateBlob), an x86 ID3DInclude is refused instead of being called as 64-bit code; the GPU process of the 32-bit Chromium engine of the Minecraft launcher crashed in D3DCompile.
+- [x] wow32: QueryWorkingSetEx takes its buffer as bytes, so 32-bit callers get their x86 address passed through instead of a 16-byte heap slot it overflowed (Chromium GPU process, black Minecraft Launcher page) (#471).
 - [x] Fond « Winlux Aurore » animé, désactivé par défaut (Paramètres › Personnalisation › Arrière-plan) : `winlux-fond-anime` (Rust, 3,3 Mo) fait scintiller les étoiles et passer une étoile filante ; aucune image en plein écran, fenêtre agrandie, économiseur actif, écran éteint ou batterie ≤ 20 %, arrêt sur un autre fond ou sans compositeur. Mesuré par le banc 2 sur le PC Winlux de damien (120 s au repos, `mesure-fond-anime.sh`, Xorg + picom + xfdesktop + animation) : 3,241 % d'un cœur coupé, 5,022 % fond visible (surcoût ≈ 1,8 %, surtout dans Xorg), 3,407 % fond caché ; reconnu aussi par son contenu (copie wallpaper.bmp de l'installation) ; `test-fond-anime.py` (#3079).
 - [x] DLL intégrées : image PE construite à la première demande de son HMODULE, dans une case d'adresse fixe par DLL (ntdll et kernel32 d'avance pour le bac à sable de Chromium) ; programme vide x64 14,8 → 10,8 ms, premier pixel de la sonde x64 ~−3 ms, mémoire anonyme −1,5 Mo par programme (#3050).
 - [x] Vue des polices du registre : police déjà inscrite reconnue par ensembles au lieu d'un `format!` par paire police × valeur (quadratique) ; programme vide x64 user 8,4 → 7,8 ms avec 228 polices (#3091).
