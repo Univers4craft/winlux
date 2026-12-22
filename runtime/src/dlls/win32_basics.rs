@@ -2472,7 +2472,10 @@ mod enum_display_devices_tests {
         let mut buf = [0xEEu8; 900];
         buf[..4].copy_from_slice(&424u32.to_le_bytes());
         unsafe {
-            assert_eq!(enum_display_devices_w(std::ptr::null(), 0, buf.as_mut_ptr(), 0), 1);
+            assert_eq!(
+                enum_display_devices_w(std::ptr::null(), 0, buf.as_mut_ptr(), 0),
+                1
+            );
         }
         assert!(buf[424..].iter().all(|&b| b == 0xEE), "écrit au-delà de cb");
         assert_eq!(u16::from_le_bytes([buf[4], buf[5]]), b'\\' as u16);
@@ -2481,14 +2484,20 @@ mod enum_display_devices_tests {
         let mut petit = [0xEEu8; 100];
         petit[..4].copy_from_slice(&100u32.to_le_bytes());
         unsafe {
-            assert_eq!(enum_display_devices_w(std::ptr::null(), 0, petit.as_mut_ptr(), 0), 0);
+            assert_eq!(
+                enum_display_devices_w(std::ptr::null(), 0, petit.as_mut_ptr(), 0),
+                0
+            );
         }
         assert!(petit[4..].iter().all(|&b| b == 0xEE));
         // Structure complète : 840 octets, pas un de plus.
         let mut plein = [0xEEu8; 900];
         plein[..4].copy_from_slice(&840u32.to_le_bytes());
         unsafe {
-            assert_eq!(enum_display_devices_w(std::ptr::null(), 0, plein.as_mut_ptr(), 0), 1);
+            assert_eq!(
+                enum_display_devices_w(std::ptr::null(), 0, plein.as_mut_ptr(), 0),
+                1
+            );
         }
         assert!(plein[840..].iter().all(|&b| b == 0xEE));
     }
