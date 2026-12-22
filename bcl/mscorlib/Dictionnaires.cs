@@ -250,5 +250,8 @@ namespace System.Collections
         protected IList InnerList { get { return _liste; } }
         public virtual int Count { get { return _liste.Count; } }
         public virtual IEnumerator GetEnumerator() { return ((IEnumerable)_liste).GetEnumerator(); }
+        object ICollection.SyncRoot { get { return this; } }
+        bool ICollection.IsSynchronized { get { return false; } }
+        void ICollection.CopyTo(Array array, int index) { ((ICollection)_liste).CopyTo(array, index); }
     }
 }
