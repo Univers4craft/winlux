@@ -1621,6 +1621,9 @@ pub const ORDINALS: &[(&str, u16, &str)] = &[
     ("comctl32", 412, "RemoveWindowSubclass"),
     ("comctl32", 413, "DefSubclassProc"),
     ("shell32", 165, "SHCreateDirectory"),
+    // Everything (#441) : numéro lu dans shell32.lib (c/um/x64) du paquet
+    // NuGet Microsoft.Windows.SDK.CPP.x64 10.0.28000.3231.
+    ("shell32", 16, "ILFindLastID"),
     // Teams (#2110) : numéros lus dans OleAut32.Lib et ShLwApi.Lib (c/um/x64)
     // du paquet NuGet Microsoft.Windows.SDK.CPP.x64 10.0.26100.9457.
     ("oleaut32", 27, "SafeArrayCopy"),
@@ -1938,6 +1941,7 @@ mod tests {
     fn ordinaux_publies() {
         assert!(crate::dlls::lookup("comctl32", "#410").is_some());
         assert!(crate::dlls::lookup("comctl32", "#381").is_some());
+        assert!(crate::dlls::lookup("shell32", "#16").is_some()); // #441
         assert!(crate::dlls::lookup("msimg32", "AlphaBlend").is_some());
         assert!(crate::dlls::lookup("oleacc", "LresultFromObject").is_some());
         assert!(crate::dlls::lookup("user32", "GetAncestor").is_some());
