@@ -69,8 +69,19 @@ done
 test -r /usr/share/X11/xorg.conf.d/40-libinput.conf || { echo "configuration libinput Xorg absente" >&2; exit 1; }
 test -r "$xft_library" || { echo "bibliothèque Xft absente : $xft_library" >&2; exit 1; }
 test -r "$cairo_library" || { echo "bibliothèque Cairo absente : $cairo_library" >&2; exit 1; }
+# A required driver is either a module file or built into the kernel
+# (modules.builtin): the Winlux kernel builds virtio_dma_buf in, for one.
+builtin_list="$WINLUX_HOST_MODULES/$kernel_release/modules.builtin"
+kernel_has_module() {
+    test -r "$1" && return 0
+    test -r "$builtin_list" && grep -q "/$(basename "$1" .ko.zst).ko\$" "$builtin_list"
+}
+copy_early_module() {
+    # Built-in drivers need no file: the init's insmod then fails quietly.
+    if test -r "$1"; then zstd -q -d -c "$1" >"$2"; fi
+}
 for module in "$virtio_dma_module" "$virtio_gpu_module" "$virtio_input_module" "$serio_raw_module" "$psmouse_module" "$hid_module" "$usbhid_module" "$hid_generic_module"; do
-    test -r "$module" || { echo "module noyau requis absent : $module" >&2; exit 1; }
+    kernel_has_module "$module" || { echo "module noyau requis absent : $module" >&2; exit 1; }
 done
 
 mkdir -p "$root/build"
@@ -345,14 +356,14 @@ cp /usr/bin/Xvfb "$stage/usr/bin/Xvfb"
 cp /usr/bin/xkbcomp "$stage/usr/bin/xkbcomp"
 cp /usr/bin/xrandr "$stage/usr/bin/xrandr"
 cp "$xorg" "$stage/usr/bin/Xorg"
-zstd -q -d -c "$virtio_dma_module" >"$stage/lib/modules/$kernel_release/virtio_dma_buf.ko"
-zstd -q -d -c "$virtio_gpu_module" >"$stage/lib/modules/$kernel_release/virtio-gpu.ko"
-zstd -q -d -c "$virtio_input_module" >"$stage/lib/modules/$kernel_release/virtio-input.ko"
-zstd -q -d -c "$serio_raw_module" >"$stage/lib/modules/$kernel_release/serio-raw.ko"
-zstd -q -d -c "$psmouse_module" >"$stage/lib/modules/$kernel_release/psmouse.ko"
-zstd -q -d -c "$hid_module" >"$stage/lib/modules/$kernel_release/hid.ko"
-zstd -q -d -c "$usbhid_module" >"$stage/lib/modules/$kernel_release/usbhid.ko"
-zstd -q -d -c "$hid_generic_module" >"$stage/lib/modules/$kernel_release/hid-generic.ko"
+copy_early_module "$virtio_dma_module" "$stage/lib/modules/$kernel_release/virtio_dma_buf.ko"
+copy_early_module "$virtio_gpu_module" "$stage/lib/modules/$kernel_release/virtio-gpu.ko"
+copy_early_module "$virtio_input_module" "$stage/lib/modules/$kernel_release/virtio-input.ko"
+copy_early_module "$serio_raw_module" "$stage/lib/modules/$kernel_release/serio-raw.ko"
+copy_early_module "$psmouse_module" "$stage/lib/modules/$kernel_release/psmouse.ko"
+copy_early_module "$hid_module" "$stage/lib/modules/$kernel_release/hid.ko"
+copy_early_module "$usbhid_module" "$stage/lib/modules/$kernel_release/usbhid.ko"
+copy_early_module "$hid_generic_module" "$stage/lib/modules/$kernel_release/hid-generic.ko"
 chmod 755 "$stage/usr/bin/Xvfb" "$stage/usr/bin/xkbcomp" "$stage/usr/bin/xrandr" "$stage/usr/bin/Xorg"
 copy_shared_libraries "$root/target/release/winlux"
 copy_shared_libraries "$root/target/release/winlux-remote"
