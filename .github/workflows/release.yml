@@ -42,6 +42,8 @@ on:
 
 permissions:
   contents: write
+  # core/main only: download the Winlux kernel built by kernel.yml.
+  actions: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -130,6 +132,31 @@ jobs:
           done
           xvfb-run -a -s '-screen 0 1920x1080x24 -noreset' /usr/bin/python3 -B scripts/test-window-performance.py
 
+      # Experimental branch core/main (CORE-2.7): the image is built on the
+      # Winlux kernel of the latest green kernel.yml run instead of Ubuntu's,
+      # then goes through the same boot and installation checks.
+      - name: Installer le noyau Winlux (core/main)
+        if: github.ref == 'refs/heads/core/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow kernel.yml --branch core/main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          test -n "$run"
+          echo "Winlux kernel from run $run"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/winlux-kernel-run"
+          deb=$(find "$RUNNER_TEMP/winlux-kernel-run" -name 'linux-image-*-winlux_*.deb' | head -1)
+          test -n "$deb"
+          (cd "$(dirname "$deb")" && sha256sum -c --ignore-missing SHA256SUMS)
+          root="$RUNNER_TEMP/winlux-kernel-root"
+          dpkg-deb -x "$deb" "$root"
+          release=$(ls "$root/lib/modules" 2>/dev/null || ls "$root/usr/lib/modules")
+          modules="$root/lib/modules/$release"; test -d "$modules" || modules="$root/usr/lib/modules/$release"
+          sudo cp -a "$modules" "/lib/modules/$release"
+          sudo depmod "$release"
+          sudo install -m 644 "$root/boot/vmlinuz-$release" "/boot/vmlinuz-$release"
+          echo "WINLUX_TEST_KERNEL=/boot/vmlinuz-$release" >>"$GITHUB_ENV"
+          echo "Kernel $release installed for the image build"
+
       - name: Autoriser KVM
         # Without it QEMU falls back to TCG: the APT base install and the VM
         # validations are then far slower than their timeouts.
@@ -146,7 +173,7 @@ jobs:
         run: |
           # The runner boots a cloud (Azure) kernel without built-in virtio
           # disk support; the APT base VM and real PCs need the generic one.
-          kernel=$(find /boot -maxdepth 1 -name 'vmlinuz-*-generic' | sort -V | tail -1)
+          kernel=${WINLUX_TEST_KERNEL:-$(find /boot -maxdepth 1 -name 'vmlinuz-*-generic' | sort -V | tail -1)}
           test -n "$kernel"
           release=$(basename "$kernel" | sed 's/^vmlinuz-//')
           # Ubuntu restricts /boot to root; copy only the kernel, then build
