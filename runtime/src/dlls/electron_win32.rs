@@ -4592,7 +4592,10 @@ mod tests {
             assert_eq!(page, 4096);
             let local = 7u64;
             let mut q = [&local as *const u64 as usize, 99usize];
-            assert_eq!(K32QueryWorkingSetEx(usize::MAX, q.as_mut_ptr().cast(), 16), 1);
+            assert_eq!(
+                K32QueryWorkingSetEx(usize::MAX, q.as_mut_ptr().cast(), 16),
+                1
+            );
             assert_eq!(q[1], 1, "la pile est présente en mémoire");
         }
     }
