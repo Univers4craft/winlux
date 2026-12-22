@@ -237,3 +237,18 @@ namespace System.Collections
         }
     }
 }
+
+namespace System.Collections
+{
+    // Learn : base des collections non génériques en lecture seule
+    // (FormCollection, #167). InnerList est déclarée ArrayList par Learn ;
+    // la BCL Winlux n'a pas encore d'ArrayList, elle est rendue en IList.
+    public abstract class ReadOnlyCollectionBase : ICollection
+    {
+        private readonly System.Collections.Generic.List<object> _liste = new System.Collections.Generic.List<object>();
+
+        protected IList InnerList { get { return _liste; } }
+        public virtual int Count { get { return _liste.Count; } }
+        public virtual IEnumerator GetEnumerator() { return ((IEnumerable)_liste).GetEnumerator(); }
+    }
+}
