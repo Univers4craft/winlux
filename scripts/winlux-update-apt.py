@@ -521,9 +521,21 @@ def listing():
     point = fields(read(RESTORE_POINT))
     if point.get("date"):
         print("Point de restauration avant mise à jour : " + point["date"])
-    previous = package_version(CACHE / "previous.deb")
+    previous = kept_previous()
     if previous:
         print("Version précédente conservée : v" + previous)
+
+def kept_previous():
+    """La version que « Revenir à la version précédente » remettrait.
+
+    En A/B, c'est la réserve, pas previous.deb : après un retour à la réserve
+    puis une nouvelle installation de la même version, previous.deb est cette
+    version-là alors que la réserve est toujours l'ancienne."""
+    state = ab_state()
+    if state.get("reserve") == "yes":
+        return state.get("previous_version", "").removeprefix("v")
+    previous = package_version(CACHE / "previous.deb")
+    return "" if previous == installed_version().removeprefix("v") else previous
 
 def fields(text):
     return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
