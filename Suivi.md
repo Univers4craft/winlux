@@ -165,6 +165,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] test-window-performance.py : openbox tué s'il ne s'arrête pas en 5 s, au lieu de faire échouer un test réussi (#855).
 - [x] CI : les paquets « [light] » partent sur les exécutants d'appoint (CI_RUNNER_LIGHT) (#931).
 - [x] DXGI : chaque écran devient une sortie (`IDXGIAdapter::EnumOutputs`, `IDXGIOutput`/`IDXGIOutput1`) et `DuplicateOutput` copie le bureau X dans une texture BGRA : la « Capture d'écran » d'OBS Studio 33.0.3 filme enfin le bureau, vérifié en VM (#911). Restent ouverts : mémoire d'OBS qui grossit pendant l'aperçu (#912), regsvr32 absent pour la caméra virtuelle (#913).
+- [x] Fenêtres : une image recopiée hors WM_PAINT (GetDC + BitBlt) retire de la liste rejouée les dessins qu'elle recouvre entièrement ; OBS Studio (Qt) n'y empile plus chaque image de ses vumètres, sa mémoire reste stable (~458 Mo) au lieu de grossir de ~4 Mo/s jusqu'à l'arrêt forcé (#912).
 - [x] Suite du 302 : la compilation passe par le limiteur commun `/opt/compil/rustc-verrou` (au plus 3 compilations de winlux à la fois sur le 302) (#721).
 - [x] test-sessions.sh : attente bornée du faux serveur X et du bureau d'alice au lieu d'un délai fixe, qui échouait sur le 302 chargé (#778).
 - [x] Suite du 302 : attente de mémoire portée de 30 min à 2 h (#701), pour que plusieurs paquets testés en même temps se passent la main au lieu d'échouer.
