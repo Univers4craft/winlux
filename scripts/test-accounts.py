@@ -198,4 +198,52 @@ for key in ("Votre compte", "Autres utilisateurs", "Ajouter un compte", "Changer
     row = pages["_TR"].get(key)
     check(row is not None and len(row) == 3 and all(row), f"traduction : {key}")
 
+# « Changer le type de compte » (#785) : une boîte de choix, le type actuel
+# coché, aucune action (donc aucune UAC) sans OK ni sans changement.
+Gtk = pages["Gtk"]
+
+
+class AccountsPage(Gtk.Window):
+    change_type = pages["ExtraPages"].change_type
+
+    def __init__(self, choose):
+        super().__init__()
+        self.choose, self.launched, self.errors = choose, [], []
+
+    def account_type_dialog(self, account, answer=None):
+        return pages["ExtraPages"].account_type_dialog(self, account, answer=self.choose)
+
+    def account_action(self, args):
+        self.launched.append(args)
+
+    def show_error(self, *args):
+        self.errors.append(args)
+
+
+def pick(target, response):
+    def answer(dialog, admin, user):
+        seen.append((dialog.get_title(), admin.get_active(), user.get_active()))
+        if target: (admin if target == "admin" else user).set_active(True)
+        return response
+    return answer
+
+
+accounts_stub = [{"name": "testeur", "admin": True, "fullname": ""}, {"name": "alice", "admin": False, "fullname": "Alice Martin"}]
+# Comptes factices pour change_type (qui lit les autres administrateurs).
+pages["ExtraPages"].change_type.__globals__["accounts_module"] = lambda: type("M", (), {"accounts": staticmethod(lambda: accounts_stub)})
+seen = []
+page = AccountsPage(pick("admin", Gtk.ResponseType.OK))
+page.change_type(accounts_stub[1])
+check(seen == [("Changer le type de compte", False, True)], f"boîte ouverte, Standard coché : {seen}")
+check(page.launched == [["account-role", "alice", "admin"]], f"OK sur Administrateur : {page.launched}")
+seen = []
+page = AccountsPage(pick("admin", Gtk.ResponseType.CANCEL))
+page.change_type(accounts_stub[1])
+check(page.launched == [], "Annuler : rien ne change, pas d'UAC")
+page = AccountsPage(pick(None, Gtk.ResponseType.OK))
+page.change_type(accounts_stub[1])
+check(page.launched == [], "OK sans changer le type : rien à faire")
+for key in ("Type de compte", "Utilisateur standard", "OK"):
+    check(all(pages["_TR"].get(key) or ()), f"traduction : {key}")
+
 print("OK: comptes, changement d'utilisateur et veille")

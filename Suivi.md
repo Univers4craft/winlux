@@ -598,6 +598,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Changer d’utilisateur : le bureau du second compte ne garde plus WINLUX_CONTROL_RELAYED du relais root, la luminosité revient (#825).
 - [x] Retour sur une session ouverte par « Changer d’utilisateur » (20/12/2026, #762) : un seul mot de passe. Après une bascule réussie, le relais root dépose un jeton de libération (fichier root, nom de l’utilisateur) que le verrouillage de la session visée accepte s’il est plus récent que lui ; Win+L continue de demander le mot de passe. Test : `scripts/test-lock.py`, `scripts/test-root.py`.
 - [x] Paramètres › Matériel et pilotes : renvois vers Processeur et Graphismes seulement quand ces pages ont la section annoncée (rien en machine virtuelle) (#810, `scripts/test-drivers.py`).
+- [x] « Changer le type de compte » ouvre une boîte de choix comme Windows 11 (20/12/2026, #785) : type actuel coché (Administrateur / Utilisateur standard), OK ou Annuler ; ni action ni UAC si l’on annule ou si le type ne change pas. Test : `scripts/test-accounts.py`.
 
 
 ---
