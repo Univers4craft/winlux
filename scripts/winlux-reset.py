@@ -135,6 +135,9 @@ EFI32_ARGS = ('# UEFI 32 bits (mode mixte) : no5lvl, pagination à 4 niveaux. Av
               'set winlux_efi_args=\n'
               'if [ "${grub_platform}-${grub_cpu}" = "efi-i386" ]; then\n'
               '    set winlux_efi_args=no5lvl\n'
+              '    # nokaslr : noyau à adresse fixe sous 4 Gio. Placé au hasard au-delà, le mode\n'
+              '    # mixte revient du micrologiciel 32 bits à une adresse tronquée : panique (#673).\n'
+              '    set winlux_efi_args="$winlux_efi_args nokaslr"\n'
               '    # Pilote vidéo GRUB obligatoire même en menu texte : sans lui, « no suitable\n'
               '    # video mode found / Booting in blind mode » et le noyau n’a aucun écran (#1852).\n'
               '    insmod efi_gop\n'
@@ -954,6 +957,9 @@ def grub_template(search_uuid, root_arg, extra, windows_esp_uuid=None):
 set winlux_efi_args=
 if [ "${{grub_platform}}-${{grub_cpu}}" = "efi-i386" ]; then
     set winlux_efi_args=no5lvl
+    # nokaslr : noyau à adresse fixe sous 4 Gio. Placé au hasard au-delà, le mode
+    # mixte revient du micrologiciel 32 bits à une adresse tronquée : panique (#673).
+    set winlux_efi_args="$winlux_efi_args nokaslr"
     # Pilote vidéo GRUB obligatoire même en menu texte : sans lui, « no suitable
     # video mode found / Booting in blind mode » et le noyau n’a aucun écran (#1852).
     insmod efi_gop

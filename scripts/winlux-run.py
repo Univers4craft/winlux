@@ -69,7 +69,7 @@ _TR = {
     'Arrêter': ('Shut down', 'Apagar', 'Herunterfahren'),
     'Bureau': ('Desktop', 'Escritorio', 'Desktop'),
     # Menu du bureau (Windows + F10, clic droit sur la racine, #787).
-    'Ouvrir Explorer': ('Open Explorer', 'Abrir Explorer', 'Explorer öffnen'),
+    'Ouvrir l’Explorateur de fichiers': ('Open File Explorer', 'Abrir el Explorador de archivos', 'Datei-Explorer öffnen'),
     'Fichiers et périphériques': ('Files and devices', 'Archivos y dispositivos', 'Dateien und Geräte'),
     'Ouvrir le terminal': ('Open Terminal', 'Abrir el terminal', 'Terminal öffnen'),
     'Coller': ('Paste', 'Pegar', 'Einfügen'),
@@ -285,7 +285,7 @@ def desktop_menu():
         return (f'<item label="{html.escape(_t(label))}"><action name="Execute"><command>'
                 f'{html.escape(command)}</command></action></item>')
     lines = ['<openbox_pipe_menu>',
-             item("Ouvrir Explorer", "winlux-shell-app explorer"),
+             item("Ouvrir l’Explorateur de fichiers", "winlux-shell-app explorer"),
              item("Fichiers et périphériques", "winlux-system-tools files"),
              item("Ouvrir le terminal", "winlux-terminal"),
              '<separator/>',

@@ -5377,9 +5377,16 @@ mod tests {
     fn connexion_refusee_rend_wsaeconnrefused_et_jamais_moins_un() {
         let _wsa = init();
         unsafe {
-            // Port libéré : personne n'écoute plus.
-            let (srv, addr) = listener();
-            closesocket(srv);
+            // Port lié mais sans écoute : la connexion est refusée, et aucun
+            // autre test lancé en parallèle ne peut reprendre ce port tant
+            // qu'il reste lié (un port libéré pouvait l'être, #1023).
+            let srv = socket(libc::AF_INET, libc::SOCK_STREAM, 0);
+            let mut addr: libc::sockaddr_in = std::mem::zeroed();
+            addr.sin_family = libc::AF_INET as u16;
+            addr.sin_addr.s_addr = u32::from_ne_bytes([127, 0, 0, 1]);
+            assert_eq!(bind(srv, &addr as *const _ as *const u8, 16), 0);
+            let mut len: i32 = 16;
+            get_socket_name(srv, &mut addr as *mut _ as *mut u8, &mut len);
             let port = crate::dlls::kernel32::create_io_completion_port(usize::MAX, 0, 0, 0);
             let cli = overlapped_client(port);
             let connect_ex = connect_ex_of(cli);
@@ -5407,6 +5414,7 @@ mod tests {
             }
             assert_eq!(wsa_get_last_error(), 10061, "WSAECONNREFUSED attendu");
             closesocket(cli);
+            closesocket(srv);
             crate::dlls::kernel32::close_handle(port);
         }
         cleanup();

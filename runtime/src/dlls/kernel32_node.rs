@@ -1564,11 +1564,19 @@ mod fils_windows_tests {
         }));
         let teb = rx.recv().unwrap();
         assert_ne!(teb, 0);
+        // Une fois libérée, l'adresse peut resservir aussitôt au TEB d'un
+        // fil d'un autre test lancé en parallèle : on retient le premier
+        // instant où elle n'est plus connue, sans la relire après (#1024).
         let fin = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while crate::process::teb_known(teb) && std::time::Instant::now() < fin {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let mut libere = false;
+        while std::time::Instant::now() < fin {
+            if !crate::process::teb_known(teb) {
+                libere = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(!crate::process::teb_known(teb), "TEB jamais libéré");
+        assert!(libere, "TEB jamais libéré");
     }
 }
 
