@@ -443,6 +443,13 @@ esac
 # verrou, ni message, ni etat (le bureau s'en charge de son cote).
 relayed=0
 if test "${WINLUX_CONTROL_RELAYED:-}" = 1 && test "$(id -u)" = 0; then relayed=1; umask 022; fi
+# Relevés en lecture seule (share-status, transfer-status… lancés par les
+# pages des Paramètres à leur ouverture) : ni message ni journal d'action.
+# Sinon « Opération terminée. » s'affichait sur une page où l'on n'avait
+# rien fait, et le journal de la dernière vraie action était écrasé (#780).
+probe=0
+case "${1:-}" in *-status|*-list|backup-drives) probe=1 ;; esac
+if test "$probe" = 1; then message() { :; }; fi
 if test "$relayed" = 0; then
 # Une seule action a la fois. Le bureau reste reactif pendant les appels
 # reseau et voit le journal quand la commande detachee se termine.
@@ -450,7 +457,7 @@ if ! mkdir "$mine/control.lock" 2>/dev/null; then message 'Une opération est d�
 trap 'rmdir "$mine/control.lock" 2>/dev/null || true' EXIT HUP INT TERM
 fi
 action=$1
-# Alias accepte par les menus XFCE (whiskermenu) : « shutdown » = poweroff.
+# Alias « shutdown » = poweroff (anciens menus et scripts).
 case "$action" in shutdown) action=poweroff ;; esac
 test "$relayed" = 1 || message 'Opération en cours…'
 # Actions du bureau lui-meme (X, son, dossier personnel) : sous le compte.
@@ -1111,6 +1118,7 @@ fi
 log="$mine/action.log"
 case "$action" in update-*) log="$mine/update.log" ;; sysupdate-*) log="$mine/sysupdate.log" ;; esac
 case "$action" in update-check|update-apply|update-rollback) rm -f "$run/update-error-phase" ;; esac
+test "$probe" = 0 || log="$mine/probe.log"
 if perform "$@" > "$log" 2>&1; then
     message 'Opération terminée.'
     result=0
