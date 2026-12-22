@@ -25,6 +25,15 @@ jobs:
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
+      - name: Test the helper scripts
+        run: sh core/kernel/test-kernel-tools.sh
+      - name: Compare with kernel.org (CORE-2.13)
+        run: |
+          python3 -I core/kernel/check-lts.py core/kernel/kernel.env && exit 0
+          case $? in
+            1) echo "::warning::A newer release of the pinned longterm line exists: update core/kernel/kernel.env" ;;
+            *) echo "::error::The pinned longterm line is end of life"; exit 1 ;;
+          esac
       - name: Free disk space (the build needs ~25 GB)
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost

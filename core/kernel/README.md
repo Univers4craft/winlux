@@ -12,6 +12,8 @@ Forgejo branch `core/main` only; the shipped image still uses Ubuntu's kernel.
 | `build.sh` | download, signature check, configuration, `make bindeb-pkg`, checks |
 | `config-report.py` | what Kconfig kept, dropped or added compared with the reference |
 | `check-modules.py` | drivers the initramfs and the essential-hardware list need, present or not (fails the build if one is missing) |
+| `check-lts.py` | pinned version against kernel.org's releases.json: newer release of the line (exit 1), line end of life (exit 2), new longterm line (reported) |
+| `test-kernel-tools.sh` | tests of the three helper scripts, run before each build |
 | `Dockerfile` | Debian build environment: the host distribution plays no part |
 | `.github/workflows/kernel.yml` | Forgejo job on the 302 runner, started by hand |
 
