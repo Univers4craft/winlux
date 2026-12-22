@@ -1275,8 +1275,8 @@ extern "win64" fn with_proc(args: u32, s: usize) -> u64 {
     call64(s.target, &slots)
 }
 
-/// TRACKMOUSEEVENT : cbSize, dwFlags, hwndTrack, dwHoverTime (16 octets en
-/// x86, 24 en x64).
+// TRACKMOUSEEVENT : cbSize, dwFlags, hwndTrack, dwHoverTime (16 octets en
+// x86, 24 en x64).
 
 /// DragDetect(HWND, POINT) : x et y réunis dans le registre du POINT.
 extern "win64" fn drag_detect(args: u32, target: usize) -> u64 {
