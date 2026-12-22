@@ -43,6 +43,7 @@ mod profiles;
 mod proxy;
 pub mod quality;
 mod registry;
+mod regsvr32;
 mod sandbox_fallback;
 mod search;
 mod setup;
@@ -252,6 +253,10 @@ fn main() {
     // reg.exe et regedit.exe sont fournis par Winlux (module registry).
     if exe.as_os_str() == "--reg" || (registry::cli::is_reg(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(registry::cli::reg_main(&rest));
+    }
+    // regsvr32.exe aussi (#913) : inscription des DLL COM des installateurs.
+    if exe.as_os_str() == "--regsvr32" || (regsvr32::is_regsvr32(&exe) && !is_real_pe(&exe)) {
+        regsvr32::main(&rest);
     }
     if exe.as_os_str() == "--regedit" || (registry::cli::is_regedit(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(registry::cli::regedit_main(&rest));
