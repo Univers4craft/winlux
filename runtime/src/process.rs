@@ -417,7 +417,11 @@ fn ouvrir_dossier(chemin: &str) -> usize {
         crate::dlls::kernel32::create_file_w(w.as_ptr(), 0x8000_0000, 7, 0, 3, 0x0200_0000, 0)
     };
     crate::process::set_last_error(erreur);
-    if h == usize::MAX { 0 } else { h }
+    if h == usize::MAX {
+        0
+    } else {
+        h
+    }
 }
 
 fn unicode_string(at: usize, s: &[u16]) {
