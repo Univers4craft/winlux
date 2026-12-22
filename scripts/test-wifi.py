@@ -85,13 +85,16 @@ elif "device wifi list" in joined:
 elif joined == "-t -f UUID,TYPE,AUTOCONNECT,ACTIVE,NAME connection show":
     for _, values in profiles():
         auto = "no" if values.get("connection.autoconnect") == "false" else "yes"
-        active = "yes" if ssid_of(values) == state["active"] else "no"
+        ap = values.get("wifi.mode") == "ap"
+        active = "yes" if (state.get("ap_on") if ap else ssid_of(values) == state["active"]) else "no"
         print(":".join([values["connection.uuid"], "802-11-wireless", auto, active, esc(values["connection.id"])]))
 elif args[:2] == ["-g", "connection.timestamp"]:
     print(state.get("stamps", {}).get(args[-1], 0))
-elif args[:2] == ["-g", "802-11-wireless.ssid"]:
+elif args[0] == "-g" and args[1].startswith("802-11-wireless.ssid"):
     for _, values in profiles():
-        if values["connection.uuid"] == args[-1]: print(esc(ssid_of(values)))
+        if values["connection.uuid"] == args[-1]:
+            print(esc(ssid_of(values)))
+            if args[1].endswith(",802-11-wireless.mode"): print(values.get("wifi.mode", "infrastructure"))
 elif args[:2] == ["connection", "load"]: pass
 elif "connection up uuid" in joined:
     target = args[args.index("uuid") + 1]
@@ -362,6 +365,18 @@ def test_backend():
     cafe_state = backend(env, "status")
     ok(cafe_state.get("connected") == "Voisin", f"état : réseau connecté d'après le profil actif ({cafe_state})")
     backend(env, "forget", "Voisin")
+    # Point d'accès partagé par une autre carte : profil Wi-Fi actif en mode
+    # « ap », ce n'est pas un réseau auquel le PC est connecté (#3489).
+    (connections / "partage.nmconnection").write_text(
+        "[connection]\nid=Partage\nuuid=0a0a0a0a-0000-4000-8000-000000000001\ntype=wifi\n"
+        "[wifi]\nmode=ap\nssid=Partage\n")
+    state_file = work / "state.json"
+    saved = json.loads(state_file.read_text()); saved["ap_on"] = True; state_file.write_text(json.dumps(saved))
+    ap_state = backend(env, "status")
+    ok(ap_state.get("connected") == "", f"état : le point d'accès de l'autre carte n'est pas « connecté » ({ap_state})")
+    ap_known = [n["ssid"] for n in backend(env, "known").get("networks", [])]
+    ok("Partage" not in ap_known, f"réseaux enregistrés : le point d'accès partagé n'y figure pas ({ap_known})")
+    (connections / "partage.nmconnection").unlink()
     airplane = backend(env, "airplane", "on")
     ok(airplane.get("ok") and (sys_root / "sys/class/rfkill/rfkill1/soft").read_text().strip() == "1"
        and '["radio", "all", "off"]' in calls.read_text(), "mode avion : Wi-Fi et Bluetooth coupés")
