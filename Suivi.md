@@ -555,6 +555,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Enregistrement vidéo de l'écran (Win+Maj+R ou bouton caméra de l'outil Capture) : zone ou plein écran, micro et son système (PulseAudio/PipeWire), MP4 (H.264/AAC) ou WebM (VP9/Opus) via le ffmpeg du système, indicateur rouge avec minuteur et bouton stop dans la barre des tâches, fichier dans Vidéos\Enregistrements d'écran. L'ISO embarque ffmpeg s'il est présent sur la machine de construction.
 - [x] Changer d’utilisateur : le bureau du second compte ne garde plus WINLUX_CONTROL_RELAYED du relais root, la luminosité revient (#825).
 - [x] Retour sur une session ouverte par « Changer d’utilisateur » (20/12/2026, #762) : un seul mot de passe. Après une bascule réussie, le relais root dépose un jeton de libération (fichier root, nom de l’utilisateur) que le verrouillage de la session visée accepte s’il est plus récent que lui ; Win+L continue de demander le mot de passe. Test : `scripts/test-lock.py`, `scripts/test-root.py`.
+- [x] Paramètres › Matériel et pilotes : renvois vers Processeur et Graphismes seulement quand ces pages ont la section annoncée (rien en machine virtuelle) (#810, `scripts/test-drivers.py`).
 
 
 ---
