@@ -589,7 +589,8 @@ pub fn ruleset(
     // sans jamais obtenir d'adresse (Forgejo #174). Placées après les règles
     // de l'utilisateur, pour qu'un blocage explicite l'emporte, et limitées
     // au réseau partagé (le DHCP d'un client sans adresse arrive en diffusion).
-    input.push("ip daddr { 255.255.255.255, 10.42.0.0/16 } udp sport 68 udp dport 67 accept".into());
+    input
+        .push("ip daddr { 255.255.255.255, 10.42.0.0/16 } udp sport 68 udp dport 67 accept".into());
     input.push(
         "ip saddr 10.42.0.0/16 ip daddr 10.42.0.0/16 meta l4proto { tcp, udp } th dport 53 accept"
             .into(),
@@ -2205,10 +2206,14 @@ mod tests {
         );
         // Un blocage choisi par l'utilisateur passe avant.
         let mut cfg = Config::default();
-        cfg.rules.push(rule(1, Dir::In, Verdict::Block, Proto::Udp, "67", ""));
+        cfg.rules
+            .push(rule(1, Dir::In, Verdict::Block, Proto::Udp, "67", ""));
         let rs = ruleset(&cfg, &BTreeMap::new(), false).unwrap();
         let block = rs.find("udp dport { 67 } drop").expect(&rs);
-        assert!(block < rs.find("udp sport 68 udp dport 67 accept").unwrap(), "{rs}");
+        assert!(
+            block < rs.find("udp sport 68 udp dport 67 accept").unwrap(),
+            "{rs}"
+        );
         let _ = dhcp;
     }
 
