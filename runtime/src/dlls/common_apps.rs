@@ -1409,6 +1409,20 @@ unsafe extern "win64" fn path_is_network_path_w(path: *const u16) -> i32 {
     (p.len() >= 2 && p[0] == b'\\' as u16 && p[1] == b'\\' as u16) as i32
 }
 
+/// PathIsExe (shell32 #43, Acrobat) : vrai si l'extension du nom désigne
+/// un programme (.exe, .com, .bat, .cmd, .pif).
+unsafe extern "win64" fn path_is_exe(path: *const u16) -> i32 {
+    if path.is_null() {
+        return 0;
+    }
+    let p = String::from_utf16_lossy(&read_w(path)).to_ascii_lowercase();
+    let name = p.rsplit(['\\', '/']).next().unwrap_or("");
+    match name.rsplit_once('.') {
+        Some((_, ext)) => matches!(ext, "exe" | "com" | "bat" | "cmd" | "pif") as i32,
+        None => 0,
+    }
+}
+
 unsafe extern "win64" fn path_strip_path_w(path: *mut u16) {
     if path.is_null() {
         return;
@@ -1658,6 +1672,11 @@ pub const ORDINALS: &[(&str, u16, &str)] = &[
     ("shell32", 192, "SHUpdateImageW"),
     ("shell32", 232, "SHSetFolderPathW"),
     ("shell32", 256, "SHCreateShellFolderView"),
+    // Acrobat (#368) : numéro lu, avec notre script (en-têtes d'importation
+    // courts seulement), dans c/um/x64/shell32.lib (sha256 c6a7ee4c…d2fe8e)
+    // du paquet NuGet Microsoft.Windows.SDK.CPP.x64 10.0.26100.9457
+    // (sha256 52bd17c6…c095d132).
+    ("shell32", 43, "PathIsExe"),
 ];
 
 pub fn all() -> Vec<(&'static str, Exports)> {
@@ -1749,6 +1768,7 @@ pub fn all() -> Vec<(&'static str, Exports)> {
             "shell32",
             crate::exports! {
                 "SHCreateItemFromParsingName" => fn super::filedialog_com::sh_create_item_from_parsing_name,
+                "PathIsExe" => fn path_is_exe,
             },
         ),
         (
@@ -1785,6 +1805,28 @@ mod tests {
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
+    }
+
+    /// #368 : shell32 #43 et PathIsExe (Acrobat).
+    #[test]
+    fn path_is_exe_par_extension_et_par_numero() {
+        let z = |s: &str| {
+            let mut v = w(s);
+            v.push(0);
+            v
+        };
+        unsafe {
+            assert_eq!(path_is_exe(z("C:\\Prog\\Acrobat.EXE").as_ptr()), 1);
+            assert_eq!(path_is_exe(z("lance.cmd").as_ptr()), 1);
+            assert_eq!(path_is_exe(z("C:\\a.exe\\doc.pdf").as_ptr()), 0);
+            assert_eq!(path_is_exe(z("exe").as_ptr()), 0);
+            assert_eq!(path_is_exe(std::ptr::null()), 0);
+        }
+        assert_eq!(
+            crate::dlls::lookup("shell32", "#43"),
+            crate::dlls::lookup("shell32", "PathIsExe")
+        );
+        assert!(crate::dlls::lookup("shell32", "#43").is_some());
     }
 
     #[test]
