@@ -4461,6 +4461,28 @@ unsafe fn lfh_free(p: *mut c_void, size: usize) {
 }
 #[cfg(test)]
 mod tests_diagnostic_tas {
+
+    /// VirtualProtect(PAGE_EXECUTE_READWRITE) sur un bloc du tas, comme le
+    /// pont UNO de LibreOffice pour ses trampolines : le code devient
+    /// exécutable ; ôter l'écriture d'une page du tas reste refusé.
+    #[test]
+    fn virtual_protect_rend_le_tas_executable() {
+        let mut bloc = vec![0u8; 3 * 4096].into_boxed_slice();
+        let code = bloc.as_mut_ptr().wrapping_add(100);
+        let instr = [0xB8u8, 0x2A, 0, 0, 0, 0xC3]; // mov eax, 42 ; ret
+        unsafe {
+            std::ptr::copy_nonoverlapping(instr.as_ptr(), code, instr.len());
+            let mut old = 0u32;
+            assert_eq!(super::virtual_protect(code.cast(), 40, 0x40, &mut old), 1);
+            assert_eq!(old, 0x04);
+            let f: extern "win64" fn() -> u32 = std::mem::transmute(code);
+            assert_eq!(f(), 42);
+            assert_eq!(super::virtual_protect(code.cast(), 40, 0x02, &mut old), 0);
+            assert_eq!(super::virtual_protect(code.cast(), 40, 0x04, &mut old), 1);
+            assert_eq!(old, 0x40);
+        }
+    }
+
     #[test]
     fn valeurs_de_winlux_heap_diag() {
         assert_eq!(super::heap_diag_parse(""), (false, false, false));
@@ -5115,10 +5137,16 @@ pub unsafe extern "win64" fn virtual_protect(
                 crate::process::set_last_error(code);
                 0
             }
-            None => {
-                crate::process::set_last_error(487);
-                0
-            }
+            None => match protect_other_pages(start, end, prot) {
+                Ok(previous) => {
+                    *old = previous;
+                    1
+                }
+                Err(code) => {
+                    crate::process::set_last_error(code);
+                    0
+                }
+            },
         };
     };
     let first = (start - base) / PAGE;
@@ -5136,6 +5164,41 @@ pub unsafe extern "win64" fn virtual_protect(
     r.pages.fill(first, count, prot);
     1
 }
+/// Protections posées par VirtualProtect sur des pages qui ne viennent ni
+/// de VirtualAlloc ni d'un mappage : page → protection Windows.
+static OTHER_PAGES: std::sync::Mutex<std::collections::BTreeMap<usize, u32>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// VirtualProtect sur des pages du tas ou d'une autre mémoire déjà
+/// engagée : Windows l'accepte pour toute page valide. Le pont UNO de
+/// LibreOffice rend ainsi exécutables les trampolines qu'il écrit dans un
+/// bloc obtenu par malloc. Seules les protections qui gardent l'écriture
+/// sont appliquées : ôter l'écriture ou la lecture d'une page du tas
+/// casserait l'allocateur qui la partage ; elles sont refusées comme avant
+/// (ERROR_INVALID_ADDRESS). Rend l'ancienne protection (PAGE_READWRITE si
+/// la page n'a jamais été touchée).
+unsafe fn protect_other_pages(start: usize, end: usize, prot: u32) -> Result<u32, u32> {
+    const PAGE: usize = 4096;
+    let writable = prot & PAGE_GUARD == 0 && matches!(prot & 0xFF, 0x04 | 0x08 | 0x40 | 0x80);
+    if !writable || end <= start {
+        return Err(487);
+    }
+    if libc::mprotect(start as *mut c_void, end - start, win_prot(prot)) != 0 {
+        // ENOMEM : pages non mappées.
+        return Err(487);
+    }
+    let mut pages = OTHER_PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    let previous = pages.get(&start).copied().unwrap_or(0x04);
+    for page in (start..end).step_by(PAGE) {
+        if prot & 0xFF == 0x04 {
+            pages.remove(&page);
+        } else {
+            pages.insert(page, prot);
+        }
+    }
+    Ok(previous)
+}
+
 /// Pour le gestionnaire de fautes (contexte de signal : jamais de verrou
 /// bloquant) : `Some(true)` si `addr` est dans une page VirtualAlloc
 /// exécutable (code d'un JIT), `Some(false)` si elle n'y est pas, `None` si
