@@ -2243,7 +2243,10 @@ fn bouton_taille_ideale_et_marges() {
     let (cw, ch) = ideal(court);
     let (lw, lh) = ideal(long);
     assert!(cw > 20 && ch >= 16, "bouton court : {cw}×{ch}");
-    assert!(lw > cw + 40, "le libellé long élargit le bouton : {lw} contre {cw}");
+    assert!(
+        lw > cw + 40,
+        "le libellé long élargit le bouton : {lw} contre {cw}"
+    );
     assert_eq!(lh, ch, "même hauteur sur une ligne");
     let (kw, kh) = ideal(case);
     assert!(kw > 13 + 20 && kh >= 13, "case : {kw}×{kh}");
@@ -2259,7 +2262,14 @@ fn bouton_taille_ideale_et_marges() {
     assert_eq!(cw2 - cw, (20 - m[0]) + (20 - m[2]));
     assert_eq!(ch2 - ch, (5 - m[1]) + (5 - m[3]));
     // Libellé sur deux lignes (lien de commande) : deux fois plus haut.
-    let deux = child(p, "BUTTON", "Titre\nNote", 0x2000 | 0x100, 4, (10, 100, 4, 4));
+    let deux = child(
+        p,
+        "BUTTON",
+        "Titre\nNote",
+        0x2000 | 0x100,
+        4,
+        (10, 100, 4, 4),
+    );
     let (_, dh) = ideal(deux);
     assert!(dh > ch, "deux lignes : {dh} contre {ch}");
     gui::destroy_window(p);

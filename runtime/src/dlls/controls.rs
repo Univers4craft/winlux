@@ -1088,7 +1088,12 @@ fn paint_button(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
             if y >= inner.bottom {
                 break;
             }
-            p.text(Rect::from_size(inner.left, y, inner.width(), lh), &line, text, align);
+            p.text(
+                Rect::from_size(inner.left, y, inner.width(), lh),
+                &line,
+                text,
+                align,
+            );
             y += lh;
         }
         return;
@@ -1102,7 +1107,10 @@ fn paint_button(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
 /// pixels (installateur de SumatraPDF).
 fn button_ideal_size(hwnd: usize) -> (i32, i32) {
     let c = snapshot(hwnd);
-    let font = c.as_ref().map(font_of).unwrap_or_else(|| gdi32::get_stock_object(17));
+    let font = c
+        .as_ref()
+        .map(font_of)
+        .unwrap_or_else(|| gdi32::get_stock_object(17));
     let label = strip_prefix(&title(hwnd));
     let lh = line_height(font);
     let lines: Vec<&str> = if label.is_empty() {
