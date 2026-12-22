@@ -170,6 +170,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Démarrer et le menu du bureau nomment l'Explorateur « Explorateur de fichiers », comme sa fenêtre (#769).
 
 - [x] Installer: the expected first « target is busy » umount failure, repaired by the retry, no longer appears in the log right before « success »; it is printed only when every attempt fails (Forgejo #823).
+- [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Explorateur, filtres de Récent en boutons à coins arrondis au lieu de pastilles ovales (Forgejo #787).
 
 ## DÉJÀ FAIT
 
