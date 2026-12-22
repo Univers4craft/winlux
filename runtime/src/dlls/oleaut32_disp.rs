@@ -992,7 +992,11 @@ mod ordinal_tests {
     #[test]
     fn numeros_des_objets_actifs() {
         let e = exports();
-        for (ordinal, name) in [("#33", "RegisterActiveObject"), ("#34", "RevokeActiveObject"), ("#35", "GetActiveObject")] {
+        for (ordinal, name) in [
+            ("#33", "RegisterActiveObject"),
+            ("#34", "RevokeActiveObject"),
+            ("#35", "GetActiveObject"),
+        ] {
             assert_eq!(e.get(ordinal), e.get(name), "{ordinal}");
             assert!(e.contains_key(name));
         }

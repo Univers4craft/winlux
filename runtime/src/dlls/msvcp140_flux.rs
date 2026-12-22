@@ -511,7 +511,11 @@ unsafe extern "win64" fn locale_global(ret: *mut usize, loc: *const usize) -> *m
     *ret = 0;
     *ret.add(LOC_PTR) = old as usize;
     incref(old);
-    let new = if loc.is_null() { old } else { *loc.add(LOC_PTR) as P };
+    let new = if loc.is_null() {
+        old
+    } else {
+        *loc.add(LOC_PTR) as P
+    };
     if !new.is_null() && new != old {
         incref(new);
         GLOBAL.store(new as usize, Ordering::Release);
@@ -667,7 +671,13 @@ unsafe extern "win64" fn locinfo_getfalse(_this: P) -> *const u8 {
 /// Notre `_Getcvt` ne rend que la locale « C » (un octet par caractère) :
 /// chaque octet devient le `wchar_t` de même valeur. Rend 0 pour le
 /// caractère nul, 1 sinon, -2 si `n` vaut 0 (caractère incomplet).
-unsafe extern "win64" fn mbrtowc_cvt(pwc: *mut u16, s: *const u8, n: usize, _state: P, _cvt: P) -> i32 {
+unsafe extern "win64" fn mbrtowc_cvt(
+    pwc: *mut u16,
+    s: *const u8,
+    n: usize,
+    _state: P,
+    _cvt: P,
+) -> i32 {
     if s.is_null() {
         return 0;
     }
@@ -1326,7 +1336,16 @@ unsafe extern "win64" fn time_put_put_one(
     spec: u8,
     modifier: u8,
 ) -> *mut Obi {
-    type DoPut = unsafe extern "win64" fn(P, *mut Obi, *const Obi, P, u8, *const [i32; 9], u8, u8) -> *mut Obi;
+    type DoPut = unsafe extern "win64" fn(
+        P,
+        *mut Obi,
+        *const Obi,
+        P,
+        u8,
+        *const [i32; 9],
+        u8,
+        u8,
+    ) -> *mut Obi;
     let do_put: DoPut = std::mem::transmute(slot(this, 3));
     do_put(this, out, dest, ios, fill, tm, spec, modifier)
 }

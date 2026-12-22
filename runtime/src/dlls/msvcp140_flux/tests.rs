@@ -232,7 +232,10 @@ fn locale_global_echange_et_rend_l_ancienne() {
         let mut ancienne = [7usize; 2];
         let r = locale_global(ancienne.as_mut_ptr(), obj.as_ptr());
         assert_eq!(r, ancienne.as_mut_ptr());
-        assert_eq!(ancienne[LOC_PTR], c as usize, "l'ancienne globale est rendue");
+        assert_eq!(
+            ancienne[LOC_PTR], c as usize,
+            "l'ancienne globale est rendue"
+        );
         assert_eq!(getgloballocale(), autre);
         // Une locale par défaut copie désormais la nouvelle globale.
         let l = new_locale();
