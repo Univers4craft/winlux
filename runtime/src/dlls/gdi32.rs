@@ -2311,6 +2311,22 @@ pub unsafe extern "win64" fn get_viewport_org_ex(hdc: usize, pt: *mut gui::Point
     get_origin(hdc, true, pt)
 }
 
+/// GetDCOrgEx : origine d'un DC en coordonnées d'écran, le coin de la zone
+/// cliente pour le DC d'une fenêtre, (0, 0) pour un DC d'écran ou mémoire.
+/// La LCL de Free Pascal l'importe (#583).
+pub unsafe extern "win64" fn get_dc_org_ex(hdc: usize, pt: *mut gui::Point) -> i32 {
+    if pt.is_null() || hdc == 0 {
+        return 0;
+    }
+    let mut org = gui::Point { x: 0, y: 0 };
+    let hwnd = gui::window_from_dc(hdc);
+    if hwnd != 0 && hwnd != crate::dlls::user32::get_desktop_window() {
+        crate::dlls::user32::client_to_screen(hwnd, &mut org);
+    }
+    *pt = org;
+    1
+}
+
 pub unsafe extern "win64" fn set_window_org_ex(
     hdc: usize,
     x: i32,
@@ -2962,6 +2978,7 @@ pub fn exports() -> crate::dlls::Exports {
         // --- Map mode ---
         "GetMapMode"=>fn get_map_mode, "SetMapMode"=>fn set_map_mode,
         "SetViewportOrgEx"=>fn set_viewport_org_ex, "GetViewportOrgEx"=>fn get_viewport_org_ex,
+        "GetDCOrgEx"=>fn get_dc_org_ex,
         "SetWindowOrgEx"=>fn set_window_org_ex, "GetWindowOrgEx"=>fn get_window_org_ex,
         "SetViewportExtEx"=>fn set_viewport_ext_ex, "GetViewportExtEx"=>fn get_viewport_ext_ex,
         "SetWindowExtEx"=>fn set_window_ext_ex, "GetWindowExtEx"=>fn get_window_ext_ex,
@@ -3043,6 +3060,17 @@ mod round_rect_region_tests {
 #[cfg(test)]
 mod foreign_window_tests {
     use super::*;
+
+    /// #583 : GetDCOrgEx existe ; un DC mémoire a son origine en (0, 0).
+    #[test]
+    fn origine_d_un_dc_memoire() {
+        assert!(exports().contains_key("GetDCOrgEx"));
+        let hdc = create_compatible_dc(0);
+        let mut pt = gui::Point { x: 7, y: 7 };
+        assert_eq!(unsafe { get_dc_org_ex(hdc, &mut pt) }, 1);
+        assert_eq!((pt.x, pt.y), (0, 0));
+        assert_eq!(unsafe { get_dc_org_ex(0, &mut pt) }, 0);
+    }
     use crate::dlls::gui_shared::{self, Foreign};
 
     /// #1345 : le processus GPU de Chromium peint les surgissants du
