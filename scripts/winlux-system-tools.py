@@ -1388,8 +1388,6 @@ class Tools(Gtk.Window):
         """Dossier ouvert dans l'Explorateur Winlux (le seul des deux sessions)."""
         if shutil.which("winlux-shell-app"):
             self.launch(["winlux-shell-app", "explorer", str(target)])
-        elif shutil.which("Thunar"):
-            self.launch(["Thunar", str(target)])
         else:
             self.notice.set_text(_t("Explorateur introuvable."))
 
