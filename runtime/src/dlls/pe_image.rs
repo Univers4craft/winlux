@@ -764,7 +764,10 @@ mod tests {
         let name = unsafe { std::ffi::CStr::from_ptr(name as *const std::ffi::c_char) };
         assert_eq!(name.to_bytes(), b"WinluxAdd");
         // Section juste après l'en-tête optionnel de 0xE0 octets.
-        assert_eq!(&unsafe { std::slice::from_raw_parts((pe + 24 + 0xE0) as *const u8, 5) }, b".text");
+        assert_eq!(
+            &unsafe { std::slice::from_raw_parts((pe + 24 + 0xE0) as *const u8, 5) },
+            b".text"
+        );
     }
 
     #[test]
