@@ -2620,11 +2620,15 @@ fn read_u64_checked(addr: u64) -> Option<u64> {
 }
 
 /// `v` est-il un objet COM du runtime, à table win64 (#2429) ? Sa table
-/// est lue à `v`, sa première méthode (QueryInterface) dans la table, et
-/// cette méthode doit être du code de winlux lui-même. Aucune donnée d'un
+/// est lue à `v`, et ses trois premières méthodes (QueryInterface, AddRef,
+/// Release) doivent être du code de winlux lui-même. Aucune donnée d'un
 /// programme x86 ne contient d'adresse dans notre code (un objet x86 ou un
-/// mandataire P32 a une table de fonctions x86) ; toutes les lectures
-/// passent par `read_u64_checked`.
+/// mandataire P32 a une table de fonctions x86). Les trois méthodes sont
+/// exigées, pas la première seule : un petit bloc fraîchement alloué (la
+/// chaîne vide de GetThreadDescription) peut garder dans ses octets non
+/// écrits un reste de pointeur qui ressemble à une table, et Release, nulle
+/// dans ce reste, était alors appelée (#487). Toutes les lectures passent
+/// par `read_u64_checked`.
 fn runtime_com_object(v: u64) -> bool {
     if v == 0 {
         return false;
@@ -2632,12 +2636,9 @@ fn runtime_com_object(v: u64) -> bool {
     let Some(vt) = read_u64_checked(v) else {
         return false;
     };
-    let Some(qi) = read_u64_checked(vt) else {
-        return false;
-    };
     let start = std::ptr::addr_of!(__executable_start) as u64;
     let end = std::ptr::addr_of!(etext) as u64;
-    qi >= start && qi < end
+    (0..3).all(|i| read_u64_checked(vt.wrapping_add(8 * i)).is_some_and(|m| m >= start && m < end))
 }
 
 /// Objets du runtime qui servent aussi de handle, laissés passer par la
@@ -3505,5 +3506,18 @@ mod tests {
         };
         assert!(!runtime_com_object(page as u64));
         unsafe { libc::munmap(page, 4096) };
+    }
+
+    /// Reste d'une table dans un bloc réutilisé : QueryInterface semble à
+    /// nous, mais Release est nulle. Pas un objet du runtime (#487).
+    #[test]
+    fn reste_de_table_sans_release_n_est_pas_un_objet() {
+        let qi = garde_rend_valeur as *const () as usize as u64;
+        let table = Box::new([qi, qi, 0u64]);
+        let bloc = Box::new([&*table as *const _ as u64]);
+        assert!(!runtime_com_object(&*bloc as *const _ as u64));
+        let complete = Box::new([qi, qi, qi]);
+        let bloc = Box::new([&*complete as *const _ as u64]);
+        assert!(runtime_com_object(&*bloc as *const _ as u64));
     }
 }
