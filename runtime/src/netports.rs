@@ -484,7 +484,7 @@ fn with_module_info(data: &[u8], udp: bool, v6: bool) -> Vec<u8> {
     for r in data[4..].chunks(row) {
         let start = out.len();
         out.extend_from_slice(r);
-        while (out.len() - start) % 8 != 0 {
+        while !(out.len() - start).is_multiple_of(8) {
             out.push(0);
         }
         out.extend_from_slice(&[0; 8]); // liCreateTimestamp
