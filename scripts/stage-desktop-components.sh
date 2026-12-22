@@ -4,7 +4,7 @@ set -eu
 stage=${1:?stage required}
 project=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 components=${WINLUX_DESKTOP_COMPONENTS:-"$project/build/desktop-components/root"}
-for program in openbox xfdesktop xfce4-panel xfce4-popup-whiskermenu mousepad Thunar xscreensaver xscreensaver-command wmctrl xdotool dbus-daemon python3; do
+for program in openbox xfdesktop xfce4-panel mousepad Thunar xscreensaver xscreensaver-command wmctrl xdotool dbus-daemon python3; do
     test -x "$components/usr/bin/$program" || { echo "Composant natif absent : $program ; préparez les paquets du bureau." >&2; exit 1; }
 done
 # Never follow a pre-existing BusyBox applet link while copying a real tool.

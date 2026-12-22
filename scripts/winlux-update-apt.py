@@ -309,6 +309,7 @@ def state():
     values["blocked"] = read(BLOCKED)
     rolled = fields(read(ROLLED_BACK))
     values["rolled_failed"], values["rolled_restored"] = rolled.get("failed", ""), rolled.get("restored", "")
+    values["rolled_reason"] = rolled.get("reason", "")
     values["trial"] = fields(read(TRIAL)).get("version", "")
     values["restore_point"] = fields(read(RESTORE_POINT)).get("date", "")
     previous = package_version(CACHE / "previous.deb")
@@ -507,7 +508,11 @@ def listing():
             print("Installation automatique suspendue : " + data["version"])
     else: print("Aucune vérification disponible. Lancez Rechercher.")
     rolled = fields(read(ROLLED_BACK))
-    if rolled.get("failed"):
+    if rolled.get("failed") and rolled.get("reason") == "manual":
+        # Retour demandé (winlux-update --rollback) : pas un échec du bureau.
+        print("Version retirée à votre demande : " + rolled["failed"])
+        print("Version remise en place : " + rolled.get("restored", "?"))
+    elif rolled.get("failed"):
         print("Version écartée (le bureau n’a pas démarré) : " + rolled["failed"])
         print("Version restaurée automatiquement : " + rolled.get("restored", "?"))
     trial = fields(read(TRIAL))
