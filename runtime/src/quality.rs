@@ -151,12 +151,64 @@ pub fn flush_journal() {
 // Crash handler amélioré
 // ---------------------------------------------------------------------------
 
-fn crash_dir() -> std::path::PathBuf {
-    if let Ok(p) = std::env::var("WINLUX_CRASH_DIR") {
-        return std::path::PathBuf::from(p);
+/// Dossier des dumps : `WINLUX_CRASH_DIR`, sinon un dossier propre à
+/// l'utilisateur, `$XDG_STATE_HOME/winlux/crashes` ou
+/// `~/.local/state/winlux/crashes`. Jamais un dossier partagé comme /tmp :
+/// un dump contient registres, carte mémoire et mots de pile (#638).
+fn crash_dir() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("WINLUX_CRASH_DIR").filter(|p| !p.is_empty()) {
+        return Some(std::path::PathBuf::from(p));
     }
-    std::path::PathBuf::from("/tmp/winlux-crashes")
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .filter(|p| std::path::Path::new(p).is_absolute())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|p| std::path::Path::new(p).is_absolute())
+                .map(|h| std::path::PathBuf::from(h).join(".local/state"))
+        })?;
+    Some(state.join("winlux/crashes"))
 }
+
+/// Prépare le dossier des dumps hors du gestionnaire de signal : créé en
+/// 0700 au besoin, puis ouvert sans suivre de lien. Il doit appartenir à
+/// l'utilisateur courant ; s'il est ouvert à d'autres, il est ramené à 0700.
+/// Sinon : pas de dossier, donc pas de dump (#638).
+fn prepare_crash_dir(path: &std::path::Path) -> Option<std::os::fd::OwnedFd> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    unsafe {
+        libc::mkdir(c.as_ptr(), 0o700);
+        let fd = libc::open(
+            c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        );
+        if fd < 0 {
+            return None;
+        }
+        let fd = OwnedFd::from_raw_fd(fd);
+        let mut st: libc::stat = std::mem::zeroed();
+        use std::os::fd::AsRawFd;
+        if libc::fstat(fd.as_raw_fd(), &mut st) != 0
+            || st.st_mode & libc::S_IFMT != libc::S_IFDIR
+            || st.st_uid != libc::geteuid()
+        {
+            return None;
+        }
+        if st.st_mode & 0o077 != 0 && libc::fchmod(fd.as_raw_fd(), 0o700) != 0 {
+            return None;
+        }
+        Some(fd)
+    }
+}
+
+/// Descripteur du dossier des dumps (-1 : pas de dump), lu par le
+/// gestionnaire de signal.
+static CRASH_DIR_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
 /// Dossier des dumps, résolu à l'installation du gestionnaire : dans le
 /// gestionnaire de signal lui-même, `env::var` et `PathBuf` allouent et
@@ -164,8 +216,16 @@ fn crash_dir() -> std::path::PathBuf {
 static CRASH_DIR_C: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
 fn crash_dir_c() -> &'static std::ffi::CString {
     CRASH_DIR_C.get_or_init(|| {
-        std::ffi::CString::new(crash_dir().to_string_lossy().into_owned())
-            .unwrap_or_else(|_| std::ffi::CString::new("/tmp/winlux-crashes").unwrap())
+        let dir = crash_dir();
+        if let Some(fd) = dir.as_deref().and_then(prepare_crash_dir) {
+            use std::os::fd::IntoRawFd;
+            CRASH_DIR_FD.store(fd.into_raw_fd(), std::sync::atomic::Ordering::Release);
+        }
+        std::ffi::CString::new(
+            dir.map(|d| d.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        )
+        .unwrap_or_default()
     })
 }
 
@@ -288,7 +348,7 @@ extern "C" fn quality_crash_handler(sig: i32, info: *mut libc::siginfo_t, ctx: *
         let mut path_buf = [0u8; 256];
         let dir_bytes = match CRASH_DIR_C.get() {
             Some(c) => c.as_bytes(),
-            None => b"/tmp/winlux-crashes".as_slice(),
+            None => b"".as_slice(),
         };
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -302,6 +362,7 @@ extern "C" fn quality_crash_handler(sig: i32, info: *mut libc::siginfo_t, ctx: *
         let mut pos = copy_len;
         path_buf[pos] = b'/';
         pos += 1;
+        let name_at = pos;
         // "crash-"
         path_buf[pos..pos + 6].copy_from_slice(b"crash-");
         pos += 6;
@@ -348,20 +409,19 @@ extern "C" fn quality_crash_handler(sig: i32, info: *mut libc::siginfo_t, ctx: *
         pos += 5;
         path_buf[pos] = 0;
 
-        // Ensure directory exists (best-effort, may fail in signal handler)
-        let _ = libc::mkdir(
-            match CRASH_DIR_C.get() {
-                Some(c) => c.as_ptr(),
-                None => c"/tmp/winlux-crashes".as_ptr(),
-            },
-            0o755,
-        );
-
-        let fd = libc::open(
-            path_buf.as_ptr() as *const i8,
-            libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_CLOEXEC,
-            0o644,
-        );
+        // Dans le dossier préparé et vérifié à l'installation, jamais par
+        // son chemin : fichier neuf, lisible du seul utilisateur (#638).
+        let dir_fd = CRASH_DIR_FD.load(std::sync::atomic::Ordering::Acquire);
+        let fd = if dir_fd >= 0 {
+            libc::openat(
+                dir_fd,
+                path_buf[name_at..].as_ptr() as *const i8,
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o600,
+            )
+        } else {
+            -1
+        };
 
         if fd >= 0 {
             write_crash_fd(fd, b"WINLUX CRASH DUMP\n");
@@ -433,9 +493,11 @@ extern "C" fn quality_crash_handler(sig: i32, info: *mut libc::siginfo_t, ctx: *
         // Aussi sur le descripteur de diagnostic, jamais dans le tube d'un
         // programme (#2530).
         let stderr = crate::log::diag_fd();
-        write_crash_fd(stderr, b"\nwinlux: crash dump written to ");
-        write_crash_fd(stderr, &path_buf[..pos]);
-        write_crash_fd(stderr, b"\n");
+        if fd >= 0 {
+            write_crash_fd(stderr, b"\nwinlux: crash dump written to ");
+            write_crash_fd(stderr, &path_buf[..pos]);
+            write_crash_fd(stderr, b"\n");
+        }
 
         // Flush journal before exit
         // NOTE: We cannot safely take a Mutex in a signal handler if the
@@ -673,6 +735,52 @@ pub fn init() {
     init_journal();
     install_crash_handler();
     journal("info", "quality", "quality module initialized");
+}
+
+#[cfg(test)]
+mod tests_dossier_des_dumps_638 {
+    use super::prepare_crash_dir;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("winlux-638-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn dossier_cree_en_0700() {
+        let base = scratch("neuf");
+        let dir = base.join("a/b/crashes");
+        assert!(prepare_crash_dir(&dir).is_some());
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn dossier_ouvert_aux_autres_ramene_a_0700() {
+        let dir = scratch("ouvert");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(prepare_crash_dir(&dir).is_some());
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Un lien symbolique posé à la place du dossier est refusé : pas de
+    /// dump plutôt qu'un dump chez un autre.
+    #[test]
+    fn lien_symbolique_refuse() {
+        let base = scratch("lien");
+        let target = base.join("cible");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = base.join("crashes");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(prepare_crash_dir(&link).is_none());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }
 
 #[cfg(test)]
