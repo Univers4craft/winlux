@@ -531,7 +531,10 @@ pub fn exfat_root(boot: &[u8]) -> Option<(u64, usize)> {
         return None;
     }
     let cluster = 1usize << (sector_shift + cluster_shift);
-    Some(((heap << sector_shift) + (root - 2) * cluster as u64, cluster))
+    Some((
+        (heap << sector_shift) + (root - 2) * cluster as u64,
+        cluster,
+    ))
 }
 
 /// Nom du volume dans le répertoire racine : entrée « Volume Label » (type
