@@ -14,11 +14,13 @@ env:
 # qui a la bonne image (Ubuntu 24.04) : un runner d'une autre image ne prend
 # plus ces jobs (#544). Sur GitHub, la variable n'existe pas et runs-on vaut
 # exactement ubuntu-latest, comme avant.
+# Un paquet de test léger (titre de PR contenant « [light] ») part sur
+# CI_RUNNER_LIGHT, l'étiquette des exécutants d'appoint, quand elle existe.
 jobs:
   # 1. Vérifications statiques rapides sur le code source.
   hygiene:
     name: Hygiène
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -85,7 +87,7 @@ jobs:
   # 2. Build + tests unitaires du runtime.
   unit-tests:
     name: Tests unitaires
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: hygiene
     steps:
       - uses: actions/checkout@v7
@@ -658,7 +660,7 @@ jobs:
   # 3. Compile les .exe Windows puis les exécute sous Winlux.
   runtime-tests:
     name: Tests runtime (PE)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: unit-tests
     steps:
       - uses: actions/checkout@v7
@@ -865,7 +867,7 @@ jobs:
   #    de master : alerte (sans échec) quand un écran change beaucoup.
   captures:
     name: Captures d'écran
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: hygiene
     permissions:
       contents: read
