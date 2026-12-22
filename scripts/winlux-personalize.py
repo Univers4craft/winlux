@@ -243,6 +243,10 @@ def apply(kind,value):
     if kind in ("taskbar-autohide","taskbar-labels") and value not in SWITCHES: raise ValueError(_t("Réglage inconnu"))
     if kind not in ("theme","accent","wallpaper","panel-size","start-icon")+tuple(TASKBAR_KINDS): raise ValueError(_t("Réglage inconnu"))
     def query(channel,prop,value,typ):
+        if channel=="xsettings":
+            # Réglages XSETTINGS du compte : winlux-xsettings (xsettingsd).
+            subprocess.run(["winlux-xsettings","set",prop,typ,value],check=True)
+            return
         args=["xfconf-query","-c",channel,"-p",prop]
         exists=subprocess.run(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
         subprocess.run(args+([] if exists else ["-n","-t",typ])+["-s",value],check=True)
@@ -334,7 +338,7 @@ def apply(kind,value):
     with gtk_preferences.open("w") as stream:gtk_config.write(stream)
     query("xsettings","/Net/ThemeName",theme,"string")
     # Icônes Prisme claires ou sombres, sauf si l'utilisateur a choisi un autre thème.
-    try: icons=(subprocess.run(["xfconf-query","-c","xsettings","-p","/Net/IconThemeName"],capture_output=True,text=True).stdout or "").strip()
+    try: icons=(subprocess.run(["winlux-xsettings","get","/Net/IconThemeName"],capture_output=True,text=True).stdout or "").strip()
     except (OSError,subprocess.SubprocessError): icons=""
     if icons in ("","Winlux","Winlux-Sombre") and (Path(os.environ.get("WINLUX_ICON_ROOT","/usr/share/icons"))/"Winlux-Sombre").is_dir():
         query("xsettings","/Net/IconThemeName","Winlux-Sombre" if dark else "Winlux","string")

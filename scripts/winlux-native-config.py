@@ -706,12 +706,56 @@ openbox_config = home / ".config/openbox/rc.xml"
 ADDED_KEYS = ("W-C-Left", "W-C-Right", "W-S-Left", "W-S-Right", "W-l", "C-A-t",
               "W-period", "W-semicolon", "W-v", "W-z", "W-Tab", "W-C-d", "W-C-F4", "W-w", "W-c",
               "W-C-t", "W-S-c", "W-S-t", "W-h", "W-C-l", "W-C-S-Left", "W-C-S-Right", "W-i", "W-s", "W-r", "W-x", "W-p",
-              "XF86AudioRaiseVolume", "XF86AudioLowerVolume", "XF86AudioMute", "XF86AudioMicMute")
+              "XF86AudioRaiseVolume", "XF86AudioLowerVolume", "XF86AudioMute", "XF86AudioMicMute",
+              # Tenus par xfsettingsd jusqu'à son retrait de la session (#839).
+              "C-A-l", "C-A-Delete", "C-A-f", "XF86Display", "XF86WWW", "XF86HomePage", "XF86Mail",
+              "A-F1", "A-F2", "A-F3", "C-A-Escape")
 # Raccourcis livrés autrefois en actions openbox simples (moitiés et quarts
 # fixes) : remplacés par l'ancrage et les bureaux virtuels façon Windows 11.
 # Un raccourci personnel (une commande Execute) n'est pas touché.
 REPLACED_KEYS = ("W-Up", "W-Down", "W-Left", "W-Right", "W-C-Left", "W-C-Right", "W-S-Left", "W-S-Right")
 OLD_SNAP_ACTIONS = {"Maximize", "UnmaximizeFull", "MoveResizeTo"}
+XFCE_MODIFIERS = {"Primary": "C", "Control": "C", "Ctrl": "C", "Alt": "A", "Super": "W", "Shift": "S", "Meta": "M", "Hyper": "H",
+                  "Mod4": "W", "Mod1": "A"}
+
+
+def openbox_key(accelerator):
+    """« <Primary><Alt>x » (GTK, canal d'XFCE) → « C-A-x » (openbox) ; None si illisible."""
+    modifiers = re.findall(r"<([^>]+)>", accelerator)
+    key = re.sub(r"<[^>]+>", "", accelerator).strip()
+    if not key or any(name not in XFCE_MODIFIERS for name in modifiers):
+        return None
+    order = "CAWSMH"
+    letters = sorted({XFCE_MODIFIERS[name] for name in modifiers}, key=order.index)
+    return "-".join(letters + [key])
+
+
+def personal_xfce_shortcuts(channel):
+    """Raccourcis personnels du canal xfce4-keyboard-shortcuts (ajoutés par
+    l'utilisateur, pas ceux d'XFCE ni de Winlux), en clés openbox."""
+    try:
+        root = ET.parse(channel).getroot()
+    except (ET.ParseError, OSError):
+        return {}
+    stock = {"xfdesktop --menu", "xkill", "exo-open --launch WebBrowser", "exo-open --launch MailReader"}
+    for key, (old, new) in XFCE_SHORTCUTS.items():
+        stock.update(value for value in (old, new) if value)
+    stock.update(PREVIOUS_SHORTCUTS.values())
+    found = {}
+    for commands in root.iter("property"):
+        if commands.get("name") != "commands":
+            continue
+        for group in commands:
+            if group.get("name") != "custom":
+                continue
+            for item in group:
+                command = (item.get("value") or "").strip()
+                key = openbox_key(item.get("name") or "")
+                if item.get("type") == "string" and command and key and command not in stock:
+                    found[key] = command
+    return found
+
+
 def migrate_openbox(openbox_config, default_rc):
     """Raccourcis et clics livrés par Winlux mis à jour dans un rc.xml existant."""
     if openbox_config.is_file():
@@ -770,6 +814,23 @@ def migrate_openbox(openbox_config, default_rc):
                     if binding.get("key") == "Super_L" and len(commands) == 1 and commands[0].text == "winlux-start-menu":
                         keyboard.remove(binding)
                         changed = True
+                # Raccourcis personnels gardés par xfsettingsd, qui ne fait plus
+                # partie de la session (#839) : repris une fois dans ce rc.xml,
+                # sans remplacer une touche déjà prise.
+                carried = openbox_config.with_name("winlux-raccourcis-xfce-repris")
+                if not carried.exists():
+                    channel = openbox_config.parent.parent / "xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml"
+                    keys = {binding.get("key") for binding in keyboard}
+                    for key, command in sorted(personal_xfce_shortcuts(channel).items()):
+                        if key in keys:
+                            continue
+                        binding = ET.SubElement(keyboard, f"{{{namespace}}}keybind", key=key)
+                        action = ET.SubElement(binding, f"{{{namespace}}}action", name="Execute")
+                        ET.SubElement(action, f"{{{namespace}}}command").text = command
+                        keys.add(key)
+                        changed = True
+                    try: carried.write_text("1\n")
+                    except OSError: pass
             # Le clic droit sur le bureau ouvrait toujours le menu d'Openbox, même sur
             # un fichier (ni Renommer ni Supprimer) et le bureau n'avait jamais le
             # clavier : remplacer la liaison livrée par celle d'aujourd'hui.

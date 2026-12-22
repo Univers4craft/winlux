@@ -87,6 +87,41 @@ with tempfile.TemporaryDirectory() as directory:
     ok(keys.get("<Super>p") == "mon-outil", "profil existant : un raccourci personnalisé est conservé")
     ok("Print" not in keys, "profil existant : Impr écran vers un programme absent retiré")
 
+# ── Raccourcis de xfsettingsd repris par openbox (#839) ───────────────────
+with tempfile.TemporaryDirectory() as directory:
+    home = Path(directory)
+    channel = home / ".config/xfce4/xfconf/xfce-perchannel-xml"
+    channel.mkdir(parents=True)
+    (channel / "xfce4-keyboard-shortcuts.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<channel name="xfce4-keyboard-shortcuts" version="1.0">'
+        '<property name="commands" type="empty"><property name="custom" type="empty">'
+        '<property name="&lt;Primary&gt;&lt;Alt&gt;m" type="string" value="mon-script --vite"/>'
+        '<property name="&lt;Super&gt;p" type="string" value="mon-outil"/>'
+        '<property name="&lt;Primary&gt;&lt;Alt&gt;l" type="string" value="xflock4"/>'
+        '<property name="override" type="bool" value="true"/></property></property></channel>\n')
+    native_config(home)
+    rc_path = home / ".config/openbox/rc.xml"
+
+    def bindings():
+        keyboard = ET.parse(rc_path).getroot().find(f"{OB}keyboard")
+        return [(item.get("key"), item.findtext(f"{OB}action/{OB}command")) for item in keyboard]
+    bound = dict(bindings())
+    for key, command in (("C-A-l", "winlux-lock now"), ("C-A-Delete", "winlux-system-tools tasks"),
+                         ("XF86Display", "winlux-shell-app settings 8"), ("XF86WWW", "winlux-browser")):
+        ok(bound.get(key) == command, f"sans xfsettingsd : {key} tenu par openbox ({bound.get(key)})")
+    ok(bound.get("C-A-m") == "mon-script --vite", "raccourci personnel d'XFCE repris dans openbox")
+    ok(bound.get("W-p") == "winlux-shell-app settings 8", "raccourci personnel sur une touche déjà prise : rc.xml gardé")
+    keyboard_tree = ET.parse(rc_path)
+    keyboard = keyboard_tree.getroot().find(f"{OB}keyboard")
+    for item in [item for item in keyboard if item.get("key") in ("C-A-l", "C-A-m")]:
+        keyboard.remove(item)
+    keyboard_tree.write(rc_path)
+    native_config(home)
+    bound = bindings()
+    ok(("C-A-l", "winlux-lock now") in bound, "compte existant : Ctrl+Alt+L ajouté au rc.xml")
+    ok(all(key != "C-A-m" for key, _ in bound), "raccourci personnel repris une seule fois (retiré ensuite : il ne revient pas)")
+    ok(len([key for key, _ in bound if key == "C-A-l"]) == 1, "pas de doublon")
+
 # ── Bureau : menu clic droit des fichiers et clavier (Ctrl+C/V, Suppr) ──────
 with tempfile.TemporaryDirectory() as directory:
     home = Path(directory)
