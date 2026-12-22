@@ -879,7 +879,10 @@ pub fn session_env(uid: u32) -> Option<Vec<(String, String)>> {
                     .then(|| (k.to_string(), v.to_string()))
             })
             .collect();
-        if env.iter().any(|(k, v)| k == "DBUS_SESSION_BUS_ADDRESS" && !v.is_empty()) {
+        if env
+            .iter()
+            .any(|(k, v)| k == "DBUS_SESSION_BUS_ADDRESS" && !v.is_empty())
+        {
             let has_display = env.iter().any(|(k, _)| k == "DISPLAY");
             if has_display {
                 return Some(env);
