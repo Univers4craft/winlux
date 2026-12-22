@@ -154,6 +154,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] test-all.sh : chaque étape attend que la mémoire qu'elle demande et le processeur soient libres (5 min au plus), et note son pic mémoire (#991).
 - [x] Release et Base APT : « Autoriser KVM » ne tombe plus dans un conteneur sans udevd (302, renfort avec /dev/kvm) ; le périphérique est ouvert directement (#951).
 - [x] test-live-iso-qemu.sh : démarrage des ISO sous KVM quand le runner l'offre, TCG sinon (#979).
 - [x] Release : sans gh (runners Forgejo), le test de mise à jour est ignoré au lieu de faire tomber le job (#982).
