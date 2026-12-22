@@ -124,6 +124,7 @@ fn measure_owner_drawn(owner: usize, it: &Item) -> Option<(i32, i32)> {
     (w > 0 || h > 0).then_some((w, h))
 }
 
+#[cfg(test)]
 fn layout(items: &[Item]) -> (i32, i32, Vec<(i32, i32)>) {
     layout_for(items, 0)
 }
