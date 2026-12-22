@@ -5440,22 +5440,40 @@ mod tests {
                 assert_eq!(ok, 0, "connexion refusée");
             }
             let mut data = [0u8; 16];
-            let mut buf = WsaBuf { len: 16, buf: data.as_mut_ptr() };
+            let mut buf = WsaBuf {
+                len: 16,
+                buf: data.as_mut_ptr(),
+            };
             let ov2 = new_overlapped();
             let (mut n, mut fl) = (0u32, 0u32);
-            let r = wsa_recv(cli, &mut buf, 1, &mut n, &mut fl, &*ov2 as *const _ as usize, 0);
+            let r = wsa_recv(
+                cli,
+                &mut buf,
+                1,
+                &mut n,
+                &mut fl,
+                &*ov2 as *const _ as usize,
+                0,
+            );
             assert_eq!((r, wsa_get_last_error()), (SOCKET_ERROR, 10057));
             let (mut b, mut k) = (0u32, 0usize);
             let mut o = std::ptr::null_mut();
-            let got = crate::dlls::kernel32::get_queued_completion_status(port, &mut b, &mut k, &mut o, 200);
+            let got = crate::dlls::kernel32::get_queued_completion_status(
+                port, &mut b, &mut k, &mut o, 200,
+            );
             assert!(got == 0 && o.is_null(), "aucun paquet ne doit suivre");
             // DisconnectEx non plus (Dart ferme la socket sur cet échec).
             let disconnect = overlapped::disconnect_ex;
             let ov3 = new_overlapped();
             assert_eq!(disconnect(cli, &*ov3 as *const _ as usize, 0, 0), 0);
             assert_eq!(wsa_get_last_error(), 10057);
-            let got = crate::dlls::kernel32::get_queued_completion_status(port, &mut b, &mut k, &mut o, 200);
-            assert!(got == 0 && o.is_null(), "DisconnectEx refusé : aucun paquet");
+            let got = crate::dlls::kernel32::get_queued_completion_status(
+                port, &mut b, &mut k, &mut o, 200,
+            );
+            assert!(
+                got == 0 && o.is_null(),
+                "DisconnectEx refusé : aucun paquet"
+            );
             closesocket(cli);
             crate::dlls::kernel32::close_handle(port);
         }

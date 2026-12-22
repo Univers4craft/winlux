@@ -401,7 +401,13 @@ pub(super) fn stream_never_connected(fd: i32) -> bool {
         let mut len = std::mem::size_of::<i32>() as libc::socklen_t;
         // SAFETY : sortie locale de la bonne taille.
         let r = unsafe {
-            libc::getsockopt(fd, libc::SOL_SOCKET, name, (&mut v as *mut i32).cast(), &mut len)
+            libc::getsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                name,
+                (&mut v as *mut i32).cast(),
+                &mut len,
+            )
         };
         (r == 0).then_some(v)
     };
@@ -412,7 +418,11 @@ pub(super) fn stream_never_connected(fd: i32) -> bool {
     let mut addr: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
     let mut len = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
     let r = unsafe {
-        libc::getpeername(fd, (&mut addr as *mut libc::sockaddr_storage).cast(), &mut len)
+        libc::getpeername(
+            fd,
+            (&mut addr as *mut libc::sockaddr_storage).cast(),
+            &mut len,
+        )
     };
     r != 0 && errno() == libc::ENOTCONN
 }
