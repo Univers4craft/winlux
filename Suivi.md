@@ -167,6 +167,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [ ] Direct3D, suite de #92 : shaders DXBC/DXIL, profondeur et alias de ressources placées en D3D12, décodage matériel Media Foundation, codecs DXVA2 autres que H.264, validation sur vrai GPU (#137).
 - [ ] Chasse aux défauts de l'OS lui-même en VM (20/12/2026, hors programmes .exe) : bureau, barre, Démarrer, Explorateur, verrouillage, arrêt, mises à jour, notifications, outils. Installateur : UUID lus par udev et blkid patient (#759), page d'erreur qui n'affiche plus ✓ ni « Redémarrer » (#760), `scripts/test-installer-blkid.py`.
 
+- [x] Installer: the expected first « target is busy » umount failure, repaired by the retry, no longer appears in the log right before « success »; it is printed only when every attempt fails (Forgejo #823).
+
 ## DÉJÀ FAIT
 
 - [x] CI : installation MinGW bornée à 8 min par essai, trois essais, au lieu d'un job bloqué une heure par un miroir lent (Forgejo #1020).
