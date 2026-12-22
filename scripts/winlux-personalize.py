@@ -137,16 +137,19 @@ def panel_css(dark,accent,floating=False):
         # est peint, arrondi sur les quatre coins (rayon compté depuis le
         # bord extérieur : marge + FLOAT_RADIUS). picom rend le reste
         # transparent. Les greffons externes (genmon) ont leur propre fenêtre,
-        # aussi haute que la barre : même bordure transparente en haut et en
-        # bas, pour qu'ils ne débordent pas de la capsule. Les boutons
-        # gardent la même marge (survol et repères dans la capsule).
+        # posée dans celle du panneau : un vide transparent y perce un trou
+        # jusqu'au bureau. xfce4-panel 4.20 peint sa fenêtre jusqu'au bord de
+        # l'écran ; un vide sous les seuls greffons externes crénelait le bas
+        # de la capsule (#70). Leur fenêtre est donc peinte sur toute sa
+        # hauteur, avec le trait du bas de la capsule. Les boutons gardent la
+        # même marge (survol et repères dans la capsule).
         top,side,bottom=FLOAT_MARGIN
         css+=(f"#XfcePanelWindow.xfce4-panel {{background-color:{bar}; background-image:none; background-clip:padding-box; "
               f"border-style:solid; border-color:transparent; border-width:{top}px {side}px {bottom}px {side}px; "
               f"border-radius:{FLOAT_RADIUS+side}px / {FLOAT_RADIUS+top}px {FLOAT_RADIUS+top}px {FLOAT_RADIUS+bottom}px {FLOAT_RADIUS+bottom}px; "
               f"box-shadow:inset 0 0 0 1px {line};}} "
               f"#XfcePanelWindowWrapper.xfce4-panel {{background-color:{bar}; background-image:none; background-clip:padding-box; "
-              f"border-style:solid; border-color:transparent; border-width:{top}px 0 {bottom}px 0; border-radius:0;}} "
+              f"border:none; border-radius:0; box-shadow:inset 0 -1px 0 {line};}} "
               f".xfce4-panel button {{margin-top:{top}px; margin-bottom:{bottom}px;}} ")
     else:
         css+="#XfcePanelWindowWrapper.xfce4-panel {border:none;} "
