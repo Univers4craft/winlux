@@ -172,6 +172,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Installer: the expected first « target is busy » umount failure, repaired by the retry, no longer appears in the log right before « success »; it is printed only when every attempt fails (Forgejo #823).
 - [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Explorateur, filtres de Récent en boutons à coins arrondis au lieu de pastilles ovales (Forgejo #787).
 
+- [x] Start: « Mise à jour OS » gets its own icon (green circular arrow) instead of the Settings gear, and added catalogues such as Flathub a parcel icon instead of the Store arrow (Forgejo #773).
+
 ## DÉJÀ FAIT
 
 - [x] Test du volume en direct : la commande part sur le rapport -progress de ffmpeg, plus sur un délai fixe (Forgejo #1066).
