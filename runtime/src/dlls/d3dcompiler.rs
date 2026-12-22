@@ -160,7 +160,10 @@ unsafe fn read_defines_as(p: *const c_void, x86: bool) -> Vec<(String, String)> 
             } else {
                 unsafe { crate::dlls::cstr(def as usize as *const u8) }
             };
-            out.push((unsafe { crate::dlls::cstr(name as usize as *const u8) }, def));
+            out.push((
+                unsafe { crate::dlls::cstr(name as usize as *const u8) },
+                def,
+            ));
             m = unsafe { m.add(1) };
         }
         return out;

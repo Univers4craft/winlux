@@ -2114,7 +2114,22 @@ pub(super) fn api_kinds(dll: &str, func: &str) -> Option<(&'static [A], Option<&
             k!(I, I, I, I, I, I, I, I, I, Out(&ID3DBLOB), Out(&ID3DBLOB))
         }
         ("d3dcompiler_47", "D3DCompile2") => {
-            k!(I, I, I, I, I, I, I, I, I, I, I, I, Out(&ID3DBLOB), Out(&ID3DBLOB))
+            k!(
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                Out(&ID3DBLOB),
+                Out(&ID3DBLOB)
+            )
         }
         ("d3dcompiler_47", "D3DCompileFromFile") => {
             k!(I, I, I, I, I, I, I, Out(&ID3DBLOB), Out(&ID3DBLOB))
