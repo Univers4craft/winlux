@@ -382,6 +382,10 @@ namespace System.Windows.Forms
 
         public static bool RenderWithVisualStyles { get { return s_styles; } }
 
+        // Learn : les formulaires ouverts de l'application (#167, KeePass
+        // y cherche sa fenêtre du dessus) ; une copie à l'instant de l'appel.
+        public static FormCollection OpenForms { get { return new FormCollection(Form.Ouvertes()); } }
+
         // Styles visuels : nos contrôles sont toujours dessinés par le thème
         // de Winlux ; l'appel ne fait que le noter (Learn : à appeler avant
         // toute fenêtre).
@@ -1173,6 +1177,31 @@ namespace System.Windows.Forms
     }
 
     // ── Form ──
+
+    // Learn : collection en lecture seule des formulaires ouverts, indexée
+    // par position ou par nom (Control.Name), null si le nom est inconnu.
+    public class FormCollection : System.Collections.ReadOnlyCollectionBase
+    {
+        internal FormCollection(Form[] formes)
+        {
+            foreach (Form f in formes) InnerList.Add(f);
+        }
+
+        public FormCollection() { }
+
+        public virtual Form this[int index] { get { return (Form)InnerList[index]; } }
+
+        public virtual Form this[string name]
+        {
+            get
+            {
+                if (name == null) return null;
+                foreach (Form f in InnerList)
+                    if (string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) return f;
+                return null;
+            }
+        }
+    }
 
     public class Form : ContainerControl
     {
