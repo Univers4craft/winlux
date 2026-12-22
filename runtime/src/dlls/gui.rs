@@ -5618,6 +5618,12 @@ fn top_level_window(hwnd: usize) -> usize {
 pub fn def_window_proc(hwnd: usize, message: u32, wparam: usize, lparam: isize) -> isize {
     crate::dlls::pointer::on_default(message);
     match message {
+        // WM_WINDOWPOSCHANGING : la taille demandée est soumise aux bornes
+        // que la fenêtre donne dans WM_GETMINMAXINFO (#1093).
+        0x0046 => {
+            unsafe { crate::dlls::user32::window_pos_changing_default(hwnd, lparam) };
+            0
+        }
         // WM_WINDOWPOSCHANGED : WM_MOVE et WM_SIZE du SetWindowPos en cours
         // (#2044).
         0x0047 => {
