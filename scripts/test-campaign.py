@@ -127,7 +127,10 @@ with tempfile.TemporaryDirectory() as directory:
     ok(keys.get("W-F10") == "winlux-desktop-menu"
        and contexts["Root"].findtext(f"{OB}mousebind/{OB}action/{OB}menu") == "winlux-desktop-menu",
        "profil existant : Windows + F10 et la racine ouvrent le menu du bureau traduit (#787)")
-    for lang, word in (("en", "Open Explorer"), ("es", "Abrir Explorer"), ("de", "Explorer öffnen"), ("fr", "Ouvrir Explorer")):
+    ok(all(line.startswith(("Name=Explorateur de fichiers", "Name[en]=File Explorer", "Name[de]=Datei-Explorer", "Name[es]=Explorador de archivos"))
+           for d in ("applications", "helpers") for line in (NATIVE / d / "winlux-explorer.desktop").read_text(encoding="utf-8").splitlines() if line.startswith("Name")),
+       "Démarrer nomme l’Explorateur comme sa fenêtre (#769)")
+    for lang, word in (("en", "Open File Explorer"), ("es", "Abrir el Explorador de archivos"), ("de", "Datei-Explorer öffnen"), ("fr", "Ouvrir l’Explorateur de fichiers")):
         menu = subprocess.run([sys.executable, str(SCRIPTS / "winlux-run.py"), "desktop-menu"], capture_output=True, text=True,
                               env={**os.environ, "WINLUX_LANG": lang}).stdout
         ok(word in menu and "<openbox_pipe_menu>" in menu, f"menu du bureau en {lang} (#787)")
