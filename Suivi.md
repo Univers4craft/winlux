@@ -29,6 +29,7 @@
 
 - [x] `/root` is private again (#228): the image created it 0755 with `mkdir -p`, so every account could list root's files. The build sets 0700 and `BASE_MODES` (version 4) fixes installed systems at the next boot after the update. Found in the VM stress run (security part). Test: `scripts/test-su-sudo.py`.
 - [x] Own wording for the administrator permission window (#226): `winlux-uac` no longer reuses the sentences and the feature name of the Windows prompt (AGENTS.md, clean room, "Texts"); new French source and en/es/de translations, buttons "Autoriser"/"Refuser". Test: `scripts/test-uac.py`.
+- [x] A rollback the person asked for is no longer reported as a desktop failure (#231): after `winlux-update --rollback`, the listing and the Update page said the version was removed because "the desktop did not start". The rollback reason (`manual`) now picks its own wording, in four languages. Test: `scripts/test-update-guard.py`.
 ### État actuel
 
 - [x] Installed-disk boot menu entries are read-only (Forgejo #237, found by the 2026-12-19 VM campaign): pressing `e` let anyone add `init=/bin/sh` to the kernel line and get a root shell. `set superusers` names an account with no password, so the entry editor and the GRUB console refuse everyone, and `--unrestricted` keeps every entry bootable. Written by the installer, `install.sh` and Reset this PC; `winlux-boot-menu.sh` locks existing installs unless `/etc/winlux/grub-unlocked` exists. Checked in the test VM (editor and console refused, desktop boots). Test: `scripts/test-grub-locked.py`.
