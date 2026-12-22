@@ -1142,8 +1142,28 @@ unsafe extern "win64" fn not_in_process2(_a: usize, out: *mut *mut c_void) -> i3
     E_NOTIMPL
 }
 
+/// ILFindLastID (Learn, shlobj_core.h) : dernier SHITEMID non vide de la
+/// liste, ou la liste elle-même si elle est vide (#441, Everything). Chaque
+/// élément commence par sa taille sur 16 bits ; une taille nulle termine.
+unsafe extern "win64" fn il_find_last_id(pidl: *const u8) -> *const u8 {
+    if pidl.is_null() {
+        return pidl;
+    }
+    let mut last = pidl;
+    let mut cur = pidl;
+    loop {
+        let cb = std::ptr::read_unaligned(cur as *const u16) as usize;
+        if cb == 0 {
+            return last;
+        }
+        last = cur;
+        cur = cur.add(cb);
+    }
+}
+
 pub fn exports() -> Exports {
     let mut m = crate::exports! {
+        "ILFindLastID" => fn il_find_last_id,
         "SHParseDisplayName" => fn sh_parse_display_name,
         "SHILCreateFromPath" => fn sh_il_create_from_path,
         "SHGetFolderLocation" => fn sh_get_folder_location,
@@ -1273,5 +1293,20 @@ mod tests {
         let k = key(&FMTID_STORAGE, 12);
         assert_eq!(&k[..4], &0xB725_F130u32.to_le_bytes());
         assert_eq!(&k[16..], &12u32.to_le_bytes());
+    }
+}
+
+#[cfg(test)]
+mod il_find_last_id_tests {
+    /// #441 : dernier élément d'une liste de deux, liste vide, NULL.
+    #[test]
+    fn dernier_element() {
+        let list: [u8; 9] = [4, 0, 0xAA, 0xBB, 3, 0, 0xCC, 0, 0];
+        let p = list.as_ptr();
+        unsafe {
+            assert_eq!(super::il_find_last_id(p), p.add(4));
+            assert_eq!(super::il_find_last_id(p.add(7)), p.add(7));
+            assert!(super::il_find_last_id(std::ptr::null()).is_null());
+        }
     }
 }
