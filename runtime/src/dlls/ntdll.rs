@@ -94,7 +94,16 @@ pub unsafe extern "win64" fn rtl_convert_device_family_info_to_string(
 }
 
 pub extern "win64" fn rtl_nt_status_to_dos_error(status: i32) -> u32 {
-    match status as u32 {
+    // Facilité FACILITY_NTWIN32 (7) : le champ code est une erreur Win32
+    // ([MS-ERREF] 2.3). libuv range ainsi l'erreur d'un ReadFile bloquant
+    // (0xC007006D pour ERROR_BROKEN_PIPE) et la relit par cette fonction ;
+    // sans ce cas, VSCodium voyait « read UNKNOWN » au lieu d'une fin de
+    // fichier (#739).
+    let s = status as u32;
+    if s >> 30 != 0 && (s >> 16) & 0x0FFF == 7 {
+        return s & 0xFFFF;
+    }
+    match s {
         0 => 0,
         0x0000_0102 => 258,   // WAIT_TIMEOUT
         0xC000_0005 => 998,   // STATUS_ACCESS_VIOLATION → ERROR_NOACCESS
@@ -3993,5 +4002,19 @@ mod tests_famille_appareil_2222 {
         assert_eq!(fam[15], 0);
         assert_eq!(String::from_utf16_lossy(&forme[..7]), "Unknown");
         assert_eq!(forme[7], 0);
+    }
+}
+
+#[cfg(test)]
+mod tests_facilite_win32_739 {
+    use super::rtl_nt_status_to_dos_error as f;
+
+    #[test]
+    fn statut_de_facilite_win32_rend_l_erreur_win32() {
+        assert_eq!(f(0xC007_006Du32 as i32), 109); // ERROR_BROKEN_PIPE
+        assert_eq!(f(0xC007_00E8u32 as i32), 232); // ERROR_NO_DATA
+        assert_eq!(f(0x8007_0005u32 as i32), 5);
+        assert_eq!(f(0xC000_014Bu32 as i32), 109);
+        assert_eq!(f(0x0007_006D), 317); // pas une erreur : inconnu
     }
 }

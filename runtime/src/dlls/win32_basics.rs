@@ -1165,6 +1165,11 @@ pub unsafe extern "win64" fn enum_display_settings_ex_w(
 }
 
 /// EnumDisplayDevicesW : un seul adaptateur, « \\.\DISPLAY1 », actif et principal.
+/// Taille complète de DISPLAY_DEVICEW, et taille minimale acceptée
+/// (jusqu'à StateFlags compris).
+const DISPLAY_DEVICE_SIZE: usize = 840;
+const DISPLAY_DEVICE_MIN: usize = 328;
+
 pub unsafe extern "win64" fn enum_display_devices_w(
     device: *const u16,
     index: u32,
@@ -1175,11 +1180,21 @@ pub unsafe extern "win64" fn enum_display_devices_w(
         return 0;
     }
     // DISPLAY_DEVICEW : cb, DeviceName[32], DeviceString[128], StateFlags,
-    // DeviceID[128], DeviceKey[128] (840 octets).
-    std::ptr::write_bytes(out.add(4), 0, 836);
+    // DeviceID[128], DeviceKey[128] (840 octets). Learn : l'appelant met
+    // dans `cb` la taille de sa structure ; rien n'est écrit au-delà. Une
+    // structure qui n'atteint pas StateFlags est refusée.
+    let cb = (std::ptr::read_unaligned(out as *const u32) as usize).min(DISPLAY_DEVICE_SIZE);
+    if cb < DISPLAY_DEVICE_MIN {
+        return 0;
+    }
+    std::ptr::write_bytes(out.add(4), 0, cb - 4);
     let put = |off: usize, s: &str| {
-        for (i, c) in s.encode_utf16().take(127).enumerate() {
-            std::ptr::write_unaligned(out.add(off + i * 2) as *mut u16, c);
+        // Champs de 32 ou 128 caractères, zéro final gardé.
+        let cap = if off == 4 { 31 } else { 127 };
+        for (i, c) in s.encode_utf16().take(cap).enumerate() {
+            if off + i * 2 + 2 <= cb {
+                std::ptr::write_unaligned(out.add(off + i * 2) as *mut u16, c);
+            }
         }
     };
     if device.is_null() {
@@ -2448,5 +2463,47 @@ mod tests {
             unsafe { update_layered_window_indirect(0xDEAD_0000, std::ptr::null()) },
             0
         );
+    }
+}
+
+#[cfg(test)]
+mod enum_display_devices_tests {
+    use super::*;
+
+    /// #393 : une structure plus courte que DISPLAY_DEVICEW n'est remplie
+    /// que jusqu'à `cb`.
+    #[test]
+    fn rien_au_dela_de_cb() {
+        let mut buf = [0xEEu8; 900];
+        buf[..4].copy_from_slice(&424u32.to_le_bytes());
+        unsafe {
+            assert_eq!(
+                enum_display_devices_w(std::ptr::null(), 0, buf.as_mut_ptr(), 0),
+                1
+            );
+        }
+        assert!(buf[424..].iter().all(|&b| b == 0xEE), "écrit au-delà de cb");
+        assert_eq!(u16::from_le_bytes([buf[4], buf[5]]), b'\\' as u16);
+        assert_eq!(u32::from_le_bytes(buf[324..328].try_into().unwrap()), 0x5);
+        // Trop courte pour StateFlags : refusée, rien d'écrit.
+        let mut petit = [0xEEu8; 100];
+        petit[..4].copy_from_slice(&100u32.to_le_bytes());
+        unsafe {
+            assert_eq!(
+                enum_display_devices_w(std::ptr::null(), 0, petit.as_mut_ptr(), 0),
+                0
+            );
+        }
+        assert!(petit[4..].iter().all(|&b| b == 0xEE));
+        // Structure complète : 840 octets, pas un de plus.
+        let mut plein = [0xEEu8; 900];
+        plein[..4].copy_from_slice(&840u32.to_le_bytes());
+        unsafe {
+            assert_eq!(
+                enum_display_devices_w(std::ptr::null(), 0, plein.as_mut_ptr(), 0),
+                1
+            );
+        }
+        assert!(plein[840..].iter().all(|&b| b == 0xEE));
     }
 }

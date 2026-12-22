@@ -106,6 +106,8 @@ _TR = {
     'Installation automatique suspendue : ': ('Automatic installation paused: ', 'Instalación automática suspendida: ', 'Automatische Installation ausgesetzt: '),
     'Version écartée (le bureau n’a pas démarré) : ': ('Version set aside (the desktop did not start): ', 'Versión descartada (el escritorio no se inició): ', 'Version zurückgestellt (Desktop startete nicht): '),
     'Version restaurée automatiquement : ': ('Version restored automatically: ', 'Versión restaurada automáticamente: ', 'Automatisch wiederhergestellte Version: '),
+    'Version retirée à votre demande : ': ('Version removed at your request: ', 'Versión retirada a petición suya: ', 'Auf Ihren Wunsch entfernte Version: '),
+    'Version remise en place : ': ('Version put back: ', 'Versión restablecida: ', 'Wieder eingesetzte Version: '),
     'Validation au prochain démarrage du bureau : ': ('Confirmed at the next desktop start: ', 'Se confirmará en el próximo inicio del escritorio: ', 'Wird beim nächsten Desktopstart bestätigt: '),
     'Point de restauration avant mise à jour : ': ('Restore point before update: ', 'Punto de restauración antes de actualizar: ', 'Wiederherstellungspunkt vor dem Update: '),
     'Version précédente conservée : ': ('Previous version kept: ', 'Versión anterior conservada: ', 'Vorherige Version aufbewahrt: '),
@@ -581,7 +583,8 @@ UPDATE_PREFIXES = ("Version installée : ", "Version disponible : ", "Action en 
                    "Composants : ", "Taille à télécharger : ", "Taille décompressée : ",
                    "Action après installation : ", "Echec de la mise à jour : ",
                    "Installation automatique suspendue : ", "Version écartée (le bureau n’a pas démarré) : ",
-                   "Version restaurée automatiquement : ", "Validation au prochain démarrage du bureau : ",
+                   "Version restaurée automatiquement : ", "Version retirée à votre demande : ",
+                   "Version remise en place : ", "Validation au prochain démarrage du bureau : ",
                    "Point de restauration avant mise à jour : ", "Version précédente conservée : ")
 PREVIOUS_PACKAGE = "/var/cache/winlux/previous.deb"
 UPDATE_ACTIONS = ("update-apply", "update-rollback")

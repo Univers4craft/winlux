@@ -1927,7 +1927,7 @@ def _gtk():
 
 
 def open_url(url):
-    for opener in ("xdg-open", "exo-open"):
+    for opener in ("xdg-open",):
         path = shutil.which(opener)
         if path:
             try:

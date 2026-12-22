@@ -342,6 +342,33 @@ grep -qx 'overlay_hotkey=alt-f12' "$work/root/run/winlux/control.txt"
 control overlay-off
 grep -qx 'OVERLAY_ENABLED=0' "$work/root/etc/winlux/overlay.conf"
 if control overlay-key-f13; then echo 'ERROR: unknown overlay hotkey accepted' >&2; exit 1; fi
+# Relevés en lecture seule ouverts par les pages des Paramètres (#780) :
+# ni « Opération terminée. » ni journal d'action écrasé, même en échec.
+cat > "$work/bin/winlux-share" <<'MOCK'
+#!/bin/sh
+echo "share $*"
+test "${WINLUX_TEST_SHARE_FAIL:-0}" != 1
+MOCK
+chmod +x "$work/bin/winlux-share"
+control overlay-off
+test "$(cat "$work/root/run/winlux/action.txt")" = 'Opération terminée.'
+printf 'dernier journal\n' > "$work/root/run/winlux/action.log"
+printf 'avant\n' > "$work/root/run/winlux/action.txt"
+control share-status
+test "$(cat "$work/root/run/winlux/action.txt")" = avant
+grep -qx 'dernier journal' "$work/root/run/winlux/action.log"
+grep -qx 'share status' "$work/root/run/winlux/probe.log"
+if WINLUX_TEST_SHARE_FAIL=1 control share-status; then echo 'ERROR: failed probe reported success' >&2; exit 1; fi
+test "$(cat "$work/root/run/winlux/action.txt")" = avant
+# Page Sauvegarde : le relevé des disques (backup-drives) est muet lui aussi.
+cat > "$work/bin/winlux-backup" <<'MOCK'
+#!/bin/sh
+echo "backup $*"
+MOCK
+chmod +x "$work/bin/winlux-backup"
+control backup-drives
+test "$(cat "$work/root/run/winlux/action.txt")" = avant
+grep -qx 'backup drives' "$work/root/run/winlux/probe.log"
 # winlux-prime-run : exporte uniquement des variables sûres, puis exécute.
 cat > "$work/bin/winlux" <<'MOCK'
 #!/bin/sh
