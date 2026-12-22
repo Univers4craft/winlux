@@ -6043,11 +6043,19 @@ class InstallerApp(Gtk.Application):
     def unmount_verified(self, mountpoint):
         """Vrai quand le système de fichiers est démonté, ou au moins figé sur
         le disque (lecture seule, ou fsfreeze qui écrit tout le journal)."""
+        # Un premier échec « la cible est active » est attendu (programme
+        # lancé dans le chroot) et réparé ci-dessous : ne l'écrire dans le
+        # journal que si toutes les tentatives échouent (#823).
+        errors = []
         for attempt in range(3):
-            if subprocess.run(["umount", mountpoint], timeout=120).returncode == 0:
+            result = subprocess.run(["umount", mountpoint], capture_output=True, text=True, timeout=120)
+            if result.returncode == 0:
                 return True
+            errors.append((result.stderr or "").strip())
             self.stop_processes_under(mountpoint)
             subprocess.run(["sync"], timeout=300)
+        for line in filter(None, errors):
+            print(line, file=sys.stderr)
         if subprocess.run(["mount", "-o", "remount,ro", mountpoint], timeout=120).returncode == 0:
             subprocess.run(["umount", "-l", mountpoint], timeout=60)
             return True
