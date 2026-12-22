@@ -1716,6 +1716,42 @@ fn cmd_bounds(cmd: &DrawCmd) -> Option<Rect> {
     })
 }
 
+/// Retire de `content` les commandes antérieures à `new_start` qu'une
+/// commande opaque ajoutée depuis (image copiée, rectangle plein) recouvre
+/// entièrement : rejouées, elles seraient aussitôt repeintes. Qt (OBS
+/// Studio) recopie sa zone modifiée à chaque image par GetDC + BitBlt ;
+/// sans ce tri, la liste gardait chaque image des vumètres et la mémoire
+/// grossissait d'environ 4 Mo par seconde (#912).
+pub fn prune_covered(content: &mut Vec<DrawCmd>, new_start: usize) {
+    let new_start = new_start.min(content.len());
+    let covers: Vec<Rect> = content[new_start..]
+        .iter()
+        .filter_map(|c| match c {
+            DrawCmd::Bitmap {
+                rect,
+                rop: RasterOp::Copy,
+                ..
+            }
+            | DrawCmd::FillRect { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .filter(|r| r.right > r.left && r.bottom > r.top)
+        .collect();
+    if covers.is_empty() || new_start == 0 {
+        return;
+    }
+    let inside = |b: &Rect, r: &Rect| {
+        b.left >= r.left && b.top >= r.top && b.right <= r.right && b.bottom <= r.bottom
+    };
+    let mut index = 0;
+    content.retain(|c| {
+        let keep = index >= new_start
+            || !cmd_bounds(c).is_some_and(|b| covers.iter().any(|r| inside(&b, r)));
+        index += 1;
+        keep
+    });
+}
+
 /// Applique une zone de découpage à une commande : les remplissages et
 /// cadres sont coupés exactement, le reste est gardé s'il touche la zone et
 /// écarté sinon (approximation suffisante pour le texte des terminaux et
@@ -8171,5 +8207,70 @@ mod tests_survol {
         }];
         assert!(hover_tick(&mut list, (0, 0), t0 + Duration::from_secs(1), over).is_empty());
         assert!(list.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod prune_covered_tests {
+    use super::*;
+
+    fn image(l: i32, t: i32, r: i32, b: i32) -> DrawCmd {
+        DrawCmd::Bitmap {
+            rect: Rect {
+                left: l,
+                top: t,
+                right: r,
+                bottom: b,
+            },
+            pixels: vec![0; ((r - l) * (b - t)) as usize],
+            rop: RasterOp::Copy,
+        }
+    }
+
+    #[test]
+    fn a_repainted_area_keeps_only_its_last_image() {
+        let mut content = vec![image(0, 0, 100, 100)];
+        for _ in 0..1000 {
+            let start = content.len();
+            content.push(image(10, 10, 40, 40));
+            prune_covered(&mut content, start);
+        }
+        // Le fond entier, puis la dernière image de la zone repeinte.
+        assert_eq!(content.len(), 2);
+    }
+
+    #[test]
+    fn partly_covered_and_non_opaque_commands_stay() {
+        let mut content = vec![
+            image(0, 0, 50, 50),
+            DrawCmd::Bitmap {
+                rect: Rect {
+                    left: 5,
+                    top: 5,
+                    right: 10,
+                    bottom: 10,
+                },
+                pixels: vec![0; 25],
+                rop: RasterOp::Xor,
+            },
+        ];
+        let start = content.len();
+        content.push(image(0, 0, 30, 30));
+        prune_covered(&mut content, start);
+        // Le XOR (5..10) est sous l'image : retiré ; le fond 50×50 déborde : gardé.
+        assert_eq!(content.len(), 2);
+        let start = content.len();
+        content.push(DrawCmd::Bitmap {
+            rect: Rect {
+                left: 0,
+                top: 0,
+                right: 60,
+                bottom: 60,
+            },
+            pixels: vec![0; 3600],
+            rop: RasterOp::Xor,
+        });
+        prune_covered(&mut content, start);
+        assert_eq!(content.len(), 3);
     }
 }
