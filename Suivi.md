@@ -28,6 +28,7 @@
 
 
 - [x] `/root` is private again (#228): the image created it 0755 with `mkdir -p`, so every account could list root's files. The build sets 0700 and `BASE_MODES` (version 4) fixes installed systems at the next boot after the update. Found in the VM stress run (security part). Test: `scripts/test-su-sudo.py`.
+- [x] Own wording for the administrator permission window (#226): `winlux-uac` no longer reuses the sentences and the feature name of the Windows prompt (AGENTS.md, clean room, "Texts"); new French source and en/es/de translations, buttons "Autoriser"/"Refuser". Test: `scripts/test-uac.py`.
 ### État actuel
 
 - [x] Installed-disk boot menu entries are read-only (Forgejo #237, found by the 2026-12-19 VM campaign): pressing `e` let anyone add `init=/bin/sh` to the kernel line and get a root shell. `set superusers` names an account with no password, so the entry editor and the GRUB console refuse everyone, and `--unrestricted` keeps every entry bootable. Written by the installer, `install.sh` and Reset this PC; `winlux-boot-menu.sh` locks existing installs unless `/etc/winlux/grub-unlocked` exists. Checked in the test VM (editor and console refused, desktop boots). Test: `scripts/test-grub-locked.py`.
@@ -154,6 +155,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Test __dllonexit : vérifie qu'aucune de ses fonctions n'est dans la liste du processus, au lieu de sa longueur partagée (Forgejo #1012).
 - [x] Release et Base APT : « Autoriser KVM » ne tombe plus dans un conteneur sans udevd (302, renfort avec /dev/kvm) ; le périphérique est ouvert directement (#951).
 - [x] test-live-iso-qemu.sh : démarrage des ISO sous KVM quand le runner l'offre, TCG sinon (#979).
 - [x] Release : sans gh (runners Forgejo), le test de mise à jour est ignoré au lieu de faire tomber le job (#982).
@@ -164,8 +166,10 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Test write_watch : jusqu'à 10 essais quand le noyau remarque des pages comme écrites sur une machine chargée (#860).
 - [x] test-window-performance.py : openbox tué s'il ne s'arrête pas en 5 s, au lieu de faire échouer un test réussi (#855).
 - [x] CI : les paquets « [light] » partent sur les exécutants d'appoint (CI_RUNNER_LIGHT) (#931).
+- [x] Fenêtres : une image recopiée hors WM_PAINT (GetDC + BitBlt) retire de la liste rejouée les dessins qu'elle recouvre entièrement ; OBS Studio (Qt) n'y empile plus chaque image de ses vumètres, sa mémoire reste stable (~458 Mo) au lieu de grossir de ~4 Mo/s jusqu'à l'arrêt forcé (#912).
 - [x] Suite du 302 : la compilation passe par le limiteur commun `/opt/compil/rustc-verrou` (au plus 3 compilations de winlux à la fois sur le 302) (#721).
 - [x] test-sessions.sh : attente bornée du faux serveur X et du bureau d'alice au lieu d'un délai fixe, qui échouait sur le 302 chargé (#778).
+- [x] Folder watching: clippy fixes in dirwatch.rs : clippy -D warnings vert (Forgejo #1001, PR 743).
 - [x] Suite du 302 : attente de mémoire portée de 30 min à 2 h (#701), pour que plusieurs paquets testés en même temps se passent la main au lieu d'échouer.
 - [x] CI Forgejo : installation.yml, site.yml et wiki.yml suivent aussi `CI_RUNNER` pour leurs jobs ubuntu-latest, comme ci.yml (#544) ; sur GitHub, rien ne change.
 - [x] Test unitaire `codes_d_erreur_des_tubes` instable : il attend que le raccrochage du client soit visible avant de vérifier le code de PeekNamedPipe ; un autre test qui fork sans exec gardait une copie du bout client (#657).
@@ -187,6 +191,10 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Passe de tests du 18/12/2026 sur le Forgejo local : une palette d'outils sans `WS_THICKFRAME` recevait de `AdjustWindowRectEx` le cadre d'une palette redimensionnable (poignée comprise), zone client 4 px trop haute ; nouveau genre `FRAME_TOOL_FIXED` (#3466). Test des notifications nouvelles qui échouait toujours à cause du nom de son dossier temporaire (#3467). Test `chemin_d_un_autre_processus` sûr dans un conteneur où le processus 1 est au même compte (#3468). Restent ouverts : corruption du tas des tests unitaires sur 40 cœurs (#3469), fond animé sous charge (#3470).
 - [x] Tests sur le Forgejo local de damien (conteneur 302, 18/12/2026) : `.github/workflows/tests-302.yml` lance `scripts/test-all.sh` à chaque push, sur le runner « linux302 » (mode hôte), dans l'image `ci/forgejo/Dockerfile` (Ubuntu 24.04, mêmes paquets que la CI GitHub, Rust avec les cibles msvc, .NET 10). Les tests passent d'abord là, GitHub ensuite.
 - [x] Démarrage : la boîte « Impossible d'envoyer un message D-Bus » (org.xfce.Panel) ne s'ouvre plus ; `winlux-control align-*` ne rafraîchit la barre que si elle a pris son nom sur le bus, au lieu de rester bloqué sur la boîte avec son verrou (barre centrée sous une préférence « gauche », menu Démarrer décalé, réglages refusés) ; `test-second-session-taskbar.py` (#42).
+- [x] crypt32 : un contexte de certificat porte le codage X509_ASN_ENCODING seul (et non 0x10001) ; gnutls (VLC) retrouve les racines du magasin système pour HTTPS (Forgejo #156).
+- [x] BCL : SortedDictionary<TKey,TValue>, Exception.GetType, Application.OpenForms (FormCollection, ReadOnlyCollectionBase) ; témoin DictionnairesTries. KeePass 2.62 va plus loin et s'arrête maintenant sur la cryptographie (Aes.Create : aucune classe System.Security.Cryptography dans notre BCL) (#167, Forgejo).
+- [x] Cabinets MSI/CAB décompressés au fil des trames, fichier par fichier, sans garder le dossier entier : LibreOffice 26.8 (un dossier LZX de 1,5 Go, 19 433 fichiers) s'installe en 23 s avec 0,58 Go de mémoire au plus (2,6 Go avant, tué par le système) : tables seules lues à l'ouverture du paquet, cabinet intégré lu à part et rassemblé en place ; extraction identique à cabextract (Forgejo #178).
+- [x] wer.dll : WerAddExcludedApplication et WerRemoveExcludedApplication (exclusion retenue, aucun rapport envoyé) ; LibreOffice 26.8 démarre sans contournement (#465, Forgejo).
 - [x] Fond « Winlux Aurore » animé, désactivé par défaut (Paramètres › Personnalisation › Arrière-plan) : `winlux-fond-anime` (Rust, 3,3 Mo) fait scintiller les étoiles et passer une étoile filante ; aucune image en plein écran, fenêtre agrandie, économiseur actif, écran éteint ou batterie ≤ 20 %, arrêt sur un autre fond ou sans compositeur. Mesuré par le banc 2 sur le PC Winlux de damien (120 s au repos, `mesure-fond-anime.sh`, Xorg + picom + xfdesktop + animation) : 3,241 % d'un cœur coupé, 5,022 % fond visible (surcoût ≈ 1,8 %, surtout dans Xorg), 3,407 % fond caché ; reconnu aussi par son contenu (copie wallpaper.bmp de l'installation) ; `test-fond-anime.py` (#3079).
 - [x] DLL intégrées : image PE construite à la première demande de son HMODULE, dans une case d'adresse fixe par DLL (ntdll et kernel32 d'avance pour le bac à sable de Chromium) ; programme vide x64 14,8 → 10,8 ms, premier pixel de la sonde x64 ~−3 ms, mémoire anonyme −1,5 Mo par programme (#3050).
 - [x] Vue des polices du registre : police déjà inscrite reconnue par ensembles au lieu d'un `format!` par paire police × valeur (quadratique) ; programme vide x64 user 8,4 → 7,8 ms avec 228 polices (#3091).
@@ -549,6 +557,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Outil Capture (Win+Maj+S, Impr. écran, menu Démarrer) : écran figé et assombri, modes rectangle, fenêtre, plein écran et forme libre, copie automatique dans le presse-papiers, éditeur rapide (rognage, stylo, surligneur, flèche, texte, couleurs, tailles, annuler, copier, PNG dans Images\Captures d'écran). Extensions runtime `WinluxCaptureScreen`, `WinluxDrawStroke`, `WinluxDrawText`, `WinluxSavePng`.
 - [x] Enregistrement vidéo de l'écran (Win+Maj+R ou bouton caméra de l'outil Capture) : zone ou plein écran, micro et son système (PulseAudio/PipeWire), MP4 (H.264/AAC) ou WebM (VP9/Opus) via le ffmpeg du système, indicateur rouge avec minuteur et bouton stop dans la barre des tâches, fichier dans Vidéos\Enregistrements d'écran. L'ISO embarque ffmpeg s'il est présent sur la machine de construction.
 - [x] Changer d’utilisateur : le bureau du second compte ne garde plus WINLUX_CONTROL_RELAYED du relais root, la luminosité revient (#825).
+- [x] Retour sur une session ouverte par « Changer d’utilisateur » (20/12/2026, #762) : un seul mot de passe. Après une bascule réussie, le relais root dépose un jeton de libération (fichier root, nom de l’utilisateur) que le verrouillage de la session visée accepte s’il est plus récent que lui ; Win+L continue de demander le mot de passe. Test : `scripts/test-lock.py`, `scripts/test-root.py`.
+- [x] Paramètres › Matériel et pilotes : renvois vers Processeur et Graphismes seulement quand ces pages ont la section annoncée (rien en machine virtuelle) (#810, `scripts/test-drivers.py`).
 
 
 ---
