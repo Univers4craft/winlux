@@ -2223,3 +2223,54 @@ fn saisie_et_creation_de_fenetres_sur_deux_fils_sans_verrou_mort() {
         f.join().unwrap();
     }
 }
+
+/// BCM_GETIDEALSIZE  : la taille idéale contient le libellé ; les
+/// programmes qui en déduisent la place de leurs boutons (installateur de
+/// SumatraPDF) ne les écrasent plus à quelques pixels.
+#[test]
+fn bouton_taille_ideale_et_marges() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let court = child(p, "BUTTON", "OK", 0, 1, (10, 10, 4, 4));
+    let long = child(p, "BUTTON", "Installer SumatraPDF", 0, 2, (10, 40, 4, 4));
+    let case = child(p, "BUTTON", "Pour tous", 0x3, 3, (10, 70, 4, 4));
+    let ideal = |h: usize| {
+        let mut size = [0i32; 2];
+        let ok = sendw(h, 0x1601, 0, size.as_mut_ptr() as isize);
+        assert_eq!(ok, 1, "BCM_GETIDEALSIZE rend TRUE");
+        (size[0], size[1])
+    };
+    let (cw, ch) = ideal(court);
+    let (lw, lh) = ideal(long);
+    assert!(cw > 20 && ch >= 16, "bouton court : {cw}×{ch}");
+    assert!(
+        lw > cw + 40,
+        "le libellé long élargit le bouton : {lw} contre {cw}"
+    );
+    assert_eq!(lh, ch, "même hauteur sur une ligne");
+    let (kw, kh) = ideal(case);
+    assert!(kw > 13 + 20 && kh >= 13, "case : {kw}×{kh}");
+    // Marges du texte : posées, relues, et la taille idéale les suit.
+    let mut m = [0i32; 4];
+    assert_eq!(sendw(court, 0x1605, 0, m.as_mut_ptr() as isize), 1);
+    let set = [20i32, 5, 20, 5];
+    assert_eq!(sendw(court, 0x1604, 0, set.as_ptr() as isize), 1);
+    let mut lu = [0i32; 4];
+    sendw(court, 0x1605, 0, lu.as_mut_ptr() as isize);
+    assert_eq!(lu, set);
+    let (cw2, ch2) = ideal(court);
+    assert_eq!(cw2 - cw, (20 - m[0]) + (20 - m[2]));
+    assert_eq!(ch2 - ch, (5 - m[1]) + (5 - m[3]));
+    // Libellé sur deux lignes (lien de commande) : deux fois plus haut.
+    let deux = child(
+        p,
+        "BUTTON",
+        "Titre\nNote",
+        0x2000 | 0x100,
+        4,
+        (10, 100, 4, 4),
+    );
+    let (_, dh) = ideal(deux);
+    assert!(dh > ch, "deux lignes : {dh} contre {ch}");
+    gui::destroy_window(p);
+}

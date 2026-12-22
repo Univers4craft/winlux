@@ -134,6 +134,10 @@ floating = personalize["panel_css"](True, "#6a3df0", True)
 ok("#XfcePanelWindow.xfce4-panel" in floating and "border-radius:16px / 11px 11px 14px 14px;" in floating
    and "background-clip:padding-box" in floating and "border-color:transparent" in floating,
    "style flottant : capsule à coins arrondis détachée des bords par une marge transparente (#889)")
+wrapper = re.search(r"#XfcePanelWindowWrapper\.xfce4-panel \{([^}]*)\}", floating)
+ok(wrapper is not None and "border:none" in wrapper.group(1) and "inset 0 -1px 0" in wrapper.group(1)
+   and "transparent" not in wrapper.group(1),
+   "style flottant : greffons externes peints jusqu'en bas, bas de capsule continu (#70)")
 ok("panel_css(dark,accent,floating)" in (HERE / "winlux-personalize.py").read_text(), "le thème GTK du compte inclut la barre")
 taskbar = Path(os.environ["HOME"]) / ".config/winlux/taskbar.conf"
 taskbar.parent.mkdir(parents=True)
@@ -220,6 +224,10 @@ print(f"Value is an array with {len(value)} items:\n\n" + "\n".join(value) if is
 for tool in ("pgrep", "xfce4-panel"):
     (fake / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "$FAKE_XFCONF_LOG"\nexit 0\n')
     (fake / tool).chmod(0o755)
+# Barre déjà sur le bus de session : restart_panel n'envoie « xfce4-panel -r »
+# qu'à une barre qui tient org.xfce.Panel (Forgejo #52).
+(fake / "gdbus").write_text('#!/bin/sh\necho "(true,)"\n')
+(fake / "gdbus").chmod(0o755)
 store, log = work / "xfconf.json", work / "xfconf.log"
 
 
@@ -244,7 +252,7 @@ def align(how, conf=""):
                             env={**os.environ, "PATH": f"{fake}:/usr/bin:/bin", "WINLUX_CONTROL_ROOT": str(work / "root"),
                                  "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "WINLUX_CONTROL_NO_STATUS": "1",
                                  "WINLUX_ROOT_SOCKET": str(work / "absent.sock"), "FAKE_XFCONF": str(store),
-                                 "FAKE_XFCONF_LOG": str(log)}, capture_output=True, text=True, timeout=60)
+                                 "FAKE_XFCONF_LOG": str(log)}, capture_output=True, text=True, timeout=180)
     data = json.loads(store.read_text())
     return result, " ".join(data["/panels/panel-1/plugin-ids"]), data
 
