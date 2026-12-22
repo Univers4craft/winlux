@@ -928,13 +928,38 @@ unsafe fn format_message(
     ))
 }
 
-/// Valeur du n-ième argument d'insertion (tableau de pointeurs ou va_list,
-/// identiques sur x64 : des mots de 8 octets).
-unsafe fn insert_arg(args: usize, index: usize) -> Option<usize> {
+const FORMAT_MESSAGE_ARGUMENT_ARRAY: u32 = 0x2000;
+
+/// Valeur du n-ième argument d'insertion. Avec ARGUMENT_ARRAY, `args` est un
+/// tableau de DWORD_PTR ; sinon, c'est un `va_list *` : le pointeur qu'il
+/// désigne mène aux arguments. Les cases font 8 octets pour du code x64 et
+/// 4 pour un programme 32 bits : lues sur 8, elles collaient deux adresses
+/// et Setup.exe des vcredist 2010 plantait dans FormatMessageW.
+unsafe fn insert_arg(args: usize, index: usize, flags: u32) -> Option<usize> {
+    insert_arg_sized(args, index, flags, crate::wow32::active())
+}
+
+unsafe fn insert_arg_sized(args: usize, index: usize, flags: u32, x86: bool) -> Option<usize> {
     if args == 0 || index == 0 {
         return None;
     }
-    Some(*(args as *const usize).add(index - 1))
+    let read = |at: usize| -> usize {
+        if x86 {
+            (at as *const u32).read_unaligned() as usize
+        } else {
+            (at as *const usize).read_unaligned()
+        }
+    };
+    let slot = if x86 { 4 } else { 8 };
+    let base = if flags & FORMAT_MESSAGE_ARGUMENT_ARRAY != 0 {
+        args
+    } else {
+        read(args)
+    };
+    if base == 0 {
+        return None;
+    }
+    Some(read(base + (index - 1) * slot))
 }
 
 unsafe fn expand_inserts(template: &str, flags: u32, args: usize, wide: bool) -> String {
@@ -991,7 +1016,7 @@ unsafe fn expand_inserts(template: &str, flags: u32, args: usize, wide: bool) ->
                     }
                 }
                 let verbatim = flags & FORMAT_MESSAGE_IGNORE_INSERTS != 0 || args == 0;
-                match insert_arg(args, n).filter(|_| !verbatim) {
+                match insert_arg(args, n, flags).filter(|_| !verbatim) {
                     Some(value) => out.push_str(&format_insert(value, &spec, wide)),
                     None => {
                         out.push('%');
@@ -2440,6 +2465,29 @@ mod tests {
                 let texte = crate::dlls::wstr(msg.as_ptr());
                 assert!(texte.starts_with(debut), "{code:#x} : {texte}");
             }
+        }
+    }
+
+    /// Arguments d'insertion en tableau ou en `va_list *`, en cases de 8
+    /// octets (x64) ou de 4 (programme 32 bits, Setup.exe des vcredist 2010).
+    #[test]
+    fn arguments_d_insertion_selon_l_architecture() {
+        unsafe {
+            let tab64: [usize; 2] = [0x1111, 0x2222];
+            let a = tab64.as_ptr() as usize;
+            assert_eq!(insert_arg_sized(a, 2, FORMAT_MESSAGE_ARGUMENT_ARRAY, false), Some(0x2222));
+            let va64 = a;
+            let pva64 = &va64 as *const usize as usize;
+            assert_eq!(insert_arg_sized(pva64, 1, 0, false), Some(0x1111));
+            let tab32: [u32; 3] = [0x0a, 0x0b, 0x0c];
+            let b = tab32.as_ptr() as usize;
+            assert_eq!(insert_arg_sized(b, 3, FORMAT_MESSAGE_ARGUMENT_ARRAY, true), Some(0x0c));
+            // va_list 32 bits : un pointeur de 4 octets vers les cases.
+            let va32: [u32; 2] = [b as u32, 0xdead_beef];
+            if b <= u32::MAX as usize {
+                assert_eq!(insert_arg_sized(va32.as_ptr() as usize, 2, 0, true), Some(0x0b));
+            }
+            assert_eq!(insert_arg_sized(0, 1, 0, true), None);
         }
     }
 
