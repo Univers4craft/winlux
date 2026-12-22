@@ -28,6 +28,15 @@ first() {
     else printf '%s\n' "${2-}"; fi
 }
 pref() { value "$config/preferences.conf" "$@"; }
+# Alignement de la barre propre au compte (#32) : ALIGN de taskbar.conf, à
+# défaut celui du système (TASKBAR_ALIGN), qui ne sert plus que de valeur par
+# défaut aux comptes qui n'ont encore rien choisi et au bureau Win32.
+account_taskbar_conf() { printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/winlux/taskbar.conf"; }
+account_align() {
+    _aa=
+    if test -r "$(account_taskbar_conf)"; then _aa=$(value "$(account_taskbar_conf)" ALIGN); fi
+    case "$_aa" in left|center) printf '%s\n' "$_aa" ;; *) pref TASKBAR_ALIGN ;; esac
+}
 overlay() { value "$config/overlay.conf" "$@"; }
 # Les jeux lancés par l'utilisateur lisent ce fichier : il reste lisible.
 save_overlay() { save_public "$config/overlay.conf" "$1" "$2"; }
@@ -208,7 +217,7 @@ status() {
         printf 'layout=%s\n' "$(input XKB_LAYOUT fr)"
         printf 'tap=%s\n' "$(input TAP_TO_CLICK 0)"
         printf 'mouse_speed=%s\n' "$(input MOUSE_SPEED 50)"
-        printf 'align=%s\n' "$(pref TASKBAR_ALIGN)"
+        printf 'align=%s\n' "$(account_align)"
         printf 'theme=%s\n' "$(pref THEME)"
         printf 'lang=%s\n' "$(value "$config/locale.conf" LANG fr)"
         # Le fuseau réel : /etc/timezone, sinon la cible de /etc/localtime,
@@ -573,6 +582,19 @@ perform() {
             save "$config/input.conf" MOUSE_SPEED "$speed" ;;
         align-left|align-center)
             alignment=${action#align-}
+            # Choix du compte dans son taskbar.conf (#32). Le réglage système
+            # n'est réécrit que sur un choix de l'utilisateur, jamais quand
+            # l'ouverture de session remet l'alignement du compte en place
+            # (WINLUX_ALIGN_RESTORE=1) : un autre compte n'en change plus.
+            save_align() {
+                mkdir -p "$(dirname "$(account_taskbar_conf)")" || return
+                if test "$(value "$(account_taskbar_conf)" ALIGN 2>/dev/null)" != "$1"; then
+                    save "$(account_taskbar_conf)" ALIGN "$1" || return
+                fi
+                if test "${WINLUX_ALIGN_RESTORE:-}" != 1 && test "$(pref TASKBAR_ALIGN)" != "$1"; then
+                    save "$config/preferences.conf" TASKBAR_ALIGN "$1" || return
+                fi
+            }
             if have xfconf-query; then
                 # XFConf conserve les propriétés en mémoire : modifier le XML
                 # derrière son dos ne change pas le panneau en cours.
@@ -725,7 +747,7 @@ perform() {
                 # puis le contrepoids (genmon 13) est rafraîchi tout de suite,
                 # sans attendre sa période de 2 s, juste avant d'étirer ou non
                 # le séparateur 3 : les deux changements arrivent ensemble.
-                save "$config/preferences.conf" TASKBAR_ALIGN "$alignment"
+                save_align "$alignment"
                 # Seulement si la barre est déjà sur le bus : celle qui démarre
                 # lit l'alignement enregistré ci-dessus d'elle-même.
                 if test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-3/expand 2>/dev/null || true)" != "$expand" &&
@@ -767,7 +789,7 @@ perform() {
             # Windows + X s'ouvre au-dessus du bouton Démarrer, pas sous le
             # pointeur : position réécrite dans le rc.xml du compte.
             if have winlux-run; then winlux-run place-menu "$alignment" >/dev/null 2>&1 || true; fi
-            save "$config/preferences.conf" TASKBAR_ALIGN "$alignment" ;;
+            save_align "$alignment" ;;
         desktop-icon-recycle)
             mkdir -p "$HOME/Bureau"
             printf '%s\n' '[Desktop Entry]' 'Type=Link' 'Name=Corbeille' 'Icon=user-trash' 'URL=trash:///' > "$HOME/Bureau/winlux-recycle-bin.desktop"

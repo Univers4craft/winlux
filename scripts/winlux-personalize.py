@@ -101,7 +101,10 @@ def taskbar_preferences():
 def save_taskbar_preferences(values):
     TASKBAR.parent.mkdir(parents=True,exist_ok=True)
     temp=TASKBAR.with_suffix(".tmp")
-    temp.write_text("".join(f"{key}={values[key]}\n" for key in ("STYLE","SEARCH")),encoding="utf-8")
+    # Les autres clés du fichier (ALIGN, écrit par winlux-control, #32) restent.
+    try: others=[line for line in TASKBAR.read_text(encoding="utf-8").splitlines() if line.partition("=")[0] not in ("STYLE","SEARCH") and line]
+    except (OSError,UnicodeDecodeError): others=[]
+    temp.write_text("".join(f"{key}={values[key]}\n" for key in ("STYLE","SEARCH"))+"".join(line+"\n" for line in others),encoding="utf-8")
     temp.replace(TASKBAR)
 
 def mix(color,other,amount):
@@ -248,13 +251,20 @@ def apply(kind,value):
         if kind=="taskbar-style" or "hidden" in (before["SEARCH"],values["SEARCH"]):
             # Séparateurs extensibles et présence de la recherche : winlux-control
             # remet l'ordre en place (et relance la barre seulement s'il change).
-            align="center"
+            # Alignement du compte (#32), à défaut celui du système, remis
+            # tel quel : WINLUX_ALIGN_RESTORE n'écrit pas le réglage système.
+            align=""
+            try:
+                for line in TASKBAR.read_text(encoding="utf-8").splitlines():
+                    if line.startswith("ALIGN=") and line[6:] in ("left","center"): align=line[6:]
+            except (OSError,UnicodeDecodeError): pass
             try:
                 for line in Path("/etc/winlux/preferences.conf").read_text().splitlines():
-                    if line.startswith("TASKBAR_ALIGN=") and line[14:] in ("left","center"): align=line[14:]
+                    if not align and line.startswith("TASKBAR_ALIGN=") and line[14:] in ("left","center"): align=line[14:]
             except OSError: pass
+            align=align or "left"
             try: subprocess.run(["winlux-control","align-"+align],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,
-                                env=dict(os.environ,WINLUX_CONTROL_NO_STATUS="1"))
+                                env=dict(os.environ,WINLUX_CONTROL_NO_STATUS="1",WINLUX_ALIGN_RESTORE="1"))
             except (OSError,subprocess.SubprocessError): pass
         if kind=="search":
             print(_t("Préférence appliquée."))
