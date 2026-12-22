@@ -142,7 +142,29 @@ pub extern "win64" fn rtl_nt_status_to_dos_error(status: i32) -> u32 {
         0xC000_0275 => 4390,  // STATUS_NOT_A_REPARSE_POINT
         0x8000_0005 => 234,   // STATUS_BUFFER_OVERFLOW → ERROR_MORE_DATA
         0x8000_0006 => 18,    // STATUS_NO_MORE_FILES
-        _ => 317,             // ERROR_MR_MID_NOT_FOUND
+        // FACILITY_NTWIN32 (7) : un code Win32 porté dans un NTSTATUS, rendu
+        // tel quel. libuv y range l'erreur de ses lectures de tube
+        // (NTSTATUS_FROM_WIN32, 0x8007xxxx) et la relit par cette fonction :
+        // ERROR_BROKEN_PIPE doit redevenir 109, sa fin de flux (#641).
+        s if (s >> 16) & 0x0FFF == 7 && s & 0xC000_0000 != 0 => s & 0xFFFF,
+        _ => 317, // ERROR_MR_MID_NOT_FOUND
+    }
+}
+
+#[cfg(test)]
+mod tests_facilite_ntwin32_641 {
+    use super::rtl_nt_status_to_dos_error as dos;
+
+    /// #641 : un NTSTATUS de la facilité NTWIN32 rend son code Win32.
+    #[test]
+    fn statut_ntwin32_rend_le_code_win32() {
+        assert_eq!(dos(0x8007_006Du32 as i32), 109); // libuv : tube cassé
+        assert_eq!(dos(0xC007_0005u32 as i32), 5);
+        assert_eq!(dos(0x8007_00E8u32 as i32), 232);
+        // Les autres facilités ne changent pas.
+        assert_eq!(dos(0xC000_014Bu32 as i32), 109);
+        assert_eq!(dos(0x8008_006Du32 as i32), 317);
+        assert_eq!(dos(0x0007_006D), 317);
     }
 }
 
