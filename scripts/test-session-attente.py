@@ -23,7 +23,7 @@ def ok(condition, label):
 
 
 session = (ROOT / "scripts/winlux-user-session.sh").read_text(encoding="utf-8")
-start = session.index("        trap : CHLD\n")
+start = session.index("        ticker=\n        trap ")
 end = session.index('        kill "$ticker" 2>/dev/null || true\n', start) + len('        kill "$ticker" 2>/dev/null || true\n')
 loop = session[start:end]
 ok("sleep 1; done" not in session.split("xfdesktop --disable-wm-check", 1)[1].split("sleep 1\ndone", 1)[0],
