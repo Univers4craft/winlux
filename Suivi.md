@@ -166,6 +166,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Programmes 32 bits : le code de sortie et la marque de plantage passent la relance x86, winlux-open ne prend plus le code 42 de Steam pour un plantage (Forgejo #1045).
 - [x] CI : installation MinGW bornée à 8 min par essai, trois essais, au lieu d'un job bloqué une heure par un miroir lent (Forgejo #1020).
 - [x] Tests ConnectEx refusé et TEB de la réserve : plus sensibles aux tests lancés en parallèle (Forgejo #1023, #1024).
 - [x] Test __dllonexit : vérifie qu'aucune de ses fonctions n'est dans la liste du processus, au lieu de sa longueur partagée (Forgejo #1012).

@@ -9757,6 +9757,27 @@ pub fn crash_mark_file_init() {
     }
 }
 
+/// Remet les fichiers du code de sortie et de la marque de plantage dans
+/// l'environnement d'un exec qui continue ce même processus (relance x86 de
+/// wow32) : lus puis retirés au démarrage, ils manquaient au runtime relancé,
+/// et winlux-open prenait toute sortie volontaire d'un programme 32 bits
+/// pour un plantage (Steam et son code 42 de redémarrage, #1045).
+pub fn keep_exit_files_across_exec(cmd: &mut std::process::Command) {
+    use std::os::unix::ffi::OsStrExt;
+    if let Some(path) = EXIT_CODE_FILE.get() {
+        cmd.env(
+            "WINLUX_EXIT_CODE_FILE",
+            std::ffi::OsStr::from_bytes(path.as_bytes()),
+        );
+    }
+    if let Some(path) = CRASH_MARK_FILE.get() {
+        cmd.env(
+            "WINLUX_CRASH_MARK_FILE",
+            std::ffi::OsStr::from_bytes(path.as_bytes()),
+        );
+    }
+}
+
 /// Vrai quand un lanceur (winlux-open) attend la marque de plantage et
 /// l'affichera lui-même (#3183).
 pub fn crash_marked() -> bool {
