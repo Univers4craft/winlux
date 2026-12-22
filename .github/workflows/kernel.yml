@@ -53,6 +53,8 @@ jobs:
           name: winlux-kernel-${{ github.run_number }}
           path: |
             out/kernel/*.deb
+            # The debug-symbols package (~1 GB) stays out of the artifact.
+            !out/kernel/*-dbg_*.deb
             out/kernel/*.txt
             out/kernel/config-*
             out/kernel/SHA256SUMS

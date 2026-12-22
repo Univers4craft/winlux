@@ -48,8 +48,8 @@ CORE-2.9, in a VM and then on real machines.
 - Modules are signed with a key generated for each build: DKMS modules
   (NVIDIA) cannot be signed with it, and Secure Boot with lockdown will not
   accept an unsigned third-party module. CORE-2.11 and CORE-2.12.
-- No Rust and no BTF debug information (see the fragment). BPF tools that
-  need BTF will not work on this kernel until CORE-1.x pins the toolchain.
+- No Rust (see the fragment). BTF is on since 22/12/2026 (sched_ext);
+  bindeb-pkg then also makes a `-dbg` package, kept out of the artifact.
 - 6.18 is older than the 7.0 Ubuntu kernel shipped today: hardware added in
   7.x is listed in `config-report.txt` ("enabled in the reference, not in the
   final config"). CORE-2.1 compares with the next longterm line once

@@ -61,6 +61,7 @@ release=$(make -C "$src" -s kernelrelease)
 echo "Building $release with $jobs jobs"
 make -C "$src" -j"$jobs" bindeb-pkg \
     KDEB_PKGVERSION="$KERNEL_VERSION-$WINLUX_REVISION" \
+    INSTALL_MOD_STRIP=1 \
     KBUILD_BUILD_USER=winlux KBUILD_BUILD_HOST=winlux-build \
     KBUILD_BUILD_TIMESTAMP="$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}")"
 mv "$work"/*.deb "$out"/
