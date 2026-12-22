@@ -433,6 +433,30 @@ fn ensure(place: &Place, path: &str, create: bool) {
 }
 
 /// Chemin Windows d'un CSIDL (`None` si inconnu).
+/// Dossier virtuel des lecteurs (CSIDL_DRIVES, FOLDERID_ComputerFolder) :
+/// pas de chemin sur disque, son nom d'analyse est celui de sa classe.
+pub const CSIDL_DRIVES: i32 = 0x11;
+pub const DRIVES_FOLDER: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+
+/// Nom affiché d'un dossier virtuel, écrit par Winlux.
+pub fn virtual_display_name(path: &str) -> Option<&'static str> {
+    if !path.eq_ignore_ascii_case(DRIVES_FOLDER) {
+        return None;
+    }
+    let fr = crate::intl::locale::ui_locale().lang.iso639 == "fr";
+    Some(if fr { "Lecteurs" } else { "Drives" })
+}
+
+/// Chemin porté par l'identifiant d'un dossier pour SHGetFolderLocation et
+/// SHGetSpecialFolderLocation : celui du dossier connu, ou le nom d'analyse
+/// du dossier virtuel des lecteurs (Double Commander, #597).
+pub fn csidl_location(csidl: i32) -> Option<String> {
+    if csidl & 0xff == CSIDL_DRIVES {
+        return Some(DRIVES_FOLDER.to_string());
+    }
+    csidl_path(csidl)
+}
+
 pub fn csidl_path(csidl: i32) -> Option<String> {
     let place = csidl_place(csidl)?;
     let path = place_path(&place);

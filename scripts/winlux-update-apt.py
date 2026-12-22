@@ -47,7 +47,7 @@ ACTIVE_HOURS = (8, 18)
 # figuraient dans apt-base-permissions.json. Version 2 du marqueur : un
 # système déjà installé les reçoit aussi au démarrage qui suit la mise à jour.
 # Version 3 : « su » vers root passe par sudo (install_su_wrapper).
-BASE_MODES_VERSION = "3"
+BASE_MODES_VERSION = "4"
 BASE_MODES = (
     ("etc/shadow", "root", "shadow", 0o640),
     ("etc/gshadow", "root", "shadow", 0o640),
@@ -71,6 +71,9 @@ BASE_MODES = (
     ("var/log/lastlog", "root", "utmp", 0o664),
     ("var/log/wtmp", "root", "utmp", 0o664),
     ("var/mail", "root", "mail", 0o2775),
+    # Dossier de root fermé aux autres comptes (Ubuntu : 0700) ; l'image le
+    # créait en 0755 par mkdir -p (épreuve en VM du 19/12/2026).
+    ("root", "root", "root", 0o700),
 )
 
 def run(*args):
@@ -306,6 +309,7 @@ def state():
     values["blocked"] = read(BLOCKED)
     rolled = fields(read(ROLLED_BACK))
     values["rolled_failed"], values["rolled_restored"] = rolled.get("failed", ""), rolled.get("restored", "")
+    values["rolled_reason"] = rolled.get("reason", "")
     values["trial"] = fields(read(TRIAL)).get("version", "")
     values["restore_point"] = fields(read(RESTORE_POINT)).get("date", "")
     previous = package_version(CACHE / "previous.deb")
@@ -504,7 +508,11 @@ def listing():
             print("Installation automatique suspendue : " + data["version"])
     else: print("Aucune vérification disponible. Lancez Rechercher.")
     rolled = fields(read(ROLLED_BACK))
-    if rolled.get("failed"):
+    if rolled.get("failed") and rolled.get("reason") == "manual":
+        # Retour demandé (winlux-update --rollback) : pas un échec du bureau.
+        print("Version retirée à votre demande : " + rolled["failed"])
+        print("Version remise en place : " + rolled.get("restored", "?"))
+    elif rolled.get("failed"):
         print("Version écartée (le bureau n’a pas démarré) : " + rolled["failed"])
         print("Version restaurée automatiquement : " + rolled.get("restored", "?"))
     trial = fields(read(TRIAL))
@@ -513,9 +521,21 @@ def listing():
     point = fields(read(RESTORE_POINT))
     if point.get("date"):
         print("Point de restauration avant mise à jour : " + point["date"])
-    previous = package_version(CACHE / "previous.deb")
+    previous = kept_previous()
     if previous:
         print("Version précédente conservée : v" + previous)
+
+def kept_previous():
+    """La version que « Revenir à la version précédente » remettrait.
+
+    En A/B, c'est la réserve, pas previous.deb : après un retour à la réserve
+    puis une nouvelle installation de la même version, previous.deb est cette
+    version-là alors que la réserve est toujours l'ancienne."""
+    state = ab_state()
+    if state.get("reserve") == "yes":
+        return state.get("previous_version", "").removeprefix("v")
+    previous = package_version(CACHE / "previous.deb")
+    return "" if previous == installed_version().removeprefix("v") else previous
 
 def fields(text):
     return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)

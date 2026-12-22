@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-PACKAGES = ["openbox", "xfce4-panel", "xfce4-whiskermenu-plugin", "mousepad", "thunar",
+PACKAGES = ["openbox", "xfce4-panel", "mousepad", "thunar",
             "xfconf", "xscreensaver", "xscreensaver-gl", "wmctrl", "xdotool",
             "dbus-x11", "adwaita-icon-theme", "libgl1-mesa-dri", "xdg-utils",
             "python3-minimal", "xfce4-genmon-plugin", "alsa-utils", "librsvg2-common",
@@ -47,6 +47,9 @@ PACKAGES = ["openbox", "xfce4-panel", "xfce4-whiskermenu-plugin", "mousepad", "t
             "libgl1", "libglx-mesa0", "irqbalance",
             # Lecteurs réseau montés comme disques (winlux-drives).
             "fuse3", "sshfs", "cifs-utils", "nfs-common", "rclone",
+            # AppImage : leur lanceur charge libfuse.so.2 (FUSE 2) pour se
+            # monter ; sans elle, une AppImage téléchargée ne démarre pas (#395).
+            "libfuse2t64",
             # Partage de dossiers vers Windows et Mac (winlux-share) : serveur
             # SMB standard et annonce WS-Discovery pour le panneau Réseau.
             "samba", "wsdd",

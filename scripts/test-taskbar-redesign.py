@@ -131,9 +131,13 @@ ok(".tasklist button:checked" in dark_css and "linear-gradient(#6a3df0,#6a3df0)"
    "repère de la fenêtre active à la couleur d'accent")
 ok("#XfcePanelWindow.xfce4-panel" not in dark_css, "style classique : pas de capsule")
 floating = personalize["panel_css"](True, "#6a3df0", True)
-ok("#XfcePanelWindow.xfce4-panel" in floating and "border-radius:16px / 11px 11px 14px 14px;" in floating
+ok("#XfcePanelWindow.xfce4-panel" in floating and "border-radius:10px;" in floating and " / " not in floating.split("#XfcePanelWindow.xfce4-panel", 1)[1].split("}", 1)[0]
    and "background-clip:padding-box" in floating and "border-color:transparent" in floating,
    "style flottant : capsule à coins arrondis détachée des bords par une marge transparente (#889)")
+wrapper = re.search(r"#XfcePanelWindowWrapper\.xfce4-panel \{([^}]*)\}", floating)
+ok(wrapper is not None and "border:none" in wrapper.group(1) and "inset 0 -1px 0" in wrapper.group(1)
+   and "transparent" not in wrapper.group(1),
+   "style flottant : greffons externes peints jusqu'en bas, bas de capsule continu (#70)")
 ok("panel_css(dark,accent,floating)" in (HERE / "winlux-personalize.py").read_text(), "le thème GTK du compte inclut la barre")
 taskbar = Path(os.environ["HOME"]) / ".config/winlux/taskbar.conf"
 taskbar.parent.mkdir(parents=True)
