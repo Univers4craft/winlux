@@ -661,10 +661,10 @@ const CVTVEC_SIZE: usize = 44;
 
 /// Noms des booléens de la locale « C » (`numpunct::truename`/`falsename`).
 unsafe extern "win64" fn locinfo_gettrue(_this: P) -> *const u8 {
-    b"true\0".as_ptr()
+    c"true".as_ptr().cast()
 }
 unsafe extern "win64" fn locinfo_getfalse(_this: P) -> *const u8 {
-    b"false\0".as_ptr()
+    c"false".as_ptr().cast()
 }
 
 /// `_Mbrtowc(pwc, s, n, state, cvt)` : un caractère multioctet en `wchar_t`.
