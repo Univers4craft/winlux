@@ -287,6 +287,26 @@ pub unsafe extern "win64" fn register_class_ex_w(wcx: *const WndClassExA) -> u16
 
 /// `WINLUX_WINDOW_DIAG=1` : création, placement et affichage des fenêtres
 /// sur la sortie d'erreur (diagnostic des fenêtres filles absentes).
+/// WINLUX_MSG_TIMING=<ms> : seuil en millisecondes au-delà duquel un appel
+/// de WndProc est journalisé avec sa durée et l'horloge CLOCK_MONOTONIC,
+/// comparable à /proc/uptime ou `date +%s.%N` vu de dehors. 0 : tout
+/// journaliser. Sert à trouver ce qui traîne quand on agrandit une fenêtre.
+pub(crate) fn msg_timing() -> Option<f64> {
+    static SEUIL: OnceLock<Option<f64>> = OnceLock::new();
+    *SEUIL.get_or_init(|| std::env::var("WINLUX_MSG_TIMING").ok()?.trim().parse().ok())
+}
+
+/// Horloge CLOCK_MONOTONIC en secondes (la même que /proc/uptime à l'écart
+/// de suspension près), pour aligner les journaux sur une mesure externe.
+pub(crate) fn monotonic_secs() -> f64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    ts.tv_sec as f64 + ts.tv_nsec as f64 / 1e9
+}
+
 pub(crate) fn window_diag() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -5984,6 +6004,10 @@ fn frame_kind(style: u32, ex_style: u32) -> Option<u8> {
     match popup_decorations(style) {
         Some(0) => None,
         Some(_) => Some(gui::FRAME_BORDER),
+        // Palette fixe : la vraie fenêtre perd sa poignée, comme FRAME_FIXED.
+        None if captioned_tool_window(style, ex_style) && fixed_size_frame(style) => {
+            Some(gui::FRAME_TOOL_FIXED)
+        }
         None if captioned_tool_window(style, ex_style) => Some(gui::FRAME_TOOL),
         // Même cadre que celui que la fenêtre recevra : une fenêtre fixe
         // perd la poignée de redimensionnement (set_resizable), son bas
@@ -6098,6 +6122,11 @@ mod tests {
         assert_eq!(frame_kind(0x00C9_0000, 0), Some(gui::FRAME_NORMAL));
         // Palette flottante : reste une fenêtre outil.
         assert_eq!(frame_kind(0x02CC_0000, 0x0001_0180), Some(gui::FRAME_TOOL));
+        // Palette sans WS_THICKFRAME (palette_suite « outil ») : pas de poignée.
+        assert_eq!(
+            frame_kind(0x00C8_0000, 0x0000_0080),
+            Some(gui::FRAME_TOOL_FIXED)
+        );
     }
 
     /// #1761 : une palette flottante (WS_CAPTION + WS_EX_TOOLWINDOW) est une
@@ -8393,13 +8422,16 @@ mod tests_messages {
             // processus.
             assert_ne!(get_window(gui::DESKTOP_HWND, 5), 0);
             assert_ne!(get_top_window(0), 0);
-            let mut h = get_window(top, 0);
-            let mut walked = Vec::new();
-            while h != 0 && walked.len() < 10_000 {
-                walked.push(h);
-                h = get_window(h, 2);
-            }
-            assert!(walked.contains(&top));
+            // GW_HWNDFIRST et GW_HWNDLAST ne répondent que pour une fenêtre
+            // de la fratrie : l'autre processus en fait partie. Pas de
+            // parcours GW_HWNDNEXT de toute la liste : les tests parallèles
+            // créent et détruisent des fenêtres de premier niveau, et une
+            // fenêtre détruite pendant le parcours l'arrête, comme sous
+            // Windows (Learn, GetWindow : une boucle GetWindow risque de
+            // tomber sur une fenêtre détruite, EnumWindows est préférable).
+            // Le parcours échouait ainsi de temps en temps (#358).
+            assert_ne!(get_window(top, 0), 0);
+            assert_ne!(get_window(top, 1), 0);
             assert_eq!(get_window(child, 2), 0);
 
             // Lecture du titre seulement.

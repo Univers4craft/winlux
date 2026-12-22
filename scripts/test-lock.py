@@ -12,6 +12,9 @@ import time
 
 tmp = Path(tempfile.mkdtemp())
 os.environ["WINLUX_LOCK_ROOT"] = str(tmp)
+# Sans affichage : marqueurs aux noms sans suffixe d'écran, même lancé sous
+# xvfb-run (:99). Le test ne se connecte à aucun serveur X.
+os.environ.pop("DISPLAY", None)
 os.environ.pop("WINLUX_SESSION_USER", None)
 os.environ["WINLUX_LANG"] = "fr"
 (tmp / "etc/winlux").mkdir(parents=True)
