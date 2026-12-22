@@ -313,6 +313,20 @@ jobs:
 
       # Gardés aussi quand le run est vert (#3203) : sans un démarrage réussi
       # (qemu-uefi32.log…) on ne peut rien comparer à un démarrage qui panique.
+      # core/main: what the image looks like on the Winlux kernel, booted
+      # normally in BIOS, UEFI and 32-bit UEFI (screenshots only).
+      - name: Captures de l'ISO sur le noyau Winlux (core/main)
+        if: ${{ !cancelled() && github.ref == 'refs/heads/core/main' && steps.iso.outcome == 'success' }}
+        run: sh core/kernel/screenshots.sh "build/winlux-live-$RELEASE_NAME.iso" build/winlux-kernel-shots
+
+      - name: Conserver les captures (core/main)
+        if: ${{ !cancelled() && github.ref == 'refs/heads/core/main' && steps.iso.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: winlux-kernel-screenshots-${{ github.run_number }}
+          retention-days: 30
+          path: build/winlux-kernel-shots/
+
       - name: Conserver les journaux de validation
         if: always()
         uses: actions/upload-artifact@v4
