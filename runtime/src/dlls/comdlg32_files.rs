@@ -1466,9 +1466,16 @@ mod tests {
     #[test]
     fn lecteurs_nommes_comme_l_explorateur_95() {
         let noms: Vec<String> = super::places().into_iter().map(|(n, _)| n).collect();
-        assert!(!noms.iter().any(|n| n.contains("Disque local") || n.contains("Local Disk")), "{noms:?}");
+        assert!(
+            !noms
+                .iter()
+                .any(|n| n.contains("Disque local") || n.contains("Local Disk")),
+            "{noms:?}"
+        );
         assert!(noms.iter().any(|n| n.ends_with("(C:)")), "{noms:?}");
-        assert!(super::places().iter().any(|(n, p)| n.ends_with("(Z:)") && p == std::path::Path::new("/")));
+        assert!(super::places()
+            .iter()
+            .any(|(n, p)| n.ends_with("(Z:)") && p == std::path::Path::new("/")));
     }
 
     use super::*;
