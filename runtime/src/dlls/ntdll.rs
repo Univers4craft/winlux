@@ -2928,6 +2928,26 @@ pub unsafe extern "win64" fn nt_raise_hard_error(
     STATUS_SUCCESS
 }
 
+/// Mode de compatibilité des fichiers « placeholder » du processus
+/// (PHCM_*, Microsoft Learn) : 0 défaut de l'application, 1 placeholders
+/// déguisés en fichiers ordinaires, 2 placeholders exposés. Winlux n'a
+/// pas de fichiers à la demande : le mode est seulement retenu (WinDirStat,
+/// #1089).
+static PLACEHOLDER_MODE: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(1);
+
+/// RtlSetProcessPlaceholderCompatibilityMode : rend l'ancien mode, ou
+/// PHCM_ERROR_INVALID_PARAMETER (-1) pour un mode inconnu.
+extern "win64" fn rtl_set_process_placeholder_compatibility_mode(mode: i8) -> i8 {
+    if !(0..=2).contains(&mode) {
+        return -1;
+    }
+    PLACEHOLDER_MODE.swap(mode, std::sync::atomic::Ordering::Relaxed)
+}
+
+extern "win64" fn rtl_query_process_placeholder_compatibility_mode() -> i8 {
+    PLACEHOLDER_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 // ============================================================
 //  Table d'exports
 // ============================================================
@@ -2940,6 +2960,8 @@ pub fn exports() -> crate::dlls::Exports {
         "RtlGetLastWin32Error" => fn rtl_get_last_win32_error,
         "RtlSetLastWin32Error" => fn rtl_set_last_win32_error,
         "RtlGetVersion" => fn rtl_get_version,
+        "RtlSetProcessPlaceholderCompatibilityMode" => fn rtl_set_process_placeholder_compatibility_mode,
+        "RtlQueryProcessPlaceholderCompatibilityMode" => fn rtl_query_process_placeholder_compatibility_mode,
         "RtlConvertDeviceFamilyInfoToString" => fn rtl_convert_device_family_info_to_string,
         "RtlNtStatusToDosError" => fn rtl_nt_status_to_dos_error,
         "RtlAllocateHeap" => fn rtl_allocate_heap,
@@ -4007,6 +4029,21 @@ mod tests_famille_appareil_2222 {
 
 #[cfg(test)]
 mod tests_facilite_win32_739 {
+    #[test]
+    fn mode_de_compatibilite_des_placeholders() {
+        let avant = super::rtl_query_process_placeholder_compatibility_mode();
+        assert_eq!(
+            super::rtl_set_process_placeholder_compatibility_mode(2),
+            avant
+        );
+        assert_eq!(super::rtl_query_process_placeholder_compatibility_mode(), 2);
+        assert_eq!(super::rtl_set_process_placeholder_compatibility_mode(7), -1);
+        assert_eq!(
+            super::rtl_set_process_placeholder_compatibility_mode(avant),
+            2
+        );
+    }
+
     use super::rtl_nt_status_to_dos_error as f;
 
     #[test]

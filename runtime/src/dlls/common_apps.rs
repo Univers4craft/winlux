@@ -1475,6 +1475,17 @@ extern "win64" fn draw_theme_parent_background(_hwnd: usize, _hdc: usize, _rc: u
     S_OK
 }
 
+/// DrawThemeParentBackgroundEx : comme DrawThemeParentBackground, avec
+/// des drapeaux (WinDirStat, #1089).
+extern "win64" fn draw_theme_parent_background_ex(
+    hwnd: usize,
+    hdc: usize,
+    _flags: u32,
+    rc: usize,
+) -> i32 {
+    draw_theme_parent_background(hwnd, hdc, rc)
+}
+
 extern "win64" fn enable_theme_dialog_texture(_hwnd: usize, _flags: u32) -> i32 {
     S_OK
 }
@@ -1756,6 +1767,7 @@ pub fn all() -> Vec<(&'static str, Exports)> {
             crate::exports! {
                 "DrawThemeTextEx" => fn draw_theme_text_ex,
                 "DrawThemeParentBackground" => fn draw_theme_parent_background,
+                "DrawThemeParentBackgroundEx" => fn draw_theme_parent_background_ex,
                 "EnableThemeDialogTexture" => fn enable_theme_dialog_texture,
                 "GetThemeBackgroundContentRect" => fn get_theme_background_content_rect,
                 "GetThemeTransitionDuration" => fn get_theme_transition_duration,
