@@ -1038,6 +1038,7 @@ Wow64RevertWow64FsRedirection
 Wow64SetThreadContext
 WriteConsoleA
 WriteConsoleInputW
+WriteConsoleOutputA
 WriteConsoleOutputAttribute
 WriteConsoleOutputCharacterW
 WriteConsoleOutputW
@@ -1056,6 +1057,7 @@ WriteProfileSectionW
 WriteProfileStringA
 WriteProfileStringW
 ZombifyActCtx
+__C_specific_handler
 lstrcatA
 lstrcatW
 lstrcmpA
