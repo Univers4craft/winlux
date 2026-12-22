@@ -73,6 +73,9 @@ dpkg-deb -x "$image_deb" "$work/image"
 python3 -I "$here/check-modules.py" "$work/image" "$release" "$repo" >"$out/modules-report.txt" || {
     cat "$out/modules-report.txt" >&2; exit 1; }
 cat "$out/modules-report.txt"
+# Modules must ship zstd-compressed, as the image build and Ubuntu expect.
+plain=$(find "$work/image" -name '*.ko' | wc -l)
+test "$plain" -eq 0 || { echo "$plain uncompressed modules in the image package (.ko.zst expected)" >&2; exit 1; }
 (cd "$out" && sha256sum ./*.deb "config-$KERNEL_VERSION-winlux" >SHA256SUMS)
 echo "$release" >"$out/kernel-release"
 echo "Winlux kernel $release ready in $out"
