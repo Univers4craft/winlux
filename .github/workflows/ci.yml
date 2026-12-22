@@ -966,6 +966,10 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-live-align|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-taskbar-live-align.py
 
+      - name: Garde contre le retour d'XFCE (listes de paquets, mise à jour, retour arrière)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-no-xfce|')
+        run: /usr/bin/python3 -B scripts/test-no-xfce.py
+
       - name: Icônes cachées une par une derrière la flèche de la zone de notification
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-tray-overflow|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-tray-overflow.py
