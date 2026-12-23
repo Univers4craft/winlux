@@ -2828,13 +2828,17 @@ def command_failure_text(error):
     output = output.strip()
     if NO_SPACE.search(output):
         text += "\n\n" + tr("err_no_space_hint")
-    elif READ_ONLY.search(output):
-        text = tr("err_disk_ro_hint") + "\n\n" + text
-    elif IO_ERROR.search(output):
+    elif IO_ERROR.search(output) or READ_ONLY.search(output):
         # The disk went away or broke mid-way (#1250): say that first, in our words.
+        # A disk that vanished also turns its file system read-only: gone wins.
         disk = INSTALL_DISK.get("path")
-        gone = disk and not os.path.exists(disk)
-        text = tr("err_disk_gone" if gone else "err_disk_io_hint") + "\n\n" + text
+        if disk and not os.path.exists(disk):
+            hint = "err_disk_gone"
+        elif IO_ERROR.search(output):
+            hint = "err_disk_io_hint"
+        else:
+            hint = "err_disk_ro_hint"
+        text = tr(hint) + "\n\n" + text
     if not output:
         return text
     return f"{text}\n\n{tr('err_tool_details')}\n{output[-600:]}"

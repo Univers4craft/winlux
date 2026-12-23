@@ -347,6 +347,9 @@ installer.INSTALL_DISK["path"] = "/dev/winlux-test-gone"
 text = installer.explain_error(eio)
 ok(text.startswith("Il disco ha smesso di rispondere") and "Input/output error" in text.split("\n\n", 2)[-1],
    "disque débranché : phrase italienne d'abord, sortie de cp sous les détails")
+both = subprocess.CalledProcessError(1, ["cp"], stderr="cp: x: Read-only file system\ncp: y: Input/output error")
+ok(installer.explain_error(both).startswith("Il disco ha smesso di rispondere"),
+   "disque disparu : « débranché » l'emporte sur lecture seule")
 installer.INSTALL_DISK["path"] = "/dev/null"
 ok(installer.explain_error(eio).startswith(installer.tr("err_disk_io_hint")), "disque présent mais en erreur : conseil E/S")
 rofs = subprocess.CalledProcessError(1, ["cp"], stderr="cp: cannot create '/t/a': Read-only file system")
