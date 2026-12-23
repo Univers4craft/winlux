@@ -3211,6 +3211,28 @@ TIMEZONE_BY_LANGUAGE = {"fr": "Europe/Paris", "de": "Europe/Berlin", "es": "Euro
 ZONEINFO = "/usr/share/zoneinfo"
 
 
+def apply_live_timezone(zone, live_root="/run/winlux/live/lower", etc="/etc",
+                        zoneinfo="/usr/share/zoneinfo"):
+    """Live session: the clock follows the time zone picked in the installer (#1220)."""
+    path = os.path.join(zoneinfo, zone or "")
+    if not zone or not os.path.isdir(live_root) or not os.path.isfile(path):
+        return False
+    try:
+        tmp = os.path.join(etc, ".localtime.winlux")
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        os.symlink(path, tmp)
+        os.replace(tmp, os.path.join(etc, "localtime"))
+        with open(os.path.join(etc, "timezone"), "w") as f:
+            f.write(zone + "\n")
+    except OSError as error:
+        print("Fuseau de la session live non appliqué :", error, file=sys.stderr)
+        return False
+    os.environ["TZ"] = zone
+    time.tzset()
+    return True
+
+
 def default_timezone(language):
     """Fuseau proposé d'après la langue choisie (fr_FR → Europe/Paris)."""
     language = (language or "").split(".")[0]
@@ -4297,6 +4319,7 @@ class InstallerApp(Gtk.Application):
     def apply_time_choice(self):
         """En quittant la page Réseau : fuseau retenu, heure saisie appliquée."""
         self.config["timezone"] = self.tz_combo.get_active_id() or default_timezone(self.config.get("language"))
+        apply_live_timezone(self.config["timezone"])
         if self.time_manual.get_active():
             values = {key: int(button.get_value()) for key, button in self.time_spins.items()}
             try:
