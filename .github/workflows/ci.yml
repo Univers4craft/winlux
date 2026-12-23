@@ -634,6 +634,7 @@ jobs:
           sh scripts/test-display.sh
           python3 -B scripts/test-compositor-restart.py
           python3 -B scripts/test-taskbar-restart.py
+          python3 -B scripts/test-display-single-owner.py
           sh scripts/test-touchpad.sh
           sh scripts/test-speak.sh
 
