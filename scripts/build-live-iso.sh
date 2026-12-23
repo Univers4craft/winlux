@@ -1400,12 +1400,17 @@ Journal : /run/winlux/xorg-secours" ;;
     fi
     boot_mark session
     # Bureau ouvert et stable pendant une minute : la mise à jour est validée.
-    (
-        /bin/busybox sleep 60
-        if /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
-            /usr/bin/winlux-update --confirm-boot >>/run/winlux/boot-update.log 2>&1 || true
-        fi
-    ) &
+    # Avec un compte (#1283), c'est la session du compte qui doit tenir une
+    # minute (boucle de session plus bas), pas seulement Xorg : une session
+    # qui meurt toutes les 30 s validait la version cassée.
+    if test -z "$desktop_user"; then
+        (
+            /bin/busybox sleep 60
+            if /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
+                /usr/bin/winlux-update --confirm-boot >>/run/winlux/boot-update.log 2>&1 || true
+            fi
+        ) &
+    fi
     # Bureau à distance : relancé au démarrage s'il était activé.
     DISPLAY=:0 /usr/bin/winlux-remote-config ensure >/dev/null 2>&1 &
     # Dossiers partagés : serveur relancé s'il y a des partages actifs.
@@ -1464,6 +1469,12 @@ Journal : /run/winlux/xorg-secours" ;;
         lock_at_start=0
         test "$desktop_autologin" = 1 || lock_at_start=1
         quick_exits=0
+        # Version à l'essai (mise à jour A/B ou APT pas encore validée) : une
+        # session qui ne tient pas une minute compte comme un échec (#1283).
+        update_trial=0
+        if test -e /var/lib/winlux/update-trial || /bin/busybox grep -qx 'state=trial' /.winlux-ab/state 2>/dev/null; then
+            update_trial=1
+        fi
         session_limits=
         test -x /usr/bin/prlimit && session_limits='/usr/bin/prlimit --rtprio=20 --nice=31'
         while /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; do
@@ -1511,6 +1522,10 @@ Journal : /run/winlux/xorg-secours" ;;
                     /bin/busybox kill -KILL "-$session_pid" 2>/dev/null || true
                     break
                 fi
+                if test "$update_trial" = 1 && test $(( $(/bin/busybox date +%s) - session_started )) -ge 60; then
+                    update_trial=0
+                    (/usr/bin/winlux-update --confirm-boot >>/run/winlux/boot-update.log 2>&1 || true) &
+                fi
                 /bin/busybox sleep 1
             done
             wait "$session_pid" 2>/dev/null || true
@@ -1519,7 +1534,8 @@ Journal : /run/winlux/xorg-secours" ;;
             # Une déconnexion demandée n'est pas un échec (#1564).
             if test "$logged_off" = 1; then
                 quick_exits=0
-            elif test $(( $(/bin/busybox date +%s) - session_started )) -lt 20; then
+            elif test $(( $(/bin/busybox date +%s) - session_started )) -lt 20 || \
+                { test "$update_trial" = 1 && test $(( $(/bin/busybox date +%s) - session_started )) -lt 60; }; then
                 quick_exits=$((quick_exits + 1))
                 if test "$quick_exits" -ge 3; then
                     /bin/busybox tail -n 40 "/run/winlux/session-$desktop_user.log" >&2
