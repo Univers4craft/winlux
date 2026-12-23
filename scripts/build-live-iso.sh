@@ -567,6 +567,11 @@ cp "$root/integration/70-winlux-manettes.rules" "$stage/usr/lib/udev/rules.d/70-
 cp "$root/integration/71-winlux-eclairage.rules" "$stage/usr/lib/udev/rules.d/71-winlux-eclairage.rules"
 # Claviers réservés à root (#1383) : aucun compte ne lit les touches des autres.
 cp "$root/integration/72-winlux-clavier-prive.rules" "$stage/usr/lib/udev/rules.d/72-winlux-clavier-prive.rules"
+# Interface clavier des nœuds hidraw ouverts par 70 et 71 : à root (#1385).
+cp "$root/integration/73-winlux-hid-clavier-prive.rules" "$stage/usr/lib/udev/rules.d/73-winlux-hid-clavier-prive.rules"
+mkdir -p "$stage/usr/lib/winlux"
+cp "$root/scripts/winlux-hid-clavier.py" "$stage/usr/lib/winlux/winlux-hid-clavier"
+chmod 755 "$stage/usr/lib/winlux/winlux-hid-clavier"
 # Type MIME pour les .exe.
 mkdir -p "$stage/usr/share/mime/packages"
 cp "$root/integration/x-ms-dos-executable.xml" "$stage/usr/share/mime/packages/winlux.xml"
@@ -773,7 +778,7 @@ boot_mark recovery
 # à nom égal, /etc l'emporte sur /usr/lib et masquerait toute version livrée
 # par une mise à jour. Retirées seulement si c'est bien notre fichier
 # (première ligne « # Winlux (#… »), jamais une règle écrite à la main.
-for rule in 70-winlux-manettes.rules 71-winlux-eclairage.rules 72-winlux-clavier-prive.rules; do
+for rule in 70-winlux-manettes.rules 71-winlux-eclairage.rules 72-winlux-clavier-prive.rules 73-winlux-hid-clavier-prive.rules; do
     if test -f "/etc/udev/rules.d/$rule" && test -f "/usr/lib/udev/rules.d/$rule" \
         && /bin/busybox head -n 1 "/etc/udev/rules.d/$rule" | /bin/busybox grep -q '^# Winlux (#'; then
         /bin/busybox rm -f "/etc/udev/rules.d/$rule"
