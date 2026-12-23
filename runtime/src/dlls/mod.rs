@@ -312,6 +312,7 @@ pub mod user32_more;
 pub mod user32_releve;
 pub mod userenv;
 pub mod usp10;
+pub mod bidi_text;
 pub mod uxtheme;
 pub mod v4l2;
 pub mod va_bindings;
