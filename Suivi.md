@@ -186,6 +186,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Updates: after an A/B rollback, Settings no longer offers to go back to the version already running; `--state`, `--list` and `--rollback` share one rule (a previous version is always older than the installed one), so the rejected version stays blocked (#1262)
 - [x] Updater: only a strictly newer version is offered or installed (`dpkg --compare-versions`); an older published release (GitHub v0.2.21 seen by a v0.2.22 PC) or a replayed old signed manifest is reported as up to date, and `winlux-ab prepare` refuses it (#1260)
 - [x] Release CI: apt-get step limited to 60 min, with HTTP timeouts and retries, so a slow mirror no longer runs into the 6 h job limit (#1256)
 - [x] Signaler un problème en mode clair : le contenu défilant garde le fond sombre de la fenêtre, texte blanc lisible (Forgejo #107, régression de la PR 56). Test : `test-report-hauteur.py` avec un gtk.css clair ; vérifié dans une VM installée.

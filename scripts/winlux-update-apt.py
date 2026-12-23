@@ -328,7 +328,9 @@ def state():
     values["rolled_reason"] = rolled.get("reason", "")
     values["trial"] = fields(read(TRIAL)).get("version", "")
     values["restore_point"] = fields(read(RESTORE_POINT)).get("date", "")
-    previous = package_version(CACHE / "previous.deb")
+    # Même règle que --list (#1262) : réserve A/B d'abord, jamais la version
+    # en cours ni une plus récente.
+    previous = kept_previous()
     values["previous"] = "v" + previous if previous else ""
     values["reboot"] = "1" if read(RUN / "update-action") == "reboot" else "0"
     for key, value in values.items(): print(f"{key}={value}")
@@ -551,7 +553,9 @@ def kept_previous():
     if state.get("reserve") == "yes":
         return state.get("previous_version", "").removeprefix("v")
     previous = package_version(CACHE / "previous.deb")
-    return "" if previous == installed_version().removeprefix("v") else previous
+    # Après un retour A/B, previous.deb est la version en cours (#1262) ;
+    # une version « précédente » est toujours plus ancienne que l'installée.
+    return previous if previous and newer(installed_version(), previous) else ""
 
 def fields(text):
     return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
@@ -874,7 +878,7 @@ def main():
                     if result.returncode != 0: raise RuntimeError(result.stderr.strip())
                     BLOCKED.write_text(installed_version() + "\n")
                 elif args == ["--rollback"]:
-                    if not (cache / "previous.deb").is_file(): raise RuntimeError("Aucune sauvegarde du paquet précédent n’est disponible")
+                    if not kept_previous(): raise RuntimeError("Aucune sauvegarde du paquet précédent n’est disponible")
                     phase("restoring", -1, "Restauration du paquet précédent")
                     left = installed_version()
                     install(cache / "previous.deb", rollback=True)
