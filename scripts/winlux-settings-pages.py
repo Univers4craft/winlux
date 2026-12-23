@@ -145,6 +145,7 @@ _TR = {
     "Écran principal": ("Main display", "Pantalla principal", "Hauptanzeige"),
     "écran intégré": ("built-in display", "pantalla integrada", "integrierte Anzeige"),
     "Définition de l’écran": ("Display resolution", "Resolución de pantalla", "Bildschirmauflösung"),
+    "Mise à l’échelle et disposition": ("Scale & layout", "Escala y diseño", "Skalierung und Anordnung"),
     "Fréquence d’actualisation": ("Refresh rate", "Frecuencia de actualización", "Bildwiederholfrequenz"),
     "Plus elle est élevée, plus les mouvements sont fluides (jeux, défilement).": ("The higher it is, the smoother motion looks (games, scrolling).", "Cuanto más alta, más fluidos son los movimientos (juegos, desplazamiento).", "Je höher, desto flüssiger wirken Bewegungen (Spiele, Bildlauf)."),
     "La nouvelle échelle s’applique complètement à la prochaine ouverture de session.": ("The new scale fully applies at the next sign-in.", "La nueva escala se aplica por completo en el próximo inicio de sesión.", "Die neue Skalierung gilt vollständig ab der nächsten Anmeldung."),
@@ -226,9 +227,9 @@ _TR = {
     'Jeux retirés de la bibliothèque': ('Games removed from the library', 'Juegos quitados de la biblioteca', 'Aus der Bibliothek entfernte Spiele'),
     'Remettre': ('Restore', 'Restaurar', 'Wiederherstellen'),
     'Performances en jeu': ('In-game performance', 'Rendimiento en juego', 'Leistung im Spiel'),
-    'Le mode jeu, le choix de la carte graphique et l’overlay de performances s’appliquent tout seuls à chaque jeu.': ('Game mode, graphics card choice and the performance overlay apply automatically to every game.', 'El modo juego, la elección de la tarjeta gráfica y la superposición de rendimiento se aplican solos a cada juego.', 'Spielmodus, Grafikkartenwahl und Leistungs-Overlay gelten automatisch für jedes Spiel.'),
+    'Le mode jeu, le choix de la carte graphique et la superposition de performances s’appliquent tout seuls à chaque jeu.': ('Game mode, graphics card choice and the performance overlay apply automatically to every game.', 'El modo juego, la elección de la tarjeta gráfica y la superposición de rendimiento se aplican solos a cada juego.', 'Spielmodus, Grafikkartenwahl und Leistungs-Overlay gelten automatisch für jedes Spiel.'),
     'Mode jeu (Processeur)': ('Game mode (Processor)', 'Modo juego (Procesador)', 'Spielmodus (Prozessor)'),
-    'Overlay et carte graphique (Graphismes)': ('Overlay and graphics card (Graphics)', 'Superposición y tarjeta gráfica (Gráficos)', 'Overlay und Grafikkarte (Grafik)'),
+    'Superposition et carte graphique (Graphismes)': ('Overlay and graphics card (Graphics)', 'Superposición y tarjeta gráfica (Gráficos)', 'Overlay und Grafikkarte (Grafik)'),
     # Refonte des Paramètres (catégories, réglages intégrés)
     'Aucun emplacement d’export pour l’instant : branchez une clé USB ou ouvrez Documents.': ('No export location yet: plug in a USB drive or open Documents.', 'Todavía no hay ubicación de exportación: conecte una memoria USB o abra Documentos.', 'Noch kein Exportziel: Schließen Sie einen USB-Stick an oder öffnen Sie Dokumente.'),
     'Priorité du processeur': ('Processor priority', 'Prioridad del procesador', 'Prozessorpriorität'),
@@ -244,7 +245,7 @@ _TR = {
     'Adresse': ('Address', 'Dirección', 'Adresse'),
     'Affichage seul (sans souris ni clavier)': ('View only (no mouse or keyboard)', 'Solo ver (sin mouse ni teclado)', 'Nur anzeigen (ohne Maus und Tastatur)'),
     'Afficher au lancement d’un jeu': ('Show when a game starts', 'Mostrar al iniciar un juego', 'Beim Spielstart anzeigen'),
-    'Afficher l’overlay dans les jeux': ('Show the overlay in games', 'Mostrar la superposición en los juegos', 'Overlay in Spielen anzeigen'),
+    'Afficher la superposition dans les jeux': ('Show the overlay in games', 'Mostrar la superposición en los juegos', 'Overlay in Spielen anzeigen'),
     'Ajoute l’icône sur le bureau ; un clic droit sur l’icône la retire.': ('Adds the icon to the desktop; right-click the icon to remove it.', 'Agrega el icono al escritorio; haga clic derecho en el icono para quitarlo.', 'Fügt das Symbol zum Desktop hinzu; ein Rechtsklick auf das Symbol entfernt es.'),
     'Ajouter': ('Add', 'Agregar', 'Hinzufügen'),
     'Ajouter une imprimante': ('Add a printer', 'Agregar una impresora', 'Drucker hinzufügen'),
@@ -335,7 +336,7 @@ _TR = {
     'Nom invalide : {name}': ('Invalid name: {name}', 'Nombre no válido: {name}', 'Ungültiger Name: {name}'),
     'Normale': ('Normal', 'Normal', 'Normal'),
     'Ouvert': ('Open', 'Abierta', 'Offen'),
-    'Overlay de performances en jeu': ('In-game performance overlay', 'Superposición de rendimiento en juego', 'Leistungs-Overlay im Spiel'),
+    'Superposition de performances en jeu': ('In-game performance overlay', 'Superposición de rendimiento en juego', 'Leistungs-Overlay im Spiel'),
     'P-cores : {p} · E-cores : {e}': ('P-cores: {p} · E-cores: {e}', 'Núcleos P: {p} · Núcleos E: {e}', 'P-Kerne: {p} · E-Kerne: {e}'),
     'Page de test': ('Test page', 'Página de prueba', 'Testseite'),
     'Paquet Linux (APT)': ('Linux package (APT)', 'Paquete de Linux (APT)', 'Linux-Paket (APT)'),
@@ -445,6 +446,7 @@ _TR = {
     "Manettes de jeu": ("Game controllers", "Mandos de juego", "Gamecontroller"),
     "Webcams": ("Webcams", "Cámaras web", "Webcams"),
     "Micro par défaut": ("Default microphone", "Micrófono predeterminado", "Standardmikrofon"),
+    "Aucun micro détecté": ("No microphone detected", "No se detectó ningún micrófono", "Kein Mikrofon erkannt"),
     "Périphériques d’entrée": ("Input devices", "Dispositivos de entrada", "Eingabegeräte"),
     "Les programmes Windows (.exe) utilisent ces appareils directement.": ("Windows programs (.exe) use these devices directly.", "Los programas de Windows (.exe) usan estos dispositivos directamente.", "Windows-Programme (.exe) verwenden diese Geräte direkt."),
     # Personnalisation du bureau
@@ -547,7 +549,7 @@ _TR = {
     # Son avancé
     "Sortie": ("Output", "Salida", "Ausgabe"),
     "Matériel et pilotes": ("Hardware and drivers", "Hardware y controladores", "Hardware und Treiber"),
-    "Aucun haut-parleur, casque ni micro n’est reconnu sur ce PC. Si l’ordinateur en a, son pilote ou son firmware audio manque : la page Matériel et pilotes l’installe.": (
+    "Aucun haut-parleur, casque ni micro n’est reconnu sur ce PC. Si l’ordinateur en a, son pilote ou son micrologiciel audio manque : la page Matériel et pilotes l’installe.": (
         "No speakers, headphones or microphone are recognized on this PC. If the computer has them, its audio driver or firmware is missing: the Hardware and drivers page installs it.",
         "No se reconoce ningún altavoz, auricular ni micrófono en este PC. Si el equipo los tiene, falta su controlador o firmware de audio: la página Hardware y controladores lo instala.",
         "Auf diesem PC werden keine Lautsprecher, Kopfhörer oder Mikrofone erkannt. Wenn der Computer welche hat, fehlt der Audiotreiber oder die Firmware: Die Seite Hardware und Treiber installiert sie."),
@@ -775,7 +777,7 @@ _TR = {
     'Historique et restauration': ('History and restore', 'Historial y restauración', 'Verlauf und Wiederherstellung'),
     'Jamais pendant une mise à jour ni pendant une partie (mode jeu).': ('Never during an update or a game (game mode).', 'Nunca durante una actualización ni durante una partida (modo juego).', 'Nie während eines Updates oder eines Spiels (Spielmodus).'),
     'La sauvegarde la plus récente est toujours gardée.': ('The most recent backup is always kept.', 'La copia más reciente siempre se conserva.', 'Die neueste Sicherung wird immer behalten.'),
-    'Les points de restauration du système (Récupération) protègent Winlux lui-même ; la sauvegarde protège vos fichiers.': ('System restore points (Recovery) protect Winlux itself; backup protects your files.', 'Los puntos de restauración del sistema (Recuperación) protegen Winlux; la copia de seguridad protege sus archivos.', 'Systemwiederherstellungspunkte (Wiederherstellung) schützen Winlux selbst; die Sicherung schützt Ihre Dateien.'),
+    'Avant chaque mise à jour, Winlux garde un point de restauration et la version précédente : « Revenir en arrière » apparaît alors dans Système › Récupération. La sauvegarde, elle, protège vos fichiers.': ('Before each update, Winlux keeps a restore point and the previous version: “Go back” then appears in System › Recovery. Backup protects your files.', 'Antes de cada actualización, Winlux guarda un punto de restauración y la versión anterior: «Volver» aparece entonces en Sistema › Recuperación. La copia de seguridad protege sus archivos.', 'Vor jedem Update behält Winlux einen Wiederherstellungspunkt und die vorherige Version: „Zurück“ erscheint dann unter System › Wiederherstellung. Die Sicherung schützt Ihre Dateien.'),
     'Libre sur la destination : {size}': ('Free on the destination: {size}', 'Libre en el destino: {size}', 'Frei auf dem Ziel: {size}'),
     'Ne plus utiliser cette destination': ('Stop using this destination', 'Dejar de usar este destino', 'Dieses Ziel nicht mehr verwenden'),
     'Nom de compte invalide.': ('Invalid account name.', 'Nombre de cuenta no válido.', 'Ungültiger Kontoname.'),
@@ -1389,6 +1391,30 @@ def device_label(device):
         if isinstance(value, str) and value.strip() and value.strip() not in ("(null)", "null"):
             return value.strip()
     return str(device.get("name") or "?")
+
+
+def distinct_labels(devices, label=None):
+    """Noms affichés d'une liste de sorties ou d'entrées : deux cartes PCI
+    s'appellent toutes deux « Audio interne » chez WirePlumber (#3484). Un nom
+    en double reçoit le nom de sa carte, puis un numéro s'il le faut."""
+    label = label or device_label
+    names = [label(d) for d in devices]
+    original = list(names)
+    for i, device in enumerate(devices):
+        if original.count(original[i]) < 2 or not names[i]:
+            continue
+        props = device.get("properties") or {}
+        for key in ("alsa.card_name", "device.product.name", "alsa.long_card_name"):
+            extra = str(props.get(key) or "").strip()
+            if extra and extra.lower() not in names[i].lower():
+                names[i] = f"{names[i]} ({extra})"
+                break
+    seen = {}
+    for i, name in enumerate(names):
+        seen[name] = seen.get(name, 0) + 1
+        if seen[name] > 1:
+            names[i] = f"{name} {seen[name]}"
+    return names
 
 
 def placeholder_device(device):
@@ -2256,7 +2282,7 @@ class ExtraPages:
         for title, key in (("Manettes de jeu", "gamepads"), ("Webcams", "cameras"),
                            ("Micro par défaut", "microphone"), ("Périphériques d’entrée", "input_devices")):
             value = status.get(key)
-            if value: self.row(box, _t(title), Gtk.Label(label=value, xalign=1, selectable=True))
+            if value: self.row(box, _t(title), Gtk.Label(label=_t(value), xalign=1, selectable=True))
 
     # ── Appareils mobiles (Téléphone connecté) ──
 
@@ -2700,7 +2726,7 @@ class ExtraPages:
             self.section(_t("Sortie"))
             box = self.card()
             self.hint(_t("Aucun haut-parleur, casque ni micro n’est reconnu sur ce PC. Si l’ordinateur en a, "
-                         "son pilote ou son firmware audio manque : la page Matériel et pilotes l’installe."), box)
+                         "son pilote ou son micrologiciel audio manque : la page Matériel et pilotes l’installe."), box)
             self.actions(box, [(_t("Matériel et pilotes"), lambda: self.open_page(PAGE_HARDWARE))])
             self.watch_audio_cards()
         for kind, title, devices, default in (("sink", "Sortie", sinks, pactl_default("sink")),
@@ -2708,7 +2734,7 @@ class ExtraPages:
             if not devices: continue
             self.section(_t(title))
             box = self.card()
-            items = [(d.get("name", ""), device_label(d)) for d in devices]
+            items = list(zip((d.get("name", "") for d in devices), distinct_labels(devices)))
             self.combo(box, _t("Haut-parleurs ou casque") if kind == "sink" else _t("Micro"), items, default,
                        lambda name, k=kind: run(["pactl", f"set-default-{k}", name]) and self.audio_refresh())
             device = next((d for d in devices if d.get("name") == default), devices[0])
@@ -3255,7 +3281,8 @@ class ExtraPages:
 
         def wait():
             if process.poll() is None: return True
-            if process.returncode:
+            # 199 : Contrôle de compte annulé, rien à signaler comme sous Windows (#786).
+            if process.returncode and process.returncode != 1223 % 256:
                 detail = read(run_file("action.log")).strip()[-2000:] or (process.stderr.read() or "").strip()
                 self.show_error(_t("L’opération a échoué"), detail)
             self.extra_refresh()
@@ -3593,7 +3620,9 @@ class ExtraPages:
                        lambda value: display_set("primary", value))
         for n, name in enumerate(names, 1):
             if not name: continue
-            title = name if count > 1 else _t("Écran")
+            # Un seul écran : le groupe de Windows 11, pas un second « Écran »
+            # sous le titre de la page (#803).
+            title = name if count > 1 else _t("Mise à l’échelle et disposition")
             if status.get(f"display_{n}_internal") == "1": title += " · " + _t("écran intégré")
             self.section(title)
             box = self.card()
@@ -3715,10 +3744,10 @@ class ExtraPages:
                 restore = Gtk.Button(label=_t("Remettre"))
                 restore.connect("clicked", lambda *_, e=exe: change(lambda c: e in c["HIDDEN"] and c["HIDDEN"].remove(e)))
                 self.row(box, Path(exe).name, restore, exe)
-        self.section(_t("Performances en jeu"), _t("Le mode jeu, le choix de la carte graphique et l’overlay de performances s’appliquent tout seuls à chaque jeu."))
+        self.section(_t("Performances en jeu"), _t("Le mode jeu, le choix de la carte graphique et la superposition de performances s’appliquent tout seuls à chaque jeu."))
         box = self.card()
         self.actions(box, [(_t("Mode jeu (Processeur)"), lambda: GLib.idle_add(self.open_page, 19)),
-                           (_t("Overlay et carte graphique (Graphismes)"), lambda: GLib.idle_add(self.open_page, 24))])
+                           (_t("Superposition et carte graphique (Graphismes)"), lambda: GLib.idle_add(self.open_page, 24))])
 
     # ── Graphismes : overlay de performances en jeu ──
 
@@ -3727,10 +3756,10 @@ class ExtraPages:
         # Pilote de la carte, NVIDIA propriétaire, VA-API/NVENC (#matériel réel).
         hardware = hardware_page()
         if hardware is not None: hardware.gpu_section(self)
-        self.section(_t("Overlay de performances en jeu"))
+        self.section(_t("Superposition de performances en jeu"))
         box = self.card()
         enabled = status.get("overlay_enabled") == "1"
-        self.switch(box, _t("Afficher l’overlay dans les jeux"), enabled,
+        self.switch(box, _t("Afficher la superposition dans les jeux"), enabled,
                     lambda on: self.execute("overlay-on" if on else "overlay-off"))
         if not enabled: return
         self.combo(box, _t("Raccourci clavier"), [(k, _t(v)) for k, v in OVERLAY_KEYS], status.get("overlay_hotkey") or "shift-f12",
@@ -4280,7 +4309,8 @@ class ExtraPages:
                 self.row(box, backup_snapshot_date(name), button, _t("{count} fichiers").format(count=files))
             if len(snapshots) > 10:
                 self.hint(_t("{count} sauvegardes plus anciennes sont gardées sur la destination.").format(count=len(snapshots) - 10), box)
-        self.hint(_t("Les points de restauration du système (Récupération) protègent Winlux lui-même ; la sauvegarde protège vos fichiers."))
+        # Pas de liste de points dans Récupération : le texte dit ce qui existe (#784).
+        self.hint(_t("Avant chaque mise à jour, Winlux garde un point de restauration et la version précédente : « Revenir en arrière » apparaît alors dans Système › Récupération. La sauvegarde, elle, protège vos fichiers."))
 
     def backup_share_dialog(self):
         dialog = Gtk.Dialog(title=_t("Partage réseau"), transient_for=self, modal=True)

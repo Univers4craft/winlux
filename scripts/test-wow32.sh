@@ -96,8 +96,17 @@ echo "hello32 : FS rétabli par arch_prctl (sans FSGSBASE)"
 run hello32 WINLUX_WOW32_STEP=GetEnvironmentVariableA
 echo "hello32 : pas à pas (WINLUX_WOW32_STEP) sans perdre FS"
 
+# Code de sortie pour winlux-open à travers la relance x86 (#1045) : sans lui,
+# toute sortie volontaire d'un programme 32 bits (Steam, code 42) était
+# présentée comme un plantage.
+: >"$work/code"
+env WINLUX_GUI=headless WINLUX_WOW32_TEST=ok WINLUX_EXIT_CODE_FILE="$work/code" timeout 60 "$runtime" "$out/hello32.exe" argument-de-test >/dev/null 2>&1 || true
+grep -qx 0x00000000 "$work/code" || { echo "hello32 : code de sortie absent de WINLUX_EXIT_CODE_FILE ($(cat "$work/code"))" >&2; exit 1; }
+echo "hello32 : code de sortie écrit pour winlux-open après la relance x86 (#1045)"
+
 set +e
-WINLUX_GUI=headless WINLUX_CRASH_DIR="$work/crash" timeout 60 "$runtime" "$out/hello32.exe" plantage >"$work/crash.txt" 2>&1
+: >"$work/marque"
+WINLUX_GUI=headless WINLUX_CRASH_DIR="$work/crash" WINLUX_CRASH_MARK_FILE="$work/marque" timeout 60 "$runtime" "$out/hello32.exe" plantage >"$work/crash.txt" 2>&1
 crash=$?
 set -e
 if test "$crash" -ne 5 || ! grep -q EXCEPTION_ACCESS_VIOLATION "$work/crash.txt"; then
@@ -105,7 +114,8 @@ if test "$crash" -ne 5 || ! grep -q EXCEPTION_ACCESS_VIOLATION "$work/crash.txt"
     echo "hello32.exe plantage : code $crash, 5 et rapport de plantage attendus" >&2
     exit 1
 fi
-echo "hello32 : faute dans le code x86 -> rapport de plantage"
+test -s "$work/marque" || { echo "hello32 plantage : marque de plantage absente (#1045)" >&2; exit 1; }
+echo "hello32 : faute dans le code x86 -> rapport et marque de plantage"
 
 expect() {
     want=$1 text=$2; shift 2
