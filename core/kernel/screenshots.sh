@@ -13,6 +13,7 @@ iso=$1
 out=$2
 shift 2
 times=${*:-15 40 90 150}
+test -f "$iso" || { echo "ISO not found: $iso" >&2; exit 1; }
 mkdir -p "$out"
 accel=tcg
 if test -r /dev/kvm && test -w /dev/kvm; then accel=kvm; fi

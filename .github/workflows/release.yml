@@ -317,7 +317,11 @@ jobs:
       # normally in BIOS, UEFI and 32-bit UEFI (screenshots only).
       - name: Captures de l'ISO sur le noyau Winlux (core/main)
         if: ${{ !cancelled() && github.ref == 'refs/heads/core/main' && steps.iso.outcome == 'success' }}
-        run: sh core/kernel/screenshots.sh "build/winlux-live-$RELEASE_NAME.iso" build/winlux-kernel-shots
+        run: |
+          # The validation step has moved the ISO into build/iso-validation.
+          iso=build/winlux-live-$RELEASE_NAME.iso
+          test -f "$iso" || iso=build/iso-validation/winlux-live-$RELEASE_NAME.iso
+          sh core/kernel/screenshots.sh "$iso" build/winlux-kernel-shots
 
       - name: Conserver les captures (core/main)
         if: ${{ !cancelled() && github.ref == 'refs/heads/core/main' && steps.iso.outcome == 'success' }}
