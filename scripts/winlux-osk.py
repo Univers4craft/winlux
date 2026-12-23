@@ -208,6 +208,7 @@ def keyboard_widget(send=send_x11, layout=None, on_close=None):
     modificateurs X tenus (ctrl, alt, super, shift)."""
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk
 
     install_css()
@@ -415,6 +416,7 @@ def install_css():
 def run_window(start_hidden=False):
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, Gio, Gtk
 
     class App(Gtk.Application):
