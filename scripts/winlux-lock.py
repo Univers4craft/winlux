@@ -311,6 +311,11 @@ def _passwd():
     return entries
 
 
+# Comptes internes de Winlux (navigateur isolé, économiseur d'écran) : jamais
+# ceux d'une personne, même avec un UID ≥ 1000 et un shell (#1307).
+SERVICE_ACCOUNTS = ("winlux-web", "winlux-saver")
+
+
 def session_account():
     """Compte dont la session est verrouillée.
 
@@ -325,7 +330,8 @@ def session_account():
             if uid == os.geteuid():
                 return name
     for name, uid, _home, shell in _passwd():
-        if 1000 <= uid < 60000 and not shell.endswith(("nologin", "false")):
+        if (1000 <= uid < 60000 and not shell.endswith(("nologin", "false"))
+                and name not in SERVICE_ACCOUNTS):
             return name
     return "root"
 
