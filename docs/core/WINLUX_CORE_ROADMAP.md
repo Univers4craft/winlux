@@ -67,6 +67,7 @@ D1; option C roughly doubles phases 4, 5 and 11 and adds a permanent cost.
 - [ ] CORE-2.7 Boot test of the **current** Ubuntu-based image with our kernel, our init and initramfs, in one VM; existing boot tests green
 - [ ] CORE-2.8 Windows runtime suites and VM benches green on our kernel
 - [ ] CORE-2.9 Performance and hardware comparison with the Ubuntu kernel (same protocol as CORE-0.6)
+  - 23/12/2026 first pass in a VM: [KERNEL_AB_2026-12-23.md](KERNEL_AB_2026-12-23.md). Same RAM, boot 0.6–3 s slower in the `init` phase, launch times blurred by a loaded host; module BTF bloat found (#1156). To redo on kernel v3 and a quiet host.
 - [ ] CORE-2.10 Rollback: previous kernel kept as a GRUB entry, documented restore procedure
 - [ ] CORE-2.11 Signing infrastructure (D2 short term): Winlux keys, kernel and modules signed, MOK enrolment documented; Secure Boot off still boots; the Ubuntu-based Secure Boot path untouched
 - [ ] CORE-2.12 NVIDIA via DKMS against our kernel, modules signed with our key
