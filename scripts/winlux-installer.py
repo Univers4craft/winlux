@@ -492,6 +492,14 @@ entry.input-field, combobox button {
     background-color: @bg_surface;
     color: @fg_primary;
 }
+entry.input-field:disabled {
+    background-color: alpha(@bg_surface, 0.35);
+    color: alpha(@fg_secondary, 0.5);
+    border-color: alpha(@fg_secondary, 0.3);
+}
+label.input-label:disabled {
+    color: alpha(@fg_secondary, 0.5);
+}
 """
 
 LANGUAGES = [
@@ -3837,8 +3845,14 @@ class InstallerApp(Gtk.Application):
             else:
                 ok = True
         elif key == "account":
+            # Connexion automatique : pas de mot de passe demandé (#1200).
+            # Sinon, mot de passe non vide et identique à sa confirmation.
+            entries = getattr(self, "account_entries", {})
+            confirm = entries["password_confirm"].get_text() if "password_confirm" in entries else self.config["password"]
+            password_ok = self.config.get("autologin") or (
+                len(self.config["password"]) >= 1 and self.config["password"] == confirm)
             ok = (len(self.config["username"]) >= 2
-                  and len(self.config["password"]) >= 1
+                  and password_ok
                   and re.match(r'^[a-z_][a-z0-9_-]*$', self.config["username"]) is not None)
         elif key == "migration":
             ok = self.migration.ready()
@@ -5336,11 +5350,13 @@ class InstallerApp(Gtk.Application):
             (tr("field_password_confirm"), "password_confirm", "", True),
         ]
         self.account_entries = {}
+        self.account_labels = {}
         self.account_error = Gtk.Label(label="", xalign=0)
         for i, (label_text, key, placeholder, is_password) in enumerate(fields):
             lbl = Gtk.Label(label=label_text, xalign=1)
             lbl.get_style_context().add_class("input-label")
             grid.attach(lbl, 0, i, 1, 1)
+            self.account_labels[key] = lbl
             entry = Gtk.Entry()
             entry.get_style_context().add_class("input-field")
             entry.set_placeholder_text(placeholder)
@@ -5360,7 +5376,8 @@ class InstallerApp(Gtk.Application):
         autologin = Gtk.CheckButton(label=tr("autologin"))
         # Mot de passe demandé par défaut, comme sous Windows (#2134).
         autologin.set_active(False)
-        autologin.connect("toggled", lambda b: self.config.update({"autologin": b.get_active()}))
+        autologin.connect("toggled", self.on_autologin_toggled)
+        self.autologin_check = autologin
         autologin.set_margin_top(8)
         box.pack_start(autologin, False, False, 0)
         crash_reports = Gtk.CheckButton(label=tr("crash_reports"))
@@ -5370,14 +5387,34 @@ class InstallerApp(Gtk.Application):
         box.pack_start(crash_reports, False, False, 0)
         self.pages.add_named(box, page_name("account"))
 
+    def on_autologin_toggled(self, button):
+        """Connexion automatique : le mot de passe ne sert plus au démarrage.
+        Les deux champs sont vidés, grisés et sortis de la validation ; ils
+        redeviennent actifs si la case est décochée."""
+        active = button.get_active()
+        self.config["autologin"] = active
+        for key in ("password", "password_confirm"):
+            entry = self.account_entries.get(key)
+            if entry is None:
+                continue
+            if active:
+                entry.set_text("")
+            entry.set_sensitive(not active)
+            label = self.account_labels.get(key)
+            if label is not None:
+                label.set_sensitive(not active)
+        if active:
+            self.config["password"] = ""
+        self.on_account_changed(None, "autologin")
+
     def on_account_changed(self, entry, key):
-        if key == "password_confirm":
-            pass
-        else:
+        if entry is not None and key != "password_confirm":
             self.config[key] = entry.get_text()
         pw = self.account_entries.get("password")
         pw_confirm = self.account_entries.get("password_confirm")
-        if pw and pw_confirm and pw.get_text() and pw_confirm.get_text():
+        if self.config.get("autologin"):
+            self.account_error.set_text("")
+        elif pw and pw_confirm and pw.get_text() and pw_confirm.get_text():
             if pw.get_text() != pw_confirm.get_text():
                 self.account_error.set_text(tr("password_mismatch"))
             else:
@@ -6295,7 +6332,11 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
                 hashed = "!"
         write_account_file(passwd_path, passwd_lines, 0o644)
         write_account_file(group_path, group_lines, 0o644)
-        if hashed:
+        # Connexion automatique sans mot de passe : champ vide dans
+        # /etc/shadow (compte sans mot de passe, accepté par le verrou et le
+        # relais root avec une saisie vide). Sans ligne, le compte restait
+        # impossible à déverrouiller.
+        if hashed or self.config.get("autologin"):
             shadow_lines = read_lines(shadow_path) or ["root:!:19000:0:99999:7:::"]
             shadow_lines = [line for line in shadow_lines if line.split(":")[0] != username]
             shadow_lines.append(f"{username}:{hashed}:19000:0:99999:7:::")
