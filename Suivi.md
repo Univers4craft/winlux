@@ -176,6 +176,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Inno Setup: first argument of a {code:Fn|a,b} parameter as fallback; Warzone 2100 installs to Program Files\Warzone 2100 (#1131)
 - [x] Test du volume en direct : la commande part sur le rapport -progress de ffmpeg, plus sur un délai fixe (Forgejo #1066).
 - [x] OpenIcon, GetDCOrgEx et ILFindLastID : Everything s'ouvre (Forgejo #441 ; l'ordinal shell32 #16 reste à relever dans le SDK).
 - [x] Menu Démarrer : une perte de focus plus ancienne que la dernière ouverture ne le referme plus (Forgejo #1062).
@@ -613,6 +614,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Retour sur une session ouverte par « Changer d’utilisateur » (20/12/2026, #762) : un seul mot de passe. Après une bascule réussie, le relais root dépose un jeton de libération (fichier root, nom de l’utilisateur) que le verrouillage de la session visée accepte s’il est plus récent que lui ; Win+L continue de demander le mot de passe. Test : `scripts/test-lock.py`, `scripts/test-root.py`.
 - [x] Paramètres › Matériel et pilotes : renvois vers Processeur et Graphismes seulement quand ces pages ont la section annoncée (rien en machine virtuelle) (#810, `scripts/test-drivers.py`).
 - [x] Pages Partage et Sauvegarde sans « Opération terminée. » à l’ouverture (20/12/2026, #780) : les relevés en lecture seule (`*-status`, `*-list`) n’écrivent plus de message d’opération et ont leur propre journal (`probe.log`) ; le journal de la dernière vraie action reste lisible. Test : `scripts/test-control.sh`.
+- [x] Temps de démarrage décrit pareil sur Processeur et À propos (20/12/2026, #781) : étape « Noyau », micrologiciel non compté (les repères viennent de /proc/uptime) ; plus de « Révision : unknown » dans À propos pour une ISO construite hors dépôt git (#782). Test : `scripts/test-campaign.py`.
+- [x] « Micro par défaut » sans micro (20/12/2026, #783) : le moniteur de la sortie factice de PipeWire (« Dummy Output ») n’est plus présenté comme un micro ; « Aucun micro détecté » accentué et traduit. Test : `scripts/test-control.sh`.
 
 
 ---

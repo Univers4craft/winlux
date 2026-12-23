@@ -333,9 +333,8 @@ _TR = {
     'précédent {value}': ('previous {value}', 'anterior {value}', 'vorher {value}'),
     'meilleur {value}': ('best {value}', 'mejor {value}', 'bester {value}'),
     'Étape la plus longue : {name} ({value})': ('Longest step: {name} ({value})', 'Paso más largo: {name} ({value})', 'Längster Schritt: {name} ({value})'),
-    'Mesuré de l’allumage jusqu’au lancement du bureau.': ('Measured from power-on to the desktop starting.', 'Medido desde el encendido hasta el inicio del escritorio.', 'Gemessen vom Einschalten bis zum Start des Desktops.'),
+    'Mesuré par l’init à chaque étape ; le micrologiciel du PC avant le noyau n’est pas compté.': ('Measured by init at each step; the PC firmware before the kernel is not counted.', 'Medido por init en cada paso; el firmware del PC antes del núcleo no se cuenta.', 'Von init bei jedem Schritt gemessen; die Firmware des PCs vor dem Kernel zählt nicht mit.'),
     'Temps de démarrage pas encore mesuré.': ('Startup time not measured yet.', 'Tiempo de arranque aún no medido.', 'Startzeit noch nicht gemessen.'),
-    'Noyau et micrologiciel': ('Kernel and firmware', 'Núcleo y firmware', 'Kernel und Firmware'),
     'Vérification du système': ('System check', 'Comprobación del sistema', 'Systemprüfung'),
     'Pilotes': ('Drivers', 'Controladores', 'Treiber'),
     'Détection du matériel': ('Hardware detection', 'Detección del hardware', 'Hardwareerkennung'),
@@ -517,7 +516,7 @@ def gpu_summary():
         lines.append(_t("\nGPU par application : clic droit sur un .exe > Réglages de l'exécutable."))
     return "\n".join(lines)
 
-BOOT_STEPS = {"init": "Noyau et micrologiciel", "recovery": "Vérification du système", "drivers": "Pilotes",
+BOOT_STEPS = {"init": "Noyau", "recovery": "Vérification du système", "drivers": "Pilotes",
               "hardware": "Détection du matériel", "services": "Services", "xorg": "Affichage",
               "session": "Session", "desktop": "Bureau"}
 
@@ -547,7 +546,8 @@ def boot_summary(report):
         lines.append(_t("Étape la plus longue : {name} ({value})").format(
             name=_t(BOOT_STEPS.get(report["boot_slowest"], report["boot_slowest"])), value=seconds(report["boot_slowest_ms"])))
     if steps: lines.append(" · ".join(steps))
-    lines.append(_t("Mesuré de l’allumage jusqu’au lancement du bureau."))
+    # Les repères viennent de /proc/uptime : le micrologiciel n'est pas compté (#781).
+    lines.append(_t("Mesuré par l’init à chaque étape ; le micrologiciel du PC avant le noyau n’est pas compté."))
     return "\n".join(lines)
 
 
@@ -799,7 +799,8 @@ def about_build(info):
     commit=, tracked_sources=, scope=…"""
     values = dict(line.split("=", 1) for line in info.splitlines() if "=" in line)
     lines = []
-    if values.get("commit"):
+    # ISO construite hors d'un dépôt git : build-info écrit commit=unknown (#782).
+    if values.get("commit") not in (None, "", "unknown"):
         lines.append(_t("Révision : {value}").format(value=values["commit"][:10]))
     built = values.get("built_at_utc", "")
     if len(built) >= 10 and built[4] == "-":
