@@ -403,6 +403,9 @@ jobs:
       - name: Vérifier la date, l'heure et le fuseau dès l'installation
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-time|')
         run: python3 -B scripts/test-installer-time.py
+      - name: Check the weekly TRIM of the installed system
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-fstrim-weekly|')
+        run: python3 -B scripts/test-fstrim-weekly.py
       - name: Vérifier l'installateur sous disque lent (UUID par udev) et sa page d'erreur
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-blkid|')
         run: python3 -B scripts/test-installer-blkid.py
