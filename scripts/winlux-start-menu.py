@@ -535,6 +535,7 @@ class Start(Gtk.Application):
         # milieu. Deviner d'après le pointeur ramenait le menu au centre dès
         # que le clic tombait dans la zone de travail (#732).
         self.menu_left = taskbar_on_left()
+        self.menu_side = taskbar_side()
         self.opened_at = time.monotonic()
         self.place(keyboard_shown)
         self.window.show_all()
@@ -632,8 +633,18 @@ class Start(Gtk.Application):
         self.window.set_default_size(width, height)
         self.window.set_size_request(width, height)
         self.window.resize(width, height)
-        x = area.x + 12 if getattr(self, "menu_left", False) else area.x + (area.width - width) // 2
-        self.window.move(x, area.y + area.height - height - 10)
+        side = getattr(self, "menu_side", "bottom")
+        if side in ("left", "right"):
+            # Barre verticale (#110) : le menu se pose contre elle (la zone de
+            # travail commence ou s'arrête à son bord), en haut si Démarrer y
+            # est, au milieu de la hauteur si la barre est centrée.
+            x = area.x + 12 if side == "left" else area.x + area.width - width - 12
+            y = area.y + 12 if getattr(self, "menu_left", False) else area.y + (area.height - height) // 2
+            self.window.move(x, y)
+        else:
+            x = area.x + 12 if getattr(self, "menu_left", False) else area.x + (area.width - width) // 2
+            # Barre en haut : le menu descend juste sous elle.
+            self.window.move(x, area.y + 10 if side == "top" else area.y + area.height - height - 10)
         self.render()
 
     # ── Clavier tactile intégré (tablette sans clavier) ──
@@ -1949,6 +1960,17 @@ def taskbar_on_left():
     except (OSError, UnicodeDecodeError):
         pass
     return align == "left"
+
+
+def taskbar_side():
+    """Position de la barre du compte : bottom, top, left ou right (#110)."""
+    try:
+        conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
+        for line in conf.read_text(encoding="utf-8").splitlines():
+            if line.startswith("POSITION=") and line[9:].strip() in ("top", "left", "right"): return line[9:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
+    return "bottom"
 
 
 def for_you_enabled(state):
