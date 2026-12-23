@@ -397,6 +397,13 @@ ok('chmod 644 "$resolver"' in (SCRIPTS / "winlux-dhcp-hook.sh").read_text(),
 ok("Éditeur reconnu : Winlux" in (SCRIPTS / "winlux-uac.py").read_text(),
    "UAC : un outil de Winlux (Store, Paramètres) affiche un éditeur reconnu, pas « non identifié »")
 
+# #820 : pas d'anglicismes dans les textes français des Paramètres et de l'installateur.
+_pages_fr = [key for key in __import__("re").findall(r"^    ['\"](.+?)['\"]: \(", (SCRIPTS / "winlux-settings-pages.py").read_text(encoding="utf-8"), __import__("re").M)]
+ok(not [k for k in _pages_fr if __import__("re").search(r"\b(overlay|firmware|bootloader)\b", k, __import__("re").I)],
+   "Paramètres : superposition, micrologiciel (pas overlay ni firmware)")
+ok("bootloader" not in (SCRIPTS / "winlux-installer.py").read_text(encoding="utf-8").split('"progress_grub": "', 1)[1].split('"', 1)[0],
+   "Installateur : « chargeur de démarrage GRUB » en français")
+
 ok('"LC_ALL": "C"' in (SCRIPTS / "winlux-store.py").read_text(),
    "Boutique : version candidate APT lue en anglais (session en français : « Candidat : »)")
 for script in ("winlux-native-session.sh", "winlux-user-session.sh"):
