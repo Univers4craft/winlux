@@ -1469,8 +1469,7 @@ fn make_stub(desc: Desc, pop: Option<u16>) -> usize {
 
 /// Fonctions dont un `*mut usize` n'est pas une case unique (tableau,
 /// structure) : l'appelé reçoit l'adresse x86 telle quelle.
-const POINTER_ARRAYS: [&str; 11] = [
-    "GetKeyboardLayoutList",
+const POINTER_ARRAYS: [&str; 10] = [
     "EnumProcessModules",
     "EnumProcessModulesEx",
     "K32EnumProcessModules",
@@ -1482,6 +1481,19 @@ const POINTER_ARRAYS: [&str; 11] = [
     "__std_exception_copy",
     "__std_exception_destroy",
 ];
+
+/// GetKeyboardLayoutList pour un programme x86 : le tableau est fait de
+/// HKL de 4 octets. La version 64 bits y écrivait 8 octets pour un seul
+/// élément et débordait du tableau alloué juste à la taille (moteur
+/// Chromium du lanceur Minecraft : métadonnées de l'allocateur écrasées,
+/// arrêt sur « refcount »).
+extern "win64" fn keyboard_layout_list32(n: i32, list: u32) -> i32 {
+    if n > 0 && list != 0 {
+        let hkl = crate::intl::keyboard::current().hkl() as u32;
+        unsafe { (list as usize as *mut u32).write_unaligned(hkl) };
+    }
+    1
+}
 
 /// Passerelle x86 vers la fonction intégrée `orig` (appelée via `target`,
 /// qui peut être son traceur WINLUX_APITRACE).
@@ -1556,6 +1568,9 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
             (seh::unhandled_exception_filter as *const () as usize, "i>i")
         }
         "GetProcAddress" if kernel => (get_proc_address32 as *const () as usize, "ii>i"),
+        "GetKeyboardLayoutList" if n == "user32" => {
+            (keyboard_layout_list32 as *const () as usize, "ii>i")
+        }
         // Structures à pointeurs ou handles remplies par kernel32 : versions
         // à la disposition x86 (étape 7).
         "GetSystemInfo" if kernel => (kernel::get_system_info as *const () as usize, "i>v"),
@@ -2315,6 +2330,24 @@ pub(crate) unsafe fn dump_history_in_signal(what: &[u8]) {
             l.write();
         }
     }
+}
+
+/// Un seul HKL de 4 octets écrit : la case suivante du tableau x86 reste
+/// intacte.
+#[cfg(test)]
+#[test]
+fn liste_des_claviers_x86_sans_debordement() {
+    let buf = alloc_low(4096, false) as *mut u32;
+    unsafe {
+        buf.write(0);
+        buf.add(1).write(0x5a5a_5a5a);
+        assert_eq!(keyboard_layout_list32(1, buf as usize as u32), 1);
+        assert_ne!(buf.read(), 0);
+        assert_eq!(buf.add(1).read(), 0x5a5a_5a5a);
+        assert_eq!(keyboard_layout_list32(0, 0), 1);
+    }
+    let (f, sig) = override_for("USER32.dll", "GetKeyboardLayoutList").unwrap();
+    assert_eq!((f, sig), (keyboard_layout_list32 as *const () as usize, "ii>i"));
 }
 
 #[cfg(test)]
