@@ -485,8 +485,8 @@ _TR = {
     "Centré": ("Center", "Centrado", "Zentriert"),
     "Style": ("Style", "Estilo", "Stil"),
     "Classique, sur toute la largeur": ("Classic, full width", "Clásica, a lo ancho", "Klassisch, volle Breite"),
-    "Flottante, au centre": ("Floating, centered", "Flotante, en el centro", "Schwebend, mittig"),
-    "Flottante : la barre prend la largeur de ses boutons, au centre, coins arrondis.": ("Floating: the taskbar is as wide as its buttons, centered, with rounded corners.", "Flotante: la barra ocupa el ancho de sus botones, en el centro, con esquinas redondeadas.", "Schwebend: Die Taskleiste ist so breit wie ihre Schaltflächen, mittig, mit abgerundeten Ecken."),
+    "Flottante, au plus juste": ("Floating, fitted", "Flotante, ajustada", "Schwebend, angepasst"),
+    "Flottante : la barre prend la largeur de ses boutons, coins arrondis, au centre ou à gauche selon l’alignement.": ("Floating: the taskbar is as wide as its buttons, with rounded corners, centered or on the left depending on the alignment.", "Flotante: la barra ocupa el ancho de sus botones, con esquinas redondeadas, en el centro o a la izquierda según la alineación.", "Schwebend: Die Taskleiste ist so breit wie ihre Schaltflächen, mit abgerundeten Ecken, mittig oder links je nach Ausrichtung."),
     "Recherche": ("Search", "Búsqueda", "Suche"),
     "Zone de recherche": ("Search box", "Cuadro de búsqueda", "Suchfeld"),
     "Icône seule": ("Icon only", "Solo icono", "Nur Symbol"),
@@ -2414,9 +2414,9 @@ class ExtraPages:
         self.combo(box, _t("Taille"), sizes, size, lambda value: self.tool(["winlux-personalize", "panel-size", value]))
         # Style et recherche de la barre (#703), réglage propre au compte.
         taskbar = taskbar_preferences()
-        self.combo(box, _t("Style"), [("classic", _t("Classique, sur toute la largeur")), ("floating", _t("Flottante, au centre"))],
+        self.combo(box, _t("Style"), [("classic", _t("Classique, sur toute la largeur")), ("floating", _t("Flottante, au plus juste"))],
                    taskbar["STYLE"], lambda value: self.tool(["winlux-personalize", "taskbar-style", value]),
-                   _t("Flottante : la barre prend la largeur de ses boutons, au centre, coins arrondis.") if taskbar["STYLE"] == "floating" else None)
+                   _t("Flottante : la barre prend la largeur de ses boutons, coins arrondis, au centre ou à gauche selon l’alignement.") if taskbar["STYLE"] == "floating" else None)
         self.combo(box, _t("Alignement"), [("center", _t("Centré")), ("left", _t("À gauche"))],
                    self.status.get("align") or "center", lambda value: self.execute("align-" + value))
         self.combo(box, _t("Recherche"), [("box", _t("Zone de recherche")), ("icon", _t("Icône seule")), ("hidden", _t("Masquée"))],
