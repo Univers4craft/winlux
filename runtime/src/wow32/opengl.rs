@@ -113,8 +113,7 @@ extern "win64" fn get_booleanv(pname: u32, out: u32) {
 
 /// nom → « arguments>retour » (codes décrits dans le script générateur).
 fn table() -> &'static HashMap<&'static str, &'static str> {
-    static T: std::sync::OnceLock<HashMap<&'static str, &'static str>> =
-        std::sync::OnceLock::new();
+    static T: std::sync::OnceLock<HashMap<&'static str, &'static str>> = std::sync::OnceLock::new();
     T.get_or_init(|| {
         include_str!("gl32.txt")
             .lines()
@@ -139,11 +138,8 @@ fn generic(func: &str) -> Option<(usize, &'static str)> {
         return None;
     }
     let kinds = crate::dlls::hostcall::gl_signatures().get(func)?;
-    let target = crate::dlls::hostcall::lazy_bridge(
-        func,
-        kinds,
-        crate::dlls::hostcall::Resolver::Gl,
-    );
+    let target =
+        crate::dlls::hostcall::lazy_bridge(func, kinds, crate::dlls::hostcall::Resolver::Gl);
     Some((target, sig))
 }
 
@@ -213,11 +209,20 @@ extern "win64" fn gl_shader_source_arb(shader: u32, count: i32, strings: u32, le
     shader_source(b"glShaderSourceARB\0", shader, count, strings, lengths)
 }
 extern "win64" fn gl_compile_shader_include(shader: u32, count: i32, paths: u32, lengths: u32) {
-    shader_source(b"glCompileShaderIncludeARB\0", shader, count, paths, lengths)
+    shader_source(
+        b"glCompileShaderIncludeARB\0",
+        shader,
+        count,
+        paths,
+        lengths,
+    )
 }
 
 extern "win64" fn gl_transform_feedback_varyings(program: u32, count: i32, names: u32, mode: u32) {
-    let Some(f) = host_fn!("glTransformFeedbackVaryings", fn(u32, i32, *const usize, u32)) else {
+    let Some(f) = host_fn!(
+        "glTransformFeedbackVaryings",
+        fn(u32, i32, *const usize, u32)
+    ) else {
         return;
     };
     let v = widen_array(names, count);
@@ -241,7 +246,10 @@ extern "win64" fn gl_create_shader_programv(kind: u32, count: i32, strings: u32)
 }
 
 extern "win64" fn gl_multi_draw_elements(mode: u32, counts: u32, kind: u32, indices: u32, n: i32) {
-    let Some(f) = host_fn!("glMultiDrawElements", fn(u32, usize, u32, *const usize, i32)) else {
+    let Some(f) = host_fn!(
+        "glMultiDrawElements",
+        fn(u32, usize, u32, *const usize, i32)
+    ) else {
         return;
     };
     let v = widen_array(indices, n);
@@ -263,7 +271,16 @@ extern "win64" fn gl_multi_draw_elements_base_vertex(
         return;
     };
     let v = widen_array(indices, n);
-    unsafe { f(mode, counts as usize, kind, array_ptr(indices, &v), n, base as usize) }
+    unsafe {
+        f(
+            mode,
+            counts as usize,
+            kind,
+            array_ptr(indices, &v),
+            n,
+            base as usize,
+        )
+    }
 }
 
 // ---------- GLsync ----------
@@ -399,7 +416,10 @@ fn shadow_map(key: Key, host: usize, len: Option<usize>, access: u32) -> u32 {
     let low = super::alloc_low(len.max(1), false);
     unsafe { std::ptr::copy_nonoverlapping(host as *const u8, low as *mut u8, len) };
     let mut m = SHADOWS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(old) = m.get_or_insert_with(HashMap::new).insert(key, Shadow { host, low, len }) {
+    if let Some(old) = m
+        .get_or_insert_with(HashMap::new)
+        .insert(key, Shadow { host, low, len })
+    {
         unsafe { libc::munmap(old.low as *mut libc::c_void, old.len.max(1)) };
     }
     low as u32
@@ -519,12 +539,22 @@ extern "win64" fn gl_map_named_buffer(buffer: u32, access: u32) -> u32 {
     shadow_map(Key::Named(buffer), unsafe { f(buffer, access) }, None, 0)
 }
 
-extern "win64" fn gl_map_named_buffer_range(buffer: u32, offset: u32, len: u32, access: u32) -> u32 {
+extern "win64" fn gl_map_named_buffer_range(
+    buffer: u32,
+    offset: u32,
+    len: u32,
+    access: u32,
+) -> u32 {
     let Some(f) = host_fn!("glMapNamedBufferRange", fn(u32, isize, isize, u32) -> usize) else {
         return 0;
     };
     let p = unsafe { f(buffer, iptr(offset), iptr(len), access) };
-    shadow_map(Key::Named(buffer), p, Some(iptr(len).max(0) as usize), access)
+    shadow_map(
+        Key::Named(buffer),
+        p,
+        Some(iptr(len).max(0) as usize),
+        access,
+    )
 }
 
 fn unmap(name: &'static [u8], key: Key, id: u32) -> u32 {
@@ -547,13 +577,21 @@ extern "win64" fn gl_unmap_named_buffer(buffer: u32) -> u32 {
 }
 
 extern "win64" fn gl_flush_mapped_buffer_range(target: u32, offset: u32, len: u32) {
-    shadow_flush(key_of(target), iptr(offset).max(0) as usize, iptr(len).max(0) as usize);
+    shadow_flush(
+        key_of(target),
+        iptr(offset).max(0) as usize,
+        iptr(len).max(0) as usize,
+    );
     if let Some(f) = host_fn!("glFlushMappedBufferRange", fn(u32, isize, isize)) {
         unsafe { f(target, iptr(offset), iptr(len)) }
     }
 }
 extern "win64" fn gl_flush_mapped_named_buffer_range(buffer: u32, offset: u32, len: u32) {
-    shadow_flush(Key::Named(buffer), iptr(offset).max(0) as usize, iptr(len).max(0) as usize);
+    shadow_flush(
+        Key::Named(buffer),
+        iptr(offset).max(0) as usize,
+        iptr(len).max(0) as usize,
+    );
     if let Some(f) = host_fn!("glFlushMappedNamedBufferRange", fn(u32, isize, isize)) {
         unsafe { f(buffer, iptr(offset), iptr(len)) }
     }
@@ -603,10 +641,22 @@ extern "win64" fn gl_get_buffer_pointerv(target: u32, pname: u32, out: u32) {
     buffer_pointerv(b"glGetBufferPointerv\0", key_of(target), target, pname, out)
 }
 extern "win64" fn gl_get_buffer_pointerv_arb(target: u32, pname: u32, out: u32) {
-    buffer_pointerv(b"glGetBufferPointervARB\0", key_of(target), target, pname, out)
+    buffer_pointerv(
+        b"glGetBufferPointervARB\0",
+        key_of(target),
+        target,
+        pname,
+        out,
+    )
 }
 extern "win64" fn gl_get_named_buffer_pointerv(buffer: u32, pname: u32, out: u32) {
-    buffer_pointerv(b"glGetNamedBufferPointerv\0", Key::Named(buffer), buffer, pname, out)
+    buffer_pointerv(
+        b"glGetNamedBufferPointerv\0",
+        Key::Named(buffer),
+        buffer,
+        pname,
+        out,
+    )
 }
 
 /// Les rappels de débogage restent sans effet en 32 bits : un rappel x86
@@ -684,7 +734,10 @@ fn proc_address(name: &str) -> u32 {
         0
     };
     if p == 0 {
-        crate::log_warn!("opengl32", "wglGetProcAddress({name}) : absente (programme 32 bits)");
+        crate::log_warn!(
+            "opengl32",
+            "wglGetProcAddress({name}) : absente (programme 32 bits)"
+        );
     } else {
         PROCS
             .lock()
@@ -709,15 +762,17 @@ fn wrapped(func: &str) -> Option<(usize, &'static str)> {
         "glShaderSource" => (gl_shader_source as *const () as usize, "iiii>v"),
         "glShaderSourceARB" => (gl_shader_source_arb as *const () as usize, "iiii>v"),
         "glCompileShaderIncludeARB" => (gl_compile_shader_include as *const () as usize, "iiii>v"),
-        "glTransformFeedbackVaryings" => {
-            (gl_transform_feedback_varyings as *const () as usize, "iiii>v")
-        }
+        "glTransformFeedbackVaryings" => (
+            gl_transform_feedback_varyings as *const () as usize,
+            "iiii>v",
+        ),
         "glGetUniformIndices" => (gl_get_uniform_indices as *const () as usize, "iiii>v"),
         "glCreateShaderProgramv" => (gl_create_shader_programv as *const () as usize, "iii>i"),
         "glMultiDrawElements" => (gl_multi_draw_elements as *const () as usize, "iiiii>v"),
-        "glMultiDrawElementsBaseVertex" => {
-            (gl_multi_draw_elements_base_vertex as *const () as usize, "iiiiii>v")
-        }
+        "glMultiDrawElementsBaseVertex" => (
+            gl_multi_draw_elements_base_vertex as *const () as usize,
+            "iiiiii>v",
+        ),
         "glFenceSync" => (gl_fence_sync as *const () as usize, "ii>i"),
         "glIsSync" => (gl_is_sync as *const () as usize, "i>i"),
         "glDeleteSync" => (gl_delete_sync as *const () as usize, "i>v"),
@@ -733,14 +788,18 @@ fn wrapped(func: &str) -> Option<(usize, &'static str)> {
         "glUnmapBufferARB" => (gl_unmap_buffer_arb as *const () as usize, "i>i"),
         "glUnmapNamedBuffer" => (gl_unmap_named_buffer as *const () as usize, "i>i"),
         "glFlushMappedBufferRange" => (gl_flush_mapped_buffer_range as *const () as usize, "iii>v"),
-        "glFlushMappedNamedBufferRange" => {
-            (gl_flush_mapped_named_buffer_range as *const () as usize, "iii>v")
-        }
+        "glFlushMappedNamedBufferRange" => (
+            gl_flush_mapped_named_buffer_range as *const () as usize,
+            "iii>v",
+        ),
         "glGetPointerv" => (gl_get_pointerv as *const () as usize, "ii>v"),
-        "glGetVertexAttribPointerv" => (gl_get_vertex_attrib_pointerv as *const () as usize, "iii>v"),
-        "glGetVertexAttribPointervARB" => {
-            (gl_get_vertex_attrib_pointerv_arb as *const () as usize, "iii>v")
+        "glGetVertexAttribPointerv" => {
+            (gl_get_vertex_attrib_pointerv as *const () as usize, "iii>v")
         }
+        "glGetVertexAttribPointervARB" => (
+            gl_get_vertex_attrib_pointerv_arb as *const () as usize,
+            "iii>v",
+        ),
         "glGetBufferPointerv" => (gl_get_buffer_pointerv as *const () as usize, "iii>v"),
         "glGetBufferPointervARB" => (gl_get_buffer_pointerv_arb as *const () as usize, "iii>v"),
         "glGetNamedBufferPointerv" => (gl_get_named_buffer_pointerv as *const () as usize, "iii>v"),
@@ -782,7 +841,13 @@ mod tests {
 
     #[test]
     fn requetes_x86_servies() {
-        for f in ["glGetString", "glGetError", "glGetIntegerv", "glGetFloatv", "glGetBooleanv"] {
+        for f in [
+            "glGetString",
+            "glGetError",
+            "glGetIntegerv",
+            "glGetFloatv",
+            "glGetBooleanv",
+        ] {
             assert!(override_for("opengl32", f).is_some(), "{f}");
         }
         assert!(override_for("gdi32", "glDrawArrays").is_none());
@@ -821,10 +886,8 @@ mod tests {
         }
         assert!(override_for("opengl32", "glGetString").is_some());
         assert!(override_for("opengl32", "wglGetProcAddress").is_some());
-        assert!(override_for("opengl32", "glClientWaitSync").is_some_and(|o| matches!(
-            o,
-            Override::Native { sig: "iiq>i", .. }
-        )));
+        assert!(override_for("opengl32", "glClientWaitSync")
+            .is_some_and(|o| matches!(o, Override::Native { sig: "iiq>i", .. })));
     }
 
     #[test]
