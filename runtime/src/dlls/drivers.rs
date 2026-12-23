@@ -850,6 +850,14 @@ pub unsafe extern "win64" fn SetupDiSetDeviceRegistryPropertyA(
 /// `SetupDiCallClassInstaller` : DIF_REGISTERDEVICE inscrit l'appareil
 /// créé, DIF_REMOVE le retire ; les autres étapes réussissent sans rien
 /// charger (aucun co-installeur ni pilote n'est exécuté).
+/// SetupDiChangeState : activer, désactiver ou redémarrer un appareil n'est
+/// pas possible depuis un programme ; refus, comme sans droits
+/// d'administrateur (Rufus l'importe, #604).
+pub unsafe extern "win64" fn SetupDiChangeState(_set: usize, _data: *const u8) -> i32 {
+    crate::process::set_last_error(5); // ERROR_ACCESS_DENIED
+    0
+}
+
 pub unsafe extern "win64" fn SetupDiCallClassInstaller(
     dif: u32,
     set: usize,
@@ -926,6 +934,7 @@ pub fn exports() -> crate::dlls::Exports {
         "SetupDiSetDeviceRegistryPropertyW" => fn SetupDiSetDeviceRegistryPropertyW,
         "SetupDiSetDeviceRegistryPropertyA" => fn SetupDiSetDeviceRegistryPropertyA,
         "SetupDiCallClassInstaller" => fn SetupDiCallClassInstaller,
+        "SetupDiChangeState" => fn SetupDiChangeState,
         "SetupDiRemoveDevice" => fn SetupDiRemoveDevice,
         "CMP_WaitNoPendingInstallEvents" => fn CMP_WaitNoPendingInstallEvents,
         "CM_Request_Device_EjectW" => fn CM_Request_Device_EjectW,
