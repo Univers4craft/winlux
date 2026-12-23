@@ -642,7 +642,11 @@ def ab_rolled_back():
     failed = state.get("version", "")
     BLOCKED.write_text(failed + "\n")
     write_fields(ROLLED_BACK, {"failed": failed, "restored": installed_version(), "reason": state.get("reason", "boot")})
-    record("rolled-back" if state.get("reason") != "manual" else "restored", installed_version(), failed)
+    # Mêmes résultats que le retour APT, connus de la page Historique (#1265) :
+    # « rolled-back » s'y affichait tel quel.
+    reason = state.get("reason", "boot")
+    record("restored" if reason == "manual" else "auto-restored", installed_version(), failed,
+           "" if reason == "manual" else reason)
     (STATE / "ab-recorded").write_text(failed + "\n")
 
 def confirm_boot():
