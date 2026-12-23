@@ -106,6 +106,8 @@ _TR = {
     'Installation automatique suspendue : ': ('Automatic installation paused: ', 'Instalación automática suspendida: ', 'Automatische Installation ausgesetzt: '),
     'Version écartée (le bureau n’a pas démarré) : ': ('Version set aside (the desktop did not start): ', 'Versión descartada (el escritorio no se inició): ', 'Version zurückgestellt (Desktop startete nicht): '),
     'Version restaurée automatiquement : ': ('Version restored automatically: ', 'Versión restaurada automáticamente: ', 'Automatisch wiederhergestellte Version: '),
+    'Version retirée à votre demande : ': ('Version removed at your request: ', 'Versión retirada a petición suya: ', 'Auf Ihren Wunsch entfernte Version: '),
+    'Version remise en place : ': ('Version put back: ', 'Versión restablecida: ', 'Wieder eingesetzte Version: '),
     'Validation au prochain démarrage du bureau : ': ('Confirmed at the next desktop start: ', 'Se confirmará en el próximo inicio del escritorio: ', 'Wird beim nächsten Desktopstart bestätigt: '),
     'Point de restauration avant mise à jour : ': ('Restore point before update: ', 'Punto de restauración antes de actualizar: ', 'Wiederherstellungspunkt vor dem Update: '),
     'Version précédente conservée : ': ('Previous version kept: ', 'Versión anterior conservada: ', 'Vorherige Version aufbewahrt: '),
@@ -331,10 +333,10 @@ _TR = {
     'précédent {value}': ('previous {value}', 'anterior {value}', 'vorher {value}'),
     'meilleur {value}': ('best {value}', 'mejor {value}', 'bester {value}'),
     'Étape la plus longue : {name} ({value})': ('Longest step: {name} ({value})', 'Paso más largo: {name} ({value})', 'Längster Schritt: {name} ({value})'),
-    'Mesuré de l’allumage jusqu’au lancement du bureau.': ('Measured from power-on to the desktop starting.', 'Medido desde el encendido hasta el inicio del escritorio.', 'Gemessen vom Einschalten bis zum Start des Desktops.'),
+    'Mesuré par l’init à chaque étape ; le micrologiciel du PC avant le noyau n’est pas compté.': ('Measured by init at each step; the PC firmware before the kernel is not counted.', 'Medido por init en cada paso; el firmware del PC antes del núcleo no se cuenta.', 'Von init bei jedem Schritt gemessen; die Firmware des PCs vor dem Kernel zählt nicht mit.'),
     'Temps de démarrage pas encore mesuré.': ('Startup time not measured yet.', 'Tiempo de arranque aún no medido.', 'Startzeit noch nicht gemessen.'),
-    'Noyau et micrologiciel': ('Kernel and firmware', 'Núcleo y firmware', 'Kernel und Firmware'),
     'Vérification du système': ('System check', 'Comprobación del sistema', 'Systemprüfung'),
+    'Affichage de secours': ('Fallback display', 'Pantalla de emergencia', 'Notfallanzeige'),
     'Pilotes': ('Drivers', 'Controladores', 'Treiber'),
     'Détection du matériel': ('Hardware detection', 'Detección del hardware', 'Hardwareerkennung'),
     'Services': ('Services', 'Servicios', 'Dienste'),
@@ -405,6 +407,9 @@ def category_of(page):
     page = MERGED.get(page, page)
     return next((index for index, (_, pages) in enumerate(CATEGORIES) if page in pages), 0)
 CPU_PAGE = 19
+# Code de sortie de winlux-root quand le Contrôle de compte est annulé
+# (ERROR_CANCELLED 1223, tronqué à 8 bits).
+UAC_CANCELLED = 1223 % 256
 PRIVACY_PAGE = 18
 LOCK_DELAYS = (0, 60, 180, 300, 600, 900, 1800, 3600)
 
@@ -515,9 +520,9 @@ def gpu_summary():
         lines.append(_t("\nGPU par application : clic droit sur un .exe > Réglages de l'exécutable."))
     return "\n".join(lines)
 
-BOOT_STEPS = {"init": "Noyau et micrologiciel", "recovery": "Vérification du système", "drivers": "Pilotes",
+BOOT_STEPS = {"init": "Noyau", "recovery": "Vérification du système", "drivers": "Pilotes",
               "hardware": "Détection du matériel", "services": "Services", "xorg": "Affichage",
-              "session": "Session", "desktop": "Bureau"}
+              "xorg-secours": "Affichage de secours", "session": "Session", "desktop": "Bureau"}
 
 
 def seconds(ms):
@@ -545,7 +550,8 @@ def boot_summary(report):
         lines.append(_t("Étape la plus longue : {name} ({value})").format(
             name=_t(BOOT_STEPS.get(report["boot_slowest"], report["boot_slowest"])), value=seconds(report["boot_slowest_ms"])))
     if steps: lines.append(" · ".join(steps))
-    lines.append(_t("Mesuré de l’allumage jusqu’au lancement du bureau."))
+    # Les repères viennent de /proc/uptime : le micrologiciel n'est pas compté (#781).
+    lines.append(_t("Mesuré par l’init à chaque étape ; le micrologiciel du PC avant le noyau n’est pas compté."))
     return "\n".join(lines)
 
 
@@ -581,7 +587,8 @@ UPDATE_PREFIXES = ("Version installée : ", "Version disponible : ", "Action en 
                    "Composants : ", "Taille à télécharger : ", "Taille décompressée : ",
                    "Action après installation : ", "Echec de la mise à jour : ",
                    "Installation automatique suspendue : ", "Version écartée (le bureau n’a pas démarré) : ",
-                   "Version restaurée automatiquement : ", "Validation au prochain démarrage du bureau : ",
+                   "Version restaurée automatiquement : ", "Version retirée à votre demande : ",
+                   "Version remise en place : ", "Validation au prochain démarrage du bureau : ",
                    "Point de restauration avant mise à jour : ", "Version précédente conservée : ")
 PREVIOUS_PACKAGE = "/var/cache/winlux/previous.deb"
 UPDATE_ACTIONS = ("update-apply", "update-rollback")
@@ -796,7 +803,8 @@ def about_build(info):
     commit=, tracked_sources=, scope=…"""
     values = dict(line.split("=", 1) for line in info.splitlines() if "=" in line)
     lines = []
-    if values.get("commit"):
+    # ISO construite hors d'un dépôt git : build-info écrit commit=unknown (#782).
+    if values.get("commit") not in (None, "", "unknown"):
         lines.append(_t("Révision : {value}").format(value=values["commit"][:10]))
     built = values.get("built_at_utc", "")
     if len(built) >= 10 and built[4] == "-":
@@ -1418,6 +1426,9 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
                     self.update_panel.failed(action, read("/run/winlux/update-error-phase").strip())
                 else:
                     self.show_update_error(action, result)
+            elif result == UAC_CANCELLED:
+                # Contrôle de compte annulé : rien à signaler, comme Windows (#786).
+                pass
             elif result:
                 detail = read(control_file("action.log")).strip()[-3000:] or _t("Aucun détail n’a été écrit dans le journal.")
                 self.show_error(_t("L’opération a échoué"), _t("Code : {code}\n\n{detail}").format(code=result, detail=detail))
@@ -1432,6 +1443,10 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         # l'écran au milieu d'une mise à jour lancée ici).
         self.keep_screen_on(self.busy or (self.process is not None and self.active_action in UPDATE_ACTIONS))
         fields = FIELDS.get(self.page, [])
+        # Écrans détaillés : définition et échelle ont leurs menus plus bas,
+        # pas une seconde fois en texte (#803).
+        if self.page == 8 and status.get("display_1_name"):
+            fields = []
         if self.page == 23:
             hardware = power_hardware()
             fields, _ = power_page_items(fields, [], hardware, idle_sleep=idle_sleep_available(hardware[0]))

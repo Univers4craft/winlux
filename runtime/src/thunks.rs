@@ -49,23 +49,38 @@ pub fn log_missing(label: &str, called: bool) {
     }
 }
 
-extern "win64" fn missing_called(info: *const Missing) -> u64 {
-    let label = unsafe { &(*info).label };
-    log_missing(label, true);
-    if std::env::var("WINLUX_MISSING").as_deref() == Ok("ignore") {
-        eprintln!("winlux: {label} non implémentée, appel ignoré (renvoie 0)");
-        return 0;
-    }
-    eprintln!(
+/// Écrit une ligne sur la sortie de diagnostic de Winlux, jamais dans la
+/// sortie d'erreur qu'un programme Windows a donnée à son enfant (#2515) :
+/// le parent la lirait comme une donnée, en page de code ANSI, d'où des
+/// accents illisibles (« appelÃ© ») dans la fenêtre d'erreur de Git GUI.
+fn diag(line: &str) {
+    crate::log::write_diag(format!("{line}\n").as_bytes());
+}
+
+/// Message d'un appel à une fonction absente, sur la sortie de diagnostic.
+pub(crate) fn report_missing(label: &str) {
+    diag(&format!(
         "\nwinlux: le programme a appelé {label}, qui n'est pas encore implémentée dans Winlux."
-    );
-    eprintln!(
+    ));
+    diag(&format!(
         "winlux: c'est noté dans le journal des fonctions manquantes ({}).",
         crate::paths::data_dir()
             .map(|d| d.join("manquants.log").display().to_string())
             .unwrap_or_default()
-    );
-    eprintln!("winlux: (WINLUX_MISSING=ignore permet de continuer en renvoyant 0, à vos risques)");
+    ));
+    diag("winlux: (WINLUX_MISSING=ignore permet de continuer en renvoyant 0, à vos risques)");
+}
+
+extern "win64" fn missing_called(info: *const Missing) -> u64 {
+    let label = unsafe { &(*info).label };
+    log_missing(label, true);
+    if std::env::var("WINLUX_MISSING").as_deref() == Ok("ignore") {
+        diag(&format!(
+            "winlux: {label} non implémentée, appel ignoré (renvoie 0)"
+        ));
+        return 0;
+    }
+    report_missing(label);
     crate::crash::record_failure("ENTRYPOINT_NOT_FOUND", &format!("fonction={label}"));
     crate::dlls::kernel32::flush_and_exit(0xC000_0139u32 as i32)
 }
@@ -104,7 +119,9 @@ pub fn getproc_stub(dll: &str, func: &str) -> Option<usize> {
     if let Some(&s) = m.get(&label) {
         return Some(s);
     }
-    eprintln!("winlux: GetProcAddress {label} absente : bouchon rendu (WINLUX_GETPROC_STUBS=1)");
+    diag(&format!(
+        "winlux: GetProcAddress {label} absente : bouchon rendu (WINLUX_GETPROC_STUBS=1)"
+    ));
     let stub = missing_stub(dll, func);
     m.insert(label, stub);
     Some(stub)
@@ -634,8 +651,12 @@ struct RetTraced {
 #[cfg(test)]
 static RET_LAST: Mutex<String> = Mutex::new(String::new());
 
-/// Ligne `winlux[ret]` au retour d'une fonction tracée : fil, nom, quatre
+/// Ligne `winlux[ret]` au retour d'une fonction tracée : fil, nom, six
 /// premiers arguments, rax, dernière erreur du fil et appelant (#2167).
+/// Les cinquième et sixième sont relus dans la pile de l'appelant, que
+/// la fonction appelée ne modifie pas (hauteur et repeinte de MoveWindow,
+/// cx et cy de SetWindowPos, #617) ; pour une fonction qui en a moins,
+/// ce sont des valeurs sans signification.
 extern "win64" fn ret_traced(
     info: *const RetTraced,
     ret: usize,
@@ -644,11 +665,14 @@ extern "win64" fn ret_traced(
 ) {
     let label = unsafe { &(*info).label };
     let a = unsafe { std::slice::from_raw_parts(args, 4) };
+    // `args` est à rbp-0x40 dans le pont ; les arguments 5 et 6 de
+    // l'appelant sont à rbp+0x30 et rbp+0x38 (voir call_then_log_thunk).
+    let (a5, a6) = unsafe { (*args.add(14), *args.add(15)) };
     let err = crate::process::last_error();
     let tid = unsafe { libc::syscall(libc::SYS_gettid) };
     let site = describe_site(caller);
     let line = format!(
-        "winlux[ret] {tid} {label}({:#x}, {:#x}, {:#x}, {:#x}) = {ret:#x} (eax {:#010x}) erreur {err} <- {site} @{:.6}",
+        "winlux[ret] {tid} {label}({:#x}, {:#x}, {:#x}, {:#x}, {a5:#x}, {a6:#x}) = {ret:#x} (eax {:#010x}) erreur {err} <- {site} @{:.6}",
         a[0],
         a[1],
         a[2],
@@ -1112,7 +1136,7 @@ mod tests {
         assert_eq!(g(1, 2, 3, 4, 5, 6), 91);
         let l = RET_LAST.lock().unwrap().clone();
         assert!(
-            l.contains("kernel32!SommeSix(0x1, 0x2, 0x3, 0x4) = 0x5b"),
+            l.contains("kernel32!SommeSix(0x1, 0x2, 0x3, 0x4, 0x5, 0x6) = 0x5b"),
             "{l}"
         );
         assert!(l.contains(" erreur "), "{l}");
