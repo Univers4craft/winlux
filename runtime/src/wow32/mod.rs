@@ -25,6 +25,7 @@
 mod com;
 mod com_audio;
 mod com_disp;
+mod com_dwrite;
 mod com_mf;
 mod com_mf_chaine;
 mod com_netfw;
@@ -37,7 +38,6 @@ mod com_webbrowser;
 mod com_winrt;
 mod comctl;
 mod comdlg;
-mod com_dwrite;
 mod crt;
 mod cxx;
 mod dispcall;

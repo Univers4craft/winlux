@@ -1892,7 +1892,12 @@ extern "win64" fn method64(m: u32, args: *const u64) -> u64 {
         if kinds.iter().any(|k| {
             matches!(
                 k,
-                DescOut(_) | DescIn | InPtrsNext | OutPtrsNext | OutArr(_) | OutArrN(_)
+                DescOut(_)
+                    | DescIn
+                    | InPtrsNext
+                    | OutPtrsNext
+                    | OutArr(_)
+                    | OutArrN(_)
                     | GlyphRunIn
             )
         }) {
