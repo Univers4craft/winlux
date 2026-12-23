@@ -663,6 +663,9 @@ _TR = {
     'Dossier des images': ('Picture folder', 'Carpeta de imágenes', 'Bildordner'),
     'Aucun dossier choisi.': ('No folder chosen.', 'No se eligió ninguna carpeta.', 'Kein Ordner ausgewählt.'),
     'Changer d’image toutes les': ('Change picture every', 'Cambiar de imagen cada', 'Bild wechseln alle'),
+    '10 secondes': ('10 seconds', '10 segundos', '10 Sekunden'),
+    '20 secondes': ('20 seconds', '20 segundos', '20 Sekunden'),
+    '30 secondes': ('30 seconds', '30 segundos', '30 Sekunden'),
     '1 minute': ('1 minute', '1 minuto', '1 Minute'),
     '10 minutes': ('10 minutes', '10 minutos', '10 Minuten'),
     '30 minutes': ('30 minutes', '30 minutos', '30 Minuten'),
@@ -2527,9 +2530,11 @@ class ExtraPages:
         chooser.connect("clicked", pick)
         self.row(box, _t("Dossier des images"), chooser, folder or _t("Aucun dossier choisi."))
         self.combo(box, _t("Changer d’image toutes les"),
-                   [("1", _t("1 minute")), ("10", _t("10 minutes")), ("30", _t("30 minutes")), ("60", _t("1 heure")),
-                    ("360", _t("6 heures")), ("1440", _t("1 jour"))], moods.get("slide_minutes", "30"),
-                   lambda value: self.tool(tool + ["set", "SLIDE_MINUTES", value], refresh=False))
+                   [("10", _t("10 secondes")), ("20", _t("20 secondes")), ("30", _t("30 secondes")),
+                    ("60", _t("1 minute")), ("600", _t("10 minutes")), ("1800", _t("30 minutes")),
+                    ("3600", _t("1 heure")), ("21600", _t("6 heures")), ("86400", _t("1 jour"))],
+                   moods.get("slide_seconds", "1800"),
+                   lambda value: self.tool(tool + ["set", "SLIDE_SECONDS", value], refresh=False))
         self.switch(box, _t("Ordre aléatoire"), moods.get("slide_shuffle") == "on",
                     lambda on: self.tool(tool + ["set", "SLIDE_SHUFFLE", "on" if on else "off"], refresh=False))
         self.actions(box, [(_t("Image suivante"), lambda: self.tool(tool + ["next"], refresh=False), bool(folder))])

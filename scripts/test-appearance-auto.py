@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as folder:
     fake = root / "personalize.sh"
     fake.write_text(f'#!/bin/sh\necho "$1 $2" >> "{log}"\n')
     fake.chmod(0o755)
-    env = dict(os.environ, XDG_CONFIG_HOME=str(root / "config"), WINLUX_ZONEINFO=str(zones), TZ="Europe/Paris",
+    env = dict(os.environ, XDG_CONFIG_HOME=str(root / "config"), XDG_RUNTIME_DIR=str(root), WINLUX_ZONEINFO=str(zones), TZ="Europe/Paris",
                WINLUX_WALLPAPERS=str(root / "share"), WINLUX_PERSONALIZE=str(fake), WINLUX_AMBIANCE_FAKE=str(root / "gamma"))
 
     def tool(*args, now="2026-11-02T12:00", check=True):
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert status["theme_auto"] == "on" and status["wallpaper"] == "fixed"
     module = runpy.run_path(str(AMBIANCE), run_name="ambiance_test")
     os.environ.update(WINLUX_ZONEINFO=str(zones), TZ="Europe/Paris", WINLUX_WALLPAPERS=str(root / "share"),
-                      WINLUX_PERSONALIZE=str(fake), XDG_CONFIG_HOME=str(root / "config"))
+                      WINLUX_PERSONALIZE=str(fake), XDG_CONFIG_HOME=str(root / "config"), XDG_RUNTIME_DIR=str(root))
     import time
     time.tzset()
     import datetime as dt
@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert module["daynight_due"](day, dt.datetime(2026, 11, 2, 21, 0)).endswith("winlux-prisme-nuit.png")
     # Diaporama : images seulement, dans l'ordre, à l'intervalle choisi, en boucle.
     assert [Path(p).name for p in module["slideshow_images"](photos)] == ["a.png", "b.jpg", "c.JPEG"]
-    show = dict(module["DEFAULTS"], WALLPAPER="slideshow", SLIDE_FOLDER=str(photos), SLIDE_MINUTES="10")
+    show = dict(module["DEFAULTS"], WALLPAPER="slideshow", SLIDE_FOLDER=str(photos), SLIDE_SECONDS="600")
     picks = [module["slideshow_due"](show, t) for t in (1000, 1300, 1600, 2200, 2800)]
     assert [Path(p).name if p else None for p in picks] == ["a.png", None, "b.jpg", "c.JPEG", "a.png"], picks
     show.update(SLIDE_SHUFFLE="on", SLIDE_INDEX="0")
