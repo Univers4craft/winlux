@@ -1605,6 +1605,16 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
         "_local_unwind2" if crt => (seh::local_unwind2 as *const () as usize, "ii>v"),
         "_global_unwind2" if crt => (seh::global_unwind2 as *const () as usize, "i>v"),
         "_local_unwind4" if crt => (seh::local_unwind4 as *const () as usize, "iii>v"),
+        // operator new / delete (et leurs formes []) du msvcrt x86, noms
+        // décorés 32 bits : la mémoire au-dessus de 2 Gio est réservée, le
+        // tas rend des adresses x86 (WinLister, #1081).
+        "??2@YAPAXI@Z" | "??_U@YAPAXI@Z" if crt => {
+            (crate::dlls::crt_releve::op_new as *const () as usize, "i>i")
+        }
+        "??3@YAXPAX@Z" | "??_V@YAXPAX@Z" if crt => (
+            crate::dlls::crt_releve::op_delete as *const () as usize,
+            "i>v",
+        ),
         _ => return None,
     })
 }
@@ -1643,6 +1653,10 @@ pub fn x86_only_candidates() -> Vec<(&'static str, String)> {
             "?what@exception@@UBEPBDXZ",
             "??0bad_cast@@QAE@ABV0@@Z",
             "??1bad_cast@@UAE@XZ",
+            "??2@YAPAXI@Z",
+            "??_U@YAPAXI@Z",
+            "??3@YAXPAX@Z",
+            "??_V@YAXPAX@Z",
             "__p___initenv",
             "__p___winitenv",
             "__CxxFrameHandler",
