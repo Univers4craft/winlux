@@ -173,6 +173,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Explorateur, filtres de Récent en boutons à coins arrondis au lieu de pastilles ovales (Forgejo #787).
 
 - [x] Start: « Mise à jour OS » gets its own icon (green circular arrow) instead of the Settings gear, and added catalogues such as Flathub a parcel icon instead of the Store arrow (Forgejo #773).
+- [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Démarrer, « Paramètres » sur une ligne au lieu de « Paramètre- / s » (marges des tuiles, Forgejo #768).
 
 ## DÉJÀ FAIT
 
