@@ -1007,6 +1007,24 @@ struct TbButtonT {
 }
 
 #[test]
+fn tb_addbitmap_largeur_de_bande_annoncee_comme_case() {
+    // NirSoft (HashMyFiles) : TB_SETBITMAPSIZE 160×16 pour une bande de
+    // dix images de 16 px ; chaque image doit rester une case (#1078).
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let tb = child(p, "ToolbarWindow32", "", 0x0800, 62, (0, 0, 0, 0));
+    assert!(tb != 0);
+    sendw(tb, 0x0420, 0, 0x0010_00A0); // TB_SETBITMAPSIZE 160×16
+    let mut px = [0xFF00_00FFu32; 160 * 16];
+    px[0] = 0xFFFF_FFFF;
+    let bande = [0usize, gui::bitmap_from_pixels(160, 16, &px).unwrap()];
+    assert_eq!(sendw(tb, 0x0413, 10, bande.as_ptr() as isize), 0);
+    let list = sendw(tb, 0x0431, 0, 0) as usize; // TB_GETIMAGELIST
+    assert_eq!(crate::dlls::icons::image_list_get_image_count(list), 10);
+    assert_eq!(crate::dlls::icons::list_size(list), Some((16, 16)));
+}
+
+#[test]
 fn tb_addbitmap_nul_ne_consomme_pas_d_index() {
     // Notepad++ passe un HBITMAP nul pour chaque séparateur ; ses boutons
     // numérotent leurs images sans les compter (#1287).
@@ -2273,4 +2291,21 @@ fn bouton_taille_ideale_et_marges() {
     let (_, dh) = ideal(deux);
     assert!(dh > ch, "deux lignes : {dh} contre {ch}");
     gui::destroy_window(p);
+}
+
+/// PuTTYgen (#1049) : la souris traverse un statique sans SS_NOTIFY et un
+/// cadre de groupe, pas un statique SS_NOTIFY ni un bouton ordinaire.
+#[test]
+fn souris_traverse_statique_et_cadre_de_groupe() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let texte = child(p, "Static", "Aléa", 0x0, 41, (0, 0, 100, 20));
+    let lien = child(p, "Static", "Lien", 0x100, 42, (0, 30, 100, 20));
+    let cadre = child(p, "Button", "Key", 0x7, 43, (0, 60, 300, 200));
+    let bouton = child(p, "Button", "OK", 0x0, 44, (0, 270, 80, 24));
+    assert!(passes_mouse_to_parent(texte));
+    assert!(!passes_mouse_to_parent(lien));
+    assert!(passes_mouse_to_parent(cadre));
+    assert!(!passes_mouse_to_parent(bouton));
+    unsafe { user32::destroy_window(p) };
 }
