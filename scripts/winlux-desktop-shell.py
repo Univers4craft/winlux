@@ -1108,23 +1108,45 @@ class DesktopShell:
         GLib.timeout_add(1000, self.poll_workarea)
 
     def xlib(self):
+        if getattr(self, "_x", None) is False:
+            raise ImportError("python3-xlib absent")
         if getattr(self, "_x", None) is None:
-            from Xlib import display as xdisplay
+            try:
+                from Xlib import display as xdisplay
+            except ImportError:
+                # Absent une fois, absent pour la session : pas de recherche
+                # du module à chaque lecture de la zone de travail.
+                self._x = False
+                raise
             self._x = xdisplay.Display()
         return self._x
+
+    def gdk_workarea(self):
+        """Zone de travail lue par GDK : python3-xlib n'est pas dans l'ISO,
+        sans lui le bureau prenait tout l'écran et la barre en haut couvrait
+        les icônes (#1355). GDK relit _NET_WORKAREA à chaque appel."""
+        display = Gdk.Display.get_default()
+        if display is None:
+            return None
+        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        if monitor is None:
+            return None
+        area = monitor.get_workarea()
+        return area.x, area.y, area.width, area.height
 
     def read_workarea(self):
         try:
             self.xlib()
         except Exception:
-            return False
-        try:
-            root = self._x.screen().root
-            atom = self._x.intern_atom("_NET_WORKAREA")
-            value = root.get_full_property(atom, 0)
-            area = tuple(int(v) & 0xFFFFFFFF for v in value.value[:4]) if value is not None and len(value.value) >= 4 else None
-        except Exception:
-            area = None
+            area = self.gdk_workarea()
+        else:
+            try:
+                root = self._x.screen().root
+                atom = self._x.intern_atom("_NET_WORKAREA")
+                value = root.get_full_property(atom, 0)
+                area = tuple(int(v) & 0xFFFFFFFF for v in value.value[:4]) if value is not None and len(value.value) >= 4 else None
+            except Exception:
+                area = self.gdk_workarea()
         changed = area != self.workarea
         self.workarea = area
         return changed
