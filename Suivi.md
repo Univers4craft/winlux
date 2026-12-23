@@ -186,6 +186,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Release CI: fastest Ubuntu mirror chosen before apt (Azure kept as fallback), and .deb files kept between runs with actions/cache (#1329)
 - [x] wow32: msvcrt.dll's unsuffixed _stat, _stati64, _findfirst and _findfirsti64 families use the 32-bit-time structures for 32-bit programs instead of overflowing them with the x64 forms (SuperTuxKart 32-bit) (#495).
 - [x] wow32: 32-bit OpenGL bridge. Every gl* function gets an x86 __stdcall entry point from our table generated from the public Khronos headers (scripts/gen-x86-gl-signatures.py, wow32/gl32.txt); wglGetProcAddress returns those entry points; shader source arrays, GLsync, mapped buffers, glGet*Pointerv and WGL extension strings have hand-written wrappers (#497).
 - [x] wow32: 32-bit programs can query their OpenGL context (glGetString with a copy under 4 GB, glGetError, glGetIntegerv, glGetFloatv, glGetBooleanv); the Minecraft launcher no longer stops on glGetString while probing the graphics card.
