@@ -527,6 +527,7 @@ class Start(Gtk.Application):
         # milieu. Deviner d'après le pointeur ramenait le menu au centre dès
         # que le clic tombait dans la zone de travail (#732).
         self.menu_left = taskbar_on_left()
+        self.opened_at = time.monotonic()
         self.place(keyboard_shown)
         self.window.show_all()
         # Volet « Pour vous » : dessiné tout de suite avec ce qui est connu,
@@ -840,7 +841,12 @@ class Start(Gtk.Application):
         return False
 
     def blur(self, *_):
+        # Une perte de focus plus ancienne que la dernière ouverture ne ferme
+        # rien : fermer le menu provoque elle-même une perte de focus, et un
+        # menu rouvert dans les 150 ms se refermait aussitôt (#1062).
+        lost = time.monotonic()
         def later():
+            if getattr(self, "opened_at", 0) > lost: return False
             if not self.window.is_active() and not self.context and not self.settling(): self.hide()
             return False
         GLib.timeout_add(150, later)
