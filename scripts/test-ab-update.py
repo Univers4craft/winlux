@@ -77,6 +77,13 @@ with tempfile.TemporaryDirectory() as temp:
     ok(full.returncode == 1 and "Espace insuffisant" in full.stderr and not (root / ".winlux-ab/b").exists(),
        f"espace insuffisant : refus clair, rien n'est écrit ({full.stderr.strip()[:120]})")
 
+    # #1260 : jamais une version plus ancienne, ni la même, par une préparation.
+    for older in ("0.2.9", "0.3.0"):
+        refused = ab(root, "prepare", deb(work, older), "v" + older)
+        ok(refused.returncode == 1 and "pas plus récent" in refused.stderr and not (root / ".winlux-ab/b").exists()
+           and read(root / "usr/share/winlux/version") == "v0.3.0",
+           f"version {older} refusée sans rien écrire ({refused.stderr.strip()[:120]})")
+
     prepared = ab(root, "prepare", deb(work, "0.3.1"), "v0.3.1")
     ok(prepared.returncode == 0, f"mise à jour préparée ({prepared.stderr.strip()[-300:]})")
     slot = root / ".winlux-ab/b"
