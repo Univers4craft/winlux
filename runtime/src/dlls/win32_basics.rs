@@ -1223,18 +1223,39 @@ pub unsafe extern "win64" fn enum_display_devices_w(
             }
         }
     };
+    // DeviceID (328) et DeviceKey (584) comme sous Windows : Unity 2017 lit
+    // VEN_ et DEV_ dans le DeviceID de l'adaptateur pour le rapprocher de
+    // l'adaptateur DXGI, et plantait sur un champ vide (#1138).
     if device.is_null() {
         put(4, "\\\\.\\DISPLAY1");
         put(68, "Winlux Display Adapter");
         // DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE
         std::ptr::write_unaligned(out.add(324) as *mut u32, 0x1 | 0x4);
+        put(328, &adapter_device_id());
+        put(584, ADAPTER_DEVICE_KEY);
     } else {
         put(4, "\\\\.\\DISPLAY1\\Monitor0");
         put(68, "Generic PnP Monitor");
         std::ptr::write_unaligned(out.add(324) as *mut u32, 0x1 | 0x2);
+        put(328, MONITOR_DEVICE_ID);
+        put(584, MONITOR_DEVICE_KEY);
     }
     1
 }
+
+/// DeviceID de l'adaptateur : mêmes numéros de fabricant et de modèle que
+/// l'adaptateur DXGI.
+fn adapter_device_id() -> String {
+    let d = super::dxgi::adapter_desc();
+    format!(
+        "PCI\\VEN_{:04X}&DEV_{:04X}&SUBSYS_{:08X}&REV_{:02X}",
+        d.vendor_id, d.device_id, d.sub_sys_id, d.revision
+    )
+}
+const ADAPTER_DEVICE_KEY: &str = "\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Video\\{5B45201D-F2F2-4F3B-85BB-30FF1F953599}\\0000";
+const MONITOR_DEVICE_ID: &str =
+    "MONITOR\\Default_Monitor\\{4d36e96e-e325-11ce-bfc1-08002be10318}\\0000";
+const MONITOR_DEVICE_KEY: &str = "\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Class\\{4d36e96e-e325-11ce-bfc1-08002be10318}\\0000";
 
 /// DrawEdge : bords 3D (BDR_RAISED*, BDR_SUNKEN*) sur les côtés BF_* ;
 /// BF_MIDDLE remplit, BF_ADJUST rétrécit le rectangle.
@@ -2537,5 +2558,49 @@ mod enum_display_devices_tests {
             );
         }
         assert!(plein[840..].iter().all(|&b| b == 0xEE));
+    }
+
+    fn champ(buf: &[u8], off: usize) -> String {
+        let s: Vec<u16> = buf[off..off + 256]
+            .chunks(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .take_while(|&c| c != 0)
+            .collect();
+        String::from_utf16_lossy(&s)
+    }
+
+    /// #1138 : DeviceID et DeviceKey remplis, avec les numéros de
+    /// l'adaptateur DXGI (Unity 2017 y cherche VEN_ et DEV_).
+    #[test]
+    fn identifiant_de_peripherique_1138() {
+        let mut buf = [0u8; 840];
+        buf[..4].copy_from_slice(&840u32.to_le_bytes());
+        unsafe {
+            assert_eq!(
+                enum_display_devices_w(std::ptr::null(), 0, buf.as_mut_ptr(), 0),
+                1
+            );
+        }
+        let d = super::super::dxgi::adapter_desc();
+        let id = champ(&buf, 328);
+        assert!(
+            id.starts_with(&format!(
+                "PCI\\VEN_{:04X}&DEV_{:04X}&SUBSYS_",
+                d.vendor_id, d.device_id
+            )),
+            "{id}"
+        );
+        assert!(champ(&buf, 584)
+            .starts_with("\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Video\\{"));
+        let nom: Vec<u16> = "\\\\.\\DISPLAY1\0".encode_utf16().collect();
+        let mut mon = [0u8; 840];
+        mon[..4].copy_from_slice(&840u32.to_le_bytes());
+        unsafe {
+            assert_eq!(
+                enum_display_devices_w(nom.as_ptr(), 0, mon.as_mut_ptr(), 0),
+                1
+            );
+        }
+        assert!(champ(&mon, 328).starts_with("MONITOR\\"));
     }
 }
