@@ -4786,6 +4786,13 @@ fn destroying() -> &'static Mutex<HashSet<usize>> {
 }
 
 pub fn destroy_window(hwnd: usize) -> bool {
+    // HWND nulle : aucune fenêtre, échec comme sous Windows. Les fenêtres de
+    // premier niveau ont 0 pour parent : sans ce garde, toutes étaient
+    // détruites comme ses « enfants » (assistant NSIS de X-Moto et 0 A.D.
+    // fermé avant d'apparaître, #1155).
+    if hwnd == 0 {
+        return false;
+    }
     // La fenêtre reste dans la table pendant WM_DESTROY et WM_NCDESTROY :
     // WinForms y compare le fil de la fenêtre au fil appelant (#1079).
     let (wnd_proc, owner) = {
@@ -7562,6 +7569,14 @@ pub(crate) mod tests {
         destroy_window(hwnd);
         assert_eq!(next_timer_ms(hwnd), None);
         assert_eq!(set_timer(hwnd, 7, 1000, 0), 0);
+    }
+
+    #[test]
+    fn detruire_la_hwnd_nulle_ne_touche_a_rien() {
+        let hwnd = fenetre_de_test();
+        assert!(!destroy_window(0));
+        assert!(is_window(hwnd), "une fenêtre de premier niveau survit");
+        assert!(destroy_window(hwnd));
     }
 
     #[test]
