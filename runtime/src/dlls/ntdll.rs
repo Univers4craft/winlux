@@ -94,7 +94,16 @@ pub unsafe extern "win64" fn rtl_convert_device_family_info_to_string(
 }
 
 pub extern "win64" fn rtl_nt_status_to_dos_error(status: i32) -> u32 {
-    match status as u32 {
+    // Facilité FACILITY_NTWIN32 (7) : le champ code est une erreur Win32
+    // ([MS-ERREF] 2.3). libuv range ainsi l'erreur d'un ReadFile bloquant
+    // (0xC007006D pour ERROR_BROKEN_PIPE) et la relit par cette fonction ;
+    // sans ce cas, VSCodium voyait « read UNKNOWN » au lieu d'une fin de
+    // fichier (#739).
+    let s = status as u32;
+    if s >> 30 != 0 && (s >> 16) & 0x0FFF == 7 {
+        return s & 0xFFFF;
+    }
+    match s {
         0 => 0,
         0x0000_0102 => 258,   // WAIT_TIMEOUT
         0xC000_0005 => 998,   // STATUS_ACCESS_VIOLATION → ERROR_NOACCESS
@@ -268,6 +277,76 @@ pub unsafe extern "win64" fn rtl_free_unicode_string(s: *mut u8) {
         ustr_set_buf(s, std::ptr::null());
         ustr_set_len(s, 0);
         ustr_set_max(s, 0);
+    }
+}
+
+/// `RtlDuplicateUnicodeString(Flags, Source, Destination)` : copie dans un
+/// tampon pris sur le tas du processus (libéré par RtlFreeUnicodeString).
+/// Flags : 1 = RTL_DUPLICATE_UNICODE_STRING_NULL_TERMINATE, 2 =
+/// RTL_DUPLICATE_UNICODE_STRING_ALLOCATE_NULL_STRING (documentation
+/// Microsoft Learn). Lanceur de Firefox (#407).
+pub unsafe extern "win64" fn rtl_duplicate_unicode_string(
+    flags: u32,
+    src: *const u8,
+    dst: *mut u8,
+) -> i32 {
+    if dst.is_null() || flags & !3 != 0 {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let len = if src.is_null() { 0 } else { ustr_len(src) };
+    if (src.is_null() || len == 0) && flags & 2 == 0 {
+        ustr_set_len(dst, 0);
+        ustr_set_max(dst, 0);
+        ustr_set_buf(dst, std::ptr::null());
+        return STATUS_SUCCESS;
+    }
+    let term = flags & 1 != 0;
+    let max = len as usize + if term { 2 } else { 0 };
+    if max > u16::MAX as usize {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let p = crate::dlls::kernel32::heap_alloc(0, 0, max.max(2)) as *mut u16;
+    if p.is_null() {
+        return 0xC000_0017u32 as i32; // STATUS_NO_MEMORY
+    }
+    if len > 0 {
+        std::ptr::copy_nonoverlapping(ustr_buf_w(src), p, len as usize / 2);
+    }
+    if term {
+        *p.add(len as usize / 2) = 0;
+    }
+    ustr_set_len(dst, len);
+    ustr_set_max(dst, max as u16);
+    ustr_set_buf(dst, p as *const u8);
+    STATUS_SUCCESS
+}
+
+/// `LdrLoadDll(SearchPath, DllCharacteristics, DllName, DllHandle)` :
+/// charge une DLL comme LoadLibraryExW. Le lanceur de Firefox intercepte
+/// cette fonction de ntdll pour sa liste de DLL bloquées ; il lit la
+/// table d'exports et abandonne si elle manque (#407).
+pub unsafe extern "win64" fn ldr_load_dll(
+    _search_path: *const u16,
+    _characteristics: *const u32,
+    name: *const u8,
+    handle: *mut usize,
+) -> i32 {
+    if name.is_null() || handle.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let n = ustr_len(name) as usize / 2;
+    let buf = ustr_buf_w(name);
+    if buf.is_null() || n == 0 {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let mut w: Vec<u16> = std::slice::from_raw_parts(buf, n).to_vec();
+    w.push(0);
+    let h = crate::dlls::kernel32::load_library_ex_w(w.as_ptr(), 0, 0);
+    *handle = h;
+    if h == 0 {
+        0xC000_0135u32 as i32 // STATUS_DLL_NOT_FOUND
+    } else {
+        STATUS_SUCCESS
     }
 }
 
@@ -794,6 +873,51 @@ unsafe fn slist_depth(head: *const u8) -> u16 {
 // l'implémentation de kernel32 (attente bloquante, table indexée par
 // l'adresse du SRWLOCK). Un programme qui mélange AcquireSRWLockExclusive et
 // RtlReleaseSRWLockExclusive voit donc le même verrou.
+
+// --- Rtl : exécution unique (RTL_RUN_ONCE) ---
+// Même objet et même rappel que INIT_ONCE de kernel32 (le rappel rend une
+// valeur non nulle en cas de succès) ; seules les réponses changent : un
+// NTSTATUS au lieu d'un BOOL. Firefox 146 l'appelle dès son lanceur.
+
+const RUN_ONCE_PENDING: i32 = 0x103;
+
+pub extern "win64" fn rtl_run_once_initialize(run_once: usize) {
+    super::kernel32::init_once_initialize(run_once);
+}
+
+pub unsafe extern "win64" fn rtl_run_once_execute_once(
+    run_once: usize,
+    callback: usize,
+    parameter: usize,
+    context: *mut usize,
+) -> i32 {
+    if super::kernel32::init_once_execute_once(run_once, callback, parameter, context) != 0 {
+        0
+    } else {
+        STATUS_UNSUCCESSFUL
+    }
+}
+
+pub extern "win64" fn rtl_run_once_begin_initialize(
+    run_once: usize,
+    flags: u32,
+    context: *mut usize,
+) -> i32 {
+    let mut pending = 0;
+    match super::kernel32::init_once_begin_initialize(run_once, flags, &mut pending, context) {
+        0 => STATUS_UNSUCCESSFUL,
+        _ if pending != 0 => RUN_ONCE_PENDING,
+        _ => 0,
+    }
+}
+
+pub extern "win64" fn rtl_run_once_complete(run_once: usize, flags: u32, context: usize) -> i32 {
+    if super::kernel32::init_once_complete(run_once, flags, context) != 0 {
+        0
+    } else {
+        STATUS_UNSUCCESSFUL
+    }
+}
 
 pub unsafe extern "win64" fn rtl_initialize_srw_lock(lock_ptr: *mut c_void) {
     if lock_ptr.is_null() {
@@ -2768,6 +2892,26 @@ pub unsafe extern "win64" fn nt_open_thread_token_ex(
     nt_open_thread_token(thread, access, open_as_self, token)
 }
 
+/// NtImpersonateAnonymousToken(ThreadHandle) : comme ImpersonateAnonymousToken
+/// d'advapi32, l'emprunt d'identité ne change pas l'utilisateur Linux et
+/// il est noté comme ImpersonateSelf (SecurityAnonymous). Le courtier du
+/// bac à sable de Chromium (Thunderbird, Firefox : #405) intercepte cette
+/// fonction ; il lit la table d'exports de ntdll et s'arrête si elle
+/// manque (service_resolver.cc, ResolveTarget).
+pub unsafe extern "win64" fn nt_impersonate_anonymous_token(_thread: usize) -> i32 {
+    match crate::dlls::lookup("advapi32", "ImpersonateSelf") {
+        Some(f) => {
+            let f: unsafe extern "win64" fn(u32) -> i32 = std::mem::transmute(f);
+            if f(0) != 0 {
+                STATUS_SUCCESS
+            } else {
+                STATUS_ACCESS_DENIED
+            }
+        }
+        None => STATUS_SUCCESS,
+    }
+}
+
 /// Nom d'objet noyau tel que l'attend kernel32 (« Global\… », « Local\… »
 /// ou nu) à partir de son chemin NT (« \BaseNamedObjects\… »,
 /// « \Sessions\1\BaseNamedObjects\… »).
@@ -2919,6 +3063,26 @@ pub unsafe extern "win64" fn nt_raise_hard_error(
     STATUS_SUCCESS
 }
 
+/// Mode de compatibilité des fichiers « placeholder » du processus
+/// (PHCM_*, Microsoft Learn) : 0 défaut de l'application, 1 placeholders
+/// déguisés en fichiers ordinaires, 2 placeholders exposés. Winlux n'a
+/// pas de fichiers à la demande : le mode est seulement retenu (WinDirStat,
+/// #1089).
+static PLACEHOLDER_MODE: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(1);
+
+/// RtlSetProcessPlaceholderCompatibilityMode : rend l'ancien mode, ou
+/// PHCM_ERROR_INVALID_PARAMETER (-1) pour un mode inconnu.
+extern "win64" fn rtl_set_process_placeholder_compatibility_mode(mode: i8) -> i8 {
+    if !(0..=2).contains(&mode) {
+        return -1;
+    }
+    PLACEHOLDER_MODE.swap(mode, std::sync::atomic::Ordering::Relaxed)
+}
+
+extern "win64" fn rtl_query_process_placeholder_compatibility_mode() -> i8 {
+    PLACEHOLDER_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 // ============================================================
 //  Table d'exports
 // ============================================================
@@ -2931,6 +3095,8 @@ pub fn exports() -> crate::dlls::Exports {
         "RtlGetLastWin32Error" => fn rtl_get_last_win32_error,
         "RtlSetLastWin32Error" => fn rtl_set_last_win32_error,
         "RtlGetVersion" => fn rtl_get_version,
+        "RtlSetProcessPlaceholderCompatibilityMode" => fn rtl_set_process_placeholder_compatibility_mode,
+        "RtlQueryProcessPlaceholderCompatibilityMode" => fn rtl_query_process_placeholder_compatibility_mode,
         "RtlConvertDeviceFamilyInfoToString" => fn rtl_convert_device_family_info_to_string,
         "RtlNtStatusToDosError" => fn rtl_nt_status_to_dos_error,
         "RtlAllocateHeap" => fn rtl_allocate_heap,
@@ -2938,6 +3104,8 @@ pub fn exports() -> crate::dlls::Exports {
         "RtlDisownModuleHeapAllocation" => fn rtl_disown_module_heap_allocation,
         "RtlReAllocateHeap" => fn rtl_reallocate_heap,
         "RtlInitUnicodeString" => fn rtl_init_unicode_string,
+        "RtlDuplicateUnicodeString" => fn rtl_duplicate_unicode_string,
+        "LdrLoadDll" => fn ldr_load_dll,
         "RtlFormatCurrentUserKeyPath" => fn rtl_format_current_user_key_path,
         "RtlRandomEx" => fn rtl_random_ex,
         // --- Rtl : strings ---
@@ -2979,6 +3147,10 @@ pub fn exports() -> crate::dlls::Exports {
         "RtlInterlockedPopEntrySList" => fn rtl_interlocked_pop_entry_slist,
         "RtlInterlockedFlushSList" => fn rtl_interlocked_flush_slist,
         "RtlQueryDepthSList" => fn rtl_query_depth_slist,
+        "RtlRunOnceInitialize" => fn rtl_run_once_initialize,
+        "RtlRunOnceExecuteOnce" => fn rtl_run_once_execute_once,
+        "RtlRunOnceBeginInitialize" => fn rtl_run_once_begin_initialize,
+        "RtlRunOnceComplete" => fn rtl_run_once_complete,
         // --- Rtl : SRW Locks ---
         "RtlInitializeSRWLock" => fn rtl_initialize_srw_lock,
         "RtlAcquireSRWLockExclusive" => fn rtl_acquire_srw_lock_exclusive,
@@ -3069,11 +3241,44 @@ pub fn exports() -> crate::dlls::Exports {
         "NtOpenMutant" => fn nt_open_mutant,
         "NtCreateMutant" => fn nt_create_mutant,
         "NtRaiseHardError" => fn nt_raise_hard_error,
+        "NtImpersonateAnonymousToken" => fn nt_impersonate_anonymous_token,
     }
 }
 
 #[cfg(test)]
 mod section_tests {
+
+    /// RtlRunOnceExecuteOnce : le rappel n'est appelé qu'une fois, son
+    /// contexte est rendu, et un échec donne STATUS_UNSUCCESSFUL.
+    #[test]
+    fn rtl_run_once_execute_once_une_seule_fois() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static APPELS: AtomicUsize = AtomicUsize::new(0);
+        extern "win64" fn reussit(_ro: usize, _p: usize, ctx: *mut usize) -> u32 {
+            APPELS.fetch_add(1, Ordering::SeqCst);
+            unsafe { *ctx = 0x40 };
+            1
+        }
+        extern "win64" fn echoue(_ro: usize, _p: usize, _ctx: *mut usize) -> u32 {
+            0
+        }
+        let mut once = 0usize;
+        let ro = &mut once as *mut usize as usize;
+        rtl_run_once_initialize(ro);
+        let mut ctx = 0usize;
+        for _ in 0..2 {
+            let st = unsafe { rtl_run_once_execute_once(ro, reussit as usize, 0, &mut ctx) };
+            assert_eq!(st, 0);
+        }
+        assert_eq!(APPELS.load(Ordering::SeqCst), 1);
+        assert_eq!(ctx, 0x40);
+        let mut autre = 0usize;
+        let ro2 = &mut autre as *mut usize as usize;
+        let st =
+            unsafe { rtl_run_once_execute_once(ro2, echoue as usize, 0, std::ptr::null_mut()) };
+        assert_eq!(st, STATUS_UNSUCCESSFUL);
+    }
+
     use super::*;
 
     /// UNICODE_STRING (16 octets) + OBJECT_ATTRIBUTES (48 octets).
@@ -3865,6 +4070,44 @@ mod ouvertures_tests {
         assert!(exports().contains_key("NtOpenMutant"));
     }
 
+    /// #407 : le lanceur de Firefox cherche LdrLoadDll et
+    /// RtlDuplicateUnicodeString dans la table d'exports de ntdll.
+    #[test]
+    fn ldr_load_dll_et_copie_de_chaine_407() {
+        let e = exports();
+        assert!(e.contains_key("LdrLoadDll"));
+        assert!(e.contains_key("RtlDuplicateUnicodeString"));
+        unsafe {
+            let nom: Vec<u16> = "kernel32.dll".encode_utf16().chain([0]).collect();
+            let mut us = [0u8; 16];
+            rtl_init_unicode_string(us.as_mut_ptr(), nom.as_ptr());
+            let mut h = 0usize;
+            assert_eq!(
+                ldr_load_dll(std::ptr::null(), std::ptr::null(), us.as_ptr(), &mut h),
+                STATUS_SUCCESS
+            );
+            assert_ne!(h, 0);
+            let mut copie = [0u8; 16];
+            assert_eq!(
+                rtl_duplicate_unicode_string(1, us.as_ptr(), copie.as_mut_ptr()),
+                STATUS_SUCCESS
+            );
+            assert_eq!(ustr_len(copie.as_ptr()), 24);
+            assert_eq!(ustr_max(copie.as_ptr()), 26);
+            let b = ustr_buf_w(copie.as_ptr());
+            assert_eq!(*b.add(12), 0);
+            assert_eq!(std::slice::from_raw_parts(b, 12), &nom[..12]);
+            rtl_free_unicode_string(copie.as_mut_ptr());
+            assert_eq!(
+                rtl_duplicate_unicode_string(3, std::ptr::null(), copie.as_mut_ptr()),
+                STATUS_SUCCESS
+            );
+            assert_eq!(ustr_len(copie.as_ptr()), 0);
+            assert!(!ustr_buf(copie.as_ptr()).is_null());
+            rtl_free_unicode_string(copie.as_mut_ptr());
+        }
+    }
+
     #[test]
     fn interceptions_de_base_du_bac_a_sable() {
         let e = &crate::dlls::builtins()
@@ -3904,6 +4147,8 @@ mod ouvertures_tests {
             // Les 27 noms cherchés par le courtier d'Acrobat (passe i17, #3304).
             "NtOpenSection",
             "NtDeleteValueKey",
+            // Courtier de Thunderbird et Firefox (#405).
+            "NtImpersonateAnonymousToken",
         ] {
             assert!(e.contains_key(name), "{name} absent de ntdll");
         }
@@ -3993,5 +4238,34 @@ mod tests_famille_appareil_2222 {
         assert_eq!(fam[15], 0);
         assert_eq!(String::from_utf16_lossy(&forme[..7]), "Unknown");
         assert_eq!(forme[7], 0);
+    }
+}
+
+#[cfg(test)]
+mod tests_facilite_win32_739 {
+    #[test]
+    fn mode_de_compatibilite_des_placeholders() {
+        let avant = super::rtl_query_process_placeholder_compatibility_mode();
+        assert_eq!(
+            super::rtl_set_process_placeholder_compatibility_mode(2),
+            avant
+        );
+        assert_eq!(super::rtl_query_process_placeholder_compatibility_mode(), 2);
+        assert_eq!(super::rtl_set_process_placeholder_compatibility_mode(7), -1);
+        assert_eq!(
+            super::rtl_set_process_placeholder_compatibility_mode(avant),
+            2
+        );
+    }
+
+    use super::rtl_nt_status_to_dos_error as f;
+
+    #[test]
+    fn statut_de_facilite_win32_rend_l_erreur_win32() {
+        assert_eq!(f(0xC007_006Du32 as i32), 109); // ERROR_BROKEN_PIPE
+        assert_eq!(f(0xC007_00E8u32 as i32), 232); // ERROR_NO_DATA
+        assert_eq!(f(0x8007_0005u32 as i32), 5);
+        assert_eq!(f(0xC000_014Bu32 as i32), 109);
+        assert_eq!(f(0x0007_006D), 317); // pas une erreur : inconnu
     }
 }
