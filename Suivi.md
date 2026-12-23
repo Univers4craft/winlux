@@ -187,6 +187,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] wow32: msvcrt.dll's unsuffixed _stat, _stati64, _findfirst and _findfirsti64 families use the 32-bit-time structures for 32-bit programs instead of overflowing them with the x64 forms (SuperTuxKart 32-bit) (#495).
+- [x] wow32: 32-bit OpenGL bridge. Every gl* function gets an x86 __stdcall entry point from our table generated from the public Khronos headers (scripts/gen-x86-gl-signatures.py, wow32/gl32.txt); wglGetProcAddress returns those entry points; shader source arrays, GLsync, mapped buffers, glGet*Pointerv and WGL extension strings have hand-written wrappers (#497).
+- [x] wow32: 32-bit programs can query their OpenGL context (glGetString with a copy under 4 GB, glGetError, glGetIntegerv, glGetFloatv, glGetBooleanv); the Minecraft launcher no longer stops on glGetString while probing the graphics card.
 - [x] Release CI: apt-get step limited to 60 min, with HTTP timeouts and retries, so a slow mirror no longer runs into the 6 h job limit (#1256)
 - [x] Signaler un problème en mode clair : le contenu défilant garde le fond sombre de la fenêtre, texte blanc lisible (Forgejo #107, régression de la PR 56). Test : `test-report-hauteur.py` avec un gtk.css clair ; vérifié dans une VM installée.
 - [x] Signaler un problème : le contenu de la fenêtre défile et les boutons restent en bas ; la boîte d'un plantage mesurait 1 224 px, « Envoyer le rapport » sous le bord d'un écran 1080p ; `test-report-hauteur.py` sous Xvfb 1366×768 (#51).
