@@ -3837,8 +3837,15 @@ class InstallerApp(Gtk.Application):
             else:
                 ok = True
         elif key == "account":
+            # La confirmation doit être identique : sinon une faute de frappe
+            # dans le premier champ devenait le mot de passe du compte, et
+            # l'utilisateur ne pouvait plus ouvrir sa session.
+            entries = self.account_entries
+            confirmed = ("password" not in entries or "password_confirm" not in entries
+                         or entries["password"].get_text() == entries["password_confirm"].get_text())
             ok = (len(self.config["username"]) >= 2
                   and len(self.config["password"]) >= 1
+                  and confirmed
                   and re.match(r'^[a-z_][a-z0-9_-]*$', self.config["username"]) is not None)
         elif key == "migration":
             ok = self.migration.ready()
