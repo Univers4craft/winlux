@@ -6421,6 +6421,12 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
             f.write("".join(i + "\n" for i in stores))
         with open(f"{etc}/store-catalogs-pending", "w") as f:
             f.write("".join(i + "\n" for i in stores))
+        # Lisibles par tous, comme les écrit winlux-store-catalogs : avec le
+        # masque de l'installateur (0600), Paramètres > Applications et le
+        # Store, lancés sous le compte de l'utilisateur, montraient « désactivée »
+        # une boutique choisie à l'installation.
+        for name in ("store-catalogs", "store-catalogs-pending"):
+            os.chmod(f"{etc}/{name}", 0o644)
         try:
             self.configure_network_target(root_path)
         except Exception as e:
