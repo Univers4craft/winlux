@@ -210,6 +210,16 @@ def system_icons():
     return shown
 
 
+def release_memory():
+    """Rend au système la mémoire du décodage d'une grande image : sans cela,
+    malloc la garde et le bureau reste plus gros après chaque fond 4K."""
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
 def default_wallpaper(height):
     base = SHARE / "wallpapers/winlux-prisme-aurore"
     for limit, suffix in ((1800, "-3840x2160.png"), (1260, "-2560x1440.png"), (0, ".png")):
@@ -646,6 +656,7 @@ class DesktopWindow(Gtk.Window):
             cropped = scaled.new_subpixbuf(x, y, min(width, scaled.get_width() - x),
                                            min(height, scaled.get_height() - y)).copy()
             del scaled
+            release_memory()
         except GLib.Error as error:
             print("bureau : fond illisible", self.wallpaper, error, file=sys.stderr)
         # Un fond illisible n'est pas redécodé à chaque dessin.
