@@ -8086,6 +8086,7 @@ pub fn evdev_to_dik(code: u32) -> Option<u8> {
 
 /// Appelé par le serveur graphique à chaque touche (keycode X11).
 pub fn raw_key(x11_keycode: u8, down: bool) {
+    crate::dlls::rawinput::x_key(x11_keycode, down);
     if let Some(dik) = evdev_to_dik((x11_keycode as u32).saturating_sub(8)) {
         lock(raw_input()).keys[dik as usize] = down;
     }
