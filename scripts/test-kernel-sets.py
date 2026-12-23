@@ -99,6 +99,7 @@ with tempfile.TemporaryDirectory() as temp:
        and upgraded.count('set superusers="winlux-verrou"') == 1, f"verrou du menu gardé quand le prélude change ({relocked.count("set superusers")} {upgraded.count("set superusers") if upgraded else None})")
     ok("linux /boot/vmlinuz${wlx_set} root=/dev/mapper/winlux" in new and "$winlux_efi_args $wlx_panic" in new,
        "bureau et diagnostic : jeu choisi, panic=10 seulement à l'essai")
+    ok('set wlx_panic="panic=10 winlux.kernel_try=1"' in new, "essai signalé à /init : un système introuvable redémarre sur le stable (#1374)")
     ok("initrd /boot/winlux-initramfs${wlx_set}.cpio.gz" in new, "initramfs du même jeu")
     ok('menuentry "Winlux (noyau précédent)" --unrestricted {' in new and "/boot/vmlinuz${wlx_prev} " in new
        and new.index('if [ -n "$wlx_prev" ]') < new.index("Winlux (noyau précédent)"),

@@ -119,7 +119,7 @@ def durable_copy(source, target):
 
 # ── grub.cfg ────────────────────────────────────────────────────────────
 
-PRELUDE_VERSION = "# winlux-kernel-sets prélude 2"
+PRELUDE_VERSION = "# winlux-kernel-sets prélude 3"
 PRELUDE = PRELUDE_VERSION + """
 # Noyau à démarrer (#182, scripts/winlux-kernel-sets.py) : le jeu stable,
 # ou une seule fois le jeu à l'essai. wlx_try=0 est écrit avant de le tenter :
@@ -145,7 +145,7 @@ if [ "$wlx_try" = 1 ]; then
             if linux /boot/vmlinuz${{wlx_try_set}}; then
                 if initrd /boot/winlux-initramfs${{wlx_try_set}}.cpio.gz; then
                     set wlx_set="$wlx_try_set"
-                    set wlx_panic=panic=10
+                    set wlx_panic="panic=10 winlux.kernel_try=1"
                 fi
             fi
         fi
