@@ -279,6 +279,26 @@ def dpkg_locked():
     return False
 
 
+def publish_inhibit():
+    """/run/winlux est collant et ouvert à tous : le drapeau est écrit dans un
+    temporaire à nom imprévisible puis renommé, jamais en suivant un fichier
+    ou un lien qu'un compte aurait posé d'avance (comme publish_run, #644)."""
+    import tempfile
+    INHIBIT.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".update-inhibit.", dir=INHIBIT.parent)
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(str(os.getpid()))
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, INHIBIT)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
 def refresh():
     """Logiciel installé entre la préparation et le redémarrage (#1347) :
     l'emplacement B est refait depuis le paquet gardé en cache, pour que le
@@ -293,8 +313,7 @@ def refresh():
                                  text=True).stdout.strip() if CACHED.is_file() else ""
         if not offered or offered != version.removeprefix("v"):
             return 0
-        INHIBIT.parent.mkdir(parents=True, exist_ok=True)
-        INHIBIT.write_text(str(os.getpid()))
+        publish_inhibit()
         try:
             print(f"Paquets modifiés depuis la préparation : mise à jour {version} préparée de nouveau.")
             prepare(CACHED, version)
@@ -316,14 +335,20 @@ def refresh_later():
         if not dpkg_locked():
             break
         time.sleep(1)
-    log = ROOT / "run/winlux/ab-refresh.log"
-    with open(log, "a") as output:
-        os.dup2(output.fileno(), 1); os.dup2(output.fileno(), 2)
-        try:
-            refresh()
-        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            print(error, file=sys.stderr)
-        sys.stdout.flush(); sys.stderr.flush()
+    # Journal dans un dossier de root, jamais dans /run/winlux ouvert à tous ;
+    # s'il ne s'ouvre pas, le rafraîchissement a lieu quand même.
+    log = ROOT / "var/lib/winlux/ab-refresh.log"
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o644)
+    except OSError:
+        fd = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(fd, 1); os.dup2(fd, 2)
+    try:
+        refresh()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+    sys.stdout.flush(); sys.stderr.flush()
     os._exit(0)
 
 
