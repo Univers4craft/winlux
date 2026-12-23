@@ -29,7 +29,8 @@ unsafe fn blob64(p: u32) -> Option<DataBlob> {
 }
 
 fn ptr(b: &Option<DataBlob>) -> *const DataBlob {
-    b.as_ref().map_or(std::ptr::null(), |b| b as *const DataBlob)
+    b.as_ref()
+        .map_or(std::ptr::null(), |b| b as *const DataBlob)
 }
 
 unsafe fn put32(out: u32, b: &DataBlob) {
@@ -52,7 +53,11 @@ extern "win64" fn protect(
             cb: 0,
             pb: std::ptr::null_mut(),
         };
-        let out = if output == 0 { std::ptr::null_mut() } else { &mut o as *mut DataBlob };
+        let out = if output == 0 {
+            std::ptr::null_mut()
+        } else {
+            &mut o as *mut DataBlob
+        };
         let r = dp::CryptProtectData(
             ptr(&i),
             desc as usize as *const u16,
@@ -85,8 +90,16 @@ extern "win64" fn unprotect(
             pb: std::ptr::null_mut(),
         };
         let mut desc: *mut u16 = std::ptr::null_mut();
-        let out = if output == 0 { std::ptr::null_mut() } else { &mut o as *mut DataBlob };
-        let d = if desc_out == 0 { std::ptr::null_mut() } else { &mut desc as *mut *mut u16 };
+        let out = if output == 0 {
+            std::ptr::null_mut()
+        } else {
+            &mut o as *mut DataBlob
+        };
+        let d = if desc_out == 0 {
+            std::ptr::null_mut()
+        } else {
+            &mut desc as *mut *mut u16
+        };
         let r = dp::CryptUnprotectData(
             ptr(&i),
             d,
@@ -148,8 +161,17 @@ mod tests {
             wr(mem, 24, 0x5a5a_5a5a);
             let b = blob64(mem).unwrap();
             assert_eq!((b.cb, b.pb as usize as u32), (6, mem + 256));
-            put32(mem + 16, &DataBlob { cb: 9, pb: 0x1234_5678 as *mut u8 });
-            assert_eq!((rd(mem, 16), rd(mem, 20), rd(mem, 24)), (9, 0x1234_5678, 0x5a5a_5a5a));
+            put32(
+                mem + 16,
+                &DataBlob {
+                    cb: 9,
+                    pb: 0x1234_5678 as *mut u8,
+                },
+            );
+            assert_eq!(
+                (rd(mem, 16), rd(mem, 20), rd(mem, 24)),
+                (9, 0x1234_5678, 0x5a5a_5a5a)
+            );
             assert!(blob64(0).is_none());
         }
         assert!(override_for("CryptProtectData").is_some());

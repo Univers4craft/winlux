@@ -39,8 +39,8 @@ mod comctl;
 mod comdlg;
 mod crt;
 mod cxx;
-mod dpapi;
 mod dispcall;
+mod dpapi;
 mod fiber;
 mod kernel;
 
