@@ -681,7 +681,13 @@ safe_power() {
             xorg_alive=
             for xorg_pid in $xorg_pids; do
                 # Un Xorg zombie (sorti, pas encore récupéré) n'affiche plus rien.
-                xorg_state=$(/bin/busybox awk '{ print $3 }' "/proc/$xorg_pid/stat" 2>/dev/null || true)
+                # Lu par read (interne) : un awk par tour faisait durer les
+                # 30 tours de 0,1 s plus de 5 s (#383).
+                xorg_state=
+                if { read -r xorg_stat <"/proc/$xorg_pid/stat"; } 2>/dev/null; then
+                    xorg_stat=${xorg_stat##*) }
+                    xorg_state=${xorg_stat%% *}
+                fi
                 test -n "$xorg_state" && test "$xorg_state" != Z && xorg_alive=1
             done
             test -z "$xorg_alive" && break
@@ -710,7 +716,31 @@ safe_power() {
         /bin/busybox sleep 1
         echo "$sysrq_key" >/proc/sysrq-trigger
     ) &
-    /bin/busybox sleep 5
+    power_watchdog=$!
+    # Les programmes ont jusqu'à 5 s pour partir, mais on n'attend plus les
+    # 5 s entières quand ils sont déjà sortis (#383) : on regarde toutes les
+    # 0,1 s s'il reste un processus, hors init, garde-fou, threads du noyau
+    # (parent 0 ou 2) et zombies. Lecture par read, sans fork.
+    power_wait=0
+    while test "$power_wait" -lt 50; do
+        power_left=
+        for power_proc in /proc/[0-9]*; do
+            power_pid=${power_proc##*/}
+            case "$power_pid" in 1|"$$"|"$power_watchdog") continue ;; esac
+            { read -r power_stat <"$power_proc/stat"; } 2>/dev/null || continue
+            power_stat=${power_stat##*) }
+            power_state=${power_stat%% *}
+            power_ppid=${power_stat#* }
+            power_ppid=${power_ppid%% *}
+            case "$power_ppid" in 0|2|"$power_watchdog") continue ;; esac
+            test "$power_state" = Z && continue
+            power_left=1
+            break
+        done
+        test -z "$power_left" && break
+        /bin/busybox sleep 0.1
+        power_wait=$((power_wait + 1))
+    done
     echo "Winlux : écriture des disques"
     /bin/busybox sync
     /bin/busybox mount -o remount,ro / 2>/dev/null || true
