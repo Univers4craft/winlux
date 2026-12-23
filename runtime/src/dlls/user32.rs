@@ -1784,13 +1784,23 @@ pub unsafe extern "win64" fn set_focus(hwnd: usize) -> usize {
     old
 }
 
+/// Rectangle de la fenêtre du Bureau : l'écran principal.
+fn desktop_rect() -> Rect {
+    crate::dlls::monitors::list()[0].rect
+}
+
 pub unsafe extern "win64" fn get_window_rect(hwnd: usize, out: *mut Rect) -> i32 {
     if out.is_null() {
         crate::process::set_last_error(87);
         return 0;
     }
-    // Fenêtre d'un autre processus : lue sur le serveur X (#2046).
-    match gui::screen_rect(hwnd).or_else(|| gui::foreign_screen_rect(hwnd)) {
+    // Fenêtre d'un autre processus : lue sur le serveur X (#2046). La
+    // fenêtre du Bureau couvre l'écran principal (Rufus, #608).
+    let desktop = (hwnd == gui::DESKTOP_HWND).then(desktop_rect);
+    match desktop
+        .or_else(|| gui::screen_rect(hwnd))
+        .or_else(|| gui::foreign_screen_rect(hwnd))
+    {
         Some(r) => {
             std::ptr::write_unaligned(out, r);
             1
@@ -1804,7 +1814,19 @@ pub unsafe extern "win64" fn get_client_rect(hwnd: usize, out: *mut Rect) -> i32
         crate::process::set_last_error(87);
         return 0;
     }
-    match gui::window_client_rect(hwnd).or_else(|| gui::foreign_client_rect(hwnd)) {
+    let desktop = (hwnd == gui::DESKTOP_HWND).then(|| {
+        let r = desktop_rect();
+        Rect {
+            left: 0,
+            top: 0,
+            right: r.right - r.left,
+            bottom: r.bottom - r.top,
+        }
+    });
+    match desktop
+        .or_else(|| gui::window_client_rect(hwnd))
+        .or_else(|| gui::foreign_client_rect(hwnd))
+    {
         Some(r) => {
             std::ptr::write_unaligned(out, r);
             1
@@ -6361,6 +6383,35 @@ mod tests {
         }
     }
     use super::*;
+
+    /// #608 : le Bureau a pour rectangle l'écran principal.
+    #[test]
+    fn rectangle_du_bureau() {
+        let mut r = Rect {
+            left: -1,
+            top: -1,
+            right: -1,
+            bottom: -1,
+        };
+        unsafe {
+            assert_eq!(get_window_rect(get_desktop_window(), &mut r), 1);
+        }
+        assert_eq!(r.right - r.left, get_system_metrics(0));
+        assert_eq!(r.bottom - r.top, get_system_metrics(1));
+        let mut c = Rect {
+            left: -1,
+            top: -1,
+            right: -1,
+            bottom: -1,
+        };
+        unsafe {
+            assert_eq!(get_client_rect(get_desktop_window(), &mut c), 1);
+        }
+        assert_eq!(
+            (c.left, c.top, c.right, c.bottom),
+            (0, 0, get_system_metrics(0), get_system_metrics(1))
+        );
+    }
 
     /// GetWindowPlacement : 44 octets, showCmd selon l'état, rectangle courant.
     #[test]
