@@ -2822,6 +2822,26 @@ pub unsafe extern "win64" fn nt_open_thread_token_ex(
     nt_open_thread_token(thread, access, open_as_self, token)
 }
 
+/// NtImpersonateAnonymousToken(ThreadHandle) : comme ImpersonateAnonymousToken
+/// d'advapi32, l'emprunt d'identité ne change pas l'utilisateur Linux et
+/// il est noté comme ImpersonateSelf (SecurityAnonymous). Le courtier du
+/// bac à sable de Chromium (Thunderbird, Firefox : #405) intercepte cette
+/// fonction ; il lit la table d'exports de ntdll et s'arrête si elle
+/// manque (service_resolver.cc, ResolveTarget).
+pub unsafe extern "win64" fn nt_impersonate_anonymous_token(_thread: usize) -> i32 {
+    match crate::dlls::lookup("advapi32", "ImpersonateSelf") {
+        Some(f) => {
+            let f: unsafe extern "win64" fn(u32) -> i32 = std::mem::transmute(f);
+            if f(0) != 0 {
+                STATUS_SUCCESS
+            } else {
+                STATUS_ACCESS_DENIED
+            }
+        }
+        None => STATUS_SUCCESS,
+    }
+}
+
 /// Nom d'objet noyau tel que l'attend kernel32 (« Global\… », « Local\… »
 /// ou nu) à partir de son chemin NT (« \BaseNamedObjects\… »,
 /// « \Sessions\1\BaseNamedObjects\… »).
@@ -3149,6 +3169,7 @@ pub fn exports() -> crate::dlls::Exports {
         "NtOpenMutant" => fn nt_open_mutant,
         "NtCreateMutant" => fn nt_create_mutant,
         "NtRaiseHardError" => fn nt_raise_hard_error,
+        "NtImpersonateAnonymousToken" => fn nt_impersonate_anonymous_token,
     }
 }
 
@@ -4016,6 +4037,8 @@ mod ouvertures_tests {
             // Les 27 noms cherchés par le courtier d'Acrobat (passe i17, #3304).
             "NtOpenSection",
             "NtDeleteValueKey",
+            // Courtier de Thunderbird et Firefox (#405).
+            "NtImpersonateAnonymousToken",
         ] {
             assert!(e.contains_key(name), "{name} absent de ntdll");
         }
