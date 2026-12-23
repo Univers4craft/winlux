@@ -175,6 +175,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Start: « Mise à jour OS » gets its own icon (green circular arrow) instead of the Settings gear, and added catalogues such as Flathub a parcel icon instead of the Store arrow (Forgejo #773).
 - [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Démarrer, « Paramètres » sur une ligne au lieu de « Paramètre- / s » (marges des tuiles, Forgejo #768).
 
+- [x] Start: the avatar and account name open an account menu (Change account settings, Lock, Sign out, Switch user); the power menu keeps Sleep, Restart and Shut down (Forgejo #829).
+
 ## DÉJÀ FAIT
 
 - [x] .gitattributes: Suivi.md, TODO.md and TRACKING.md merged with the union driver, so PRs that each add a line no longer conflict
