@@ -619,10 +619,22 @@ fi
 /bin/busybox ln -sf /proc/self/fd/1 /dev/stdout
 /bin/busybox ln -sf /proc/self/fd/2 /dev/stderr
 /bin/busybox mkdir -p /dev/shm /dev/pts
-/bin/busybox mount -t tmpfs -o mode=1777 tmpfs /dev/shm 2>/dev/null || true
+# Dossiers en mémoire partagés (#1351) : sans limite, un compte standard
+# remplissait /run (1777 pour /run/winlux) ou /tmp à lui seul, prenait la
+# moitié de la RAM et plus aucune session ne s'ouvrait (écran noir) jusqu'au
+# redémarrage. Quota par compte (tmpfs usrquota) : root n'y est pas soumis.
+# Noyau sans quota tmpfs : montage d'avant, sans limite.
+mem_kib=$(/bin/busybox awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)
+quarter_kib=$(( ${mem_kib:-2097152} / 4 ))
+tmpfs_quota() {
+    # $1 dossier, $2 mode, $3 limite par compte en Kio ; vrai si monté.
+    /bin/busybox mount -t tmpfs -o "mode=$2,usrquota,usrquota_block_hardlimit=$3k,usrquota_inode_hardlimit=200000" tmpfs "$1" 2>/dev/null ||
+        /bin/busybox mount -t tmpfs -o "mode=$2" tmpfs "$1" 2>/dev/null
+}
+tmpfs_quota /dev/shm 1777 "$quarter_kib" || true
 /bin/busybox mount -t devpts devpts /dev/pts 2>/dev/null || true
-/bin/busybox awk '$2 == "/run" {mounted=1} END {exit !mounted}' /proc/mounts || /bin/busybox mount -t tmpfs -o mode=0755 tmpfs /run
-/bin/busybox mount -t tmpfs -o mode=1777 tmpfs /tmp 2>/dev/null || true
+/bin/busybox awk '$2 == "/run" {mounted=1} END {exit !mounted}' /proc/mounts || tmpfs_quota /run 0755 65536
+tmpfs_quota /tmp 1777 "$quarter_kib" || true
 /bin/busybox mkdir -p /run/winlux
 # Mises à jour A/B (#31) : la version préparée dans /.winlux-ab/b remplace
 # celle-ci, ou la réserve revient (essai jamais validé, retour demandé), avant
