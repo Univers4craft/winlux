@@ -188,6 +188,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 - [x] 32-bit programs get CLSID_ShellLink through x86 proxies of IShellLinkW/A and IPersistFile: 32-bit installers (X-Moto, 0 A.D.) create their Start menu shortcuts (#1161)
 - [x] 64-bit NSIS installers (AMD64 or ARM64 stub, Freeciv 3.2.1) are read with their wide block table instead of reporting a success that installs nothing (#1166)
+- [x] SHGetFileInfoA added, and SHGetFileInfoA/W fill the x86 SHFILEINFO layout: the FreeOrion 0.5.1 installer opens and installs (#1202)
 - [x] .gitattributes: Suivi.md, TODO.md and TRACKING.md merged with the union driver, so PRs that each add a line no longer conflict
 - [x] CreateFile: CREATE_NEW on an existing file returns ERROR_FILE_EXISTS before the loaded-image check; NSIS plugins re-extracted (0 A.D.) (#1151)
 - [x] Inno Setup: first argument of a {code:Fn|a,b} parameter as fallback; Warzone 2100 installs to Program Files\Warzone 2100 (#1131)
