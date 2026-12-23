@@ -187,6 +187,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] 32-bit programs get CLSID_ShellLink through x86 proxies of IShellLinkW/A and IPersistFile: 32-bit installers (X-Moto, 0 A.D.) create their Start menu shortcuts (#1161)
+- [x] NSIS solid stream: only the data blocks the script reads again stay cached, until their last read; Battle for Wesnoth 1.18.8 installs in under 4 minutes instead of hours (#1197)
+- [x] NSIS 2 ANSI installers (Hedgewars 1.0.0): string codes 252-255 decoded, so $PROGRAMFILES and $INSTDIR are no longer a folder named þ (#1194)
 - [x] 64-bit NSIS installers (AMD64 or ARM64 stub, Freeciv 3.2.1) are read with their wide block table instead of reporting a success that installs nothing (#1166)
 - [x] SHGetFileInfoA added, and SHGetFileInfoA/W fill the x86 SHFILEINFO layout: the FreeOrion 0.5.1 installer opens and installs (#1202)
 - [x] .gitattributes: Suivi.md, TODO.md and TRACKING.md merged with the union driver, so PRs that each add a line no longer conflict
@@ -302,6 +304,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] XmlLite intégrée (CreateXmlReader, CreateXmlWriter : E_NOTIMPL) : GIMP 3.2.8 refusait de démarrer, libarchive-13.dll l'important pour le seul format xar (#321, Forgejo ; voir #8).
 - [x] Mises à jour système : une recherche sans réseau (démarrage avant NetworkManager, hors ligne) n'est plus notée faite et « à jour » pour 24 h ; `apt-get update --error-on=any`, réessai au passage suivant ; `test-sysupdate-hors-ligne.sh` (#48).
 - [x] test-installer-oobe : conseil mémoire testé avec une zram fixée, sans dépendre de l'hôte (Forgejo #1011, PR 300).
+- [x] VirtualProtect hors VirtualAlloc : l'ancienne protection rendue est la vraie (/proc/self/maps) et la remettre est permis pour du code ; l'intercepteur de Thunderbird et Firefox ôtait l'exécution aux pages de Winlux (#524, Forgejo).
 - [x] VirtualProtect accepte les pages du tas (protections qui gardent l'écriture) au lieu de répondre ERROR_INVALID_ADDRESS : LibreOffice 26.8 rend exécutables les trampolines d'exceptions de son pont UNO (bloc obtenu par malloc) et ne plante plus en libérant une exception C++ (#315, Forgejo).
 - [x] ntdll : NtImpersonateAnonymousToken ; le courtier du bac à sable de Thunderbird et Firefox s'arrêtait (point d'arrêt, service_resolver.cc) faute de la trouver dans la table d'exports (#405, Forgejo).
 - [x] Son : deux cartes PCI que WirePlumber appelle toutes deux « Audio interne » sont distinguées par le nom de leur carte (« Audio interne (HDA Intel) », « Audio interne (Intel 82801AA-ICH) »), puis par un numéro, dans Paramètres > Son et le volet du volume. Rejoué en VM (HDA + AC97) avec les vraies listes de pactl (GitHub #3484).
