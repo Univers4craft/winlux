@@ -2559,7 +2559,7 @@ mod tests {
                 .chain(args.iter().rev().copied())
                 .map(String::from)
                 .collect();
-            plugin_call("System.dll", "Int64Op", &mut stack, "fr").unwrap();
+            plugin_call("System.dll", "Int64Op", &mut stack, "fr", false).unwrap();
             stack
         };
         assert_eq!(op(&["5000000000", "/", "1024"]), vec!["bas", "4882812"]);
