@@ -101,6 +101,14 @@ enum Data<'a> {
         cached: usize,
         /// Redécompressions depuis le début du flux (mesure, tests).
         restarts: u32,
+        /// Lectures encore attendues de chaque position, comptées dans le
+        /// script (EW_EXTRACTFILE). Vide : tous les petits fichiers sont
+        /// gardés. Rempli : seuls ceux qui seront relus le sont, jusqu'à
+        /// leur dernière lecture. Wesnoth relit 428 fichiers partagés dans
+        /// un flux de 700 Mo : le cache plein de fichiers lus une seule fois
+        /// faisait redécompresser le flux depuis le début à chaque relecture
+        /// (#1197).
+        wanted: std::collections::HashMap<u32, u32>,
     },
     /// Blocs séparés : `[taille | bit 31 compressé][données]`.
     Blocks { raw: &'a [u8], method: Method },
@@ -141,8 +149,22 @@ impl<'a> Data<'a> {
                 cache,
                 cached,
                 restarts,
+                wanted,
             } => {
-                if let Some(hit) = cache.get(&offset) {
+                // Lectures restantes après celle-ci (None : script non compté).
+                let left = if wanted.is_empty() {
+                    None
+                } else {
+                    let n = wanted.entry(offset).or_insert(1);
+                    *n = n.saturating_sub(1);
+                    Some(*n)
+                };
+                if left == Some(0) {
+                    if let Some(hit) = cache.remove(&offset) {
+                        *cached -= hit.len();
+                        return Ok(hit);
+                    }
+                } else if let Some(hit) = cache.get(&offset) {
                     return Ok(hit.clone());
                 }
                 let target = *base + offset as u64;
@@ -171,7 +193,11 @@ impl<'a> Data<'a> {
                     return Err(bad("fichier tronqué"));
                 }
                 *pos += 4 + size as u64;
-                if size <= SOLID_CACHE_FILE && *cached + size <= SOLID_CACHE_TOTAL {
+                let keep = match left {
+                    None => size <= SOLID_CACHE_FILE,
+                    Some(n) => n > 0,
+                };
+                if keep && *cached + size <= SOLID_CACHE_TOTAL {
                     *cached += size;
                     cache.insert(offset, out.clone());
                 }
@@ -1572,6 +1598,7 @@ fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> 
                     cache: std::collections::HashMap::new(),
                     cached: 0,
                     restarts: 0,
+                    wanted: std::collections::HashMap::new(),
                 },
             )
         };
@@ -1638,6 +1665,20 @@ fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> 
         section_size,
     };
     Ok((script, data_src, fh))
+}
+
+/// Nombre de lectures de chaque position de données par les EW_EXTRACTFILE
+/// du script (#1197).
+fn extract_reads(script: &Script) -> std::collections::HashMap<u32, u32> {
+    let mut n = std::collections::HashMap::new();
+    let mut i = 0;
+    while let Some(e) = script.entry(i) {
+        if e[0] == 20 {
+            *n.entry(e[3] as u32).or_insert(0) += 1;
+        }
+        i += 1;
+    }
+    n
 }
 
 /// Type de page `PWP_LICENSE` (en-tête NSIS 3, `page.wndproc_id`).
@@ -1716,7 +1757,10 @@ fn execute(
     opts: &Options,
     inst: Option<&mut Installer>,
 ) -> Result<(String, String, String, String, Vec<String>, Vec<String>), String> {
-    let (script, data_src, fh) = load(data)?;
+    let (script, mut data_src, fh) = load(data)?;
+    if let Data::Solid { wanted, .. } = &mut data_src {
+        *wanted = extract_reads(&script);
+    }
     let h = &script;
     let mut vars = vec![String::new(); 64];
     let exe = crate::paths::to_windows(path);
@@ -2306,6 +2350,56 @@ mod tests {
     }
 
     #[test]
+    fn seuls_les_fichiers_relus_restent_en_cache_1197() {
+        // #1197 : 300 fichiers de 1 Mio, dont le premier et le dixième sont
+        // relus à la fin. Garder tous les petits fichiers remplissait le
+        // cache (128 Mio) avant les relectures : le flux repartait du début.
+        let mut raw = Vec::new();
+        let mut offsets = Vec::new();
+        for i in 0..300u32 {
+            offsets.push(raw.len() as u32);
+            let body = vec![(i % 251) as u8; 1 << 20];
+            raw.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            raw.extend_from_slice(&body);
+        }
+        let mut wanted = std::collections::HashMap::new();
+        for &o in &offsets {
+            wanted.insert(o, 1);
+        }
+        wanted.insert(offsets[0], 2);
+        wanted.insert(offsets[9], 3);
+        let mut data = Data::Solid {
+            raw: &raw,
+            method: Method::Stored,
+            reader: None,
+            pos: 0,
+            base: 0,
+            cache: std::collections::HashMap::new(),
+            cached: 0,
+            restarts: 0,
+            wanted,
+        };
+        for &o in &offsets {
+            data.read(o).unwrap();
+        }
+        for o in [offsets[0], offsets[9], offsets[9]] {
+            assert_eq!(data.read(o).unwrap().len(), 1 << 20);
+        }
+        let Data::Solid {
+            restarts,
+            cached,
+            cache,
+            ..
+        } = data
+        else {
+            unreachable!()
+        };
+        assert_eq!(restarts, 0, "relectures servies par le cache");
+        // Dernière lecture faite : plus rien n'est gardé.
+        assert_eq!((cached, cache.len()), (0, 0));
+    }
+
+    #[test]
     fn fichiers_partages_lus_sans_tout_redecompresser() {
         // Flux solide : 5000 petits fichiers, puis des entrées qui
         // réutilisent des données déjà passées (fichiers identiques, #1741).
@@ -2326,6 +2420,7 @@ mod tests {
             cache: std::collections::HashMap::new(),
             cached: 0,
             restarts: 0,
+            wanted: std::collections::HashMap::new(),
         };
         for (i, &o) in offsets.iter().enumerate() {
             assert_eq!(data.read(o).unwrap(), format!("pak{i}").into_bytes());
