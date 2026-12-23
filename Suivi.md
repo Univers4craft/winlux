@@ -179,6 +179,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Start: the avatar and account name open an account menu (Change account settings, Lock, Sign out, Switch user); the power menu keeps Sleep, Restart and Shut down (Forgejo #829).
 
 - [x] Notification centre: the Do not disturb switch has a white knob like Settings; the dark knob made it look on in the light theme (Forgejo #836).
+- [x] Start: the left pane keeps one width in Pinned, Categories, Grid and A-Z list; the view switch sits on its own line so « Toutes les applications » is not cut; the search hint stays visible while the box has the keyboard (Forgejo #771).
 
 ## DÉJÀ FAIT
 
