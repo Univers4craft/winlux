@@ -193,6 +193,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] SHGetFileInfoA added, and SHGetFileInfoA/W fill the x86 SHFILEINFO layout: the FreeOrion 0.5.1 installer opens and installs (#1202)
 - [x] .gitattributes: Suivi.md, TODO.md and TRACKING.md merged with the union driver, so PRs that each add a line no longer conflict
 - [x] CreateFile: CREATE_NEW on an existing file returns ERROR_FILE_EXISTS before the loaded-image check; NSIS plugins re-extracted (0 A.D.) (#1151)
+- [x] DestroyWindow(NULL) fails with ERROR_INVALID_WINDOW_HANDLE instead of destroying every top-level window; real NSIS wizards (X-Moto, 0 A.D.) now appear (#1155)
 - [x] Inno Setup: first argument of a {code:Fn|a,b} parameter as fallback; Warzone 2100 installs to Program Files\Warzone 2100 (#1131)
 - [x] Setup: an NSIS or Inno installer whose format the native reader cannot read is run as a program instead of failing; 0 A.D. 0.28 (#1133)
 - [x] Test du volume en direct : la commande part sur le rapport -progress de ffmpeg, plus sur un délai fixe (Forgejo #1066).
