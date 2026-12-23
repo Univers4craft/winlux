@@ -3179,12 +3179,11 @@ pub unsafe extern "win64" fn adjust_window_rect_ex(
         }
         return 1;
     }
-    let border = if style & 0x0080_0000 != 0 { 8 } else { 0 }; // WS_BORDER
-    let caption = if style & 0x00C0_0000 != 0 { 31 } else { 0 }; // WS_CAPTION
-    (*rect).left -= border;
-    (*rect).top -= border + caption;
-    (*rect).right += border;
-    (*rect).bottom += border;
+    // Fenêtre enfant : Winlux dessine sa bordure à l'intérieur, et
+    // GetClientRect en rend toute la surface. Le rectangle ne change donc
+    // pas : un programme qui recompose la taille par GetClientRect +
+    // AdjustWindowRectEx (ResizeMoveCtrl de Rufus) garde la même taille,
+    // au lieu de grandir de 16 × 47 pixels à chaque déplacement (#621).
     1
 }
 
@@ -6610,9 +6609,13 @@ mod tests {
         assert_eq!(r, Rect::from_size(0, 0, 884, 513));
         unsafe { adjust_window_rect_ex(&mut r, 0x00CF_0000, 1, 0) };
         assert_eq!(r.top, -crate::dlls::menus::BAR_HEIGHT);
-        let mut c = Rect::from_size(0, 0, 10, 10);
-        unsafe { adjust_window_rect_ex(&mut c, 0x4080_0000, 0, 0) }; // enfant WS_BORDER
-        assert!(c.left < 0);
+        // #621 : enfant à bordure ou à barre de titre, rectangle inchangé,
+        // comme l'écart entre ses GetWindowRect et GetClientRect.
+        for style in [0x4080_0000, 0x40C0_0000, 0x5000_0000] {
+            let mut c = Rect::from_size(0, 0, 10, 10);
+            unsafe { adjust_window_rect_ex(&mut c, style, 0, 0x200) };
+            assert_eq!(c, Rect::from_size(0, 0, 10, 10), "{style:#x}");
+        }
     }
 
     #[test]
