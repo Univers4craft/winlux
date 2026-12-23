@@ -450,15 +450,25 @@ def send_line(conn, message):
     conn.sendall(json.dumps(message, ensure_ascii=False).encode() + b"\n")
 
 
-def read_line(conn, buffer, limit=MAX_HEADER, raw=False):
+def read_line(conn, buffer, limit=MAX_HEADER, raw=False, within=None):
+    """Une ligne JSON ; `within` secondes au plus en tout (pas par lecture), sinon TimeoutError."""
+    deadline = time.monotonic() + within if within else None
     while b"\n" not in buffer:
         if len(buffer) > limit: raise ValueError("message trop long")
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0: raise TimeoutError("délai dépassé")
+            conn.settimeout(left)
         data = conn.recv(65536)
         if not data: raise ConnectionError("connexion fermée")
         buffer.extend(data)
     line, _, rest = bytes(buffer).partition(b"\n")
+    if len(line) > limit: raise ValueError("message trop long")
     buffer[:] = rest
-    message = json.loads(line.decode("utf-8"))
+    try:
+        message = json.loads(line.decode("utf-8"))
+    except RecursionError:
+        raise ValueError("message invalide")
     if not isinstance(message, dict): raise ValueError("message invalide")
     return (message, line) if raw else message
 
@@ -552,7 +562,7 @@ class Receiver:
 
     def session(self, conn, address):
         buffer = bytearray()
-        offer, offer_line = read_line(conn, buffer, raw=True)
+        offer, offer_line = read_line(conn, buffer, raw=True, within=30)
         if self.blocked():
             send_line(conn, {"op": "answer", "accept": False, "reason": "busy"})
             return
@@ -581,21 +591,27 @@ class Receiver:
             if shutil.disk_usage(folder).free < total + FREE_MARGIN:
                 send_line(conn, {"op": "answer", "accept": False, "reason": "space"})
                 return
+            # Fermé entre-temps par des essais avortés : vérifié sous le verrou, juste avant notre nombre.
+            if self.blocked():
+                send_line(conn, {"op": "answer", "accept": False, "reason": "busy"})
+                return
             # Code à engagement : notre nombre part seulement après l'engagement de l'envoyeur.
             mine = secrets.token_hex(16)
             send_line(conn, {"op": "challenge", "nonce": mine})
             # Dès notre nombre envoyé, un essai qui n'aboutit pas compte comme un échec.
+            verified = False
             try:
-                conn.settimeout(10)
-                reveal = read_line(conn, buffer, limit=1024)
+                reveal = read_line(conn, buffer, limit=1024, within=10)
                 theirs = reveal.get("nonce")
                 if (reveal.get("op") != "reveal" or not isinstance(theirs, str) or not re.fullmatch(r"[0-9a-f]{32}", theirs)
                         or commitment(theirs) != commit):
                     raise ValueError("engagement de l'envoyeur faux")
-            except (OSError, ValueError, ConnectionError, ssl.SSLError):
-                if self.failed():
+                verified = True
+            finally:
+                # Toute issue autre qu'un engagement tenu compte, quelle que soit l'erreur.
+                if not verified and self.failed():
+                    # Prévenu, pas en silence : désactiver puis réactiver le partage rouvre aussitôt.
                     notify(_t("Partage de proximité"), _t("Trop d’essais de connexion ratés : la réception est fermée pendant 15 minutes."))
-                raise
             code = pair_code(certificate_der(), theirs, mine, offer_line)
             tops = sorted({parts[0] for parts, _ in files})
             shown = {"from": name, "count": len(tops), "total": total, "names": [shorten(t) for t in tops[:5]],
@@ -606,7 +622,7 @@ class Receiver:
                 return
             send_line(conn, {"op": "answer", "accept": True})
             # L'envoyeur confirme à son tour que le même code s'affiche chez lui.
-            go = read_line(conn, buffer, limit=1024)
+            go = read_line(conn, buffer, limit=1024, within=ASK_TIMEOUT + 30)
             if go.get("op") != "go": raise ConnectionError("envoi annulé par l'envoyeur")
             conn.settimeout(60)
             placed = self.receive(conn, buffer, files, folder)
