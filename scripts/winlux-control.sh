@@ -1007,6 +1007,15 @@ perform() {
                 printf 'rule=9448\tTelephone connecte Winlux (UDP)\tin\tallow\tudp\t1716\t\tprivate,domain\t1\n' >> "$tmp"
             fi
             mv "$tmp" "$fw"; chmod 644 "$fw" ;;
+        # Partage de proximité (#1328) : découverte UDP 47640 et envoi TLS 47641, réseaux privés seulement.
+        nearby-firewall-on|nearby-firewall-off)
+            fw="$config/firewall.conf" tmp="$config/firewall.conf.$$"
+            if test -r "$fw"; then grep -v '^rule=94\(49\|50\)	' "$fw" > "$tmp" || true; else : > "$tmp"; fi
+            if test "$action" = nearby-firewall-on; then
+                printf 'rule=9449\tPartage de proximite Winlux (TCP)\tin\tallow\ttcp\t47641\t\tprivate,domain\t1\n' >> "$tmp"
+                printf 'rule=9450\tPartage de proximite Winlux (UDP)\tin\tallow\tudp\t47640\t\tprivate,domain\t1\n' >> "$tmp"
+            fi
+            mv "$tmp" "$fw"; chmod 644 "$fw" ;;
         # Type de réseau (#1103) : Public ferme le partage et la découverte,
         # Privé les rouvre ; profile= de firewall.conf, lu par le pare-feu.
         firewall-profile-private|firewall-profile-public)

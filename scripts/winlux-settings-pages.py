@@ -1641,7 +1641,8 @@ def page_available(page, status=None):
         return accounts_module() is not None and not Path(os.environ.get(
             "WINLUX_LIVE_FLAG", "/etc/winlux/live-session")).exists()
     if page == PAGE_SHARING:
-        return have("winlux-share") or have("winlux-transfer") or (RUN / "shares.txt").is_file()
+        return (have("winlux-share") or have("winlux-transfer") or (RUN / "shares.txt").is_file()
+                or (nearby_page() is not None and nearby_page().available()))
     if page == PAGE_GAMES:
         return games_module() is not None
     if page == PAGE_ASSISTANT:
@@ -1932,7 +1933,12 @@ def hotspot_page():
     return _side_module(_HOTSPOT, "winlux-hotspot", "winlux_hotspot_page")
 
 
-_STORAGE = []
+_STORAGE, _NEARBY = [], []
+
+
+def nearby_page():
+    """Partage de proximité (winlux-nearby, #1328) : section de la page Partage et transfert."""
+    return _side_module(_NEARBY, "winlux-nearby", "winlux_nearby_page")
 
 
 def storage_page():
@@ -4511,6 +4517,9 @@ class ExtraPages:
                 folders.destroy()
             self.actions(box, [(_t("Partager un dossier…"), pick)])
             self.hint(_t("Droits par compte : clic droit sur le dossier › « Partager ce dossier… »."), box)
+        nearby = nearby_page()
+        if nearby is not None and nearby.available():
+            self.nearby_switch = nearby.settings_section(self)
         if not have("winlux-transfer") and not run_file("transfer.txt").is_file(): return
         transfer = read(run_file("transfer.txt"))
         if have("winlux-control"):
