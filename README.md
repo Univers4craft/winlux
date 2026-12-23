@@ -9,6 +9,10 @@
 </p>
 
 <p align="center">
+  <b>English</b> · <a href="README.fr.md">Français</a> · <a href="README.es.md">Español</a> · <a href="README.it.md">Italiano</a> · <a href="README.de.md">Deutsch</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/Univers4craft/winlux/releases/latest"><img src="https://img.shields.io/github/v/release/Univers4craft/winlux?label=latest%20release" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
   <img src="https://img.shields.io/badge/runtime-Rust-orange" alt="Runtime written in Rust">
@@ -20,8 +24,7 @@
   <a href="https://github.com/Univers4craft/winlux/releases/latest"><b>Download the ISO</b></a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="wiki/Home.md">Wiki</a> ·
-  <a href="README.fr.md">Français</a>
+  <a href="wiki/Home.md">Wiki</a>
 </p>
 
 <p align="center">
@@ -33,34 +36,52 @@
 ## Contents
 
 1. [What is Winlux?](#what-is-winlux)
-2. [Screenshots](#screenshots)
-3. [Project principles](#project-principles)
-4. [Status at a glance](#status-at-a-glance)
-5. [How it works](#how-it-works)
-6. [What works today](#what-works-today)
-7. [Known limitations](#known-limitations)
-8. [Install Winlux](#install-winlux)
-9. [Update](#update)
-10. [Use only the runtime on an existing Linux](#use-only-the-runtime-on-an-existing-linux)
-11. [Build and test](#build-and-test)
-12. [Repository layout](#repository-layout)
-13. [Documentation](#documentation)
-14. [Contributing and reporting bugs](#contributing-and-reporting-bugs)
-15. [License](#license)
+2. [Where the project is going](#where-the-project-is-going)
+3. [Screenshots](#screenshots)
+4. [Project principles](#project-principles)
+5. [Status at a glance](#status-at-a-glance)
+6. [How it works](#how-it-works)
+7. [What works today](#what-works-today)
+8. [Games and Steam](#games-and-steam)
+9. [The Winlux kernel and platform](#the-winlux-kernel-and-platform)
+10. [Known limitations](#known-limitations)
+11. [Install Winlux](#install-winlux)
+12. [Update](#update)
+13. [Use only the runtime on an existing Linux](#use-only-the-runtime-on-an-existing-linux)
+14. [Build and test](#build-and-test)
+15. [Repository layout](#repository-layout)
+16. [Documentation](#documentation)
+17. [Contributing and reporting bugs](#contributing-and-reporting-bugs)
+18. [License](#license)
 
 ## What is Winlux?
 
 Winlux is a complete operating system, shipped as an **installable ISO**, that brings together three things:
 
-1. **A real Linux kernel** on an Ubuntu 26.04 LTS base with native `apt` and `dpkg`. Linux software installs and runs as usual.
+1. **A real Linux kernel** with native `apt` and `dpkg`. Linux software installs and runs as usual.
 2. **A Windows compatibility layer written from scratch in Rust** (the Winlux *runtime*). It loads 64-bit (PE32+) and 32-bit (PE32) Windows executables directly and provides the system DLLs they expect (`kernel32`, `user32`, `gdi32`, `ntdll`, `advapi32`, `ole32`, `ws2_32`, Direct3D…), re-implemented on top of Linux.
-3. **A desktop with a familiar layout**: Start menu (centred or left-aligned), taskbar, file explorer, Settings, lock screen and task manager, with no Microsoft logo, font, icon or sound.
+3. **A desktop with a familiar layout**: Start menu, taskbar, file explorer, Settings, lock screen and task manager, with no Microsoft logo, font, icon or sound.
 
 **The goal**: someone used to Windows double-clicks a `.exe` anywhere (desktop, USB stick, Downloads folder) and it simply opens, while the whole system stays a regular Linux with full access to their files. There is **only one kernel**: no Windows virtual machine runs in the background and no Windows licence is needed.
 
+## Where the project is going
+
+Winlux wants to be a system you install on an ordinary PC and keep using the programs and games built for Windows that you already have. Concretely, the work is heading towards:
+
+| Goal | What it means |
+|---|---|
+| **Every `.exe` opens** | Each tested program installs to the end and opens its first window, up to its sign-in screen when it has one. That is the promise of **v0.3**; it is measured program by program on the test benches. |
+| **Games** | Windows games start from their own launcher or from the Windows Steam client, with Direct3D 9/11/12 and OpenGL translated in-house. Kernel-mode anti-cheat will never be emulated. |
+| **A platform of its own** | Winlux leaves its Ubuntu base step by step: a **Winlux kernel** (Linux LTS configured, built and packaged by the project), its own package repositories and signing keys, **no systemd** (Winlux has its own init), and later **its own display server**, first speaking the Wayland protocol, with Xorg kept until it is ready. This is a long effort, estimated at 9 to 17 months, done so that the system stays usable at every step. |
+| **A desktop that is entirely Winlux** | The taskbar, Start menu, Explorer, Settings and the built-in apps are the project's own code. The XFCE components used so far are being removed (see [the platform section](#the-winlux-kernel-and-platform)). |
+| **Fast and quiet** | Programs open in a fraction of a second, the idle desktop uses as little CPU and memory as possible, and every optimisation is measured before and after. |
+| **Nothing hidden** | Local accounts only, no telemetry, no bundled browser or antivirus, every download confirmed and checked (SHA-256), refusal as the default answer to every permission question. |
+
+The detailed plan, with the issues behind each item, is in [ROADMAP.md](ROADMAP.md).
+
 ## Screenshots
 
-Unless marked otherwise, these screenshots were taken between 19 and 21 December 2026 in Winlux virtual machines built from `master` (French locale, test account). The Windows programs are the publishers' official Windows builds. See [docs/screenshots/](docs/screenshots/README.md) for how they were made.
+Unless marked otherwise, these screenshots were taken between 18 and 23 December 2026 by the project's test benches, in Winlux virtual machines built from `master` or from pull requests under test (French locale, test account). The Windows programs and games are the publishers' official Windows builds. See [docs/screenshots/](docs/screenshots/README.md) for how they were made.
 
 ### Desktop
 
@@ -72,14 +93,39 @@ Unless marked otherwise, these screenshots were taken between 19 and 21 December
 | <img src="docs/screenshots/welcome.jpg" alt="Welcome window with guided tour, keyboard, browser, stores, network, appearance and recovery"><br>**Welcome**: guided tour, keyboard, browser of your choice, software stores, network, appearance, recovery. | <img src="docs/screenshots/screen-capture.jpg" alt="Built-in screen capture tool selecting a region, with the copied-to-clipboard notification"><br>**Screen capture** built in: frame a region (Enter for the whole screen), copied to the clipboard and saved in Pictures. |
 | <img src="docs/screenshots/live-captions.jpg" alt="Settings, Voice page with local voice typing and live captions turned on"><br>**Voice typing and live captions**, computed on the PC: nothing is sent online. | <img src="docs/screenshots/file-dialog.jpg" alt="Open file dialog of a Windows program showing C: and Z: drives"><br>**File dialogs** of Windows programs see your folders and drives. |
 
+### Taskbar without XFCE
+
+The home-made taskbar, photographed on a fresh install of an ISO built without any XFCE package (23 December 2026, pull request under review): three styles, four positions, two alignments, light and dark.
+
+<p align="center"><img src="docs/screenshots/taskbar-classic-dark.jpg" alt="Eight screenshots of the classic taskbar in dark mode, at the bottom, top, left and right, centred or left-aligned" width="900"><br><b>Classic</b> style, dark: bottom, top, left and right, centred or left-aligned.</p>
+
+<p align="center"><img src="docs/screenshots/taskbar-floating-light.jpg" alt="Eight screenshots of the floating taskbar in light mode in every position" width="900"><br><b>Floating</b> style, light.</p>
+
+<p align="center"><img src="docs/screenshots/taskbar-statusbar-dark.jpg" alt="Eight screenshots of the status bar and dock layout in dark mode" width="900"><br><b>Status bar and dock</b> style, dark.</p>
+
+<p align="center"><img src="docs/screenshots/taskbar-variants-light.jpg" alt="Taskbar variants: window names, search as an icon or hidden, small, large, floating small, auto-hide" width="900"><br>Variants: window names, search box, icon or hidden, small and large bar, auto-hide.</p>
+
 ### Windows programs
 
 | | |
 |---|---|
 | <img src="docs/screenshots/sharex.jpg" alt="ShareX 22.5 main window with its keyboard shortcuts"><br>**ShareX 22.5** (.NET) opens on its main window. | <img src="docs/screenshots/keepassxc.jpg" alt="KeePassXC 2.8 welcome screen with its update question"><br>**KeePassXC 2.8** (Qt) opens and asks its first-launch question. |
 | <img src="docs/screenshots/lazpaint.jpg" alt="LazPaint 7.3 with an empty canvas, tools and colour wheel"><br>**LazPaint 7.3** (Free Pascal) opens on its drawing window. | <img src="docs/screenshots/obs-permission.jpg" alt="OBS Studio first launch, Winlux asks whether OBS may use the microphone"><br>**OBS Studio** first launch: Winlux asks before a program may use the **microphone**. |
-| <img src="docs/screenshots/audacity-installer.jpg" alt="Audacity 4.0 installer showing that the installation finished"><br>**Audacity 4.0** installs from its official `.msi` (screenshot of 18 Dec 2026). | <img src="docs/screenshots/windows-apps.jpg" alt="7-Zip, VLC and PuTTY windows open at the same time"><br>**7-Zip, VLC and PuTTY** side by side, each with its own taskbar button (v0.2.21, Nov 2026). |
+| <img src="docs/screenshots/audacity-installer.jpg" alt="Audacity 4.0 installer showing that the installation finished"><br>**Audacity 4.0** installs from its official `.msi` (18 Dec 2026). | <img src="docs/screenshots/windows-apps.jpg" alt="7-Zip, VLC and PuTTY windows open at the same time"><br>**7-Zip, VLC and PuTTY** side by side, each with its own taskbar button (v0.2.21, Nov 2026). |
 | <img src="docs/screenshots/notepad-plus-plus.jpg" alt="Notepad++ editing a Python file next to the Winlux terminal"><br>**Notepad++** next to the Winlux terminal (v0.2.21, Nov 2026). | <img src="docs/screenshots/one-kernel.jpg" alt="Terminal listing Notepad++ as an ordinary Linux process"><br>**One kernel**: a Windows program is an ordinary Linux process (`ps` lists `notepad++.exe` under `winlux`). |
+
+### Games and Steam
+
+| | |
+|---|---|
+| <img src="docs/screenshots/steam-sign-in.jpg" alt="Windows Steam client sign-in window with a QR code"><br>The **Windows Steam client** opens on its sign-in window. | <img src="docs/screenshots/steam-library.jpg" alt="Steam library with a game installer showing its licence agreement"><br>Signed in: the **Steam library**, and a game (OpenTTD) installing through Steam (22 Dec 2026). |
+| <img src="docs/screenshots/game-brain-break.jpg" alt="The game Brain Break running in its window"><br>**Brain Break**, a Windows game, starts and draws its window (23 Dec 2026). | <img src="docs/screenshots/settings-games.jpg" alt="Settings, Games page with the games library, play time and game folders"><br>**Settings › Games**: games library (Steam, GOG, itch.io and game folders), play time, game mode. |
+
+### The Winlux kernel
+
+| | |
+|---|---|
+| <img src="docs/screenshots/kernel-boot-menu.jpg" alt="Winlux boot menu in UEFI mode"><br>Boot menu of the test ISO built on the **Winlux kernel** (UEFI). | <img src="docs/screenshots/kernel-desktop-uefi32.jpg" alt="Winlux desktop with the welcome window, started with the Winlux kernel on a 32-bit UEFI machine"><br>The same ISO reaches the desktop in BIOS, UEFI and **32-bit UEFI** (shown) on 23 Dec 2026. |
 
 ## Project principles
 
@@ -101,10 +147,10 @@ These rules drive every decision. They are detailed in the wiki page [Goal and p
 |---|---|
 | **Latest release** | [**v0.2.21**](https://github.com/Univers4craft/winlux/releases/tag/v0.2.21) (17 November 2026). The `v0.2.22` tag exists but was never published as a release (its build failed); the next published version will be **v0.2.23**, prepared on `master`. |
 | **Next milestone** | **v0.3**: every tested application installs and opens its first window, up to its sign-in screen when it has one. The full plan is in [ROADMAP.md](ROADMAP.md). |
-| **Development** | Day-to-day work (branches, pull requests, CI, issues) happens on the maintainer's self-hosted Forgejo since 18 December 2026. GitHub `master` is kept in sync with it, and heavy CI jobs (Release, ISO) also run on GitHub Actions. On 22 December 2026: 478 open issues and 316 open pull requests on Forgejo, 212 older issues still open on GitHub. |
+| **Development** | Day-to-day work (branches, pull requests, CI, issues) happens on the maintainer's self-hosted Forgejo since 18 December 2026. GitHub `master` is kept in sync with it after each merge, and heavy CI jobs (Release, ISO, kernel) also run on GitHub Actions. On 23 December 2026: 485 open issues (62 urgent) and 270 open pull requests on Forgejo, 207 older issues still open on GitHub. |
 | **Hardware** | x86-64 PCs; BIOS, 64-bit UEFI or 32-bit UEFI boot; Secure Boot on 64-bit UEFI. |
 | **Windows programs** | **64-bit** and **32-bit** executables (32-bit since v0.2.20, still partial). .NET programs run on the home-made CLR or on the runtime they bundle. |
-| **Verification** | Every change goes through a pull request and CI (formatting, Clippy, unit tests, real PE tests, MinGW and MSVC C suites, compared screenshots, ~900 regression checks). Every ISO is tested in virtual machines (live, BIOS/UEFI install, upgrade) before release. See [CONTRIBUTING.md](CONTRIBUTING.md#how-changes-are-verified). |
+| **Verification** | Every change goes through a pull request and CI (formatting, Clippy, unit tests, real PE tests, MinGW and MSVC C suites, compared screenshots, ~1,800 regression checks). Every ISO is tested in virtual machines (live, BIOS/UEFI install, upgrade) before release, and bug fixes are checked again on a fresh ISO. See [CONTRIBUTING.md](CONTRIBUTING.md#how-changes-are-verified). |
 
 > [!WARNING]
 > **Upgrading from an old version.** An install of **v0.2.13 or later** upgrades in place. **v0.2.12 and earlier** must be reinstalled once from a recent ISO (v0.2.12's updater has a defect that prevents it from installing anything). After that, updates come from **Settings › OS update**. Back up your documents before any reinstall.
@@ -114,7 +160,7 @@ These rules drive every decision. They are detailed in the wiki page [Goal and p
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
 │ Desktop with a familiar layout                                         │
-│  Native session: xfdesktop + xfce4-panel + Openbox + Thunar, restyled  │
+│  Native session: Openbox, home-made taskbar, Start menu and Settings   │
 │  GTK Start menu, GTK Settings, lock screen, elevation prompt…          │
 │  Home-made PE apps: Explorer, Task Manager, Registry Editor, Store,    │
 │  Event Viewer…                                                         │
@@ -158,11 +204,11 @@ The official Windows builds of these programs, downloaded from their publishers,
 | Files and documents | **7-Zip**, **Notepad++**, **SumatraPDF**, **Flow Launcher**, **KeePassXC** |
 | Network | **PuTTY** (64 and 32-bit), **FileZilla**, **WinSCP** (32-bit) |
 | Development | **Claude Code**, **Pythonwin** |
-| Games | **Warzone 2100** (Direct3D 11), **SuperTuxKart 1.5** (Windows build), **Xonotic** (OpenGL/WGL) |
+| Games | **Warzone 2100** (Direct3D 11), **SuperTuxKart 1.5** (Windows build), **Xonotic** (OpenGL/WGL), **Steam** (Windows client: sign-in, store, library, game installs), **Brain Break**; see [Games and Steam](#games-and-steam) |
 
 **Being fixed after the December 2026 test campaign** (each defect has its own issue on Forgejo): GIMP 3.2, Firefox and Thunderbird (white window until a pending fix lands), Transmission, PeaZip, WinMerge, Greenshot, ImageGlass, LocalSend, the Minecraft Launcher.
 
-**In progress, not yet usable end to end**: Office (the deployment tool downloads Office and checks its signatures, installation does not finish yet), Adobe Acrobat Reader, Teams, Adobe Creative Cloud, OneDrive, Discord, Steam. Each blocker has its own issue; the order of work is in [ROADMAP.md](ROADMAP.md).
+**In progress, not yet usable end to end**: Office (the deployment tool downloads Office and checks its signatures, installation does not finish yet), Adobe Acrobat Reader, Teams, Adobe Creative Cloud, OneDrive, Discord. Each blocker has its own issue; the order of work is in [ROADMAP.md](ROADMAP.md).
 
 ### System and installation
 
@@ -199,10 +245,34 @@ The official Windows builds of these programs, downloaded from their publishers,
 
 The API-by-API list is in [COMPATIBILITY.md](COMPATIBILITY.md) (French).
 
+## Games and Steam
+
+The game work started in earnest in December 2026, on a test machine with a dedicated GPU. What has been seen on screen so far:
+
+- **Steam (Windows client)** installs, opens its sign-in window, signs in, shows its store and library, and installs games.
+- **Brain Break**, a Windows game, starts and draws its window.
+- **Freeciv** and **0 A.D.** install. **OpenTTD** installs through Steam.
+- Earlier tests (November 2026): **Warzone 2100** (Direct3D 11), **SuperTuxKart 1.5** (Windows build) and **Xonotic** (OpenGL/WGL) run.
+- Being fixed, one issue each: Bounce (Direct3D 11, a loop in `VirtualQuery`), Worms and Cavern Escape (32-bit OpenGL, `GLU32.dll`), TrackMania Nations Forever, Portal 2 (Direct3D 9).
+
+**Settings › Games** gathers installed games (Steam, GOG, itch.io, game folders), counts play time and applies the game mode. Kernel-mode anti-cheat software is refused at install time with a clear message; it will never be emulated. More in [docs/JEUX.md](docs/JEUX.md) (French).
+
+## The Winlux kernel and platform
+
+Winlux currently ships the Ubuntu 26.04 kernel and packages. The project is building its own platform, step by step, so that the system stays usable at every stage:
+
+- **Winlux kernel**: a Linux **6.18 LTS** kernel configured, built and packaged (`.deb` for kernel, modules and headers) by the project, on the experimental `core/main` branch. On 23 December 2026 its second version builds on CI, and a test ISO built on it **boots, installs and reaches the desktop in BIOS, UEFI and 32-bit UEFI**. In the same virtual machine it uses the same memory as the Ubuntu kernel (about 20 MB less) and Windows programs run the same, but **it still boots slower**: 6.3 s from kernel to desktop, against 3.4 s with Ubuntu's. One cause is known and being fixed (modules twice as large because of duplicated type information). It is not in the published ISO yet.
+- **Packages**: APT, `dpkg` and `.deb` stay, but with Winlux's own repositories and signing keys; in the end no Ubuntu or Debian binary repository will be used. Ubuntu's own patches are reviewed one by one.
+- **No systemd**: Winlux has its own init and keeps it. `udev` and AppArmor stay.
+- **Secure Boot**: today through the shim signed by the third-party UEFI authority; later with the project's own keys, enrolled by the user, then a signed bootloader and kernel.
+- **Desktop without XFCE**: the taskbar is now Winlux's own (three styles, four positions, auto-hide, window names); a fresh install built without any XFCE package has been verified to contain no XFCE package or process, also after a system update. This lands on `master` with the pull request under review.
+- **Display**: Xorg for now; then Winlux's own display server, first speaking the Wayland protocol (with Xwayland for older X11 programs).
+
 ## Known limitations
 
-- **32-bit programs**: many start, not all. The boundary between 32-bit code and our DLLs is the main source of defects (structure sizes, COM interfaces without proxies).
-- **Large applications**: Office, Acrobat, Teams, Creative Cloud, OneDrive and Steam do not go all the way yet. Chromium-based apps (Electron, WebView2) are in progress, the WebBrowser control does not run scripts yet, and WPF is not there yet.
+- **32-bit programs**: many start, not all. The boundary between 32-bit code and our DLLs is the main source of defects (structure sizes, COM interfaces without proxies), and 32-bit OpenGL is still missing.
+- **Large applications**: Office, Acrobat, Teams, Creative Cloud, OneDrive and Discord do not go all the way yet. Chromium-based apps (Electron, WebView2) are in progress, the WebBrowser control does not run scripts yet, and WPF is not there yet.
+- **Games**: most games have not been tried yet; each one that fails gets its own issue.
 - **Anti-cheat**: kernel-mode anti-cheat software is refused at install time with a clear message; it will never be emulated.
 - **Real hardware**: a fix for the 32-bit UEFI tablet that did not find the system installed on its internal disk is on `master` (20 Dec 2026) but still has to be checked on the tablet itself, and sleep, laptop lid and a wide range of PCs remain to be validated.
 
