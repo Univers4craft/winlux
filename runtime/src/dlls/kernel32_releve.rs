@@ -2044,6 +2044,8 @@ pub fn exports() -> Exports {
         "BackupSeek" => fn backup_seek,
         "DefineDosDeviceW" => fn not_supported,
         "DeleteVolumeMountPointW" => fn access_denied,
+        // Rufus la résout par GetProcAddress au démarrage (#576).
+        "DeleteVolumeMountPointA" => fn access_denied,
         "SetVolumeMountPointW" => fn access_denied,
         "SetVolumeLabelW" => fn access_denied,
         "CreateConsoleScreenBuffer" => fn create_console_screen_buffer,
@@ -2116,6 +2118,12 @@ pub fn exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #576 : la version ANSI existe et refuse comme la version large.
+    #[test]
+    fn delete_volume_mount_point_a_exportee() {
+        assert!(exports().contains_key("DeleteVolumeMountPointA"));
+    }
 
     /// Octets lus par ce fil (rchar de /proc/thread-self/io).
     fn lus_par_le_fil() -> u64 {
