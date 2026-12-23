@@ -51,7 +51,9 @@ DESKTOP_REQUIRED = ["apt", "dpkg", "bash", "busybox-static", "curl", "ca-certifi
     "network-manager", "network-manager-gnome", "udisks2", "gvfs", "libfaad2", "libmpg123-0",
     "libqt5core5t64", "libqt5gui5t64", "libqt5widgets5t64",
     "libqt6core6t64", "libqt6gui6", "libqt6widgets6", "libasound2t64", "alsa-utils",
-    "libx11-6", "libxft2", "libcairo2", "polkitd", "rsync", "openssh-client", "espeak-ng", "ffmpeg", "winlux-kernel"] + LANGUAGE_PACKS
+    "libx11-6", "libxft2", "libcairo2", "polkitd", "rsync", "openssh-client", "espeak-ng", "ffmpeg",
+    # AppImage : libfuse.so.2, aussi sur les systèmes déjà installés (#395).
+    "libfuse2t64", "winlux-kernel"] + LANGUAGE_PACKS
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
