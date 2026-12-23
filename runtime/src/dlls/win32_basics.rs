@@ -1970,16 +1970,21 @@ pub unsafe extern "win64" fn get_current_process_explicit_app_user_model_id(
 // ── winmm ───────────────────────────────────────────────────────────────
 
 /// timeBeginPeriod / timeEndPeriod : les minuteurs Linux ont déjà la
-/// milliseconde ; la demande est acceptée (TIMERR_NOERROR).
+/// milliseconde ; la demande est acceptée (TIMERR_NOERROR) et règle le
+/// rythme des horloges de la page KUSER_SHARED_DATA (`kuser`).
 pub extern "win64" fn time_begin_period(period: u32) -> u32 {
     if period == 0 {
-        97 // TIMERR_NOCANDO
-    } else {
-        0
+        return 97; // TIMERR_NOCANDO
     }
+    super::kuser::demande_resolution(period, true);
+    0
 }
 pub extern "win64" fn time_end_period(period: u32) -> u32 {
-    time_begin_period(period)
+    if period == 0 {
+        return 97;
+    }
+    super::kuser::demande_resolution(period, false);
+    0
 }
 
 // ── Runtime Visual C++ (vcruntime140 → ucrtbase) ───────────────────────

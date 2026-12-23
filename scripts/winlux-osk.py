@@ -537,7 +537,7 @@ def set_panel(enabled):
             command = f"python3 {Path(__file__).resolve()} tray"
         for prop, kind, value in (("", "string", "genmon"), ("/command", "string", command),
                                   ("/use-label", "bool", "false"), ("/text", "string", ""),
-                                  ("/update-period", "int", "5000")):
+                                  ("/update-period", "int", "60000")):
             path = f"/plugins/plugin-{PLUGIN}{prop}"
             if (_xfconf("-p", path) or "").strip() != value and _xfconf("-p", path, "-s", value) is None:
                 _xfconf("-p", path, "-n", "-t", kind, "-s", value)
