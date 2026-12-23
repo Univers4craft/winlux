@@ -2520,7 +2520,12 @@ class ExtraPages:
 
         def pick(*_):
             dialog = Gtk.FileChooserNative.new(_t("Choisir un dossier"), self, Gtk.FileChooserAction.SELECT_FOLDER, None, None)
-            if folder: dialog.set_current_folder(folder)
+            # #1274 : sans dossier choisi, la boîte s'ouvrait sur « Récents »,
+            # une liste vide où « Ouvrir » reste grisé : le dossier Images du
+            # compte, là où sont les photos, à défaut le dossier personnel.
+            start = folder or GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or str(Path.home())
+            if not Path(start).is_dir(): start = str(Path.home())
+            dialog.set_current_folder(start)
             if dialog.run() == Gtk.ResponseType.ACCEPT and dialog.get_filename():
                 self.tool(tool + ["set", "SLIDE_FOLDER", dialog.get_filename()], refresh=False, after=reopen)
             dialog.destroy()
