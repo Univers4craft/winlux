@@ -193,6 +193,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] SHGetFileInfoA added, and SHGetFileInfoA/W fill the x86 SHFILEINFO layout: the FreeOrion 0.5.1 installer opens and installs (#1202)
 - [x] .gitattributes: Suivi.md, TODO.md and TRACKING.md merged with the union driver, so PRs that each add a line no longer conflict
 - [x] CreateFile: CREATE_NEW on an existing file returns ERROR_FILE_EXISTS before the loaded-image check; NSIS plugins re-extracted (0 A.D.) (#1151)
+- [x] DestroyWindow(NULL) fails with ERROR_INVALID_WINDOW_HANDLE instead of destroying every top-level window; real NSIS wizards (X-Moto, 0 A.D.) now appear (#1155)
 - [x] Inno Setup: first argument of a {code:Fn|a,b} parameter as fallback; Warzone 2100 installs to Program Files\Warzone 2100 (#1131)
 - [x] Setup: an NSIS or Inno installer whose format the native reader cannot read is run as a program instead of failing; 0 A.D. 0.28 (#1133)
 - [x] Test du volume en direct : la commande part sur le rapport -progress de ffmpeg, plus sur un délai fixe (Forgejo #1066).
@@ -205,6 +206,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] wow32 : GetProcAddress nomme la fonction introuvable sous WINLUX_TRACE (WinLister, Forgejo #1074).
 - [x] shell32 : SHGetKnownFolderItem ; l'analyse de WinDirStat aboutit (Forgejo #1095).
 - [x] DefWindowProc : WM_WINDOWPOSCHANGING demande les bornes par WM_GETMINMAXINFO ; la boîte de WinDirStat ne fait plus 1 pixel (Forgejo #1093).
+- [x] wow32 : operator new/delete et new[]/delete[] du msvcrt x86 servis (WinLister ; Forgejo #1081).
 - [x] CI : installation MinGW bornée à 8 min par essai, trois essais, au lieu d'un job bloqué une heure par un miroir lent (Forgejo #1020).
 - [x] Tests ConnectEx refusé et TEB de la réserve : plus sensibles aux tests lancés en parallèle (Forgejo #1023, #1024).
 - [x] Test __dllonexit : vérifie qu'aucune de ses fonctions n'est dans la liste du processus, au lieu de sa longueur partagée (Forgejo #1012).
@@ -308,6 +310,9 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] VirtualProtect accepte les pages du tas (protections qui gardent l'écriture) au lieu de répondre ERROR_INVALID_ADDRESS : LibreOffice 26.8 rend exécutables les trampolines d'exceptions de son pont UNO (bloc obtenu par malloc) et ne plante plus en libérant une exception C++ (#315, Forgejo).
 - [x] ntdll : NtImpersonateAnonymousToken ; le courtier du bac à sable de Thunderbird et Firefox s'arrêtait (point d'arrêt, service_resolver.cc) faute de la trouver dans la table d'exports (#405, Forgejo).
 - [x] Son : deux cartes PCI que WirePlumber appelle toutes deux « Audio interne » sont distinguées par le nom de leur carte (« Audio interne (HDA Intel) », « Audio interne (Intel 82801AA-ICH) »), puis par un numéro, dans Paramètres > Son et le volet du volume. Rejoué en VM (HDA + AC97) avec les vraies listes de pactl (GitHub #3484).
+- [x] NSIS: the UserInfo plugin (GetName, GetAccountType, GetOriginalAccountType) answers Admin for an installer that asks for elevation; OpenTTD 15.3 now proposes C:\Program Files\OpenTTD instead of Documents\OpenTTD.
+- [x] **MIDI callback keeps the thread's TEB (#568)**: `audio::ensure_windows_thread` no longer gives a fresh TEB to a program thread that already has one. `midiStreamOpen` with `CALLBACK_FUNCTION` sends MOM_OPEN on the caller's thread, which used to wipe its TlsSetValue values. Qt then treated Hedgewars' main thread as a foreign thread and crashed.
+- [x] wow32: an output value is taken for a runtime COM object only when QueryInterface, AddRef and Release are all runtime code; the GetThreadDescription string no longer gets released through a null pointer (Minecraft Launcher exit 5) (#487).
 - [x] Fond « Winlux Aurore » animé, désactivé par défaut (Paramètres › Personnalisation › Arrière-plan) : `winlux-fond-anime` (Rust, 3,3 Mo) fait scintiller les étoiles et passer une étoile filante ; aucune image en plein écran, fenêtre agrandie, économiseur actif, écran éteint ou batterie ≤ 20 %, arrêt sur un autre fond ou sans compositeur. Mesuré par le banc 2 sur le PC Winlux de damien (120 s au repos, `mesure-fond-anime.sh`, Xorg + picom + xfdesktop + animation) : 3,241 % d'un cœur coupé, 5,022 % fond visible (surcoût ≈ 1,8 %, surtout dans Xorg), 3,407 % fond caché ; reconnu aussi par son contenu (copie wallpaper.bmp de l'installation) ; `test-fond-anime.py` (#3079).
 - [x] DLL intégrées : image PE construite à la première demande de son HMODULE, dans une case d'adresse fixe par DLL (ntdll et kernel32 d'avance pour le bac à sable de Chromium) ; programme vide x64 14,8 → 10,8 ms, premier pixel de la sonde x64 ~−3 ms, mémoire anonyme −1,5 Mo par programme (#3050).
 - [x] Vue des polices du registre : police déjà inscrite reconnue par ensembles au lieu d'un `format!` par paire police × valeur (quadratique) ; programme vide x64 user 8,4 → 7,8 ms avec 228 polices (#3091).

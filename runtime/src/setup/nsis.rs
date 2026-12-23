@@ -1178,7 +1178,9 @@ impl<'a, 'b> Vm<'a, 'b> {
                     if self.in_plugins(&dll) && self.inst.is_some() && is_nsexec(&name, &func) {
                         Some(self.nsexec(&func))
                     } else if self.in_plugins(&dll) {
-                        plugin_call(&name, &func, &mut self.stack, &lang)
+                        let admin =
+                            crate::uac::level_of_file(self.stub) != crate::uac::Level::AsInvoker;
+                        plugin_call(&name, &func, &mut self.stack, &lang, admin)
                     } else {
                         None
                     };
@@ -2110,7 +2112,16 @@ struct PluginDone {
 /// retire de la pile exactement ses paramètres et y pose ses résultats,
 /// pour que le script continue comme sous Windows. `None` : greffon
 /// inconnu, pile laissée telle quelle.
-fn plugin_call(dll: &str, func: &str, stack: &mut Vec<String>, lang: &str) -> Option<PluginDone> {
+/// `admin` : l'installateur demande l'élévation dans son manifeste
+/// (`RequestExecutionLevel admin`) ; Winlux l'a accordée avant de le
+/// dérouler, son jeton est donc celui d'un administrateur.
+fn plugin_call(
+    dll: &str,
+    func: &str,
+    stack: &mut Vec<String>,
+    lang: &str,
+    admin: bool,
+) -> Option<PluginDone> {
     let dll = dll.to_ascii_lowercase();
     let dll = dll.trim_end_matches(".dll");
     let func = func.to_ascii_lowercase();
@@ -2153,6 +2164,12 @@ fn plugin_call(dll: &str, func: &str, stack: &mut Vec<String>, lang: &str) -> Op
                 .or(choices.first())
                 .map_or_else(String::new, |(_, id)| id.clone());
             push.push(chosen);
+        }
+        // Compte de l'utilisateur : les scripts CPack installent dans
+        // $DOCUMENTS quand le type n'est pas « Admin » (OpenTTD 15.3).
+        ("userinfo", "getname") => push.push(crate::paths::user_name()),
+        ("userinfo", "getaccounttype" | "getoriginalaccounttype") => {
+            push.push(if admin { "Admin" } else { "User" }.into());
         }
         // Commandes lancées par l'installateur : notées, pas exécutées ;
         // code de sortie 0 pour que l'installation continue.
@@ -2278,6 +2295,38 @@ fn os_info_read(flags: &[i32], spec: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn plugin_call_t(
+        dll: &str,
+        func: &str,
+        stack: &mut Vec<String>,
+        lang: &str,
+    ) -> Option<PluginDone> {
+        plugin_call(dll, func, stack, lang, false)
+    }
+
+    #[test]
+    fn userinfo_type_de_compte_selon_l_elevation() {
+        // Script CPack (OpenTTD 15.3) : ClearErrors, UserInfo::GetName,
+        // IfErrors, Pop, UserInfo::GetAccountType, Pop.
+        let mut stack = vec!["base".to_string()];
+        plugin_call("UserInfo.dll", "GetName", &mut stack, "fr", true).unwrap();
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[1], crate::paths::user_name());
+        stack.pop();
+        plugin_call("UserInfo.dll", "GetAccountType", &mut stack, "fr", true).unwrap();
+        assert_eq!(stack, vec!["base", "Admin"]);
+        let mut stack = Vec::new();
+        plugin_call(
+            "UserInfo.dll",
+            "GetOriginalAccountType",
+            &mut stack,
+            "fr",
+            false,
+        )
+        .unwrap();
+        assert_eq!(stack, vec!["User"]);
+    }
 
     #[test]
     fn boite_de_message_posee_a_l_utilisateur_present() {
@@ -2477,22 +2526,22 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        assert!(plugin_call("LangDLL.dll", "LangDialog", &mut stack, "fr").is_some());
+        assert!(plugin_call_t("LangDLL.dll", "LangDialog", &mut stack, "fr").is_some());
         assert_eq!(stack, vec!["1036".to_string()]);
         // nsExec::ExecToStack : code de sortie au sommet, puis la sortie.
         let mut stack = vec!["avant".to_string(), "cmd /c echo".to_string()];
-        let done = plugin_call("nsExec.dll", "ExecToStack", &mut stack, "en").unwrap();
+        let done = plugin_call_t("nsExec.dll", "ExecToStack", &mut stack, "en").unwrap();
         assert_eq!(stack, vec!["avant", "", "0"]);
         assert!(done.note.unwrap().contains("cmd /c echo"));
         // System::Call : sorties .r0 et .R1, ?e pose l'erreur.
         let mut stack = vec!["kernel32::CreateMutex(i 0, i 0, t \"x\") i .r0 ?e".to_string()];
-        let done = plugin_call("System.dll", "Call", &mut stack, "en").unwrap();
+        let done = plugin_call_t("System.dll", "Call", &mut stack, "en").unwrap();
         assert_eq!(done.fs_redirection, None);
         assert_eq!(done.vars, vec![(0, "0".to_string())]);
         assert_eq!(stack, vec!["0"]);
         // ${DisableX64FSRedirection} / ${EnableX64FSRedirection} (#1800).
         let mut stack = vec!["kernel32::Wow64EnableWow64FsRedirection(i0)".to_string()];
-        let done = plugin_call("System.dll", "Call", &mut stack, "en").unwrap();
+        let done = plugin_call_t("System.dll", "Call", &mut stack, "en").unwrap();
         assert_eq!(done.fs_redirection, Some(false));
         assert_eq!(
             fs_redirection_call("kernel32::Wow64EnableWow64FsRedirection(i 1)"),
@@ -2507,16 +2556,16 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        plugin_call("nsDialogs.dll", "CreateControl", &mut stack, "en").unwrap();
+        plugin_call_t("nsDialogs.dll", "CreateControl", &mut stack, "en").unwrap();
         assert_eq!(stack, vec!["base", "1"]);
         let mut stack = vec![
             "/END".to_string(),
             "C:\\x.zip".to_string(),
             "https://exemple.org/x.zip".to_string(),
         ];
-        plugin_call("INetC.dll", "get", &mut stack, "en").unwrap();
+        plugin_call_t("INetC.dll", "get", &mut stack, "en").unwrap();
         assert_eq!(stack, vec!["Cancelled"]);
-        assert!(plugin_call("Inconnu.dll", "Truc", &mut stack, "en").is_none());
+        assert!(plugin_call_t("Inconnu.dll", "Truc", &mut stack, "en").is_none());
     }
 
     #[test]
