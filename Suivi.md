@@ -186,6 +186,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] ntdll : LdrLoadDll et RtlDuplicateUnicodeString, cherchés par le lanceur de Firefox dans la table d'exports de ntdll (#407, Forgejo).
 - [x] 32-bit programs get CLSID_ShellLink through x86 proxies of IShellLinkW/A and IPersistFile: 32-bit installers (X-Moto, 0 A.D.) create their Start menu shortcuts (#1161)
 - [x] 64-bit NSIS installers (AMD64 or ARM64 stub, Freeciv 3.2.1) are read with their wide block table instead of reporting a success that installs nothing (#1166)
 - [x] SHGetFileInfoA added, and SHGetFileInfoA/W fill the x86 SHFILEINFO layout: the FreeOrion 0.5.1 installer opens and installs (#1202)
