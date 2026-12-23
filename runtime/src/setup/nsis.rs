@@ -101,6 +101,14 @@ enum Data<'a> {
         cached: usize,
         /// Redécompressions depuis le début du flux (mesure, tests).
         restarts: u32,
+        /// Lectures encore attendues de chaque position, comptées dans le
+        /// script (EW_EXTRACTFILE). Vide : tous les petits fichiers sont
+        /// gardés. Rempli : seuls ceux qui seront relus le sont, jusqu'à
+        /// leur dernière lecture. Wesnoth relit 428 fichiers partagés dans
+        /// un flux de 700 Mo : le cache plein de fichiers lus une seule fois
+        /// faisait redécompresser le flux depuis le début à chaque relecture
+        /// (#1197).
+        wanted: std::collections::HashMap<u32, u32>,
     },
     /// Blocs séparés : `[taille | bit 31 compressé][données]`.
     Blocks { raw: &'a [u8], method: Method },
@@ -141,8 +149,22 @@ impl<'a> Data<'a> {
                 cache,
                 cached,
                 restarts,
+                wanted,
             } => {
-                if let Some(hit) = cache.get(&offset) {
+                // Lectures restantes après celle-ci (None : script non compté).
+                let left = if wanted.is_empty() {
+                    None
+                } else {
+                    let n = wanted.entry(offset).or_insert(1);
+                    *n = n.saturating_sub(1);
+                    Some(*n)
+                };
+                if left == Some(0) {
+                    if let Some(hit) = cache.remove(&offset) {
+                        *cached -= hit.len();
+                        return Ok(hit);
+                    }
+                } else if let Some(hit) = cache.get(&offset) {
                     return Ok(hit.clone());
                 }
                 let target = *base + offset as u64;
@@ -171,7 +193,11 @@ impl<'a> Data<'a> {
                     return Err(bad("fichier tronqué"));
                 }
                 *pos += 4 + size as u64;
-                if size <= SOLID_CACHE_FILE && *cached + size <= SOLID_CACHE_TOTAL {
+                let keep = match left {
+                    None => size <= SOLID_CACHE_FILE,
+                    Some(n) => n > 0,
+                };
+                if keep && *cached + size <= SOLID_CACHE_TOTAL {
                     *cached += size;
                     cache.insert(offset, out.clone());
                 }
@@ -199,6 +225,9 @@ struct Script {
     /// installateur 32 bits, 32 pour un installateur 64 bits, dont chaque
     /// bloc commence par un décalage de 8 octets (#1166).
     shift: usize,
+    /// Chaînes ANSI de NSIS 2 : codes 255 (langue), 254 (dossier), 253
+    /// (variable) et 252 (échappement) au lieu de 1 à 4 (#1194).
+    nsis2: bool,
 }
 
 impl Script {
@@ -229,6 +258,17 @@ impl Script {
     fn lang_offset(&self, index: i32) -> i32 {
         let (tab_off, _) = self.blocks[NB_LANGTABLES];
         self.int(tab_off + self.lang_table + 10 + 4 * index as usize)
+    }
+
+    /// Code spécial d'une unité de chaîne, ramené à la numérotation de
+    /// NSIS 3 : 1 langue, 2 dossier, 3 variable, 4 échappement ; 0 pour un
+    /// caractère ordinaire.
+    fn code(&self, c: u16) -> u16 {
+        match (self.nsis2, c) {
+            (false, 1..=4) => c,
+            (true, 252..=255) => 256 - c,
+            _ => 0,
+        }
     }
 
     /// Caractère `i` (unités de 1 ou 2 octets) de la table des chaînes.
@@ -411,10 +451,13 @@ impl<'a, 'b> Vm<'a, 'b> {
             if c == 0 || out.len() + units.len() > 8192 {
                 break;
             }
-            if c > 4 {
-                units.push(c);
-                continue;
-            }
+            let c = match self.s.code(c) {
+                0 => {
+                    units.push(c);
+                    continue;
+                }
+                k => k,
+            };
             if c == 4 {
                 units.push(self.s.ch(i));
                 i += 1;
@@ -1582,6 +1625,7 @@ fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> 
                     cache: std::collections::HashMap::new(),
                     cached: 0,
                     restarts: 0,
+                    wanted: std::collections::HashMap::new(),
                 },
             )
         };
@@ -1613,6 +1657,7 @@ fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> 
         .filter(|&&b| b == 0)
         .count();
     let unicode = sample.len() >= 4 && zeros_odd * 2 > sample.len() / 2 * 3 / 2;
+    let nsis2 = !unicode && ansi_nsis2(strs);
     // Taille d'une section : (entrées - sections) / nombre.
     let (soff, snum) = blocks[NB_SECTIONS];
     let section_size = (blocks[NB_ENTRIES].0.saturating_sub(soff))
@@ -1645,8 +1690,38 @@ fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> 
         lang_id: ids.get(pick).copied().unwrap_or(0x0409),
         section_size,
         shift,
+        nsis2,
     };
     Ok((script, data_src, fh))
+}
+
+/// Table de chaînes ANSI écrite par NSIS 2 (Hedgewars 1.0.0, #1194). Une
+/// variable ou une chaîne de langue y est un code suivi de deux octets dont
+/// le bit haut est mis : 253 ou 255 en NSIS 2, 3 ou 1 en NSIS 3. On compte
+/// les deux formes ; un « ü » ou un « ÿ » du texte n'est presque jamais
+/// suivi de deux octets hauts.
+fn ansi_nsis2(strs: &[u8]) -> bool {
+    let count = |codes: [u8; 2]| {
+        strs.windows(3)
+            .filter(|w| codes.contains(&w[0]) && w[1] >= 0x80 && w[2] >= 0x80)
+            .count()
+    };
+    let (v2, v3) = (count([253, 255]), count([1, 3]));
+    v2 >= 4 && v3 * 16 < v2
+}
+
+/// Nombre de lectures de chaque position de données par les EW_EXTRACTFILE
+/// du script (#1197).
+fn extract_reads(script: &Script) -> std::collections::HashMap<u32, u32> {
+    let mut n = std::collections::HashMap::new();
+    let mut i = 0;
+    while let Some(e) = script.entry(i) {
+        if e[0] == 20 {
+            *n.entry(e[3] as u32).or_insert(0) += 1;
+        }
+        i += 1;
+    }
+    n
 }
 
 /// Type de page `PWP_LICENSE` (en-tête NSIS 3, `page.wndproc_id`).
@@ -1676,8 +1751,10 @@ impl Script {
         while units.len() < 8 << 20 {
             let c = self.ch(i);
             i += 1;
-            match c {
-                0 => break,
+            if c == 0 {
+                break;
+            }
+            match self.code(c) {
                 4 => {
                     units.push(self.ch(i));
                     i += 1;
@@ -1725,7 +1802,10 @@ fn execute(
     opts: &Options,
     inst: Option<&mut Installer>,
 ) -> Result<(String, String, String, String, Vec<String>, Vec<String>), String> {
-    let (script, data_src, fh) = load(data)?;
+    let (script, mut data_src, fh) = load(data)?;
+    if let Data::Solid { wanted, .. } = &mut data_src {
+        *wanted = extract_reads(&script);
+    }
     let h = &script;
     let mut vars = vec![String::new(); 64];
     let exe = crate::paths::to_windows(path);
@@ -2244,6 +2324,7 @@ mod tests {
             lang_id: 0x0409,
             section_size: 24,
             shift,
+            nsis2: false,
         };
         assert_eq!(script.field(108), 6306);
         // Lu en 32 bits, le même en-tête donnait des blocs faux : la moitié
@@ -2260,6 +2341,73 @@ mod tests {
             pe[0x84..0x86].copy_from_slice(&m.to_le_bytes());
             assert_eq!(is_64bit_stub(&pe), w, "{m:#x}");
         }
+    }
+
+    #[test]
+    fn chaines_ansi_de_nsis_2_1194() {
+        // #1194 : « $INSTDIR\\Jeu » écrit par NSIS 2 (code 253) puis par
+        // NSIS 3 (code 3) ; 21 = $INSTDIR, sur deux octets à bit haut.
+        let decode = |strs: &[u8], nsis2: bool| {
+            let mut header = vec![0u8; 16];
+            let base = header.len();
+            header.extend_from_slice(strs);
+            let mut blocks = [(0usize, 0usize); 8];
+            blocks[NB_STRINGS] = (base, 0);
+            blocks[NB_LANGTABLES] = (header.len(), 0);
+            let script = Script {
+                header,
+                unicode: false,
+                blocks,
+                lang_table: 0,
+                lang_id: 0x0409,
+                section_size: 24,
+                nsis2,
+                shift: 0,
+            };
+            let mut vars = vec![String::new(); 64];
+            vars[V_INSTDIR] = "C:\\Jeux".to_string();
+            let vm = Vm {
+                s: &script,
+                data: Data::Solid {
+                    raw: &[],
+                    method: Method::Stored,
+                    reader: None,
+                    pos: 0,
+                    base: 0,
+                    cache: HashMap::new(),
+                    cached: 0,
+                    restarts: 0,
+                    wanted: HashMap::new(),
+                },
+                stub: &[],
+                inst: None,
+                vars,
+                flags: [0; 16],
+                last_flags: [0; 16],
+                stack: Vec::new(),
+                sections: Vec::new(),
+                steps: 0,
+                depth: 0,
+                reg: HashMap::new(),
+                uninstall_ids: Vec::new(),
+                skipped: Vec::new(),
+                fs_redirect_off: false,
+                silent: false,
+            };
+            vm.string(0)
+        };
+        let v2 = b"\xFD\x95\x80\\Jeu\0";
+        let v3 = b"\x03\x95\x80\\Jeu\0";
+        assert_eq!(decode(v2, true), "C:\\Jeux\\Jeu");
+        assert_eq!(decode(v3, false), "C:\\Jeux\\Jeu");
+        // Lu en NSIS 3, le code 253 était un « ý » : dossier relatif faux.
+        assert_ne!(decode(v2, false), "C:\\Jeux\\Jeu");
+        // Détection : quatre variables NSIS 2, et un texte allemand en NSIS 3
+        // (« ü » = 0xFC suivi d'une lettre) qui reste en NSIS 3.
+        assert!(ansi_nsis2(&v2.repeat(4)));
+        assert!(!ansi_nsis2(&v3.repeat(4)));
+        let allemand = [&v3[..], "Gr\u{fc}n".as_bytes(), b"\xFCber\xFD\0"].concat();
+        assert!(!ansi_nsis2(&allemand.repeat(8)));
     }
 
     #[test]
@@ -2386,6 +2534,56 @@ mod tests {
     }
 
     #[test]
+    fn seuls_les_fichiers_relus_restent_en_cache_1197() {
+        // #1197 : 300 fichiers de 1 Mio, dont le premier et le dixième sont
+        // relus à la fin. Garder tous les petits fichiers remplissait le
+        // cache (128 Mio) avant les relectures : le flux repartait du début.
+        let mut raw = Vec::new();
+        let mut offsets = Vec::new();
+        for i in 0..300u32 {
+            offsets.push(raw.len() as u32);
+            let body = vec![(i % 251) as u8; 1 << 20];
+            raw.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            raw.extend_from_slice(&body);
+        }
+        let mut wanted = std::collections::HashMap::new();
+        for &o in &offsets {
+            wanted.insert(o, 1);
+        }
+        wanted.insert(offsets[0], 2);
+        wanted.insert(offsets[9], 3);
+        let mut data = Data::Solid {
+            raw: &raw,
+            method: Method::Stored,
+            reader: None,
+            pos: 0,
+            base: 0,
+            cache: std::collections::HashMap::new(),
+            cached: 0,
+            restarts: 0,
+            wanted,
+        };
+        for &o in &offsets {
+            data.read(o).unwrap();
+        }
+        for o in [offsets[0], offsets[9], offsets[9]] {
+            assert_eq!(data.read(o).unwrap().len(), 1 << 20);
+        }
+        let Data::Solid {
+            restarts,
+            cached,
+            cache,
+            ..
+        } = data
+        else {
+            unreachable!()
+        };
+        assert_eq!(restarts, 0, "relectures servies par le cache");
+        // Dernière lecture faite : plus rien n'est gardé.
+        assert_eq!((cached, cache.len()), (0, 0));
+    }
+
+    #[test]
     fn fichiers_partages_lus_sans_tout_redecompresser() {
         // Flux solide : 5000 petits fichiers, puis des entrées qui
         // réutilisent des données déjà passées (fichiers identiques, #1741).
@@ -2406,6 +2604,7 @@ mod tests {
             cache: std::collections::HashMap::new(),
             cached: 0,
             restarts: 0,
+            wanted: std::collections::HashMap::new(),
         };
         for (i, &o) in offsets.iter().enumerate() {
             assert_eq!(data.read(o).unwrap(), format!("pak{i}").into_bytes());
