@@ -431,6 +431,22 @@ def relay_switch(user, password, pin=None, answer_out=None):
         return False
 
 
+def relay_switch_locked(user):
+    """Bascule vers la session d'un autre compte, verrouillée (#343) : son
+    mot de passe se tape sur son propre écran, jamais sur celui-ci."""
+    import json
+    import socket
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(90)
+            client.connect(str(path(RELAY)))
+            client.sendall((json.dumps({"op": "switch", "user": user, "locked": True}) + "\n").encode())
+            answer = json.loads(client.makefile("r", encoding="utf-8").readline() or "{}")
+        return bool(answer.get("ok"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def other_accounts(user):
     """Comptes de l'écran de connexion (users.conf) autres que celui-ci."""
     names = []
@@ -904,7 +920,11 @@ def run_lock(start="clock"):
         def select_account(self, name):
             """Compte affiché au centre : celui de la session ou un autre."""
             self.user = name
-            self.password = requires_password(name)
+            # Autre compte (#343) : ni mot de passe, ni code PIN, ni doigt sur
+            # cet écran, qui appartient au compte verrouillé (ses programmes X
+            # verraient les touches). « Se connecter » bascule sur la session
+            # de ce compte, verrouillée, où il s'authentifie.
+            self.password = requires_password(name) if name == self.owner else False
             self.name_label.set_text(display_name(name))
             self.face = None
             home = account_home(name)
@@ -945,6 +965,8 @@ def run_lock(start="clock"):
         def apply_methods(self, name, status):
             if name != self.user:
                 return False
+            if name != self.owner:
+                status = {}
             status = status or {}
             self.can_pin = bool(self.password and status.get("pin") and not status.get("pin_locked"))
             self.can_finger = bool(self.password and status.get("reader") and status.get("fingers"))
@@ -1411,7 +1433,7 @@ def run_lock(start="clock"):
             """Compte sans mot de passe : sa session, ou celle d'un autre."""
             if self.user == self.owner:
                 self.unlock()
-            elif relay_switch(self.user, ""):
+            elif relay_switch_locked(self.user):
                 self.show_clock()
             elif PARENTAL_REFUSED:
                 self.error.set_text(_t("Contrôle parental : ce compte ne peut pas être utilisé maintenant. Un adulte peut accorder du temps."))

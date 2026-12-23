@@ -10,6 +10,8 @@
 #   winlux-sessions register COMPTE     (appelé par le bureau après connexion)
 #   winlux-sessions unregister COMPTE
 #   winlux-sessions switch COMPTE       (active la session, la crée au besoin)
+#   winlux-sessions switch-locked COMPTE (même chose, session verrouillée : le
+#                                        compte s'authentifie sur son écran)
 #   winlux-sessions logoff COMPTE       (ferme la session de ce compte)
 #   winlux-sessions list                (écrit /run/winlux/sessions.txt)
 #   winlux-sessions display COMPTE      (affiche l'écran X de la session)
@@ -189,8 +191,10 @@ start_session() {
         # Lancée via le relais root (winlux-root) : ses variables ne
         # concernent que la commande relayée, pas le bureau du compte (#825).
         unset WINLUX_CONTROL_RELAYED WINLUX_PEER_USER
-        # Ouverte par un compte déjà authentifié sur l'écran de verrouillage.
         export WINLUX_SESSION_USER="$user" WINLUX_NO_SPLASH=1
+        # Ouverte depuis l'écran d'un autre compte (#343) : verrouillée, le
+        # compte s'authentifie sur son propre écran.
+        export WINLUX_LOCK_AT_START="${WINLUX_LOCK_AT_START:-0}"
         if test -n "$runtime"; then export XDG_RUNTIME_DIR="/run/user/$uid"; fi
         if test -n "$uid" && have setpriv && have xhost; then
             xhost "+si:localuser:$user" >/dev/null 2>&1 || true
@@ -217,6 +221,50 @@ do_switch() {
     else
         rm -f "$registry/$user"
         vt=$(start_session "$user")
+    fi
+    activate_vt "$vt"
+    do_list
+}
+
+# Le verrou de ce compte est affiché sur l'écran de sa session : marqueur
+# « shown » à son nom, écrit par un processus vivant de ce compte.
+lock_shown() {
+    suffix=; test "$2" = ":0" || suffix="-${2#:}"
+    f="$run/lock/shown$suffix"
+    test -f "$f" && ! test -L "$f" || return 1
+    owner=$(stat -c %u "$f")
+    test "$owner" = "$3" || return 1
+    p=$(head -n 1 "$f" | tr -cd '0-9')
+    test -n "$p" && test -d "/proc/$p" && test "$(stat -c %u "/proc/$p")" = "$3"
+}
+
+# « Changer d'utilisateur » vers un autre compte (#343) : son mot de passe ne
+# se tape jamais sur l'écran de quelqu'un d'autre. Session ouverte : son
+# verrou y est posé avant la bascule ; sinon elle s'ouvre verrouillée.
+do_switch_locked() {
+    user=$1
+    uid=$(id -u "$user" 2>/dev/null || true)
+    if alive "$user"; then
+        display=$(get "$registry/$user" display)
+        vt=$(get "$registry/$user" vt)
+        if test -n "$uid" && test -z "${WINLUX_TEST_LOG:-}"; then
+            if ! lock_shown "$user" "$display" "$uid"; then
+                n=${display#:}
+                xa=; test -f "/run/winlux-xauth/users/$uid.$n" && xa="/run/winlux-xauth/users/$uid.$n"
+                (setsid setpriv --reuid="$uid" --regid="$(id -g "$user")" --init-groups \
+                    env DISPLAY="$display" XAUTHORITY="$xa" HOME="$(home_of "$user")" XDG_RUNTIME_DIR="/run/user/$uid" \
+                    /usr/bin/winlux-lock now >/dev/null 2>&1 &)
+                tries=0
+                until lock_shown "$user" "$display" "$uid"; do
+                    tries=$((tries + 1))
+                    test "$tries" -lt 100 || fail "la session de $user ne se verrouille pas : bascule refusée"
+                    sleep 0.1
+                done
+            fi
+        fi
+    else
+        rm -f "$registry/$user"
+        vt=$(WINLUX_LOCK_AT_START=1 start_session "$user")
     fi
     activate_vt "$vt"
     do_list
@@ -258,6 +306,7 @@ case "$cmd" in
     register) check_user "${2:-}"; do_register "$2" ;;
     unregister) check_user "${2:-}"; rm -f "$registry/$2"; do_list ;;
     switch) check_user "${2:-}"; do_switch "$2" ;;
+    switch-locked) check_user "${2:-}"; do_switch_locked "$2" ;;
     logoff) check_user "${2:-}"; do_logoff "$2" ;;
     list) do_list ;;
     display) check_user "${2:-}"; alive "$2" || fail "aucune session ouverte pour $2"; get "$registry/$2" display ;;
