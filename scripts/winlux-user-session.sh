@@ -433,6 +433,8 @@ wait_desktop() {
     if test -x /usr/bin/winlux-ambiance; then start ambiance.log $py /usr/bin/winlux-ambiance daemon; fi
     # Ancrage à la souris : bords, coins, barre des dispositions, survol d'Agrandir (#460).
     if test -x /usr/bin/winlux-snap; then start snap-watch.log $py /usr/bin/winlux-snap watch; fi
+    # Nettoyage automatique (#1327) : veille seulement s'il est activé.
+    if test -x /usr/bin/winlux-storage && grep -q '"auto": true' "$HOME/.config/winlux/storage.json" 2>/dev/null; then start storage-watch.log $py /usr/bin/winlux-storage watch; fi
     # Écran gardé allumé pendant l'installation d'une mise à jour, même automatique (#634).
     if test -x /usr/bin/winlux-screensaver-inhibit; then start update-screen.log $py /usr/bin/winlux-screensaver-inhibit watch-updates; fi
     # Touche Windows seule : ouvre ou ferme Démarrer, sans gêner Windows+Gauche (#605).

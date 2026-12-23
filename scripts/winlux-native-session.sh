@@ -205,6 +205,8 @@ if test -x /usr/bin/winlux-clipboard; then $py /usr/bin/winlux-clipboard daemon 
 if test -x /usr/bin/winlux-alarms; then $py /usr/bin/winlux-alarms daemon >/run/winlux/alarms.log 2>&1 & fi
 if test -x /usr/bin/winlux-ambiance; then $py /usr/bin/winlux-ambiance daemon >/run/winlux/ambiance.log 2>&1 & fi
 if test -x /usr/bin/winlux-snap; then $py /usr/bin/winlux-snap watch >/run/winlux/snap-watch.log 2>&1 & fi
+# Nettoyage automatique (#1327) : la veille ne tourne que s'il est activé dans Paramètres › Stockage.
+if test -x /usr/bin/winlux-storage && grep -q '"auto": true' "$HOME/.config/winlux/storage.json" 2>/dev/null; then $py /usr/bin/winlux-storage watch >/run/winlux/storage-watch.log 2>&1 & fi
 # Écran gardé allumé pendant l'installation d'une mise à jour (#634).
 if test -x /usr/bin/winlux-screensaver-inhibit; then $py /usr/bin/winlux-screensaver-inhibit watch-updates >/run/winlux/update-screen.log 2>&1 & fi
 # Touche Windows seule : ouvre ou ferme Démarrer (#605).

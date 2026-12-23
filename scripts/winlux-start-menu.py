@@ -108,6 +108,7 @@ _TR = {
     'Système Linux': ('Linux system', 'Sistema Linux', 'Linux-System'),
     'Applications installées': ('Installed apps', 'Aplicaciones instaladas', 'Installierte Apps'),
     'Contrôle parental': ('Parental controls', 'Control parental', 'Jugendschutz'),
+    'Stockage': ('Storage', 'Almacenamiento', 'Speicher'),
     'Gérer les applications': ('Manage apps', 'Administrar aplicaciones', 'Apps verwalten'),
     'Réseau': ('Network', 'Red', 'Netzwerk'),
     'Clavier et souris': ('Keyboard & mouse', 'Teclado y mouse', 'Tastatur und Maus'),
@@ -287,6 +288,7 @@ SETTINGS_INDEX = [
     (37, "Appareils mobiles", "appareils mobiles telephone smartphone android mobile devices phone dispositivos moviles telefono movil Mobilgerate Telefon Handy Smartphone"),
     (38, "Sauvegarde", "sauvegarde sauvegarder documents copie de securite disque externe restaurer backup back up external drive restore copia de seguridad disco externo restaurar Sicherung sichern externe Festplatte wiederherstellen"),
     (42, "Contrôle parental", "controle parental famille enfant temps d ecran limite horaires bloquer sites applications parental controls family child screen time limit block control parental familia nino tiempo de pantalla Jugendschutz Familie Kind Bildschirmzeit sperren"),
+    (43, "Stockage", "stockage disque espace libre nettoyage automatique nettoyer fichiers temporaires corbeille telechargements storage disk free space automatic cleanup clean temporary files recycle bin downloads almacenamiento disco espacio libre limpieza automatica papelera descargas Speicher Datentrager Speicherplatz automatische Bereinigung Papierkorb"),
 ]
 SETTINGS = [(_t(label), page) for page, label, _ in SETTINGS_INDEX]
 # Une seule application Paramètres : les panneaux de réglages du bureau XFCE et

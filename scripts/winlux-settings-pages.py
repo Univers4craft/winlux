@@ -910,6 +910,7 @@ PAGE_INSTALLED = 39
 PAGE_VPN = 40
 PAGE_HOTSPOT = 41
 PAGE_PARENTAL = 42
+PAGE_STORAGE = 43
 PHONE_CONFIG = Path(os.environ.get("WINLUX_PHONE_CONFIG", Path.home() / ".config/winlux/phone"))
 PHONE_RUNTIME = Path(os.environ.get("WINLUX_PHONE_RUNTIME") or (Path(os.environ["XDG_RUNTIME_DIR"]) / "winlux-phone" if os.environ.get("XDG_RUNTIME_DIR") else Path.home() / ".cache/winlux/phone"))
 
@@ -1672,6 +1673,8 @@ def page_available(page, status=None):
         # Carte Wi-Fi capable de point d’accès (mode AP), dnsmasq : sinon pas de page.
         module = hotspot_page()
         return module is not None and module.available()
+    if page == PAGE_STORAGE:
+        return storage_page() is not None
     if page == PAGE_PHONE:
         # Rien d’associé : pas de page (l’application Téléphone connecté associe).
         return bool(phone_devices())
@@ -1929,6 +1932,14 @@ def hotspot_page():
     return _side_module(_HOTSPOT, "winlux-hotspot", "winlux_hotspot_page")
 
 
+_STORAGE = []
+
+
+def storage_page():
+    """Page Stockage et nettoyage automatique (winlux-storage, #1327)."""
+    return _side_module(_STORAGE, "winlux-storage", "winlux_storage_page")
+
+
 _CERTS = []
 
 
@@ -2049,7 +2060,7 @@ class ExtraPages:
                    PAGE_CERTS: "page_certificates", PAGE_PHONE: "page_phone",
                    PAGE_BACKUP: "page_backup", PAGE_INSTALLED: "page_installed",
                    PAGE_VPN: "page_vpn", PAGE_HOTSPOT: "page_hotspot",
-                   PAGE_PARENTAL: "page_parental"}
+                   PAGE_PARENTAL: "page_parental", PAGE_STORAGE: "page_storage"}
     # Pages gardant leur cadre d’état, complétées par des réglages en dessous.
     EXTRA_SECTIONS = {9: "sections_about", 8: "sections_display", 2: "sections_network", 7: "sections_recovery", 19: "sections_cpu", 24: "sections_graphics"}
 
@@ -3851,6 +3862,11 @@ class ExtraPages:
         module = hotspot_page()
         if module is not None:
             self.hotspot_panel = module.page(self)
+
+    def page_storage(self):
+        module = storage_page()
+        if module is not None:
+            self.storage_panel = module.page(self)
 
     # ── Wi-Fi : réseaux, clé de sécurité, WPS, réseaux cachés (winlux-wifi) ──
 

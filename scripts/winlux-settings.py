@@ -291,6 +291,7 @@ _TR = {
     'VPN': ('VPN', 'VPN', 'VPN'),
     'Point d’accès sans fil mobile': ('Mobile hotspot', 'Zona con cobertura inalámbrica móvil', 'Mobiler Hotspot'),
     'Contrôle parental': ('Parental controls', 'Control parental', 'Jugendschutz'),
+    'Stockage': ('Storage', 'Almacenamiento', 'Speicher'),
     'Recherche et préparation': ('Checking and preparing', 'Búsqueda y preparación', 'Suche und Vorbereitung'),
     'Téléchargement': ('Downloading', 'Descarga', 'Download'),
     'Vérification': ('Verifying', 'Verificación', 'Überprüfung'),
@@ -378,13 +379,13 @@ PAGES = [_t("Système Linux"), _t("Gérer les applications"), _t("Réseau"), _t(
          _t("Partage et transfert"), _t("Jeux"), _t("Assistant IA"), _t("Récupération"), _t("Presse-papiers"),
          _t("Comptes"), _t("Matériel et pilotes"), _t("Wi-Fi"), _t("Certificats"), _t("Appareils mobiles"),
          _t("Sauvegarde"), _t("Applications installées"), _t("VPN"), _t("Point d’accès sans fil mobile"),
-         _t("Contrôle parental")]
+         _t("Contrôle parental"), _t("Stockage")]
 GRAPHICS_PAGE = 24
 # Menu façon Windows 11 : catégories et sous-pages (même ordre que les
 # Paramètres PE, testexe/src/shell/settings.rs). Tout se règle ici : plus de
 # fenêtre « Réglages avancés » ni d’outil séparé.
-# Pages 29 à 42 n’existent que dans les Paramètres natifs.
-CATEGORIES = [(_t("Système"), [8, 16, 23, 24, 32, 19, 34, 0, 27, 31, 9]),
+# Pages 29 à 43 n’existent que dans les Paramètres natifs.
+CATEGORIES = [(_t("Système"), [8, 16, 23, 43, 24, 32, 19, 34, 0, 27, 31, 9]),
               (_t("Bluetooth et appareils"), [22, 4, 26, 37]),
               (_t("Réseau et Internet"), [35, 2, 40, 41, 20, 28]),
               (_t("Personnalisation"), [21, 13]),
@@ -1730,6 +1731,8 @@ PAGE_NAMES = {
     "point-d-acces": 41, "partage-de-connexion": 41,
     # ms-settings:family-group : contrôle parental local (#661).
     "family-group": 42, "family": 42, "parental": 42, "controle-parental": 42,
+    # ms-settings:storagesense : Stockage et nettoyage automatique (#1327).
+    "storagesense": 43, "storage": 43, "stockage": 43, "nettoyage-automatique": 43,
 }
 
 
