@@ -1545,7 +1545,10 @@ Journal : /run/winlux/xorg-secours" ;;
         if /bin/busybox grep -qw 'winlux.debug=1' /proc/cmdline; then input_diag=1; fi
         tray_battery=0
         tray_battery_present=0
-        for capacity in /sys/class/power_supply/BAT*/capacity; do
+        for capacity in /sys/class/power_supply/*/capacity; do
+            # Batterie de la machine, quel que soit son nom ; pas celle d'une souris (scope Device).
+            test "$(/bin/busybox cat "${capacity%/capacity}/type" 2>/dev/null)" = Battery || continue
+            test "$(/bin/busybox cat "${capacity%/capacity}/scope" 2>/dev/null)" = Device && continue
             if test -r "$capacity"; then tray_battery=$(/bin/busybox cat "$capacity"); tray_battery_present=1; break; fi
         done
         tray_network=0

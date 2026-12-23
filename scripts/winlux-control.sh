@@ -253,8 +253,12 @@ status() {
         # Aucune valeur de batterie inventee : en VM, CA signifie que
         # l'hyperviseur ne presente pas de batterie a l'invite.
         present=0
-        for bat in "$root"/sys/class/power_supply/BAT*; do
+        for bat in "$root"/sys/class/power_supply/*; do
             test -r "$bat/capacity" || continue
+            # Toute batterie de la machine, quel que soit son nom (BAT0, CMB0,
+            # axp288_fuel_gauge…), mais pas celle d'une souris (scope Device).
+            test "$(first "$bat/type")" = Battery || continue
+            test "$(first "$bat/scope")" = Device && continue
             capacity=$(first "$bat/capacity")
             case "$capacity" in ''|*[!0-9]*) continue ;; esac
             test "$capacity" -le 100 || continue

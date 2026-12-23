@@ -446,9 +446,36 @@ def refresh_settings():
 refresh_settings()
 
 
+def system_batteries(supplies):
+    """Fichiers « capacity » des batteries de la machine, quel que soit leur
+    nom (BAT0, CMB0, axp288_fuel_gauge…) ; jamais celle d'une souris, d'une
+    manette ou d'un casque sans fil (scope Device)."""
+    found = []
+    try:
+        entries = sorted(Path(supplies).iterdir())
+    except OSError:
+        return found
+    for entry in entries:
+        try:
+            if (entry / "type").read_text().strip() != "Battery":
+                continue
+        except OSError:
+            # Sans fichier « type » (arbre incomplet), seul le nom renseigne.
+            if not entry.name.startswith("BAT"):
+                continue
+        try:
+            if (entry / "scope").read_text().strip() == "Device":
+                continue
+        except OSError:
+            pass
+        if (entry / "capacity").is_file():
+            found.append(entry / "capacity")
+    return found
+
+
 def battery_part():
     supplies = Path(os.environ.get("WINLUX_POWER_SUPPLY", "/sys/class/power_supply"))
-    batteries = sorted(supplies.glob("BAT*/capacity"))
+    batteries = system_batteries(supplies)
     level = None
     if batteries:
         # Une batterie absente ou en défaut expose parfois un fichier vide ou illisible.
@@ -469,7 +496,7 @@ def battery_part():
                     and (adapter / "online").read_text().strip() == "1")
         except OSError:
             return False
-    plugged = status in ("Charging", "Full") or any(_online(path) for path in supplies.iterdir() if not path.name.startswith("BAT"))
+    plugged = status in ("Charging", "Full") or any(_online(path) for path in supplies.iterdir() if path / "capacity" not in batteries)
     if plugged:
         outline = "#1e1b26" if DARK else "#f6f4fa"
         body += f'<path d="M13.5 5 8 13h4l-1.5 7L16 12h-4z" fill="{color}" stroke="{outline}" stroke-width="1" stroke-linejoin="round"/>'

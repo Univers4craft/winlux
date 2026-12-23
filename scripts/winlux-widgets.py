@@ -260,9 +260,36 @@ def memory():
     return (total - available, total) if total and available is not None else None
 
 
+def system_batteries(supplies):
+    """Fichiers « capacity » des batteries de la machine, quel que soit leur
+    nom (BAT0, CMB0, axp288_fuel_gauge…) ; jamais celle d'une souris, d'une
+    manette ou d'un casque sans fil (scope Device)."""
+    found = []
+    try:
+        entries = sorted(Path(supplies).iterdir())
+    except OSError:
+        return found
+    for entry in entries:
+        try:
+            if (entry / "type").read_text().strip() != "Battery":
+                continue
+        except OSError:
+            # Sans fichier « type » (arbre incomplet), seul le nom renseigne.
+            if not entry.name.startswith("BAT"):
+                continue
+        try:
+            if (entry / "scope").read_text().strip() == "Device":
+                continue
+        except OSError:
+            pass
+        if (entry / "capacity").is_file():
+            found.append(entry / "capacity")
+    return found
+
+
 def battery():
     """(niveau, en charge) de la première batterie réelle, ou None (masqué)."""
-    for capacity in sorted((ROOT / "sys/class/power_supply").glob("BAT*/capacity")):
+    for capacity in system_batteries(ROOT / "sys/class/power_supply"):
         try:
             level = int(capacity.read_text().strip())
             status = (capacity.parent / "status").read_text().strip() if (capacity.parent / "status").is_file() else ""
