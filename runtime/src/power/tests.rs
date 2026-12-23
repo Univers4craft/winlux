@@ -758,5 +758,8 @@ fn verrouillage_de_toutes_les_sessions_avant_la_veille() {
     let planted = f.0.join("run/winlux/lock/shown-7");
     std::os::unix::fs::symlink(f.0.join("run/winlux/lock/shown-1"), &planted).unwrap();
     assert!(!sleep::shown_by(&planted, None));
-    assert!(sleep::shown_by(&f.0.join("run/winlux/lock/shown-1"), Some(u32::MAX)));
+    assert!(sleep::shown_by(
+        &f.0.join("run/winlux/lock/shown-1"),
+        Some(u32::MAX)
+    ));
 }
