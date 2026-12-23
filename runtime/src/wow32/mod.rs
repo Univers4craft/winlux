@@ -747,11 +747,13 @@ pub fn reexec_if_needed() {
     let _ = args.next();
     // Le descripteur de diagnostic passe à l'exécutable relancé (#2530).
     crate::log::keep_diag_fd_across_exec();
-    let error = std::process::Command::new("/proc/self/exe")
-        .arg0(std::env::args_os().next().unwrap_or_default())
+    let mut cmd = std::process::Command::new("/proc/self/exe");
+    cmd.arg0(std::env::args_os().next().unwrap_or_default())
         .args(args)
-        .env(REEXEC_VAR, "1")
-        .exec();
+        .env(REEXEC_VAR, "1");
+    // Code de sortie et marque de plantage attendus par winlux-open (#1045).
+    crate::dlls::kernel32::keep_exit_files_across_exec(&mut cmd);
+    let error = cmd.exec();
     crate::trace!("wow32 : relance impossible ({error}), réservation tardive");
 }
 
@@ -1745,6 +1747,17 @@ extern "win64" fn get_proc_address32(module: u32, name: u32) -> u32 {
                     return stub as u32;
                 }
             }
+            // Un programme empaqueté (UPX) quitte sans rien dire au premier
+            // NULL : la fonction introuvable est nommée sous WINLUX_TRACE.
+            let symbol = if name <= 0xffff {
+                format!("#{name}")
+            } else {
+                unsafe { crate::dlls::cstr(name as usize as *const u8) }
+            };
+            crate::log_info!(
+                "wow32",
+                "GetProcAddress {dll}!{symbol} introuvable : NULL rendu"
+            );
         }
         return 0;
     }

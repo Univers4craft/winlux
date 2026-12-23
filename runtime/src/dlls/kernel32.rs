@@ -2577,6 +2577,14 @@ unsafe fn create_file_opened(
     }
     let p = crate::paths::to_linux(path);
     let existed = p.exists();
+    // CREATE_NEW sur un fichier existant : ERROR_FILE_EXISTS avant tout
+    // autre refus. NSIS extrait ses greffons ainsi et passe au suivant ;
+    // avec ERROR_SHARING_VIOLATION (DLL déjà chargée), il réessayait sans
+    // fin et l'installateur de 0 A.D. n'ouvrait jamais sa page (#1151).
+    if existed && creation == 1 {
+        crate::process::set_last_error(80);
+        return usize::MAX;
+    }
     // Fichier en lecture seule : refusé en écriture même pour root, comme
     // l'attribut FILE_ATTRIBUTE_READONLY de Windows.
     if want_write_access(access) {
@@ -7823,6 +7831,11 @@ pub extern "win64" fn close_handle(handle: usize) -> i32 {
     if handle == crate::dlls::security::TOKEN_HANDLE {
         return 1;
     }
+    // Demande d'éveil de PowerCreateRequest (PowerSaveBlocker de Chromium,
+    // #1067).
+    if crate::dlls::powrprof::close_request(handle) {
+        return 1;
+    }
     if handle == 1
         || handle == 2
         || handle == (-10isize) as usize
@@ -9754,6 +9767,27 @@ pub fn crash_mark_file_init() {
                 let _ = CRASH_MARK_FILE.set(path);
             }
         }
+    }
+}
+
+/// Remet les fichiers du code de sortie et de la marque de plantage dans
+/// l'environnement d'un exec qui continue ce même processus (relance x86 de
+/// wow32) : lus puis retirés au démarrage, ils manquaient au runtime relancé,
+/// et winlux-open prenait toute sortie volontaire d'un programme 32 bits
+/// pour un plantage (Steam et son code 42 de redémarrage, #1045).
+pub fn keep_exit_files_across_exec(cmd: &mut std::process::Command) {
+    use std::os::unix::ffi::OsStrExt;
+    if let Some(path) = EXIT_CODE_FILE.get() {
+        cmd.env(
+            "WINLUX_EXIT_CODE_FILE",
+            std::ffi::OsStr::from_bytes(path.as_bytes()),
+        );
+    }
+    if let Some(path) = CRASH_MARK_FILE.get() {
+        cmd.env(
+            "WINLUX_CRASH_MARK_FILE",
+            std::ffi::OsStr::from_bytes(path.as_bytes()),
+        );
     }
 }
 
@@ -15774,5 +15808,31 @@ mod tests_section_rendue_639 {
                 &mem[..24]
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_create_new_existant {
+    #[test]
+    fn create_new_sur_une_dll_chargee_dit_fichier_existant() {
+        // #1151 : NSIS extrait nsDialogs.dll avec CREATE_NEW alors qu'il l'a
+        // déjà chargée ; Windows répond ERROR_FILE_EXISTS, pas 32.
+        let _teb = crate::process::test_teb();
+        let dir = std::env::temp_dir().join(format!("winlux-create-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dll = dir.join("nsDialogs.dll");
+        std::fs::write(&dll, b"MZ").unwrap();
+        crate::image_lock::hold(&dll);
+        let h = unsafe {
+            super::create_file_opened(dll.to_str().unwrap(), 0x4000_0000, 0, 0, 1, 0x20, 0)
+        };
+        assert_eq!(h, usize::MAX);
+        assert_eq!(crate::process::last_error(), 80);
+        // CREATE_ALWAYS sur la même DLL reste refusé pour partage.
+        let h =
+            unsafe { super::create_file_opened(dll.to_str().unwrap(), 0x4000_0000, 0, 0, 2, 0, 0) };
+        assert_eq!(h, usize::MAX);
+        assert_eq!(crate::process::last_error(), 32);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
