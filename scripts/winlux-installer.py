@@ -699,11 +699,11 @@ TRANSLATIONS = {
         "import_scanning": "Recherche des installations Windows...",
         "import_wallpaper": "Fond d'écran",
         "import_bookmarks": "Favoris navigateur ({browser})",
-        "import_documents": "Documents ({count} fichiers, {size})",
-        "import_pictures": "Images ({count} fichiers, {size})",
-        "import_music": "Musique ({count} fichiers, {size})",
-        "import_videos": "Vidéos ({count} fichiers, {size})",
-        "import_desktop": "Fichiers du Bureau ({count} fichiers, {size})",
+        "import_documents": "Documents ({files}, {size})",
+        "import_pictures": "Images ({files}, {size})",
+        "import_music": "Musique ({files}, {size})",
+        "import_videos": "Vidéos ({files}, {size})",
+        "import_desktop": "Fichiers du Bureau ({files}, {size})",
         "import_select_all": "Tout sélectionner",
         "import_select_none": "Tout désélectionner",
         "import_partition": "Partition Windows : {partition} ({size})",
@@ -894,11 +894,11 @@ TRANSLATIONS = {
         "import_scanning": "Scanning for Windows installations...",
         "import_wallpaper": "Wallpaper",
         "import_bookmarks": "Browser bookmarks ({browser})",
-        "import_documents": "Documents ({count} files, {size})",
-        "import_pictures": "Pictures ({count} files, {size})",
-        "import_music": "Music ({count} files, {size})",
-        "import_videos": "Videos ({count} files, {size})",
-        "import_desktop": "Desktop files ({count} files, {size})",
+        "import_documents": "Documents ({files}, {size})",
+        "import_pictures": "Pictures ({files}, {size})",
+        "import_music": "Music ({files}, {size})",
+        "import_videos": "Videos ({files}, {size})",
+        "import_desktop": "Desktop files ({files}, {size})",
         "import_select_all": "Select all",
         "import_select_none": "Deselect all",
         "import_partition": "Windows partition: {partition} ({size})",
@@ -1089,11 +1089,11 @@ TRANSLATIONS = {
         "import_scanning": "Suche nach Windows-Installationen...",
         "import_wallpaper": "Hintergrundbild",
         "import_bookmarks": "Browser-Lesezeichen ({browser})",
-        "import_documents": "Dokumente ({count} Dateien, {size})",
-        "import_pictures": "Bilder ({count} Dateien, {size})",
-        "import_music": "Musik ({count} Dateien, {size})",
-        "import_videos": "Videos ({count} Dateien, {size})",
-        "import_desktop": "Desktop-Dateien ({count} Dateien, {size})",
+        "import_documents": "Dokumente ({files}, {size})",
+        "import_pictures": "Bilder ({files}, {size})",
+        "import_music": "Musik ({files}, {size})",
+        "import_videos": "Videos ({files}, {size})",
+        "import_desktop": "Desktop-Dateien ({files}, {size})",
         "import_select_all": "Alle auswählen",
         "import_select_none": "Auswahl aufheben",
         "import_partition": "Windows-Partition: {partition} ({size})",
@@ -1284,11 +1284,11 @@ TRANSLATIONS = {
         "import_scanning": "Buscando instalaciones de Windows...",
         "import_wallpaper": "Fondo de pantalla",
         "import_bookmarks": "Marcadores del navegador ({browser})",
-        "import_documents": "Documentos ({count} archivos, {size})",
-        "import_pictures": "Imágenes ({count} archivos, {size})",
-        "import_music": "Música ({count} archivos, {size})",
-        "import_videos": "Vídeos ({count} archivos, {size})",
-        "import_desktop": "Archivos del escritorio ({count} archivos, {size})",
+        "import_documents": "Documentos ({files}, {size})",
+        "import_pictures": "Imágenes ({files}, {size})",
+        "import_music": "Música ({files}, {size})",
+        "import_videos": "Vídeos ({files}, {size})",
+        "import_desktop": "Archivos del escritorio ({files}, {size})",
         "import_select_all": "Seleccionar todo",
         "import_select_none": "Deseleccionar todo",
         "import_partition": "Partición de Windows: {partition} ({size})",
@@ -1479,11 +1479,11 @@ TRANSLATIONS = {
         "import_scanning": "Ricerca delle installazioni di Windows...",
         "import_wallpaper": "Sfondo",
         "import_bookmarks": "Segnalibri del browser ({browser})",
-        "import_documents": "Documenti ({count} file, {size})",
-        "import_pictures": "Immagini ({count} file, {size})",
-        "import_music": "Musica ({count} file, {size})",
-        "import_videos": "Video ({count} file, {size})",
-        "import_desktop": "File del desktop ({count} file, {size})",
+        "import_documents": "Documenti ({files}, {size})",
+        "import_pictures": "Immagini ({files}, {size})",
+        "import_music": "Musica ({files}, {size})",
+        "import_videos": "Video ({files}, {size})",
+        "import_desktop": "File del desktop ({files}, {size})",
         "import_select_all": "Seleziona tutto",
         "import_select_none": "Deseleziona tutto",
         "import_partition": "Partizione Windows: {partition} ({size})",
@@ -1674,11 +1674,11 @@ TRANSLATIONS = {
         "import_scanning": "Procurando instalações do Windows...",
         "import_wallpaper": "Papel de parede",
         "import_bookmarks": "Favoritos do navegador ({browser})",
-        "import_documents": "Documentos ({count} arquivos, {size})",
-        "import_pictures": "Imagens ({count} arquivos, {size})",
-        "import_music": "Músicas ({count} arquivos, {size})",
-        "import_videos": "Vídeos ({count} arquivos, {size})",
-        "import_desktop": "Arquivos da área de trabalho ({count} arquivos, {size})",
+        "import_documents": "Documentos ({files}, {size})",
+        "import_pictures": "Imagens ({files}, {size})",
+        "import_music": "Músicas ({files}, {size})",
+        "import_videos": "Vídeos ({files}, {size})",
+        "import_desktop": "Arquivos da área de trabalho ({files}, {size})",
         "import_select_all": "Selecionar tudo",
         "import_select_none": "Desmarcar tudo",
         "import_partition": "Partição do Windows: {partition} ({size})",
@@ -1709,6 +1709,12 @@ TRANSLATIONS = {
 
 EXTRA_TRANSLATIONS = {
     "fr_FR": {
+        "import_files_one": "1 fichier",
+        "import_files_many": "{count} fichiers",
+        "err_tool_missing": "Le programme « {tool} », nécessaire à l'installation, manque sur ce support. Utilisez une clé créée à partir d'une image Winlux plus récente.",
+        "error_subtitle_kept": "Winlux n'a pas pu être installé. Windows et vos autres partitions restent en place et démarrent comme avant : corrigez la cause ci-dessous, puis réessayez.",
+        "part_type_full_erase_os": "Utiliser le disque entier (efface Windows et tous ses fichiers)",
+        "part_type_dualboot_recommended": "Installation en dual-boot (recommandé : Windows est conservé)",
         "error_subtitle_untouched": "Winlux n'a pas pu être installé. Rien n'a encore été écrit sur le disque : corrigez la cause ci-dessous, puis réessayez.",
         "error_subtitle_written": "Winlux n'a pas pu être installé. Le disque ne démarrera pas tant que l'installation n'aura pas réussi : réessayez, ou choisissez un autre disque.",
         "step_failed": "Échec",
@@ -1802,7 +1808,7 @@ EXTRA_TRANSLATIONS = {
         "part_dualboot_need_uefi": "Le dual-boot nécessite un démarrage UEFI et un disque GPT avec une partition système EFI.",
         "part_dualboot_bitlocker": "BitLocker est actif sur {partition} : désactivez-le depuis Windows avant d'installer Winlux.",
         "part_dualboot_no_room": "Pas assez d'espace libre dans Windows (20 Go minimum pour Winlux, 10 Go laissés à Windows).",
-        "part_dualboot_tools": "ntfsresize est absent de cette image : le dual-boot est indisponible.",
+        "part_dualboot_tools": "Outils absents de ce support ({tools}) : le dual-boot est indisponible, rien ne sera modifié sur Windows.",
         "part_windows_keep": "Windows conservera {size}.",
         "encrypt_boot_note": "Une petite partition /boot de 1 Go reste non chiffrée : elle contient seulement le noyau et l'écran de déverrouillage.",
         "encrypt_unsupported": "Cette image Winlux ne contient pas cryptsetup : le chiffrement n'est pas disponible.",
@@ -1814,6 +1820,12 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Redimensionnement de Windows (peut prendre plusieurs minutes)...",
     },
     "en_US": {
+        "import_files_one": "1 file",
+        "import_files_many": "{count} files",
+        "err_tool_missing": "The program “{tool}”, needed by the installation, is missing from this medium. Use a key made from a newer Winlux image.",
+        "error_subtitle_kept": "Winlux could not be installed. Windows and your other partitions stay in place and start as before: fix the cause below, then try again.",
+        "part_type_full_erase_os": "Use the entire disk (erases Windows and all its files)",
+        "part_type_dualboot_recommended": "Dual-boot installation (recommended: Windows is kept)",
         "error_subtitle_untouched": "Winlux could not be installed. Nothing has been written to the disk yet: fix the cause below, then try again.",
         "error_subtitle_written": "Winlux could not be installed. The disk will not start until an installation succeeds: try again, or choose another disk.",
         "step_failed": "Failed",
@@ -1907,7 +1919,7 @@ EXTRA_TRANSLATIONS = {
         "part_dualboot_need_uefi": "Dual-boot requires UEFI boot and a GPT disk with an EFI system partition.",
         "part_dualboot_bitlocker": "BitLocker is active on {partition}: turn it off from Windows before installing Winlux.",
         "part_dualboot_no_room": "Not enough free space in Windows (20 GB minimum for Winlux, 10 GB left to Windows).",
-        "part_dualboot_tools": "ntfsresize is missing from this image: dual-boot is unavailable.",
+        "part_dualboot_tools": "Tools missing from this medium ({tools}): dual-boot is unavailable, nothing will be changed on Windows.",
         "part_windows_keep": "Windows will keep {size}.",
         "encrypt_boot_note": "A small 1 GB /boot partition stays unencrypted: it only holds the kernel and the unlock screen.",
         "encrypt_unsupported": "This Winlux image does not include cryptsetup: encryption is not available.",
@@ -1919,6 +1931,12 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Resizing Windows (may take several minutes)...",
     },
     "de_DE": {
+        "import_files_one": "1 Datei",
+        "import_files_many": "{count} Dateien",
+        "err_tool_missing": "Das für die Installation benötigte Programm „{tool}“ fehlt auf diesem Medium. Verwenden Sie einen Stick, der aus einem neueren Winlux-Image erstellt wurde.",
+        "error_subtitle_kept": "Winlux konnte nicht installiert werden. Windows und Ihre anderen Partitionen bleiben erhalten und starten wie bisher: Beheben Sie die unten genannte Ursache und versuchen Sie es erneut.",
+        "part_type_full_erase_os": "Gesamte Festplatte verwenden (löscht Windows und alle seine Dateien)",
+        "part_type_dualboot_recommended": "Dual-Boot-Installation (empfohlen: Windows bleibt erhalten)",
         "error_subtitle_untouched": "Winlux konnte nicht installiert werden. Auf den Datenträger wurde noch nichts geschrieben: Beheben Sie die unten genannte Ursache und versuchen Sie es erneut.",
         "error_subtitle_written": "Winlux konnte nicht installiert werden. Der Datenträger startet erst, wenn eine Installation gelingt: Versuchen Sie es erneut oder wählen Sie einen anderen Datenträger.",
         "step_failed": "Fehlgeschlagen",
@@ -2012,7 +2030,7 @@ EXTRA_TRANSLATIONS = {
         "part_dualboot_need_uefi": "Dual-Boot erfordert UEFI-Start und eine GPT-Festplatte mit EFI-Systempartition.",
         "part_dualboot_bitlocker": "BitLocker ist auf {partition} aktiv: Deaktivieren Sie es in Windows, bevor Sie Winlux installieren.",
         "part_dualboot_no_room": "Nicht genug freier Speicher in Windows (mindestens 20 GB für Winlux, 10 GB bleiben für Windows).",
-        "part_dualboot_tools": "ntfsresize fehlt in diesem Image: Dual-Boot ist nicht verfügbar.",
+        "part_dualboot_tools": "Auf diesem Medium fehlen Werkzeuge ({tools}): Dual-Boot ist nicht verfügbar, an Windows wird nichts geändert.",
         "part_windows_keep": "Windows behält {size}.",
         "encrypt_boot_note": "Eine kleine /boot-Partition (1 GB) bleibt unverschlüsselt: Sie enthält nur den Kernel und den Entsperrbildschirm.",
         "encrypt_unsupported": "Dieses Winlux-Image enthält kein cryptsetup: Verschlüsselung ist nicht verfügbar.",
@@ -2024,6 +2042,12 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Windows wird verkleinert (kann einige Minuten dauern)...",
     },
     "es_ES": {
+        "import_files_one": "1 archivo",
+        "import_files_many": "{count} archivos",
+        "err_tool_missing": "Falta en este medio el programa «{tool}», necesario para la instalación. Use una memoria creada con una imagen de Winlux más reciente.",
+        "error_subtitle_kept": "No se pudo instalar Winlux. Windows y sus demás particiones siguen en su sitio y arrancan como antes: corrija la causa indicada abajo y vuelva a intentarlo.",
+        "part_type_full_erase_os": "Usar todo el disco (borra Windows y todos sus archivos)",
+        "part_type_dualboot_recommended": "Instalación en dual-boot (recomendado: se conserva Windows)",
         "error_subtitle_untouched": "No se pudo instalar Winlux. Todavía no se ha escrito nada en el disco: corrija la causa indicada abajo y vuelva a intentarlo.",
         "error_subtitle_written": "No se pudo instalar Winlux. El disco no arrancará hasta que una instalación se complete: vuelva a intentarlo o elija otro disco.",
         "step_failed": "Fallida",
@@ -2117,7 +2141,7 @@ EXTRA_TRANSLATIONS = {
         "part_dualboot_need_uefi": "El arranque dual requiere arranque UEFI y un disco GPT con partición de sistema EFI.",
         "part_dualboot_bitlocker": "BitLocker está activo en {partition}: desactívelo desde Windows antes de instalar Winlux.",
         "part_dualboot_no_room": "No hay suficiente espacio libre en Windows (mínimo 20 GB para Winlux, 10 GB para Windows).",
-        "part_dualboot_tools": "ntfsresize no está en esta imagen: el arranque dual no está disponible.",
+        "part_dualboot_tools": "Faltan herramientas en este medio ({tools}): el arranque dual no está disponible, no se modificará nada en Windows.",
         "part_windows_keep": "Windows conservará {size}.",
         "encrypt_boot_note": "Una pequeña partición /boot de 1 GB queda sin cifrar: solo contiene el núcleo y la pantalla de desbloqueo.",
         "encrypt_unsupported": "Esta imagen de Winlux no incluye cryptsetup: el cifrado no está disponible.",
@@ -2129,6 +2153,12 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Redimensionando Windows (puede tardar varios minutos)...",
     },
     "it_IT": {
+        "import_files_one": "1 file",
+        "import_files_many": "{count} file",
+        "err_tool_missing": "Su questo supporto manca il programma «{tool}», necessario per l'installazione. Usa una chiavetta creata da un'immagine Winlux più recente.",
+        "error_subtitle_kept": "Impossibile installare Winlux. Windows e le altre partizioni restano al loro posto e si avviano come prima: risolvi la causa indicata sotto, poi riprova.",
+        "part_type_full_erase_os": "Usa l'intero disco (cancella Windows e tutti i suoi file)",
+        "part_type_dualboot_recommended": "Installazione dual-boot (consigliata: Windows viene conservato)",
         "error_subtitle_untouched": "Impossibile installare Winlux. Sul disco non è ancora stato scritto nulla: risolvi la causa indicata sotto, poi riprova.",
         "error_subtitle_written": "Impossibile installare Winlux. Il disco non si avvierà finché un'installazione non sarà riuscita: riprova oppure scegli un altro disco.",
         "step_failed": "Non riuscita",
@@ -2222,7 +2252,7 @@ EXTRA_TRANSLATIONS = {
         "part_dualboot_need_uefi": "Il dual-boot richiede l'avvio UEFI e un disco GPT con partizione di sistema EFI.",
         "part_dualboot_bitlocker": "BitLocker è attivo su {partition}: disattivalo da Windows prima di installare Winlux.",
         "part_dualboot_no_room": "Spazio libero insufficiente in Windows (minimo 20 GB per Winlux, 10 GB lasciati a Windows).",
-        "part_dualboot_tools": "ntfsresize non è presente in questa immagine: il dual-boot non è disponibile.",
+        "part_dualboot_tools": "Su questo supporto mancano alcuni strumenti ({tools}): il dual-boot non è disponibile, Windows non verrà modificato.",
         "part_windows_keep": "Windows manterrà {size}.",
         "encrypt_boot_note": "Una piccola partizione /boot da 1 GB resta non cifrata: contiene solo il kernel e la schermata di sblocco.",
         "encrypt_unsupported": "Questa immagine di Winlux non include cryptsetup: la cifratura non è disponibile.",
@@ -2234,6 +2264,12 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Ridimensionamento di Windows (potrebbe richiedere diversi minuti)...",
     },
     "pt_BR": {
+        "import_files_one": "1 arquivo",
+        "import_files_many": "{count} arquivos",
+        "err_tool_missing": "O programa “{tool}”, necessário para a instalação, não está nesta mídia. Use um pendrive criado a partir de uma imagem mais recente do Winlux.",
+        "error_subtitle_kept": "Não foi possível instalar o Winlux. O Windows e suas outras partições continuam no lugar e iniciam como antes: corrija a causa indicada abaixo e tente novamente.",
+        "part_type_full_erase_os": "Usar o disco inteiro (apaga o Windows e todos os seus arquivos)",
+        "part_type_dualboot_recommended": "Instalação em dual-boot (recomendado: o Windows é mantido)",
         "error_subtitle_untouched": "Não foi possível instalar o Winlux. Nada foi gravado no disco ainda: corrija a causa indicada abaixo e tente novamente.",
         "error_subtitle_written": "Não foi possível instalar o Winlux. O disco não vai iniciar até que uma instalação seja concluída: tente novamente ou escolha outro disco.",
         "step_failed": "Falhou",
@@ -2327,7 +2363,7 @@ EXTRA_TRANSLATIONS = {
         "part_dualboot_need_uefi": "O dual-boot requer inicialização UEFI e um disco GPT com partição de sistema EFI.",
         "part_dualboot_bitlocker": "O BitLocker está ativo em {partition}: desative-o no Windows antes de instalar o Winlux.",
         "part_dualboot_no_room": "Espaço livre insuficiente no Windows (mínimo de 20 GB para o Winlux, 10 GB deixados ao Windows).",
-        "part_dualboot_tools": "O ntfsresize não está nesta imagem: o dual-boot não está disponível.",
+        "part_dualboot_tools": "Faltam ferramentas nesta mídia ({tools}): o dual-boot não está disponível, nada será alterado no Windows.",
         "part_windows_keep": "O Windows manterá {size}.",
         "encrypt_boot_note": "Uma pequena partição /boot de 1 GB fica sem criptografia: ela contém apenas o kernel e a tela de desbloqueio.",
         "encrypt_unsupported": "Esta imagem do Winlux não inclui o cryptsetup: a criptografia não está disponível.",
@@ -2745,6 +2781,11 @@ NO_SPACE = re.compile(r"No space left|Aucun espace disponible|Kein Platz|No qued
                       r"spazio sul dispositivo|Não há espaço", re.IGNORECASE)
 
 LIVE_ROOT = "/run/winlux/live/lower"
+DUALBOOT_TOOLS = ("ntfsresize", "sfdisk")
+
+
+def missing_tools(tools):
+    return [tool for tool in tools if not shutil.which(tool)]
 # ext4 metadata, the boot partitions, the swap file and the first updates
 # come on top of the copied system.
 INSTALL_SPACE_MARGIN = 2 * 1024**3
@@ -3660,6 +3701,8 @@ class InstallerApp(Gtk.Application):
         self.detected_os = {}
         self.dualboot_alloc_mb = 0
         self.dualboot_target = None
+        self.type_chosen = False  # the user picked the install type
+        self.type_auto = False
         self.luks_supported = False
         self.detect_done = False
         self.install_thread = None
@@ -4776,6 +4819,8 @@ class InstallerApp(Gtk.Application):
         self.dualboot_scale.set_value_pos(Gtk.PositionType.RIGHT)
         self.dualboot_scale.connect("format-value", self._format_scale_mb)
         self.dualboot_scale.connect("value-changed", self._on_dualboot_scale)
+        # The wheel scrolls the page; the size changes only by drag or keyboard (#1231).
+        self.dualboot_scale.connect("scroll-event", self._scroll_page_not_scale)
         self.dualboot_slider_box.pack_start(self.dualboot_scale, False, False, 0)
         self.dualboot_keep_label = Gtk.Label(label="", xalign=0)
         self.dualboot_keep_label.get_style_context().add_class("card-detail")
@@ -4817,6 +4862,11 @@ class InstallerApp(Gtk.Application):
 
     def _format_scale_mb(self, scale, value):
         return human_size(value * MIB)
+
+    @staticmethod
+    def _scroll_page_not_scale(scale, _event):
+        scale.stop_emission_by_name("scroll-event")
+        return False
 
     def _on_dualboot_scale(self, scale):
         self.dualboot_alloc_mb = int(scale.get_value())
@@ -4880,8 +4930,10 @@ class InstallerApp(Gtk.Application):
             reason = tr("part_dualboot_need_uefi")
         elif win["bitlocker"]:
             reason = tr("part_dualboot_bitlocker", partition=win["partition"])
-        elif not shutil.which("ntfsresize"):
-            reason = tr("part_dualboot_tools")
+        elif missing_tools(DUALBOOT_TOOLS):
+            # ntfsresize shrinks Windows, sfdisk shrinks its partition: without
+            # both, nothing is touched (#1229).
+            reason = tr("part_dualboot_tools", tools=", ".join(missing_tools(DUALBOOT_TOOLS)))
         else:
             boot_mib = BOOT_PART_MIB if self.config["luks_enabled"] else 0
             free = win["size"] - (win["min_size"] or win["size"]) - WINDOWS_MARGIN
@@ -4900,6 +4952,15 @@ class InstallerApp(Gtk.Application):
         self.type_dualboot_rb.set_sensitive(self.dualboot_target is not None)
         if self.dualboot_target is None and self.config["install_type"] == "dualboot":
             self.type_full_rb.set_active(True)
+        # With Windows on the disk, keeping it is the default and erasing it
+        # says so (#1230); the user's own choice of type is left alone.
+        self.type_full_rb.set_label(tr("part_type_full_erase_os") if win else tr("part_type_full"))
+        self.type_dualboot_rb.set_label(tr("part_type_dualboot_recommended") if self.dualboot_target
+                                        else tr("part_type_dualboot"))
+        if self.dualboot_target is not None and not self.type_chosen:
+            self.type_auto = True
+            self.type_dualboot_rb.set_active(True)
+            self.type_auto = False
 
         if self.config["install_type"] == "manual":
             self.manual_editor.set_disk(disk)
@@ -4952,6 +5013,8 @@ class InstallerApp(Gtk.Application):
     def on_type_toggle(self, btn, install_type):
         if not btn.get_active():
             return
+        if not self.type_auto:
+            self.type_chosen = True
         self.config["install_type"] = install_type
         self._reveal(self.dualboot_slider_box, install_type == "dualboot")
         if install_type == "dualboot":
@@ -5084,7 +5147,9 @@ class InstallerApp(Gtk.Application):
             f = data["folders"].get(key)
             if f:
                 count = f"{f['count']}{'+' if f['partial'] else ''}"
-                entries.append((key, tr(f"import_{key}", count=count, size=human_size(f["size"])), not on_target))
+                entries.append((key, tr(f"import_{key}", count=count, size=human_size(f["size"]),
+                                      files=tr("import_files_one" if count == 1 else "import_files_many",
+                                               count=count)), not on_target))
         if not entries:
             lbl = Gtk.Label(label=tr("import_none"), xalign=0)
             lbl.get_style_context().add_class("card-detail")
@@ -6124,6 +6189,11 @@ class InstallerApp(Gtk.Application):
             self.install_error(tr("err_command_timeout", command=" ".join(map(str, e.cmd)),
                                   seconds=int(e.timeout or 0)))
             return
+        except FileNotFoundError as e:
+            # A program the installer runs is not on this medium (#1229).
+            self.release_target()
+            self.install_error(tr("err_tool_missing", tool=os.path.basename(str(e.filename or "?"))))
+            return
         except Exception as e:
             self.release_target()
             self.install_error(str(e))
@@ -6516,15 +6586,20 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
                 efi_args = ["--removable", "--no-nvram"]
             else:
                 # Shared with Windows: own directory and firmware entry, never EFI/BOOT.
-                efi_args = ["--bootloader-id=winlux"]
-                if not efi_variables_writable():
-                    # Services UEFI indisponibles (ancien efi=noruntime, #2747) : pas de variables,
-                    # donc pas d'entrée de démarrage (docs/SECURE-BOOT.md).
-                    efi_args.append("--no-nvram")
+                # grub-install would name the entry "GRUB": ours is "Winlux" (#1233),
+                # created below by efi_boot_entry (which skips it without UEFI
+                # variables, #2747, docs/SECURE-BOOT.md).
+                efi_args = ["--bootloader-id=winlux", "--no-nvram"]
             for efi_target in efi_grub_targets(layout["own_esp"]):
                 subprocess.run(["grub-install", f"--target={efi_target}", f"--efi-directory={efi_dir}",
                                 f"--boot-directory={target}/boot", "--recheck", *efi_args],
                                check=True, timeout=120)
+            if not layout["own_esp"]:
+                shared_loader = ("\\EFI\\winlux\\grubia32.efi" if efi_target == "i386-efi"
+                                 else "\\EFI\\winlux\\grubx64.efi")
+                if not efi_boot_entry(layout["esp"], shared_loader):
+                    print("Entrée UEFI « Winlux » non créée : choisir Winlux dans le menu du micrologiciel",
+                          file=sys.stderr)
             # The Secure Boot chain goes to EFI/BOOT, which belongs to Windows on a shared ESP.
             if layout["own_esp"] and SECUREBOOT_SH and os.path.exists("/usr/lib/shim/shimx64.efi.signed"):
                 subprocess.run(["sh", SECUREBOOT_SH, "install-esp", efi_dir, search_uuid], check=True, timeout=60)
@@ -7129,8 +7204,13 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
             self.done_retry_btn.show()
             self.done_title.set_text(tr("error_title"))
             # What the page says matches what happened and its Retry button (#1226).
-            lead = tr("error_subtitle_written" if getattr(self, "disk_written", False)
-                      else "error_subtitle_untouched")
+            if not getattr(self, "disk_written", False):
+                lead = tr("error_subtitle_untouched")
+            elif self.config.get("install_type") in ("dualboot", "manual"):
+                # Windows and the other partitions keep their own boot entry.
+                lead = tr("error_subtitle_kept")
+            else:
+                lead = tr("error_subtitle_written")
             self.done_sub.set_text(f"{lead}\n\n{message}")
             self.current_step = step_index("done")
             self.update_step()

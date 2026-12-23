@@ -523,9 +523,20 @@ def _swap_active(node):
 
 
 def read_disk(device, disk_bytes):
+    """The disk's plan, or None when its table cannot be read.
+
+    An unreadable table must never look like an empty disk: without sfdisk
+    (#1229) a disk holding Windows showed up as free space.
+    """
     sf = _run_json(["sfdisk", "--json", device])
     lb = _run_json(["lsblk", "-bJo", "NAME,FSTYPE,LABEL,MOUNTPOINT", device])
+    if sf is None and (not shutil.which("sfdisk") or _has_children(lb)):
+        return None
     return parse_disk(device, disk_bytes, sf, lb)
+
+
+def _has_children(lsblk_json):
+    return any(bd.get("children") for bd in (lsblk_json or {}).get("blockdevices", []))
 
 
 _UDEV_LINKS = {"UUID": "/dev/disk/by-uuid", "PARTUUID": "/dev/disk/by-partuuid"}
@@ -623,6 +634,7 @@ TRANSLATIONS = {
         "pm_status_busy": "En cours d'utilisation",
         "pm_valid": "Plan de partitionnement valide.",
         "pm_no_disk": "Choisissez d'abord un disque.",
+        "pm_read_failed": "La table des partitions de ce disque n'a pas pu être lue (sfdisk absent ou disque illisible) : le partitionnement manuel est indisponible, rien ne sera modifié.",
         "pm_dlg_create": "Créer une partition",
         "pm_dlg_edit": "Modifier {path}",
         "pm_dlg_size": "Taille (Mo) :",
@@ -703,6 +715,7 @@ TRANSLATIONS = {
         "pm_status_busy": "In use",
         "pm_valid": "Partitioning plan is valid.",
         "pm_no_disk": "Choose a disk first.",
+        "pm_read_failed": "This disk's partition table could not be read (sfdisk missing or unreadable disk): manual partitioning is unavailable, nothing will be changed.",
         "pm_dlg_create": "Create a partition",
         "pm_dlg_edit": "Edit {path}",
         "pm_dlg_size": "Size (MB):",
@@ -783,6 +796,7 @@ TRANSLATIONS = {
         "pm_status_busy": "In Benutzung",
         "pm_valid": "Partitionierungsplan ist gültig.",
         "pm_no_disk": "Wählen Sie zuerst eine Festplatte.",
+        "pm_read_failed": "Die Partitionstabelle dieses Datenträgers konnte nicht gelesen werden (sfdisk fehlt oder Datenträger unlesbar): Manuelle Partitionierung ist nicht verfügbar, es wird nichts geändert.",
         "pm_dlg_create": "Partition erstellen",
         "pm_dlg_edit": "{path} bearbeiten",
         "pm_dlg_size": "Größe (MB):",
@@ -863,6 +877,7 @@ TRANSLATIONS = {
         "pm_status_busy": "En uso",
         "pm_valid": "El plan de particionado es válido.",
         "pm_no_disk": "Elija primero un disco.",
+        "pm_read_failed": "No se pudo leer la tabla de particiones de este disco (falta sfdisk o el disco es ilegible): la partición manual no está disponible, no se modificará nada.",
         "pm_dlg_create": "Crear una partición",
         "pm_dlg_edit": "Modificar {path}",
         "pm_dlg_size": "Tamaño (MB):",
@@ -943,6 +958,7 @@ TRANSLATIONS = {
         "pm_status_busy": "In uso",
         "pm_valid": "Il piano di partizionamento è valido.",
         "pm_no_disk": "Scegli prima un disco.",
+        "pm_read_failed": "Impossibile leggere la tabella delle partizioni di questo disco (sfdisk assente o disco illeggibile): il partizionamento manuale non è disponibile, non verrà modificato nulla.",
         "pm_dlg_create": "Crea una partizione",
         "pm_dlg_edit": "Modifica {path}",
         "pm_dlg_size": "Dimensione (MB):",
@@ -1023,6 +1039,7 @@ TRANSLATIONS = {
         "pm_status_busy": "Em uso",
         "pm_valid": "O plano de particionamento é válido.",
         "pm_no_disk": "Escolha um disco primeiro.",
+        "pm_read_failed": "Não foi possível ler a tabela de partições deste disco (sfdisk ausente ou disco ilegível): o particionamento manual não está disponível, nada será alterado.",
         "pm_dlg_create": "Criar uma partição",
         "pm_dlg_edit": "Editar {path}",
         "pm_dlg_size": "Tamanho (MB):",

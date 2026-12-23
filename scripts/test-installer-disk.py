@@ -175,11 +175,49 @@ ok(installer.human_size(5.7 * 1024**3) == "5,7 GB", "taille en italien : 5,7 GB"
 ok(installer.human_size(None) == "?", "taille inconnue")
 installer.tr._lang = "fr_FR"
 
+# 4e. Dual-boot and manual mode need sfdisk; the image ships it (#1229).
+import runpy  # noqa: E402
+packages = runpy.run_path(os.path.join(HERE, "prepare-apt-base.py"), run_name="winlux_test")["PACKAGES"]
+for tool, package in (("parted", "parted"), ("sfdisk", "fdisk"), ("wipefs", "util-linux"),
+                      ("ntfsresize", "ntfs-3g"), ("mkfs.ext4", "e2fsprogs"), ("mkfs.fat", "dosfstools"),
+                      ("efibootmgr", "efibootmgr")):
+    ok(package in packages, f"l'image contient {tool} (paquet {package})")
+ok(installer.DUALBOOT_TOOLS == ("ntfsresize", "sfdisk"), "le dual-boot vérifie ntfsresize et sfdisk")
+with mock.patch("shutil.which", side_effect=lambda t: None if t == "sfdisk" else "/usr/sbin/" + t):
+    ok(installer.missing_tools(installer.DUALBOOT_TOOLS) == ["sfdisk"], "sfdisk manquant repéré")
+    import winlux_partitioner as wp  # noqa: E402
+    windows = '{"blockdevices":[{"name":"sda","children":[{"name":"sda1","fstype":"vfat"},{"name":"sda3","fstype":"ntfs"}]}]}'
+
+    def no_sfdisk(argv, **kw):
+        if argv[0] == "sfdisk":
+            raise FileNotFoundError(2, "No such file", "sfdisk")
+        return subprocess.CompletedProcess(argv, 0, stdout=windows)
+    with mock.patch("subprocess.run", side_effect=no_sfdisk):
+        ok(wp.read_disk("/dev/sda", 64 * 1024**3) is None, "table illisible : pas d'« espace libre » sur un disque Windows")
+installer.tr._lang = "it_IT"
+ok("sfdisk" in installer.tr("part_dualboot_tools", tools="sfdisk") and "Windows non verrà modificato"
+   in installer.tr("part_dualboot_tools", tools="sfdisk"), "dual-boot refusé, raison en italien")
+installer.tr._lang = "fr_FR"
+ok("except FileNotFoundError as e:" in src and 'tr("err_tool_missing"' in src, "programme absent : phrase traduite")
+ok('"scroll-event", self._scroll_page_not_scale' in src, "la molette fait défiler la page, pas le curseur")
+
+# 4f. Import page: « 1 fichier », plural from 2 (#1234).
+ok(installer.tr("import_desktop", count=1, size="8,0 o", files=installer.tr("import_files_one", count=1))
+   == "Fichiers du Bureau (1 fichier, 8,0 o)", "import : 1 fichier au singulier")
+ok("3 fichiers" in installer.tr("import_documents", count=3, size="1 Mo",
+                                files=installer.tr("import_files_many", count=3)), "import : pluriel à partir de 2")
+ok(src.count('"import_files_one" if count == 1 else "import_files_many"') == 1, "la page d'import choisit la forme")
+# 4g. Dual-boot: the firmware entry is named Winlux, not GRUB (#1233).
+ok('efi_args = ["--bootloader-id=winlux", "--no-nvram"]' in src
+   and "efi_boot_entry(layout[\"esp\"], shared_loader)" in src, "dual-boot : entrée UEFI « Winlux »")
+
 # 5. Translations in the 6 languages.
 for key in ("btn_retry", "err_disk_timeout", "err_disk_failed", "err_disk_busy", "err_disk_in_use_hint",
             "err_disk_kernel", "err_command_failed", "err_command_timeout", "err_tool_details",
             "err_disk_io_hint", "err_disk_ro_hint", "err_disk_too_small", "err_no_space_hint",
-            "error_subtitle_untouched", "error_subtitle_written", "step_failed"):
+            "error_subtitle_untouched", "error_subtitle_written", "step_failed", "err_tool_missing",
+            "error_subtitle_kept", "part_type_full_erase_os", "part_type_dualboot_recommended",
+            "import_files_one", "import_files_many"):
     langs = [lang for lang, table in installer.TRANSLATIONS.items() if key in table]
     ok(len(langs) >= 6, f"{key} traduit ({len(langs)} langues)")
 
@@ -199,6 +237,32 @@ if os.environ.get("DISPLAY") and "xvfb-run" in os.environ.get("XAUTHORITY", ""):
 
     def check():
         try:
+            # Windows on the disk: keeping it is preselected, erasing it says so (#1230).
+            disk = {"path": "/dev/sda", "name": "sda", "size": 64 * 1024**3, "model": "Test", "type": "HDD"}
+            esp = {"path": "/dev/sda1", "number": 1, "parttype": installer.ESP_PARTTYPE, "fstype": "vfat",
+                   "size": 260 * 1024**2, "label": "", "start": 1024**2}
+            app.hw_info = {"uefi": True}
+            app.disk_partitions["/dev/sda"] = [esp]
+            app.detected_os["/dev/sda"] = [{"partition": "/dev/sda3", "number": 3, "os_name": "Windows",
+                                            "size": 63 * 1024**3, "label": "Windows", "bitlocker": False,
+                                            "min_size": 2 * 1024**3}]
+            with mock.patch("shutil.which", return_value="/usr/sbin/tool"):
+                app.select_disk(disk)
+            pump(0.2)
+            ok(app.type_dualboot_rb.get_active() and app.config["install_type"] == "dualboot",
+               "Windows présent : dual-boot présélectionné")
+            ok("efface Windows" in app.type_full_rb.get_label(), "l'option d'effacement dit qu'elle efface Windows")
+            app.type_full_rb.set_active(True)
+            with mock.patch("shutil.which", return_value="/usr/sbin/tool"):
+                app.select_disk(disk)
+            ok(app.type_full_rb.get_active(), "le choix de l'utilisateur est respecté")
+            app.config["install_type"] = "dualboot"
+            app.disk_written = True
+            app.install_error("x")
+            pump(0.2)
+            ok("Windows et vos autres partitions restent en place" in app.done_sub.get_text(),
+               "échec en dual-boot : la page dit que Windows reste")
+            app.config["install_type"] = "full"
             app.disk_written = False
             app.install_error("Le disque /dev/sda (3,0 Go) est trop petit pour Winlux.")
             pump(0.3)

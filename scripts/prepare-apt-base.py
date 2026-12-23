@@ -30,8 +30,9 @@ PACKAGES += ["intel-microcode", "amd64-microcode"]
 PACKAGES += ["xfonts-base", "libarchive-tools", "squashfs-tools", "libfaad2", "libmpg123-0",
              "libqt5core5t64", "libqt5gui5t64", "libqt5widgets5t64",
              "libqt6core6t64", "libqt6gui6", "libqt6widgets6"]
-# Tools the graphical installer runs from the live session.
-PACKAGES += ["parted", "dosfstools", "e2fsprogs", "cryptsetup-bin", "ntfs-3g", "kbd",
+# Tools the graphical installer runs from the live session. fdisk brings
+# sfdisk, which dual-boot and manual partitioning need (#1229).
+PACKAGES += ["parted", "fdisk", "dosfstools", "e2fsprogs", "cryptsetup-bin", "ntfs-3g", "kbd",
              "console-setup", "grub2-common", "grub-pc-bin", "grub-efi-amd64-bin", "grub-efi-ia32-bin", "efibootmgr",
              "xorriso", "openssl", "python3-gi-cairo"]
 # Decoding engine of the media player (winlux_media runs ffmpeg/ffprobe from PATH).
