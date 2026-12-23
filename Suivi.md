@@ -186,6 +186,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Release CI: apt-get step limited to 60 min, with HTTP timeouts and retries, so a slow mirror no longer runs into the 6 h job limit (#1256)
 - [x] 32-bit programs get CLSID_ShellLink through x86 proxies of IShellLinkW/A and IPersistFile: 32-bit installers (X-Moto, 0 A.D.) create their Start menu shortcuts (#1161)
 - [x] NSIS solid stream: only the data blocks the script reads again stay cached, until their last read; Battle for Wesnoth 1.18.8 installs in under 4 minutes instead of hours (#1197)
 - [x] NSIS 2 ANSI installers (Hedgewars 1.0.0): string codes 252-255 decoded, so $PROGRAMFILES and $INSTDIR are no longer a folder named þ (#1194)

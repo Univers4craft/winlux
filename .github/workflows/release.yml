@@ -77,7 +77,11 @@ jobs:
           targets: x86_64-pc-windows-msvc
 
       - name: Installer les outils système
+        # Miroir lent (#1256) : une heure au plus, et apt-get réessaie un
+        # téléchargement figé au lieu d'attendre la limite de 6 h du job.
+        timeout-minutes: 60
         run: |
+          printf 'Acquire::http::Timeout "60";\nAcquire::https::Timeout "60";\nAcquire::Retries "5";\n' | sudo tee /etc/apt/apt.conf.d/80winlux-timeout >/dev/null
           sudo apt-get update -q
           sudo apt-get install -y -q \
             xorriso squashfs-tools grub-pc-bin grub-efi-amd64-bin grub-efi-ia32-bin \
