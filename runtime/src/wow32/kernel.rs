@@ -400,7 +400,8 @@ pub extern "win64" fn update_proc_thread_attribute(
     };
     let _ = (prev, ret);
     unsafe {
-        node::UpdateProcThreadAttribute(list as usize, flags, attr as usize, value, size, 0, 0) as u32
+        node::UpdateProcThreadAttribute(list as usize, flags, attr as usize, value, size, 0, 0)
+            as u32
     }
 }
 
@@ -423,7 +424,10 @@ mod tests_attributs {
         let mem = super::super::alloc_low(4096, false);
         unsafe {
             let mut size = 4096usize;
-            assert_eq!(node::InitializeProcThreadAttributeList(mem as *mut u8, 2, 0, &mut size), 1);
+            assert_eq!(
+                node::InitializeProcThreadAttributeList(mem as *mut u8, 2, 0, &mut size),
+                1
+            );
             // Trois HANDLE x86 à +2048, dont un pseudo-handle étendu.
             for (i, h) in [0x10384u32, 0x2a8, 0xffff_fffe].into_iter().enumerate() {
                 put(mem + 2048, 4 * i, h);
@@ -444,6 +448,10 @@ mod tests_attributs {
             );
             delete_proc_thread_attribute_list(mem as u32);
         }
-        assert!(HANDLE_LISTS.lock().unwrap().iter().all(|(l, _)| *l != mem as u32));
+        assert!(HANDLE_LISTS
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(l, _)| *l != mem as u32));
     }
 }
