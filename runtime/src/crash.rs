@@ -1242,9 +1242,14 @@ mod tests {
     /// puis une page lisible portant une adresse de retour dans notre code.
     /// Aucun vrai débordement : le résultat ne dépend ni du compilateur ni
     /// de la pile de signal.
-    #[test]
-    fn appelants_releves_au_dessus_de_la_garde() {
-        unsafe {
+    /// Tube de sondage commun aux tests, ouvert une seule fois et tenu par
+    /// un seul test à la fois : deux tests en parallèle remplaçaient PROBE
+    /// ou lisaient le mot l'un de l'autre (#1264).
+    fn probe_for_test() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        static OPEN: std::sync::Once = std::sync::Once::new();
+        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        OPEN.call_once(|| unsafe {
             if PROBE[0] < 0 {
                 let mut fds = [-1i32; 2];
                 assert_eq!(
@@ -1253,6 +1258,14 @@ mod tests {
                 );
                 PROBE = fds;
             }
+        });
+        guard
+    }
+
+    #[test]
+    fn appelants_releves_au_dessus_de_la_garde() {
+        unsafe {
+            let _probe = probe_for_test();
             let base = libc::mmap(
                 std::ptr::null_mut(),
                 3 * 4096,
@@ -1278,14 +1291,7 @@ mod tests {
     #[test]
     fn mots_de_pile_x86_lus_par_moitie() {
         unsafe {
-            if PROBE[0] < 0 {
-                let mut fds = [-1i32; 2];
-                assert_eq!(
-                    libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK),
-                    0
-                );
-                PROBE = fds;
-            }
+            let _probe = probe_for_test();
             // Cadre x86 : [ebp] = EBP précédent, [ebp+4] = retour.
             let pile: [u32; 4] = [0x7f68_64ac, 0x6296_b2af, 0, 0];
             let at = pile.as_ptr() as usize;
