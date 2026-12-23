@@ -1493,6 +1493,16 @@ fn read_ini(file: &str, sec: &str, key: &str) -> Option<String> {
 /// Lit l'en-tête et prépare l'accès aux données.
 fn load(data: &[u8]) -> Result<(Script, Data<'_>, usize), String> {
     let fh = find_header(data).ok_or("en-tête NSIS introuvable")?;
+    load_at(data, fh)
+}
+
+/// Le lecteur NSIS de Winlux sait-il lire cet installateur ? Seul l'en-tête
+/// est décompressé. Sinon, l'installateur est lancé tel quel (#1133).
+pub fn readable(data: &[u8]) -> Result<(), String> {
+    load(data).map(|_| ())
+}
+
+fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> {
     let flags = le_u32(data, fh).unwrap_or(0);
     if flags & 1 != 0 {
         return Err("ce fichier est un désinstalleur NSIS".into());
@@ -2330,6 +2340,36 @@ mod tests {
             unreachable!()
         };
         assert_eq!(restarts, 0, "relectures en arrière servies par le cache");
+    }
+
+    #[test]
+    fn en_tete_lisible_ou_installateur_lance_tel_quel() {
+        // #1133 : en-tête stocké lisible, puis données d'un format inconnu
+        // (début de celles de 0 A.D. 0.28) qui renvoient au vrai installateur.
+        let header_len = 128usize;
+        let first = |total: usize| {
+            let mut v = Vec::new();
+            v.extend_from_slice(&0u32.to_le_bytes());
+            v.extend_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
+            v.extend_from_slice(b"NullsoftInst");
+            v.extend_from_slice(&(header_len as u32).to_le_bytes());
+            v.extend_from_slice(&(total as u32).to_le_bytes());
+            v
+        };
+        let mut header = vec![0u8; header_len];
+        for (i, off) in [68u32, 68, 80, 90, 100].iter().enumerate() {
+            header[4 + 8 * i..8 + 8 * i].copy_from_slice(&off.to_le_bytes());
+        }
+        let mut good = first(28 + 4 + header_len);
+        good.extend_from_slice(&(header_len as u32).to_le_bytes());
+        good.extend_from_slice(&header);
+        assert!(load_at(&good, 0).is_ok());
+        let mut bad = first(28 + 64);
+        bad.extend_from_slice(&[
+            0xa6, 0x08, 0x6a, 0xfb, 0, 0, 0, 0, 0x46, 0x83, 0x00, 0x5d, 0x33, 0x37, 0x23, 0,
+        ]);
+        bad.extend_from_slice(&[0x5a; 48]);
+        assert!(load_at(&bad, 0).is_err());
     }
 
     #[test]

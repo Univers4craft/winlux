@@ -177,6 +177,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] Inno Setup: first argument of a {code:Fn|a,b} parameter as fallback; Warzone 2100 installs to Program Files\Warzone 2100 (#1131)
+- [x] Setup: an NSIS or Inno installer whose format the native reader cannot read is run as a program instead of failing; 0 A.D. 0.28 (#1133)
 - [x] Test du volume en direct : la commande part sur le rapport -progress de ffmpeg, plus sur un délai fixe (Forgejo #1066).
 - [x] OpenIcon, GetDCOrgEx et ILFindLastID : Everything s'ouvre (Forgejo #441 ; l'ordinal shell32 #16 reste à relever dans le SDK).
 - [x] Menu Démarrer : une perte de focus plus ancienne que la dernière ouverture ne le referme plus (Forgejo #1062).
