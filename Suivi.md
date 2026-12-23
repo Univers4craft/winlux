@@ -185,6 +185,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] 32-bit programs get CLSID_ShellLink through x86 proxies of IShellLinkW/A and IPersistFile: 32-bit installers (X-Moto, 0 A.D.) create their Start menu shortcuts (#1161)
+- [x] NSIS 2 ANSI installers (Hedgewars 1.0.0): string codes 252-255 decoded, so $PROGRAMFILES and $INSTDIR are no longer a folder named þ (#1194)
 - [x] 64-bit NSIS installers (AMD64 or ARM64 stub, Freeciv 3.2.1) are read with their wide block table instead of reporting a success that installs nothing (#1166)
 - [x] .gitattributes: Suivi.md, TODO.md and TRACKING.md merged with the union driver, so PRs that each add a line no longer conflict
 - [x] CreateFile: CREATE_NEW on an existing file returns ERROR_FILE_EXISTS before the loaded-image check; NSIS plugins re-extracted (0 A.D.) (#1151)
