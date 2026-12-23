@@ -2347,7 +2347,10 @@ fn liste_des_claviers_x86_sans_debordement() {
         assert_eq!(keyboard_layout_list32(0, 0), 1);
     }
     let (f, sig) = override_for("USER32.dll", "GetKeyboardLayoutList").unwrap();
-    assert_eq!((f, sig), (keyboard_layout_list32 as *const () as usize, "ii>i"));
+    assert_eq!(
+        (f, sig),
+        (keyboard_layout_list32 as *const () as usize, "ii>i")
+    );
 }
 
 #[cfg(test)]
