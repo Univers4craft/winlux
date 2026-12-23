@@ -2671,6 +2671,17 @@ WINDOWS_MARGIN = 10 * GIB
 LUKS_NAME = "winlux_crypt"
 
 
+def cryptsetup_env():
+    """Environment for cryptsetup in the live session (#1245).
+
+    The live session runs udevd without the device-mapper rules, so libdevmapper
+    waits forever for a udev notification that never comes: `cryptsetup open`
+    hung until its timeout. DM_DISABLE_UDEV (dmsetup(8)) makes libdevmapper
+    create /dev/mapper/<name> itself, as it already does in the initramfs.
+    """
+    return dict(os.environ, DM_DISABLE_UDEV="1")
+
+
 def detect_partitions(device):
     """Partitions of a disk, ordered by position on the disk."""
     parts = []
@@ -2817,12 +2828,32 @@ def command_failure_text(error):
     output = output.strip()
     if NO_SPACE.search(output):
         text += "\n\n" + tr("err_no_space_hint")
-    return f"{text}\n\n{output[-600:]}" if output else text
+    elif READ_ONLY.search(output):
+        text = tr("err_disk_ro_hint") + "\n\n" + text
+    elif IO_ERROR.search(output):
+        # The disk went away or broke mid-way (#1250): say that first, in our words.
+        disk = INSTALL_DISK.get("path")
+        gone = disk and not os.path.exists(disk)
+        text = tr("err_disk_gone" if gone else "err_disk_io_hint") + "\n\n" + text
+    if not output:
+        return text
+    return f"{text}\n\n{tr('err_tool_details')}\n{output[-600:]}"
 
 
 # cp, rsync and tar say so in the session's language (#1225).
 NO_SPACE = re.compile(r"No space left|Aucun espace disponible|Kein Platz|No queda espacio|"
                       r"spazio sul dispositivo|Não há espaço", re.IGNORECASE)
+
+# The same reasons, in the tools' own words and the session's languages (#1250).
+IO_ERROR = re.compile(r"Input/output error|entrée/sortie|Eingabe-/Ausgabefehler|entrada/salida|"
+                      r"input/output|entrada/saída|No such device|No medium found|"
+                      r"Aucun périphérique de ce type", re.IGNORECASE)
+READ_ONLY = re.compile(r"Read-only file system|Système de fichiers accessible en lecture seule|"
+                       r"Dateisystem ist nur lesbar|sistema de archivos de sólo lectura|"
+                       r"file system di sola lettura|sistema de arquivos somente para leitura",
+                       re.IGNORECASE)
+# The disk being installed, for the messages above.
+INSTALL_DISK = {}
 
 LIVE_ROOT = "/run/winlux/live/lower"
 DUALBOOT_TOOLS = ("ntfsresize", "sfdisk")
@@ -3009,6 +3040,95 @@ def disk_uses(device):
     return uses
 
 
+SYS_BLOCK = "/sys/block"
+
+
+def programs_in(mountpoint, proc="/proc"):
+    """PIDs whose current folder, root or open files are inside the mount point."""
+    inside = os.path.realpath(mountpoint)
+    found = []
+    me = {os.getpid(), os.getppid(), 1}
+    for entry in os.listdir(proc):
+        if not entry.isdigit() or int(entry) in me:
+            continue
+        links = [f"{proc}/{entry}/cwd", f"{proc}/{entry}/root"]
+        try:
+            links += [f"{proc}/{entry}/fd/{fd}" for fd in os.listdir(f"{proc}/{entry}/fd")]
+        except OSError:
+            pass
+        for link in links:
+            try:
+                path = os.readlink(link)
+            except OSError:
+                continue
+            if path == inside or path.startswith(inside + "/"):
+                found.append(int(entry))
+                break
+    return found
+
+
+def stop_programs_in(mountpoint):
+    """End the programs that keep a partition of the disk to erase busy (#1249)."""
+    pids = programs_in(mountpoint)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in pids:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        for _ in range(20):
+            pids = [pid for pid in pids if os.path.exists(f"/proc/{pid}")]
+            if not pids:
+                return True
+            time.sleep(0.1)
+    return not pids
+
+
+def remove_work_dir(work, mounts_file="/proc/mounts"):
+    """Free the kernel and initramfs copies (~25 MB of RAM in the live /tmp) (#1247).
+
+    Never while something is still mounted below it: the target could be the
+    installed system."""
+    if not work or not os.path.isdir(work):
+        return False
+    prefix = os.path.realpath(work) + "/"
+    try:
+        with open(mounts_file) as f:
+            mounted = [line.split()[1].replace("\\040", " ") for line in f if len(line.split()) > 1]
+    except OSError:
+        return False
+    if any(m == prefix[:-1] or m.startswith(prefix) for m in mounted):
+        return False
+    shutil.rmtree(work, ignore_errors=True)
+    return not os.path.exists(work)
+
+
+def close_holder(holder):
+    """Close a device-mapper or md volume built on the disk being erased (#1246)."""
+    sysfs = f"{SYS_BLOCK}/{holder}"
+    try:
+        for child in sorted(os.listdir(f"{sysfs}/holders")):
+            close_holder(child)
+    except OSError:
+        pass
+    try:
+        if holder.startswith("dm-"):
+            with open(f"{sysfs}/dm/name") as f:
+                name = f.read().strip()
+            with open(f"{sysfs}/dm/uuid") as f:
+                uuid = f.read().strip()
+            if uuid.startswith("CRYPT-") and shutil.which("cryptsetup"):
+                subprocess.run(["cryptsetup", "close", name], capture_output=True, timeout=60,
+                               env=cryptsetup_env())
+            elif shutil.which("dmsetup"):
+                subprocess.run(["dmsetup", "remove", name], capture_output=True, timeout=60,
+                               env=cryptsetup_env())
+        elif holder.startswith("md") and shutil.which("mdadm"):
+            subprocess.run(["mdadm", "--stop", f"/dev/{holder}"], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        log_error(error, f"close {holder}")
+
+
 def release_disk(device):
     """Unmount and swapoff every partition of the disk before it is rewritten.
 
@@ -3020,8 +3140,16 @@ def release_disk(device):
             subprocess.run(["swapoff", path], capture_output=True, timeout=120)
         elif use.startswith("/") and not use.startswith("/dev/"):
             result = subprocess.run(["umount", use], capture_output=True, timeout=120)
+            if result.returncode != 0 and stop_programs_in(use):
+                # A file manager or a terminal opened in it: the user chose to erase this disk.
+                result = subprocess.run(["umount", use], capture_output=True, timeout=120)
             if result.returncode != 0:
                 subprocess.run(["umount", "-l", use], capture_output=True, timeout=60)
+    # Volumes stacked on the disk (an old encrypted volume left open, a RAID
+    # member assembled at boot): close them once nothing is mounted on them.
+    for path, use in disk_uses(device):
+        if use.startswith("/dev/"):
+            close_holder(os.path.basename(use))
     if shutil.which("udevadm"):
         subprocess.run(["udevadm", "settle", "--timeout=60"], timeout=90)
     left = disk_uses(device)
@@ -6227,6 +6355,7 @@ class InstallerApp(Gtk.Application):
             self.install_error(tr("err_no_disk"))
             return
         device = disk["path"]
+        INSTALL_DISK["path"] = device
         # Fond d'écran et favoris sont copiés en mémoire avant que le disque soit modifié,
         # puis les partitions Windows de ce disque sont démontées (ntfsresize en dual-boot).
         try:
@@ -6246,6 +6375,7 @@ class InstallerApp(Gtk.Application):
             self.install_error(tr("err_iso_missing"))
             return
         work = f"/tmp/winlux-gui-install.{os.getpid()}"
+        self._work = work
         target = f"{work}/target"
         os.makedirs(target, exist_ok=True)
         self._mounts = []
@@ -6479,9 +6609,9 @@ class InstallerApp(Gtk.Application):
                 subprocess.run(["cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2",
                                 "--pbkdf", "argon2id", "--pbkdf-memory", "524288",
                                 "--label", "WINLUX_CRYPT", "--key-file", keyfile, layout["root"]],
-                               check=True, timeout=300)
+                               check=True, timeout=300, env=cryptsetup_env())
                 subprocess.run(["cryptsetup", "open", "--key-file", keyfile, layout["root"], LUKS_NAME],
-                               check=True, timeout=120)
+                               check=True, timeout=120, env=cryptsetup_env())
             finally:
                 os.unlink(keyfile)
             self._luks_open = True
@@ -6579,7 +6709,7 @@ class InstallerApp(Gtk.Application):
                 raise RuntimeError(tr("err_unmount", path=mountpoint))
             self._mounts.remove(mountpoint)
         if getattr(self, "_luks_open", False):
-            subprocess.run(["cryptsetup", "close", LUKS_NAME], timeout=60)
+            subprocess.run(["cryptsetup", "close", LUKS_NAME], timeout=60, env=cryptsetup_env())
             self._luks_open = False
         subprocess.run(["sync"], timeout=600)
 
@@ -6594,7 +6724,7 @@ class InstallerApp(Gtk.Application):
         self._mounts = []
         if getattr(self, "_luks_open", False):
             try:
-                subprocess.run(["cryptsetup", "close", LUKS_NAME], timeout=60)
+                subprocess.run(["cryptsetup", "close", LUKS_NAME], timeout=60, env=cryptsetup_env())
             except (OSError, subprocess.SubprocessError) as error:
                 log_error(error, "cryptsetup close")
             self._luks_open = False
@@ -6605,6 +6735,7 @@ class InstallerApp(Gtk.Application):
             self.release_target()
         except Exception as error:  # noqa: BLE001
             log_error(error, "release_target")
+        remove_work_dir(getattr(self, "_work", None))
 
     def add_boot_keymap(self, initramfs):
         """Append the chosen keyboard layout so the passphrase prompt matches the keyboard."""

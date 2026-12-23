@@ -1203,6 +1203,12 @@ gamemode_active() {
     test -f /run/winlux/gamemode.active && test ! -L /run/winlux/gamemode.active &&
         test "$(/bin/busybox stat -c %u /run/winlux/gamemode.active 2>/dev/null)" = 0
 }
+# Session live (clé USB) : pas de mise à jour automatique. Tout est en RAM :
+# « apt-get update » y posait ~280 Mio de listes et de caches au bout de
+# 30 min, et sur 1,5 Go l'installateur ne pouvait plus s'ouvrir (#1248).
+if /bin/busybox grep -q ' /run/winlux/live/lower ' /proc/mounts; then
+    echo "mises à jour automatiques : coupées en session live"
+else
 (
     while :; do
         # Pas de mise à jour automatique pendant une partie (mode jeu).
@@ -1212,6 +1218,7 @@ gamemode_active() {
         /bin/busybox sleep 1800
     done
 ) &
+fi
 (
     # Historique des fichiers : chaque utilisateur selon sa fréquence.
     while :; do

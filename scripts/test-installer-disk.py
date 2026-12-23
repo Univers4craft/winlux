@@ -87,7 +87,7 @@ ok("a échoué" in installer.command_failure_text(err) and "boom" in installer.c
 
 # 3. release_disk: umount, swapoff, then refuses clearly if something still holds the disk.
 calls = []
-uses = [[("/dev/sda1", "/run/winlux/win-import/sda1"), ("/dev/sda2", "swap")], []]
+uses = [[("/dev/sda1", "/run/winlux/win-import/sda1"), ("/dev/sda2", "swap")], [], []]
 with mock.patch.object(installer, "disk_uses", side_effect=lambda d: uses.pop(0)), \
         mock.patch("subprocess.run", side_effect=lambda a, **k: calls.append(a) or
                    subprocess.CompletedProcess(a, 0)):
@@ -213,6 +213,8 @@ ok('efi_args = ["--bootloader-id=winlux", "--no-nvram"]' in src
 
 # 4h. Every failure gets our own sentence, never a raw Python message (#1238).
 import errno  # noqa: E402
+import time  # noqa: E402
+import re  # noqa: E402
 installer.ERROR_LOG = os.path.join(tempfile.mkdtemp(prefix="winlux-err-"), "errors.log")
 installer.tr._lang = "it_IT"
 cases = {
@@ -280,6 +282,77 @@ with mock.patch.object(installer, "detect_disks", return_value=[{"path": "/dev/s
 ok(d.detect_done and d.disk_partitions["/dev/sda"] == [] and d.luks_supported is False,
    "détection : un disque illisible ne bloque pas la page")
 ok("sys.excepthook = " in src and "threading.excepthook = " in src, "filet pour les pages et les fils")
+
+# 4i. cryptsetup in the live session: no wait for udev (#1245), old volumes closed (#1246).
+ok(installer.cryptsetup_env().get("DM_DISABLE_UDEV") == "1", "cryptsetup sans attente d'udev")
+calls = re.findall(r'subprocess\.run\(\["cryptsetup".*?\)\n', src, re.S)
+ok(len(calls) >= 4 and all("env=cryptsetup_env()" in c for c in calls),
+   "chaque appel à cryptsetup passe DM_DISABLE_UDEV")
+sysroot = tempfile.mkdtemp(prefix="winlux-sys-")
+for name, files in {"dm-0": {"dm/name": "coffre-ancien", "dm/uuid": "CRYPT-LUKS2-abc-coffre"},
+                    "dm-1": {"dm/name": "vg-home", "dm/uuid": "LVM-xyz"}}.items():
+    os.makedirs(f"{sysroot}/{name}/dm"); os.makedirs(f"{sysroot}/{name}/holders")
+    for rel, value in files.items():
+        with open(f"{sysroot}/{name}/{rel}", "w") as f:
+            f.write(value + "\n")
+os.symlink("../../dm-1", f"{sysroot}/dm-0/holders/dm-1")
+installer.SYS_BLOCK = sysroot
+runs = []
+with mock.patch.object(installer.subprocess, "run", side_effect=lambda cmd, **kw: runs.append((cmd, kw))), \
+        mock.patch.object(installer.shutil, "which", return_value="/usr/sbin/x"):
+    installer.close_holder("dm-0")
+ok([c for c, _ in runs] == [["dmsetup", "remove", "vg-home"], ["cryptsetup", "close", "coffre-ancien"]]
+   and runs[1][1]["env"]["DM_DISABLE_UDEV"] == "1",
+   "ancien volume chiffré ouvert : fermé (le volume posé dessus d'abord)")
+installer.SYS_BLOCK = "/sys/block"
+
+# 4j. The work folder (kernel + initramfs copies, in RAM) goes away, never under a mount (#1247).
+work = tempfile.mkdtemp(prefix="winlux-gui-install.")
+os.makedirs(f"{work}/target"); open(f"{work}/vmlinuz", "wb").write(b"x" * 1024)
+mounts = os.path.join(tempfile.mkdtemp(), "mounts")
+open(mounts, "w").write(f"/dev/sda2 {os.path.realpath(work)}/target ext4 rw 0 0\n")
+ok(not installer.remove_work_dir(work, mounts) and os.path.isfile(f"{work}/vmlinuz"),
+   "dossier de travail gardé tant que la cible est montée")
+open(mounts, "w").write("/dev/sda2 /mnt ext4 rw 0 0\n")
+ok(installer.remove_work_dir(work, mounts) and not os.path.exists(work), "dossier de travail supprimé ensuite")
+ok("remove_work_dir(getattr(self, \"_work\", None))" in src, "nettoyage à chaque fin, réussie ou non")
+init = open(os.path.join(HERE, "build-live-iso.sh"), encoding="utf-8").read()
+block = init[init.index("Session live (clé USB) : pas de mise"):]
+ok(block.index("live/lower") < block.index("winlux-sysupdate --tick") < block.index("\nfi\n"),
+   "pas d'apt automatique en session live (#1248)")
+
+# 4k. A program kept a folder of the disk open: ended before unmounting (#1249).
+busy_dir = tempfile.mkdtemp(prefix="winlux-busy-")
+# Detached like a file manager of the session (not a child of ours: no zombie left).
+subprocess.run(["sh", "-c", "sleep 60 >/dev/null 2>&1 &"], cwd=busy_dir, check=True)
+time.sleep(0.3)
+holders = installer.programs_in(busy_dir)
+ok(len(holders) == 1 and os.getpid() not in holders, "programme ouvert dans la partition trouvé (et pas l'installateur)")
+ok(installer.stop_programs_in(busy_dir) and not installer.programs_in(busy_dir), "programme arrêté")
+calls = []
+results = iter([1, 0])
+with mock.patch.object(installer, "disk_uses", side_effect=[[("/dev/sda1", "/mnt/a")], [], []]), \
+        mock.patch.object(installer, "stop_programs_in", return_value=True) as stopped, \
+        mock.patch("subprocess.run", side_effect=lambda a, **k: calls.append(a) or
+                   subprocess.CompletedProcess(a, next(results) if a[0] == "umount" else 0)):
+    installer.release_disk("/dev/sda")
+ok(stopped.called and calls.count(["umount", "/mnt/a"]) == 2 and ["umount", "-l", "/mnt/a"] not in calls,
+   "partition occupée : programmes arrêtés puis vrai démontage")
+
+# 4l. Disk unplugged or broken during the copy: our sentence first (#1250).
+installer.tr._lang = "it_IT"
+eio = subprocess.CalledProcessError(1, ["cp", "-a", "/x/.", "/t/"],
+                                    stderr="cp: cannot create directory '/t/usr': Input/output error")
+installer.INSTALL_DISK["path"] = "/dev/winlux-test-gone"
+text = installer.explain_error(eio)
+ok(text.startswith("Il disco ha smesso di rispondere") and "Input/output error" in text.split("\n\n", 2)[-1],
+   "disque débranché : phrase italienne d'abord, sortie de cp sous les détails")
+installer.INSTALL_DISK["path"] = "/dev/null"
+ok(installer.explain_error(eio).startswith(installer.tr("err_disk_io_hint")), "disque présent mais en erreur : conseil E/S")
+rofs = subprocess.CalledProcessError(1, ["cp"], stderr="cp: cannot create '/t/a': Read-only file system")
+ok(installer.explain_error(rofs).startswith(installer.tr("err_disk_ro_hint")), "disque en lecture seule reconnu")
+installer.INSTALL_DISK.clear()
+installer.tr._lang = "fr_FR"
 
 # 5. Translations in the 6 languages.
 for key in ("btn_retry", "err_disk_timeout", "err_disk_failed", "err_disk_busy", "err_disk_in_use_hint",
