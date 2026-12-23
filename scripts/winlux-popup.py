@@ -398,11 +398,18 @@ def quick_state(hardware, modes_module=None):
     state = {"airplane": AIRPLANE.exists()}
     if hardware["wifi"] and shutil.which("nmcli"):
         state["wifi_on"] = (_run(["nmcli", "-t", "-f", "WIFI", "radio"]) or "").strip() == "enabled"
-        for line in (_run(["nmcli", "-t", "-f", "TYPE,NAME", "connection", "show", "--active"]) or "").splitlines():
-            kind, _, name = line.partition(":")
-            if kind == "802-11-wireless" and name:
-                state["wifi_name"] = name.replace("\\:", ":")
-                break
+        for line in (_run(["nmcli", "-t", "-f", "TYPE,UUID,NAME", "connection", "show", "--active"]) or "").splitlines():
+            kind, _, rest = line.partition(":")
+            ident, _, name = rest.partition(":")
+            if kind != "802-11-wireless" or not name:
+                continue
+            # Le point d'accès partagé par une carte (mode « ap ») n'est pas le
+            # réseau auquel le PC est connecté (#3489).
+            if ident == HOTSPOT_UUID or \
+                    (_run(["nmcli", "-g", "802-11-wireless.mode", "connection", "show", "uuid", ident]) or "").strip() == "ap":
+                continue
+            state["wifi_name"] = name.replace("\\:", ":")
+            break
     route = _run(["ip", "-4", "route", "show", "default"]) or ""
     state["online"] = bool(route.strip())
     if hardware.get("vpn") or hardware.get("hotspot"):
@@ -509,7 +516,9 @@ POPUP_CSS = Template("""
   #winlux-popup .card { background: $card; border: 1px solid $border; border-radius: 6px; }
   #winlux-popup switch { background: $trough; border: 1px solid $border; }
   #winlux-popup switch:checked { background: $accent; }
-  #winlux-popup switch slider { background: $fg; border: none; }
+  /* Curseur blanc comme dans Paramètres : sombre, il faisait croire l'interrupteur allumé (#836). */
+  #winlux-popup switch slider { background: #ffffff; border: 1px solid $border; }
+  #winlux-popup switch image { color: transparent; }
   #winlux-popup switch:checked slider { background: $on_accent; }
   #winlux-popup button.day { padding: 0; min-width: 40px; min-height: 40px; border-radius: 50%;
                              background: transparent; border: 1px solid transparent; }

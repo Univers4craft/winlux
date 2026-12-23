@@ -488,6 +488,8 @@ jobs:
 
       - name: Vérifier l'alignement de la barre propre à chaque compte
         run: python3 -B scripts/test-alignement-compte.py
+      - name: Vérifier la barre en taille « Petite » (heure et cloche entières)
+        run: python3 -B scripts/test-barre-petite.py
 
       - name: Vérifier le fond « Winlux Aurore » (définitions, choix selon l'écran)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-wallpaper-aurore|')
@@ -596,6 +598,7 @@ jobs:
           sh scripts/test-install-safety.sh
           sh scripts/test-network.sh
           sh scripts/test-control.sh
+          sh scripts/test-sysupdate-hors-ligne.sh
           python3 -B scripts/test-control-status-cost.py
           python3 -B scripts/test-second-session-taskbar.py
           python3 -B scripts/test-tray-serve.py
@@ -930,7 +933,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb xauth openbox wmctrl python3-gi gir1.2-gtk-3.0 \
             gir1.2-gdkpixbuf-2.0 fonts-dejavu-core libx11-6 libxft2 libcairo2 python3-gi-cairo \
-            dbus-x11 xfce4-panel xfce4-genmon-plugin xdotool x11-utils imagemagick python3-pil xterm
+            dbus-x11 xfce4-panel xfce4-genmon-plugin xdotool x11-utils imagemagick python3-pil xterm python3-xlib
 
       - name: Contraste du menu Démarrer, des panneaux et de l'horloge en thème clair et sombre
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-shell-contrast|')
@@ -972,9 +975,17 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-live-align|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-taskbar-live-align.py
 
+      - name: Bord bas des fenêtres aux couleurs du mode clair ou sombre
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-window-edge|')
+        run: /usr/bin/python3 -B scripts/test-window-edge.py
+
       - name: Icônes cachées une par une derrière la flèche de la zone de notification
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-tray-overflow|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-tray-overflow.py
+
+      - name: Bureau de Winlux sans xfdesktop (fond, icônes, sélection, clavier, menus, glisser)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-desktop-shell|')
+        run: /usr/bin/python3 -B scripts/test-desktop-shell.py
 
       - name: « Ne répond pas » après la croix, fermeture forcée limitée au compte
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-force-close|')
