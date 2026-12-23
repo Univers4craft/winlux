@@ -186,6 +186,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Display: `winlux-display status` reads the known X state (`xrandr --current`) instead of probing the screens; with the PE taskbar it ran every 3 s, re-read the EDID and grew /tmp/Xorg.0.log by ~75 MB a day (endurance bench, #1370).
 - [x] Release CI: fastest Ubuntu mirror chosen before apt (Azure kept as fallback), and .deb files kept between runs with actions/cache (#1329)
 - [x] wow32: msvcrt.dll's unsuffixed _stat, _stati64, _findfirst and _findfirsti64 families use the 32-bit-time structures for 32-bit programs instead of overflowing them with the x64 forms (SuperTuxKart 32-bit) (#495).
 - [x] wow32: 32-bit OpenGL bridge. Every gl* function gets an x86 __stdcall entry point from our table generated from the public Khronos headers (scripts/gen-x86-gl-signatures.py, wow32/gl32.txt); wglGetProcAddress returns those entry points; shader source arrays, GLsync, mapped buffers, glGet*Pointerv and WGL extension strings have hand-written wrappers (#497).

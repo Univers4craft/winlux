@@ -1135,7 +1135,12 @@ pub fn main(args: &[String]) -> i32 {
     let root = root();
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
     match argv.as_slice() {
-        [] | ["status"] => match query() {
+        // Relevé lu par winlux-control status, refait toutes les 3 s tant
+        // que la barre PE est affichée : l'état connu du serveur X suffit,
+        // `winlux-display watch` sonde déjà les écrans à chaque branchement.
+        // Une sonde ici relisait l'EDID toutes les 3 s et ajoutait ~50 Ko
+        // par minute au journal Xorg, en mémoire dans /tmp (#1370).
+        [] | ["status"] => match query_with(false) {
             Ok(outputs) => {
                 print!("{}", status_lines(&root, &outputs, &load(&root)));
                 0
