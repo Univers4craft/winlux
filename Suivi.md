@@ -194,6 +194,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Signaler un problème : le contenu de la fenêtre défile et les boutons restent en bas ; la boîte d'un plantage mesurait 1 224 px, « Envoyer le rapport » sous le bord d'un écran 1080p ; `test-report-hauteur.py` sous Xvfb 1366×768 (#51).
 - [x] ntdll : LdrLoadDll et RtlDuplicateUnicodeString, cherchés par le lanceur de Firefox dans la table d'exports de ntdll (#407, Forgejo).
 - [x] Installateurs NSIS : FileOpen, FileWrite(Byte/UTF16LE/Word), FileRead(Byte/UTF16LE/Word), FileSeek et FileClose ouvrent et écrivent vraiment les fichiers (ils mettaient toujours l'erreur) ; la boucle de copie de Thunderbird s'arrêtait au premier dossier (#310, Forgejo).
+- [x] Close button: a Winlux program that still retrieves its messages is no longer reported as not responding when it asks for confirmation inside its own window (OpenTTD). The runtime dates $XDG_RUNTIME_DIR/winlux/pump-<pid> from GetMessage/PeekMessage; winlux-close-watch reads it (#513).
 - [x] 32-bit programs get CLSID_ShellLink through x86 proxies of IShellLinkW/A and IPersistFile: 32-bit installers (X-Moto, 0 A.D.) create their Start menu shortcuts (#1161)
 - [x] NSIS solid stream: only the data blocks the script reads again stay cached, until their last read; Battle for Wesnoth 1.18.8 installs in under 4 minutes instead of hours (#1197)
 - [x] NSIS 2 ANSI installers (Hedgewars 1.0.0): string codes 252-255 decoded, so $PROGRAMFILES and $INSTDIR are no longer a folder named þ (#1194)
