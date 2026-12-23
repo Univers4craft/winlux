@@ -15,6 +15,7 @@ if test -f "$target_root/usr/share/winlux/update-backend" && grep -qx apt "$targ
         test "$(cat /var/lib/winlux/apt-base-permissions-restored 2>/dev/null)" = 4 &&
         test "$(cat /var/lib/winlux/apt-desktop-cache-version 2>/dev/null)" = "$(cat /usr/share/winlux/version 2>/dev/null)" &&
         test -z "$(ls -A /var/lib/dpkg/updates 2>/dev/null)" &&
+        { ! test -e /var/cache/winlux/installed-kernel.deb || test "${ab_state:-}" = prepared; } &&
         ! grep -Eq '^Status: [a-z]+ [a-z]+ (half-installed|half-configured|unpacked|triggers-awaited|triggers-pending)$' /var/lib/dpkg/status; then
         rm -f /run/winlux/update-action
         exit 0

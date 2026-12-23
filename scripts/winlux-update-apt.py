@@ -865,6 +865,10 @@ def main():
         if args == ["--boot"]:
             step = time.monotonic()
             ab_rolled_back()
+            # Noyau gardé pour refaire l'emplacement B (#182) : inutile une fois
+            # la mise à jour démarrée, 100 Mo et plus rendus au disque.
+            if ab_state().get("state") != "prepared":
+                CACHED_KERNEL.unlink(missing_ok=True); CACHED_INITRAMFS.unlink(missing_ok=True)
             boot_guard()
             step = timed("Version à l'essai", step)
             restored = STATE / "apt-base-permissions-restored"
