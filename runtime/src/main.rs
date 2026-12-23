@@ -28,6 +28,7 @@ mod loader;
 pub mod log;
 mod managed;
 mod mounts;
+mod volumeinfo;
 mod msi;
 mod netdrive;
 mod netports;
