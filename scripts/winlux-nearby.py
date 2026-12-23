@@ -890,7 +890,7 @@ def send_window(paths):
         def coded(code):
             GLib.idle_add(lambda: (code_label.set_markup(
                 f"<span size='x-large' weight='bold'>{GLib.markup_escape_text(_t('Code de vérification : {code}').format(code=code))}</span>"),
-                code_label.show(), ask_box.show_all(),
+                code_label.show(), [w.show() for w in (ask_label, no_button, yes_button, ask_box)],
                 status.set_text(_t("En attente de « {name} »… Le même code doit s’afficher sur son écran.").format(name=name))) and False)
 
         def confirm(code):
