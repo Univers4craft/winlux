@@ -315,6 +315,12 @@ pub struct Setup {
     offset1: u64,
 }
 
+/// Le lecteur Inno Setup de Winlux sait-il lire cet installateur ? Sinon,
+/// il est lancé tel quel (#1133).
+pub fn readable(data: &[u8]) -> Result<(), String> {
+    parse(data).map(|_| ())
+}
+
 fn parse(data: &[u8]) -> Result<Setup, String> {
     let (o0, o1) = find_offsets(data).ok_or("table Inno Setup introuvable")?;
     let o0 = o0 as usize;
