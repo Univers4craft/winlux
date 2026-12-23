@@ -717,7 +717,39 @@ def refresh_account_theme(home, personalize):
         return False
 
 
+def refresh_openbox_theme(home, personalize, source=Path(os.environ.get("WINLUX_OPENBOX_THEME", "/usr/share/themes/Winlux/openbox-3/themerc"))):
+    """Réécrit le thème openbox Winlux-user du compte avec les règles à jour
+    (poignée basse aux couleurs du mode, #881). Rien si le compte n'en a pas."""
+    import json
+    import runpy
+    target = home / ".local/share/themes/Winlux-user/openbox-3/themerc"
+    if not target.is_file() or not source.is_file() or not personalize.is_file():
+        return False
+    try:
+        appearance = json.loads((home / ".config/winlux/appearance.json").read_text())
+    except (OSError, ValueError):
+        appearance = {}
+    if not isinstance(appearance, dict):
+        appearance = {}
+    current = target.read_text(encoding="utf-8", errors="replace")
+    dark = appearance.get("theme", "dark" if "#242a38" in current.split("window.active.title.bg.color:", 1)[-1][:12]
+                          else "light") != "light"
+    accent = appearance.get("accent", "#6a3df0")
+    try:
+        module = runpy.run_path(str(personalize), run_name="winlux_personalize")
+        updated = module["openbox_themerc"](source.read_text(encoding="utf-8"), dark, accent)
+    except (OSError, UnicodeDecodeError, KeyError, SyntaxError, ValueError):
+        return False
+    if updated == current:
+        return False
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(updated, encoding="utf-8")
+    temporary.replace(target)
+    return True
+
+
 drop_legacy_panel_css(home / ".config/gtk-3.0/gtk.css")
+refresh_openbox_theme(home, Path(os.environ.get("WINLUX_PERSONALIZE", "/usr/bin/winlux-personalize")))
 refresh_account_theme(home, Path(os.environ.get("WINLUX_PERSONALIZE", "/usr/bin/winlux-personalize")))
 # Migrer uniquement le raccourci livré par Winlux, sans toucher aux raccourcis
 # personnalisés. Super_L seul absorbe W-Left/W-Right dans Openbox : la touche

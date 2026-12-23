@@ -180,6 +180,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Test du volume en direct : la commande part sur le rapport -progress de ffmpeg, plus sur un délai fixe (Forgejo #1066).
 - [x] OpenIcon, GetDCOrgEx et ILFindLastID : Everything s'ouvre (Forgejo #441 ; l'ordinal shell32 #16 reste à relever dans le SDK).
 - [x] Menu Démarrer : une perte de focus plus ancienne que la dernière ouverture ne le referme plus (Forgejo #1062).
+- [x] Programmes 32 bits : le code de sortie et la marque de plantage passent la relance x86, winlux-open ne prend plus le code 42 de Steam pour un plantage (Forgejo #1045).
+- [x] Souris : un cadre de groupe ou un statique sans SS_NOTIFY laisse passer les messages souris au parent, PuTTYgen génère de nouveau ses clés (Forgejo #1049).
 - [x] CI : installation MinGW bornée à 8 min par essai, trois essais, au lieu d'un job bloqué une heure par un miroir lent (Forgejo #1020).
 - [x] Tests ConnectEx refusé et TEB de la réserve : plus sensibles aux tests lancés en parallèle (Forgejo #1023, #1024).
 - [x] Test __dllonexit : vérifie qu'aucune de ses fonctions n'est dans la liste du processus, au lieu de sa longueur partagée (Forgejo #1012).
