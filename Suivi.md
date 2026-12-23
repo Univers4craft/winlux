@@ -187,6 +187,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] Release CI: apt-get step limited to 60 min, with HTTP timeouts and retries, so a slow mirror no longer runs into the 6 h job limit (#1256)
+- [x] Signaler un problème en mode clair : le contenu défilant garde le fond sombre de la fenêtre, texte blanc lisible (Forgejo #107, régression de la PR 56). Test : `test-report-hauteur.py` avec un gtk.css clair ; vérifié dans une VM installée.
+- [x] Signaler un problème : le contenu de la fenêtre défile et les boutons restent en bas ; la boîte d'un plantage mesurait 1 224 px, « Envoyer le rapport » sous le bord d'un écran 1080p ; `test-report-hauteur.py` sous Xvfb 1366×768 (#51).
 - [x] 32-bit programs get CLSID_ShellLink through x86 proxies of IShellLinkW/A and IPersistFile: 32-bit installers (X-Moto, 0 A.D.) create their Start menu shortcuts (#1161)
 - [x] NSIS solid stream: only the data blocks the script reads again stay cached, until their last read; Battle for Wesnoth 1.18.8 installs in under 4 minutes instead of hours (#1197)
 - [x] NSIS 2 ANSI installers (Hedgewars 1.0.0): string codes 252-255 decoded, so $PROGRAMFILES and $INSTDIR are no longer a folder named þ (#1194)
@@ -439,7 +441,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Thème automatique, transitions et fondu des fenêtres (#47).
 - [x] Nettoyage de disque intégré au shell (#48).
 - [x] Recherche globale (menu Démarrer + Win+S) (#49).
-- [x] Éditeur de texte avancé avec coloration syntaxique (#50).
+- [x] Éditeur de texte avancé avec coloration syntaxique (#51).
 - [x] Panneau réseau Wi-Fi/Ethernet dans la barre des tâches (#51).
 - [x] Support Electron (Claude.exe, ChatGPT.exe) et paint.net (#52).
 - [x] Widget météo et gestionnaire de disques (#53).
