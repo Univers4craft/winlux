@@ -2869,8 +2869,13 @@ def gui(report, conf):
     content = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
     content.set_name("report-content")
     outer.pack_start(content, True, True, 0)
+    # Pas de marge sur l'enfant direct du viewport : il ne peint pas ce qui
+    # dépasse de son enfant quand la page défile (bande noire). L'écart avec
+    # la barre de défilement est porté par la boîte intérieure.
+    pad = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    content.add(pad)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_end=8)
-    content.add(box)
+    pad.pack_start(box, True, True, 0)
     headline = Gtk.Label(label=report.headline(), xalign=0, wrap=True)
     headline.set_name("headline")
     box.pack_start(headline, False, False, 0)
