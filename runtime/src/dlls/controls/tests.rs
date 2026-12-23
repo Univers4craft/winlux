@@ -1007,6 +1007,24 @@ struct TbButtonT {
 }
 
 #[test]
+fn tb_addbitmap_largeur_de_bande_annoncee_comme_case() {
+    // NirSoft (HashMyFiles) : TB_SETBITMAPSIZE 160×16 pour une bande de
+    // dix images de 16 px ; chaque image doit rester une case (#1078).
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let tb = child(p, "ToolbarWindow32", "", 0x0800, 62, (0, 0, 0, 0));
+    assert!(tb != 0);
+    sendw(tb, 0x0420, 0, 0x0010_00A0); // TB_SETBITMAPSIZE 160×16
+    let mut px = [0xFF00_00FFu32; 160 * 16];
+    px[0] = 0xFFFF_FFFF;
+    let bande = [0usize, gui::bitmap_from_pixels(160, 16, &px).unwrap()];
+    assert_eq!(sendw(tb, 0x0413, 10, bande.as_ptr() as isize), 0);
+    let list = sendw(tb, 0x0431, 0, 0) as usize; // TB_GETIMAGELIST
+    assert_eq!(crate::dlls::icons::image_list_get_image_count(list), 10);
+    assert_eq!(crate::dlls::icons::list_size(list), Some((16, 16)));
+}
+
+#[test]
 fn tb_addbitmap_nul_ne_consomme_pas_d_index() {
     // Notepad++ passe un HBITMAP nul pour chaque séparateur ; ses boutons
     // numérotent leurs images sans les compter (#1287).
