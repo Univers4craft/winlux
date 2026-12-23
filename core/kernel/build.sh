@@ -77,6 +77,20 @@ cat "$out/modules-report.txt"
 # Modules must ship zstd-compressed, as the image build and Ubuntu expect.
 plain=$(find "$work/image" -name '*.ko' | wc -l)
 test "$plain" -eq 0 || { echo "$plain uncompressed modules in the image package (.ko.zst expected)" >&2; exit 1; }
+# Module BTF must be split against vmlinux: a small module only carries its
+# own few types. pahole 1.30 repeated the whole vmlinux type graph in every
+# module and doubled their size (Forgejo #1156).
+checked=0
+for ko in kernel/drivers/hid/hid-cherry.ko.zst kernel/drivers/hid/hid-a4tech.ko.zst kernel/drivers/input/misc/pcspkr.ko.zst; do
+    f="$work/image/lib/modules/$release/$ko"
+    test -f "$f" || continue
+    zstd -qdc "$f" >"$work/btf-check.ko"
+    types=$(bpftool btf dump file "$work/btf-check.ko" -B "$src/vmlinux" | grep -c '^\[')
+    echo "module BTF: $ko holds $types types of its own"
+    test "$types" -lt 200 || { echo "module BTF not deduplicated against vmlinux ($ko: $types types)" >&2; exit 1; }
+    checked=$((checked + 1))
+done
+test "$checked" -gt 0 || { echo "module BTF check: no sample module found" >&2; exit 1; }
 (cd "$out" && sha256sum ./*.deb "config-$KERNEL_VERSION-winlux" >SHA256SUMS)
 echo "$release" >"$out/kernel-release"
 echo "Winlux kernel $release ready in $out"

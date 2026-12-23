@@ -40,6 +40,11 @@ the final `.config`, `config-report.txt`, `modules-report.txt`,
    (otherwise `config-report.py` fails).
 3. All 30 drivers the boot initramfs loads and all 134 "module" lines of
    `scripts/hardware-essentials.list` must be present (built in or module).
+4. No plain `.ko` in the image package (modules ship as `.ko.zst`).
+5. Module BTF is split against vmlinux: three small sample modules must each
+   hold fewer than 200 types of their own (Forgejo #1156). The container
+   builds pahole 1.31 from its pinned tarball, because trixie's 1.30 repeated
+   the whole vmlinux type graph in every module and doubled their size.
 
 A successful build only proves that the kernel compiles and carries these
 drivers. Booting, hardware and the Windows runtime are proved by CORE-2.7 to
