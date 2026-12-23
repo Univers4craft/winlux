@@ -647,6 +647,10 @@ def ab(*args):
 def ab_possible():
     return os.access(AB_TOOL, os.X_OK) and Path("/init").is_file()
 
+# Réponse de winlux-ab prepare pour le noyau : staged, unchanged, skipped,
+# ou vide (pas de noyau, ou winlux-ab qui ne le connaît pas).
+KERNEL_RESULT = ""
+
 def ab_prepare(package, version, kernel=None):
     """Vrai si la mise à jour est prête dans l'emplacement B ; faux s'il faut APT.
 
@@ -664,8 +668,12 @@ def ab_prepare(package, version, kernel=None):
             result = None
     if result is None:
         result = ab("prepare", str(package), version)
+    global KERNEL_RESULT
+    KERNEL_RESULT = ""
     for line in result.stdout.splitlines():
-        if line.startswith("kernel="): print("Noyau : " + line[7:])
+        if line.startswith("kernel="):
+            print("Noyau : " + line[7:])
+            KERNEL_RESULT = line[7:].split(":", 1)[0]
     if result.returncode == AB_NEEDS_APT:
         print("Paquet Ubuntu nouveau requis : installation APT sur place", file=sys.stderr)
         return False
@@ -1002,11 +1010,14 @@ def main():
                         # Gardés pour refaire l'emplacement B si un logiciel
                         # s'installe avant le redémarrage (#1347), puis notés
                         # pour ne pas retélécharger le même noyau.
-                        if prepared:
-                            cache_copy(staged[0], CACHED_KERNEL); cache_copy(staged[1], CACHED_INITRAMFS)
+                        # Noté seulement si winlux-ab l'a pris : « skipped »
+                        # (/boot plein, menu non Winlux) retentera la fois suivante.
+                        if prepared and KERNEL_RESULT in ("staged", "unchanged"):
                             public_write(KERNEL_STAGED, kernel_marker(kernel))
+                        if prepared and KERNEL_RESULT == "staged":
+                            cache_copy(staged[0], CACHED_KERNEL); cache_copy(staged[1], CACHED_INITRAMFS)
                         for path in staged[:2]: path.unlink(missing_ok=True)
-                    if not (staged and prepared):
+                    if not (staged and prepared and KERNEL_RESULT == "staged"):
                         CACHED_KERNEL.unlink(missing_ok=True); CACHED_INITRAMFS.unlink(missing_ok=True)
                     if not prepared:
                         phase("installing", -1, "Installation du paquet Winlux avec APT ; consultez le journal pour les détails")

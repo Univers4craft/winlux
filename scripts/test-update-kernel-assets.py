@@ -69,6 +69,7 @@ with tempfile.TemporaryDirectory() as temporary:
         log.write_text("")
         ready = g["ab_prepare"](root / "d.deb", "v0.2.30", (root / "k.deb", root / "i.gz", "7.0.0-48-generic"))
         calls = log.read_text().splitlines()
+        check(g["KERNEL_RESULT"] == ("" if old else "staged"), ("ancien" if old else "récent") + " : réponse noyau lue (" + repr(g["KERNEL_RESULT"]) + ")")
         if old:
             check(ready and len(calls) == 2 and "--kernel" not in calls[1], "winlux-ab ancien : bureau préparé sans le noyau")
         else:
@@ -112,6 +113,8 @@ with tempfile.TemporaryDirectory() as temporary:
 source = (project / "scripts/winlux-update-apt.py").read_text()
 apply = source[source.index('phase("checking", 0'):]
 check("kernel_fields(data) if ab_possible() else None" in apply, "noyau seulement sur le chemin A/B, jamais avec APT sur place")
+check('KERNEL_RESULT == "staged"' in apply and 'KERNEL_RESULT in ("staged", "unchanged")' in apply,
+      "noyau gardé et noté seulement si winlux-ab l'a pris")
 check("read(KERNEL_STAGED) == kernel_marker(kernel)" in apply, "même noyau qu'au dernier passage : pas retéléchargé")
 start = source.index("if args == [\"--boot\"]:"); boot = source[start:source.index("boot_guard()", start)]
 check("CACHED_KERNEL.unlink" in boot and '!= "prepared"' in boot, "noyau gardé effacé au démarrage, sauf mise à jour encore préparée")
