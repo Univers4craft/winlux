@@ -69,7 +69,7 @@ _TR = {
     'Arrêter': ('Shut down', 'Apagar', 'Herunterfahren'),
     'Bureau': ('Desktop', 'Escritorio', 'Desktop'),
     # Menu du bureau (Windows + F10, clic droit sur la racine, #787).
-    'Ouvrir Explorer': ('Open Explorer', 'Abrir Explorer', 'Explorer öffnen'),
+    'Ouvrir l’Explorateur de fichiers': ('Open File Explorer', 'Abrir el Explorador de archivos', 'Datei-Explorer öffnen'),
     'Fichiers et périphériques': ('Files and devices', 'Archivos y dispositivos', 'Dateien und Geräte'),
     'Ouvrir le terminal': ('Open Terminal', 'Abrir el terminal', 'Terminal öffnen'),
     'Coller': ('Paste', 'Pegar', 'Einfügen'),
@@ -285,7 +285,7 @@ def desktop_menu():
         return (f'<item label="{html.escape(_t(label))}"><action name="Execute"><command>'
                 f'{html.escape(command)}</command></action></item>')
     lines = ['<openbox_pipe_menu>',
-             item("Ouvrir Explorer", "winlux-shell-app explorer"),
+             item("Ouvrir l’Explorateur de fichiers", "winlux-shell-app explorer"),
              item("Fichiers et périphériques", "winlux-system-tools files"),
              item("Ouvrir le terminal", "winlux-terminal"),
              '<separator/>',
@@ -326,6 +326,13 @@ def _panel_size():
 
 
 def _alignment():
+    # Alignement propre au compte (#32), à défaut celui du système.
+    try:
+        conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
+        for line in conf.read_text(encoding="utf-8").splitlines():
+            if line.startswith("ALIGN=") and line[6:].strip() in ("left", "center"): return line[6:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
     try:
         for line in Path("/etc/winlux/preferences.conf").read_text(encoding="utf-8").splitlines():
             if line.startswith("TASKBAR_ALIGN="): return line.split("=", 1)[1].strip()

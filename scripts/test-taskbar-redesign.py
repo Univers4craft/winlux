@@ -131,9 +131,13 @@ ok(".tasklist button:checked" in dark_css and "linear-gradient(#6a3df0,#6a3df0)"
    "repère de la fenêtre active à la couleur d'accent")
 ok("#XfcePanelWindow.xfce4-panel" not in dark_css, "style classique : pas de capsule")
 floating = personalize["panel_css"](True, "#6a3df0", True)
-ok("#XfcePanelWindow.xfce4-panel" in floating and "border-radius:16px / 11px 11px 14px 14px;" in floating
+ok("#XfcePanelWindow.xfce4-panel" in floating and "border-radius:10px;" in floating and " / " not in floating.split("#XfcePanelWindow.xfce4-panel", 1)[1].split("}", 1)[0]
    and "background-clip:padding-box" in floating and "border-color:transparent" in floating,
    "style flottant : capsule à coins arrondis détachée des bords par une marge transparente (#889)")
+wrapper = re.search(r"#XfcePanelWindowWrapper\.xfce4-panel \{([^}]*)\}", floating)
+ok(wrapper is not None and "border:none" in wrapper.group(1) and "inset 0 -1px 0" in wrapper.group(1)
+   and "transparent" not in wrapper.group(1),
+   "style flottant : greffons externes peints jusqu'en bas, bas de capsule continu (#70)")
 ok("panel_css(dark,accent,floating)" in (HERE / "winlux-personalize.py").read_text(), "le thème GTK du compte inclut la barre")
 taskbar = Path(os.environ["HOME"]) / ".config/winlux/taskbar.conf"
 taskbar.parent.mkdir(parents=True)
@@ -153,11 +157,12 @@ ok(not re.search(r"#[0-9a-fA-F]{3,6}\b|rgba?\(", re.sub(r"#XfcePanelWindowWrappe
 
 # ── 6. Migration d'une barre d'avant #703 ───────────────────────────────────
 config_source = (HERE / "winlux-native-config.py").read_text()
-migration = {"ET": ET, "Path": Path, "os": os}
+migration = {"ET": ET, "Path": Path, "os": os, "re": re}
 for node in ast.parse(config_source).body:
     if isinstance(node, ast.FunctionDef) and node.name in ("_plugin_command", "_set_genmon", "redesign_taskbar",
-                                                           "add_balance_edge", "drop_legacy_panel_css", "refresh_account_theme") \
-            or isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "LEGACY_PANEL_CSS" for t in node.targets):
+                                                           "add_balance_edge", "drop_legacy_panel_css", "refresh_account_theme",
+                                                           "served_periods") \
+            or isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("LEGACY_PANEL_CSS", "SERVED_PERIOD", "SERVED_KINDS") for t in node.targets):
         exec(compile(ast.Module([node], []), "winlux-native-config", "exec"), migration)
 old = """<?xml version="1.0" encoding="UTF-8"?><channel name="xfce4-panel" version="1.0">
 <property name="panels" type="array"><value type="int" value="1"/><property name="panel-1" type="empty">
@@ -179,6 +184,26 @@ panel_xml.write_text(old)
 (rc_folder / "genmon-6.rc").write_text("Command=/usr/bin/winlux-tray battery\nUpdatePeriod=10000\n")
 (rc_folder / "genmon-5.rc").write_text("Command=/usr/bin/winlux-tray audio\n")
 ok(migration["redesign_taskbar"](panel_xml, markers, rc_folder), "migration : ancienne barre réécrite")
+
+# Greffons servis (#381) : période longue, rafraîchis par le service sur changement.
+periods_xml, periods_rc = work / "periods.xml", work / "periods-rc"
+periods_rc.mkdir()
+periods_xml.write_text("""<?xml version="1.0" encoding="UTF-8"?><channel name="xfce4-panel" version="1.0"><property name="plugins" type="empty">
+<property name="plugin-9" type="string" value="genmon"><property name="command" type="string" value="/usr/bin/winlux-tray notifications"/><property name="update-period" type="int" value="5000"/></property>
+<property name="plugin-12" type="string" value="genmon"><property name="command" type="string" value="/usr/bin/winlux-tray osk"/><property name="update-period" type="int" value="120000"/></property>
+<property name="plugin-13" type="string" value="genmon"><property name="command" type="string" value="/usr/bin/winlux-tray balance"/></property>
+<property name="plugin-7" type="string" value="genmon"><property name="command" type="string" value="/usr/bin/winlux-clock"/><property name="update-period" type="int" value="2000"/></property>
+</property></channel>""")
+(periods_rc / "genmon-9.rc").write_text("Command=/usr/bin/winlux-tray notifications\nUpdatePeriod=5000\n")
+(periods_rc / "genmon-7.rc").write_text("Command=/usr/bin/winlux-clock\nUpdatePeriod=2000\n")
+ok(migration["served_periods"](periods_xml, periods_rc), "périodes : barre existante mise à jour (#381)")
+period_of = {item.get("name"): next((c.get("value") for c in item if c.get("name") == "update-period"), None)
+             for item in ET.parse(periods_xml).getroot().find("property")}
+ok(period_of == {"plugin-9": "60000", "plugin-12": "120000", "plugin-13": "60000", "plugin-7": "2000"},
+   f"périodes : 60 s pour les greffons servis, plus longue gardée, horloge intacte ({period_of})")
+ok("UpdatePeriod=60000" in (periods_rc / "genmon-9.rc").read_text()
+   and "UpdatePeriod=2000" in (periods_rc / "genmon-7.rc").read_text(), "périodes : fichiers genmon-N.rc suivis")
+ok(not migration["served_periods"](periods_xml, periods_rc), "périodes : rien à refaire au lancement suivant")
 ok(migration["add_balance_edge"](panel_xml, rc_folder) and "winlux-tray edge" in (rc_folder / "genmon-46.rc").read_text()
    and not migration["add_balance_edge"](panel_xml, rc_folder), "migration : repère 46 du bloc de droite posé une fois (#2467)")
 root = ET.parse(panel_xml).getroot()
@@ -220,6 +245,10 @@ print(f"Value is an array with {len(value)} items:\n\n" + "\n".join(value) if is
 for tool in ("pgrep", "xfce4-panel"):
     (fake / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "$FAKE_XFCONF_LOG"\nexit 0\n')
     (fake / tool).chmod(0o755)
+# Barre déjà sur le bus de session : restart_panel n'envoie « xfce4-panel -r »
+# qu'à une barre qui tient org.xfce.Panel (Forgejo #52).
+(fake / "gdbus").write_text('#!/bin/sh\necho "(true,)"\n')
+(fake / "gdbus").chmod(0o755)
 store, log = work / "xfconf.json", work / "xfconf.log"
 
 
@@ -244,7 +273,7 @@ def align(how, conf=""):
                             env={**os.environ, "PATH": f"{fake}:/usr/bin:/bin", "WINLUX_CONTROL_ROOT": str(work / "root"),
                                  "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "WINLUX_CONTROL_NO_STATUS": "1",
                                  "WINLUX_ROOT_SOCKET": str(work / "absent.sock"), "FAKE_XFCONF": str(store),
-                                 "FAKE_XFCONF_LOG": str(log)}, capture_output=True, text=True, timeout=60)
+                                 "FAKE_XFCONF_LOG": str(log)}, capture_output=True, text=True, timeout=180)
     data = json.loads(store.read_text())
     return result, " ".join(data["/panels/panel-1/plugin-ids"]), data
 
@@ -298,10 +327,14 @@ rc = ROOT / "integration/native/config/xfce4/panel"
 ok("winlux-tray status" in (rc / "genmon-4.rc").read_text() and "winlux-tray search" in (rc / "genmon-15.rc").read_text()
    and not (rc / "genmon-5.rc").exists() and not (rc / "genmon-6.rc").exists(), "modèle : genmon état et recherche")
 pages = (HERE / "winlux-settings-pages.py").read_text()
+# Le style flottant suit l'alignement : son libellé ne promet pas le centre (#36).
+ok("Flottante, au centre" not in pages and "boutons, au centre," not in pages,
+   "Paramètres : le style flottant ne se dit pas « au centre »")
 ok('"winlux-personalize", "taskbar-style"' in pages and '"winlux-personalize", "search"' in pages,
    "Paramètres : style et recherche de la barre dans Personnalisation")
-for label in ("Classique, sur toute la largeur", "Flottante, au centre", "Zone de recherche", "Icône seule", "Masquée",
-              "Windows + S ouvre toujours la recherche, même masquée."):
+for label in ("Classique, sur toute la largeur", "Flottante, au plus juste", "Zone de recherche", "Icône seule", "Masquée",
+              "Windows + S ouvre toujours la recherche, même masquée.",
+              "Flottante : la barre prend la largeur de ses boutons, coins arrondis, au centre ou à gauche selon l’alignement."):
     row = re.search(r'\n    "' + re.escape(label) + r'": \(("[^"]+"), ("[^"]+"), ("[^"]+")\)', pages)
     ok(row is not None, f"traduit en anglais, espagnol et allemand : « {label} »")
 
@@ -318,7 +351,7 @@ os.environ["WINLUX_PREFERENCES"] = str(preferences)
 os.environ["XDG_CONFIG_HOME"] = str(menu_home / "config")
 (menu_home / "config/winlux").mkdir(parents=True)
 for align, style, expected in (("left", "classic", True), ("center", "classic", False),
-                               ("left", "floating", False), ("center", "floating", False)):
+                               ("left", "floating", True), ("center", "floating", False)):
     preferences.write_text(f"THEME=dark\nTASKBAR_ALIGN={align}\n")
     (menu_home / "config/winlux/taskbar.conf").write_text(f"STYLE={style}\nSEARCH=box\n")
     ok(space["taskbar_on_left"]() is expected,

@@ -44,6 +44,9 @@ cat >/dev/null
 HELPER
 chmod 755 "$notify_helper"
 
+# Bancs de mesure, lancés à la main et jamais ici (ce ne sont pas des tests :
+# ils affichent des durées sans rien vérifier) : print_bench (WM_PRINTCLIENT
+# et recopie à l'écran, docs/BUILD.md).
 for name in hello exitcode p1_suite dll_import dll_deps ntdll_exports register_wait fil_etranger taches_compte chromium_compat cabinet_lz delay_import findfiles winpaths uac_suite crt_suite gui_suite controls_suite comctl_suite bars_suite commdlg_suite menu_suite gui_demo explorer_regression voicerecorder power_api audio_suite d3d_suite gl_vk_suite system32_suite tls_suite print_suite palette_suite; do
     exe="$testdir/$name.exe"
     test -f "$exe" || { echo "exécutable absent : $exe" >&2; exit 1; }
