@@ -592,8 +592,8 @@ perform() {
                 # derrière son dos ne change pas le panneau en cours.
                 for spec in 'plugin-8:string:separator' 'plugin-8/style:uint:0' 'plugin-8/expand:bool:true' 'plugin-9:string:genmon' \
                     'plugin-9/command:string:/usr/bin/winlux-tray notifications' 'plugin-9/use-label:bool:false' \
-                    'plugin-9/update-period:int:5000' 'plugin-13:string:genmon' 'plugin-13/command:string:/usr/bin/winlux-tray balance' \
-                    'plugin-13/use-label:bool:false' 'plugin-13/update-period:int:2000' 'plugin-46:string:genmon' \
+                    'plugin-9/update-period:int:60000' 'plugin-13:string:genmon' 'plugin-13/command:string:/usr/bin/winlux-tray balance' \
+                    'plugin-13/use-label:bool:false' 'plugin-13/update-period:int:60000' 'plugin-46:string:genmon' \
                     'plugin-46/command:string:/usr/bin/winlux-tray edge' 'plugin-46/use-label:bool:false' \
                     'plugin-46/update-period:int:600000'; do
                     property=${spec%%:*}; rest=${spec#*:}; kind=${rest%%:*}; setting=${rest#*:}
