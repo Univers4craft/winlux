@@ -748,11 +748,13 @@ pub fn reexec_if_needed() {
     let _ = args.next();
     // Le descripteur de diagnostic passe à l'exécutable relancé (#2530).
     crate::log::keep_diag_fd_across_exec();
-    let error = std::process::Command::new("/proc/self/exe")
-        .arg0(std::env::args_os().next().unwrap_or_default())
+    let mut cmd = std::process::Command::new("/proc/self/exe");
+    cmd.arg0(std::env::args_os().next().unwrap_or_default())
         .args(args)
-        .env(REEXEC_VAR, "1")
-        .exec();
+        .env(REEXEC_VAR, "1");
+    // Code de sortie et marque de plantage attendus par winlux-open (#1045).
+    crate::dlls::kernel32::keep_exit_files_across_exec(&mut cmd);
+    let error = cmd.exec();
     crate::trace!("wow32 : relance impossible ({error}), réservation tardive");
 }
 
@@ -1604,6 +1606,16 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
         "_local_unwind2" if crt => (seh::local_unwind2 as *const () as usize, "ii>v"),
         "_global_unwind2" if crt => (seh::global_unwind2 as *const () as usize, "i>v"),
         "_local_unwind4" if crt => (seh::local_unwind4 as *const () as usize, "iii>v"),
+        // operator new / delete (et leurs formes []) du msvcrt x86, noms
+        // décorés 32 bits : la mémoire au-dessus de 2 Gio est réservée, le
+        // tas rend des adresses x86 (WinLister, #1081).
+        "??2@YAPAXI@Z" | "??_U@YAPAXI@Z" if crt => {
+            (crate::dlls::crt_releve::op_new as *const () as usize, "i>i")
+        }
+        "??3@YAXPAX@Z" | "??_V@YAXPAX@Z" if crt => (
+            crate::dlls::crt_releve::op_delete as *const () as usize,
+            "i>v",
+        ),
         _ => return None,
     })
 }
@@ -1642,6 +1654,10 @@ pub fn x86_only_candidates() -> Vec<(&'static str, String)> {
             "?what@exception@@UBEPBDXZ",
             "??0bad_cast@@QAE@ABV0@@Z",
             "??1bad_cast@@UAE@XZ",
+            "??2@YAPAXI@Z",
+            "??_U@YAPAXI@Z",
+            "??3@YAXPAX@Z",
+            "??_V@YAXPAX@Z",
             "__p___initenv",
             "__p___winitenv",
             "__CxxFrameHandler",
@@ -1747,6 +1763,17 @@ extern "win64" fn get_proc_address32(module: u32, name: u32) -> u32 {
                     return stub as u32;
                 }
             }
+            // Un programme empaqueté (UPX) quitte sans rien dire au premier
+            // NULL : la fonction introuvable est nommée sous WINLUX_TRACE.
+            let symbol = if name <= 0xffff {
+                format!("#{name}")
+            } else {
+                unsafe { crate::dlls::cstr(name as usize as *const u8) }
+            };
+            crate::log_info!(
+                "wow32",
+                "GetProcAddress {dll}!{symbol} introuvable : NULL rendu"
+            );
         }
         return 0;
     }
@@ -2622,11 +2649,15 @@ fn read_u64_checked(addr: u64) -> Option<u64> {
 }
 
 /// `v` est-il un objet COM du runtime, à table win64 (#2429) ? Sa table
-/// est lue à `v`, sa première méthode (QueryInterface) dans la table, et
-/// cette méthode doit être du code de winlux lui-même. Aucune donnée d'un
+/// est lue à `v`, et ses trois premières méthodes (QueryInterface, AddRef,
+/// Release) doivent être du code de winlux lui-même. Aucune donnée d'un
 /// programme x86 ne contient d'adresse dans notre code (un objet x86 ou un
-/// mandataire P32 a une table de fonctions x86) ; toutes les lectures
-/// passent par `read_u64_checked`.
+/// mandataire P32 a une table de fonctions x86). Les trois méthodes sont
+/// exigées, pas la première seule : un petit bloc fraîchement alloué (la
+/// chaîne vide de GetThreadDescription) peut garder dans ses octets non
+/// écrits un reste de pointeur qui ressemble à une table, et Release, nulle
+/// dans ce reste, était alors appelée (#487). Toutes les lectures passent
+/// par `read_u64_checked`.
 fn runtime_com_object(v: u64) -> bool {
     if v == 0 {
         return false;
@@ -2634,12 +2665,9 @@ fn runtime_com_object(v: u64) -> bool {
     let Some(vt) = read_u64_checked(v) else {
         return false;
     };
-    let Some(qi) = read_u64_checked(vt) else {
-        return false;
-    };
     let start = std::ptr::addr_of!(__executable_start) as u64;
     let end = std::ptr::addr_of!(etext) as u64;
-    qi >= start && qi < end
+    (0..3).all(|i| read_u64_checked(vt.wrapping_add(8 * i)).is_some_and(|m| m >= start && m < end))
 }
 
 /// Objets du runtime qui servent aussi de handle, laissés passer par la
@@ -3507,5 +3535,18 @@ mod tests {
         };
         assert!(!runtime_com_object(page as u64));
         unsafe { libc::munmap(page, 4096) };
+    }
+
+    /// Reste d'une table dans un bloc réutilisé : QueryInterface semble à
+    /// nous, mais Release est nulle. Pas un objet du runtime (#487).
+    #[test]
+    fn reste_de_table_sans_release_n_est_pas_un_objet() {
+        let qi = garde_rend_valeur as *const () as usize as u64;
+        let table = Box::new([qi, qi, 0u64]);
+        let bloc = Box::new([&*table as *const _ as u64]);
+        assert!(!runtime_com_object(&*bloc as *const _ as u64));
+        let complete = Box::new([qi, qi, qi]);
+        let bloc = Box::new([&*complete as *const _ as u64]);
+        assert!(runtime_com_object(&*bloc as *const _ as u64));
     }
 }
