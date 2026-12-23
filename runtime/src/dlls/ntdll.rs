@@ -280,6 +280,78 @@ pub unsafe extern "win64" fn rtl_free_unicode_string(s: *mut u8) {
     }
 }
 
+/// `RtlDuplicateUnicodeString(Flags, Source, Destination)` : copie dans un
+/// tampon pris sur le tas du processus (libéré par RtlFreeUnicodeString).
+/// Flags : 1 = RTL_DUPLICATE_UNICODE_STRING_NULL_TERMINATE, 2 =
+/// RTL_DUPLICATE_UNICODE_STRING_ALLOCATE_NULL_STRING (documentation
+/// Microsoft Learn). Lanceur de Firefox (#407).
+pub unsafe extern "win64" fn rtl_duplicate_unicode_string(
+    flags: u32,
+    src: *const u8,
+    dst: *mut u8,
+) -> i32 {
+    if dst.is_null() || flags & !3 != 0 {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let len = if src.is_null() { 0 } else { ustr_len(src) };
+    if src.is_null() || len == 0 {
+        if flags & 2 == 0 {
+            ustr_set_len(dst, 0);
+            ustr_set_max(dst, 0);
+            ustr_set_buf(dst, std::ptr::null());
+            return STATUS_SUCCESS;
+        }
+    }
+    let term = flags & 1 != 0;
+    let max = len as usize + if term { 2 } else { 0 };
+    if max > u16::MAX as usize {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let p = crate::dlls::kernel32::heap_alloc(0, 0, max.max(2)) as *mut u16;
+    if p.is_null() {
+        return 0xC000_0017u32 as i32; // STATUS_NO_MEMORY
+    }
+    if len > 0 {
+        std::ptr::copy_nonoverlapping(ustr_buf_w(src), p, len as usize / 2);
+    }
+    if term {
+        *p.add(len as usize / 2) = 0;
+    }
+    ustr_set_len(dst, len);
+    ustr_set_max(dst, max as u16);
+    ustr_set_buf(dst, p as *const u8);
+    STATUS_SUCCESS
+}
+
+/// `LdrLoadDll(SearchPath, DllCharacteristics, DllName, DllHandle)` :
+/// charge une DLL comme LoadLibraryExW. Le lanceur de Firefox intercepte
+/// cette fonction de ntdll pour sa liste de DLL bloquées ; il lit la
+/// table d'exports et abandonne si elle manque (#407).
+pub unsafe extern "win64" fn ldr_load_dll(
+    _search_path: *const u16,
+    _characteristics: *const u32,
+    name: *const u8,
+    handle: *mut usize,
+) -> i32 {
+    if name.is_null() || handle.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let n = ustr_len(name) as usize / 2;
+    let buf = ustr_buf_w(name);
+    if buf.is_null() || n == 0 {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let mut w: Vec<u16> = std::slice::from_raw_parts(buf, n).to_vec();
+    w.push(0);
+    let h = crate::dlls::kernel32::load_library_ex_w(w.as_ptr(), 0, 0);
+    *handle = h;
+    if h == 0 {
+        0xC000_0135u32 as i32 // STATUS_DLL_NOT_FOUND
+    } else {
+        STATUS_SUCCESS
+    }
+}
+
 /// `RtlAnsiStringToUnicodeString` : convertit une ANSI_STRING en UNICODE_STRING.
 pub unsafe extern "win64" fn rtl_ansi_string_to_unicode_string(
     dst: *mut u8,
@@ -3034,6 +3106,8 @@ pub fn exports() -> crate::dlls::Exports {
         "RtlDisownModuleHeapAllocation" => fn rtl_disown_module_heap_allocation,
         "RtlReAllocateHeap" => fn rtl_reallocate_heap,
         "RtlInitUnicodeString" => fn rtl_init_unicode_string,
+        "RtlDuplicateUnicodeString" => fn rtl_duplicate_unicode_string,
+        "LdrLoadDll" => fn ldr_load_dll,
         "RtlFormatCurrentUserKeyPath" => fn rtl_format_current_user_key_path,
         "RtlRandomEx" => fn rtl_random_ex,
         // --- Rtl : strings ---
@@ -3996,6 +4070,44 @@ mod ouvertures_tests {
         assert_eq!(absent, STATUS_OBJECT_NAME_NOT_FOUND);
         assert_eq!(h2, 0);
         assert!(exports().contains_key("NtOpenMutant"));
+    }
+
+    /// #407 : le lanceur de Firefox cherche LdrLoadDll et
+    /// RtlDuplicateUnicodeString dans la table d'exports de ntdll.
+    #[test]
+    fn ldr_load_dll_et_copie_de_chaine_407() {
+        let e = exports();
+        assert!(e.contains_key("LdrLoadDll"));
+        assert!(e.contains_key("RtlDuplicateUnicodeString"));
+        unsafe {
+            let nom: Vec<u16> = "kernel32.dll".encode_utf16().chain([0]).collect();
+            let mut us = [0u8; 16];
+            rtl_init_unicode_string(us.as_mut_ptr(), nom.as_ptr());
+            let mut h = 0usize;
+            assert_eq!(
+                ldr_load_dll(std::ptr::null(), std::ptr::null(), us.as_ptr(), &mut h),
+                STATUS_SUCCESS
+            );
+            assert_ne!(h, 0);
+            let mut copie = [0u8; 16];
+            assert_eq!(
+                rtl_duplicate_unicode_string(1, us.as_ptr(), copie.as_mut_ptr()),
+                STATUS_SUCCESS
+            );
+            assert_eq!(ustr_len(copie.as_ptr()), 24);
+            assert_eq!(ustr_max(copie.as_ptr()), 26);
+            let b = ustr_buf_w(copie.as_ptr());
+            assert_eq!(*b.add(12), 0);
+            assert_eq!(std::slice::from_raw_parts(b, 12), &nom[..12]);
+            rtl_free_unicode_string(copie.as_mut_ptr());
+            assert_eq!(
+                rtl_duplicate_unicode_string(3, std::ptr::null(), copie.as_mut_ptr()),
+                STATUS_SUCCESS
+            );
+            assert_eq!(ustr_len(copie.as_ptr()), 0);
+            assert!(!ustr_buf(copie.as_ptr()).is_null());
+            rtl_free_unicode_string(copie.as_mut_ptr());
+        }
     }
 
     #[test]
