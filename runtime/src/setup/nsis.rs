@@ -2081,6 +2081,7 @@ pub fn install(
     for s in &skipped {
         inst.log.log(s);
     }
+    inst.adopt_untracked_files();
     inst.log.log(&format!("{name} {version} (NSIS) vers {dir}"));
     inst.manifest.name = name;
     inst.manifest.version = version;
