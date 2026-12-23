@@ -49,23 +49,38 @@ pub fn log_missing(label: &str, called: bool) {
     }
 }
 
-extern "win64" fn missing_called(info: *const Missing) -> u64 {
-    let label = unsafe { &(*info).label };
-    log_missing(label, true);
-    if std::env::var("WINLUX_MISSING").as_deref() == Ok("ignore") {
-        eprintln!("winlux: {label} non implémentée, appel ignoré (renvoie 0)");
-        return 0;
-    }
-    eprintln!(
+/// Écrit une ligne sur la sortie de diagnostic de Winlux, jamais dans la
+/// sortie d'erreur qu'un programme Windows a donnée à son enfant (#2515) :
+/// le parent la lirait comme une donnée, en page de code ANSI, d'où des
+/// accents illisibles (« appelÃ© ») dans la fenêtre d'erreur de Git GUI.
+fn diag(line: &str) {
+    crate::log::write_diag(format!("{line}\n").as_bytes());
+}
+
+/// Message d'un appel à une fonction absente, sur la sortie de diagnostic.
+pub(crate) fn report_missing(label: &str) {
+    diag(&format!(
         "\nwinlux: le programme a appelé {label}, qui n'est pas encore implémentée dans Winlux."
-    );
-    eprintln!(
+    ));
+    diag(&format!(
         "winlux: c'est noté dans le journal des fonctions manquantes ({}).",
         crate::paths::data_dir()
             .map(|d| d.join("manquants.log").display().to_string())
             .unwrap_or_default()
-    );
-    eprintln!("winlux: (WINLUX_MISSING=ignore permet de continuer en renvoyant 0, à vos risques)");
+    ));
+    diag("winlux: (WINLUX_MISSING=ignore permet de continuer en renvoyant 0, à vos risques)");
+}
+
+extern "win64" fn missing_called(info: *const Missing) -> u64 {
+    let label = unsafe { &(*info).label };
+    log_missing(label, true);
+    if std::env::var("WINLUX_MISSING").as_deref() == Ok("ignore") {
+        diag(&format!(
+            "winlux: {label} non implémentée, appel ignoré (renvoie 0)"
+        ));
+        return 0;
+    }
+    report_missing(label);
     crate::crash::record_failure("ENTRYPOINT_NOT_FOUND", &format!("fonction={label}"));
     crate::dlls::kernel32::flush_and_exit(0xC000_0139u32 as i32)
 }
@@ -104,7 +119,9 @@ pub fn getproc_stub(dll: &str, func: &str) -> Option<usize> {
     if let Some(&s) = m.get(&label) {
         return Some(s);
     }
-    eprintln!("winlux: GetProcAddress {label} absente : bouchon rendu (WINLUX_GETPROC_STUBS=1)");
+    diag(&format!(
+        "winlux: GetProcAddress {label} absente : bouchon rendu (WINLUX_GETPROC_STUBS=1)"
+    ));
     let stub = missing_stub(dll, func);
     m.insert(label, stub);
     Some(stub)
