@@ -82,7 +82,12 @@ fn check_account(cfg: &Config, user: &str, password: &[u8]) -> bool {
         // Compte du système installé : le mot de passe est celui de
         // /etc/shadow, vérifié par le relais root (winlux-root check).
         if stored == "shadow" {
-            return allowed && !password.is_empty() && system_password_ok(user, password);
+            // winlux-root lit une seule ligne : un « \n » en tête valait un
+            // mot de passe vide, accepté pour un compte sans mot de passe
+            // (connexion automatique, #1200).
+            let clean = !password.is_empty()
+                && !password.iter().any(|b| matches!(b, b'\n' | b'\r' | 0));
+            return allowed && clean && system_password_ok(user, password);
         }
         // Un compte sans mot de passe ne s'ouvre jamais à distance.
         let stored = stored.as_bytes();
@@ -416,6 +421,29 @@ mod tests {
         // Sans mot de passe : jamais à distance.
         assert!(!check_account(&cfg, "bob", b"nopass"));
         assert!(!check_account(&cfg, "bob", b""));
+        // Compte du système : saut de ligne ou NUL refusés avant le relais
+        // (sinon « \n » passait pour un mot de passe vide, #1200).
+        std::fs::write(dir.join("etc/winlux/users.conf"), "carol:root:shadow\n").unwrap();
+        let tool = dir.join("winlux-root");
+        std::fs::write(&tool, "#!/bin/sh\nIFS= read -r p; [ -z \"$p\" ]\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::env::set_var("WINLUX_ROOT_TOOL", &tool);
+        cfg.users = vec!["carol".into()];
+        assert!(system_password_ok("carol", b""), "faux relais : vide accepté");
+        assert!(!check_account(&cfg, "carol", b""));
+        assert!(!check_account(&cfg, "carol", b"\n"));
+        assert!(!check_account(&cfg, "carol", b"\r"));
+        assert!(!check_account(&cfg, "carol", b"\0"));
+        std::env::remove_var("WINLUX_ROOT_TOOL");
+        cfg.users = vec!["alice".into(), "bob".into()];
+        std::fs::write(
+            dir.join("etc/winlux/users.conf"),
+            "root:root:admin\nalice:user:s3cret\nbob:user:nopass\n",
+        )
+        .unwrap();
         std::fs::write(
             dir.join("etc/winlux/remote.conf"),
             "PORT=5901\nUSERS=alice, bob\nLEGACY_VNC=1\n",
