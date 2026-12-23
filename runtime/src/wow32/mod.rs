@@ -3367,8 +3367,7 @@ mod tests {
         assert_eq!(u64::from_le_bytes(fd[16..24].try_into().unwrap()), 5);
         assert_eq!(&fd[24..32], b"abc.txt\0");
         // Le ucrtbase garde ses noms suffixés, et _stat64 reste 64 bits.
-        assert!(override_for("ucrtbase.dll", "_stat")
-            .is_none_or(|(a, _)| a != f));
+        assert!(override_for("ucrtbase.dll", "_stat").is_none_or(|(a, _)| a != f));
         assert!(crate::dlls::crt_extra::msvcrt_x86_time32("_stat64").is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
