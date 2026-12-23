@@ -115,9 +115,30 @@ ok(order[0] == "release", "disque libéré avant wipefs")
 ok(len(parted) == 1 and "mklabel" in parted[0] and parted[0].count("mkpart") == 3, "table écrite en un seul parted")
 ok(layout["root"] == "/dev/sda3" and layout["esp"] == "/dev/sda2", "partitions attendues")
 
+# 4b. The reason follows the language chosen in the installer (Italian here),
+# even when the tool itself only speaks English.
+installer.tr._lang = "it_IT"
+io = "Error: Input/output error during write on /dev/sda"
+with mock.patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, ["parted"], stderr=io)):
+    try:
+        installer.run_disk_tool(["parted", "-s", "/dev/sda", "--", "mklabel", "gpt"], "/dev/sda")
+    except installer.DiskError as e:
+        text = str(e)
+        ok("non è riuscito" in text and "potrebbe essere danneggiato" in text, "raison en italien")
+        ok("Dettagli tecnici" in text and io in text, "message de l'outil rangé dans les détails techniques")
+with mock.patch("subprocess.run", side_effect=slow):
+    try:
+        installer.run_disk_tool(["parted"], "/dev/sda")
+    except installer.DiskError as e:
+        ok("non ha risposto in tempo" in str(e), "dépassement en italien")
+installer.tr._lang = "fr_FR"
+src = open(os.path.join(HERE, "winlux-installer.py"), encoding="utf-8").read()
+ok('os.environ["LANGUAGE"] = f"{tr._lang}:{tr._lang[:2]}"' in src, "outils lancés dans la langue choisie")
+
 # 5. Translations in the 6 languages.
 for key in ("btn_retry", "err_disk_timeout", "err_disk_failed", "err_disk_busy", "err_disk_in_use_hint",
-            "err_disk_kernel", "err_command_failed", "err_command_timeout"):
+            "err_disk_kernel", "err_command_failed", "err_command_timeout", "err_tool_details",
+            "err_disk_io_hint", "err_disk_ro_hint"):
     langs = [lang for lang, table in installer.TRANSLATIONS.items() if key in table]
     ok(len(langs) >= 6, f"{key} traduit ({len(langs)} langues)")
 

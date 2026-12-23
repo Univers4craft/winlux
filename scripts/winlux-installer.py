@@ -1709,6 +1709,9 @@ TRANSLATIONS = {
 
 EXTRA_TRANSLATIONS = {
     "fr_FR": {
+        "err_tool_details": "Détails techniques (message de l'outil) :",
+        "err_disk_io_hint": "Le disque a signalé une erreur de lecture ou d'écriture : il est peut-être abîmé. Essayez un autre disque, ou vérifiez son câble et son état (SMART), puis cliquez sur « Réessayer ».",
+        "err_disk_ro_hint": "Le disque est en lecture seule (protection matérielle, carte SD verrouillée ou disque en fin de vie) : Winlux ne peut pas y écrire.",
         "btn_retry": 'Réessayer',
         "err_disk_timeout": "Le disque {device} n'a pas répondu à temps : « {command} » tournait encore au bout de {seconds} secondes. Le disque est peut-être très lent, fatigué ou en train de réessayer des secteurs abîmés.",
         "err_disk_kernel": 'Derniers messages du système sur ce disque :',
@@ -1806,6 +1809,9 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Redimensionnement de Windows (peut prendre plusieurs minutes)...",
     },
     "en_US": {
+        "err_tool_details": "Technical details (message from the tool):",
+        "err_disk_io_hint": "The disk reported a read or write error: it may be damaged. Try another disk, or check its cable and health (SMART), then click \u201cTry again\u201d.",
+        "err_disk_ro_hint": "The disk is read-only (hardware protection, locked SD card or failing disk): Winlux cannot write to it.",
         "btn_retry": 'Try again',
         "err_disk_timeout": 'The disk {device} did not answer in time: “{command}” was still running after {seconds} seconds. The disk may be very slow, worn out or retrying damaged sectors.',
         "err_disk_kernel": 'Latest system messages about this disk:',
@@ -1903,6 +1909,9 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Resizing Windows (may take several minutes)...",
     },
     "de_DE": {
+        "err_tool_details": "Technische Details (Meldung des Werkzeugs):",
+        "err_disk_io_hint": "Der Datenträger hat einen Lese- oder Schreibfehler gemeldet: Er ist vielleicht beschädigt. Versuchen Sie einen anderen Datenträger oder prüfen Sie Kabel und Zustand (SMART) und klicken Sie dann auf \u201eErneut versuchen\u201c.",
+        "err_disk_ro_hint": "Der Datenträger ist schreibgeschützt (Hardwareschutz, gesperrte SD-Karte oder defekter Datenträger): Winlux kann nicht darauf schreiben.",
         "btn_retry": 'Erneut versuchen',
         "err_disk_timeout": 'Der Datenträger {device} hat nicht rechtzeitig geantwortet: „{command}“ lief nach {seconds} Sekunden noch. Der Datenträger ist vielleicht sehr langsam, verschlissen oder wiederholt beschädigte Sektoren.',
         "err_disk_kernel": 'Letzte Systemmeldungen zu diesem Datenträger:',
@@ -2000,6 +2009,9 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Windows wird verkleinert (kann einige Minuten dauern)...",
     },
     "es_ES": {
+        "err_tool_details": "Detalles técnicos (mensaje de la herramienta):",
+        "err_disk_io_hint": "El disco ha indicado un error de lectura o escritura: puede estar dañado. Pruebe otro disco o compruebe su cable y su estado (SMART) y pulse «Reintentar».",
+        "err_disk_ro_hint": "El disco es de solo lectura (protección física, tarjeta SD bloqueada o disco averiado): Winlux no puede escribir en él.",
         "btn_retry": 'Reintentar',
         "err_disk_timeout": 'El disco {device} no respondió a tiempo: «{command}» seguía en curso después de {seconds} segundos. Puede que el disco sea muy lento, esté desgastado o esté reintentando sectores dañados.',
         "err_disk_kernel": 'Últimos mensajes del sistema sobre este disco:',
@@ -2097,6 +2109,9 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Redimensionando Windows (puede tardar varios minutos)...",
     },
     "it_IT": {
+        "err_tool_details": "Dettagli tecnici (messaggio dello strumento):",
+        "err_disk_io_hint": "Il disco ha segnalato un errore di lettura o scrittura: potrebbe essere danneggiato. Prova un altro disco o controlla il cavo e lo stato (SMART), poi fai clic su «Riprova».",
+        "err_disk_ro_hint": "Il disco è di sola lettura (protezione hardware, scheda SD bloccata o disco guasto): Winlux non può scriverci.",
         "btn_retry": 'Riprova',
         "err_disk_timeout": 'Il disco {device} non ha risposto in tempo: «{command}» era ancora in corso dopo {seconds} secondi. Il disco potrebbe essere molto lento, usurato o stare ritentando settori danneggiati.',
         "err_disk_kernel": 'Ultimi messaggi di sistema su questo disco:',
@@ -2194,6 +2209,9 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Ridimensionamento di Windows (potrebbe richiedere diversi minuti)...",
     },
     "pt_BR": {
+        "err_tool_details": "Detalhes técnicos (mensagem da ferramenta):",
+        "err_disk_io_hint": "O disco informou um erro de leitura ou gravação: ele pode estar danificado. Tente outro disco ou verifique o cabo e o estado (SMART) e clique em \u201cTentar novamente\u201d.",
+        "err_disk_ro_hint": "O disco é somente leitura (proteção física, cartão SD travado ou disco com defeito): o Winlux não consegue gravar nele.",
         "btn_retry": 'Tentar novamente',
         "err_disk_timeout": 'O disco {device} não respondeu a tempo: “{command}” ainda estava em execução após {seconds} segundos. O disco pode estar muito lento, desgastado ou tentando novamente setores danificados.',
         "err_disk_kernel": 'Últimas mensagens do sistema sobre este disco:',
@@ -2692,6 +2710,15 @@ DISK_IN_USE = re.compile(r"unable to inform the kernel|being used|in use|busy|"
                          r"en cours d.utilisation|occupé|informer le noyau", re.IGNORECASE)
 
 
+DISK_REASONS = (
+    (DISK_IN_USE, "err_disk_in_use_hint"),
+    (re.compile(r"I/O error|Input/output|entrée/sortie|Ein-/Ausgabe|entrada/salida|ingresso/uscita",
+                re.IGNORECASE), "err_disk_io_hint"),
+    (re.compile(r"read-only|read only|lecture seule|schreibgeschützt|sólo lectura|solo lectura|"
+                r"sola lettura|somente leitura", re.IGNORECASE), "err_disk_ro_hint"),
+)
+
+
 class DiskError(RuntimeError):
     """Partitioning failure already worded for the error page."""
 
@@ -2723,10 +2750,12 @@ def run_disk_tool(argv, device, timeout=DISK_TOOL_TIMEOUT, stdin=None):
     except subprocess.CalledProcessError as e:
         output = ((e.stderr or "") + (e.stdout or "")).strip()
         message = tr("err_disk_failed", command=command, code=e.returncode)
+        for pattern, hint in DISK_REASONS:
+            if pattern.search(output):
+                message += "\n\n" + tr(hint)
+                break
         if output:
-            message += "\n\n" + output[-600:]
-        if DISK_IN_USE.search(output):
-            message += "\n\n" + tr("err_disk_in_use_hint")
+            message += "\n\n" + tr("err_tool_details") + "\n" + output[-600:]
         raise DiskError(message) from None
 
 
@@ -4092,6 +4121,10 @@ class InstallerApp(Gtk.Application):
         tr._lang = self.config["language"]
         # Modules du benchmark, des profils et du transfert : même langue que l'installateur.
         os.environ["WINLUX_LANG"] = tr._lang[:2]
+        # Disk tools (parted, wipefs, mkfs…) answer in the chosen language when
+        # their catalog is on the medium, English otherwise; our own sentence
+        # that explains the failure is always in the chosen language.
+        os.environ["LANGUAGE"] = f"{tr._lang}:{tr._lang[:2]}"
         steps = tr("steps")
         for i, lbl in enumerate(self.step_labels):
             if i < len(steps):
