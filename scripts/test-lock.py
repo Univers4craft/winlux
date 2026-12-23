@@ -130,6 +130,21 @@ assert lock["long_date"](day, "fr") == "samedi 31 octobre"
 assert lock["long_date"](day, "en") == "Saturday, October 31"
 assert lock["long_date"](day, "es") == "sábado, 31 de octubre"
 assert lock["long_date"](day, "de") == "Samstag, 31. Oktober"
+# Marqueur posé d'avance par un autre compte (#1301) : ni « déjà verrouillé »,
+# ni verrou empêché. Un autre compte = un autre euid vu par le module.
+os.environ.pop("DISPLAY", None)
+marker = lock["active_file"]()
+marker.parent.mkdir(parents=True, exist_ok=True)
+marker.write_text(f"{os.getpid()}\n")
+assert lock["is_locked"](), "marqueur à soi, pid vivant : verrouillé"
+real_geteuid = os.geteuid
+lock["is_locked"].__globals__["os"].geteuid = lambda: real_geteuid() + 1
+try:
+    assert not lock["is_locked"](), "marqueur d'un autre compte pris pour un verrou"
+    assert lock["claim_marker"](marker), "marqueur d'un autre compte : le verrou doit s'afficher quand même"
+finally:
+    lock["is_locked"].__globals__["os"].geteuid = real_geteuid
+marker.unlink()
 # Chaque texte de l'écran a ses trois traductions.
 assert all(len(row) == 3 and all(row) for row in lock["_TR"].values())
 print("OK: winlux-lock (compte, mot de passe crypt/Live, réglages, inactivité, réveil, état, langues)")

@@ -970,6 +970,11 @@ if test -n "$desktop_user"; then
     # /run/winlux/journal (0755). Avant, un journal 1777 aux fichiers 0666
     # laissait n'importe quel compte effacer ou falsifier les plantages
     # d'un autre, que winlux-report envoie sur GitHub.
+    # Marqueurs de verrouillage (un par écran) : dossier collant à root,
+    # créé ici, pour qu'aucun compte n'en soit propriétaire et ne puisse
+    # effacer ou remplacer les marqueurs des autres (#1301).
+    /bin/busybox rm -rf /run/winlux/lock
+    /bin/busybox mkdir -m 1777 /run/winlux/lock
     /bin/busybox mkdir -p /run/winlux/journal
     /bin/busybox chown 0:0 /run/winlux/journal
     /bin/busybox chmod 0755 /run/winlux/journal

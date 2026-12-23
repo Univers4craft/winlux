@@ -283,7 +283,21 @@ def power_request_pid():
     return pid
 
 
+def own_marker(marker):
+    """Marqueur posé par ce compte : un autre compte peut créer d'avance le
+    marqueur d'un écran qui n'est pas le sien (dossier partagé), pour faire
+    croire à un verrou déjà en place (#1301)."""
+    try:
+        info = os.lstat(marker)
+    except OSError:
+        return False
+    import stat as _stat
+    return _stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+
+
 def is_locked():
+    if not own_marker(active_file()):
+        return False
     try:
         pid = int(active_file().read_text().strip())
     except (OSError, ValueError):
@@ -1452,6 +1466,11 @@ def claim_marker(marker):
                 marker.unlink()
             except OSError:
                 pass
+            if os.path.lexists(marker) and not own_marker(marker):
+                # Marqueur d'un autre compte, inamovible (dossier collant) :
+                # le verrou s'affiche quand même, sans marqueur (#1301).
+                print(f"winlux-lock : marqueur étranger ignoré : {marker}", file=sys.stderr)
+                return True
             continue
         except OSError:
             # /run indisponible (tests) : on verrouille sans marqueur.
@@ -1474,7 +1493,8 @@ def lock_now(start="clock"):
     finally:
         for done in (shown_file(), marker):
             try:
-                done.unlink()
+                if own_marker(done):
+                    done.unlink()
             except OSError:
                 pass
     return 0
