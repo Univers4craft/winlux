@@ -202,6 +202,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Barre d'outils : taille d'image annoncée pour toute la bande ramenée à une case (HashMyFiles, CurrPorts ; Forgejo #1078).
 - [x] wow32 : GetProcAddress nomme la fonction introuvable sous WINLUX_TRACE (WinLister, Forgejo #1074).
 - [x] shell32 : SHGetKnownFolderItem ; l'analyse de WinDirStat aboutit (Forgejo #1095).
+- [x] DefWindowProc : WM_WINDOWPOSCHANGING demande les bornes par WM_GETMINMAXINFO ; la boîte de WinDirStat ne fait plus 1 pixel (Forgejo #1093).
 - [x] CI : installation MinGW bornée à 8 min par essai, trois essais, au lieu d'un job bloqué une heure par un miroir lent (Forgejo #1020).
 - [x] Tests ConnectEx refusé et TEB de la réserve : plus sensibles aux tests lancés en parallèle (Forgejo #1023, #1024).
 - [x] Test __dllonexit : vérifie qu'aucune de ses fonctions n'est dans la liste du processus, au lieu de sa longueur partagée (Forgejo #1012).
@@ -303,6 +304,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] test-installer-oobe : conseil mémoire testé avec une zram fixée, sans dépendre de l'hôte (Forgejo #1011, PR 300).
 - [x] VirtualProtect accepte les pages du tas (protections qui gardent l'écriture) au lieu de répondre ERROR_INVALID_ADDRESS : LibreOffice 26.8 rend exécutables les trampolines d'exceptions de son pont UNO (bloc obtenu par malloc) et ne plante plus en libérant une exception C++ (#315, Forgejo).
 - [x] ntdll : NtImpersonateAnonymousToken ; le courtier du bac à sable de Thunderbird et Firefox s'arrêtait (point d'arrêt, service_resolver.cc) faute de la trouver dans la table d'exports (#405, Forgejo).
+- [x] Son : deux cartes PCI que WirePlumber appelle toutes deux « Audio interne » sont distinguées par le nom de leur carte (« Audio interne (HDA Intel) », « Audio interne (Intel 82801AA-ICH) »), puis par un numéro, dans Paramètres > Son et le volet du volume. Rejoué en VM (HDA + AC97) avec les vraies listes de pactl (GitHub #3484).
 - [x] Fond « Winlux Aurore » animé, désactivé par défaut (Paramètres › Personnalisation › Arrière-plan) : `winlux-fond-anime` (Rust, 3,3 Mo) fait scintiller les étoiles et passer une étoile filante ; aucune image en plein écran, fenêtre agrandie, économiseur actif, écran éteint ou batterie ≤ 20 %, arrêt sur un autre fond ou sans compositeur. Mesuré par le banc 2 sur le PC Winlux de damien (120 s au repos, `mesure-fond-anime.sh`, Xorg + picom + xfdesktop + animation) : 3,241 % d'un cœur coupé, 5,022 % fond visible (surcoût ≈ 1,8 %, surtout dans Xorg), 3,407 % fond caché ; reconnu aussi par son contenu (copie wallpaper.bmp de l'installation) ; `test-fond-anime.py` (#3079).
 - [x] DLL intégrées : image PE construite à la première demande de son HMODULE, dans une case d'adresse fixe par DLL (ntdll et kernel32 d'avance pour le bac à sable de Chromium) ; programme vide x64 14,8 → 10,8 ms, premier pixel de la sonde x64 ~−3 ms, mémoire anonyme −1,5 Mo par programme (#3050).
 - [x] Vue des polices du registre : police déjà inscrite reconnue par ensembles au lieu d'un `format!` par paire police × valeur (quadratique) ; programme vide x64 user 8,4 → 7,8 ms avec 228 polices (#3091).
@@ -673,6 +675,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Sauvegarde ne renvoie plus à des points de restauration absents de Récupération (20/12/2026, #784) : le texte dit que chaque mise à jour garde un point de restauration et la version précédente, et que « Revenir en arrière » apparaît alors dans Système › Récupération. Test : `scripts/test-backup-page.py`.
 - [x] Français sans anglicismes : « superposition » (Graphismes, Jeux), « micrologiciel audio » (Son), « chargeur de démarrage GRUB » (installateur) (#820, `scripts/test-campaign.py`).
 - [x] Contrôle de compte annulé sans fausse erreur (20/12/2026, #786) : Annuler dans la fenêtre UAC (code 199) n’affiche plus « L’opération a échoué » ni « Échec de l’opération » dans les Paramètres, comme sous Windows. Test : `scripts/test-control.sh`, `scripts/test-campaign.py`.
+- [x] Paramètres › Écran : définition et échelle une seule fois (leurs menus), groupe « Mise à l’échelle et disposition » au lieu d’un second « Écran » (#803, `scripts/test-display-page-follow.py`).
 
 
 ---

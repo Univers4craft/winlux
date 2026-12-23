@@ -145,6 +145,7 @@ _TR = {
     "Écran principal": ("Main display", "Pantalla principal", "Hauptanzeige"),
     "écran intégré": ("built-in display", "pantalla integrada", "integrierte Anzeige"),
     "Définition de l’écran": ("Display resolution", "Resolución de pantalla", "Bildschirmauflösung"),
+    "Mise à l’échelle et disposition": ("Scale & layout", "Escala y diseño", "Skalierung und Anordnung"),
     "Fréquence d’actualisation": ("Refresh rate", "Frecuencia de actualización", "Bildwiederholfrequenz"),
     "Plus elle est élevée, plus les mouvements sont fluides (jeux, défilement).": ("The higher it is, the smoother motion looks (games, scrolling).", "Cuanto más alta, más fluidos son los movimientos (juegos, desplazamiento).", "Je höher, desto flüssiger wirken Bewegungen (Spiele, Bildlauf)."),
     "La nouvelle échelle s’applique complètement à la prochaine ouverture de session.": ("The new scale fully applies at the next sign-in.", "La nueva escala se aplica por completo en el próximo inicio de sesión.", "Die neue Skalierung gilt vollständig ab der nächsten Anmeldung."),
@@ -1390,6 +1391,30 @@ def device_label(device):
         if isinstance(value, str) and value.strip() and value.strip() not in ("(null)", "null"):
             return value.strip()
     return str(device.get("name") or "?")
+
+
+def distinct_labels(devices, label=None):
+    """Noms affichés d'une liste de sorties ou d'entrées : deux cartes PCI
+    s'appellent toutes deux « Audio interne » chez WirePlumber (#3484). Un nom
+    en double reçoit le nom de sa carte, puis un numéro s'il le faut."""
+    label = label or device_label
+    names = [label(d) for d in devices]
+    original = list(names)
+    for i, device in enumerate(devices):
+        if original.count(original[i]) < 2 or not names[i]:
+            continue
+        props = device.get("properties") or {}
+        for key in ("alsa.card_name", "device.product.name", "alsa.long_card_name"):
+            extra = str(props.get(key) or "").strip()
+            if extra and extra.lower() not in names[i].lower():
+                names[i] = f"{names[i]} ({extra})"
+                break
+    seen = {}
+    for i, name in enumerate(names):
+        seen[name] = seen.get(name, 0) + 1
+        if seen[name] > 1:
+            names[i] = f"{name} {seen[name]}"
+    return names
 
 
 def placeholder_device(device):
@@ -2709,7 +2734,7 @@ class ExtraPages:
             if not devices: continue
             self.section(_t(title))
             box = self.card()
-            items = [(d.get("name", ""), device_label(d)) for d in devices]
+            items = list(zip((d.get("name", "") for d in devices), distinct_labels(devices)))
             self.combo(box, _t("Haut-parleurs ou casque") if kind == "sink" else _t("Micro"), items, default,
                        lambda name, k=kind: run(["pactl", f"set-default-{k}", name]) and self.audio_refresh())
             device = next((d for d in devices if d.get("name") == default), devices[0])
@@ -3595,7 +3620,9 @@ class ExtraPages:
                        lambda value: display_set("primary", value))
         for n, name in enumerate(names, 1):
             if not name: continue
-            title = name if count > 1 else _t("Écran")
+            # Un seul écran : le groupe de Windows 11, pas un second « Écran »
+            # sous le titre de la page (#803).
+            title = name if count > 1 else _t("Mise à l’échelle et disposition")
             if status.get(f"display_{n}_internal") == "1": title += " · " + _t("écran intégré")
             self.section(title)
             box = self.card()

@@ -1932,7 +1932,8 @@ INSTALLER_WORDS = ("setup", "install", "installer", "installeur", "instalador", 
 
 
 def taskbar_on_left():
-    """Barre alignée à gauche (préférence système) et pas en capsule flottante (#732)."""
+    """Barre alignée à gauche et pas en capsule flottante (#732). L'alignement
+    du compte (ALIGN de taskbar.conf, #32) passe avant celui du système."""
     align = "left"
     try:
         for line in Path(os.environ.get("WINLUX_PREFERENCES", "/etc/winlux/preferences.conf")).read_text(encoding="utf-8").splitlines():
@@ -1943,6 +1944,7 @@ def taskbar_on_left():
     try:
         conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
         for line in conf.read_text(encoding="utf-8").splitlines():
+            if line.startswith("ALIGN=") and line[6:].strip() in ("left", "center"): align = line[6:].strip()
             if line.startswith("STYLE="): style = line.split("=", 1)[1].strip()
     except (OSError, UnicodeDecodeError):
         pass
