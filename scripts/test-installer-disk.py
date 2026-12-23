@@ -357,6 +357,11 @@ ok(installer.explain_error(rofs).startswith(installer.tr("err_disk_ro_hint")), "
 installer.INSTALL_DISK.clear()
 installer.tr._lang = "fr_FR"
 
+# 4m. Encrypted boot: only our prompt, the phrase through a pipe (#1258).
+live_init = open(os.path.join(HERE, "winlux-live-init.sh"), encoding="utf-8").read()
+ok("--key-file=-" in live_init and "--tries 1" not in live_init and "stty -echo" in live_init
+   and "Phrase secrète incorrecte" in live_init, "déverrouillage : invite Winlux seule, sans écho")
+
 # 5. Translations in the 6 languages.
 for key in ("btn_retry", "err_disk_timeout", "err_disk_failed", "err_disk_busy", "err_disk_in_use_hint",
             "err_disk_kernel", "err_command_failed", "err_command_timeout", "err_tool_details",
