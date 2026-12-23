@@ -135,10 +135,51 @@ installer.tr._lang = "fr_FR"
 src = open(os.path.join(HERE, "winlux-installer.py"), encoding="utf-8").read()
 ok('os.environ["LANGUAGE"] = f"{tr._lang}:{tr._lang[:2]}"' in src, "outils lancés dans la langue choisie")
 
+# 4c. A disk too small for the system is refused before anything is erased,
+# and a full disk during the copy is named as such (#1225).
+system = 3144456192  # live system of the 23/12/2026 ISO, measured with du
+need = installer.required_disk_bytes(system)
+ok(4 * 1024**3 < need < 8 * 1024**3, f"taille minimale raisonnable ({need // 1024**2} Mio)")
+ok(installer.required_disk_bytes(system, luks=True) > need, "le chiffrement demande la partition /boot en plus")
+ok(installer.required_disk_bytes(0) == 0, "taille inconnue : pas de refus")
+
+
+class Small:
+    config = {"luks_enabled": False}
+    system_size = system
+
+
+small = {"path": "/dev/sda", "size": 3 * 1024**3}
+large = {"path": "/dev/sda", "size": 8 * 1024**3}
+installer.tr._lang = "it_IT"
+text = installer.InstallerApp.disk_too_small_text(Small(), small)
+ok(text is not None and "troppo piccolo" in text and "non è stato cancellato nulla" in text,
+   "disque de 3 Go refusé, en italien")
+ok(installer.InstallerApp.disk_too_small_text(Small(), large) is None, "disque de 8 Go accepté")
+full = subprocess.CalledProcessError(1, ["cp", "-a", "/run/winlux/live/lower/.", "/target/"],
+                                     stderr="cp: error writing '/target/usr/lib/libz3.so.4': No space left on device\n")
+text = installer.command_failure_text(full)
+ok("Il disco è pieno" in text and "No space left" in text, "disque plein expliqué, détail de cp joint")
+installer.tr._lang = "fr_FR"
+with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout="3144456192\t/x\n")):
+    ok(installer.system_size_bytes(HERE) == 3144456192, "taille du système lue avec du")
+ok('stderr=subprocess.PIPE, text=True, errors="replace")' in src, "erreurs de cp gardées pour la page d'erreur")
+
+# 4d. Sizes in the chosen language (#1227).
+installer.tr._lang = "fr_FR"
+ok(installer.human_size(3 * 1024**3) == "3,0 Go", "taille en français : 3,0 Go")
+installer.tr._lang = "en_US"
+ok(installer.human_size(3 * 1024**3) == "3.0 GB", "taille en anglais : 3.0 GB")
+installer.tr._lang = "it_IT"
+ok(installer.human_size(5.7 * 1024**3) == "5,7 GB", "taille en italien : 5,7 GB")
+ok(installer.human_size(None) == "?", "taille inconnue")
+installer.tr._lang = "fr_FR"
+
 # 5. Translations in the 6 languages.
 for key in ("btn_retry", "err_disk_timeout", "err_disk_failed", "err_disk_busy", "err_disk_in_use_hint",
             "err_disk_kernel", "err_command_failed", "err_command_timeout", "err_tool_details",
-            "err_disk_io_hint", "err_disk_ro_hint"):
+            "err_disk_io_hint", "err_disk_ro_hint", "err_disk_too_small", "err_no_space_hint",
+            "error_subtitle_untouched", "error_subtitle_written", "step_failed"):
     langs = [lang for lang, table in installer.TRANSLATIONS.items() if key in table]
     ok(len(langs) >= 6, f"{key} traduit ({len(langs)} langues)")
 
@@ -158,8 +199,17 @@ if os.environ.get("DISPLAY") and "xvfb-run" in os.environ.get("XAUTHORITY", ""):
 
     def check():
         try:
+            app.disk_written = False
+            app.install_error("Le disque /dev/sda (3,0 Go) est trop petit pour Winlux.")
+            pump(0.3)
+            sub = app.done_sub.get_text()
+            ok("Rien n'a encore été écrit" in sub and "fermez l'installateur" not in sub,
+               "disque intact : la page le dit et ne demande pas de fermer")
+            ok(app.step_labels[-1].get_text().strip() == "14. Échec", "barre latérale : Échec, pas Terminé")
+            app.disk_written = True
             app.install_error("La commande « parted » a échoué (code 1).")
             pump(0.3)
+            ok("ne démarrera pas tant que" in app.done_sub.get_text(), "disque déjà écrit : la page le dit")
             ok(app.done_icon.get_text() == "✕", "page d'erreur : croix")
             ok(app.done_retry_btn.get_visible() and not app.done_reboot_btn.get_visible(),
                "page d'erreur : Réessayer visible, Redémarrer caché")
@@ -168,6 +218,7 @@ if os.environ.get("DISPLAY") and "xvfb-run" in os.environ.get("XAUTHORITY", ""):
             ok(installer.STEP_KEYS[app.current_step] == "summary", "Réessayer ramène au résumé")
             ok(app.done_icon.get_text() == "✓" and not app.done_retry_btn.get_visible(),
                "page de fin remise à neuf")
+            ok(app.step_labels[-1].get_text().strip() == "14. Terminé", "barre latérale remise à neuf")
         except Exception as exc:  # noqa: BLE001
             ok(False, f"exception : {exc}")
         finally:

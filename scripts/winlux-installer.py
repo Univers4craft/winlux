@@ -1709,6 +1709,11 @@ TRANSLATIONS = {
 
 EXTRA_TRANSLATIONS = {
     "fr_FR": {
+        "error_subtitle_untouched": "Winlux n'a pas pu être installé. Rien n'a encore été écrit sur le disque : corrigez la cause ci-dessous, puis réessayez.",
+        "error_subtitle_written": "Winlux n'a pas pu être installé. Le disque ne démarrera pas tant que l'installation n'aura pas réussi : réessayez, ou choisissez un autre disque.",
+        "step_failed": "Échec",
+        "err_disk_too_small": "Le disque {disk} ({size}) est trop petit pour Winlux : il faut au moins {need}. Choisissez un disque plus grand ; rien n'a été effacé.",
+        "err_no_space_hint": "Le disque est plein : il n'y a plus de place pour copier le système. Choisissez un disque ou une partition plus grande.",
         "err_tool_details": "Détails techniques (message de l'outil) :",
         "err_disk_io_hint": "Le disque a signalé une erreur de lecture ou d'écriture : il est peut-être abîmé. Essayez un autre disque, ou vérifiez son câble et son état (SMART), puis cliquez sur « Réessayer ».",
         "err_disk_ro_hint": "Le disque est en lecture seule (protection matérielle, carte SD verrouillée ou disque en fin de vie) : Winlux ne peut pas y écrire.",
@@ -1809,6 +1814,11 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Redimensionnement de Windows (peut prendre plusieurs minutes)...",
     },
     "en_US": {
+        "error_subtitle_untouched": "Winlux could not be installed. Nothing has been written to the disk yet: fix the cause below, then try again.",
+        "error_subtitle_written": "Winlux could not be installed. The disk will not start until an installation succeeds: try again, or choose another disk.",
+        "step_failed": "Failed",
+        "err_disk_too_small": "The disk {disk} ({size}) is too small for Winlux: it needs at least {need}. Choose a larger disk; nothing was erased.",
+        "err_no_space_hint": "The disk is full: there is no room left to copy the system. Choose a larger disk or partition.",
         "err_tool_details": "Technical details (message from the tool):",
         "err_disk_io_hint": "The disk reported a read or write error: it may be damaged. Try another disk, or check its cable and health (SMART), then click \u201cTry again\u201d.",
         "err_disk_ro_hint": "The disk is read-only (hardware protection, locked SD card or failing disk): Winlux cannot write to it.",
@@ -1909,6 +1919,11 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Resizing Windows (may take several minutes)...",
     },
     "de_DE": {
+        "error_subtitle_untouched": "Winlux konnte nicht installiert werden. Auf den Datenträger wurde noch nichts geschrieben: Beheben Sie die unten genannte Ursache und versuchen Sie es erneut.",
+        "error_subtitle_written": "Winlux konnte nicht installiert werden. Der Datenträger startet erst, wenn eine Installation gelingt: Versuchen Sie es erneut oder wählen Sie einen anderen Datenträger.",
+        "step_failed": "Fehlgeschlagen",
+        "err_disk_too_small": "Der Datenträger {disk} ({size}) ist zu klein für Winlux: Es werden mindestens {need} benötigt. Wählen Sie einen größeren Datenträger; es wurde nichts gelöscht.",
+        "err_no_space_hint": "Der Datenträger ist voll: Es ist kein Platz mehr, um das System zu kopieren. Wählen Sie einen größeren Datenträger oder eine größere Partition.",
         "err_tool_details": "Technische Details (Meldung des Werkzeugs):",
         "err_disk_io_hint": "Der Datenträger hat einen Lese- oder Schreibfehler gemeldet: Er ist vielleicht beschädigt. Versuchen Sie einen anderen Datenträger oder prüfen Sie Kabel und Zustand (SMART) und klicken Sie dann auf \u201eErneut versuchen\u201c.",
         "err_disk_ro_hint": "Der Datenträger ist schreibgeschützt (Hardwareschutz, gesperrte SD-Karte oder defekter Datenträger): Winlux kann nicht darauf schreiben.",
@@ -2009,6 +2024,11 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Windows wird verkleinert (kann einige Minuten dauern)...",
     },
     "es_ES": {
+        "error_subtitle_untouched": "No se pudo instalar Winlux. Todavía no se ha escrito nada en el disco: corrija la causa indicada abajo y vuelva a intentarlo.",
+        "error_subtitle_written": "No se pudo instalar Winlux. El disco no arrancará hasta que una instalación se complete: vuelva a intentarlo o elija otro disco.",
+        "step_failed": "Fallida",
+        "err_disk_too_small": "El disco {disk} ({size}) es demasiado pequeño para Winlux: se necesitan al menos {need}. Elija un disco más grande; no se ha borrado nada.",
+        "err_no_space_hint": "El disco está lleno: no queda espacio para copiar el sistema. Elija un disco o una partición más grande.",
         "err_tool_details": "Detalles técnicos (mensaje de la herramienta):",
         "err_disk_io_hint": "El disco ha indicado un error de lectura o escritura: puede estar dañado. Pruebe otro disco o compruebe su cable y su estado (SMART) y pulse «Reintentar».",
         "err_disk_ro_hint": "El disco es de solo lectura (protección física, tarjeta SD bloqueada o disco averiado): Winlux no puede escribir en él.",
@@ -2109,6 +2129,11 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Redimensionando Windows (puede tardar varios minutos)...",
     },
     "it_IT": {
+        "error_subtitle_untouched": "Impossibile installare Winlux. Sul disco non è ancora stato scritto nulla: risolvi la causa indicata sotto, poi riprova.",
+        "error_subtitle_written": "Impossibile installare Winlux. Il disco non si avvierà finché un'installazione non sarà riuscita: riprova oppure scegli un altro disco.",
+        "step_failed": "Non riuscita",
+        "err_disk_too_small": "Il disco {disk} ({size}) è troppo piccolo per Winlux: servono almeno {need}. Scegli un disco più grande; non è stato cancellato nulla.",
+        "err_no_space_hint": "Il disco è pieno: non c'è più spazio per copiare il sistema. Scegli un disco o una partizione più grande.",
         "err_tool_details": "Dettagli tecnici (messaggio dello strumento):",
         "err_disk_io_hint": "Il disco ha segnalato un errore di lettura o scrittura: potrebbe essere danneggiato. Prova un altro disco o controlla il cavo e lo stato (SMART), poi fai clic su «Riprova».",
         "err_disk_ro_hint": "Il disco è di sola lettura (protezione hardware, scheda SD bloccata o disco guasto): Winlux non può scriverci.",
@@ -2209,6 +2234,11 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Ridimensionamento di Windows (potrebbe richiedere diversi minuti)...",
     },
     "pt_BR": {
+        "error_subtitle_untouched": "Não foi possível instalar o Winlux. Nada foi gravado no disco ainda: corrija a causa indicada abaixo e tente novamente.",
+        "error_subtitle_written": "Não foi possível instalar o Winlux. O disco não vai iniciar até que uma instalação seja concluída: tente novamente ou escolha outro disco.",
+        "step_failed": "Falhou",
+        "err_disk_too_small": "O disco {disk} ({size}) é pequeno demais para o Winlux: são necessários pelo menos {need}. Escolha um disco maior; nada foi apagado.",
+        "err_no_space_hint": "O disco está cheio: não há mais espaço para copiar o sistema. Escolha um disco ou uma partição maior.",
         "err_tool_details": "Detalhes técnicos (mensagem da ferramenta):",
         "err_disk_io_hint": "O disco informou um erro de leitura ou gravação: ele pode estar danificado. Tente outro disco ou verifique o cabo e o estado (SMART) e clique em \u201cTentar novamente\u201d.",
         "err_disk_ro_hint": "O disco é somente leitura (proteção física, cartão SD travado ou disco com defeito): o Winlux não consegue gravar nele.",
@@ -2473,13 +2503,16 @@ def page_name(key):
 
 
 def human_size(size_bytes):
+    """A size in the installer's language: « 3,0 Go », « 3.0 GB », « 3,0 GB » (#1227)."""
     if size_bytes is None:
         return "?"
-    for unit in ("o", "Ko", "Mo", "Go", "To"):
-        if abs(size_bytes) < 1024:
-            return f"{size_bytes:.1f} {unit}"
+    lang = getattr(tr, "_lang", "fr_FR") or "fr_FR"
+    units = ("o", "Ko", "Mo", "Go", "To", "Po") if lang.startswith("fr") else ("B", "KB", "MB", "GB", "TB", "PB")
+    for unit in units:
+        if abs(size_bytes) < 1024 or unit == units[-1]:
+            text = f"{size_bytes:.1f}"
+            return f"{text if lang.startswith('en') else text.replace('.', ',')} {unit}"
         size_bytes /= 1024
-    return f"{size_bytes:.1f} Po"
 
 
 def live_medium_disk(mounts="/proc/self/mounts", sysfs="/sys"):
@@ -2702,7 +2735,45 @@ def command_failure_text(error):
         output = output.decode("utf-8", "replace")
     text = tr("err_command_failed", command=" ".join(map(str, error.cmd)), code=error.returncode)
     output = output.strip()
+    if NO_SPACE.search(output):
+        text += "\n\n" + tr("err_no_space_hint")
     return f"{text}\n\n{output[-600:]}" if output else text
+
+
+# cp, rsync and tar say so in the session's language (#1225).
+NO_SPACE = re.compile(r"No space left|Aucun espace disponible|Kein Platz|No queda espacio|"
+                      r"spazio sul dispositivo|Não há espaço", re.IGNORECASE)
+
+LIVE_ROOT = "/run/winlux/live/lower"
+# ext4 metadata, the boot partitions, the swap file and the first updates
+# come on top of the copied system.
+INSTALL_SPACE_MARGIN = 2 * 1024**3
+_system_size = {}
+_system_size_lock = threading.Lock()
+
+
+def system_size_bytes(live_root=LIVE_ROOT):
+    """Space the live system takes once copied; 0 when it cannot be measured."""
+    with _system_size_lock:
+        if live_root not in _system_size:
+            size = 0
+            if os.path.isdir(live_root):
+                try:
+                    out = subprocess.run(["du", "-s", "-x", "-B1", live_root], capture_output=True,
+                                         text=True, timeout=300).stdout
+                    size = int(out.split()[0])
+                except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+                    size = 0
+            _system_size[live_root] = size
+        return _system_size[live_root]
+
+
+def required_disk_bytes(system_size, luks=False):
+    """Smallest disk the full-disk install fits on; 0 when the system size is unknown."""
+    if not system_size:
+        return 0
+    boot = BOOT_PART_MIB * 1024**2 if luks else 0
+    return int(system_size * 1.1) + 515 * 1024**2 + boot + INSTALL_SPACE_MARGIN
 
 
 # parted and wipefs speak the session's language: English and French wordings.
@@ -3879,6 +3950,7 @@ class InstallerApp(Gtk.Application):
             self.disk_partitions[disk["path"]] = parts
             self.detected_os[disk["path"]] = detect_existing_os(parts)
         self.luks_supported = self.detect_luks_support()
+        self.system_size = system_size_bytes()
         self.detect_done = True
         GLib.idle_add(self.refresh_partition_page)
         GLib.idle_add(self.apply_answer_disk)
@@ -4008,7 +4080,7 @@ class InstallerApp(Gtk.Application):
         elif key == "disk":
             itype = self.config["install_type"]
             ok = self.config["disk"] is not None and (
-                itype == "full"
+                (itype == "full" and not self.disk_too_small_text(self.config["disk"]))
                 or (itype == "dualboot" and self.dualboot_target is not None)
                 or (itype == "manual" and self.manual_ready()))
         elif key == "import":
@@ -4855,9 +4927,17 @@ class InstallerApp(Gtk.Application):
                                   self.config["luks_enabled"], dualboot)
         self.partition_bar_after.set_data(disk["size"], segments)
         if itype == "full":
-            self.part_erase_warn.set_text(tr("part_erase_warn"))
+            self.part_erase_warn.set_text(self.disk_too_small_text(disk) or tr("part_erase_warn"))
         else:
             self.part_erase_warn.set_text("")
+
+    def disk_too_small_text(self, disk):
+        """Why the whole disk cannot hold Winlux, or None when it fits (#1225)."""
+        need = required_disk_bytes(getattr(self, "system_size", 0), self.config["luks_enabled"])
+        if need and disk["size"] < need:
+            return tr("err_disk_too_small", disk=disk["path"], size=human_size(disk["size"]),
+                      need=human_size(need))
+        return None
 
     @staticmethod
     def _reveal(box, visible):
@@ -5825,6 +5905,8 @@ class InstallerApp(Gtk.Application):
         self.done_retry_btn.hide()
         self.done_reboot_btn.set_no_show_all(False)
         self.done_reboot_btn.show()
+        steps = tr("steps")
+        self.step_labels[-1].set_text(f"  {len(self.step_labels)}. {steps[len(self.step_labels) - 1]}")
         self.current_step = step_index("summary")
         self.update_step()
 
@@ -5948,6 +6030,7 @@ class InstallerApp(Gtk.Application):
         self.install_thread.start()
 
     def run_installation(self):
+        self.disk_written = False
         disk = self.config["disk"]
         if not disk:
             self.install_error(tr("err_no_disk"))
@@ -5991,7 +6074,14 @@ class InstallerApp(Gtk.Application):
                 self.copy_live_boot_files(work)
             if self.config["luks_enabled"] and not initramfs_supports_luks(f"{work}/initramfs.gz"):
                 raise RuntimeError(tr("error_luks_initramfs"))
+            if self.config["install_type"] == "full" and not (iso_path and os.path.isfile(iso_path)):
+                # The answer file skips the disk page: check here, before erasing anything.
+                self.system_size = system_size_bytes(live_root)
+                too_small = self.disk_too_small_text(disk)
+                if too_small:
+                    raise DiskError(too_small)
             self.set_progress(0.05, tr("progress_partitioning"))
+            self.disk_written = True
             layout = self.prepare_disk(device)
             self.set_progress(0.12, tr("progress_formatting"))
             self.format_layout(layout)
@@ -6001,7 +6091,9 @@ class InstallerApp(Gtk.Application):
                 split_root = self.copy_from_iso(iso_path, work)
             else:
                 self.set_progress(0.20, tr("progress_copying"))
-                subprocess.run(["cp", "-a", f"{live_root}/.", f"{target}/"], check=True, timeout=1800)
+                # stderr kept so the error page can say why the copy stopped (#1225).
+                subprocess.run(["cp", "-a", f"{live_root}/.", f"{target}/"], check=True, timeout=1800,
+                               stderr=subprocess.PIPE, text=True, errors="replace")
                 split_root = True
             self.set_progress(0.70, tr("progress_kernel"))
             os.makedirs(f"{target}/boot", exist_ok=True)
@@ -7036,9 +7128,13 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
             self.done_reboot_btn.hide()
             self.done_retry_btn.show()
             self.done_title.set_text(tr("error_title"))
-            self.done_sub.set_text(f"{tr('error_subtitle')}\n\n{message}")
+            # What the page says matches what happened and its Retry button (#1226).
+            lead = tr("error_subtitle_written" if getattr(self, "disk_written", False)
+                      else "error_subtitle_untouched")
+            self.done_sub.set_text(f"{lead}\n\n{message}")
             self.current_step = step_index("done")
             self.update_step()
+            self.step_labels[-1].set_text(f"  {len(self.step_labels)}. {tr('step_failed')}")
         GLib.idle_add(do)
 
 
