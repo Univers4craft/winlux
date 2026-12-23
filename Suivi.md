@@ -187,11 +187,15 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] wow32: msvcrt.dll's unsuffixed _stat, _stati64, _findfirst and _findfirsti64 families use the 32-bit-time structures for 32-bit programs instead of overflowing them with the x64 forms (SuperTuxKart 32-bit) (#495).
+- [x] wow32: 32-bit OpenGL bridge. Every gl* function gets an x86 __stdcall entry point from our table generated from the public Khronos headers (scripts/gen-x86-gl-signatures.py, wow32/gl32.txt); wglGetProcAddress returns those entry points; shader source arrays, GLsync, mapped buffers, glGet*Pointerv and WGL extension strings have hand-written wrappers (#497).
+- [x] wow32: 32-bit programs can query their OpenGL context (glGetString with a copy under 4 GB, glGetError, glGetIntegerv, glGetFloatv, glGetBooleanv); the Minecraft launcher no longer stops on glGetString while probing the graphics card.
+- [x] Crash tests: one shared PROBE pipe, opened once and held by one test at a time; parallel runs no longer fail mots_de_pile_x86_lus_par_moitie (#1264)
 - [x] Release CI: apt-get step limited to 60 min, with HTTP timeouts and retries, so a slow mirror no longer runs into the 6 h job limit (#1256)
 - [x] Signaler un problème en mode clair : le contenu défilant garde le fond sombre de la fenêtre, texte blanc lisible (Forgejo #107, régression de la PR 56). Test : `test-report-hauteur.py` avec un gtk.css clair ; vérifié dans une VM installée.
 - [x] Signaler un problème : le contenu de la fenêtre défile et les boutons restent en bas ; la boîte d'un plantage mesurait 1 224 px, « Envoyer le rapport » sous le bord d'un écran 1080p ; `test-report-hauteur.py` sous Xvfb 1366×768 (#51).
 - [x] ntdll : LdrLoadDll et RtlDuplicateUnicodeString, cherchés par le lanceur de Firefox dans la table d'exports de ntdll (#407, Forgejo).
 - [x] Installateurs NSIS : FileOpen, FileWrite(Byte/UTF16LE/Word), FileRead(Byte/UTF16LE/Word), FileSeek et FileClose ouvrent et écrivent vraiment les fichiers (ils mettaient toujours l'erreur) ; la boucle de copie de Thunderbird s'arrêtait au premier dossier (#310, Forgejo).
+- [x] Close button: a Winlux program that still retrieves its messages is no longer reported as not responding when it asks for confirmation inside its own window (OpenTTD). The runtime dates $XDG_RUNTIME_DIR/winlux/pump-<pid> from GetMessage/PeekMessage; winlux-close-watch reads it (#513).
 - [x] 32-bit programs get CLSID_ShellLink through x86 proxies of IShellLinkW/A and IPersistFile: 32-bit installers (X-Moto, 0 A.D.) create their Start menu shortcuts (#1161)
 - [x] NSIS solid stream: only the data blocks the script reads again stay cached, until their last read; Battle for Wesnoth 1.18.8 installs in under 4 minutes instead of hours (#1197)
 - [x] NSIS 2 ANSI installers (Hedgewars 1.0.0): string codes 252-255 decoded, so $PROGRAMFILES and $INSTDIR are no longer a folder named þ (#1194)

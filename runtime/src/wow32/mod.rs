@@ -55,6 +55,7 @@ pub fn virtual_query_ex32(process: u32, addr: u32, info: u32, len: u32) -> u32 {
     kernel::virtual_query_ex(process, addr, info, len)
 }
 mod layout;
+mod opengl;
 mod seh;
 mod user;
 mod vulkan;
@@ -1701,6 +1702,7 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
                 .or_else(|| comdlg::override_for(&n, func))
                 .or_else(|| comctl::override_for(&n, func))
                 .or_else(|| vulkan::override_for(&n, func))
+                .or_else(|| opengl::override_for(&n, func))
         }? {
             crt::Override::Data(addr) => return Some(addr),
             crt::Override::Native { target, sig, fix } => (target, sig, fix),
