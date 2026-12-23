@@ -177,6 +177,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] 64-bit NSIS installers (AMD64 or ARM64 stub, Freeciv 3.2.1) are read with their wide block table instead of reporting a success that installs nothing (#1166)
 - [x] .gitattributes: Suivi.md, TODO.md and TRACKING.md merged with the union driver, so PRs that each add a line no longer conflict
 - [x] Inno Setup: first argument of a {code:Fn|a,b} parameter as fallback; Warzone 2100 installs to Program Files\Warzone 2100 (#1131)
 - [x] Test du volume en direct : la commande part sur le rapport -progress de ffmpeg, plus sur un délai fixe (Forgejo #1066).
