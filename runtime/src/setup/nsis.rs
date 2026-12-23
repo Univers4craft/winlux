@@ -195,11 +195,21 @@ struct Script {
     lang_table: usize,
     lang_id: u16,
     section_size: usize,
+    /// Décalage des champs qui suivent la table des blocs : 0 pour un
+    /// installateur 32 bits, 32 pour un installateur 64 bits, dont chaque
+    /// bloc commence par un décalage de 8 octets (#1166).
+    shift: usize,
 }
 
 impl Script {
     fn int(&self, off: usize) -> i32 {
         le_u32(&self.header, off).unwrap_or(0) as i32
+    }
+
+    /// Champ de l'en-tête après la table des blocs, désigné par sa position
+    /// dans l'en-tête d'un installateur 32 bits.
+    fn field(&self, off32: usize) -> i32 {
+        self.int(off32 + self.shift)
     }
 
     fn entry(&self, i: usize) -> Option<[i32; 7]> {
@@ -1582,13 +1592,11 @@ fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> 
             *method = Method::Deflate;
         }
     }
-    let mut blocks = [(0usize, 0usize); 8];
-    for (i, b) in blocks.iter_mut().enumerate() {
-        let off = le_u32(&header, 4 + 8 * i).unwrap_or(0) as usize;
-        let num = le_u32(&header, 8 + 8 * i).unwrap_or(0) as usize;
-        *b = (off, num);
-    }
-    if blocks[NB_PAGES].0 < 68
+    // Installateur 64 bits (Freeciv 3.2) : chaque bloc est un décalage de 8
+    // octets suivi d'un nombre de 4, et les champs suivants avancent de 32.
+    let wide = is_64bit_stub(&data[..fh]);
+    let (blocks, shift) = read_blocks(&header, wide)?;
+    if blocks[NB_PAGES].0 < 68 + shift
         || blocks[NB_ENTRIES].0 >= header.len()
         || blocks[NB_STRINGS].0 >= header.len()
     {
@@ -1611,7 +1619,7 @@ fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> 
         .checked_div(snum)
         .unwrap_or(24);
     // Table de langue : celle de l'utilisateur, sinon l'anglais, sinon la première.
-    let langtable_size = le_u32(&header, 100).unwrap_or(0) as usize;
+    let langtable_size = le_u32(&header, 100 + shift).unwrap_or(0) as usize;
     let (loff, lnum) = blocks[NB_LANGTABLES];
     let want = super::user_language();
     let ids: Vec<u16> = (0..lnum)
@@ -1636,6 +1644,7 @@ fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> 
         lang_table: pick * langtable_size,
         lang_id: ids.get(pick).copied().unwrap_or(0x0409),
         section_size,
+        shift,
     };
     Ok((script, data_src, fh))
 }
@@ -1776,11 +1785,11 @@ fn execute(
     let hsize = h.blocks[NB_PAGES].0;
     let dir_ptr = h.int(hsize - 20);
     let mut instdir = vm.path(dir_ptr);
-    let reg_key_ptr = h.int(72);
+    let reg_key_ptr = h.field(72);
     if reg_key_ptr > 0 {
-        let root = vm.hive(h.int(68));
+        let root = vm.hive(h.field(68));
         let key = super::reg_key(root, &vm.string(reg_key_ptr));
-        let name = vm.string(h.int(76));
+        let name = vm.string(h.field(76));
         if let Some((_, b)) = vm.reg_read_view(&key, &name) {
             let v = super::utf16_text(&b, true);
             if !v.is_empty() {
@@ -1790,7 +1799,7 @@ fn execute(
     }
     vm.vars[V_INSTDIR] = instdir;
     // .onInit
-    let on_init = h.int(108);
+    let on_init = h.field(108);
     if on_init >= 0 {
         match vm.run(on_init as i64) {
             Err(Stop::Quit) => {
@@ -1949,14 +1958,42 @@ fn read_in_view<T>(key: &str, view: &str, read: impl Fn(&str) -> Option<T>) -> O
     read(key)
 }
 
+/// Table des huit blocs de l'en-tête (décalage, nombre) et décalage des
+/// champs qui la suivent. En 64 bits, chaque décalage occupe 8 octets
+/// (#1166).
+fn read_blocks(header: &[u8], wide: bool) -> Result<([(usize, usize); 8], usize), String> {
+    let (stride, shift) = if wide { (12, 32) } else { (8, 0) };
+    let mut blocks = [(0usize, 0usize); 8];
+    for (i, b) in blocks.iter_mut().enumerate() {
+        let at = 4 + stride * i;
+        let off = le_u32(header, at).unwrap_or(0) as usize;
+        let num = le_u32(header, at + stride - 4).unwrap_or(0) as usize;
+        if wide && le_u32(header, at + 4).unwrap_or(0) != 0 {
+            return Err("format NSIS non pris en charge (en-tête 64 bits invraisemblable)".into());
+        }
+        *b = (off, num);
+    }
+    Ok((blocks, shift))
+}
+
+/// Machine (IMAGE_FILE_MACHINE_*) de l'exécutable de l'installateur.
+fn stub_machine(stub: &[u8]) -> Option<u16> {
+    let at = |o: usize, n: usize| stub.get(o..o + n);
+    let pe = at(0x3C, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)?;
+    if at(pe, 4) != Some(b"PE\0\0") {
+        return None;
+    }
+    at(pe + 4, 2).map(|b| u16::from_le_bytes([b[0], b[1]]))
+}
+
 /// Vrai si l'exécutable de l'installateur est un PE x86 (IMAGE_FILE_MACHINE_I386).
 fn is_x86_stub(stub: &[u8]) -> bool {
-    let at = |o: usize, n: usize| stub.get(o..o + n);
-    let Some(pe) = at(0x3C, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
-    else {
-        return false;
-    };
-    at(pe, 4) == Some(b"PE\0\0") && at(pe + 4, 2) == Some(&[0x4C, 0x01][..])
+    stub_machine(stub) == Some(0x014C)
+}
+
+/// Installateur 64 bits (AMD64 ou ARM64) : en-tête à blocs larges (#1166).
+fn is_64bit_stub(stub: &[u8]) -> bool {
+    matches!(stub_machine(stub), Some(0x8664 | 0xAA64))
 }
 
 /// Effet d'un System::Call sur la redirection WOW64 du système de
@@ -2180,6 +2217,49 @@ mod tests {
         assert_eq!(message_box_answer(4 | (7 << 21), false, jamais), 7);
         assert_eq!(message_box_answer(4, false, jamais), 6);
         assert_eq!(message_box_answer(0, false, jamais), 1);
+    }
+
+    #[test]
+    fn en_tete_d_un_installateur_64_bits_1166() {
+        // #1166 : blocs (décalage sur 8 octets, nombre sur 4), puis les
+        // champs, 32 octets plus loin qu'en 32 bits.
+        let blocs = [(332u64, 10u32), (972, 45), (739_332, 6569), (923_264, 0)];
+        let mut h = vec![0u8; 400];
+        for (i, (off, num)) in blocs.iter().enumerate() {
+            h[4 + 12 * i..12 + 12 * i].copy_from_slice(&off.to_le_bytes());
+            h[12 + 12 * i..16 + 12 * i].copy_from_slice(&num.to_le_bytes());
+        }
+        h[108 + 32..112 + 32].copy_from_slice(&6306i32.to_le_bytes()); // .onInit
+        let (b, shift) = read_blocks(&h, true).unwrap();
+        assert_eq!(b[NB_PAGES], (332, 10));
+        assert_eq!(b[NB_SECTIONS], (972, 45));
+        assert_eq!(b[NB_ENTRIES], (739_332, 6569));
+        assert_eq!(b[NB_STRINGS], (923_264, 0));
+        assert_eq!(shift, 32);
+        let script = Script {
+            header: h.clone(),
+            unicode: true,
+            blocks: b,
+            lang_table: 0,
+            lang_id: 0x0409,
+            section_size: 24,
+            shift,
+        };
+        assert_eq!(script.field(108), 6306);
+        // Lu en 32 bits, le même en-tête donnait des blocs faux : la moitié
+        // haute d'un décalage passait pour un nombre.
+        let (b32, s32) = read_blocks(&h, false).unwrap();
+        assert_eq!((b32[NB_PAGES], s32), ((332, 0), 0));
+        // Un décalage de plus de 4 Gio n'est pas un en-tête 64 bits.
+        h[8] = 1;
+        assert!(read_blocks(&h, true).is_err());
+        let mut pe = vec![0u8; 0x200];
+        pe[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        for (m, w) in [(0x8664u16, true), (0xAA64, true), (0x014C, false)] {
+            pe[0x84..0x86].copy_from_slice(&m.to_le_bytes());
+            assert_eq!(is_64bit_stub(&pe), w, "{m:#x}");
+        }
     }
 
     #[test]
