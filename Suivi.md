@@ -202,6 +202,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Barre d'outils : taille d'image annoncée pour toute la bande ramenée à une case (HashMyFiles, CurrPorts ; Forgejo #1078).
 - [x] wow32 : GetProcAddress nomme la fonction introuvable sous WINLUX_TRACE (WinLister, Forgejo #1074).
 - [x] shell32 : SHGetKnownFolderItem ; l'analyse de WinDirStat aboutit (Forgejo #1095).
+- [x] DefWindowProc : WM_WINDOWPOSCHANGING demande les bornes par WM_GETMINMAXINFO ; la boîte de WinDirStat ne fait plus 1 pixel (Forgejo #1093).
 - [x] CI : installation MinGW bornée à 8 min par essai, trois essais, au lieu d'un job bloqué une heure par un miroir lent (Forgejo #1020).
 - [x] Tests ConnectEx refusé et TEB de la réserve : plus sensibles aux tests lancés en parallèle (Forgejo #1023, #1024).
 - [x] Test __dllonexit : vérifie qu'aucune de ses fonctions n'est dans la liste du processus, au lieu de sa longueur partagée (Forgejo #1012).
