@@ -776,7 +776,7 @@ _TR = {
     'Historique et restauration': ('History and restore', 'Historial y restauración', 'Verlauf und Wiederherstellung'),
     'Jamais pendant une mise à jour ni pendant une partie (mode jeu).': ('Never during an update or a game (game mode).', 'Nunca durante una actualización ni durante una partida (modo juego).', 'Nie während eines Updates oder eines Spiels (Spielmodus).'),
     'La sauvegarde la plus récente est toujours gardée.': ('The most recent backup is always kept.', 'La copia más reciente siempre se conserva.', 'Die neueste Sicherung wird immer behalten.'),
-    'Les points de restauration du système (Récupération) protègent Winlux lui-même ; la sauvegarde protège vos fichiers.': ('System restore points (Recovery) protect Winlux itself; backup protects your files.', 'Los puntos de restauración del sistema (Recuperación) protegen Winlux; la copia de seguridad protege sus archivos.', 'Systemwiederherstellungspunkte (Wiederherstellung) schützen Winlux selbst; die Sicherung schützt Ihre Dateien.'),
+    'Avant chaque mise à jour, Winlux garde un point de restauration et la version précédente : « Revenir en arrière » apparaît alors dans Système › Récupération. La sauvegarde, elle, protège vos fichiers.': ('Before each update, Winlux keeps a restore point and the previous version: “Go back” then appears in System › Recovery. Backup protects your files.', 'Antes de cada actualización, Winlux guarda un punto de restauración y la versión anterior: «Volver» aparece entonces en Sistema › Recuperación. La copia de seguridad protege sus archivos.', 'Vor jedem Update behält Winlux einen Wiederherstellungspunkt und die vorherige Version: „Zurück“ erscheint dann unter System › Wiederherstellung. Die Sicherung schützt Ihre Dateien.'),
     'Libre sur la destination : {size}': ('Free on the destination: {size}', 'Libre en el destino: {size}', 'Frei auf dem Ziel: {size}'),
     'Ne plus utiliser cette destination': ('Stop using this destination', 'Dejar de usar este destino', 'Dieses Ziel nicht mehr verwenden'),
     'Nom de compte invalide.': ('Invalid account name.', 'Nombre de cuenta no válido.', 'Ungültiger Kontoname.'),
@@ -4281,7 +4281,8 @@ class ExtraPages:
                 self.row(box, backup_snapshot_date(name), button, _t("{count} fichiers").format(count=files))
             if len(snapshots) > 10:
                 self.hint(_t("{count} sauvegardes plus anciennes sont gardées sur la destination.").format(count=len(snapshots) - 10), box)
-        self.hint(_t("Les points de restauration du système (Récupération) protègent Winlux lui-même ; la sauvegarde protège vos fichiers."))
+        # Pas de liste de points dans Récupération : le texte dit ce qui existe (#784).
+        self.hint(_t("Avant chaque mise à jour, Winlux garde un point de restauration et la version précédente : « Revenir en arrière » apparaît alors dans Système › Récupération. La sauvegarde, elle, protège vos fichiers."))
 
     def backup_share_dialog(self):
         dialog = Gtk.Dialog(title=_t("Partage réseau"), transient_for=self, modal=True)
