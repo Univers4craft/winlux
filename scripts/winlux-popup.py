@@ -516,7 +516,9 @@ POPUP_CSS = Template("""
   #winlux-popup .card { background: $card; border: 1px solid $border; border-radius: 6px; }
   #winlux-popup switch { background: $trough; border: 1px solid $border; }
   #winlux-popup switch:checked { background: $accent; }
-  #winlux-popup switch slider { background: $fg; border: none; }
+  /* Curseur blanc comme dans Paramètres : sombre, il faisait croire l'interrupteur allumé (#836). */
+  #winlux-popup switch slider { background: #ffffff; border: 1px solid $border; }
+  #winlux-popup switch image { color: transparent; }
   #winlux-popup switch:checked slider { background: $on_accent; }
   #winlux-popup button.day { padding: 0; min-width: 40px; min-height: 40px; border-radius: 50%;
                              background: transparent; border: 1px solid transparent; }
