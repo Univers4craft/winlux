@@ -560,7 +560,13 @@ fn io_dispatcher(port: usize) {
         let mut key = 0usize;
         let mut overlapped: *mut std::ffi::c_void = std::ptr::null_mut();
         let ok = unsafe {
-            crate::dlls::kernel32::get_queued_completion_status(port, &mut bytes, &mut key, &mut overlapped, u32::MAX)
+            crate::dlls::kernel32::get_queued_completion_status(
+                port,
+                &mut bytes,
+                &mut key,
+                &mut overlapped,
+                u32::MAX,
+            )
         };
         if key == 0 {
             if ok == 0 && overlapped.is_null() {
@@ -568,14 +574,27 @@ fn io_dispatcher(port: usize) {
             }
             continue;
         }
-        let result = if ok != 0 { 0 } else { crate::dlls::kernel32::get_last_error() };
+        let result = if ok != 0 {
+            0
+        } else {
+            crate::dlls::kernel32::get_last_error()
+        };
         // La référence prise par StartThreadpoolIo passe au rappel.
         let io = unsafe { Arc::from_raw(key as *const Io) };
         io.flight.start();
         let ov = overlapped as usize;
         submit(Box::new(move || {
             let mut inst = Instance { _reserved: 0 };
-            unsafe { (io.callback)(&mut inst, io.context, ov, result, bytes as usize, key as *const Io) };
+            unsafe {
+                (io.callback)(
+                    &mut inst,
+                    io.context,
+                    ov,
+                    result,
+                    bytes as usize,
+                    key as *const Io,
+                )
+            };
             io.flight.finish();
         }));
     }
@@ -595,7 +614,11 @@ pub unsafe extern "win64" fn create_threadpool_io(
     if port == 0 {
         return std::ptr::null();
     }
-    let io = Arc::into_raw(Arc::new(Io { callback, context, flight: InFlight::default() }));
+    let io = Arc::into_raw(Arc::new(Io {
+        callback,
+        context,
+        flight: InFlight::default(),
+    }));
     if crate::dlls::kernel32::create_io_completion_port(file, port, io as usize, 0) == 0 {
         drop(Arc::from_raw(io));
         return std::ptr::null();

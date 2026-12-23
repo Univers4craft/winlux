@@ -14183,7 +14183,10 @@ mod tests {
         unsafe { tp::start_threadpool_io(io) };
         let r = unsafe { read_file(h, buf.as_mut_ptr(), 4, std::ptr::null_mut(), ov_addr) };
         assert_eq!(r, 0, "E/S en attente");
-        assert_eq!(unsafe { libc::write(fds[1], b"wxyz".as_ptr().cast(), 4) }, 4);
+        assert_eq!(
+            unsafe { libc::write(fds[1], b"wxyz".as_ptr().cast(), 4) },
+            4
+        );
         let debut = std::time::Instant::now();
         while lock(&TP_IO_RESULT).is_none() && debut.elapsed().as_secs() < 5 {
             std::thread::sleep(std::time::Duration::from_millis(10));
