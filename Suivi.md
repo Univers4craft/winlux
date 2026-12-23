@@ -187,6 +187,12 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] wow32: msvcrt.dll's unsuffixed _stat, _stati64, _findfirst and _findfirsti64 families use the 32-bit-time structures for 32-bit programs instead of overflowing them with the x64 forms (SuperTuxKart 32-bit) (#495).
+- [x] Updater: partial downloads of other versions (truncated, wrong size) are removed before the free-space check instead of piling up in /var/cache/winlux (#1337)
+- [x] A/B trial: with an account, an update is validated only once the user's session has held one minute, and a session dying before one minute counts as a failure, so an update whose desktop dies every 30 s is rolled back (#1283)
+- [x] First boot after an A/B update: cache-only dpkg triggers (MIME, applications) run in the background instead of 16 s of logo; 21.7 s → 5.5 s in a VM (#1268)
+- [x] A/B updates: an automatic return to the previous version is recorded again (failed version blocked, history, Settings notice); the shell fast path of `--boot` no longer skips it, so auto-update no longer reinstalls a version that broke the desktop (#1265)
+- [x] Updates: after an A/B rollback, Settings no longer offers to go back to the version already running; `--state`, `--list` and `--rollback` share one rule (a previous version is always older than the installed one), so the rejected version stays blocked (#1262)
+- [x] Updater: only a strictly newer version is offered or installed (`dpkg --compare-versions`); an older published release (GitHub v0.2.21 seen by a v0.2.22 PC) or a replayed old signed manifest is reported as up to date, and `winlux-ab prepare` refuses it (#1260)
 - [x] Release CI: apt-get step limited to 60 min, with HTTP timeouts and retries, so a slow mirror no longer runs into the 6 h job limit (#1256)
 - [x] Signaler un problème en mode clair : le contenu défilant garde le fond sombre de la fenêtre, texte blanc lisible (Forgejo #107, régression de la PR 56). Test : `test-report-hauteur.py` avec un gtk.css clair ; vérifié dans une VM installée.
 - [x] Signaler un problème : le contenu de la fenêtre défile et les boutons restent en bas ; la boîte d'un plantage mesurait 1 224 px, « Envoyer le rapport » sous le bord d'un écran 1080p ; `test-report-hauteur.py` sous Xvfb 1366×768 (#51).
