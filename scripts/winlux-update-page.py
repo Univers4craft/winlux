@@ -76,6 +76,7 @@ _TR = {
     "Reprise automatique le {date}.": ("They resume automatically on {date}.", "Se reanudan automáticamente el {date}.", "Sie werden am {date} automatisch fortgesetzt."),
     "Winlux {version} attend.": ("Winlux {version} is waiting.", "Winlux {version} está en espera.", "Winlux {version} wartet."),
     "Reprendre les mises à jour": ("Resume updates", "Reanudar actualizaciones", "Updates fortsetzen"),
+    "Winlux {failed} a été retiré à votre demande. Il ne s’installera plus tout seul.": ("Winlux {failed} was removed at your request. It will not install itself again.", "Winlux {failed} se retiró a petición suya. No volverá a instalarse solo.", "Winlux {failed} wurde auf Ihren Wunsch entfernt. Es wird nicht mehr automatisch installiert."),
     "Winlux {failed} a été retiré : le bureau n’a pas démarré. Il ne s’installera plus tout seul.": ("Winlux {failed} was removed: the desktop did not start. It will not install itself again.", "Winlux {failed} se retiró: el escritorio no arrancó. No volverá a instalarse solo.", "Winlux {failed} wurde entfernt: Der Desktop startete nicht. Es wird nicht mehr automatisch installiert."),
     "Nouveautés de la version {version}": ("What’s new in version {version}", "Novedades de la versión {version}", "Neu in Version {version}"),
     "Nouveautés de votre version ({version})": ("What’s new in your version ({version})", "Novedades de su versión ({version})", "Neu in Ihrer Version ({version})"),
@@ -746,6 +747,9 @@ class UpdatePanel:
         # Avis sous la carte
         note = ""
         if kind == "running": note = _t("Vous pouvez continuer à travailler. L’écran reste allumé jusqu’à la fin.")
+        elif state.get("rolled_failed") and state.get("rolled_reason") == "manual" and kind in ("uptodate", "never", "available"):
+            # Retour demandé par la personne : pas un échec du bureau.
+            note = _t("Winlux {failed} a été retiré à votre demande. Il ne s’installera plus tout seul.").format(failed=state["rolled_failed"])
         elif state.get("rolled_failed") and kind in ("uptodate", "never", "available"):
             note = _t("Winlux {failed} a été retiré : le bureau n’a pas démarré. Il ne s’installera plus tout seul.").format(failed=state["rolled_failed"])
         set_text(self.note, note)

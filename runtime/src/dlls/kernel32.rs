@@ -2577,6 +2577,14 @@ unsafe fn create_file_opened(
     }
     let p = crate::paths::to_linux(path);
     let existed = p.exists();
+    // CREATE_NEW sur un fichier existant : ERROR_FILE_EXISTS avant tout
+    // autre refus. NSIS extrait ses greffons ainsi et passe au suivant ;
+    // avec ERROR_SHARING_VIOLATION (DLL déjà chargée), il réessayait sans
+    // fin et l'installateur de 0 A.D. n'ouvrait jamais sa page (#1151).
+    if existed && creation == 1 {
+        crate::process::set_last_error(80);
+        return usize::MAX;
+    }
     // Fichier en lecture seule : refusé en écriture même pour root, comme
     // l'attribut FILE_ATTRIBUTE_READONLY de Windows.
     if want_write_access(access) {
@@ -6109,26 +6117,11 @@ fn critical_object(cs: usize) -> Option<Arc<MutexObject>> {
         .get(&cs)
         .cloned()
 }
+/// Après une prise : le fil courant tient la section.
+/// RTL_CRITICAL_SECTION x86 : 24 octets, champs de 4 octets.
 unsafe fn update_critical_fields(cs: *mut c_void, m: &MutexObject) {
-    let s = lock(&m.state);
-    let lock_count = if s.owner.is_some() { 0 } else { -1 };
-    let recursion = s.recursion.min(i32::MAX as usize) as i32;
-    let owner = s
-        .owner
-        .as_ref()
-        .map_or(0, |_| get_current_thread_id() as usize);
-    if crate::wow32::active() {
-        // RTL_CRITICAL_SECTION x86 : 24 octets, champs de 4 octets.
-        let p = cs as *mut u32;
-        p.add(1).write_unaligned(lock_count as u32);
-        p.add(2).write_unaligned(recursion as u32);
-        p.add(3).write_unaligned(owner as u32);
-        return;
-    }
-    let p = cs as *mut CriticalSection;
-    (*p).lock_count = lock_count;
-    (*p).recursion_count = recursion;
-    (*p).owning_thread = owner;
+    let depth = lock(&m.state).recursion;
+    write_critical_fields(cs, depth);
 }
 /// Remet à zéro une CRITICAL_SECTION (40 octets en 64 bits, 24 en x86 :
 /// écrire la forme 64 bits déborderait sur les données voisines).
@@ -6232,9 +6225,40 @@ pub unsafe extern "win64" fn leave_critical_section(cs: *mut c_void) {
         crate::process::set_last_error(87);
         return;
     };
-    if leave_mutex(&m) {
-        update_critical_fields(cs, &m);
+    // Les champs publics sont écrits tant que la section est encore tenue :
+    // une fois rendue, un autre fil peut la prendre, finir et réutiliser sa
+    // mémoire (souvent sur sa pile). Écrits après coup, ils écrasaient la
+    // trame qui l'occupait désormais, ici le cookie de pile de V8 (#639).
+    let depth = {
+        let s = lock(&m.state);
+        (s.owner.as_ref() == Some(&std::thread::current().id())).then_some(s.recursion)
+    };
+    if let Some(depth) = depth {
+        write_critical_fields(cs, depth.saturating_sub(1));
     }
+    let _ = leave_mutex(&m);
+}
+
+/// Champs publics d'une section tenue `depth` fois par le fil courant
+/// (0 : libre).
+unsafe fn write_critical_fields(cs: *mut c_void, depth: usize) {
+    let (lock_count, owner) = if depth == 0 {
+        (-1, 0)
+    } else {
+        (0, get_current_thread_id() as usize)
+    };
+    let recursion = depth.min(i32::MAX as usize) as i32;
+    if crate::wow32::active() {
+        let p = cs as *mut u32;
+        p.add(1).write_unaligned(lock_count as u32);
+        p.add(2).write_unaligned(recursion as u32);
+        p.add(3).write_unaligned(owner as u32);
+        return;
+    }
+    let p = cs as *mut CriticalSection;
+    (*p).lock_count = lock_count;
+    (*p).recursion_count = recursion;
+    (*p).owning_thread = owner;
 }
 pub unsafe extern "win64" fn delete_critical_section(cs: *mut c_void) {
     if cs.is_null() {
@@ -7805,6 +7829,11 @@ pub extern "win64" fn close_handle(handle: usize) -> i32 {
     // Jeton d'accès (OpenProcessToken) : partagé, rien à libérer. Chromium
     // (Electron) vérifie que sa fermeture réussit.
     if handle == crate::dlls::security::TOKEN_HANDLE {
+        return 1;
+    }
+    // Demande d'éveil de PowerCreateRequest (PowerSaveBlocker de Chromium,
+    // #1067).
+    if crate::dlls::powrprof::close_request(handle) {
         return 1;
     }
     if handle == 1
@@ -9738,6 +9767,27 @@ pub fn crash_mark_file_init() {
                 let _ = CRASH_MARK_FILE.set(path);
             }
         }
+    }
+}
+
+/// Remet les fichiers du code de sortie et de la marque de plantage dans
+/// l'environnement d'un exec qui continue ce même processus (relance x86 de
+/// wow32) : lus puis retirés au démarrage, ils manquaient au runtime relancé,
+/// et winlux-open prenait toute sortie volontaire d'un programme 32 bits
+/// pour un plantage (Steam et son code 42 de redémarrage, #1045).
+pub fn keep_exit_files_across_exec(cmd: &mut std::process::Command) {
+    use std::os::unix::ffi::OsStrExt;
+    if let Some(path) = EXIT_CODE_FILE.get() {
+        cmd.env(
+            "WINLUX_EXIT_CODE_FILE",
+            std::ffi::OsStr::from_bytes(path.as_bytes()),
+        );
+    }
+    if let Some(path) = CRASH_MARK_FILE.get() {
+        cmd.env(
+            "WINLUX_CRASH_MARK_FILE",
+            std::ffi::OsStr::from_bytes(path.as_bytes()),
+        );
     }
 }
 
@@ -15711,5 +15761,78 @@ mod tests_internal_avant_fin_2629 {
             lock(IO_OPERATIONS.get().unwrap()).remove(&key);
             close_handle(event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_section_rendue_639 {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    /// #639 : une fois LeaveCriticalSection rendue la section, le fil qui la
+    /// rendait n'écrit plus dans sa mémoire. Le fil qui attend la prend, la
+    /// supprime et réutilise la mémoire tout de suite, comme un objet de pile
+    /// détruit au retour d'une fonction ; la marque posée doit rester.
+    #[test]
+    fn la_memoire_d_une_section_rendue_n_est_plus_ecrite() {
+        init();
+        crate::process::init_thread();
+        const MARK: u8 = 0xA5;
+        for round in 0..3000 {
+            let mut mem = Box::new([0u8; 64]);
+            let cs = mem.as_mut_ptr() as usize;
+            unsafe { initialize_critical_section(cs as *mut c_void) };
+            unsafe { enter_critical_section(cs as *mut c_void) };
+            let go = Arc::new(AtomicBool::new(false));
+            let started = go.clone();
+            let releaser = std::thread::spawn(move || {
+                crate::process::init_thread();
+                unsafe { enter_critical_section(cs as *mut c_void) };
+                started.store(true, Ordering::Release);
+                unsafe { leave_critical_section(cs as *mut c_void) };
+            });
+            // Le fil d'aide attend la section : on la lui cède, puis on
+            // attend sa prise et on reprend la section après lui.
+            unsafe { leave_critical_section(cs as *mut c_void) };
+            while !go.load(Ordering::Acquire) {
+                std::hint::spin_loop();
+            }
+            unsafe { enter_critical_section(cs as *mut c_void) };
+            unsafe { leave_critical_section(cs as *mut c_void) };
+            unsafe { delete_critical_section(cs as *mut c_void) };
+            mem.fill(MARK);
+            releaser.join().unwrap();
+            assert!(
+                mem.iter().all(|&b| b == MARK),
+                "tour {round} : mémoire réécrite après la reprise : {:02x?}",
+                &mem[..24]
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_create_new_existant {
+    #[test]
+    fn create_new_sur_une_dll_chargee_dit_fichier_existant() {
+        // #1151 : NSIS extrait nsDialogs.dll avec CREATE_NEW alors qu'il l'a
+        // déjà chargée ; Windows répond ERROR_FILE_EXISTS, pas 32.
+        let _teb = crate::process::test_teb();
+        let dir = std::env::temp_dir().join(format!("winlux-create-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dll = dir.join("nsDialogs.dll");
+        std::fs::write(&dll, b"MZ").unwrap();
+        crate::image_lock::hold(&dll);
+        let h = unsafe {
+            super::create_file_opened(dll.to_str().unwrap(), 0x4000_0000, 0, 0, 1, 0x20, 0)
+        };
+        assert_eq!(h, usize::MAX);
+        assert_eq!(crate::process::last_error(), 80);
+        // CREATE_ALWAYS sur la même DLL reste refusé pour partage.
+        let h =
+            unsafe { super::create_file_opened(dll.to_str().unwrap(), 0x4000_0000, 0, 0, 2, 0, 0) };
+        assert_eq!(h, usize::MAX);
+        assert_eq!(crate::process::last_error(), 32);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

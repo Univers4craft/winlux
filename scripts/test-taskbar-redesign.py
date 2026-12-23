@@ -131,9 +131,13 @@ ok(".tasklist button:checked" in dark_css and "linear-gradient(#6a3df0,#6a3df0)"
    "repère de la fenêtre active à la couleur d'accent")
 ok("#XfcePanelWindow.xfce4-panel" not in dark_css, "style classique : pas de capsule")
 floating = personalize["panel_css"](True, "#6a3df0", True)
-ok("#XfcePanelWindow.xfce4-panel" in floating and "border-radius:16px / 11px 11px 14px 14px;" in floating
+ok("#XfcePanelWindow.xfce4-panel" in floating and "border-radius:10px;" in floating and " / " not in floating.split("#XfcePanelWindow.xfce4-panel", 1)[1].split("}", 1)[0]
    and "background-clip:padding-box" in floating and "border-color:transparent" in floating,
    "style flottant : capsule à coins arrondis détachée des bords par une marge transparente (#889)")
+wrapper = re.search(r"#XfcePanelWindowWrapper\.xfce4-panel \{([^}]*)\}", floating)
+ok(wrapper is not None and "border:none" in wrapper.group(1) and "inset 0 -1px 0" in wrapper.group(1)
+   and "transparent" not in wrapper.group(1),
+   "style flottant : greffons externes peints jusqu'en bas, bas de capsule continu (#70)")
 ok("panel_css(dark,accent,floating)" in (HERE / "winlux-personalize.py").read_text(), "le thème GTK du compte inclut la barre")
 taskbar = Path(os.environ["HOME"]) / ".config/winlux/taskbar.conf"
 taskbar.parent.mkdir(parents=True)
@@ -153,11 +157,12 @@ ok(not re.search(r"#[0-9a-fA-F]{3,6}\b|rgba?\(", re.sub(r"#XfcePanelWindowWrappe
 
 # ── 6. Migration d'une barre d'avant #703 ───────────────────────────────────
 config_source = (HERE / "winlux-native-config.py").read_text()
-migration = {"ET": ET, "Path": Path, "os": os}
+migration = {"ET": ET, "Path": Path, "os": os, "re": re}
 for node in ast.parse(config_source).body:
     if isinstance(node, ast.FunctionDef) and node.name in ("_plugin_command", "_set_genmon", "redesign_taskbar",
-                                                           "add_balance_edge", "drop_legacy_panel_css", "refresh_account_theme") \
-            or isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "LEGACY_PANEL_CSS" for t in node.targets):
+                                                           "add_balance_edge", "drop_legacy_panel_css", "refresh_account_theme",
+                                                           "served_periods") \
+            or isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("LEGACY_PANEL_CSS", "SERVED_PERIOD", "SERVED_KINDS") for t in node.targets):
         exec(compile(ast.Module([node], []), "winlux-native-config", "exec"), migration)
 old = """<?xml version="1.0" encoding="UTF-8"?><channel name="xfce4-panel" version="1.0">
 <property name="panels" type="array"><value type="int" value="1"/><property name="panel-1" type="empty">
@@ -179,6 +184,26 @@ panel_xml.write_text(old)
 (rc_folder / "genmon-6.rc").write_text("Command=/usr/bin/winlux-tray battery\nUpdatePeriod=10000\n")
 (rc_folder / "genmon-5.rc").write_text("Command=/usr/bin/winlux-tray audio\n")
 ok(migration["redesign_taskbar"](panel_xml, markers, rc_folder), "migration : ancienne barre réécrite")
+
+# Greffons servis (#381) : période longue, rafraîchis par le service sur changement.
+periods_xml, periods_rc = work / "periods.xml", work / "periods-rc"
+periods_rc.mkdir()
+periods_xml.write_text("""<?xml version="1.0" encoding="UTF-8"?><channel name="xfce4-panel" version="1.0"><property name="plugins" type="empty">
+<property name="plugin-9" type="string" value="genmon"><property name="command" type="string" value="/usr/bin/winlux-tray notifications"/><property name="update-period" type="int" value="5000"/></property>
+<property name="plugin-12" type="string" value="genmon"><property name="command" type="string" value="/usr/bin/winlux-tray osk"/><property name="update-period" type="int" value="120000"/></property>
+<property name="plugin-13" type="string" value="genmon"><property name="command" type="string" value="/usr/bin/winlux-tray balance"/></property>
+<property name="plugin-7" type="string" value="genmon"><property name="command" type="string" value="/usr/bin/winlux-clock"/><property name="update-period" type="int" value="2000"/></property>
+</property></channel>""")
+(periods_rc / "genmon-9.rc").write_text("Command=/usr/bin/winlux-tray notifications\nUpdatePeriod=5000\n")
+(periods_rc / "genmon-7.rc").write_text("Command=/usr/bin/winlux-clock\nUpdatePeriod=2000\n")
+ok(migration["served_periods"](periods_xml, periods_rc), "périodes : barre existante mise à jour (#381)")
+period_of = {item.get("name"): next((c.get("value") for c in item if c.get("name") == "update-period"), None)
+             for item in ET.parse(periods_xml).getroot().find("property")}
+ok(period_of == {"plugin-9": "60000", "plugin-12": "120000", "plugin-13": "60000", "plugin-7": "2000"},
+   f"périodes : 60 s pour les greffons servis, plus longue gardée, horloge intacte ({period_of})")
+ok("UpdatePeriod=60000" in (periods_rc / "genmon-9.rc").read_text()
+   and "UpdatePeriod=2000" in (periods_rc / "genmon-7.rc").read_text(), "périodes : fichiers genmon-N.rc suivis")
+ok(not migration["served_periods"](periods_xml, periods_rc), "périodes : rien à refaire au lancement suivant")
 ok(migration["add_balance_edge"](panel_xml, rc_folder) and "winlux-tray edge" in (rc_folder / "genmon-46.rc").read_text()
    and not migration["add_balance_edge"](panel_xml, rc_folder), "migration : repère 46 du bloc de droite posé une fois (#2467)")
 root = ET.parse(panel_xml).getroot()

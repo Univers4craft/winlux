@@ -217,9 +217,39 @@ pub extern "win64" fn SetThreadExecutionState(flags: u32) -> u32 {
 static NEXT_REQUEST: AtomicU32 = AtomicU32::new(1);
 const REQUEST_BASE: usize = 0x5057_0000;
 
+/// Demandes d'éveil ouvertes : CloseHandle doit les reconnaître (#1067).
+fn live_requests() -> &'static std::sync::Mutex<std::collections::HashSet<usize>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<usize>>> =
+        std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
 /// `PowerCreateRequest` : renvoie un handle de demande d'éveil.
 pub extern "win64" fn PowerCreateRequest(_reason: usize) -> usize {
-    REQUEST_BASE + NEXT_REQUEST.fetch_add(1, Ordering::Relaxed) as usize
+    let h = REQUEST_BASE + NEXT_REQUEST.fetch_add(1, Ordering::Relaxed) as usize;
+    live_requests()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(h);
+    h
+}
+
+/// `CloseHandle` sur une demande d'éveil : la libère, avec l'inhibition
+/// qu'elle tenait. Faux si `h` n'est pas une demande ouverte. Chromium
+/// (steamwebhelper de Steam) s'arrête net quand CloseHandle échoue sur le
+/// handle de son PowerSaveBlocker (#1067).
+pub fn close_request(h: usize) -> bool {
+    if !live_requests()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&h)
+    {
+        return false;
+    }
+    if let Some(key) = request_key(h) {
+        power::set_inhibit_at(&power::root(), &key, 0);
+    }
+    true
 }
 
 fn request_key(h: usize) -> Option<String> {
@@ -289,5 +319,21 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "PowerCreateRequest" => fn PowerCreateRequest,
         "PowerSetRequest" => fn PowerSetRequest,
         "PowerClearRequest" => fn PowerClearRequest,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #1067 : CloseHandle libère une demande d'éveil ouverte, une seule
+    /// fois, et refuse une valeur de la même plage jamais rendue.
+    #[test]
+    fn fermeture_d_une_demande_d_eveil() {
+        let h = PowerCreateRequest(0);
+        assert!(h > REQUEST_BASE);
+        assert_eq!(crate::dlls::kernel32::close_handle(h), 1);
+        assert!(!close_request(h));
+        assert!(!close_request(REQUEST_BASE + 0xfff0));
     }
 }

@@ -553,6 +553,22 @@ unsafe fn create_window_inner(
             }
         }
     });
+    // Cadre prévu dès la création : celui qu'AdjustWindowRectEx annonce.
+    // Une fenêtre encore cachée a ainsi la zone client qu'elle aura une
+    // fois affichée, comme sous Windows. Sans lui, GetClientRect rendait le
+    // rectangle entier jusqu'au premier affichage : l'installateur de
+    // SumatraPDF, qui place ses boutons avant de se montrer, les posait sous
+    // le bas de la fenêtre. Le cadre réel du gestionnaire le remplace à
+    // l'affichage (sync_frame).
+    if !child && !message_only {
+        if let Some(kind) = frame_kind(style, ex_style) {
+            let mut frame = None;
+            with_backend(|b| frame = b.frame_for_kind(kind));
+            if let Some(frame) = frame.filter(|f| *f != [0; 4]) {
+                gui::set_frame_keep_outer(hwnd, frame);
+            }
+        }
+    }
     // Visible des autres processus du compte (#1228) : le processus GPU de
     // Chromium reçoit ce HWND et ANGLE le vérifie par IsWindow.
     publish_shared(hwnd);
@@ -8143,6 +8159,49 @@ mod tests_messages {
     unsafe extern "win64" fn crochet_suivant(_code: i32, w: usize, _l: isize) -> isize {
         VUS.with(|v| v.borrow_mut().push((w, 0xFFFF)));
         0
+    }
+
+    /// Une fenêtre de premier niveau encore cachée a déjà la zone client
+    /// qu'AdjustWindowRectEx promet : l'installateur de SumatraPDF fixe sa
+    /// taille par ce calcul, place ses boutons d'après GetClientRect, puis
+    /// seulement se montre. La zone client valait le rectangle entier et
+    /// les boutons tombaient sous le bas de la fenêtre.
+    #[test]
+    fn zone_client_juste_avant_l_affichage() {
+        unsafe {
+            let frame = [2, 2, 39, 2];
+            gui::TEST_FRAME.with(|f| f.set(Some(frame)));
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            // WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN, cachée.
+            let style = 0x02C8_0000;
+            let hwnd = create_window_ex_w(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                style,
+                0,
+                0,
+                420,
+                340,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(hwnd, 0);
+            let mut want = Rect::from_size(0, 0, 420, 340);
+            assert_eq!(adjust_window_rect_ex(&mut want, style, 0, 0), 1);
+            assert_eq!(
+                set_window_pos(hwnd, 0, 0, 0, want.width(), want.height(), 0x216),
+                1
+            );
+            let mut client = Rect::default();
+            assert_eq!(get_client_rect(hwnd, &mut client), 1);
+            gui::TEST_FRAME.with(|f| f.set(None));
+            assert_eq!((client.width(), client.height()), (420, 340));
+            assert!(!gui::is_window_visible(hwnd));
+            gui::destroy_window(hwnd);
+        }
     }
 
     /// Une boîte possédée reste au-dessus de la fenêtre principale qui
