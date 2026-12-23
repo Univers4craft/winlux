@@ -1125,7 +1125,8 @@ impl<'a, 'b> Vm<'a, 'b> {
                     if self.in_plugins(&dll) && self.inst.is_some() && is_nsexec(&name, &func) {
                         Some(self.nsexec(&func))
                     } else if self.in_plugins(&dll) {
-                        let admin = crate::uac::level_of_file(self.stub) != crate::uac::Level::AsInvoker;
+                        let admin =
+                            crate::uac::level_of_file(self.stub) != crate::uac::Level::AsInvoker;
                         plugin_call(&name, &func, &mut self.stack, &lang, admin)
                     } else {
                         None
@@ -2189,7 +2190,14 @@ mod tests {
         plugin_call("UserInfo.dll", "GetAccountType", &mut stack, "fr", true).unwrap();
         assert_eq!(stack, vec!["base", "Admin"]);
         let mut stack = Vec::new();
-        plugin_call("UserInfo.dll", "GetOriginalAccountType", &mut stack, "fr", false).unwrap();
+        plugin_call(
+            "UserInfo.dll",
+            "GetOriginalAccountType",
+            &mut stack,
+            "fr",
+            false,
+        )
+        .unwrap();
         assert_eq!(stack, vec!["User"]);
     }
 
