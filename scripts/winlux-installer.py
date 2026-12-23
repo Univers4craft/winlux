@@ -1709,6 +1709,9 @@ TRANSLATIONS = {
 
 EXTRA_TRANSLATIONS = {
     "fr_FR": {
+        "btn_retry": 'Réessayer',
+        "err_command_failed": 'La commande « {command} » a échoué (code {code}).',
+        "err_command_timeout": "La commande « {command} » ne s'est pas terminée en {seconds} secondes.",
         "browser_title": 'Navigateur web',
         "browser_subtitle": "Winlux ne fournit ni n'impose aucun navigateur, dans l'esprit des règles européennes sur le choix du navigateur. Celui que vous choisissez est téléchargé sur le site officiel de son éditeur, vérifié et installé au premier démarrage (connexion Internet requise).",
         "browser_later": 'Choisir plus tard (Paramètres > Navigateurs)',
@@ -1798,6 +1801,9 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Redimensionnement de Windows (peut prendre plusieurs minutes)...",
     },
     "en_US": {
+        "btn_retry": 'Try again',
+        "err_command_failed": 'The command “{command}” failed (code {code}).',
+        "err_command_timeout": 'The command “{command}” did not finish within {seconds} seconds.',
         "browser_title": 'Web browser',
         "browser_subtitle": "Winlux neither ships nor imposes any browser, in the spirit of the European rules on browser choice. The one you choose is downloaded from its publisher's official website, checked and installed at first startup (Internet connection required).",
         "browser_later": 'Choose later (Settings > Browsers)',
@@ -1887,6 +1893,9 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Resizing Windows (may take several minutes)...",
     },
     "de_DE": {
+        "btn_retry": 'Erneut versuchen',
+        "err_command_failed": 'Der Befehl „{command}“ ist fehlgeschlagen (Code {code}).',
+        "err_command_timeout": 'Der Befehl „{command}“ wurde nicht innerhalb von {seconds} Sekunden beendet.',
         "browser_title": "Webbrowser",
         "browser_subtitle": "Winlux liefert und erzwingt keinen Browser, im Sinne der europäischen Regeln zur Browserwahl. Der gewählte Browser wird beim ersten Start von der offiziellen Website des Herstellers heruntergeladen, geprüft und installiert (Internetverbindung erforderlich).",
         "browser_later": "Später auswählen (Einstellungen > Browser)",
@@ -1976,6 +1985,9 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Windows wird verkleinert (kann einige Minuten dauern)...",
     },
     "es_ES": {
+        "btn_retry": 'Reintentar',
+        "err_command_failed": 'El comando «{command}» ha fallado (código {code}).',
+        "err_command_timeout": 'El comando «{command}» no terminó en {seconds} segundos.',
         "browser_title": "Navegador web",
         "browser_subtitle": "Winlux no incluye ni impone ningún navegador, en el espíritu de las normas europeas sobre la elección del navegador. El que elija se descarga del sitio oficial de su editor, se comprueba y se instala en el primer arranque (se requiere conexión a Internet).",
         "browser_later": "Elegir más tarde (Configuración > Navegadores)",
@@ -2065,6 +2077,9 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Redimensionando Windows (puede tardar varios minutos)...",
     },
     "it_IT": {
+        "btn_retry": 'Riprova',
+        "err_command_failed": 'Il comando «{command}» non è riuscito (codice {code}).',
+        "err_command_timeout": 'Il comando «{command}» non è terminato entro {seconds} secondi.',
         "browser_title": "Browser web",
         "browser_subtitle": "Winlux non include né impone alcun browser, nello spirito delle norme europee sulla scelta del browser. Quello scelto viene scaricato dal sito ufficiale del suo editore, verificato e installato al primo avvio (connessione Internet richiesta).",
         "browser_later": "Scegli più tardi (Impostazioni > Browser)",
@@ -2154,6 +2169,9 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Ridimensionamento di Windows (potrebbe richiedere diversi minuti)...",
     },
     "pt_BR": {
+        "btn_retry": 'Tentar novamente',
+        "err_command_failed": 'O comando “{command}” falhou (código {code}).',
+        "err_command_timeout": 'O comando “{command}” não terminou em {seconds} segundos.',
         "browser_title": "Navegador web",
         "browser_subtitle": "O Winlux não inclui nem impõe nenhum navegador, no espírito das regras europeias sobre a escolha do navegador. O que você escolher é baixado do site oficial do editor, verificado e instalado na primeira inicialização (conexão com a Internet necessária).",
         "browser_later": "Escolher depois (Configurações > Navegadores)",
@@ -2621,6 +2639,16 @@ def reread_partitions(device):
     subprocess.run(["partprobe", device], check=True, timeout=30)
     if shutil.which("udevadm"):
         subprocess.run(["udevadm", "settle"], timeout=30)
+
+
+def command_failure_text(error):
+    """A failed command, in the installer's language, with the tool's own reason."""
+    output = error.stderr or error.output or ""
+    if isinstance(output, bytes):
+        output = output.decode("utf-8", "replace")
+    text = tr("err_command_failed", command=" ".join(map(str, error.cmd)), code=error.returncode)
+    output = output.strip()
+    return f"{text}\n\n{output[-600:]}" if output else text
 
 
 def blkid_value(path, tag):
@@ -5604,6 +5632,14 @@ class InstallerApp(Gtk.Application):
         reboot_btn.connect("clicked", self.on_reboot)
         self.done_reboot_btn = reboot_btn
         btn_box.pack_start(reboot_btn, False, False, 0)
+        # Shown only after a failure: back to the summary, from where
+        # « Installer » starts again from scratch (nothing kept from the try).
+        retry_btn = Gtk.Button(label=tr("btn_retry"))
+        retry_btn.get_style_context().add_class("btn-primary")
+        retry_btn.connect("clicked", self.on_retry_install)
+        retry_btn.set_no_show_all(True)
+        self.done_retry_btn = retry_btn
+        btn_box.pack_start(retry_btn, False, False, 0)
         close_btn = Gtk.Button(label=tr("btn_close"))
         close_btn.get_style_context().add_class("btn-secondary")
         close_btn.connect("clicked", lambda _: self.quit())
@@ -5615,6 +5651,20 @@ class InstallerApp(Gtk.Application):
         notice.set_margin_top(24)
         box.pack_start(notice, False, False, 0)
         self.pages.add_named(box, page_name("done"))
+
+    def on_retry_install(self, _btn):
+        """Error page → summary: the install starts over once « Installer » is pressed."""
+        self.done_icon.set_text("✓")
+        style = self.done_icon.get_style_context()
+        style.remove_class("error-icon")
+        style.add_class("success-icon")
+        self.done_title.set_text(tr("done_title"))
+        self.done_sub.set_text(tr("done_subtitle"))
+        self.done_retry_btn.hide()
+        self.done_reboot_btn.set_no_show_all(False)
+        self.done_reboot_btn.show()
+        self.current_step = step_index("summary")
+        self.update_step()
 
     def on_reboot(self, _btn):
         try:
@@ -5813,7 +5863,12 @@ class InstallerApp(Gtk.Application):
             self.finalize_target()
         except subprocess.CalledProcessError as e:
             self.release_target()
-            self.install_error(f"{tr('error_title')} : {' '.join(map(str, e.cmd[:2]))} ({e.returncode})")
+            self.install_error(command_failure_text(e))
+            return
+        except subprocess.TimeoutExpired as e:
+            self.release_target()
+            self.install_error(tr("err_command_timeout", command=" ".join(map(str, e.cmd)),
+                                  seconds=int(e.timeout or 0)))
             return
         except Exception as e:
             self.release_target()
@@ -6817,6 +6872,7 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
             style.add_class("error-icon")
             self.done_reboot_btn.set_no_show_all(True)
             self.done_reboot_btn.hide()
+            self.done_retry_btn.show()
             self.done_title.set_text(tr("error_title"))
             self.done_sub.set_text(f"{tr('error_subtitle')}\n\n{message}")
             self.current_step = step_index("done")
