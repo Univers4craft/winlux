@@ -700,6 +700,41 @@ def refresh_desktop_caches_later(version, marker, log=RUN / "desktop-caches.log"
         print(f"Caches du bureau non relancés : {error}", file=sys.stderr)
         return False
 
+# Déclencheurs dpkg qui ne refont que des caches (MIME, applications,
+# icônes, pages de manuel) : l'emplacement B les a déjà refaits
+# (winlux-ab refresh_caches), le système peut démarrer sans les attendre.
+DEFERRABLE_TRIGGERS = {"shared-mime-info", "desktop-file-utils", "hicolor-icon-theme", "man-db", "mailcap"}
+
+def triggers_only():
+    """Vrai si dpkg n'attend que des déclencheurs de DEFERRABLE_TRIGGERS :
+    aucun paquet à moitié installé ou configuré (#1268)."""
+    try:
+        output = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Status} ${binary:Package}\n"],
+                                capture_output=True, text=True).stdout
+    except OSError:
+        return False
+    pending = []
+    for line in output.splitlines():
+        status, _, package = line.partition(" ")
+        if status in ("installed", "not-installed", "config-files", "triggers-awaited"): continue
+        if status != "triggers-pending": return False
+        pending.append(package.split(":")[0])
+    return bool(pending) and all(name in DEFERRABLE_TRIGGERS for name in pending)
+
+def run_triggers_later(log=RUN / "dpkg-triggers.log"):
+    """dpkg --triggers-only --pending en basse priorité, après le bureau."""
+    command = ["dpkg", "--triggers-only", "--pending"]
+    if shutil.which("ionice"): command = ["ionice", "-c", "3"] + command
+    if shutil.which("nice"): command = ["nice", "-n", "19"] + command
+    try:
+        with open(log, "ab") as output:
+            subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True,
+                             env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
+        return True
+    except OSError as error:
+        print(f"Déclencheurs dpkg non relancés en fond : {error}", file=sys.stderr)
+        return False
+
 def timed(label, started):
     """Durée de chaque étape dans boot-update.log (temps de démarrage)."""
     print(f"{label} : {time.monotonic() - started:.1f} s", file=sys.stderr, flush=True)
@@ -835,6 +870,12 @@ def main():
             # dpkg --audit sort en erreur dès qu'il a quelque chose à signaler :
             # une installation inachevée se termine ici, sans bloquer le démarrage.
             audit = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True).stdout.strip()
+            if audit and triggers_only():
+                # Après une mise à jour A/B (#1268) : seuls les caches MIME et
+                # applications attendent, déjà refaits dans l'emplacement B.
+                # 16 s de logo au premier démarrage : ils passent en fond.
+                deferred = run_triggers_later()
+                audit = "" if deferred else audit
             if audit:
                 subprocess.run(["dpkg", "--configure", "-a"])
                 audit = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True).stdout.strip()
