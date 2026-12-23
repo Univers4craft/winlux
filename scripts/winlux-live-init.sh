@@ -2,7 +2,15 @@
 # Small initramfs: load storage drivers, then enter the real disk/live root.
 export PATH=/bin
 B=/bin/busybox
-fail() { echo "Winlux boot: $*" >&2; exec "$B" sh; }
+# Échec du démarrage : un shell root seulement avec winlux.debug=1 (#235).
+# Sinon le message reste à l'écran : /newroot peut déjà être monté en
+# écriture, un shell ici donnait tout le disque à qui était devant.
+fail() {
+    echo "Winlux boot: $*" >&2
+    if "$B" grep -qw 'winlux.debug=1' /proc/cmdline 2>/dev/null; then exec "$B" sh; fi
+    echo 'Winlux ne peut pas démarrer. Redémarrez ; si cela revient, utilisez la clé de secours Winlux.' >&2
+    while :; do "$B" sleep 3600; done
+}
 "$B" mount -t proc proc /proc
 "$B" mount -t sysfs sysfs /sys
 "$B" mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
@@ -91,17 +99,30 @@ if test -n "$root_device"; then
             "$B" mount --bind "/$directory" "/newroot/$directory" || fail "recovery mount failed: $directory"
         done
         "$B" mount -t tmpfs -o mode=0755 tmpfs /newroot/run || fail 'recovery runtime mount failed'
+        # Le menu de secours ne s'interrompt pas (Ctrl+C ne mène plus à la
+        # console ci-dessous) ; quand il se termine, la machine redémarre.
+        # Sans lui (ancienne installation), la console demande winlux.debug=1
+        # (#235) : elle donnait root sur le disque installé à qui était devant.
+        trap '' INT QUIT TSTP
         if test -f /newroot/usr/share/winlux/winlux-recovery.sh; then
             "$B" chroot /newroot /bin/sh /usr/share/winlux/winlux-recovery.sh
+            "$B" sync
+            "$B" reboot -f
         fi
+        debug=0
+        "$B" grep -qw 'winlux.debug=1' /proc/cmdline && debug=1
         while :; do
             echo
-            echo 'Winlux - secours : 1 restaurer la mise à jour précédente, 2 console, 3 redémarrer'
+            if test "$debug" = 1; then
+                echo 'Winlux - secours : 1 restaurer la mise à jour précédente, 2 console, 3 redémarrer'
+            else
+                echo 'Winlux - secours : 1 restaurer la mise à jour précédente, 3 redémarrer'
+            fi
             printf '> '
-            read -r choice || choice=2
+            read -r choice || choice=3
             case "$choice" in
                 1) "$B" chroot /newroot /bin/busybox sh /usr/bin/winlux-update --rollback && echo 'Restauration terminée. Redémarrez avec 3.' || echo 'Restauration impossible.' ;;
-                2) echo 'Racine installée : /newroot. Tapez exit pour revenir au menu.'; "$B" sh ;;
+                2) test "$debug" = 1 && { echo 'Racine installée : /newroot. Tapez exit pour revenir au menu.'; "$B" sh; } ;;
                 3) "$B" sync; "$B" reboot -f ;;
             esac
         done

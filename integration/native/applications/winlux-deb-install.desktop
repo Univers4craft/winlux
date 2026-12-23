@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Installer un paquet
+Name[en]=Install a package
+Name[es]=Instalar un paquete
+Name[de]=Paket installieren
+Comment=Installer un paquet .deb téléchargé, après confirmation
+Comment[en]=Install a downloaded .deb package, after confirmation
+Comment[es]=Instalar un paquete .deb descargado, tras confirmación
+Comment[de]=Ein heruntergeladenes .deb-Paket nach Bestätigung installieren
+Exec=/usr/bin/winlux-deb-install %f
+Icon=package-x-generic
+StartupWMClass=winlux-deb-install
+Terminal=false
+NoDisplay=true
+MimeType=application/vnd.debian.binary-package;application/x-deb;
+Categories=System;
