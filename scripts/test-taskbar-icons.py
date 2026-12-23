@@ -111,7 +111,7 @@ def run(alignment, temp, problems):
         path.write_text(text, encoding="utf-8")
     env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(config),
                XDG_CACHE_HOME=str(home / ".cache"), XDG_DATA_HOME=str(home / ".local/share"))
-    script = ("openbox & sleep 1; xfce4-panel --disable-wm-check & sleep 2; "
+    script = ("unset SESSION_MANAGER DESKTOP_AUTOSTART_ID; openbox --sm-disable & sleep 1; xfce4-panel --disable-wm-check & sleep 2; "
               + " ".join(f"{sys.executable} -B {Path(__file__).resolve()} window & sleep 0.5;" for _ in range(3))
               + " wait")
     process = subprocess.Popen(["dbus-run-session", "--", "sh", "-c", script], env=env,

@@ -136,7 +136,7 @@ def real_panel():
     panel_env = dict(env, HOME=str(home), XDG_CONFIG_HOME=str(config), XDG_CACHE_HOME=str(home / ".cache"),
                      XDG_DATA_HOME=str(home / ".local/share"))
     process = subprocess.Popen(["dbus-run-session", "--", "sh", "-c",
-                                "openbox & sleep 1; xfce4-panel --disable-wm-check & wait"],
+                                "unset SESSION_MANAGER DESKTOP_AUTOSTART_ID; openbox --sm-disable & sleep 1; xfce4-panel --disable-wm-check & wait"],
                                env=panel_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                start_new_session=True)
     try:

@@ -95,7 +95,7 @@ else:
         env = {**os.environ, "DISPLAY": display}
         try:
             time.sleep(1.5)
-            wm = subprocess.Popen(["openbox", "--config-file", str(config)], env=env,
+            wm = subprocess.Popen(["openbox", "--sm-disable", "--config-file", str(config)], env=env,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(1.5)
             subprocess.run(["xdotool", "mousemove", "900", "200"], env=env, check=True)

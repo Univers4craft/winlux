@@ -131,7 +131,7 @@ def boot(home, label, problems):
                XDG_DATA_HOME=str(home / ".local/share"), WINLUX_TRAY_DIR=str(home / "tray"), WINLUX_LANG="fr",
                WINLUX_BALANCE_LOG=str(home / "balance.log"), WINLUX_TRAY_PROGRAM=str(home / "bin/winlux-tray"))
     process = subprocess.Popen(["dbus-run-session", "--", "sh", "-c",
-                                "openbox & sleep 1; xfce4-panel --disable-wm-check & echo go; wait"],
+                                "unset SESSION_MANAGER DESKTOP_AUTOSTART_ID; openbox --sm-disable & sleep 1; xfce4-panel --disable-wm-check & echo go; wait"],
                                env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, text=True)
     samples = []
     try:

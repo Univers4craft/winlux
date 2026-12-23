@@ -144,7 +144,7 @@ def main():
         (lost / "xfce4-panel").write_text('#!/bin/sh\nif test "$1" = -r; then exec /usr/bin/xfce4-panel -q; fi\n'
                                           'exec /usr/bin/xfce4-panel "$@"\n', encoding="utf-8")
         (lost / "xfce4-panel").chmod(0o755)
-        script = (f"openbox & sleep 1; xfce4-panel --disable-wm-check & "
+        script = (f"unset SESSION_MANAGER DESKTOP_AUTOSTART_ID; openbox --sm-disable & sleep 1; xfce4-panel --disable-wm-check & "
                   f"while read action < '{fifo}'; do path=$PATH; case $action in perdue-*) path='{lost}':$PATH ;; esac; "
                   f"PATH=$path sh '{directory}/winlux-control.sh' \"${{action#perdue-}}\" >/dev/null 2>&1; "
                   f"xfconf-query -c xfce4-panel -p /panels/panel-1/plugin-ids > \"{temp}/ordre-$action\"; done")

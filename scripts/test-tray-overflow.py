@@ -138,7 +138,7 @@ else:
         env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"), XDG_CACHE_HOME=str(home / ".cache"),
                    WINLUX_TRAY_DIR=str(home / "tray"), WINLUX_LANG="fr")
         notify, tray_script = HERE / "winlux-notify-icon.py", HERE / "winlux-tray.py"
-        script = f"""openbox & sleep 1; xfce4-panel --disable-wm-check & sleep 3
+        script = f"""unset SESSION_MANAGER DESKTOP_AUTOSTART_ID; openbox --sm-disable & sleep 1; xfce4-panel --disable-wm-check & sleep 3
 ( printf 'set\\tk1\\t/opt/apps/putty.exe\\tPuTTY\\t1\\n'; sleep 10; printf 'menu\\tk1\\n'; sleep 30 ) | {sys.executable} -B {notify} >/dev/null 2>&1 &
 ( printf 'set\\tk2\\tC:\\\\Programmes\\\\FileZilla.exe\\tFileZilla\\t1\\n'; sleep 30 ) | {sys.executable} -B {notify} >/dev/null 2>&1 &
 sleep 5

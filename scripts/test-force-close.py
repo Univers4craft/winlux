@@ -252,7 +252,7 @@ def display_checks(temp):
     env = dict(os.environ, WINLUX_CLOSE_WATCH_DELAY="1.5", WINLUX_FORCE_CLOSE_GRACE="1", XDG_RUNTIME_DIR=str(temp))
 
     def start_openbox(answer):
-        return subprocess.Popen(["openbox", "--config-file", str(rc)], env=dict(env, WINLUX_FORCE_CLOSE_ANSWER=answer),
+        return subprocess.Popen(["openbox", "--sm-disable", "--config-file", str(rc)], env=dict(env, WINLUX_FORCE_CLOSE_ANSWER=answer),
                                 stdout=open(log, "a"), stderr=subprocess.STDOUT)
 
     def launch(mode):
