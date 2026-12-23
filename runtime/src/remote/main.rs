@@ -85,8 +85,8 @@ fn check_account(cfg: &Config, user: &str, password: &[u8]) -> bool {
             // winlux-root lit une seule ligne : un « \n » en tête valait un
             // mot de passe vide, accepté pour un compte sans mot de passe
             // (connexion automatique, #1200).
-            let clean = !password.is_empty()
-                && !password.iter().any(|b| matches!(b, b'\n' | b'\r' | 0));
+            let clean =
+                !password.is_empty() && !password.iter().any(|b| matches!(b, b'\n' | b'\r' | 0));
             return allowed && clean && system_password_ok(user, password);
         }
         // Un compte sans mot de passe ne s'ouvre jamais à distance.
@@ -432,7 +432,10 @@ mod tests {
         }
         std::env::set_var("WINLUX_ROOT_TOOL", &tool);
         cfg.users = vec!["carol".into()];
-        assert!(system_password_ok("carol", b""), "faux relais : vide accepté");
+        assert!(
+            system_password_ok("carol", b""),
+            "faux relais : vide accepté"
+        );
         assert!(!check_account(&cfg, "carol", b""));
         assert!(!check_account(&cfg, "carol", b"\n"));
         assert!(!check_account(&cfg, "carol", b"\r"));
