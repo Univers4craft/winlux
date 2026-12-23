@@ -186,6 +186,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Release CI: fastest Ubuntu mirror chosen before apt (Azure kept as fallback), and .deb files kept between runs with actions/cache (#1329)
 - [x] wow32: msvcrt.dll's unsuffixed _stat, _stati64, _findfirst and _findfirsti64 families use the 32-bit-time structures for 32-bit programs instead of overflowing them with the x64 forms (SuperTuxKart 32-bit) (#495).
 - [x] Release CI: apt-get step limited to 60 min, with HTTP timeouts and retries, so a slow mirror no longer runs into the 6 h job limit (#1256)
 - [x] Signaler un problème en mode clair : le contenu défilant garde le fond sombre de la fenêtre, texte blanc lisible (Forgejo #107, régression de la PR 56). Test : `test-report-hauteur.py` avec un gtk.css clair ; vérifié dans une VM installée.
