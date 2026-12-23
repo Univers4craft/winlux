@@ -101,6 +101,14 @@ enum Data<'a> {
         cached: usize,
         /// Redécompressions depuis le début du flux (mesure, tests).
         restarts: u32,
+        /// Lectures encore attendues de chaque position, comptées dans le
+        /// script (EW_EXTRACTFILE). Vide : tous les petits fichiers sont
+        /// gardés. Rempli : seuls ceux qui seront relus le sont, jusqu'à
+        /// leur dernière lecture. Wesnoth relit 428 fichiers partagés dans
+        /// un flux de 700 Mo : le cache plein de fichiers lus une seule fois
+        /// faisait redécompresser le flux depuis le début à chaque relecture
+        /// (#1197).
+        wanted: std::collections::HashMap<u32, u32>,
     },
     /// Blocs séparés : `[taille | bit 31 compressé][données]`.
     Blocks { raw: &'a [u8], method: Method },
@@ -141,8 +149,22 @@ impl<'a> Data<'a> {
                 cache,
                 cached,
                 restarts,
+                wanted,
             } => {
-                if let Some(hit) = cache.get(&offset) {
+                // Lectures restantes après celle-ci (None : script non compté).
+                let left = if wanted.is_empty() {
+                    None
+                } else {
+                    let n = wanted.entry(offset).or_insert(1);
+                    *n = n.saturating_sub(1);
+                    Some(*n)
+                };
+                if left == Some(0) {
+                    if let Some(hit) = cache.remove(&offset) {
+                        *cached -= hit.len();
+                        return Ok(hit);
+                    }
+                } else if let Some(hit) = cache.get(&offset) {
                     return Ok(hit.clone());
                 }
                 let target = *base + offset as u64;
@@ -171,7 +193,11 @@ impl<'a> Data<'a> {
                     return Err(bad("fichier tronqué"));
                 }
                 *pos += 4 + size as u64;
-                if size <= SOLID_CACHE_FILE && *cached + size <= SOLID_CACHE_TOTAL {
+                let keep = match left {
+                    None => size <= SOLID_CACHE_FILE,
+                    Some(n) => n > 0,
+                };
+                if keep && *cached + size <= SOLID_CACHE_TOTAL {
                     *cached += size;
                     cache.insert(offset, out.clone());
                 }
@@ -195,11 +221,24 @@ struct Script {
     lang_table: usize,
     lang_id: u16,
     section_size: usize,
+    /// Décalage des champs qui suivent la table des blocs : 0 pour un
+    /// installateur 32 bits, 32 pour un installateur 64 bits, dont chaque
+    /// bloc commence par un décalage de 8 octets (#1166).
+    shift: usize,
+    /// Chaînes ANSI de NSIS 2 : codes 255 (langue), 254 (dossier), 253
+    /// (variable) et 252 (échappement) au lieu de 1 à 4 (#1194).
+    nsis2: bool,
 }
 
 impl Script {
     fn int(&self, off: usize) -> i32 {
         le_u32(&self.header, off).unwrap_or(0) as i32
+    }
+
+    /// Champ de l'en-tête après la table des blocs, désigné par sa position
+    /// dans l'en-tête d'un installateur 32 bits.
+    fn field(&self, off32: usize) -> i32 {
+        self.int(off32 + self.shift)
     }
 
     fn entry(&self, i: usize) -> Option<[i32; 7]> {
@@ -219,6 +258,17 @@ impl Script {
     fn lang_offset(&self, index: i32) -> i32 {
         let (tab_off, _) = self.blocks[NB_LANGTABLES];
         self.int(tab_off + self.lang_table + 10 + 4 * index as usize)
+    }
+
+    /// Code spécial d'une unité de chaîne, ramené à la numérotation de
+    /// NSIS 3 : 1 langue, 2 dossier, 3 variable, 4 échappement ; 0 pour un
+    /// caractère ordinaire.
+    fn code(&self, c: u16) -> u16 {
+        match (self.nsis2, c) {
+            (false, 1..=4) => c,
+            (true, 252..=255) => 256 - c,
+            _ => 0,
+        }
     }
 
     /// Caractère `i` (unités de 1 ou 2 octets) de la table des chaînes.
@@ -315,6 +365,8 @@ struct Vm<'a, 'b> {
     /// System::Call Wow64EnableWow64FsRedirection(i0)) : `$SYSDIR` vise
     /// alors System32 (#1800).
     fs_redirect_off: bool,
+    /// Fichiers ouverts par FileOpen : numéro → fichier.
+    files: HashMap<i64, std::fs::File>,
     /// Installation sans interface demandée (/S) : les boîtes de message du
     /// script prennent leur réponse /SD au lieu d'être montrées (#2882).
     silent: bool,
@@ -401,10 +453,13 @@ impl<'a, 'b> Vm<'a, 'b> {
             if c == 0 || out.len() + units.len() > 8192 {
                 break;
             }
-            if c > 4 {
-                units.push(c);
-                continue;
-            }
+            let c = match self.s.code(c) {
+                0 => {
+                    units.push(c);
+                    continue;
+                }
+                k => k,
+            };
             if c == 4 {
                 units.push(self.s.ch(i));
                 i += 1;
@@ -508,6 +563,11 @@ impl<'a, 'b> Vm<'a, 'b> {
 
     fn int(&self, ptr: i32) -> i64 {
         hex_int(&self.string(ptr))
+    }
+
+    /// Valeur numérique d'une variable (numéro de fichier ou de recherche).
+    fn var_int(&self, idx: i32) -> i64 {
+        hex_int(self.vars.get(idx.max(0) as usize).map_or("", |v| v))
     }
 
     fn set_var(&mut self, idx: i32, v: String) {
@@ -1125,7 +1185,9 @@ impl<'a, 'b> Vm<'a, 'b> {
                     if self.in_plugins(&dll) && self.inst.is_some() && is_nsexec(&name, &func) {
                         Some(self.nsexec(&func))
                     } else if self.in_plugins(&dll) {
-                        plugin_call(&name, &func, &mut self.stack, &lang)
+                        let admin =
+                            crate::uac::level_of_file(self.stub) != crate::uac::Level::AsInvoker;
+                        plugin_call(&name, &func, &mut self.stack, &lang, admin)
                     } else {
                         None
                     };
@@ -1292,12 +1354,111 @@ impl<'a, 'b> Vm<'a, 'b> {
                 self.set_var(p[0], String::new());
                 self.error();
             }
-            54 | 58 | 59 => {}
-            55 => {
-                self.set_var(p[3], String::new());
-                self.error();
+            54 => {
+                // EW_FCLOSE : variable du numéro de fichier.
+                let h = self.var_int(p[0]);
+                self.files.remove(&h);
             }
-            56 | 57 | 68 | 69 => self.error(),
+            55 => {
+                // EW_FOPEN : numéro (p0), accès (p1, GENERIC_READ/WRITE),
+                // création (p2, CREATE_NEW…OPEN_ALWAYS), chemin (p3).
+                let path = crate::paths::to_linux(&self.string(p[3]));
+                let write = p[1] as u32 & 0x4000_0000 != 0;
+                let existed = path.exists();
+                let mut o = std::fs::OpenOptions::new();
+                o.read(p[1] as u32 & 0x8000_0000 != 0 || !write)
+                    .write(write);
+                match p[2] {
+                    1 => o.create_new(true),
+                    2 => o.create(true).truncate(true),
+                    4 => o.create(write),
+                    5 => o.truncate(true),
+                    _ => &mut o,
+                };
+                match o.open(&path) {
+                    Ok(f) => {
+                        let h = (0x7000..)
+                            .find(|h| !self.files.contains_key(h))
+                            .unwrap_or(0x7000);
+                        self.files.insert(h, f);
+                        self.set_var(p[0], h.to_string());
+                        if write && !existed {
+                            if let Some(inst) = self.inst.as_deref_mut() {
+                                inst.note_file(&path);
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        self.set_var(p[0], String::new());
+                        self.error();
+                    }
+                }
+            }
+            56 | 68 => {
+                // EW_FPUTS (FileWrite, FileWriteByte) et EW_FPUTWS
+                // (FileWriteUTF16LE, FileWriteWord) : numéro (p0), texte
+                // (p1), p2 ≠ 0 : p1 est un nombre écrit sur 1 ou 2 octets.
+                use std::io::Write;
+                let h = self.var_int(p[0]);
+                let text = self.string(p[1]);
+                let wide = e[0] == 68;
+                let bytes: Vec<u8> = match (p[2] != 0, wide) {
+                    (true, false) => vec![hex_int(&text) as u8],
+                    (true, true) => (hex_int(&text) as u16).to_le_bytes().to_vec(),
+                    (false, false) => text.into_bytes(),
+                    (false, true) => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+                };
+                let ok = self
+                    .files
+                    .get_mut(&h)
+                    .is_some_and(|f| f.write_all(&bytes).is_ok());
+                if !ok {
+                    self.error();
+                }
+            }
+            57 | 69 => {
+                // EW_FGETS (FileRead, FileReadByte) et EW_FGETWS : numéro
+                // (p0), variable (p1), longueur maximale (p2), p3 ≠ 0 : un
+                // seul octet ou mot, rendu en nombre.
+                let h = self.var_int(p[0]);
+                let max = match self.int(p[2]) {
+                    n if n > 0 => n as usize,
+                    _ => 1023,
+                };
+                let wide = e[0] == 69;
+                let got = self
+                    .files
+                    .get_mut(&h)
+                    .and_then(|f| read_nsis_line(f, wide, p[3] != 0, max));
+                match got {
+                    Some(v) => self.set_var(p[1], v),
+                    None => {
+                        self.set_var(p[1], String::new());
+                        self.error();
+                    }
+                }
+            }
+            58 => {
+                // EW_FSEEK : numéro (p0), décalage (p1), position rendue
+                // (p2, variable ou -1), origine (p3 : SET, CUR, END).
+                use std::io::{Seek, SeekFrom};
+                let h = self.var_int(p[0]);
+                let off = self.int(p[1]);
+                let from = match p[3] {
+                    1 => SeekFrom::Current(off),
+                    2 => SeekFrom::End(off),
+                    _ => SeekFrom::Start(off.max(0) as u64),
+                };
+                match self.files.get_mut(&h).map(|f| f.seek(from)) {
+                    Some(Ok(pos)) => {
+                        if p[2] >= 0 {
+                            self.set_var(p[2], pos.to_string());
+                        }
+                    }
+                    _ => self.error(),
+                }
+            }
+            59 => {}
             60 => {
                 self.set_var(p[0], String::new());
                 self.error();
@@ -1493,6 +1654,16 @@ fn read_ini(file: &str, sec: &str, key: &str) -> Option<String> {
 /// Lit l'en-tête et prépare l'accès aux données.
 fn load(data: &[u8]) -> Result<(Script, Data<'_>, usize), String> {
     let fh = find_header(data).ok_or("en-tête NSIS introuvable")?;
+    load_at(data, fh)
+}
+
+/// Le lecteur NSIS de Winlux sait-il lire cet installateur ? Seul l'en-tête
+/// est décompressé. Sinon, l'installateur est lancé tel quel (#1133).
+pub fn readable(data: &[u8]) -> Result<(), String> {
+    load(data).map(|_| ())
+}
+
+fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> {
     let flags = le_u32(data, fh).unwrap_or(0);
     if flags & 1 != 0 {
         return Err("ce fichier est un désinstalleur NSIS".into());
@@ -1562,6 +1733,7 @@ fn load(data: &[u8]) -> Result<(Script, Data<'_>, usize), String> {
                     cache: std::collections::HashMap::new(),
                     cached: 0,
                     restarts: 0,
+                    wanted: std::collections::HashMap::new(),
                 },
             )
         };
@@ -1572,13 +1744,11 @@ fn load(data: &[u8]) -> Result<(Script, Data<'_>, usize), String> {
             *method = Method::Deflate;
         }
     }
-    let mut blocks = [(0usize, 0usize); 8];
-    for (i, b) in blocks.iter_mut().enumerate() {
-        let off = le_u32(&header, 4 + 8 * i).unwrap_or(0) as usize;
-        let num = le_u32(&header, 8 + 8 * i).unwrap_or(0) as usize;
-        *b = (off, num);
-    }
-    if blocks[NB_PAGES].0 < 68
+    // Installateur 64 bits (Freeciv 3.2) : chaque bloc est un décalage de 8
+    // octets suivi d'un nombre de 4, et les champs suivants avancent de 32.
+    let wide = is_64bit_stub(&data[..fh]);
+    let (blocks, shift) = read_blocks(&header, wide)?;
+    if blocks[NB_PAGES].0 < 68 + shift
         || blocks[NB_ENTRIES].0 >= header.len()
         || blocks[NB_STRINGS].0 >= header.len()
     {
@@ -1595,13 +1765,14 @@ fn load(data: &[u8]) -> Result<(Script, Data<'_>, usize), String> {
         .filter(|&&b| b == 0)
         .count();
     let unicode = sample.len() >= 4 && zeros_odd * 2 > sample.len() / 2 * 3 / 2;
+    let nsis2 = !unicode && ansi_nsis2(strs);
     // Taille d'une section : (entrées - sections) / nombre.
     let (soff, snum) = blocks[NB_SECTIONS];
     let section_size = (blocks[NB_ENTRIES].0.saturating_sub(soff))
         .checked_div(snum)
         .unwrap_or(24);
     // Table de langue : celle de l'utilisateur, sinon l'anglais, sinon la première.
-    let langtable_size = le_u32(&header, 100).unwrap_or(0) as usize;
+    let langtable_size = le_u32(&header, 100 + shift).unwrap_or(0) as usize;
     let (loff, lnum) = blocks[NB_LANGTABLES];
     let want = super::user_language();
     let ids: Vec<u16> = (0..lnum)
@@ -1626,8 +1797,39 @@ fn load(data: &[u8]) -> Result<(Script, Data<'_>, usize), String> {
         lang_table: pick * langtable_size,
         lang_id: ids.get(pick).copied().unwrap_or(0x0409),
         section_size,
+        shift,
+        nsis2,
     };
     Ok((script, data_src, fh))
+}
+
+/// Table de chaînes ANSI écrite par NSIS 2 (Hedgewars 1.0.0, #1194). Une
+/// variable ou une chaîne de langue y est un code suivi de deux octets dont
+/// le bit haut est mis : 253 ou 255 en NSIS 2, 3 ou 1 en NSIS 3. On compte
+/// les deux formes ; un « ü » ou un « ÿ » du texte n'est presque jamais
+/// suivi de deux octets hauts.
+fn ansi_nsis2(strs: &[u8]) -> bool {
+    let count = |codes: [u8; 2]| {
+        strs.windows(3)
+            .filter(|w| codes.contains(&w[0]) && w[1] >= 0x80 && w[2] >= 0x80)
+            .count()
+    };
+    let (v2, v3) = (count([253, 255]), count([1, 3]));
+    v2 >= 4 && v3 * 16 < v2
+}
+
+/// Nombre de lectures de chaque position de données par les EW_EXTRACTFILE
+/// du script (#1197).
+fn extract_reads(script: &Script) -> std::collections::HashMap<u32, u32> {
+    let mut n = std::collections::HashMap::new();
+    let mut i = 0;
+    while let Some(e) = script.entry(i) {
+        if e[0] == 20 {
+            *n.entry(e[3] as u32).or_insert(0) += 1;
+        }
+        i += 1;
+    }
+    n
 }
 
 /// Type de page `PWP_LICENSE` (en-tête NSIS 3, `page.wndproc_id`).
@@ -1657,8 +1859,10 @@ impl Script {
         while units.len() < 8 << 20 {
             let c = self.ch(i);
             i += 1;
-            match c {
-                0 => break,
+            if c == 0 {
+                break;
+            }
+            match self.code(c) {
                 4 => {
                     units.push(self.ch(i));
                     i += 1;
@@ -1706,7 +1910,10 @@ fn execute(
     opts: &Options,
     inst: Option<&mut Installer>,
 ) -> Result<(String, String, String, String, Vec<String>, Vec<String>), String> {
-    let (script, data_src, fh) = load(data)?;
+    let (script, mut data_src, fh) = load(data)?;
+    if let Data::Solid { wanted, .. } = &mut data_src {
+        *wanted = extract_reads(&script);
+    }
     let h = &script;
     let mut vars = vec![String::new(); 64];
     let exe = crate::paths::to_windows(path);
@@ -1759,6 +1966,7 @@ fn execute(
         uninstall_ids: Vec::new(),
         skipped: Vec::new(),
         fs_redirect_off: false,
+        files: HashMap::new(),
         silent: opts.silent,
     };
     vm.flags[F_SILENT] = 1;
@@ -1766,11 +1974,11 @@ fn execute(
     let hsize = h.blocks[NB_PAGES].0;
     let dir_ptr = h.int(hsize - 20);
     let mut instdir = vm.path(dir_ptr);
-    let reg_key_ptr = h.int(72);
+    let reg_key_ptr = h.field(72);
     if reg_key_ptr > 0 {
-        let root = vm.hive(h.int(68));
+        let root = vm.hive(h.field(68));
         let key = super::reg_key(root, &vm.string(reg_key_ptr));
-        let name = vm.string(h.int(76));
+        let name = vm.string(h.field(76));
         if let Some((_, b)) = vm.reg_read_view(&key, &name) {
             let v = super::utf16_text(&b, true);
             if !v.is_empty() {
@@ -1780,7 +1988,7 @@ fn execute(
     }
     vm.vars[V_INSTDIR] = instdir;
     // .onInit
-    let on_init = h.int(108);
+    let on_init = h.field(108);
     if on_init >= 0 {
         match vm.run(on_init as i64) {
             Err(Stop::Quit) => {
@@ -1873,6 +2081,7 @@ pub fn install(
     for s in &skipped {
         inst.log.log(s);
     }
+    inst.adopt_untracked_files();
     inst.log.log(&format!("{name} {version} (NSIS) vers {dir}"));
     inst.manifest.name = name;
     inst.manifest.version = version;
@@ -1939,14 +2148,42 @@ fn read_in_view<T>(key: &str, view: &str, read: impl Fn(&str) -> Option<T>) -> O
     read(key)
 }
 
+/// Table des huit blocs de l'en-tête (décalage, nombre) et décalage des
+/// champs qui la suivent. En 64 bits, chaque décalage occupe 8 octets
+/// (#1166).
+fn read_blocks(header: &[u8], wide: bool) -> Result<([(usize, usize); 8], usize), String> {
+    let (stride, shift) = if wide { (12, 32) } else { (8, 0) };
+    let mut blocks = [(0usize, 0usize); 8];
+    for (i, b) in blocks.iter_mut().enumerate() {
+        let at = 4 + stride * i;
+        let off = le_u32(header, at).unwrap_or(0) as usize;
+        let num = le_u32(header, at + stride - 4).unwrap_or(0) as usize;
+        if wide && le_u32(header, at + 4).unwrap_or(0) != 0 {
+            return Err("format NSIS non pris en charge (en-tête 64 bits invraisemblable)".into());
+        }
+        *b = (off, num);
+    }
+    Ok((blocks, shift))
+}
+
+/// Machine (IMAGE_FILE_MACHINE_*) de l'exécutable de l'installateur.
+fn stub_machine(stub: &[u8]) -> Option<u16> {
+    let at = |o: usize, n: usize| stub.get(o..o + n);
+    let pe = at(0x3C, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)?;
+    if at(pe, 4) != Some(b"PE\0\0") {
+        return None;
+    }
+    at(pe + 4, 2).map(|b| u16::from_le_bytes([b[0], b[1]]))
+}
+
 /// Vrai si l'exécutable de l'installateur est un PE x86 (IMAGE_FILE_MACHINE_I386).
 fn is_x86_stub(stub: &[u8]) -> bool {
-    let at = |o: usize, n: usize| stub.get(o..o + n);
-    let Some(pe) = at(0x3C, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
-    else {
-        return false;
-    };
-    at(pe, 4) == Some(b"PE\0\0") && at(pe + 4, 2) == Some(&[0x4C, 0x01][..])
+    stub_machine(stub) == Some(0x014C)
+}
+
+/// Installateur 64 bits (AMD64 ou ARM64) : en-tête à blocs larges (#1166).
+fn is_64bit_stub(stub: &[u8]) -> bool {
+    matches!(stub_machine(stub), Some(0x8664 | 0xAA64))
 }
 
 /// Effet d'un System::Call sur la redirection WOW64 du système de
@@ -1968,6 +2205,43 @@ fn fs_redirection_call(call: &str) -> Option<bool> {
     }
 }
 
+/// Lecture de FileRead : une ligne (fin de ligne comprise, au plus `max`
+/// caractères), ou avec `one` un seul octet (mot en UTF-16) rendu en
+/// nombre. `None` en fin de fichier.
+fn read_nsis_line(f: &mut std::fs::File, wide: bool, one: bool, max: usize) -> Option<String> {
+    let unit = if wide { 2 } else { 1 };
+    let mut next = || {
+        let mut b = [0u8; 2];
+        f.read_exact(&mut b[..unit]).ok()?;
+        Some(if wide {
+            u16::from_le_bytes(b)
+        } else {
+            b[0] as u16
+        })
+    };
+    if one {
+        return next().map(|c| c.to_string());
+    }
+    let mut units = Vec::new();
+    while units.len() < max {
+        let Some(c) = next() else { break };
+        units.push(c);
+        if c == u16::from(b'\n') {
+            break;
+        }
+    }
+    if units.is_empty() {
+        return None;
+    }
+    Some(if wide {
+        String::from_utf16_lossy(&units)
+    } else {
+        let bytes: Vec<u8> = units.iter().map(|&c| c as u8).collect();
+        String::from_utf8(bytes.clone())
+            .unwrap_or_else(|_| bytes.iter().map(|&b| b as char).collect())
+    })
+}
+
 /// Effet d'un greffon NSIS reproduit par Winlux.
 #[derive(Debug, Default, PartialEq)]
 struct PluginDone {
@@ -1983,7 +2257,16 @@ struct PluginDone {
 /// retire de la pile exactement ses paramètres et y pose ses résultats,
 /// pour que le script continue comme sous Windows. `None` : greffon
 /// inconnu, pile laissée telle quelle.
-fn plugin_call(dll: &str, func: &str, stack: &mut Vec<String>, lang: &str) -> Option<PluginDone> {
+/// `admin` : l'installateur demande l'élévation dans son manifeste
+/// (`RequestExecutionLevel admin`) ; Winlux l'a accordée avant de le
+/// dérouler, son jeton est donc celui d'un administrateur.
+fn plugin_call(
+    dll: &str,
+    func: &str,
+    stack: &mut Vec<String>,
+    lang: &str,
+    admin: bool,
+) -> Option<PluginDone> {
     let dll = dll.to_ascii_lowercase();
     let dll = dll.trim_end_matches(".dll");
     let func = func.to_ascii_lowercase();
@@ -2026,6 +2309,12 @@ fn plugin_call(dll: &str, func: &str, stack: &mut Vec<String>, lang: &str) -> Op
                 .or(choices.first())
                 .map_or_else(String::new, |(_, id)| id.clone());
             push.push(chosen);
+        }
+        // Compte de l'utilisateur : les scripts CPack installent dans
+        // $DOCUMENTS quand le type n'est pas « Admin » (OpenTTD 15.3).
+        ("userinfo", "getname") => push.push(crate::paths::user_name()),
+        ("userinfo", "getaccounttype" | "getoriginalaccounttype") => {
+            push.push(if admin { "Admin" } else { "User" }.into());
         }
         // Commandes lancées par l'installateur : notées, pas exécutées ;
         // code de sortie 0 pour que l'installation continue.
@@ -2152,6 +2441,38 @@ fn os_info_read(flags: &[i32], spec: u64) -> u64 {
 mod tests {
     use super::*;
 
+    fn plugin_call_t(
+        dll: &str,
+        func: &str,
+        stack: &mut Vec<String>,
+        lang: &str,
+    ) -> Option<PluginDone> {
+        plugin_call(dll, func, stack, lang, false)
+    }
+
+    #[test]
+    fn userinfo_type_de_compte_selon_l_elevation() {
+        // Script CPack (OpenTTD 15.3) : ClearErrors, UserInfo::GetName,
+        // IfErrors, Pop, UserInfo::GetAccountType, Pop.
+        let mut stack = vec!["base".to_string()];
+        plugin_call("UserInfo.dll", "GetName", &mut stack, "fr", true).unwrap();
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[1], crate::paths::user_name());
+        stack.pop();
+        plugin_call("UserInfo.dll", "GetAccountType", &mut stack, "fr", true).unwrap();
+        assert_eq!(stack, vec!["base", "Admin"]);
+        let mut stack = Vec::new();
+        plugin_call(
+            "UserInfo.dll",
+            "GetOriginalAccountType",
+            &mut stack,
+            "fr",
+            false,
+        )
+        .unwrap();
+        assert_eq!(stack, vec!["User"]);
+    }
+
     #[test]
     fn boite_de_message_posee_a_l_utilisateur_present() {
         // #2882 : MB_YESNO (4) avec /SD IDYES (6 << 21), comme la question
@@ -2170,6 +2491,118 @@ mod tests {
         assert_eq!(message_box_answer(4 | (7 << 21), false, jamais), 7);
         assert_eq!(message_box_answer(4, false, jamais), 6);
         assert_eq!(message_box_answer(0, false, jamais), 1);
+    }
+
+    #[test]
+    fn en_tete_d_un_installateur_64_bits_1166() {
+        // #1166 : blocs (décalage sur 8 octets, nombre sur 4), puis les
+        // champs, 32 octets plus loin qu'en 32 bits.
+        let blocs = [(332u64, 10u32), (972, 45), (739_332, 6569), (923_264, 0)];
+        let mut h = vec![0u8; 400];
+        for (i, (off, num)) in blocs.iter().enumerate() {
+            h[4 + 12 * i..12 + 12 * i].copy_from_slice(&off.to_le_bytes());
+            h[12 + 12 * i..16 + 12 * i].copy_from_slice(&num.to_le_bytes());
+        }
+        h[108 + 32..112 + 32].copy_from_slice(&6306i32.to_le_bytes()); // .onInit
+        let (b, shift) = read_blocks(&h, true).unwrap();
+        assert_eq!(b[NB_PAGES], (332, 10));
+        assert_eq!(b[NB_SECTIONS], (972, 45));
+        assert_eq!(b[NB_ENTRIES], (739_332, 6569));
+        assert_eq!(b[NB_STRINGS], (923_264, 0));
+        assert_eq!(shift, 32);
+        let script = Script {
+            header: h.clone(),
+            unicode: true,
+            blocks: b,
+            lang_table: 0,
+            lang_id: 0x0409,
+            section_size: 24,
+            shift,
+            nsis2: false,
+        };
+        assert_eq!(script.field(108), 6306);
+        // Lu en 32 bits, le même en-tête donnait des blocs faux : la moitié
+        // haute d'un décalage passait pour un nombre.
+        let (b32, s32) = read_blocks(&h, false).unwrap();
+        assert_eq!((b32[NB_PAGES], s32), ((332, 0), 0));
+        // Un décalage de plus de 4 Gio n'est pas un en-tête 64 bits.
+        h[8] = 1;
+        assert!(read_blocks(&h, true).is_err());
+        let mut pe = vec![0u8; 0x200];
+        pe[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        for (m, w) in [(0x8664u16, true), (0xAA64, true), (0x014C, false)] {
+            pe[0x84..0x86].copy_from_slice(&m.to_le_bytes());
+            assert_eq!(is_64bit_stub(&pe), w, "{m:#x}");
+        }
+    }
+
+    #[test]
+    fn chaines_ansi_de_nsis_2_1194() {
+        // #1194 : « $INSTDIR\\Jeu » écrit par NSIS 2 (code 253) puis par
+        // NSIS 3 (code 3) ; 21 = $INSTDIR, sur deux octets à bit haut.
+        let decode = |strs: &[u8], nsis2: bool| {
+            let mut header = vec![0u8; 16];
+            let base = header.len();
+            header.extend_from_slice(strs);
+            let mut blocks = [(0usize, 0usize); 8];
+            blocks[NB_STRINGS] = (base, 0);
+            blocks[NB_LANGTABLES] = (header.len(), 0);
+            let script = Script {
+                header,
+                unicode: false,
+                blocks,
+                lang_table: 0,
+                lang_id: 0x0409,
+                section_size: 24,
+                nsis2,
+                shift: 0,
+            };
+            let mut vars = vec![String::new(); 64];
+            vars[V_INSTDIR] = "C:\\Jeux".to_string();
+            let vm = Vm {
+                s: &script,
+                data: Data::Solid {
+                    raw: &[],
+                    method: Method::Stored,
+                    reader: None,
+                    pos: 0,
+                    base: 0,
+                    cache: HashMap::new(),
+                    cached: 0,
+                    restarts: 0,
+                    wanted: HashMap::new(),
+                },
+                stub: &[],
+                inst: None,
+                vars,
+                flags: [0; 16],
+                last_flags: [0; 16],
+                stack: Vec::new(),
+                sections: Vec::new(),
+                steps: 0,
+                depth: 0,
+                reg: HashMap::new(),
+                uninstall_ids: Vec::new(),
+                skipped: Vec::new(),
+                fs_redirect_off: false,
+                files: HashMap::new(),
+                silent: false,
+            };
+            vm.string(0)
+        };
+        let v2 = b"\xFD\x95\x80\\Jeu\0";
+        let v3 = b"\x03\x95\x80\\Jeu\0";
+        assert_eq!(decode(v2, true), "C:\\Jeux\\Jeu");
+        assert_eq!(decode(v3, false), "C:\\Jeux\\Jeu");
+        // Lu en NSIS 3, le code 253 était un « ý » : dossier relatif faux.
+        assert_ne!(decode(v2, false), "C:\\Jeux\\Jeu");
+        // Détection : quatre variables NSIS 2, et un texte allemand en NSIS 3
+        // (« ü » = 0xFC suivi d'une lettre) qui reste en NSIS 3.
+        assert!(ansi_nsis2(&v2.repeat(4)));
+        assert!(!ansi_nsis2(&v3.repeat(4)));
+        let allemand = [&v3[..], "Gr\u{fc}n".as_bytes(), b"\xFCber\xFD\0"].concat();
+        assert!(!ansi_nsis2(&allemand.repeat(8)));
     }
 
     #[test]
@@ -2223,6 +2656,44 @@ mod tests {
         assert_eq!(read_in_view(npp, &view, both), Some(32));
     }
 
+    /// FileRead / FileReadUTF16LE / FileReadByte (journal relu par les
+    /// installeurs de Mozilla).
+    #[test]
+    fn lecture_de_fichier_par_ligne() {
+        let path = std::env::temp_dir().join(format!("winlux-nsis-lire-{}", std::process::id()));
+        std::fs::write(&path, b"un\r\ndeux").unwrap();
+        let mut f = std::fs::File::open(&path).unwrap();
+        assert_eq!(
+            read_nsis_line(&mut f, false, false, 1023).as_deref(),
+            Some("un\r\n")
+        );
+        assert_eq!(
+            read_nsis_line(&mut f, false, true, 1023).as_deref(),
+            Some("100")
+        );
+        assert_eq!(
+            read_nsis_line(&mut f, false, false, 2).as_deref(),
+            Some("eu")
+        );
+        assert_eq!(
+            read_nsis_line(&mut f, false, false, 1023).as_deref(),
+            Some("x")
+        );
+        assert_eq!(read_nsis_line(&mut f, false, false, 1023), None);
+        let wide: Vec<u8> = "é\nz".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&path, wide).unwrap();
+        let mut f = std::fs::File::open(&path).unwrap();
+        assert_eq!(
+            read_nsis_line(&mut f, true, false, 1023).as_deref(),
+            Some("é\n")
+        );
+        assert_eq!(
+            read_nsis_line(&mut f, true, true, 1023).as_deref(),
+            Some("122")
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn greffons_courants() {
         // LangDLL : la langue de la session parmi celles proposées.
@@ -2239,22 +2710,22 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        assert!(plugin_call("LangDLL.dll", "LangDialog", &mut stack, "fr").is_some());
+        assert!(plugin_call_t("LangDLL.dll", "LangDialog", &mut stack, "fr").is_some());
         assert_eq!(stack, vec!["1036".to_string()]);
         // nsExec::ExecToStack : code de sortie au sommet, puis la sortie.
         let mut stack = vec!["avant".to_string(), "cmd /c echo".to_string()];
-        let done = plugin_call("nsExec.dll", "ExecToStack", &mut stack, "en").unwrap();
+        let done = plugin_call_t("nsExec.dll", "ExecToStack", &mut stack, "en").unwrap();
         assert_eq!(stack, vec!["avant", "", "0"]);
         assert!(done.note.unwrap().contains("cmd /c echo"));
         // System::Call : sorties .r0 et .R1, ?e pose l'erreur.
         let mut stack = vec!["kernel32::CreateMutex(i 0, i 0, t \"x\") i .r0 ?e".to_string()];
-        let done = plugin_call("System.dll", "Call", &mut stack, "en").unwrap();
+        let done = plugin_call_t("System.dll", "Call", &mut stack, "en").unwrap();
         assert_eq!(done.fs_redirection, None);
         assert_eq!(done.vars, vec![(0, "0".to_string())]);
         assert_eq!(stack, vec!["0"]);
         // ${DisableX64FSRedirection} / ${EnableX64FSRedirection} (#1800).
         let mut stack = vec!["kernel32::Wow64EnableWow64FsRedirection(i0)".to_string()];
-        let done = plugin_call("System.dll", "Call", &mut stack, "en").unwrap();
+        let done = plugin_call_t("System.dll", "Call", &mut stack, "en").unwrap();
         assert_eq!(done.fs_redirection, Some(false));
         assert_eq!(
             fs_redirection_call("kernel32::Wow64EnableWow64FsRedirection(i 1)"),
@@ -2269,16 +2740,16 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        plugin_call("nsDialogs.dll", "CreateControl", &mut stack, "en").unwrap();
+        plugin_call_t("nsDialogs.dll", "CreateControl", &mut stack, "en").unwrap();
         assert_eq!(stack, vec!["base", "1"]);
         let mut stack = vec![
             "/END".to_string(),
             "C:\\x.zip".to_string(),
             "https://exemple.org/x.zip".to_string(),
         ];
-        plugin_call("INetC.dll", "get", &mut stack, "en").unwrap();
+        plugin_call_t("INetC.dll", "get", &mut stack, "en").unwrap();
         assert_eq!(stack, vec!["Cancelled"]);
-        assert!(plugin_call("Inconnu.dll", "Truc", &mut stack, "en").is_none());
+        assert!(plugin_call_t("Inconnu.dll", "Truc", &mut stack, "en").is_none());
     }
 
     #[test]
@@ -2293,6 +2764,56 @@ mod tests {
         assert_eq!(os_info_read(&flags, (60 << 24) | 1), 1);
         assert_eq!(os_info_read(&flags, (12 << 24) | 4), 0x1234);
         assert_eq!(os_info_read(&flags, (63 << 24) | 4), 10); // au-delà : zéros
+    }
+
+    #[test]
+    fn seuls_les_fichiers_relus_restent_en_cache_1197() {
+        // #1197 : 300 fichiers de 1 Mio, dont le premier et le dixième sont
+        // relus à la fin. Garder tous les petits fichiers remplissait le
+        // cache (128 Mio) avant les relectures : le flux repartait du début.
+        let mut raw = Vec::new();
+        let mut offsets = Vec::new();
+        for i in 0..300u32 {
+            offsets.push(raw.len() as u32);
+            let body = vec![(i % 251) as u8; 1 << 20];
+            raw.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            raw.extend_from_slice(&body);
+        }
+        let mut wanted = std::collections::HashMap::new();
+        for &o in &offsets {
+            wanted.insert(o, 1);
+        }
+        wanted.insert(offsets[0], 2);
+        wanted.insert(offsets[9], 3);
+        let mut data = Data::Solid {
+            raw: &raw,
+            method: Method::Stored,
+            reader: None,
+            pos: 0,
+            base: 0,
+            cache: std::collections::HashMap::new(),
+            cached: 0,
+            restarts: 0,
+            wanted,
+        };
+        for &o in &offsets {
+            data.read(o).unwrap();
+        }
+        for o in [offsets[0], offsets[9], offsets[9]] {
+            assert_eq!(data.read(o).unwrap().len(), 1 << 20);
+        }
+        let Data::Solid {
+            restarts,
+            cached,
+            cache,
+            ..
+        } = data
+        else {
+            unreachable!()
+        };
+        assert_eq!(restarts, 0, "relectures servies par le cache");
+        // Dernière lecture faite : plus rien n'est gardé.
+        assert_eq!((cached, cache.len()), (0, 0));
     }
 
     #[test]
@@ -2316,6 +2837,7 @@ mod tests {
             cache: std::collections::HashMap::new(),
             cached: 0,
             restarts: 0,
+            wanted: std::collections::HashMap::new(),
         };
         for (i, &o) in offsets.iter().enumerate() {
             assert_eq!(data.read(o).unwrap(), format!("pak{i}").into_bytes());
@@ -2330,6 +2852,36 @@ mod tests {
             unreachable!()
         };
         assert_eq!(restarts, 0, "relectures en arrière servies par le cache");
+    }
+
+    #[test]
+    fn en_tete_lisible_ou_installateur_lance_tel_quel() {
+        // #1133 : en-tête stocké lisible, puis données d'un format inconnu
+        // (début de celles de 0 A.D. 0.28) qui renvoient au vrai installateur.
+        let header_len = 128usize;
+        let first = |total: usize| {
+            let mut v = Vec::new();
+            v.extend_from_slice(&0u32.to_le_bytes());
+            v.extend_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
+            v.extend_from_slice(b"NullsoftInst");
+            v.extend_from_slice(&(header_len as u32).to_le_bytes());
+            v.extend_from_slice(&(total as u32).to_le_bytes());
+            v
+        };
+        let mut header = vec![0u8; header_len];
+        for (i, off) in [68u32, 68, 80, 90, 100].iter().enumerate() {
+            header[4 + 8 * i..8 + 8 * i].copy_from_slice(&off.to_le_bytes());
+        }
+        let mut good = first(28 + 4 + header_len);
+        good.extend_from_slice(&(header_len as u32).to_le_bytes());
+        good.extend_from_slice(&header);
+        assert!(load_at(&good, 0).is_ok());
+        let mut bad = first(28 + 64);
+        bad.extend_from_slice(&[
+            0xa6, 0x08, 0x6a, 0xfb, 0, 0, 0, 0, 0x46, 0x83, 0x00, 0x5d, 0x33, 0x37, 0x23, 0,
+        ]);
+        bad.extend_from_slice(&[0x5a; 48]);
+        assert!(load_at(&bad, 0).is_err());
     }
 
     #[test]

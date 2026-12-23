@@ -70,8 +70,10 @@ try:
     (home / "config/winlux").mkdir(parents=True, exist_ok=True)
     (home / "config/winlux/do-not-disturb").touch()
     notify("Pendant Ne pas déranger")
+    # Le démon répond avant d'écrire (#3343) : le compte suit dans la seconde.
+    arrived = wait(lambda: unseen() == 3, 1)
     print(f"compte après Ne pas déranger : {unseen()}", flush=True)
-    check(unseen() == 3, "reçue en Ne pas déranger : nouvelle aussi")
+    check(arrived, "reçue en Ne pas déranger : nouvelle aussi")
     line = tray["render"]("notifications")
     print(f"cloche : {line}", flush=True)
     check("3 nouvelles notifications" in line and "notifications-3-" in line,
@@ -87,11 +89,15 @@ try:
           "historique gardé, les trois notifications marquées vues")
     line = tray["render"]("notifications")
     print(f"cloche : {line}", flush=True)
-    check("nouvelle" not in line and re.search(r"/notifications-\d", line) is None,
+    # Infobulle et nom de l'icône seulement : le dossier temporaire du test
+    # (« notifications-nouvelles-… ») contient lui-même « nouvelle ».
+    tool = re.search(r"<tool>(.*?)</tool>", line, re.S)
+    icon = re.search(r"<img>.*/([^/]*)</img>", line)
+    check(tool and "nouvelle" not in tool.group(1) and icon and re.match(r"notifications-\d", icon.group(1)) is None,
           "cloche sans pastille une fois vues")
     popup.kill(); popup.wait(); popup = None
     notify("Après le centre")
-    check(unseen() == 1, "nouvelle notification après fermeture du centre : pastille rallumée")
+    check(wait(lambda: unseen() == 1, 1), "nouvelle notification après fermeture du centre : pastille rallumée")
 finally:
     for process in (popup, daemon):
         if process: process.kill()
