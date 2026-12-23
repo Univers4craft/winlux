@@ -651,8 +651,12 @@ struct RetTraced {
 #[cfg(test)]
 static RET_LAST: Mutex<String> = Mutex::new(String::new());
 
-/// Ligne `winlux[ret]` au retour d'une fonction tracée : fil, nom, quatre
+/// Ligne `winlux[ret]` au retour d'une fonction tracée : fil, nom, six
 /// premiers arguments, rax, dernière erreur du fil et appelant (#2167).
+/// Les cinquième et sixième sont relus dans la pile de l'appelant, que
+/// la fonction appelée ne modifie pas (hauteur et repeinte de MoveWindow,
+/// cx et cy de SetWindowPos, #617) ; pour une fonction qui en a moins,
+/// ce sont des valeurs sans signification.
 extern "win64" fn ret_traced(
     info: *const RetTraced,
     ret: usize,
@@ -661,11 +665,14 @@ extern "win64" fn ret_traced(
 ) {
     let label = unsafe { &(*info).label };
     let a = unsafe { std::slice::from_raw_parts(args, 4) };
+    // `args` est à rbp-0x40 dans le pont ; les arguments 5 et 6 de
+    // l'appelant sont à rbp+0x30 et rbp+0x38 (voir call_then_log_thunk).
+    let (a5, a6) = unsafe { (*args.add(14), *args.add(15)) };
     let err = crate::process::last_error();
     let tid = unsafe { libc::syscall(libc::SYS_gettid) };
     let site = describe_site(caller);
     let line = format!(
-        "winlux[ret] {tid} {label}({:#x}, {:#x}, {:#x}, {:#x}) = {ret:#x} (eax {:#010x}) erreur {err} <- {site} @{:.6}",
+        "winlux[ret] {tid} {label}({:#x}, {:#x}, {:#x}, {:#x}, {a5:#x}, {a6:#x}) = {ret:#x} (eax {:#010x}) erreur {err} <- {site} @{:.6}",
         a[0],
         a[1],
         a[2],
@@ -1129,7 +1136,7 @@ mod tests {
         assert_eq!(g(1, 2, 3, 4, 5, 6), 91);
         let l = RET_LAST.lock().unwrap().clone();
         assert!(
-            l.contains("kernel32!SommeSix(0x1, 0x2, 0x3, 0x4) = 0x5b"),
+            l.contains("kernel32!SommeSix(0x1, 0x2, 0x3, 0x4, 0x5, 0x6) = 0x5b"),
             "{l}"
         );
         assert!(l.contains(" erreur "), "{l}");
