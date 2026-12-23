@@ -967,7 +967,11 @@ pub unsafe extern "win64" fn peek_message_a(
 /// /tmp partagé.
 pub fn pump_path(pid: u32) -> Option<std::path::PathBuf> {
     let base = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty())?;
-    Some(std::path::PathBuf::from(base).join("winlux").join(format!("pump-{pid}")))
+    Some(
+        std::path::PathBuf::from(base)
+            .join("winlux")
+            .join(format!("pump-{pid}")),
+    )
 }
 
 /// Comme Windows, qui juge une fenêtre « sans réponse » quand son fil n'a
@@ -992,7 +996,10 @@ fn note_pump() {
         };
         if let Some(dir) = path.parent() {
             use std::os::unix::fs::DirBuilderExt;
-            let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+            let _ = std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir);
         }
         // Seule la date compte : pas de troncature, et jamais à travers un
         // lien symbolique.
