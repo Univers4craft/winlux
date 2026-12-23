@@ -692,6 +692,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Français sans anglicismes : « superposition » (Graphismes, Jeux), « micrologiciel audio » (Son), « chargeur de démarrage GRUB » (installateur) (#820, `scripts/test-campaign.py`).
 - [x] Contrôle de compte annulé sans fausse erreur (20/12/2026, #786) : Annuler dans la fenêtre UAC (code 199) n’affiche plus « L’opération a échoué » ni « Échec de l’opération » dans les Paramètres, comme sous Windows. Test : `scripts/test-control.sh`, `scripts/test-campaign.py`.
 - [x] Paramètres › Écran : définition et échelle une seule fois (leurs menus), groupe « Mise à l’échelle et disposition » au lieu d’un second « Écran » (#803, `scripts/test-display-page-follow.py`).
+- [x] Paramètres › Bluetooth : sans adaptateur, une ligne « Bluetooth n’est pas disponible sur ce PC » au lieu d’une page muette (#815, `scripts/test-bluetooth-page.py`).
 
 
 ---
