@@ -186,6 +186,10 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] A/B updates: installing an app (Store or APT) between preparing an update and restarting no longer throws the update away; an APT hook prepares it again from the cached package, and a dropped update is recorded in the history (#1347)
+- [x] Updater: partial downloads of other versions (truncated, wrong size) are removed before the free-space check instead of piling up in /var/cache/winlux (#1337)
+- [x] A/B trial: with an account, an update is validated only once the user's session has held one minute, and a session dying before one minute counts as a failure, so an update whose desktop dies every 30 s is rolled back (#1283)
+- [x] First boot after an A/B update: cache-only dpkg triggers (MIME, applications) run in the background instead of 16 s of logo; 21.7 s → 5.5 s in a VM (#1268)
 - [x] A/B updates: an automatic return to the previous version is recorded again (failed version blocked, history, Settings notice); the shell fast path of `--boot` no longer skips it, so auto-update no longer reinstalls a version that broke the desktop (#1265)
 - [x] Updates: after an A/B rollback, Settings no longer offers to go back to the version already running; `--state`, `--list` and `--rollback` share one rule (a previous version is always older than the installed one), so the rejected version stays blocked (#1262)
 - [x] Updater: only a strictly newer version is offered or installed (`dpkg --compare-versions`); an older published release (GitHub v0.2.21 seen by a v0.2.22 PC) or a replayed old signed manifest is reported as up to date, and `winlux-ab prepare` refuses it (#1260)

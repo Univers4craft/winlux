@@ -17,9 +17,11 @@ if test -f "$target_root/usr/share/winlux/update-backend" && grep -qx apt "$targ
     if test -f /.winlux-ab/state; then
         ab_state=$(sed -n 's/^state=//p' /.winlux-ab/state 2>/dev/null | head -n 1)
         case "$ab_state" in
-            ''|confirmed|stale|prepared|trial) ;;
+            ''|confirmed|prepared|trial) ;;
             rolled-back)
                 test "$(cat /var/lib/winlux/ab-recorded 2>/dev/null)" = "$(sed -n 's/^version=//p' /.winlux-ab/state | head -n 1)" || ab_quiet=0 ;;
+            stale)
+                test "$(cat /var/lib/winlux/ab-recorded 2>/dev/null)" = "stale:$(sed -n 's/^version=//p' /.winlux-ab/state | head -n 1)" || ab_quiet=0 ;;
             *) ab_quiet=0 ;;
         esac
     fi

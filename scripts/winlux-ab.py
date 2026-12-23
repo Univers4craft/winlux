@@ -6,6 +6,8 @@
     winlux-ab confirm                      le bureau a tenu : la version à l'essai est validée
     winlux-ab rollback [RAISON]            revenir à la réserve au prochain démarrage (manual, session)
     winlux-ab discard                      oublier une mise à jour préparée non appliquée
+    winlux-ab refresh                      refaire la préparation si des paquets ont changé depuis
+    winlux-ab refresh-later                idem, en fond, après la fin d'APT (crochet DPkg::Post-Invoke)
 
 Le système actif n'est jamais modifié pendant une mise à jour. `prepare`
 construit l'emplacement B (`/.winlux-ab/b`) à partir du système actif : liens
@@ -179,6 +181,9 @@ def prepare(package, version):
         if (ROOT / relative).is_dir():
             (SLOT / relative).parent.mkdir(parents=True, exist_ok=True)
             link_tree(ROOT / relative, SLOT / relative)
+    # Instant de la copie de la base dpkg (#1347) : un paquet installé
+    # pendant la préparation la rend périmée, jamais ignoré.
+    stamp = dpkg_stamp()
     copy_path(ROOT / "var/lib/dpkg", SLOT / "var/lib/dpkg")
     if (ROOT / "init").is_file():
         copy_path(ROOT / "init", SLOT / "init")
@@ -216,7 +221,7 @@ def prepare(package, version):
     copy_etc(package_files(SLOT / "var/lib/dpkg"), SLOT, SLOT / "etc-next")
     remove(SLOT / "etc")
     state = {"state": "prepared", "version": installed, "previous_version": current_version,
-             "dpkg_status": dpkg_stamp()}
+             "dpkg_status": stamp}
     for pair in PAIRS:
         if (SLOT / pair).exists() and (ROOT / pair).exists():
             state[f"next_ino.{pair}"] = str((SLOT / pair).lstat().st_ino)
@@ -256,6 +261,72 @@ def discard():
     return 0
 
 
+CACHED = ROOT / "var/cache/winlux/installed.deb"
+INHIBIT = ROOT / "run/winlux/update-inhibit"
+DPKG_LOCKS = (ROOT / "var/lib/dpkg/lock-frontend", ROOT / "var/lib/dpkg/lock")
+
+
+def dpkg_locked():
+    import fcntl
+    for path in DPKG_LOCKS:
+        try:
+            with open(path, "r+") as handle:
+                fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+    return False
+
+
+def refresh():
+    """Logiciel installé entre la préparation et le redémarrage (#1347) :
+    l'emplacement B est refait depuis le paquet gardé en cache, pour que le
+    redémarrage applique la mise à jour sans perdre ce logiciel. L'arrêt
+    attend la fin (drapeau update-inhibit, lu par winlux-update --busy)."""
+    for _ in range(3):
+        state = read_state()
+        if state.get("state") != "prepared" or state.get("dpkg_status") == dpkg_stamp():
+            return 0
+        version = state.get("version", "")
+        offered = subprocess.run(["dpkg-deb", "-f", str(CACHED), "Version"], capture_output=True,
+                                 text=True).stdout.strip() if CACHED.is_file() else ""
+        if not offered or offered != version.removeprefix("v"):
+            return 0
+        INHIBIT.parent.mkdir(parents=True, exist_ok=True)
+        INHIBIT.write_text(str(os.getpid()))
+        try:
+            print(f"Paquets modifiés depuis la préparation : mise à jour {version} préparée de nouveau.")
+            prepare(CACHED, version)
+        finally:
+            INHIBIT.unlink(missing_ok=True)
+    return 0
+
+
+def refresh_later():
+    """Crochet APT : rend la main tout de suite, attend la fin d'APT puis refait."""
+    state = read_state()
+    if state.get("state") != "prepared" or state.get("dpkg_status") == dpkg_stamp():
+        return 0
+    if os.fork():
+        return 0
+    os.setsid()
+    import time
+    for _ in range(600):
+        if not dpkg_locked():
+            break
+        time.sleep(1)
+    log = ROOT / "run/winlux/ab-refresh.log"
+    with open(log, "a") as output:
+        os.dup2(output.fileno(), 1); os.dup2(output.fileno(), 2)
+        try:
+            refresh()
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(error, file=sys.stderr)
+        sys.stdout.flush(); sys.stderr.flush()
+    os._exit(0)
+
+
 def status():
     state = read_state()
     for key in ("state", "version", "previous_version", "boots", "reason", "error"):
@@ -275,7 +346,8 @@ def main(argv):
         return prepare(Path(argv[2]), argv[3])
     if len(argv) == 3 and argv[1] == "rollback" and argv[2] in ("manual", "session"):
         return rollback(argv[2])
-    commands = {"confirm": confirm, "rollback": rollback, "discard": discard}
+    commands = {"confirm": confirm, "rollback": rollback, "discard": discard, "refresh": refresh,
+                "refresh-later": refresh_later}
     if len(argv) == 2 and argv[1] in commands:
         return commands[argv[1]]()
     print(__doc__, file=sys.stderr)
