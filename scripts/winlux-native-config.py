@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Seed native desktop defaults once; retain personal configuration afterwards."""
 from pathlib import Path
+import json
 import os
 import re
 import shutil

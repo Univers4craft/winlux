@@ -270,6 +270,13 @@ with patch.dict(os.environ, {"WINLUX_LANG": "fr"}):
 about = settings["about_build"]("version=v0.2.13\ncommit=b0ee03dd41cef83\ntracked_sources=clean\nbuilt_at_utc=2026-11-01T21:30:12Z\nscope=system\n")
 ok("Révision : b0ee03dd41" in about and "Compilée le : 01/11/2026" in about and "scope" not in about,
    "À propos : révision et date lisibles, sans clés brutes")
+unknown = settings["about_build"]("version=v0.2.13\ncommit=unknown\ntracked_sources=unknown\nbuilt_at_utc=2026-12-20T16:50:00Z\nscope=system\n")
+ok("Révision" not in unknown and "unknown" not in unknown and "Compilée le : 20/12/2026" in unknown,
+   "À propos : pas de « Révision : unknown » hors dépôt git (#782)")
+boot = settings["boot_summary"]({"boot_known": "1", "boot_total_ms": "9000", "boot_phases": "init:2000"})
+ok("Noyau 2,0 s" in boot and "Noyau et" not in boot, "Processeur : étape « Noyau » comme À propos (#781)")
+ok("allumage" not in boot and "micrologiciel" in boot and "n’est pas compté" in boot,
+   "Processeur : même description du temps de démarrage qu'À propos (#781)")
 control = (SCRIPTS / "winlux-control.sh").read_text()
 ok("Opération terminée." in control and "Operation terminee" not in control, "messages d'opération accentués")
 settings_source = (SCRIPTS / "winlux-settings.py").read_text()

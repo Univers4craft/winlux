@@ -445,6 +445,7 @@ _TR = {
     "Manettes de jeu": ("Game controllers", "Mandos de juego", "Gamecontroller"),
     "Webcams": ("Webcams", "Cámaras web", "Webcams"),
     "Micro par défaut": ("Default microphone", "Micrófono predeterminado", "Standardmikrofon"),
+    "Aucun micro détecté": ("No microphone detected", "No se detectó ningún micrófono", "Kein Mikrofon erkannt"),
     "Périphériques d’entrée": ("Input devices", "Dispositivos de entrada", "Eingabegeräte"),
     "Les programmes Windows (.exe) utilisent ces appareils directement.": ("Windows programs (.exe) use these devices directly.", "Los programas de Windows (.exe) usan estos dispositivos directamente.", "Windows-Programme (.exe) verwenden diese Geräte direkt."),
     # Personnalisation du bureau
@@ -2304,7 +2305,7 @@ class ExtraPages:
         for title, key in (("Manettes de jeu", "gamepads"), ("Webcams", "cameras"),
                            ("Micro par défaut", "microphone"), ("Périphériques d’entrée", "input_devices")):
             value = status.get(key)
-            if value: self.row(box, _t(title), Gtk.Label(label=value, xalign=1, selectable=True))
+            if value: self.row(box, _t(title), Gtk.Label(label=_t(value), xalign=1, selectable=True))
 
     # ── Appareils mobiles (Téléphone connecté) ──
 
