@@ -192,6 +192,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Barre d'outils : taille d'image annoncée pour toute la bande ramenée à une case (HashMyFiles, CurrPorts ; Forgejo #1078).
 - [x] wow32 : GetProcAddress nomme la fonction introuvable sous WINLUX_TRACE (WinLister, Forgejo #1074).
 - [x] shell32 : SHGetKnownFolderItem ; l'analyse de WinDirStat aboutit (Forgejo #1095).
+- [x] PEB current directory for the msys2 runtime (Git for Windows, Forgejo #334): `ProcessParameters->CurrentDirectory` now holds an absolute DOS path ending in `\` and an open handle, from launch and after every `SetCurrentDirectory`, and `PEB->FastPebLock` points to a free critical section. With an empty field, msys2 asked again for the cwd lock it already held and cygpath, bash, mintty and Git Bash hung. The path buffer is preceded by a FAST_CWD-sized header, so the msys2 fallback write stays in our memory. Behaviour taken from the public git-for-windows/msys2-runtime sources (commit a8ad84a61eae, winsup/cygwin/path.cc), no code copied. Test: `winpaths.exe` checks the field at launch and after `SetCurrentDirectoryW`.
 - [x] CI : installation MinGW bornée à 8 min par essai, trois essais, au lieu d'un job bloqué une heure par un miroir lent (Forgejo #1020).
 - [x] Tests ConnectEx refusé et TEB de la réserve : plus sensibles aux tests lancés en parallèle (Forgejo #1023, #1024).
 - [x] Test __dllonexit : vérifie qu'aucune de ses fonctions n'est dans la liste du processus, au lieu de sa longueur partagée (Forgejo #1012).
