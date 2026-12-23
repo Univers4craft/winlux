@@ -294,13 +294,11 @@ pub unsafe extern "win64" fn rtl_duplicate_unicode_string(
         return STATUS_INVALID_PARAMETER;
     }
     let len = if src.is_null() { 0 } else { ustr_len(src) };
-    if src.is_null() || len == 0 {
-        if flags & 2 == 0 {
-            ustr_set_len(dst, 0);
-            ustr_set_max(dst, 0);
-            ustr_set_buf(dst, std::ptr::null());
-            return STATUS_SUCCESS;
-        }
+    if (src.is_null() || len == 0) && flags & 2 == 0 {
+        ustr_set_len(dst, 0);
+        ustr_set_max(dst, 0);
+        ustr_set_buf(dst, std::ptr::null());
+        return STATUS_SUCCESS;
     }
     let term = flags & 1 != 0;
     let max = len as usize + if term { 2 } else { 0 };
