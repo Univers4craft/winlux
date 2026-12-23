@@ -1747,6 +1747,17 @@ extern "win64" fn get_proc_address32(module: u32, name: u32) -> u32 {
                     return stub as u32;
                 }
             }
+            // Un programme empaqueté (UPX) quitte sans rien dire au premier
+            // NULL : la fonction introuvable est nommée sous WINLUX_TRACE.
+            let symbol = if name <= 0xffff {
+                format!("#{name}")
+            } else {
+                unsafe { crate::dlls::cstr(name as usize as *const u8) }
+            };
+            crate::log_info!(
+                "wow32",
+                "GetProcAddress {dll}!{symbol} introuvable : NULL rendu"
+            );
         }
         return 0;
     }
