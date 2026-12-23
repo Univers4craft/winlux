@@ -32,7 +32,7 @@ XFCE_PROCESSES = ("xfce4-", "xfdesktop", "xfsettingsd", "xfconfd", "thunar", "Th
                   "mousepad", "ristretto", "exo-open", "garcon", "wrapper-2.0")
 # Removed by step 6 (purge, Conflicts in winlux-desktop). Emptied then.
 STILL_SHIPPED = {"xfdesktop4", "xfce4-panel", "xfce4-genmon-plugin", "xfconf", "xfce4-settings", "thunar",
-                 "xfce4-whiskermenu-plugin", "mousepad", "thunar-volman", "tumbler", "ristretto"}
+                 "mousepad", "thunar-volman", "tumbler", "ristretto"}
 
 failures = []
 
