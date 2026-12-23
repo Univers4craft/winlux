@@ -347,7 +347,7 @@ os.environ["WINLUX_PREFERENCES"] = str(preferences)
 os.environ["XDG_CONFIG_HOME"] = str(menu_home / "config")
 (menu_home / "config/winlux").mkdir(parents=True)
 for align, style, expected in (("left", "classic", True), ("center", "classic", False),
-                               ("left", "floating", False), ("center", "floating", False)):
+                               ("left", "floating", True), ("center", "floating", False)):
     preferences.write_text(f"THEME=dark\nTASKBAR_ALIGN={align}\n")
     (menu_home / "config/winlux/taskbar.conf").write_text(f"STYLE={style}\nSEARCH=box\n")
     ok(space["taskbar_on_left"]() is expected,
