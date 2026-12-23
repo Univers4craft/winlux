@@ -326,6 +326,13 @@ def _panel_size():
 
 
 def _alignment():
+    # Alignement propre au compte (#32), à défaut celui du système.
+    try:
+        conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
+        for line in conf.read_text(encoding="utf-8").splitlines():
+            if line.startswith("ALIGN=") and line[6:].strip() in ("left", "center"): return line[6:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
     try:
         for line in Path("/etc/winlux/preferences.conf").read_text(encoding="utf-8").splitlines():
             if line.startswith("TASKBAR_ALIGN="): return line.split("=", 1)[1].strip()

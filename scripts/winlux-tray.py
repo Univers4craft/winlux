@@ -388,7 +388,15 @@ def taskbar_preferences():
 
 
 def taskbar_alignment():
-    """Alignement choisi (TASKBAR_ALIGN), à défaut l'étirement du séparateur 3."""
+    """Alignement choisi : celui du compte (ALIGN de taskbar.conf, #32), puis
+    celui du système (TASKBAR_ALIGN), à défaut l'étirement du séparateur 3."""
+    own = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
+    try:
+        for line in own.read_text(encoding="utf-8").splitlines():
+            if line.startswith("ALIGN=") and line[6:].strip() in ("left", "center"):
+                return line[6:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
     path = Path(os.environ.get("WINLUX_CONTROL_ROOT", "") + "/etc/winlux/preferences.conf")
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
