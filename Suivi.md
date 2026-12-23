@@ -186,6 +186,10 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Release CI: apt-get step limited to 60 min, with HTTP timeouts and retries, so a slow mirror no longer runs into the 6 h job limit (#1256)
+- [x] Signaler un problème en mode clair : le contenu défilant garde le fond sombre de la fenêtre, texte blanc lisible (Forgejo #107, régression de la PR 56). Test : `test-report-hauteur.py` avec un gtk.css clair ; vérifié dans une VM installée.
+- [x] Signaler un problème : le contenu de la fenêtre défile et les boutons restent en bas ; la boîte d'un plantage mesurait 1 224 px, « Envoyer le rapport » sous le bord d'un écran 1080p ; `test-report-hauteur.py` sous Xvfb 1366×768 (#51).
+- [x] ntdll : LdrLoadDll et RtlDuplicateUnicodeString, cherchés par le lanceur de Firefox dans la table d'exports de ntdll (#407, Forgejo).
 - [x] 32-bit programs get CLSID_ShellLink through x86 proxies of IShellLinkW/A and IPersistFile: 32-bit installers (X-Moto, 0 A.D.) create their Start menu shortcuts (#1161)
 - [x] NSIS solid stream: only the data blocks the script reads again stay cached, until their last read; Battle for Wesnoth 1.18.8 installs in under 4 minutes instead of hours (#1197)
 - [x] NSIS 2 ANSI installers (Hedgewars 1.0.0): string codes 252-255 decoded, so $PROGRAMFILES and $INSTDIR are no longer a folder named þ (#1194)
@@ -313,6 +317,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] NSIS: the UserInfo plugin (GetName, GetAccountType, GetOriginalAccountType) answers Admin for an installer that asks for elevation; OpenTTD 15.3 now proposes C:\Program Files\OpenTTD instead of Documents\OpenTTD.
 - [x] **MIDI callback keeps the thread's TEB (#568)**: `audio::ensure_windows_thread` no longer gives a fresh TEB to a program thread that already has one. `midiStreamOpen` with `CALLBACK_FUNCTION` sends MOM_OPEN on the caller's thread, which used to wipe its TlsSetValue values. Qt then treated Hedgewars' main thread as a foreign thread and crashed.
 - [x] wow32: an output value is taken for a runtime COM object only when QueryInterface, AddRef and Release are all runtime code; the GetThreadDescription string no longer gets released through a null pointer (Minecraft Launcher exit 5) (#487).
+- [x] Settings › Printers: a classic USB printer can be added (CUPS driver matched by its IEEE 1284 ID, then a generic PostScript, PDF or PCL driver from the languages it announces; IPP Everywhere only for IPP printers), the list shows the printer's name instead of its URI, and the search starts when the page opens. Replayed in a VM with a virtual USB printer over USB/IP (`files/usbprinter.py` of the test kit): added from Settings, test page received as PostScript by the printer. Campaign check `fj0162` (Forgejo #162, #163, #164).
 - [x] Fond « Winlux Aurore » animé, désactivé par défaut (Paramètres › Personnalisation › Arrière-plan) : `winlux-fond-anime` (Rust, 3,3 Mo) fait scintiller les étoiles et passer une étoile filante ; aucune image en plein écran, fenêtre agrandie, économiseur actif, écran éteint ou batterie ≤ 20 %, arrêt sur un autre fond ou sans compositeur. Mesuré par le banc 2 sur le PC Winlux de damien (120 s au repos, `mesure-fond-anime.sh`, Xorg + picom + xfdesktop + animation) : 3,241 % d'un cœur coupé, 5,022 % fond visible (surcoût ≈ 1,8 %, surtout dans Xorg), 3,407 % fond caché ; reconnu aussi par son contenu (copie wallpaper.bmp de l'installation) ; `test-fond-anime.py` (#3079).
 - [x] DLL intégrées : image PE construite à la première demande de son HMODULE, dans une case d'adresse fixe par DLL (ntdll et kernel32 d'avance pour le bac à sable de Chromium) ; programme vide x64 14,8 → 10,8 ms, premier pixel de la sonde x64 ~−3 ms, mémoire anonyme −1,5 Mo par programme (#3050).
 - [x] Vue des polices du registre : police déjà inscrite reconnue par ensembles au lieu d'un `format!` par paire police × valeur (quadratique) ; programme vide x64 user 8,4 → 7,8 ms avec 228 polices (#3091).
@@ -437,7 +442,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Thème automatique, transitions et fondu des fenêtres (#47).
 - [x] Nettoyage de disque intégré au shell (#48).
 - [x] Recherche globale (menu Démarrer + Win+S) (#49).
-- [x] Éditeur de texte avancé avec coloration syntaxique (#50).
+- [x] Éditeur de texte avancé avec coloration syntaxique (#51).
 - [x] Panneau réseau Wi-Fi/Ethernet dans la barre des tâches (#51).
 - [x] Support Electron (Claude.exe, ChatGPT.exe) et paint.net (#52).
 - [x] Widget météo et gestionnaire de disques (#53).

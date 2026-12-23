@@ -263,6 +263,10 @@ _TR = {
     'Aucune imprimante pour l’instant.': ('No printer yet.', 'Todavía no hay impresoras.', 'Noch kein Drucker.'),
     'Recherche des imprimantes…': ('Looking for printers…', 'Buscando impresoras…', 'Drucker werden gesucht…'),
     'Le service d’impression a refusé la recherche :': ('The print service refused the search:', 'El servicio de impresión rechazó la búsqueda:', 'Der Druckdienst hat die Suche abgelehnt:'),
+    'Recherche des imprimantes branchées…': ('Looking for connected printers…', 'Buscando impresoras conectadas…', 'Angeschlossene Drucker werden gesucht…'),
+    'USB': ('USB', 'USB', 'USB'),
+    'réseau': ('network', 'red', 'Netzwerk'),
+    'Aucun pilote installé ne convient à « {name} ». La page Matériel et pilotes installe les pilotes d’imprimantes.': ('No installed driver fits “{name}”. The Hardware and drivers page installs printer drivers.', 'Ningún controlador instalado sirve para «{name}». La página Hardware y controladores instala los controladores de impresora.', 'Kein installierter Treiber passt zu „{name}“. Die Seite Hardware und Treiber installiert Druckertreiber.'),
     'Aucune imprimante trouvée. Vérifiez qu’elle est allumée et branchée.': ('No printer found. Check that it is on and connected.', 'No se encontró ninguna impresora. Compruebe que esté encendida y conectada.', 'Kein Drucker gefunden. Prüfen Sie, ob er eingeschaltet und verbunden ist.'),
     'Aucune version précédente conservée.': ('No previous version kept.', 'No se conserva ninguna versión anterior.', 'Keine vorherige Version gespeichert.'),
     'Automatique (recommandé)': ('Automatic (recommended)', 'Automático (recomendado)', 'Automatisch (empfohlen)'),
@@ -4018,34 +4022,104 @@ class ExtraPages:
         box = self.card()
         self.printer_list = Gtk.ComboBoxText()
         self.row(box, _t("Appareil"), self.printer_list)
+        # Recherche dès l'ouverture, hors du fil GTK : une imprimante branchée
+        # apparaît sans cliquer sur « Rechercher » (Forgejo #164).
+        devices = self.status_later("printer-devices", self.printer_devices)
+        if devices is None: self.hint(_t("Recherche des imprimantes branchées…"), box)
+        elif devices and devices[0] is not None: self.fill_printers(devices)
         self.actions(box, [(_t("Rechercher"), self.find_printers),
                            (_t("Ajouter"), self.add_printer)])
 
-    def find_printers(self):
-        self.printer_list.remove_all()
+    @staticmethod
+    def printer_devices():
+        """Imprimantes que CUPS voit : tuple de (uri, libellé, device-id), ou
+        (None, message) si la recherche est refusée. `lpinfo -l -v` donne le
+        nom lisible (« make-and-model ») et l'identifiant IEEE 1284 qui sert
+        à choisir le pilote (Forgejo #162, #163)."""
         try:
-            found = subprocess.run(["lpinfo", "-v"], capture_output=True, text=True, timeout=30)
+            found = subprocess.run(["lpinfo", "-l", "-v"], capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.SubprocessError) as error:
-            self.show_error(_t("Ajouter une imprimante"), str(error))
-            return
+            return (None, str(error))
         if found.returncode:
             # « Interdit » (compte hors de lpadmin, #622) ou CUPS arrêté : la
             # vraie raison, pas « vérifiez qu'elle est allumée ».
-            self.show_error(_t("Ajouter une imprimante"), _t("Le service d’impression a refusé la recherche :") + " "
-                            + ((found.stderr or found.stdout).strip()[-500:] or f"lpinfo : code {found.returncode}"))
-            return
+            return (None, (found.stderr or found.stdout).strip()[-500:] or f"lpinfo : code {found.returncode}")
+        devices, current = [], None
         for line in found.stdout.splitlines():
-            uri = line.split(None, 1)[-1]
-            if "://" in uri and not uri.startswith(("file:", "beh:", "cups-pdf:")):
-                self.printer_list.append(uri, uri)
-        if self.printer_list.get_model().iter_n_children(None): self.printer_list.set_active(0)
-        else: self.show_error(_t("Ajouter une imprimante"), _t("Aucune imprimante trouvée. Vérifiez qu’elle est allumée et branchée."))
+            key, _, value = line.strip().partition(" = ")
+            if line.startswith("Device: uri = "):
+                current = {"uri": line[len("Device: uri = "):].strip()}
+                devices.append(current)
+            elif current is not None and key in ("info", "make-and-model", "device-id"):
+                current[key] = value.strip()
+        result = []
+        for device in devices:
+            uri = device["uri"]
+            if "://" not in uri or uri.startswith(("file:", "beh:", "cups-pdf:")): continue
+            name = device.get("make-and-model") or device.get("info") or uri
+            if name.lower() == "unknown": name = device.get("info") or uri
+            where = _t("USB") if uri.startswith("usb:") else _t("réseau")
+            result.append((uri, f"{name} ({where})", device.get("device-id", "")))
+        return tuple(result)
+
+    @staticmethod
+    def printer_driver(uri, device_id):
+        """Pilote pour lpadmin -m : IPP Everywhere seulement pour une
+        imprimante IPP (réseau ou IPP sur USB) ; sinon le pilote que CUPS
+        associe à l'identifiant de l'imprimante, puis un pilote générique
+        d'après les langages qu'elle annonce (CMD:). None : aucun (Forgejo #162)."""
+        scheme = uri.split(":", 1)[0].lower()
+        if scheme in ("ipp", "ipps") or (scheme == "dnssd" and "._ipp" in uri):
+            return "everywhere"
+        if device_id:
+            match = run(["lpinfo", "--device-id", device_id, "-m"], timeout=30)
+            for line in (match.stdout.splitlines() if match and not match.returncode else ()):
+                if line.split():
+                    return line.split()[0]
+        fields = dict(part.split(":", 1) for part in device_id.split(";") if ":" in part)
+        languages = {item.strip().upper() for item in
+                     (fields.get("CMD") or fields.get("COMMAND SET") or "").split(",")}
+        models = run(["lpinfo", "-m"], timeout=30)
+        listed = models.stdout if models and not models.returncode else ""
+        for wanted, ppd in ((("POSTSCRIPT", "PS", "POSTSCRIPT2", "BR-SCRIPT"), "drv:///sample.drv/generic.ppd"),
+                            (("PDF",), "Generic-PDF_Printer-PDF.ppd"),
+                            (("PCL", "PCL5", "PCL5E", "PCLXL", "PCL6"), "drv:///sample.drv/generpcl.ppd")):
+            if languages & set(wanted):
+                for line in listed.splitlines():
+                    if line.split() and line.split()[0].endswith(ppd.split("/")[-1]):
+                        return line.split()[0]
+        return None
+
+    def fill_printers(self, devices):
+        self.printer_list.remove_all()
+        self.printer_ids = {}
+        for uri, label, device_id in devices:
+            self.printer_list.append(uri, label)
+            self.printer_ids[uri] = (label, device_id)
+        if devices: self.printer_list.set_active(0)
+
+    def find_printers(self):
+        devices = self.printer_devices()
+        if devices and devices[0] is None:
+            self.show_error(_t("Ajouter une imprimante"), _t("Le service d’impression a refusé la recherche :") + " " + devices[1])
+            return
+        self.__dict__.get("_later", {}).get("known", {})["printer-devices"] = devices
+        self.fill_printers(devices)
+        if not devices:
+            self.show_error(_t("Ajouter une imprimante"), _t("Aucune imprimante trouvée. Vérifiez qu’elle est allumée et branchée."))
 
     def add_printer(self):
         uri = self.printer_list.get_active_id()
         if not uri: return
-        name = re.sub(r"[^A-Za-z0-9_-]+", "_", uri.split("://", 1)[-1])[:40].strip("_") or "Imprimante"
-        self.tool(["lpadmin", "-p", name, "-E", "-v", uri, "-m", "everywhere"])
+        label, device_id = getattr(self, "printer_ids", {}).get(uri, (uri, ""))
+        driver = self.printer_driver(uri, device_id)
+        if driver is None:
+            self.show_error(_t("Ajouter une imprimante"),
+                            _t("Aucun pilote installé ne convient à « {name} ». La page Matériel et pilotes installe les pilotes d’imprimantes.").format(name=label))
+            return
+        base = label.rsplit(" (", 1)[0] if label != uri else uri.split("://", 1)[-1]
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", base)[:40].strip("_") or "Imprimante"
+        self.tool(["lpadmin", "-p", name, "-E", "-v", uri, "-m", driver, "-D", base[:127]])
 
     # ── Bureau à distance ──
 
