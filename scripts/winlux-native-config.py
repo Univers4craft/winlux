@@ -160,12 +160,11 @@ if os.geteuid() == 0:
 home = Path.home()
 # WINLUX_NATIVE_SOURCE : dossier du dépôt pour les tests (test-campaign.py).
 source = Path(os.environ.get("WINLUX_NATIVE_SOURCE", "/usr/share/winlux/native"))
-reset_panel = "--reset-panel" in sys.argv
 for path in (source / "config").rglob("*"):
     if path.is_file():
         target = home / ".config" / path.relative_to(source / "config")
         target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.exists() or (reset_panel and path.name == "xfce4-panel.xml"):
+        if not target.exists():
             shutil.copyfile(path, target)
 
 
@@ -188,10 +187,9 @@ def migrate_picom(shipped, target):
 
 
 migrate_picom(source / "config/picom/picom.conf", home / ".config/picom/picom.conf")
-# Raccourcis clavier : xfsettingsd applique ceux d'XFCE et les saisit avant
-# openbox. Windows+E ouvrait Thunar sur « / », Windows+R/P et Ctrl+Alt+L
-# visaient des programmes absents de l'image. Une valeur restée celle d'XFCE
-# devient l'équivalent Winlux ; un choix personnel est conservé.
+# Raccourcis clavier d'XFCE (canal xfce4-keyboard-shortcuts d'un ancien
+# compte) : les valeurs d'origine et leur équivalent Winlux. Seuls les choix
+# personnels sont repris dans rc.xml (personal_xfce_shortcuts, #839).
 XFCE_SHORTCUTS = {
     "<Super>e": ("thunar", "winlux-shell-app explorer"),
     "<Primary><Alt>f": ("thunar", "winlux-shell-app explorer"),
@@ -218,59 +216,6 @@ XFCE_SHORTCUTS = {
 PREVIOUS_SHORTCUTS = {"<Super>r": "winlux-start-menu"}
 
 
-def winlux_shortcuts(path):
-    """Remplace dans le canal xfce4-keyboard-shortcuts les commandes XFCE par défaut."""
-    try:
-        tree = ET.parse(path) if path.is_file() else ET.ElementTree(ET.Element("channel", {"name": "xfce4-keyboard-shortcuts", "version": "1.0"}))
-    except (ET.ParseError, OSError):
-        return
-    root = tree.getroot()
-
-    def child(parent, name):
-        found = next((item for item in parent if item.get("name") == name), None)
-        if found is None:
-            found = ET.SubElement(parent, "property", {"name": name, "type": "empty"})
-        return found
-
-    custom = child(child(root, "commands"), "custom")
-    existing = {item.get("name"): item for item in custom}
-    if len(existing) <= 1:
-        # Canal pas encore créé par xfsettingsd : sans liste personnelle, il
-        # recopierait les défauts d'XFCE ; garder ceux qui restent utiles.
-        for key, command in (("<Primary>Escape", "xfdesktop --menu"),
-                             ("<Primary><Alt>Escape", "xkill"), ("XF86WWW", "exo-open --launch WebBrowser"),
-                             ("HomePage", "exo-open --launch WebBrowser"), ("XF86Mail", "exo-open --launch MailReader")):
-            if key not in existing:
-                existing[key] = ET.SubElement(custom, "property", {"name": key, "type": "string", "value": command})
-        for key, (_, command) in XFCE_SHORTCUTS.items():
-            if command and key not in existing:
-                existing[key] = ET.SubElement(custom, "property", {"name": key, "type": "string", "value": command})
-    changed = not path.is_file()
-    for key, (stock, command) in XFCE_SHORTCUTS.items():
-        item = existing.get(key)
-        if item is None or item.get("value") not in (stock, PREVIOUS_SHORTCUTS.get(key)):
-            continue
-        if item.get("value") == command:
-            continue
-        if command is None:
-            custom.remove(item)
-        else:
-            item.set("value", command)
-            for extra in list(item):
-                item.remove(extra)
-        changed = True
-    override = existing.get("override")
-    if override is None:
-        ET.SubElement(custom, "property", {"name": "override", "type": "bool", "value": "true"})
-        changed = True
-    if changed:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(path.name + ".tmp")
-        tree.write(temporary, encoding="UTF-8", xml_declaration=True)
-        temporary.replace(path)
-
-
-winlux_shortcuts(home / ".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml")
 # Système installé : le lanceur « Installer Winlux » copié depuis le live
 # restait sur le bureau.
 if Path("/etc/winlux/install-config.json").is_file():

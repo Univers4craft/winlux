@@ -109,16 +109,11 @@ assert keys["W-C-S-Left"] == [("SendToDesktop", None)] and keys["W-C-S-Right"] =
 right = ET.parse(shipped).getroot().find(f".//{namespace}keybind[@key='W-C-S-Right']")
 assert right.findtext(f".//{namespace}follow") == "yes" and right.findtext(f".//{namespace}to") == "right"
 assert {"W-C-S-Left", "W-C-S-Right"} <= set(namespace_globals["ADDED_KEYS"])
-panel_file = HERE.parent / "integration/native/config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
-panel_root = ET.parse(panel_file).getroot()
-order = [value.get("value") for value in panel_root.find(".//property[@name='plugin-ids']")]
-assert order[order.index("1") + 1: order.index("1") + 3] == ["15", "14"], order  # Rechercher, Vue des tâches
-# Depuis #703, Rechercher est le genmon `winlux-tray search` (zone ou loupe).
-assert panel_root.find(".//property[@name='plugin-15']").get("value") == "genmon"
-assert "Command=/usr/bin/winlux-tray search" in (panel_file.parents[2] / "panel/genmon-15.rc").read_text(encoding="utf-8")
-assert panel_root.find(".//property[@name='plugin-14']/property[@name='items']/value").get("value") \
-    == "/usr/share/applications/winlux-taskview.desktop"
-assert panel_root.find(".//property[@name='plugin-2']/property[@name='all-workspaces']").get("value") == "false"
+# Barre de Winlux (#799) : Rechercher (`winlux-tray search`, #703) puis Vue des
+# tâches juste après Démarrer, fenêtres du bureau en cours seulement.
+taskbar = (HERE / "winlux-taskbar.py").read_text(encoding="utf-8")
+assert taskbar.index('Launcher("start"') < taskbar.index('Served("search"') < taskbar.index('Launcher("taskview", APPLICATIONS / "winlux-taskview.desktop"')
+assert "window.get_workspace() not in (None, workspace)" in taskbar
 desktop_file = (HERE.parent / "integration/native/applications/winlux-taskview.desktop").read_text(encoding="utf-8")
 for language in ("en", "es", "de"):
     assert f"Name[{language}]=" in desktop_file and f"Comment[{language}]=" in desktop_file, language

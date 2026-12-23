@@ -56,7 +56,13 @@ v0.2.21 that match `XFCE_REMOVABLE` in `winlux-update-apt.py`):
 6. `.exe` icons on the desktop (tumbler before): `winlux-desktop-shell`
    asks the shipped thumbnailer (`winlux-applications thumbnail`) and keeps
    the result in `~/.cache/thumbnails`.
-7. Update path: `winlux-update-apt` simulates the install; if APT wants to
+7. Tests: the tests that read the shipped xfce4-panel, Thunar or exo files
+   now check the Winlux taskbar, desktop and mimeapps instead;
+   `test-taskbar-icons`, `test-taskbar-boot-centering` and
+   `test-taskbar-live-align` only drove a real xfce4-panel and are removed
+   (the Winlux taskbar is checked under Xvfb by `test-taskbar`); CI no longer
+   installs `xfce4-panel` or `xfce4-genmon-plugin`.
+8. Update path: `winlux-update-apt` simulates the install; if APT wants to
    remove XFCE packages only, it installs with `--purge`; any other removal
    still stops the update. A return to a version that still needs XFCE is
    refused, with a restore point offered.
