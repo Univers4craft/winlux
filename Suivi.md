@@ -618,6 +618,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Pages Partage et Sauvegarde sans « Opération terminée. » à l’ouverture (20/12/2026, #780) : les relevés en lecture seule (`*-status`, `*-list`) n’écrivent plus de message d’opération et ont leur propre journal (`probe.log`) ; le journal de la dernière vraie action reste lisible. Test : `scripts/test-control.sh`.
 - [x] Temps de démarrage décrit pareil sur Processeur et À propos (20/12/2026, #781) : étape « Noyau », micrologiciel non compté (les repères viennent de /proc/uptime) ; plus de « Révision : unknown » dans À propos pour une ISO construite hors dépôt git (#782). Test : `scripts/test-campaign.py`.
 - [x] « Micro par défaut » sans micro (20/12/2026, #783) : le moniteur de la sortie factice de PipeWire (« Dummy Output ») n’est plus présenté comme un micro ; « Aucun micro détecté » accentué et traduit. Test : `scripts/test-control.sh`.
+- [x] Contrôle de compte annulé sans fausse erreur (20/12/2026, #786) : Annuler dans la fenêtre UAC (code 199) n’affiche plus « L’opération a échoué » ni « Échec de l’opération » dans les Paramètres, comme sous Windows. Test : `scripts/test-control.sh`, `scripts/test-campaign.py`.
 
 
 ---
