@@ -120,6 +120,11 @@ ok("prepared = ab_prepare(package" in client and "if not prepared:\n            
    "client : A/B d'abord, APT sur place en repli, pas de second compteur d'essai")
 ok('ab("rollback"' in client and "ab_rolled_back()" in client and 'ab("confirm")' in client,
    "client : retour, échec du bureau et validation passent par winlux-ab")
+# #1265 : le raccourci shell de --boot ne saute jamais un retour A/B pas encore noté.
+wrapper = (project / "scripts/winlux-update.sh").read_text()
+fast = wrapper[wrapper.index("ab_quiet=1"):wrapper.index("exit 0\n    fi")]
+ok("rolled-back)" in fast and "ab-recorded" in fast and 'test "$ab_quiet" = 1' in fast,
+   "raccourci --boot : retour A/B non noté => moteur APT (version écartée, historique)")
 for name, needle in ((project / "scripts/build-live-iso.sh", "--ab-boot"),
                      (project / "scripts/stage-desktop-components.sh", "winlux-ab")):
     ok(needle in name.read_text(), f"{name.name} appelle {needle}")
