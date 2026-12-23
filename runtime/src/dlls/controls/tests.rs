@@ -2274,3 +2274,20 @@ fn bouton_taille_ideale_et_marges() {
     assert!(dh > ch, "deux lignes : {dh} contre {ch}");
     gui::destroy_window(p);
 }
+
+/// PuTTYgen (#1049) : la souris traverse un statique sans SS_NOTIFY et un
+/// cadre de groupe, pas un statique SS_NOTIFY ni un bouton ordinaire.
+#[test]
+fn souris_traverse_statique_et_cadre_de_groupe() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let texte = child(p, "Static", "Aléa", 0x0, 41, (0, 0, 100, 20));
+    let lien = child(p, "Static", "Lien", 0x100, 42, (0, 30, 100, 20));
+    let cadre = child(p, "Button", "Key", 0x7, 43, (0, 60, 300, 200));
+    let bouton = child(p, "Button", "OK", 0x0, 44, (0, 270, 80, 24));
+    assert!(passes_mouse_to_parent(texte));
+    assert!(!passes_mouse_to_parent(lien));
+    assert!(passes_mouse_to_parent(cadre));
+    assert!(!passes_mouse_to_parent(bouton));
+    unsafe { user32::destroy_window(p) };
+}
