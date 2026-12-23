@@ -74,6 +74,11 @@ struct Dialog {
     result: isize,
     ended: bool,
     focus: usize,
+    /// Cadre supposé autour de la zone client du modèle à la création
+    /// (AdjustWindowRectEx) ; celui du gestionnaire peut différer (#1149).
+    /// Aucun pour une fenêtre créée par CreateWindow, dont le programme a
+    /// donné le rectangle extérieur.
+    frame: Option<[i32; 4]>,
 }
 
 fn dialogs() -> &'static Mutex<HashMap<usize, Dialog>> {
@@ -83,6 +88,12 @@ fn dialogs() -> &'static Mutex<HashMap<usize, Dialog>> {
 
 pub(crate) fn is_dialog(hwnd: usize) -> bool {
     lock(dialogs()).contains_key(&hwnd)
+}
+
+/// Boîte créée d'après un modèle : le cadre supposé à sa création. Sa zone
+/// client est celle du modèle, à garder quand le vrai cadre est appris.
+pub(crate) fn assumed_frame(hwnd: usize) -> Option<[i32; 4]> {
+    lock(dialogs()).get(&hwnd).and_then(|d| d.frame)
 }
 
 // ---------- Lecture des modèles ----------
@@ -365,6 +376,7 @@ unsafe fn create_from_template(
     let base = base_units(font);
     let mut rect = du_rect(base, t.x, t.y, t.cx, t.cy);
     let child = t.style & WS_CHILD != 0 || t.style & DS_CONTROL != 0;
+    let mut assumed = [0i32; 4];
     if !child {
         // Le modèle donne la zone client : les contrôles y sont placés
         // depuis son coin (0, 0). Depuis #2984, le rectangle d'une fenêtre
@@ -376,6 +388,7 @@ unsafe fn create_from_template(
         let (w, h) = (rect.width(), rect.height());
         let mut outer = Rect::from_size(0, 0, w, h);
         user32::adjust_window_rect_ex(&mut outer, t.style, 0, t.ex_style);
+        assumed = [-outer.left, outer.right - w, -outer.top, outer.bottom - h];
         rect = Rect::from_size(rect.left, rect.top, outer.width(), outer.height());
         // Centrée sur la fenêtre propriétaire, ou sur l'écran.
         let around = if parent != 0 {
@@ -447,6 +460,7 @@ unsafe fn create_from_template(
             result: 0,
             ended: false,
             focus: 0,
+            frame: (!child).then_some(assumed),
         },
     );
     user32::set_window_long_ptr_w(hwnd, DWLP_DLGPROC, proc_addr as isize);
@@ -584,6 +598,7 @@ pub unsafe fn def_dlg_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize
                     result: 0,
                     ended: false,
                     focus: 0,
+                    frame: None,
                 },
             );
         }
