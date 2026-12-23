@@ -177,6 +177,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 - [x] Start: the avatar and account name open an account menu (Change account settings, Lock, Sign out, Switch user); the power menu keeps Sleep, Restart and Shut down (Forgejo #829).
 
+- [x] Start: the left pane keeps one width in Pinned, Categories, Grid and A-Z list; the view switch sits on its own line so « Toutes les applications » is not cut; the search hint stays visible while the box has the keyboard (Forgejo #771).
+
 ## DÉJÀ FAIT
 
 - [x] .gitattributes: Suivi.md, TODO.md and TRACKING.md merged with the union driver, so PRs that each add a line no longer conflict
