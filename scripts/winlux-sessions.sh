@@ -241,30 +241,58 @@ lock_shown() {
 # « Changer d'utilisateur » vers un autre compte (#343) : son mot de passe ne
 # se tape jamais sur l'écran de quelqu'un d'autre. Session ouverte : son
 # verrou y est posé avant la bascule ; sinon elle s'ouvre verrouillée.
+start_lock_of() {
+    # Environnement neuf (env -i) : rien de l'appelant, surtout pas son
+    # WINLUX_SESSION_USER, qui ferait du verrou celui d'un autre compte.
+    n=${2#:}
+    xa=; test -f "/run/winlux-xauth/users/$3.$n" && xa="/run/winlux-xauth/users/$3.$n"
+    (setsid setpriv --reuid="$3" --regid="$(id -g "$1")" --init-groups \
+        env -i PATH=/usr/bin:/bin DISPLAY="$2" XAUTHORITY="$xa" HOME="$(home_of "$1")" \
+        USER="$1" LOGNAME="$1" WINLUX_SESSION_USER="$1" XDG_RUNTIME_DIR="/run/user/$3" \
+        /usr/bin/winlux-lock now >/dev/null 2>&1 &)
+}
+
+wait_lock() {
+    tries=0
+    until lock_shown "$1" "$2" "$3"; do
+        tries=$((tries + 1))
+        test "$tries" -lt "$4" || return 1
+        sleep 0.1
+    done
+}
+
 do_switch_locked() {
     user=$1
+    # Jamais vers root par cette voie sans mot de passe : son verrou
+    # retiendrait un autre compte comme propriétaire.
+    test "$user" != root || fail "bascule verrouillée refusée vers root"
     uid=$(id -u "$user" 2>/dev/null || true)
+    if test -z "${WINLUX_TEST_LOG:-}" && test -z "$uid"; then fail "compte sans uid : $user"; fi
     if alive "$user"; then
         display=$(get "$registry/$user" display)
         vt=$(get "$registry/$user" vt)
         if test -n "$uid" && test -z "${WINLUX_TEST_LOG:-}"; then
             if ! lock_shown "$user" "$display" "$uid"; then
-                n=${display#:}
-                xa=; test -f "/run/winlux-xauth/users/$uid.$n" && xa="/run/winlux-xauth/users/$uid.$n"
-                (setsid setpriv --reuid="$uid" --regid="$(id -g "$user")" --init-groups \
-                    env DISPLAY="$display" XAUTHORITY="$xa" HOME="$(home_of "$user")" XDG_RUNTIME_DIR="/run/user/$uid" \
-                    /usr/bin/winlux-lock now >/dev/null 2>&1 &)
-                tries=0
-                until lock_shown "$user" "$display" "$uid"; do
-                    tries=$((tries + 1))
-                    test "$tries" -lt 100 || fail "la session de $user ne se verrouille pas : bascule refusée"
-                    sleep 0.1
-                done
+                start_lock_of "$user" "$display" "$uid"
+                wait_lock "$user" "$display" "$uid" 100 || fail "la session de $user ne se verrouille pas : bascule refusée"
             fi
         fi
     else
+        back=$(current_vt)
         rm -f "$registry/$user"
         vt=$(WINLUX_LOCK_AT_START=1 start_session "$user")
+        # Xorg prend son terminal en démarrant : on revient tout de suite
+        # sur l'écran verrouillé d'où vient la demande, et on n'affiche la
+        # nouvelle session qu'une fois son propre verrou en place.
+        activate_vt "$back"
+        if test -n "$uid" && test -z "${WINLUX_TEST_LOG:-}"; then
+            display=$(get "$registry/$user" display)
+            if ! wait_lock "$user" "$display" "$uid" 600; then
+                do_logoff "$user" >/dev/null 2>&1 || true
+                activate_vt "$back"
+                fail "la session de $user ne s'est pas verrouillée : fermée"
+            fi
+        fi
     fi
     activate_vt "$vt"
     do_list
