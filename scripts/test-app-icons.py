@@ -84,4 +84,10 @@ assert catalogue.theme_icon("computer", "Winlux-Sombre").startswith(str(theme / 
     or catalogue.theme_icon("computer", "Winlux-Sombre").startswith(str(theme / "Winlux"))
 assert catalogue.theme_icon("absente-introuvable") is None
 
+# Tuiles côte à côte dans Démarrer : icônes distinctes (#773).
+updates = (project / "integration/native/applications/winlux-updates.desktop").read_text(encoding="utf-8")
+assert "\nIcon=system-software-update\n" in updates and resolves("system-software-update"), "Mise à jour OS : icône propre"
+catalogs = (project / "scripts/winlux-store-catalogs.py").read_text(encoding="utf-8")
+assert '"Icon=winlux-store-catalog"' in catalogs and resolves("winlux-store-catalog"), "Flathub : icône propre"
+
 print(f"OK: {len(desktops)} .desktop, fenêtres GTK et .exe maison ont une icône Prisme")
