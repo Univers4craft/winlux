@@ -81,10 +81,28 @@ def palette(dark):
     """(fond, texte, surface) des fenêtres et de la barre de titre."""
     return ("#181b24","#ecedf5","#242a38") if dark else ("#f3f5fa","#202430","#ffffff")
 
+def openbox_themerc(source,dark,accent):
+    """Thème openbox du compte (Winlux-user) : couleurs du mode et de l'accent.
+    Poignée basse (redimensionnement) et coins de la couleur de la barre de
+    titre : un trait sombre restait sous les fenêtres en mode clair (#881)."""
+    bg,fg,surface=palette(dark)
+    replacements={"window.active.title.bg.color":surface,"window.active.client.color":surface,
+                  "window.active.border.color":accent,"window.active.label.text.color":fg,
+                  "window.inactive.title.bg.color":bg,"window.inactive.label.text.color":fg,
+                  "window.inactive.client.color":bg,
+                  "window.inactive.border.color":"#343b4b" if dark else "#c9cdd8",
+                  "window.active.handle.bg.color":surface,"window.active.grip.bg.color":surface,
+                  "window.inactive.handle.bg.color":bg,"window.inactive.grip.bg.color":bg}
+    lines=[]
+    for line in source.splitlines():
+        key=line.split(":",1)[0]
+        lines.append(f"{key}: {replacements[key]}" if key in replacements else line)
+    return "\n".join(lines)+"\n"
+
 TASKBAR=HOME/".config/winlux/taskbar.conf"
 TASKBAR_STYLES=("classic","floating")
 SEARCH_MODES=("box","icon","hidden")
-FLOAT_RADIUS=8  # coins des capsules de la barre flottante (rayon visible)
+FLOAT_RADIUS=10  # coins des capsules de la barre flottante : rayon visible, en cercle, à toutes les tailles
 FLOAT_MARGIN=(3,8,6)  # vide transparent autour de chaque capsule : haut, côtés, bas (px)
 
 def taskbar_preferences():
@@ -134,19 +152,26 @@ def panel_css(dark,accent,floating=False):
         # panneau 2 en bas à droite), décollées du bord. La fenêtre de chaque
         # panneau garde toute sa hauteur (réservation d'écran intacte) ; une
         # bordure transparente (FLOAT_MARGIN) l'entoure et seul l'intérieur
-        # est peint, arrondi sur les quatre coins (rayon compté depuis le
-        # bord extérieur : marge + FLOAT_RADIUS). picom rend le reste
+        # est peint, arrondi sur les quatre coins. xfce4-panel 4.20 ne tient
+        # pas compte de cette bordure : il peint sa fenêtre jusqu'à ses bords,
+        # le rayon s'applique donc tel quel au bord de la capsule. Un rayon en
+        # ellipse (16 px en largeur, 11 et 14 en hauteur) faisait une capsule
+        # presque ronde en taille Petite et carrée en Grande (#81) : un seul
+        # rayon, en cercle, garde les mêmes coins à toutes les tailles. picom rend le reste
         # transparent. Les greffons externes (genmon) ont leur propre fenêtre,
-        # aussi haute que la barre : même bordure transparente en haut et en
-        # bas, pour qu'ils ne débordent pas de la capsule. Les boutons
-        # gardent la même marge (survol et repères dans la capsule).
+        # posée dans celle du panneau : un vide transparent y perce un trou
+        # jusqu'au bureau. xfce4-panel 4.20 peint sa fenêtre jusqu'au bord de
+        # l'écran ; un vide sous les seuls greffons externes crénelait le bas
+        # de la capsule (#70). Leur fenêtre est donc peinte sur toute sa
+        # hauteur, avec le trait du bas de la capsule. Les boutons gardent la
+        # même marge (survol et repères dans la capsule).
         top,side,bottom=FLOAT_MARGIN
         css+=(f"#XfcePanelWindow.xfce4-panel {{background-color:{bar}; background-image:none; background-clip:padding-box; "
               f"border-style:solid; border-color:transparent; border-width:{top}px {side}px {bottom}px {side}px; "
-              f"border-radius:{FLOAT_RADIUS+side}px / {FLOAT_RADIUS+top}px {FLOAT_RADIUS+top}px {FLOAT_RADIUS+bottom}px {FLOAT_RADIUS+bottom}px; "
+              f"border-radius:{FLOAT_RADIUS}px; "
               f"box-shadow:inset 0 0 0 1px {line};}} "
               f"#XfcePanelWindowWrapper.xfce4-panel {{background-color:{bar}; background-image:none; background-clip:padding-box; "
-              f"border-style:solid; border-color:transparent; border-width:{top}px 0 {bottom}px 0; border-radius:0;}} "
+              f"border:none; border-radius:0; box-shadow:inset 0 -1px 0 {line};}} "
               f".xfce4-panel button {{margin-top:{top}px; margin-bottom:{bottom}px;}} ")
     else:
         css+="#XfcePanelWindowWrapper.xfce4-panel {border:none;} "
@@ -186,6 +211,34 @@ def write_gtk_theme(dark,css):
         cleaned=re.sub(r"\n?"+re.escape(MARKER)+r".*?"+re.escape(END_MARKER)+r"\n?","",old,flags=re.S)
         if cleaned!=old: style.write_text(cleaned)
     return name
+
+COMPACT="/* Winlux compact panel */"
+END_COMPACT="/* End Winlux compact panel */"
+
+def compact_panel_css(size,path=None):
+    """Barre « Petite » (32 px, #58) : sans les marges verticales des boutons.
+
+    Le bloc « Winlux panel » de ~/.config/gtk-3.0/gtk.css donne 4 px de marge
+    et 4 px de retrait en haut et en bas à chaque bouton : à 32 px, il restait
+    16 px pour l'heure sur deux lignes et la cloche, et la date comme la
+    pastille des notifications étaient coupées. En barre flottante, la capsule
+    n'a que 23 px : les textes de la barre passent aussi à 8 points pour que
+    l'heure et la date y tiennent. Bloc ajouté à la fin du même
+    fichier (même priorité, déclaré après, il l'emporte) et retiré aux autres
+    tailles. Renvoie True si le fichier a changé : GTK ne relit pas ce
+    fichier, la barre doit être relancée."""
+    path=path or HOME/".config/gtk-3.0/gtk.css"
+    try: old=path.read_text(encoding="utf-8")
+    except FileNotFoundError: old=""
+    except (OSError,UnicodeDecodeError): return False
+    new=re.sub(r"\n?"+re.escape(COMPACT)+r".*?"+re.escape(END_COMPACT)+r"\n?","\n",old,flags=re.S).rstrip("\n")
+    if str(size)=="32":
+        new+=("\n" if new else "")+COMPACT+"\n.xfce4-panel button { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; } .xfce4-panel label { font-size: 8pt; }\n"+END_COMPACT
+    new=new+"\n" if new else ""
+    if new==old: return False
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temp=path.with_suffix(".css.tmp");temp.write_text(new,encoding="utf-8");temp.replace(path)
+    return True
 
 def sync_system_theme(dark):
     """/etc/winlux/preferences.conf (THEME, lu par le bureau Win32) suit le thème réel."""
@@ -266,6 +319,9 @@ def apply(kind,value):
             panels=subprocess.run(["xfconf-query","-c","xfce4-panel","-p","/panels"],capture_output=True,text=True,timeout=5).stdout
             if "2" in [line.strip() for line in panels.splitlines()]: query("xfce4-panel","/panels/panel-2/size",value,"uint")
         except (OSError,subprocess.SubprocessError): pass
+        if compact_panel_css(value):
+            try: subprocess.Popen(["xfce4-panel","-r"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+            except OSError: pass
         # Menu Windows + X posé juste au-dessus de la barre redimensionnée.
         try: subprocess.run(["winlux-run","place-menu","",value],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
         except (OSError,subprocess.SubprocessError): pass
@@ -295,18 +351,11 @@ def apply(kind,value):
     if icons in ("","Winlux","Winlux-Sombre") and (Path(os.environ.get("WINLUX_ICON_ROOT","/usr/share/icons"))/"Winlux-Sombre").is_dir():
         query("xsettings","/Net/IconThemeName","Winlux-Sombre" if dark else "Winlux","string")
     sync_system_theme(dark)
-    bg,fg,surface=palette(dark)
     source=Path("/usr/share/themes/Winlux/openbox-3/themerc")
     if source.is_file():
-        replacements={"window.active.title.bg.color":surface,"window.active.client.color":surface,
-                      "window.active.border.color":accent,"window.active.label.text.color":fg,
-                      "window.inactive.title.bg.color":bg,"window.inactive.label.text.color":fg}
-        lines=[]
-        for line in source.read_text().splitlines():
-            key=line.split(":",1)[0]
-            lines.append(f"{key}: {replacements[key]}" if key in replacements else line)
+        text=openbox_themerc(source.read_text(),dark,accent)
         target=HOME/".local/share/themes/Winlux-user/openbox-3/themerc"
-        target.parent.mkdir(parents=True,exist_ok=True);target.write_text("\n".join(lines)+"\n")
+        target.parent.mkdir(parents=True,exist_ok=True);target.write_text(text)
         rc=HOME/".config/openbox/rc.xml"
         if rc.exists():
             ns="http://openbox.org/3.4/rc";ET.register_namespace("",ns)

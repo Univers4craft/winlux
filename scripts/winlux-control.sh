@@ -81,8 +81,25 @@ demand_status() {
 # panneau tienne une seconde, sinon on en lance un.
 restart_panel() {
     uid=$(id -u)
+    # « xfce4-panel -r » envoyé à une barre qui n'a pas encore pris son nom
+    # sur le bus ouvrait la même boîte D-Bus que --plugin-event (#42, #52) :
+    # on attend qu'elle y soit, 10 s au plus (panel_on_bus, plus bas).
+    if have gdbus; then
+        for attempt in $(seq 1 50); do
+            panel_on_bus && break
+            sleep 0.2
+        done
+    fi
     old=" $(pgrep -u "$uid" -x xfce4-panel | tr '\n' ' ') "
-    xfce4-panel -r >/dev/null 2>&1 || true
+    if ! have gdbus || panel_on_bus; then
+        # Sans barre à relancer, xfce4-panel -r peut rester au premier plan
+        # (Forgejo #186) : 15 s au plus.
+        if have timeout; then
+            timeout 15 xfce4-panel -r >/dev/null 2>&1 || true
+        else
+            xfce4-panel -r >/dev/null 2>&1 || true
+        fi
+    fi
     last= stable=0
     for attempt in $(seq 1 50); do
         sleep 0.2
@@ -98,6 +115,15 @@ restart_panel() {
         test "$stable" -ge 5 && return 0
     done
     setsid -f xfce4-panel --disable-wm-check </dev/null >/dev/null 2>&1 || true
+}
+# La barre répond-elle sur le bus de session ? Le processus xfce4-panel
+# existe un moment avant de prendre son nom org.xfce.Panel : un
+# « xfce4-panel --plugin-event » envoyé entre les deux ouvrait la boîte
+# « Impossible d'envoyer un message D-Bus » au démarrage de la session.
+panel_on_bus() {
+    have gdbus || return 1
+    gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.NameHasOwner --timeout 2 org.xfce.Panel 2>/dev/null | grep -q true
 }
 trust_desktop() {
     chmod 755 "$1" || return
@@ -252,11 +278,18 @@ status() {
         done
         printf 'cameras=%s\n' "$cams"
         printf 'microphone='
-        if have wpctl && mic=$(wpctl inspect @DEFAULT_AUDIO_SOURCE@ 2>/dev/null | sed -n '/.*node.description = "\(.*\)".*/{s//\1/p;q;}') && test -n "$mic"; then
+        # Sans vraie entrée, la source par défaut de PipeWire est le moniteur
+        # d'une sortie (« Dummy Output ») : ce n'est pas un micro (#783).
+        mic=
+        if have wpctl && source=$(wpctl inspect @DEFAULT_AUDIO_SOURCE@ 2>/dev/null) \
+            && printf '%s\n' "$source" | grep -q 'media.class = "Audio/Source'; then
+            mic=$(printf '%s\n' "$source" | sed -n '/.*node.description = "\(.*\)".*/{s//\1/p;q;}')
+        fi
+        if test -n "$mic"; then
             printf '%s\n' "$mic"
         elif test -r "$root/proc/asound/pcm" && grep -q 'capture' "$root/proc/asound/pcm"; then
             grep 'capture' "$root/proc/asound/pcm" | head -n 1 | cut -d: -f3 | sed 's/^ *//'
-        else printf 'Aucun micro detecte\n'; fi
+        else printf 'Aucun micro détecté\n'; fi
         bluetooth="$run/bluetooth.txt"
         # Sans adaptateur, l'état « absent » déjà publié reste vrai : le relevé
         # périodique ne relance pas winlux-bluetooth pour rien.
@@ -405,6 +438,13 @@ esac
 # verrou, ni message, ni etat (le bureau s'en charge de son cote).
 relayed=0
 if test "${WINLUX_CONTROL_RELAYED:-}" = 1 && test "$(id -u)" = 0; then relayed=1; umask 022; fi
+# Relevés en lecture seule (share-status, transfer-status… lancés par les
+# pages des Paramètres à leur ouverture) : ni message ni journal d'action.
+# Sinon « Opération terminée. » s'affichait sur une page où l'on n'avait
+# rien fait, et le journal de la dernière vraie action était écrasé (#780).
+probe=0
+case "${1:-}" in *-status|*-list|backup-drives) probe=1 ;; esac
+if test "$probe" = 1; then message() { :; }; fi
 if test "$relayed" = 0; then
 # Une seule action a la fois. Le bureau reste reactif pendant les appels
 # reseau et voit le journal quand la commande detachee se termine.
@@ -412,7 +452,7 @@ if ! mkdir "$mine/control.lock" 2>/dev/null; then message 'Une opération est d�
 trap 'rmdir "$mine/control.lock" 2>/dev/null || true' EXIT HUP INT TERM
 fi
 action=$1
-# Alias accepte par les menus XFCE (whiskermenu) : « shutdown » = poweroff.
+# Alias « shutdown » = poweroff (anciens menus et scripts).
 case "$action" in shutdown) action=poweroff ;; esac
 test "$relayed" = 1 || message 'Opération en cours…'
 # Actions du bureau lui-meme (X, son, dossier personnel) : sous le compte.
@@ -552,8 +592,8 @@ perform() {
                 # derrière son dos ne change pas le panneau en cours.
                 for spec in 'plugin-8:string:separator' 'plugin-8/style:uint:0' 'plugin-8/expand:bool:true' 'plugin-9:string:genmon' \
                     'plugin-9/command:string:/usr/bin/winlux-tray notifications' 'plugin-9/use-label:bool:false' \
-                    'plugin-9/update-period:int:5000' 'plugin-13:string:genmon' 'plugin-13/command:string:/usr/bin/winlux-tray balance' \
-                    'plugin-13/use-label:bool:false' 'plugin-13/update-period:int:2000' 'plugin-46:string:genmon' \
+                    'plugin-9/update-period:int:60000' 'plugin-13:string:genmon' 'plugin-13/command:string:/usr/bin/winlux-tray balance' \
+                    'plugin-13/use-label:bool:false' 'plugin-13/update-period:int:60000' 'plugin-46:string:genmon' \
                     'plugin-46/command:string:/usr/bin/winlux-tray edge' 'plugin-46/use-label:bool:false' \
                     'plugin-46/update-period:int:600000'; do
                     property=${spec%%:*}; rest=${spec#*:}; kind=${rest%%:*}; setting=${rest#*:}
@@ -700,8 +740,10 @@ perform() {
                 # sans attendre sa période de 2 s, juste avant d'étirer ou non
                 # le séparateur 3 : les deux changements arrivent ensemble.
                 save "$config/preferences.conf" TASKBAR_ALIGN "$alignment"
+                # Seulement si la barre est déjà sur le bus : celle qui démarre
+                # lit l'alignement enregistré ci-dessus d'elle-même.
                 if test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-3/expand 2>/dev/null || true)" != "$expand" &&
-                    pgrep -u "$(id -u)" -x xfce4-panel >/dev/null 2>&1; then
+                    panel_on_bus; then
                     # La sortie déposée par le service résident date de
                     # l'alignement précédent (1 px à gauche) : servie telle
                     # quelle, le groupe sautait le temps du calcul suivant
@@ -906,7 +948,10 @@ perform() {
             "${WINLUX_POWER:-/usr/bin/winlux-power}" now "$action" ;;
         journal-status|journal-list|journal-errors|journal-crashes|journal-clear|journal-rotate)
             winlux-journal "${action#journal-}" "$2" ;;
-        journal-export) winlux-journal export "$2" ;;
+        # En root (relais), jamais vers un chemin donné par l'appelant (#239) :
+        # le journal sort sur la sortie standard, que l'appelant écrit lui-même.
+        journal-export)
+            if test "$relayed" = 1; then winlux-journal export -; else winlux-journal export "${2:--}"; fi ;;
         restore-create) winlux-restore create "$2" ;;
         restore-list|restore-status) winlux-restore "${action#restore-}" ;;
         restore-restore|restore-delete) winlux-restore "${action#restore-}" "$2" ;;
@@ -964,12 +1009,17 @@ fi
 log="$mine/action.log"
 case "$action" in update-*) log="$mine/update.log" ;; sysupdate-*) log="$mine/sysupdate.log" ;; esac
 case "$action" in update-check|update-apply|update-rollback) rm -f "$run/update-error-phase" ;; esac
+test "$probe" = 0 || log="$mine/probe.log"
 if perform "$@" > "$log" 2>&1; then
     message 'Opération terminée.'
     result=0
 else
     result=$?
-    if test "$result" = 75; then
+    if test "$result" = 199; then
+        # Contrôle de compte annulé (ERROR_CANCELLED, 1223 % 256) : comme
+        # Windows, rien à signaler ; « Opération en cours… » s'efface (#786).
+        message ''
+    elif test "$result" = 75; then
         # Reporté faute de réseau (navigateur, boutique) : pas une panne.
         message 'Pas de connexion Internet : ce sera fait automatiquement au prochain démarrage connecté.'
     elif test "${action#update-}" != "$action" || test "${action#sysupdate-}" != "$action"; then

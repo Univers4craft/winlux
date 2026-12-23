@@ -287,6 +287,26 @@ pub unsafe extern "win64" fn register_class_ex_w(wcx: *const WndClassExA) -> u16
 
 /// `WINLUX_WINDOW_DIAG=1` : création, placement et affichage des fenêtres
 /// sur la sortie d'erreur (diagnostic des fenêtres filles absentes).
+/// WINLUX_MSG_TIMING=<ms> : seuil en millisecondes au-delà duquel un appel
+/// de WndProc est journalisé avec sa durée et l'horloge CLOCK_MONOTONIC,
+/// comparable à /proc/uptime ou `date +%s.%N` vu de dehors. 0 : tout
+/// journaliser. Sert à trouver ce qui traîne quand on agrandit une fenêtre.
+pub(crate) fn msg_timing() -> Option<f64> {
+    static SEUIL: OnceLock<Option<f64>> = OnceLock::new();
+    *SEUIL.get_or_init(|| std::env::var("WINLUX_MSG_TIMING").ok()?.trim().parse().ok())
+}
+
+/// Horloge CLOCK_MONOTONIC en secondes (la même que /proc/uptime à l'écart
+/// de suspension près), pour aligner les journaux sur une mesure externe.
+pub(crate) fn monotonic_secs() -> f64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    ts.tv_sec as f64 + ts.tv_nsec as f64 / 1e9
+}
+
 pub(crate) fn window_diag() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -533,6 +553,22 @@ unsafe fn create_window_inner(
             }
         }
     });
+    // Cadre prévu dès la création : celui qu'AdjustWindowRectEx annonce.
+    // Une fenêtre encore cachée a ainsi la zone client qu'elle aura une
+    // fois affichée, comme sous Windows. Sans lui, GetClientRect rendait le
+    // rectangle entier jusqu'au premier affichage : l'installateur de
+    // SumatraPDF, qui place ses boutons avant de se montrer, les posait sous
+    // le bas de la fenêtre. Le cadre réel du gestionnaire le remplace à
+    // l'affichage (sync_frame).
+    if !child && !message_only {
+        if let Some(kind) = frame_kind(style, ex_style) {
+            let mut frame = None;
+            with_backend(|b| frame = b.frame_for_kind(kind));
+            if let Some(frame) = frame.filter(|f| *f != [0; 4]) {
+                gui::set_frame_keep_outer(hwnd, frame);
+            }
+        }
+    }
     // Visible des autres processus du compte (#1228) : le processus GPU de
     // Chromium reçoit ce HWND et ANGLE le vérifie par IsWindow.
     publish_shared(hwnd);
@@ -5984,6 +6020,10 @@ fn frame_kind(style: u32, ex_style: u32) -> Option<u8> {
     match popup_decorations(style) {
         Some(0) => None,
         Some(_) => Some(gui::FRAME_BORDER),
+        // Palette fixe : la vraie fenêtre perd sa poignée, comme FRAME_FIXED.
+        None if captioned_tool_window(style, ex_style) && fixed_size_frame(style) => {
+            Some(gui::FRAME_TOOL_FIXED)
+        }
         None if captioned_tool_window(style, ex_style) => Some(gui::FRAME_TOOL),
         // Même cadre que celui que la fenêtre recevra : une fenêtre fixe
         // perd la poignée de redimensionnement (set_resizable), son bas
@@ -6098,6 +6138,11 @@ mod tests {
         assert_eq!(frame_kind(0x00C9_0000, 0), Some(gui::FRAME_NORMAL));
         // Palette flottante : reste une fenêtre outil.
         assert_eq!(frame_kind(0x02CC_0000, 0x0001_0180), Some(gui::FRAME_TOOL));
+        // Palette sans WS_THICKFRAME (palette_suite « outil ») : pas de poignée.
+        assert_eq!(
+            frame_kind(0x00C8_0000, 0x0000_0080),
+            Some(gui::FRAME_TOOL_FIXED)
+        );
     }
 
     /// #1761 : une palette flottante (WS_CAPTION + WS_EX_TOOLWINDOW) est une
@@ -8116,6 +8161,49 @@ mod tests_messages {
         0
     }
 
+    /// Une fenêtre de premier niveau encore cachée a déjà la zone client
+    /// qu'AdjustWindowRectEx promet : l'installateur de SumatraPDF fixe sa
+    /// taille par ce calcul, place ses boutons d'après GetClientRect, puis
+    /// seulement se montre. La zone client valait le rectangle entier et
+    /// les boutons tombaient sous le bas de la fenêtre.
+    #[test]
+    fn zone_client_juste_avant_l_affichage() {
+        unsafe {
+            let frame = [2, 2, 39, 2];
+            gui::TEST_FRAME.with(|f| f.set(Some(frame)));
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            // WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN, cachée.
+            let style = 0x02C8_0000;
+            let hwnd = create_window_ex_w(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                style,
+                0,
+                0,
+                420,
+                340,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(hwnd, 0);
+            let mut want = Rect::from_size(0, 0, 420, 340);
+            assert_eq!(adjust_window_rect_ex(&mut want, style, 0, 0), 1);
+            assert_eq!(
+                set_window_pos(hwnd, 0, 0, 0, want.width(), want.height(), 0x216),
+                1
+            );
+            let mut client = Rect::default();
+            assert_eq!(get_client_rect(hwnd, &mut client), 1);
+            gui::TEST_FRAME.with(|f| f.set(None));
+            assert_eq!((client.width(), client.height()), (420, 340));
+            assert!(!gui::is_window_visible(hwnd));
+            gui::destroy_window(hwnd);
+        }
+    }
+
     /// Une boîte possédée reste au-dessus de la fenêtre principale qui
     /// contient son propriétaire, même désigné par un enfant (#1068).
     #[test]
@@ -8393,13 +8481,16 @@ mod tests_messages {
             // processus.
             assert_ne!(get_window(gui::DESKTOP_HWND, 5), 0);
             assert_ne!(get_top_window(0), 0);
-            let mut h = get_window(top, 0);
-            let mut walked = Vec::new();
-            while h != 0 && walked.len() < 10_000 {
-                walked.push(h);
-                h = get_window(h, 2);
-            }
-            assert!(walked.contains(&top));
+            // GW_HWNDFIRST et GW_HWNDLAST ne répondent que pour une fenêtre
+            // de la fratrie : l'autre processus en fait partie. Pas de
+            // parcours GW_HWNDNEXT de toute la liste : les tests parallèles
+            // créent et détruisent des fenêtres de premier niveau, et une
+            // fenêtre détruite pendant le parcours l'arrête, comme sous
+            // Windows (Learn, GetWindow : une boucle GetWindow risque de
+            // tomber sur une fenêtre détruite, EnumWindows est préférable).
+            // Le parcours échouait ainsi de temps en temps (#358).
+            assert_ne!(get_window(top, 0), 0);
+            assert_ne!(get_window(top, 1), 0);
             assert_eq!(get_window(child, 2), 0);
 
             // Lecture du titre seulement.

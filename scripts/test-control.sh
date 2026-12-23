@@ -22,7 +22,7 @@ esac
 MOCK
 cat > "$work/bin/wpctl" <<'MOCK'
 #!/bin/sh
-case "$1" in get-volume) echo 'Volume: 0.45' ;; *) printf 'wpctl %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG" ;; esac
+case "$1" in get-volume) echo 'Volume: 0.45' ;; inspect) printf '%b' "${WINLUX_TEST_SOURCE:-}" ;; *) printf 'wpctl %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG" ;; esac
 MOCK
 cat > "$work/bin/setxkbmap" <<'MOCK'
 #!/bin/sh
@@ -87,6 +87,11 @@ printf 'rootfs / rootfs rw 0 0\n' > "$work/root/proc/mounts"
 control status
 grep -q '^persistent=0$' "$work/root/run/winlux/control.txt"
 grep -q '^audio=Volume: 0.45$' "$work/root/run/winlux/control.txt"
+# Micro par défaut (#783) : le moniteur de la sortie factice n'est pas un micro.
+WINLUX_TEST_SOURCE='id 34, type PipeWire:Interface:Node\n  * media.class = "Audio/Sink"\n  * node.description = "Dummy Output"\n' control status
+grep -qx 'microphone=Aucun micro détecté' "$work/root/run/winlux/control.txt"
+WINLUX_TEST_SOURCE='id 51, type PipeWire:Interface:Node\n  * media.class = "Audio/Source"\n  * node.description = "Micro USB"\n' control status
+grep -qx 'microphone=Micro USB' "$work/root/run/winlux/control.txt"
 control keyboard-us
 control mouse-fast
 grep -qx 'MOUSE_SPEED=75' "$work/root/etc/winlux/input.conf"
@@ -137,6 +142,16 @@ grep -qx 'privacy_location_history=off' "$work/root/run/winlux/control.txt"
 control privacy-microphone-deny
 grep -qx 'MICROPHONE=deny' "$work/root/etc/winlux/privacy.conf"
 grep -qx 'privacy_microphone=deny' "$work/root/run/winlux/control.txt"
+# Contrôle de compte annulé (#786) : code 199 transmis, aucun message d'échec.
+cat > "$work/bin/winlux-accounts" <<'MOCK'
+#!/bin/sh
+echo "Opération annulée : confirmation d'un administrateur refusée." >&2
+exit 199
+MOCK
+chmod +x "$work/bin/winlux-accounts"
+set +e; control account-role alice admin < /dev/null; code=$?; set -e
+test "$code" = 199
+test -z "$(cat "$work/root/run/winlux/action.txt")"
 # Verrouillage de l'ecran : etat reel de winlux-lock, delai, reveil, Windows+L.
 printf 'root:root:winlux\n' > "$work/root/etc/winlux/users.conf"
 cat > "$work/bin/winlux-lock" <<MOCK
@@ -328,6 +343,33 @@ grep -qx 'overlay_hotkey=alt-f12' "$work/root/run/winlux/control.txt"
 control overlay-off
 grep -qx 'OVERLAY_ENABLED=0' "$work/root/etc/winlux/overlay.conf"
 if control overlay-key-f13; then echo 'ERROR: unknown overlay hotkey accepted' >&2; exit 1; fi
+# Relevés en lecture seule ouverts par les pages des Paramètres (#780) :
+# ni « Opération terminée. » ni journal d'action écrasé, même en échec.
+cat > "$work/bin/winlux-share" <<'MOCK'
+#!/bin/sh
+echo "share $*"
+test "${WINLUX_TEST_SHARE_FAIL:-0}" != 1
+MOCK
+chmod +x "$work/bin/winlux-share"
+control overlay-off
+test "$(cat "$work/root/run/winlux/action.txt")" = 'Opération terminée.'
+printf 'dernier journal\n' > "$work/root/run/winlux/action.log"
+printf 'avant\n' > "$work/root/run/winlux/action.txt"
+control share-status
+test "$(cat "$work/root/run/winlux/action.txt")" = avant
+grep -qx 'dernier journal' "$work/root/run/winlux/action.log"
+grep -qx 'share status' "$work/root/run/winlux/probe.log"
+if WINLUX_TEST_SHARE_FAIL=1 control share-status; then echo 'ERROR: failed probe reported success' >&2; exit 1; fi
+test "$(cat "$work/root/run/winlux/action.txt")" = avant
+# Page Sauvegarde : le relevé des disques (backup-drives) est muet lui aussi.
+cat > "$work/bin/winlux-backup" <<'MOCK'
+#!/bin/sh
+echo "backup $*"
+MOCK
+chmod +x "$work/bin/winlux-backup"
+control backup-drives
+test "$(cat "$work/root/run/winlux/action.txt")" = avant
+grep -qx 'backup drives' "$work/root/run/winlux/probe.log"
 # winlux-prime-run : exporte uniquement des variables sûres, puis exécute.
 cat > "$work/bin/winlux" <<'MOCK'
 #!/bin/sh
