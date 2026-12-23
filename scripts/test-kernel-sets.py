@@ -80,12 +80,23 @@ with tempfile.TemporaryDirectory() as temp:
     ok("if linux /boot/vmlinuz${wlx_try_set}; then" in new
        and new.index("if linux /boot/vmlinuz${wlx_try_set}") < new.index('set wlx_set="$wlx_try_set"'),
        "noyau à l'essai chargé d'abord : refusé par GRUB, le bureau démarre le jeu stable (#1365)")
-    old = new.replace(sets.PRELUDE_VERSION + "\n", "").replace(
-        "            if linux /boot/vmlinuz${wlx_try_set}; then\n", "").replace(
-        "                if initrd /boot/winlux-initramfs${wlx_try_set}.cpio.gz; then\n", "")
+    probe = new[new.index("            # Chargé une fois ici"):new.index("        fi\n    fi\nfi\n")]
+    first = ('            set wlx_set="$wlx_try_set"\n            set wlx_panic=panic=10\n')
+    old = new.replace(sets.PRELUDE_VERSION + "\n", "").replace(probe, first)
     upgraded = sets.migrate_grub_text(old)
     ok(upgraded is not None and sets.PRELUDE_VERSION in upgraded and upgraded.count("load_env") == 1
        and 'menuentry "Winlux (noyau précédent)"' in upgraded, "prélude d'un menu déjà migré mis à jour")
+    # Menu migré sans verrou, puis verrouillé par winlux-boot-menu.sh (#237) :
+    # le verrou atterrit dans le prélude et doit survivre à sa mise à jour.
+    unlocked = old.replace('set superusers="winlux-verrou"\n', "").replace(" --unrestricted", "")
+    menu = work / "menu-verrou.cfg"
+    menu.write_text(unlocked.replace("set timeout=1\n", "set timeout=8\n"))
+    subprocess.run(["sh", str(project / "scripts/winlux-boot-menu.sh")], env=dict(os.environ, WINLUX_GRUB_CFG=str(menu),
+                   WINLUX_GRUB_UNLOCKED=str(work / "absent")), capture_output=True)
+    relocked = menu.read_text()
+    upgraded = sets.migrate_grub_text(relocked)
+    ok('set superusers="winlux-verrou"' in relocked and upgraded is not None
+       and upgraded.count('set superusers="winlux-verrou"') == 1, f"verrou du menu gardé quand le prélude change ({relocked.count("set superusers")} {upgraded.count("set superusers") if upgraded else None})")
     ok("linux /boot/vmlinuz${wlx_set} root=/dev/mapper/winlux" in new and "$winlux_efi_args $wlx_panic" in new,
        "bureau et diagnostic : jeu choisi, panic=10 seulement à l'essai")
     ok("initrd /boot/winlux-initramfs${wlx_set}.cpio.gz" in new, "initramfs du même jeu")

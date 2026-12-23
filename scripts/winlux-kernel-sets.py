@@ -179,7 +179,17 @@ def upgrade_prelude(text):
         return None
     if start > 0 and lines[start - 1].startswith("# winlux-kernel-sets prélude"):
         start -= 1
-    return "\n".join(lines[:start] + PRELUDE.format(uuid=uuid).rstrip("\n").split("\n") + lines[end:])
+    # winlux-boot-menu.sh pose le verrou du menu (#237) avant la première ligne
+    # « if » ou « search », donc parfois au milieu de l'ancien prélude : il est
+    # gardé, sinon « e » au menu rouvrirait un shell root.
+    kept = [l for l in lines[start:end]
+            if l.startswith(("set superusers=", "password", "# Entrées du menu en lecture seule",
+                             "# demandent un compte sans mot de passe"))]
+    new = "\n".join(lines[:start] + kept + PRELUDE.format(uuid=uuid).rstrip("\n").split("\n") + lines[end:])
+    locks = lambda t: sum(1 for l in t.split("\n") if l.startswith(("set superusers=", "password")))
+    if locks(new) != locks(text):
+        return None
+    return new
 
 
 def migrate_grub_text(text):
