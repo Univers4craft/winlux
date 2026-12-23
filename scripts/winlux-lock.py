@@ -292,7 +292,8 @@ def own_marker(marker):
     except OSError:
         return False
     import stat as _stat
-    return _stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+    # Root compte aussi : winlux-power lance le verrou en root avant la veille.
+    return _stat.S_ISREG(info.st_mode) and info.st_uid in (os.geteuid(), 0)
 
 
 def is_locked():

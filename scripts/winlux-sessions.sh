@@ -129,6 +129,10 @@ start_session() {
     used=" $(current_vt) "
     for f in "$registry"/*; do test -f "$f" && used="$used$(get "$f" vt) "; done
     while case "$used" in *" $vt "*) true ;; *) false ;; esac; do vt=$((vt + 1)); done
+    # Marqueurs de verrouillage de cet écran laissés par une session
+    # précédente ou posés d'avance par un autre compte (#1301) : root les
+    # retire avant que la nouvelle session n'existe.
+    rm -f "$run/lock/active-$n" "$run/lock/shown-$n" "$run/lock/power-$n" "$run/lock/release-$n"
     home=$(home_of "$user")
     mkdir -p "$root$home"
     for sub in Bureau Documents Images Musique Vidéos Téléchargements; do mkdir -p "$root$home/$sub"; done
