@@ -44,6 +44,9 @@ pub const PEB_BEING_DEBUGGED: usize = 0x02;
 pub const PEB_IMAGE_BASE: usize = 0x10;
 pub const PEB_PROCESS_PARAMETERS: usize = 0x20;
 pub const PEB_PROCESS_HEAP: usize = 0x30;
+/// PEB->FastPebLock : RTL_CRITICAL_SECTION qui protège les champs du PEB
+/// (dont le dossier courant). Le runtime msys2 le prend avant d'y toucher.
+pub const PEB_FAST_PEB_LOCK: usize = 0x38;
 
 #[allow(dead_code)]
 pub const DLL_PROCESS_DETACH: u32 = 0;
@@ -344,6 +347,85 @@ mod tests {
     }
 }
 
+/// CURDIR de RTL_USER_PROCESS_PARAMETERS : DosPath (UNICODE_STRING) à
+/// +0x38, Handle à +0x48 (en-têtes publics du SDK, winternl.h et la
+/// documentation de RTL_USER_PROCESS_PARAMETERS).
+const PARAMS_CURRENT_DIRECTORY: usize = 0x38;
+/// Le tampon du dossier courant est précédé de 0x30 octets, la taille de
+/// l'en-tête d'une structure FAST_CWD : le runtime msys2 (Git pour Windows,
+/// sources publiques de msys2-runtime, winsup/cygwin/path.cc) écrit un
+/// HANDLE dans cet en-tête, juste avant le tampon, quand il ne trouve pas
+/// sa structure. Sans cette marge, il écrirait dans la mémoire voisine.
+const CURDIR_ENTETE: usize = 0x30;
+/// Longueur maximale d'un UNICODE_STRING : 32 767 caractères.
+const CURDIR_CARACTERES: usize = 0x7fff;
+static CURDIR_TAMPON: AtomicUsize = AtomicUsize::new(0);
+static CURDIR_POIGNEE: AtomicUsize = AtomicUsize::new(0);
+
+/// PEB->ProcessParameters->CurrentDirectory, tenu à jour par
+/// SetCurrentDirectory : chemin DOS absolu terminé par « \ », comme sous
+/// Windows, et poignée ouverte sur ce dossier. Le runtime msys2 lit ce
+/// champ au démarrage ; vide, il redemandait le verrou du dossier courant
+/// qu'il tenait déjà, et cygpath, bash ou Git Bash se figeaient.
+pub fn publish_current_directory() {
+    let params = peb_params();
+    if params == 0 {
+        return;
+    }
+    let Ok(dossier) = std::env::current_dir() else {
+        return;
+    };
+    let mut chemin = crate::paths::to_windows(&dossier);
+    if !chemin.ends_with('\\') {
+        chemin.push('\\');
+    }
+    let w: Vec<u16> = chemin.encode_utf16().take(CURDIR_CARACTERES - 1).collect();
+    let mut base = CURDIR_TAMPON.load(Ordering::Acquire);
+    if base == 0 {
+        base = alloc_zeroed(CURDIR_ENTETE + CURDIR_CARACTERES * 2);
+        CURDIR_TAMPON.store(base, Ordering::Release);
+    }
+    let tampon = base + CURDIR_ENTETE;
+    let ancienne = CURDIR_POIGNEE.swap(ouvrir_dossier(&chemin), Ordering::AcqRel);
+    if ancienne != 0 {
+        crate::dlls::kernel32::close_handle(ancienne);
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(w.as_ptr(), tampon as *mut u16, w.len());
+        *((tampon + w.len() * 2) as *mut u16) = 0;
+        let at = params + PARAMS_CURRENT_DIRECTORY;
+        *(at as *mut u16) = (w.len() * 2) as u16;
+        *((at + 2) as *mut u16) = (CURDIR_CARACTERES * 2) as u16;
+        *((at + 8) as *mut usize) = tampon;
+        *((at + 0x10) as *mut usize) = CURDIR_POIGNEE.load(Ordering::Acquire);
+    }
+    crate::trace!("PEB : dossier courant {chemin}");
+}
+
+fn peb_params() -> usize {
+    let peb = peb();
+    if peb == 0 {
+        return 0;
+    }
+    unsafe { *((peb + PEB_PROCESS_PARAMETERS) as *const usize) }
+}
+
+/// Poignée du dossier courant (FILE_FLAG_BACKUP_SEMANTICS), 0 si refusée.
+/// Le dernier code d'erreur du programme n'est pas touché.
+fn ouvrir_dossier(chemin: &str) -> usize {
+    let erreur = crate::process::last_error();
+    let w: Vec<u16> = chemin.encode_utf16().chain([0]).collect();
+    let h = unsafe {
+        crate::dlls::kernel32::create_file_w(w.as_ptr(), 0x8000_0000, 7, 0, 3, 0x0200_0000, 0)
+    };
+    crate::process::set_last_error(erreur);
+    if h == usize::MAX {
+        0
+    } else {
+        h
+    }
+}
+
 fn unicode_string(at: usize, s: &[u16]) {
     let buf = Box::leak(
         s.iter()
@@ -471,6 +553,11 @@ pub fn init_process(exe: &Module, args: &[String]) {
         let loader_lock = alloc_zeroed(64);
         *((loader_lock + 8) as *mut i32) = -1; // LockCount (OwningThread à +0x10 reste 0)
         *((peb + 0x110) as *mut usize) = loader_lock;
+        // FastPebLock, libre lui aussi : sans lui, le runtime msys2 (Git pour
+        // Windows) appelait RtlEnterCriticalSection(NULL).
+        let fast_peb_lock = alloc_zeroed(64);
+        *((fast_peb_lock + 8) as *mut i32) = -1;
+        *((peb + PEB_FAST_PEB_LOCK) as *mut usize) = fast_peb_lock;
         *((peb + 0x118) as *mut u32) = 10;
         *((peb + 0x11c) as *mut u32) = 0;
         *((peb + 0x120) as *mut u16) = 19045;
@@ -489,6 +576,7 @@ pub fn init_process(exe: &Module, args: &[String]) {
     let mut command_line_w = cmd_w;
     command_line_w.push(0);
     PEB.store(peb, Ordering::Relaxed);
+    publish_current_directory();
     publish_teb_dir();
     if crate::wow32::active() {
         crate::wow32::init_peb32(exe.base);
