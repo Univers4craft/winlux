@@ -1014,9 +1014,15 @@ mod tests {
     fn profil_par_defaut_wcs() {
         unsafe {
             let mut per_user = 7i32;
-            assert_eq!(wcs_get_use_per_user_profiles(std::ptr::null(), 0x6d6e7472, &mut per_user), 1);
+            assert_eq!(
+                wcs_get_use_per_user_profiles(std::ptr::null(), 0x6d6e7472, &mut per_user),
+                1
+            );
             assert_eq!(per_user, 0);
-            assert_eq!(wcs_get_use_per_user_profiles(std::ptr::null(), 0, std::ptr::null_mut()), 0);
+            assert_eq!(
+                wcs_get_use_per_user_profiles(std::ptr::null(), 0, std::ptr::null_mut()),
+                0
+            );
 
             let mut size = 0u32;
             assert_eq!(
@@ -1028,7 +1034,15 @@ mod tests {
 
             let mut buf = vec![0xFFFFu16; attendu.len()];
             assert_eq!(
-                wcs_get_default_color_profile(0, std::ptr::null(), CPT_ICC, 0, 0, size, buf.as_mut_ptr()),
+                wcs_get_default_color_profile(
+                    0,
+                    std::ptr::null(),
+                    CPT_ICC,
+                    0,
+                    0,
+                    size,
+                    buf.as_mut_ptr()
+                ),
                 1
             );
             assert_eq!(buf, attendu);
@@ -1036,7 +1050,15 @@ mod tests {
             // Tampon trop court : échec (ERROR_INSUFFICIENT_BUFFER), rien d'écrit.
             let mut court = vec![0xFFFFu16; 4];
             assert_eq!(
-                wcs_get_default_color_profile(0, std::ptr::null(), CPT_ICC, 0, 0, 8, court.as_mut_ptr()),
+                wcs_get_default_color_profile(
+                    0,
+                    std::ptr::null(),
+                    CPT_ICC,
+                    0,
+                    0,
+                    8,
+                    court.as_mut_ptr()
+                ),
                 0
             );
             assert!(court.iter().all(|&c| c == 0xFFFF));
