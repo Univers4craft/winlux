@@ -45,9 +45,9 @@ static NEXT_IMAGE: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(IMAGES_FIXED + SLOT * SLOTS);
 
 /// KUSER_SHARED_DATA : adresse publique de la page partagée de Windows.
-pub const SHARED_USER_DATA: usize = 0x7FFE_0000;
+pub const SHARED_USER_DATA: usize = super::kuser::ADRESSE;
 /// SharedUserData!SystemCall : 1 = les relais de ntdll passent par `int 2Eh`.
-const SYSTEM_CALL: usize = 0x308;
+const SYSTEM_CALL: usize = super::kuser::SYSTEM_CALL;
 
 /// Service N → fonction Rust de ntdll, rempli à la construction de ntdll.
 static SERVICES: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
@@ -72,29 +72,11 @@ fn is_service(dll: &str, name: &str) -> bool {
     dll == "ntdll" && (name.starts_with("Nt") || name.starts_with("Zw"))
 }
 
-/// Pose la page SharedUserData avec SystemCall = 1, une fois par processus,
+/// Pose la page SharedUserData (KUSER_SHARED_DATA, `kuser`) avec
+/// SystemCall = 1 et ses horloges tenues à jour, une fois par processus,
 /// avant tout code du programme.
 pub fn map_shared_user_data() {
-    unsafe {
-        let p = libc::mmap(
-            SHARED_USER_DATA as *mut libc::c_void,
-            PAGE,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
-            -1,
-            0,
-        );
-        if p == libc::MAP_FAILED {
-            return;
-        }
-        if p as usize != SHARED_USER_DATA {
-            // Noyau ancien : l'adresse n'était qu'un indice.
-            libc::munmap(p, PAGE);
-            return;
-        }
-        ((SHARED_USER_DATA + SYSTEM_CALL) as *mut u32).write(1);
-        libc::mprotect(p, PAGE, libc::PROT_READ);
-    }
+    super::kuser::installe();
 }
 
 /// Faute levée par un relais de service de ntdll (ou sa copie) : reprend
