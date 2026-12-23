@@ -1522,6 +1522,10 @@ pub unsafe extern "win64" fn update_window(hwnd: usize) -> i32 {
 }
 
 pub unsafe extern "win64" fn destroy_window(hwnd: usize) -> i32 {
+    if hwnd == 0 {
+        crate::process::set_last_error(1400); // ERROR_INVALID_WINDOW_HANDLE
+        return 0;
+    }
     lock(message_only_windows()).remove(&hwnd);
     pending_frame().retain(|(h, _, _)| *h != hwnd);
     OWN_FRAME
