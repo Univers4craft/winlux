@@ -272,7 +272,7 @@ jobs:
           name: winlux-iso-validation-${{ github.sha }}
           path: build/iso-validation/
           retention-days: 3
-          # L'ISO est déjà compressée (squashfs xz) : zip ne gagnerait rien.
+          # L'ISO est déjà compressée (squashfs zstd) : zip ne gagnerait rien.
           compression-level: 0
           if-no-files-found: error
 

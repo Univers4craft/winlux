@@ -146,6 +146,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ### Chantiers actifs (issue ouverte)
 
+- [ ] Live USB boot too slow (Forgejo #1199, 23/12/2026): live root in zstd 256 KiB + `threads=multi`. Emulated USB 2.0 stick: power-on to desktop 120.5 s → 64.3 s (median of 3, details in docs/PERFORMANCES.md). Left: check on damien's real stick and tablet.
 - [ ] Tablette Acer en UEFI 32 bits (#2747, Forgejo #90) : VM « 32 bits seul » prête dans `~/wlx-vm/uefi32` (OVMF IA32, clé USB virtuelle). Installation et démarrage sans clé vérifiés le 18/12/2026 ; variables UEFI cassées dès qu'il y a de la mémoire au-delà de 4 Gio (adresses tronquées par le noyau en mode mixte), contournées par `mem=4G` sur les menus 32 bits de la clé. Vérifié en VM 3 Go (option ajoutée à la main dans GRUB) : entrée « Winlux » créée et utilisée par le micrologiciel au redémarrage sans clé. Le 20/12, même cause pour la panique du noyau qui rend Release rouge (#673) : `mem=4G` sur la clé, `nokaslr` sur le système installé. Reste : ISO construite avec ce correctif (Release), puis essai sur la vraie tablette.
 - [ ] Comparison bench follow-ups (20/12/2026):
   - VSCodium's integrated terminal needs a Windows shell (#653). It waits, like #428, for damien's decision on our own cmd.exe; the plan has 7 parts.
