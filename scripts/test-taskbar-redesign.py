@@ -166,7 +166,7 @@ ok(not re.search(r"#[0-9a-fA-F]{3,6}\b|rgba?\(", re.sub(r"#XfcePanelWindowWrappe
 # (l'ancienne configuration de xfce4-panel n'est plus migrée : la barre de
 # Winlux a ses propres réglages, #799 ; positions et styles dans test-taskbar).
 config_source = (HERE / "winlux-native-config.py").read_text()
-migration = {"ET": ET, "Path": Path, "os": os}
+migration = {"ET": ET, "Path": Path, "os": os, "re": re}
 for node in ast.parse(config_source).body:
     if isinstance(node, ast.FunctionDef) and node.name in ("drop_legacy_panel_css", "refresh_account_theme") \
             or isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "LEGACY_PANEL_CSS" for t in node.targets):

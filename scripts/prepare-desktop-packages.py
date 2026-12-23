@@ -56,6 +56,9 @@ PACKAGES = ["openbox", "xscreensaver", "xscreensaver-gl", "wmctrl", "xdotool",
             "espeak-ng",
             # Impression : CUPS (pont IPP de winspool), filtres PDF et IPP-over-USB.
             "cups", "cups-filters", "ipp-usb",
+            # Cartes à puce (#3486) : lecteurs CCID (carte d'identité, carte de
+            # santé, jetons de signature) pour les navigateurs et OpenSC.
+            "pcscd", "libccid",
             # Imprimantes Wi-Fi (IPP Everywhere, AirPrint) annoncées en mDNS (#623).
             "avahi-daemon",
             # Son : PipeWire (un flux par .exe, volume par application) et pactl.
