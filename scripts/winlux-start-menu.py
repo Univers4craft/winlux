@@ -502,6 +502,14 @@ class Start(Gtk.Application):
         if self.window and self.window.get_visible():
             self.hide()
             return
+        # Langue de l'interface changée depuis le préchargement (Paramètres >
+        # Heure et langue) : le menu resté en mémoire gardait l'ancienne. Il
+        # se relance dans la nouvelle et s'ouvre aussitôt. Après la réponse
+        # à l'activation : sans elle, le « winlux-start-menu » qui l'a demandée
+        # restait seul, sans menu.
+        if _interface_lang() != _LANG:
+            GLib.idle_add(os.execv, sys.executable, [sys.executable, os.path.abspath(sys.argv[0])])
+            return
         # Écran verrouillé : rien ne s'ouvre par-dessus (#2994).
         if screen_locked():
             return
