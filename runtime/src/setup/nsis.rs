@@ -2585,6 +2585,7 @@ mod tests {
                 uninstall_ids: Vec::new(),
                 skipped: Vec::new(),
                 fs_redirect_off: false,
+                files: HashMap::new(),
                 silent: false,
             };
             vm.string(0)
