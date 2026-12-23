@@ -4374,7 +4374,7 @@ pub unsafe extern "win64" fn map_window_points(
 /// Police système des métriques de SystemParametersInfo (Segoe UI 9 pt à
 /// 96 ppp, comme Windows 10/11). Écrite en LOGFONTW (92 octets) ou LOGFONTA
 /// (60 octets) à `out`.
-unsafe fn write_system_logfont(out: *mut u8, wide: bool, weight: i32) {
+pub(crate) unsafe fn write_system_logfont(out: *mut u8, wide: bool, weight: i32) {
     let face = "Segoe UI";
     if wide {
         let mut f = [0u16; 32];
@@ -5931,6 +5931,9 @@ pub fn exports() -> crate::dlls::Exports {
         "SetCapture"=>fn set_capture, "ReleaseCapture"=>fn release_capture, "DragDetect"=>fn drag_detect,
         "GetCapture"=>fn get_capture,
         "GetCursorPos"=>fn get_cursor_pos, "SetCursorPos"=>fn set_cursor_pos,
+        // Coordonnées physiques : Winlux ne virtualise pas les PPP, ce sont
+        // celles que GetCursorPos rend déjà (PhotoCraft 0.24).
+        "GetPhysicalCursorPos"=>fn get_cursor_pos, "SetPhysicalCursorPos"=>fn set_cursor_pos,
         "LoadCursorA"=>fn load_cursor_a, "LoadCursorW"=>fn load_cursor_w,
         "SetCursor"=>fn set_cursor, "ShowCursor"=>fn show_cursor,
         "GetDoubleClickTime"=>fn get_double_click_time,
@@ -6158,6 +6161,19 @@ fn caption_buttons(style: u32) -> Option<(bool, bool)> {
 
 #[cfg(test)]
 mod tests {
+
+    /// PhotoCraft 0.24 importe les variantes « physiques » du curseur et de
+    /// WindowFromPoint : elles mènent aux mêmes fonctions.
+    #[test]
+    fn variantes_physiques_du_curseur() {
+        let get = crate::dlls::lookup("user32", "GetPhysicalCursorPos");
+        assert!(get.is_some());
+        assert_eq!(get, crate::dlls::lookup("user32", "GetCursorPos"));
+        assert!(crate::dlls::lookup("user32", "SetPhysicalCursorPos").is_some());
+        let from = crate::dlls::lookup("user32", "WindowFromPhysicalPoint");
+        assert!(from.is_some());
+        assert_eq!(from, crate::dlls::lookup("user32", "WindowFromPoint"));
+    }
 
     /// #3064 : Réduire et Agrandir suivent WS_MINIMIZEBOX et WS_MAXIMIZEBOX,
     /// chacun avec WS_SYSMENU ; une fenêtre sans barre de titre ou un enfant
