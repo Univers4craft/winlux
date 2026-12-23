@@ -77,6 +77,15 @@ with tempfile.TemporaryDirectory() as temp:
     new = sets.migrate_grub_text(GRUB)
     ok(new is not None and sets.MARKER in new, "menu Winlux mis au format des jeux")
     ok(sets.migrate_grub_text(new) == new, "mise à niveau idempotente")
+    ok("if linux /boot/vmlinuz${wlx_try_set}; then" in new
+       and new.index("if linux /boot/vmlinuz${wlx_try_set}") < new.index('set wlx_set="$wlx_try_set"'),
+       "noyau à l'essai chargé d'abord : refusé par GRUB, le bureau démarre le jeu stable (#1365)")
+    old = new.replace(sets.PRELUDE_VERSION + "\n", "").replace(
+        "            if linux /boot/vmlinuz${wlx_try_set}; then\n", "").replace(
+        "                if initrd /boot/winlux-initramfs${wlx_try_set}.cpio.gz; then\n", "")
+    upgraded = sets.migrate_grub_text(old)
+    ok(upgraded is not None and sets.PRELUDE_VERSION in upgraded and upgraded.count("load_env") == 1
+       and 'menuentry "Winlux (noyau précédent)"' in upgraded, "prélude d'un menu déjà migré mis à jour")
     ok("linux /boot/vmlinuz${wlx_set} root=/dev/mapper/winlux" in new and "$winlux_efi_args $wlx_panic" in new,
        "bureau et diagnostic : jeu choisi, panic=10 seulement à l'essai")
     ok("initrd /boot/winlux-initramfs${wlx_set}.cpio.gz" in new, "initramfs du même jeu")

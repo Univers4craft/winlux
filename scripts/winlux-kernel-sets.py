@@ -119,7 +119,9 @@ def durable_copy(source, target):
 
 # ── grub.cfg ────────────────────────────────────────────────────────────
 
-PRELUDE = """# Noyau à démarrer (#182, scripts/winlux-kernel-sets.py) : le jeu stable,
+PRELUDE_VERSION = "# winlux-kernel-sets prélude 2"
+PRELUDE = PRELUDE_VERSION + """
+# Noyau à démarrer (#182, scripts/winlux-kernel-sets.py) : le jeu stable,
 # ou une seule fois le jeu à l'essai. wlx_try=0 est écrit avant de le tenter :
 # s'il plante (panic=10) ou s'éteint avant le bureau, le démarrage suivant
 # reprend le jeu stable. save_env impossible : on ne tente rien.
@@ -137,8 +139,15 @@ if [ "$wlx_try" = 1 ]; then
     if [ -n "$wlx_try_set" ]; then
         set wlx_try=0
         if save_env -f /boot/grub/winlux-kernel.env wlx_try; then
-            set wlx_set="$wlx_try_set"
-            set wlx_panic=panic=10
+            # Chargé une fois ici : un noyau que GRUB refuse (fichier abîmé,
+            # « invalid magic number ») n'est jamais choisi, l'entrée du
+            # bureau démarre alors le jeu stable (#1365).
+            if linux /boot/vmlinuz${{wlx_try_set}}; then
+                if initrd /boot/winlux-initramfs${{wlx_try_set}}.cpio.gz; then
+                    set wlx_set="$wlx_try_set"
+                    set wlx_panic=panic=10
+                fi
+            fi
         fi
     fi
 fi
@@ -157,11 +166,27 @@ def entries(lines):
     return blocks
 
 
+def upgrade_prelude(text):
+    """Prélude d'une version précédente remplacé par l'actuel (menus déjà migrés)."""
+    lines = text.split("\n")
+    start = next((i for i, l in enumerate(lines) if l.startswith("# Noyau à démarrer (#182")), None)
+    end = next((i for i, l in enumerate(lines) if l.startswith("menuentry ")), None)
+    if start is None or end is None or start > end:
+        return None
+    uuid = next((m.group(1) for l in lines[start:end]
+                 if (m := re.match(r"search --no-floppy --fs-uuid (\S+) --set=root\s*$", l))), None)
+    if uuid is None:
+        return None
+    if start > 0 and lines[start - 1].startswith("# winlux-kernel-sets prélude"):
+        start -= 1
+    return "\n".join(lines[:start] + PRELUDE.format(uuid=uuid).rstrip("\n").split("\n") + lines[end:])
+
+
 def migrate_grub_text(text):
     """grub.cfg au format des jeux, ou None si ce menu n'est pas celui de Winlux
     (ou n'utilise pas d'initramfs) : on n'y touche pas."""
     if MARKER in text:
-        return text
+        return text if PRELUDE_VERSION in text else upgrade_prelude(text)
     lines = text.split("\n")
     blocks = entries(lines)
     desktop = next(((s, e) for s, e in blocks if lines[s].startswith('menuentry "Winlux Desktop"')), None)
