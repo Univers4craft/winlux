@@ -278,11 +278,18 @@ status() {
         done
         printf 'cameras=%s\n' "$cams"
         printf 'microphone='
-        if have wpctl && mic=$(wpctl inspect @DEFAULT_AUDIO_SOURCE@ 2>/dev/null | sed -n '/.*node.description = "\(.*\)".*/{s//\1/p;q;}') && test -n "$mic"; then
+        # Sans vraie entrée, la source par défaut de PipeWire est le moniteur
+        # d'une sortie (« Dummy Output ») : ce n'est pas un micro (#783).
+        mic=
+        if have wpctl && source=$(wpctl inspect @DEFAULT_AUDIO_SOURCE@ 2>/dev/null) \
+            && printf '%s\n' "$source" | grep -q 'media.class = "Audio/Source'; then
+            mic=$(printf '%s\n' "$source" | sed -n '/.*node.description = "\(.*\)".*/{s//\1/p;q;}')
+        fi
+        if test -n "$mic"; then
             printf '%s\n' "$mic"
         elif test -r "$root/proc/asound/pcm" && grep -q 'capture' "$root/proc/asound/pcm"; then
             grep 'capture' "$root/proc/asound/pcm" | head -n 1 | cut -d: -f3 | sed 's/^ *//'
-        else printf 'Aucun micro detecte\n'; fi
+        else printf 'Aucun micro détecté\n'; fi
         bluetooth="$run/bluetooth.txt"
         # Sans adaptateur, l'état « absent » déjà publié reste vrai : le relevé
         # périodique ne relance pas winlux-bluetooth pour rien.
@@ -585,8 +592,8 @@ perform() {
                 # derrière son dos ne change pas le panneau en cours.
                 for spec in 'plugin-8:string:separator' 'plugin-8/style:uint:0' 'plugin-8/expand:bool:true' 'plugin-9:string:genmon' \
                     'plugin-9/command:string:/usr/bin/winlux-tray notifications' 'plugin-9/use-label:bool:false' \
-                    'plugin-9/update-period:int:5000' 'plugin-13:string:genmon' 'plugin-13/command:string:/usr/bin/winlux-tray balance' \
-                    'plugin-13/use-label:bool:false' 'plugin-13/update-period:int:2000' 'plugin-46:string:genmon' \
+                    'plugin-9/update-period:int:60000' 'plugin-13:string:genmon' 'plugin-13/command:string:/usr/bin/winlux-tray balance' \
+                    'plugin-13/use-label:bool:false' 'plugin-13/update-period:int:60000' 'plugin-46:string:genmon' \
                     'plugin-46/command:string:/usr/bin/winlux-tray edge' 'plugin-46/use-label:bool:false' \
                     'plugin-46/update-period:int:600000'; do
                     property=${spec%%:*}; rest=${spec#*:}; kind=${rest%%:*}; setting=${rest#*:}
