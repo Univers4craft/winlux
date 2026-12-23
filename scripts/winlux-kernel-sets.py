@@ -106,7 +106,28 @@ def durable_replace(path, data):
 
 
 def write_env(values):
-    durable_replace(ENV, env_block(values))
+    """Bloc réécrit sur place, comme grub-editenv (#1379) : GRUB ne rejoue pas
+    le journal ext4, un renommage pas encore reporté lui laisserait l'ancien
+    fichier, et save_env écrirait dans des blocs peut-être déjà réutilisés.
+    Le renommage ne sert qu'à la création."""
+    data = env_block(values)
+    try:
+        descriptor = os.open(ENV, os.O_WRONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        durable_replace(ENV, data)
+        return
+    try:
+        if os.fstat(descriptor).st_size != len(data):
+            raise OSError("taille inattendue")
+        os.pwrite(descriptor, data, 0)
+        os.fsync(descriptor)
+    except OSError:
+        os.close(descriptor)
+        descriptor = None
+        durable_replace(ENV, data)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def durable_copy(source, target):

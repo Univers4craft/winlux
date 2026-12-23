@@ -125,6 +125,11 @@ with tempfile.TemporaryDirectory() as temp:
     ok(len(block) == 1024 and block.startswith(b"# GRUB Environment Block\n"), "bloc GRUB de 1024 octets")
     (root / "boot/grub/winlux-kernel.env").write_bytes(block)
     ok(sets.read_env().get("wlx_try_set") == "-v0.2.23", "bloc relu")
+    inode = (root / "boot/grub/winlux-kernel.env").stat().st_ino
+    sets.write_env({"wlx_try": "0"})
+    ok((root / "boot/grub/winlux-kernel.env").stat().st_ino == inode and sets.read_env().get("wlx_try") == "0",
+       "bloc réécrit sur place, même fichier pour GRUB (#1379)")
+    sets.write_env({"wlx_try": "1", "wlx_try_set": "-v0.2.23"})
     (root / "boot/grub/winlux-kernel.env").write_bytes(block.replace(b"-v0.2.23", b"-../etc/"))
     ok(sets.read_env().get("wlx_try_set") == "", "suffixe illisible ignoré (aucun chemin inattendu)")
     (root / "boot/grub/winlux-kernel.env").unlink()
