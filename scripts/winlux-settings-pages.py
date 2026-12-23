@@ -2407,6 +2407,16 @@ class ExtraPages:
             swatch.connect("clicked", lambda *_, c=color: self.tool(["winlux-personalize", "accent", c]))
             palette.pack_start(swatch, False, False, 0)
         custom = Gtk.ColorButton(title=_t("Personnalisée…"))
+        # #1273 : le bouton montre la couleur en place et dit ce qu'il fait ;
+        # sa boîte s'ouvre sur elle, pas sur le noir (un « Sélectionner »
+        # sans rien toucher garde l'accentuation).
+        current = Gdk.RGBA()
+        if not current.parse(accent): current.parse(ACCENTS[0])
+        custom.set_rgba(current)
+        custom.set_use_alpha(False)
+        custom.set_tooltip_text(_t("Personnalisée…"))
+        custom.get_accessible().set_name(_t("Personnalisée…"))
+        if accent.lower() not in ACCENTS: custom.get_style_context().add_class("chosen")
         custom.connect("color-set", lambda w: self.tool(["winlux-personalize", "accent", "#%02x%02x%02x" % tuple(
             round(v * 255) for v in (w.get_rgba().red, w.get_rgba().green, w.get_rgba().blue))]))
         palette.pack_start(custom, False, False, 0)
