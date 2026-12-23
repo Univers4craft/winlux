@@ -258,9 +258,20 @@ def one_pane():
     centred(640 if area.width >= 1600 and area.height >= 900 else 560)
 
 
+def same_width():
+    """Même largeur du volet gauche dans toutes les vues (#771)."""
+    area = app.workarea()
+    wanted = 640 if area.width >= 1600 and area.height >= 900 else 560
+    assert app.left.get_preferred_width() == (wanted, wanted), app.left.get_preferred_width()
+    assert abs(app.left.get_allocated_width() - wanted) <= 2, app.left.get_allocated_width()
+
+
 def categories():
     assert app.heading.get_text() == "Toutes les applications"
     assert app.views.get_visible(), "choix de vue absent"
+    same_width()
+    # Titre entier : le choix de vue est sur sa propre ligne (#771).
+    assert app.views.get_parent() is not app.heading.get_parent()
     cards = [widget for widget in walk(app.content) if isinstance(widget, Gtk.Button) and widget.get_style_context().has_class("card")]
     # Ordre affiché : ligne puis colonne (GtkGrid rend ses enfants à l'envers).
     grid = cards[0].get_parent()
@@ -284,6 +295,7 @@ def unfolded():
 
 
 def as_list():
+    same_width()
     shown = texts(app.content)[27:]  # après la barre de lettres
     assert shown.index("#") < shown.index("7-Zip") < shown.index("C") < shown.index("Calculatrice"), shown
     assert ".exe" in shown, "repère .exe des programmes Windows absent"

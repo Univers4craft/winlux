@@ -326,7 +326,7 @@ Gtk.main()
         time.sleep(0.6)
         ok(pixel(5, 885) == (0xf3, 0xf0, 0xf9), f"thème clair appliqué à chaud ({pixel(5, 885)})")
         (config / "winlux/appearance.json").write_text(json.dumps({"theme": "dark", "panel-size": 48}))
-        current = wait(lambda s: s["windows"][0]["size"] == [1600, 48])
+        current = wait(lambda s: s["windows"][0]["size"] == [1600, 48] and s["windows"][0]["origin"] == [0, 852])
         ok(current["windows"][0]["origin"] == [0, 852], "taille 48 px appliquée à chaud")
         (config / "winlux/appearance.json").write_text(json.dumps({"theme": "dark"}))
 
