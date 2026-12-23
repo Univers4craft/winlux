@@ -26,6 +26,7 @@ et ne se verrouille alors jamais tout seul.
 import ctypes
 import ctypes.util
 import hmac
+import json
 import os
 import signal
 import subprocess
@@ -590,6 +591,16 @@ def status():
 # ── Interface ───────────────────────────────────────────────────────────────
 
 def wallpaper_file():
+    # Fond du compte écrit par winlux-personalize (wallpaper.json, #799) :
+    # seul à rester une fois XFCE retiré. xfconf ensuite, pour un compte qui
+    # n'a encore rien choisi depuis.
+    try:
+        stored = json.loads((Path.home() / ".config/winlux/wallpaper.json").read_text(encoding="utf-8"))
+        chosen = stored.get("default") if isinstance(stored, dict) else None
+        if isinstance(chosen, str) and Path(chosen).is_file():
+            return chosen
+    except (OSError, ValueError):
+        pass
     try:
         out = subprocess.run(["xfconf-query", "-c", "xfce4-desktop", "-l", "-v"], capture_output=True,
                              text=True, timeout=2).stdout

@@ -67,6 +67,23 @@ def _t(text):
 
 HOME=Path.home()
 PREF=HOME/".config/winlux/appearance.json"
+# Fond du compte pour le bureau natif (winlux-desktop-shell, #799) et l'écran
+# de verrouillage : {"default": chemin}, lu sans xfconf. xfdesktop, tant qu'il
+# tourne, reçoit le même choix par xfconf.
+WALLPAPER_JSON=HOME/".config/winlux/wallpaper.json"
+
+def save_wallpaper_json(value):
+    try: stored=json.loads(WALLPAPER_JSON.read_text(encoding="utf-8"))
+    except (OSError,ValueError): stored={}
+    if not isinstance(stored,dict): stored={}
+    # Le choix des Paramètres vaut pour tous les écrans : un fond par écran
+    # gardé d'avant le masquerait.
+    stored.pop("outputs",None)
+    stored["default"]=value
+    WALLPAPER_JSON.parent.mkdir(parents=True,exist_ok=True)
+    temp=WALLPAPER_JSON.with_suffix(".tmp")
+    temp.write_text(json.dumps(stored),encoding="utf-8")
+    temp.replace(WALLPAPER_JSON)
 
 def text_on(color):
     """Texte noir ou blanc, celui qui se lit le mieux sur cette couleur (WCAG)."""
@@ -266,6 +283,9 @@ def apply(kind,value):
     if kind=="search" and value not in SEARCH_MODES: raise ValueError(_t("Réglage inconnu"))
     if kind not in ("theme","accent","wallpaper","panel-size","start-icon","taskbar-style","search"): raise ValueError(_t("Réglage inconnu"))
     def query(channel,prop,value,typ):
+        # Sans XFCE (#799), xfconf-query n'est plus là : le réglage reste dans
+        # les fichiers du compte (appearance.json, wallpaper.json, thème GTK).
+        if not shutil.which("xfconf-query"): return
         args=["xfconf-query","-c",channel,"-p",prop]
         exists=subprocess.run(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
         subprocess.run(args+([] if exists else ["-n","-t",typ])+["-s",value],check=True)
@@ -284,9 +304,14 @@ def apply(kind,value):
         subprocess.run(["xfconf-query","-c","xfce4-panel","-p","/plugins/plugin-1/items",
                         "-a","-t","string","-s",str(launcher)],check=True)
     elif kind=="wallpaper":
-        props=subprocess.check_output(["xfconf-query","-c","xfce4-desktop","-l"],text=True).splitlines()
-        targets=[p for p in props if p.endswith("/last-image")]
-        if not targets: raise ValueError(_t("Le service de fond d’écran n’est pas initialisé"))
+        targets=[]
+        if shutil.which("xfconf-query"):
+            props=subprocess.check_output(["xfconf-query","-c","xfce4-desktop","-l"],text=True).splitlines()
+            targets=[p for p in props if p.endswith("/last-image")]
+            # xfdesktop sans écran connu ; le bureau natif, lui, lit wallpaper.json.
+            if not targets and not shutil.which("winlux-desktop-shell"):
+                raise ValueError(_t("Le service de fond d’écran n’est pas initialisé"))
+        save_wallpaper_json(value)
         for prop in targets: query("xfce4-desktop",prop,value,"string")
         # Fond Aurore animé (#3079) : repris en revenant à Aurore, arrêté
         # sur un autre fond ; rien n'est lancé s'il est désactivé.
