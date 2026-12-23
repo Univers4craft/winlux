@@ -26,6 +26,21 @@ if ! test -s "$pixbuf_dir/loaders.cache" || test -n "$(find "$pixbuf_dir/loaders
 fi
 chmod 644 "$pixbuf_dir/loaders.cache" 2>/dev/null || true
 mkdir -p /run/winlux /var/lib/dbus
+# Nom de la machine (#1372) : posé avant les services. avahi-daemon le lit
+# une seule fois à son démarrage ; NetworkManager le posait quelques
+# centaines de millisecondes trop tard et le PC s'annonçait « none.local »
+# sur le réseau (imprimantes, partage, partage de proximité).
+host_name_now=$(cat /proc/sys/kernel/hostname 2>/dev/null || true)
+case "$host_name_now" in
+    ''|'(none)'|localhost)
+        host_name_file=
+        if test -s /etc/hostname; then read -r host_name_file </etc/hostname || true; fi
+        case "$host_name_file" in
+            ''|-*|*[!A-Za-z0-9.-]*) ;;
+            *) printf '%s\n' "$host_name_file" >/proc/sys/kernel/hostname 2>/dev/null || true ;;
+        esac ;;
+esac
+# Fin du nom de la machine.
 # SMBIOS (#1197) : le noyau ne laisse lire /sys/firmware/dmi/tables qu'à
 # root ; GetSystemFirmwareTable('RSMB') le donne à tout programme sous
 # Windows, donc une copie lisible par tous les comptes est posée ici.
