@@ -176,6 +176,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] CreateFile: CREATE_NEW on an existing file returns ERROR_FILE_EXISTS before the loaded-image check; NSIS plugins re-extracted (0 A.D.) (#1151)
 - [x] Inno Setup: first argument of a {code:Fn|a,b} parameter as fallback; Warzone 2100 installs to Program Files\Warzone 2100 (#1131)
 - [x] Test du volume en direct : la commande part sur le rapport -progress de ffmpeg, plus sur un délai fixe (Forgejo #1066).
 - [x] OpenIcon, GetDCOrgEx et ILFindLastID : Everything s'ouvre (Forgejo #441 ; l'ordinal shell32 #16 reste à relever dans le SDK).
