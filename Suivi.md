@@ -187,6 +187,9 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] wow32: msvcrt.dll's unsuffixed _stat, _stati64, _findfirst and _findfirsti64 families use the 32-bit-time structures for 32-bit programs instead of overflowing them with the x64 forms (SuperTuxKart 32-bit) (#495).
+- [x] Update downloads: no more 15-minute cut (a 1.4 GB file at 1 MB/s stopped at 869 MB); only a stalled transfer is abandoned, and an interrupted one resumes up to 6 times (#1349)
+- [x] Kernel updates, client and release side (#182): the signed manifest may name a kernel package and an initramfs (all seven fields or none); the updater downloads and checks them only on the A/B path, passes them to `winlux-ab prepare --kernel`, keeps them for a re-prepare (#1347), skips a kernel it already staged, and still updates the desktop with an older winlux-ab. The release publishes both files. The A/B and GRUB side is on `claude/kernel-sets-182`.
+- [x] A/B updates: installing an app (Store or APT) between preparing an update and restarting no longer throws the update away; an APT hook prepares it again from the cached package, and a dropped update is recorded in the history (#1347)
 - [x] Updater: partial downloads of other versions (truncated, wrong size) are removed before the free-space check instead of piling up in /var/cache/winlux (#1337)
 - [x] A/B trial: with an account, an update is validated only once the user's session has held one minute, and a session dying before one minute counts as a failure, so an update whose desktop dies every 30 s is rolled back (#1283)
 - [x] First boot after an A/B update: cache-only dpkg triggers (MIME, applications) run in the background instead of 16 s of logo; 21.7 s → 5.5 s in a VM (#1268)

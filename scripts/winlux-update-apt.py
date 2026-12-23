@@ -173,7 +173,28 @@ def manifest(text):
         raise ValueError("Taille du paquet invalide")
     if not re.fullmatch(r"[0-9]{1,12}", fields.get("unpacked_kib", "")):
         raise ValueError("Taille décompressée invalide")
+    kernel_fields(fields)
     return fields
+
+# Noyau et initramfs livrés avec la mise à jour (#182) : facultatifs, mais
+# tous ensemble. Ils ne servent qu'au chemin A/B (winlux-ab prepare --kernel),
+# jamais à une installation APT sur place.
+KERNEL_FIELDS = ("kernel_asset", "kernel_sha256", "kernel_bytes", "kernel_release",
+                 "initramfs_asset", "initramfs_sha256", "initramfs_bytes")
+
+def kernel_fields(fields):
+    present = [key for key in KERNEL_FIELDS if key in fields]
+    if not present: return None
+    if len(present) != len(KERNEL_FIELDS): raise ValueError("Noyau du manifeste incomplet")
+    if not re.fullmatch(r"winlux-kernel-[A-Za-z0-9][A-Za-z0-9._+-]*\.deb", fields["kernel_asset"]) \
+            or not re.fullmatch(r"winlux-initramfs-[A-Za-z0-9][A-Za-z0-9._+-]*\.cpio\.gz", fields["initramfs_asset"]):
+        raise ValueError("Nom du noyau ou de l’initramfs invalide")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", fields["kernel_release"]):
+        raise ValueError("Version du noyau invalide")
+    for name in ("kernel", "initramfs"):
+        if not re.fullmatch(r"[0-9a-f]{64}", fields[name + "_sha256"]) or not re.fullmatch(r"[1-9][0-9]{0,11}", fields[name + "_bytes"]):
+            raise ValueError("Empreinte ou taille du noyau invalide")
+    return {key: fields[key] for key in KERNEL_FIELDS}
 
 def busy():
     pid = read(RUN / "update-inhibit") if root_file(RUN / "update-inhibit") else ""
@@ -623,11 +644,28 @@ def ab_state():
 def ab(*args):
     return subprocess.run([AB_TOOL, *args], capture_output=True, text=True)
 
-def ab_prepare(package, version):
-    """Vrai si la mise à jour est prête dans l'emplacement B ; faux s'il faut APT."""
-    if not os.access(AB_TOOL, os.X_OK) or not Path("/init").is_file(): return False
+def ab_possible():
+    return os.access(AB_TOOL, os.X_OK) and Path("/init").is_file()
+
+def ab_prepare(package, version, kernel=None):
+    """Vrai si la mise à jour est prête dans l'emplacement B ; faux s'il faut APT.
+
+    kernel : (paquet du noyau, initramfs, version du noyau) vérifiés (#182).
+    Un winlux-ab qui ne connaît pas encore --kernel répond 2 (usage) : la
+    mise à jour du bureau passe quand même, sans le noyau."""
+    if not ab_possible(): return False
     phase("installing", -1, "Préparation de la nouvelle version à côté du système actuel")
-    result = ab("prepare", str(package), version)
+    result = None
+    if kernel:
+        result = ab("prepare", str(package), version, "--kernel", str(kernel[0]),
+                    "--initramfs", str(kernel[1]), "--kernel-release", kernel[2])
+        if result.returncode == 2:
+            print("winlux-ab sans prise en charge du noyau : bureau seul", file=sys.stderr)
+            result = None
+    if result is None:
+        result = ab("prepare", str(package), version)
+    for line in result.stdout.splitlines():
+        if line.startswith("kernel="): print("Noyau : " + line[7:])
     if result.returncode == AB_NEEDS_APT:
         print("Paquet Ubuntu nouveau requis : installation APT sur place", file=sys.stderr)
         return False
@@ -746,6 +784,28 @@ def install(package, rollback=False, version=None):
                        env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
     finally:
         if staged: staged.unlink(missing_ok=True)
+
+KERNEL_STAGED = STATE / "kernel-staged"
+CACHED_KERNEL = CACHE / "installed-kernel.deb"
+CACHED_INITRAMFS = CACHE / "installed-initramfs.cpio.gz"
+
+def kernel_marker(kernel):
+    return f"{kernel['kernel_release']} {kernel['kernel_sha256']} {kernel['initramfs_sha256']}\n"
+
+def fetch_asset(local, version, asset, digest, size, cache, helper):
+    """Fichier désigné par le manifeste signé : taille et SHA-256 vérifiées."""
+    target = cache / ("download-" + digest + ".part")
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        raise ValueError("Cache de téléchargement invalide")
+    if local:
+        shutil.copyfile(local_asset(local, asset), target)
+    else:
+        run(helper, "download", f"https://github.com/{REPOSITORY}/releases/download/{version}/{asset}", size, str(target))
+    if target.stat().st_size != int(size):
+        target.unlink(); raise ValueError(f"Taille incorrecte : {asset}")
+    if subprocess.check_output([helper, "hash", str(target), "0"], text=True).strip() != digest:
+        target.unlink(); raise ValueError(f"Empreinte SHA-256 incorrecte : {asset} supprimé")
+    return target
 
 def cache_copy(source, destination):
     with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".package-", delete=False) as handle:
@@ -892,10 +952,19 @@ def main():
                     # empreinte fausse) : jamais repris, ils restaient pour
                     # toujours dans le cache (#1337). Retirés avant le calcul
                     # de la place libre.
+                    kernel = kernel_fields(data) if ab_possible() else None
+                    if kernel and read(KERNEL_STAGED) == kernel_marker(kernel):
+                        # Même noyau et même initramfs que le jeu déjà posé (ou
+                        # déjà refusé) : pas 100 Mo de plus à chaque version.
+                        print("Noyau inchangé depuis la dernière mise à jour : non téléchargé")
+                        kernel = None
+                    kept = {f"download-{data['sha256']}.part"}
+                    if kernel: kept |= {f"download-{kernel['kernel_sha256']}.part", f"download-{kernel['initramfs_sha256']}.part"}
                     for stale in cache.glob("download-*.part"):
-                        if stale.name != f"download-{data['sha256']}.part" and stale.is_file() and not stale.is_symlink():
+                        if stale.name not in kept and stale.is_file() and not stale.is_symlink():
                             stale.unlink(missing_ok=True)
                     required = int(data["download_bytes"]) * 2 + int(data["unpacked_kib"]) * 2048 + 256 * 1024 * 1024
+                    if kernel: required += (int(kernel["kernel_bytes"]) + int(kernel["initramfs_bytes"])) * 3
                     for location in (STATE, cache, Path("/")):
                         available = shutil.disk_usage(location).free
                         if available < required:
@@ -916,9 +985,25 @@ def main():
                     if digest != data["sha256"]:
                         package.unlink()
                         raise ValueError("Empreinte SHA-256 incorrecte : le paquet téléchargé a été supprimé")
+                    staged = None
+                    if kernel:
+                        phase("downloading", -1, "Téléchargement du noyau")
+                        files = [fetch_asset(local, data["version"], kernel[name + "_asset"], kernel[name + "_sha256"],
+                                             kernel[name + "_bytes"], cache, helper) for name in ("kernel", "initramfs")]
+                        staged = (files[0], files[1], kernel["kernel_release"])
                     restore_point(data["version"])
                     previous = installed_version()
-                    prepared = ab_prepare(package, data["version"])
+                    prepared = ab_prepare(package, data["version"], staged)
+                    if staged:
+                        # Gardés pour refaire l'emplacement B si un logiciel
+                        # s'installe avant le redémarrage (#1347), puis notés
+                        # pour ne pas retélécharger le même noyau.
+                        if prepared:
+                            cache_copy(staged[0], CACHED_KERNEL); cache_copy(staged[1], CACHED_INITRAMFS)
+                            public_write(KERNEL_STAGED, kernel_marker(kernel))
+                        for path in staged[:2]: path.unlink(missing_ok=True)
+                    if not (staged and prepared):
+                        CACHED_KERNEL.unlink(missing_ok=True); CACHED_INITRAMFS.unlink(missing_ok=True)
                     if not prepared:
                         phase("installing", -1, "Installation du paquet Winlux avec APT ; consultez le journal pour les détails")
                         install(package, version=data["version"])
