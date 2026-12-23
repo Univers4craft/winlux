@@ -407,6 +407,9 @@ def category_of(page):
     page = MERGED.get(page, page)
     return next((index for index, (_, pages) in enumerate(CATEGORIES) if page in pages), 0)
 CPU_PAGE = 19
+# Code de sortie de winlux-root quand le Contrôle de compte est annulé
+# (ERROR_CANCELLED 1223, tronqué à 8 bits).
+UAC_CANCELLED = 1223 % 256
 PRIVACY_PAGE = 18
 LOCK_DELAYS = (0, 60, 180, 300, 600, 900, 1800, 3600)
 
@@ -1423,6 +1426,9 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
                     self.update_panel.failed(action, read("/run/winlux/update-error-phase").strip())
                 else:
                     self.show_update_error(action, result)
+            elif result == UAC_CANCELLED:
+                # Contrôle de compte annulé : rien à signaler, comme Windows (#786).
+                pass
             elif result:
                 detail = read(control_file("action.log")).strip()[-3000:] or _t("Aucun détail n’a été écrit dans le journal.")
                 self.show_error(_t("L’opération a échoué"), _t("Code : {code}\n\n{detail}").format(code=result, detail=detail))
@@ -1437,6 +1443,10 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         # l'écran au milieu d'une mise à jour lancée ici).
         self.keep_screen_on(self.busy or (self.process is not None and self.active_action in UPDATE_ACTIONS))
         fields = FIELDS.get(self.page, [])
+        # Écrans détaillés : définition et échelle ont leurs menus plus bas,
+        # pas une seconde fois en texte (#803).
+        if self.page == 8 and status.get("display_1_name"):
+            fields = []
         if self.page == 23:
             hardware = power_hardware()
             fields, _ = power_page_items(fields, [], hardware, idle_sleep=idle_sleep_available(hardware[0]))

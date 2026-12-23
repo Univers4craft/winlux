@@ -68,7 +68,10 @@ published["text"] = ONE
 pump(5, lambda: "Plusieurs écrans" not in texts(window.body, []))
 shown = texts(window.body, [])
 ok("Plusieurs écrans" not in shown, "écran débranché : la page se met à jour seule, sans rechargement")
-ok("Écran" in shown, "écran débranché : la carte de l'écran restant reste affichée")
+ok("Mise à l’échelle et disposition" in shown, "écran débranché : la carte de l'écran restant reste affichée")
+# #803 : définition et échelle une seule fois (les menus), pas de second « Écran ».
+ok(not any(text.startswith(("Définition :", "Échelle :")) for text in shown), f"pas de définition en texte : {shown}")
+ok(shown.count("Écran") <= 1, f"pas de section « Écran » sous la page Écran : {shown}")
 
 # Pas de reconstruction en boucle quand rien ne change.
 rebuilt = []

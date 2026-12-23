@@ -394,10 +394,14 @@ rc = ROOT / "integration/native/config/xfce4/panel"
 ok("winlux-tray status" in (rc / "genmon-4.rc").read_text() and "winlux-tray search" in (rc / "genmon-15.rc").read_text()
    and not (rc / "genmon-5.rc").exists() and not (rc / "genmon-6.rc").exists(), "modèle : genmon état et recherche")
 pages = (HERE / "winlux-settings-pages.py").read_text()
+# Le style flottant suit l'alignement : son libellé ne promet pas le centre (#36).
+ok("Flottante, au centre" not in pages and "boutons, au centre," not in pages,
+   "Paramètres : le style flottant ne se dit pas « au centre »")
 ok('"winlux-personalize", "taskbar-style"' in pages and '"winlux-personalize", "search"' in pages,
    "Paramètres : style et recherche de la barre dans Personnalisation")
-for label in ("Classique, sur toute la largeur", "Flottante, au centre", "Zone de recherche", "Icône seule", "Masquée",
-              "Windows + S ouvre toujours la recherche, même masquée."):
+for label in ("Classique, sur toute la largeur", "Flottante, au plus juste", "Zone de recherche", "Icône seule", "Masquée",
+              "Windows + S ouvre toujours la recherche, même masquée.",
+              "Flottante : la barre prend la largeur de ses boutons, coins arrondis, au centre ou à gauche selon l’alignement."):
     row = re.search(r'\n    "' + re.escape(label) + r'": \(("[^"]+"), ("[^"]+"), ("[^"]+")\)', pages)
     ok(row is not None, f"traduit en anglais, espagnol et allemand : « {label} »")
 

@@ -1538,6 +1538,10 @@ pub unsafe extern "win64" fn update_window(hwnd: usize) -> i32 {
 }
 
 pub unsafe extern "win64" fn destroy_window(hwnd: usize) -> i32 {
+    if hwnd == 0 {
+        crate::process::set_last_error(1400); // ERROR_INVALID_WINDOW_HANDLE
+        return 0;
+    }
     lock(message_only_windows()).remove(&hwnd);
     pending_frame().retain(|(h, _, _)| *h != hwnd);
     OWN_FRAME
@@ -2050,6 +2054,78 @@ const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 
 /// Fenêtres dont le cadre du gestionnaire a été retiré par `frame_changed`.
 static OWN_FRAME: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+const WM_GETMINMAXINFO: u32 = 0x0024;
+
+/// MINMAXINFO (Microsoft Learn) : cinq POINT, même disposition en 32 et en
+/// 64 bits.
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct MinMaxInfo {
+    reserved: (i32, i32),
+    max_size: (i32, i32),
+    max_position: (i32, i32),
+    min_track: (i32, i32),
+    max_track: (i32, i32),
+}
+
+/// WM_WINDOWPOSCHANGING laissé à DefWindowProc : pour une fenêtre de
+/// premier niveau à barre de titre ou à bord redimensionnable, Windows
+/// demande ses bornes par WM_GETMINMAXINFO et y ramène la taille demandée
+/// (Microsoft Learn, WM_WINDOWPOSCHANGING). WinDirStat restaure ainsi une
+/// taille vide pour sa fenêtre de choix des disques, que sa borne minimale
+/// ramène à la taille du modèle ; sans elle, la fenêtre faisait 1 pixel
+/// (#1093). Seules les bornes que la fenêtre a changées sont appliquées :
+/// les valeurs par défaut ne rétrécissent ni n'agrandissent rien de plus
+/// qu'avant.
+pub(crate) unsafe fn window_pos_changing_default(hwnd: usize, lparam: isize) {
+    const WS_CAPTION: u32 = 0x00C0_0000;
+    const WS_THICKFRAME: u32 = 0x0004_0000;
+    if lparam == 0 {
+        return;
+    }
+    let Some(style) = gui::window_style(hwnd) else {
+        return;
+    };
+    if style & WS_CHILD != 0 || style & (WS_CAPTION | WS_THICKFRAME) == 0 {
+        return;
+    }
+    let pos = &mut *(lparam as *mut WindowPos);
+    if pos.flags & SWP_NOSIZE != 0 {
+        return;
+    }
+    let screen = crate::dlls::monitors::virtual_rect();
+    let defaults = MinMaxInfo {
+        reserved: (0, 0),
+        max_size: (screen.width(), screen.height()),
+        max_position: (0, 0),
+        min_track: (get_system_metrics(34), get_system_metrics(35)),
+        max_track: (get_system_metrics(59), get_system_metrics(60)),
+    };
+    let mut info = defaults;
+    send_message_w(hwnd, WM_GETMINMAXINFO, 0, &mut info as *mut _ as isize);
+    let (mut cx, mut cy) = (pos.cx, pos.cy);
+    if info.max_track.0 != defaults.max_track.0 && info.max_track.0 > 0 {
+        cx = cx.min(info.max_track.0);
+    }
+    if info.max_track.1 != defaults.max_track.1 && info.max_track.1 > 0 {
+        cy = cy.min(info.max_track.1);
+    }
+    if info.min_track.0 != defaults.min_track.0 {
+        cx = cx.max(info.min_track.0);
+    }
+    if info.min_track.1 != defaults.min_track.1 {
+        cy = cy.max(info.min_track.1);
+    }
+    if (cx, cy) != (pos.cx, pos.cy) {
+        crate::thunks::api_note(&format!(
+            "WM_GETMINMAXINFO {hwnd:#x} : taille {}x{} ramenée à {cx}x{cy} (#1093)",
+            pos.cx, pos.cy
+        ));
+        pos.cx = cx;
+        pos.cy = cy;
+    }
+}
 
 #[repr(C)]
 struct WindowPos {
@@ -6898,6 +6974,79 @@ mod tests {
                 (seen[2].0, seen[2].1, seen[2].2, seen[2].3),
                 (280, 87, 300, 23)
             );
+            destroy_window(h);
+        }
+    }
+
+    unsafe extern "win64" fn proc_bornes_1093(h: usize, msg: u32, w: usize, l: isize) -> isize {
+        if msg == WM_GETMINMAXINFO {
+            let info = &mut *(l as *mut MinMaxInfo);
+            info.min_track = (300, 200);
+            return 0;
+        }
+        gui::def_window_proc(h, msg, w, l)
+    }
+
+    /// Une taille vide restaurée par le programme est ramenée à la borne
+    /// minimale qu'il donne dans WM_GETMINMAXINFO (WinDirStat, #1093) ; une
+    /// fenêtre fille n'est pas concernée.
+    #[test]
+    fn borne_minimale_de_getminmaxinfo() {
+        let name: Vec<u16> = "Winlux1093Bornes".encode_utf16().chain([0]).collect();
+        unsafe {
+            let wc = gui::WndClassA {
+                style: 0,
+                wnd_proc: proc_bornes_1093 as *const () as usize,
+                cls_extra: 0,
+                wnd_extra: 0,
+                instance: 0,
+                icon: 0,
+                cursor: 0,
+                background: 0,
+                menu_name: std::ptr::null(),
+                class_name: name.as_ptr().cast(),
+            };
+            assert_ne!(register_class_w(&wc), 0);
+            // WS_POPUP | WS_CAPTION | WS_THICKFRAME, comme le dialogue.
+            let h = create_window_ex_w(
+                0,
+                name.as_ptr(),
+                name.as_ptr(),
+                0x80C4_0000,
+                10,
+                10,
+                400,
+                300,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(h, 0);
+            assert_eq!(set_window_pos(h, 0, 0, 0, 0, 0, 0x14), 1);
+            let r = gui::window_rect(h).unwrap();
+            assert_eq!((r.width(), r.height()), (300, 200));
+            assert_eq!(set_window_pos(h, 0, 0, 0, 500, 400, 0x14), 1);
+            let r = gui::window_rect(h).unwrap();
+            assert_eq!((r.width(), r.height()), (500, 400));
+            let child = create_window_ex_w(
+                0,
+                name.as_ptr(),
+                name.as_ptr(),
+                WS_CHILD | 0x00C4_0000,
+                0,
+                0,
+                50,
+                50,
+                h,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(child, 0);
+            assert_eq!(set_window_pos(child, 0, 0, 0, 20, 20, 0x14), 1);
+            let r = gui::window_rect(child).unwrap();
+            assert_eq!((r.width(), r.height()), (20, 20));
             destroy_window(h);
         }
     }
