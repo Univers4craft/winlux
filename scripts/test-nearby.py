@@ -147,14 +147,20 @@ with tempfile.TemporaryDirectory() as scratch:
                     answer = {"closed": True}
             conn.close()
             return answer
-        answer = raw_offer([{"path": "piege.txt", "size": 4}], 4, reveal="cd" * 16)
-        ok(answer == {"closed": True} and not (salon / "Téléchargements/piege.txt").exists(),
-           "nombre révélé différent de l'engagement : connexion coupée, rien d'écrit")
         answer = raw_offer([{"path": "../../evil.sh", "size": 4}], 4)
         ok(answer.get("accept") is False and answer.get("reason") == "invalid", f"offre avec « .. » refusée ({answer})")
         ok(not (salon / "evil.sh").exists() and not (scratch / "evil.sh").exists(), "rien d'écrit hors du dossier")
         answer = raw_offer([{"path": "enorme.iso", "size": 1 << 60}], 1 << 60)
         ok(answer.get("reason") == "space", f"offre plus grande que la place libre refusée ({answer})")
+        answer = raw_offer([{"path": "piege.txt", "size": 4}], 4, reveal="cd" * 16)
+        ok(answer == {"closed": True} and not (salon / "Téléchargements/piege.txt").exists(),
+           "nombre révélé différent de l'engagement : connexion coupée, rien d'écrit")
+        # Essais avortés répétés (recherche du même code) : la réception se ferme.
+        for _ in range(4):
+            raw_offer([{"path": "piege.txt", "size": 4}], 4, reveal="cd" * 16)
+        time.sleep(0.5)
+        answer = raw_offer([{"path": "piege.txt", "size": 4}], 4)
+        ok(answer.get("accept") is False and answer.get("reason") == "busy", f"5 essais avortés : réception fermée ({answer})")
     finally:
         serve.terminate(); serve.wait(timeout=10)
 

@@ -119,6 +119,10 @@ _TR = {
         "Compruebe que el otro PC muestra el mismo código antes de aceptar.",
         "Prüfen Sie vor dem Annehmen, dass der andere PC denselben Code anzeigt."),
     "Accepter": ("Accept", "Aceptar", "Annehmen"),
+    "Trop d’essais de connexion ratés : la réception est fermée pendant 15 minutes.": (
+        "Too many failed connection attempts: receiving is closed for 15 minutes.",
+        "Demasiados intentos de conexión fallidos: la recepción se cierra durante 15 minutos.",
+        "Zu viele fehlgeschlagene Verbindungsversuche: Der Empfang ist 15 Minuten lang geschlossen."),
     "Le même code s’affiche sur l’autre PC ?": ("Does the other PC show the same code?", "¿El otro PC muestra el mismo código?", "Zeigt der andere PC denselben Code?"),
     "Oui, envoyer": ("Yes, send", "Sí, enviar", "Ja, senden"),
     "Annuler": ("Cancel", "Cancelar", "Abbrechen"),
@@ -501,9 +505,34 @@ def notify(title, body):
         pass
 
 
+# Essais d'appairage avortés (engagement non tenu) : chacun donne à un
+# intermédiaire une chance sur un million de retomber sur le même code. Au
+# bout de FAILURE_LIMIT en FAILURE_WINDOW secondes, la réception se ferme
+# FAILURE_PAUSE secondes, pour tout le monde (une adresse se falsifie).
+FAILURE_LIMIT, FAILURE_WINDOW, FAILURE_PAUSE = 5, 600, 900
+
+
 class Receiver:
     def __init__(self):
         self.busy = threading.Lock()
+        self.guard = threading.Lock()
+        self.failures = []
+        self.closed_until = 0.0
+
+    def blocked(self):
+        with self.guard:
+            return time.monotonic() < self.closed_until
+
+    def failed(self):
+        with self.guard:
+            now = time.monotonic()
+            self.failures = [t for t in self.failures if now - t < FAILURE_WINDOW] + [now]
+            if len(self.failures) >= FAILURE_LIMIT:
+                self.failures = []
+                self.closed_until = now + FAILURE_PAUSE
+                log("trop d'essais d'appairage avortés : réception fermée", FAILURE_PAUSE, "s")
+                return True
+        return False
 
     def handle(self, raw, address):
         raw.settimeout(30)
@@ -524,6 +553,9 @@ class Receiver:
     def session(self, conn, address):
         buffer = bytearray()
         offer, offer_line = read_line(conn, buffer, raw=True)
+        if self.blocked():
+            send_line(conn, {"op": "answer", "accept": False, "reason": "busy"})
+            return
         if offer.get("op") != "offer" or offer.get("v") != VERSION: raise ValueError("offre invalide")
         commit = offer.get("commit")
         if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{64}", commit): raise ValueError("offre invalide")
@@ -552,11 +584,18 @@ class Receiver:
             # Code à engagement : notre nombre part seulement après l'engagement de l'envoyeur.
             mine = secrets.token_hex(16)
             send_line(conn, {"op": "challenge", "nonce": mine})
-            reveal = read_line(conn, buffer)
-            theirs = reveal.get("nonce")
-            if (reveal.get("op") != "reveal" or not isinstance(theirs, str) or not re.fullmatch(r"[0-9a-f]{32}", theirs)
-                    or commitment(theirs) != commit):
-                raise ValueError("engagement de l'envoyeur faux")
+            # Dès notre nombre envoyé, un essai qui n'aboutit pas compte comme un échec.
+            try:
+                conn.settimeout(10)
+                reveal = read_line(conn, buffer, limit=1024)
+                theirs = reveal.get("nonce")
+                if (reveal.get("op") != "reveal" or not isinstance(theirs, str) or not re.fullmatch(r"[0-9a-f]{32}", theirs)
+                        or commitment(theirs) != commit):
+                    raise ValueError("engagement de l'envoyeur faux")
+            except (OSError, ValueError, ConnectionError, ssl.SSLError):
+                if self.failed():
+                    notify(_t("Partage de proximité"), _t("Trop d’essais de connexion ratés : la réception est fermée pendant 15 minutes."))
+                raise
             code = pair_code(certificate_der(), theirs, mine, offer_line)
             tops = sorted({parts[0] for parts, _ in files})
             shown = {"from": name, "count": len(tops), "total": total, "names": [shorten(t) for t in tops[:5]],
@@ -567,7 +606,7 @@ class Receiver:
                 return
             send_line(conn, {"op": "answer", "accept": True})
             # L'envoyeur confirme à son tour que le même code s'affiche chez lui.
-            go = read_line(conn, buffer)
+            go = read_line(conn, buffer, limit=1024)
             if go.get("op") != "go": raise ConnectionError("envoi annulé par l'envoyeur")
             conn.settimeout(60)
             placed = self.receive(conn, buffer, files, folder)
