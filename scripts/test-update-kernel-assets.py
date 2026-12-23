@@ -113,7 +113,7 @@ source = (project / "scripts/winlux-update-apt.py").read_text()
 apply = source[source.index('phase("checking", 0'):]
 check("kernel_fields(data) if ab_possible() else None" in apply, "noyau seulement sur le chemin A/B, jamais avec APT sur place")
 check("read(KERNEL_STAGED) == kernel_marker(kernel)" in apply, "même noyau qu'au dernier passage : pas retéléchargé")
-boot = source[source.index('if args == ["--boot"]:'):source.index("boot_guard()")]
+start = source.index("if args == [\"--boot\"]:"); boot = source[start:source.index("boot_guard()", start)]
 check("CACHED_KERNEL.unlink" in boot and '!= "prepared"' in boot, "noyau gardé effacé au démarrage, sauf mise à jour encore préparée")
 wrapper = (project / "scripts/winlux-update.sh").read_text()
 check("installed-kernel.deb" in wrapper[wrapper.index("ab_quiet=1"):wrapper.index("exit 0\n    fi")],
