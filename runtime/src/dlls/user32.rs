@@ -507,9 +507,11 @@ unsafe fn create_window_inner(
             // Win32 : un nouvel enfant passe derrière ses voisins (le premier
             // créé reste devant). Les contrôles de fond (cadres de groupe,
             // onglets), transparents sous Windows mais opaques en X11,
-            // restent tout au fond pour ne jamais masquer leur contenu.
+            // restent tout au fond pour ne jamais masquer leur contenu ;
+            // entre eux, le dernier créé devant, comme Windows les peint
+            // (filet puis bandeau des boîtes de Rufus, #613).
             b.lower_window(hwnd);
-            for sibling in gui::child_windows(parent) {
+            for sibling in gui::child_windows(parent).into_iter().rev() {
                 if sibling != hwnd && super::controls::is_backdrop(sibling) {
                     b.lower_window(sibling);
                 }
