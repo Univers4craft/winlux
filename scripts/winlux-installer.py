@@ -5970,10 +5970,14 @@ class InstallerApp(Gtk.Application):
                 "bios": False, "own_esp": False}
 
     def format_layout(self, layout):
+        # No discard while formatting: on an SD card, some eMMC and USB disks,
+        # erasing every block first takes far longer than mkfs's own limit
+        # (QEMU SD card: 0 of 8 million blocks after 5 minutes). The installed
+        # system does not trim either for now (no fstrim timer, #1219).
         if layout["format_esp"]:
             subprocess.run(["mkfs.fat", "-F32", "-n", "EFI", layout["esp"]], check=True, timeout=60)
         if layout["boot"]:
-            subprocess.run(["mkfs.ext4", "-F", "-L", "WINLUX_BOOT", layout["boot"]], check=True, timeout=120)
+            subprocess.run(["mkfs.ext4", "-F", "-E", "nodiscard", "-L", "WINLUX_BOOT", layout["boot"]], check=True, timeout=120)
         layout["root_fs"] = layout["root"]
         if self.config["luks_enabled"]:
             self.set_progress(0.14, tr("progress_luks_setup"))
@@ -5992,7 +5996,7 @@ class InstallerApp(Gtk.Application):
                 os.unlink(keyfile)
             self._luks_open = True
             layout["root_fs"] = f"/dev/mapper/{LUKS_NAME}"
-        subprocess.run(["mkfs.ext4", "-F", "-L", "WINLUX_ROOT", layout["root_fs"]], check=True, timeout=600)
+        subprocess.run(["mkfs.ext4", "-F", "-E", "nodiscard", "-L", "WINLUX_ROOT", layout["root_fs"]], check=True, timeout=600)
 
     def mount_target(self, layout, target):
         subprocess.run(["mount", layout["root_fs"], target], check=True, timeout=30)
