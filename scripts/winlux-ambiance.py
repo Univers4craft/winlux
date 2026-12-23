@@ -51,7 +51,6 @@ fixe l'heure (AAAA-MM-JJTHH:MM), WINLUX_ZONEINFO déplace /usr/share/zoneinfo.
 import ctypes
 import ctypes.util
 import datetime as dt
-import hashlib
 import json
 import math
 import os
@@ -89,7 +88,9 @@ def state_path():
     """Position du diaporama, en mémoire vive (tmpfs), propre à ce fichier de réglages."""
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if not runtime or not os.path.isdir(runtime): return None
-    tag = hashlib.sha1(str(config_path()).encode()).hexdigest()[:10]
+    # Nom tiré du chemin des réglages, sans hashlib : le démon ne charge pas
+    # libcrypto pour si peu (quelques Mo de mémoire en moins).
+    tag = str(config_path()).strip("/").replace("/", "_")[-150:]
     return Path(runtime) / f"winlux-ambiance-{tag}.slide"
 
 
@@ -616,6 +617,7 @@ def prepare(folder, size=None):
     Écrit index.json : image -> (mtime, taille, copie)."""
     size = size or screen_size()
     if not size: return 1
+    import hashlib
     import gi
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf, GLib
