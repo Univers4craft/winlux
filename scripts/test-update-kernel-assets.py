@@ -119,6 +119,6 @@ check("read(KERNEL_STAGED) == kernel_marker(kernel)" in apply, "même noyau qu'a
 start = source.index("if args == [\"--boot\"]:"); boot = source[start:source.index("boot_guard()", start)]
 check("CACHED_KERNEL.unlink" in boot and '!= "prepared"' in boot, "noyau gardé effacé au démarrage, sauf mise à jour encore préparée")
 wrapper = (project / "scripts/winlux-update.sh").read_text()
-check("installed-kernel.deb" in wrapper[wrapper.index("ab_quiet=1"):wrapper.index("exit 0\n    fi")],
+check("installed-kernel.deb" in wrapper[wrapper.index("if test \"$*\" = --boot"):wrapper.index("exit 0\n    fi")],
       "démarrage rapide : un noyau gardé fait passer par le moteur, qui l'efface")
 raise SystemExit(1 if failures else 0)
