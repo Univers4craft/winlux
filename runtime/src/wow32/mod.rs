@@ -1539,6 +1539,11 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
             return Some(f);
         }
     }
+    if n == "msvcrt" {
+        if let Some(f) = crate::dlls::crt_extra::msvcrt_x86_time32(func) {
+            return Some(f);
+        }
+    }
     Some(match func {
         "RaiseException" if kernel => (seh::raise_exception as *const () as usize, "iiii>v"),
         "RtlUnwind" if kernel => (seh::rtl_unwind as *const () as usize, "iiii>i"),
@@ -3323,6 +3328,48 @@ mod tests {
             let a = crate::dlls::lookup("ucrtbase", n).unwrap();
             assert!(sig_of_addr(a).is_some(), "{n}");
         }
+    }
+
+    /// #495 : le msvcrt.dll x86 a des dates sur 32 bits. `_stat` et
+    /// `_findfirst` n'écrivent pas plus que la structure 32 bits du
+    /// programme, et le nom est au même décalage que dans les en-têtes.
+    #[test]
+    fn msvcrt_x86_stat_et_finddata_a_dates_32_bits() {
+        let (f, sig) = override_for("msvcrt.dll", "_wstat").unwrap();
+        assert_eq!(sig, "ii>i");
+        let mut buf = [0x5au8; 64];
+        let path: Vec<u16> = "/".encode_utf16().chain([0]).collect();
+        let stat: unsafe extern "win64" fn(*const u16, *mut u8) -> i32 =
+            unsafe { std::mem::transmute(f) };
+        assert_eq!(unsafe { stat(path.as_ptr(), buf.as_mut_ptr()) }, 0);
+        // struct _stat32 : 36 octets ; rien n'est écrit au-delà.
+        assert!(buf[36..].iter().all(|&b| b == 0x5a), "{buf:?}");
+        let dir = std::env::temp_dir().join(format!("wlx-find32-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("abc.txt"), b"12345").unwrap();
+        let pat = format!("{}/*.txt\0", dir.display());
+        let (ff, _) = override_for("msvcrt.dll", "_findfirst").unwrap();
+        let first: unsafe extern "win64" fn(*const u8, *mut u8) -> isize =
+            unsafe { std::mem::transmute(ff) };
+        let mut fd = [0x5au8; 300];
+        let h = unsafe { first(pat.as_ptr(), fd.as_mut_ptr()) };
+        assert_ne!(h, -1);
+        // _finddata32_t : taille à 16, nom à 20 ; 20 + 260 = 280 octets.
+        assert_eq!(u32::from_le_bytes(fd[16..20].try_into().unwrap()), 5);
+        assert_eq!(&fd[20..28], b"abc.txt\0");
+        assert!(fd[280..].iter().all(|&b| b == 0x5a));
+        let (fi, _) = override_for("msvcrt.dll", "_findfirsti64").unwrap();
+        let first64: unsafe extern "win64" fn(*const u8, *mut u8) -> isize =
+            unsafe { std::mem::transmute(fi) };
+        let mut fd = [0x5au8; 300];
+        assert_ne!(unsafe { first64(pat.as_ptr(), fd.as_mut_ptr()) }, -1);
+        // _finddata32i64_t : taille 64 bits à 16, nom à 24.
+        assert_eq!(u64::from_le_bytes(fd[16..24].try_into().unwrap()), 5);
+        assert_eq!(&fd[24..32], b"abc.txt\0");
+        // Le ucrtbase garde ses noms suffixés, et _stat64 reste 64 bits.
+        assert!(override_for("ucrtbase.dll", "_stat").is_none_or(|(a, _)| a != f));
+        assert!(crate::dlls::crt_extra::msvcrt_x86_time32("_stat64").is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// #2512 : toute fonction que shlwapi sert en x64 a une passerelle x86.
