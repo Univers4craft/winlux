@@ -177,6 +177,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 - [x] Start: the avatar and account name open an account menu (Change account settings, Lock, Sign out, Switch user); the power menu keeps Sleep, Restart and Shut down (Forgejo #829).
 
+- [x] Notification centre: the Do not disturb switch has a white knob like Settings; the dark knob made it look on in the light theme (Forgejo #836).
+
 ## DÉJÀ FAIT
 
 - [x] .gitattributes: Suivi.md, TODO.md and TRACKING.md merged with the union driver, so PRs that each add a line no longer conflict
