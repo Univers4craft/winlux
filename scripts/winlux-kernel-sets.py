@@ -417,6 +417,7 @@ def stage(vmlinuz, new_initramfs, version, release):
     Winlux, pas d'initramfs, place insuffisante : la mise à jour se fait
     sans changer de noyau)."""
     values = read_env()
+    drop_legacy_backups()
     stable = values.get("wlx_stable", "")
     current_kernel, current_initramfs = kernel(stable), initramfs(stable)
     if not current_kernel.is_file() or not current_initramfs.is_file():
@@ -481,7 +482,23 @@ def refresh_legacy(values):
         return
     for target, source in ((initramfs(), initramfs(stable)), (kernel(), kernel(stable))):
         if source.is_file() and file_digest(source) != file_digest(target):
+            # GRUB ne rejoue pas le journal ext4 (#1379) : tant que le
+            # renommage n'est pas reporté, il lit encore l'ancien fichier.
+            # Un lien le garde entier (blocs non libérés) jusqu'à la mise à
+            # jour suivante, qui l'efface (drop_legacy_backups).
+            if target.is_file():
+                backup = target.with_name(f".{target.name}.previous")
+                backup.unlink(missing_ok=True)
+                try:
+                    os.link(target, backup)
+                except OSError:
+                    pass
             durable_copy(source, target)
+
+
+def drop_legacy_backups():
+    for target in (initramfs(), kernel()):
+        target.with_name(f".{target.name}.previous").unlink(missing_ok=True)
 
 
 def prune(values):

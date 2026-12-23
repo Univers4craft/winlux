@@ -177,8 +177,14 @@ with tempfile.TemporaryDirectory() as temp:
     ok((root / "boot/vmlinuz").read_bytes() == b"noyau 7.0.0-56\n"
        and (root / "boot/vmlinuz-installe").read_bytes() == b"noyau 7.0.0-48\n",
        "noms d'origine = nouveau stable (menus anciens), ancien noyau gardé à part")
+    ok((root / "boot/.vmlinuz.previous").read_bytes() == b"noyau 7.0.0-48\n",
+       "ancien fichier des noms d'origine gardé entier pour GRUB jusqu'à la mise à jour suivante (#1379)")
 
     # Retour sur la réserve : elle n'a que les modules de l'ancien noyau.
+    sets.stage(new_kernel, new_initramfs, "v0.2.24", "7.0.0-56-generic")
+    ok(not (root / "boot/.vmlinuz.previous").exists() and not (root / "boot/.winlux-initramfs.cpio.gz.previous").exists(),
+       "copie de sûreté effacée à la mise à jour suivante")
+    sets.clear_try(sets.read_env())
     ok(sets.revert(True) == "reverted", "retour : l'ancien noyau redevient stable")
     env = sets.read_env()
     ok(env.get("wlx_stable") == "-installe" and env.get("wlx_prev", "") == ""
