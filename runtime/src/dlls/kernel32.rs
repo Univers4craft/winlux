@@ -11955,6 +11955,12 @@ pub unsafe extern "win64" fn compare_string_a(
     s2: *const u8,
     n2: i32,
 ) -> i32 {
+    // Comme CompareStringW et CompareStringEx : une chaîne absente est un
+    // paramètre invalide, pas une tranche construite sur un pointeur nul.
+    if s1.is_null() || s2.is_null() {
+        set_last_error(87);
+        return 0;
+    }
     let a = if n1 < 0 {
         crate::dlls::cstr(s1)
     } else {
@@ -12010,6 +12016,10 @@ pub unsafe extern "win64" fn compare_string_ordinal(
     n2: i32,
     ignore_case: i32,
 ) -> i32 {
+    if s1.is_null() || s2.is_null() {
+        set_last_error(87);
+        return 0;
+    }
     let a = if n1 < 0 {
         crate::dlls::wstr(s1)
     } else {
