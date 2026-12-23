@@ -171,6 +171,7 @@ pub mod kernel32_node;
 pub mod kernel32_path;
 pub mod kernel32_releve;
 pub mod knownfolders;
+pub mod kuser;
 pub mod legacy_com;
 pub mod legacy_dlls;
 pub mod libgcc;

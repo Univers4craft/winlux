@@ -170,11 +170,16 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Démarrer et le menu du bureau nomment l'Explorateur « Explorateur de fichiers », comme sa fenêtre (#769).
 
 - [x] Installer: the expected first « target is busy » umount failure, repaired by the retry, no longer appears in the log right before « success »; it is printed only when every attempt fails (Forgejo #823).
+- [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Explorateur, filtres de Récent en boutons à coins arrondis au lieu de pastilles ovales (Forgejo #787).
+
+- [x] Start: « Mise à jour OS » gets its own icon (green circular arrow) instead of the Settings gear, and added catalogues such as Flathub a parcel icon instead of the Store arrow (Forgejo #773).
 
 ## DÉJÀ FAIT
 
+- [x] Inno Setup: first argument of a {code:Fn|a,b} parameter as fallback; Warzone 2100 installs to Program Files\Warzone 2100 (#1131)
 - [x] Test du volume en direct : la commande part sur le rapport -progress de ffmpeg, plus sur un délai fixe (Forgejo #1066).
 - [x] OpenIcon, GetDCOrgEx et ILFindLastID : Everything s'ouvre (Forgejo #441 ; l'ordinal shell32 #16 reste à relever dans le SDK).
+- [x] Menu Démarrer : une perte de focus plus ancienne que la dernière ouverture ne le referme plus (Forgejo #1062).
 - [x] CI : installation MinGW bornée à 8 min par essai, trois essais, au lieu d'un job bloqué une heure par un miroir lent (Forgejo #1020).
 - [x] Tests ConnectEx refusé et TEB de la réserve : plus sensibles aux tests lancés en parallèle (Forgejo #1023, #1024).
 - [x] Test __dllonexit : vérifie qu'aucune de ses fonctions n'est dans la liste du processus, au lieu de sa longueur partagée (Forgejo #1012).
@@ -197,6 +202,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] test-sessions.sh : attente bornée du faux serveur X et du bureau d'alice au lieu d'un délai fixe, qui échouait sur le 302 chargé (#778).
 - [x] Folder watching: clippy fixes in dirwatch.rs : clippy -D warnings vert (Forgejo #1001, PR 743).
 - [x] Test Paint.NET : la vérification de TryGetFontTable suit Face::table de la PR 754 (Forgejo #1042).
+- [x] .NET intégré : System.Security.Cryptography (MD5, SHA-1/256/384/512, HMAC, AES ECB/CBC, CryptoStream, aléa, DPAPI, vérification RSA), témoin Cryptographie aux vecteurs FIPS/RFC ; KeePass passe son autotest (#731, Forgejo ; suite de #167).
 - [x] Suite du 302 : attente de mémoire portée de 30 min à 2 h (#701), pour que plusieurs paquets testés en même temps se passent la main au lieu d'échouer.
 - [x] CI Forgejo : installation.yml, site.yml et wiki.yml suivent aussi `CI_RUNNER` pour leurs jobs ubuntu-latest, comme ci.yml (#544) ; sur GitHub, rien ne change.
 - [x] Test unitaire `codes_d_erreur_des_tubes` instable : il attend que le raccrochage du client soit visible avant de vérifier le code de PeekNamedPipe ; un autre test qui fork sans exec gardait une copie du bout client (#657).
@@ -241,6 +247,9 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] d3dcompiler for 32-bit programs: D3D_SHADER_MACRO read as 4-byte pointer pairs, code and error blobs returned as x86 ID3DBlob proxies (D3DCompile, D3DCompile2, D3DCompileFromFile, D3DPreprocess, D3DCreateBlob), an x86 ID3DInclude is refused instead of being called as 64-bit code; the GPU process of the 32-bit Chromium engine of the Minecraft launcher crashed in D3DCompile.
 - [x] wow32: QueryWorkingSetEx takes its buffer as bytes, so 32-bit callers get their x86 address passed through instead of a 16-byte heap slot it overflowed (Chromium GPU process, black Minecraft Launcher page) (#471).
 - [x] Built-in DLL images get PE32 headers (i386, 0xE0 optional header, magic 0x10B) when the program is 32-bit; the 32-bit Chromium engine of the Minecraft launcher checks them before walking the imports of a DLL it loads and stopped its network service on a NOTREACHED.
+- [x] wow32: TRACKMOUSEEVENT note is a plain comment, not a doc comment : clippy -D warnings vert (Forgejo #1002, PR 579).
+- [x] **x86 WH_GETMESSAGE hooks (#572)**: SetWindowsHookEx was inert for 32-bit programs. WH_GETMESSAGE hooks are now called by the x86 GetMessage/PeekMessage with the x86 MSG, with CallNextHookEx and UnhookWindowsHookEx. Qt 5 uses this hook to deliver its queued events, so Hedgewars' menu used to freeze after its first frame; it now responds.
+- [x] ntdll : RtlRunOnceInitialize, RtlRunOnceExecuteOnce, RtlRunOnceBeginInitialize et RtlRunOnceComplete (mêmes objets que INIT_ONCE, réponses NTSTATUS) ; le lanceur de Firefox s'arrêtait dessus (#316, Forgejo).
 - [x] Fond « Winlux Aurore » animé, désactivé par défaut (Paramètres › Personnalisation › Arrière-plan) : `winlux-fond-anime` (Rust, 3,3 Mo) fait scintiller les étoiles et passer une étoile filante ; aucune image en plein écran, fenêtre agrandie, économiseur actif, écran éteint ou batterie ≤ 20 %, arrêt sur un autre fond ou sans compositeur. Mesuré par le banc 2 sur le PC Winlux de damien (120 s au repos, `mesure-fond-anime.sh`, Xorg + picom + xfdesktop + animation) : 3,241 % d'un cœur coupé, 5,022 % fond visible (surcoût ≈ 1,8 %, surtout dans Xorg), 3,407 % fond caché ; reconnu aussi par son contenu (copie wallpaper.bmp de l'installation) ; `test-fond-anime.py` (#3079).
 - [x] DLL intégrées : image PE construite à la première demande de son HMODULE, dans une case d'adresse fixe par DLL (ntdll et kernel32 d'avance pour le bac à sable de Chromium) ; programme vide x64 14,8 → 10,8 ms, premier pixel de la sonde x64 ~−3 ms, mémoire anonyme −1,5 Mo par programme (#3050).
 - [x] Vue des polices du registre : police déjà inscrite reconnue par ensembles au lieu d'un `format!` par paire police × valeur (quadratique) ; programme vide x64 user 8,4 → 7,8 ms avec 228 polices (#3091).
@@ -606,6 +615,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Retour sur une session ouverte par « Changer d’utilisateur » (20/12/2026, #762) : un seul mot de passe. Après une bascule réussie, le relais root dépose un jeton de libération (fichier root, nom de l’utilisateur) que le verrouillage de la session visée accepte s’il est plus récent que lui ; Win+L continue de demander le mot de passe. Test : `scripts/test-lock.py`, `scripts/test-root.py`.
 - [x] Paramètres › Matériel et pilotes : renvois vers Processeur et Graphismes seulement quand ces pages ont la section annoncée (rien en machine virtuelle) (#810, `scripts/test-drivers.py`).
 - [x] Pages Partage et Sauvegarde sans « Opération terminée. » à l’ouverture (20/12/2026, #780) : les relevés en lecture seule (`*-status`, `*-list`) n’écrivent plus de message d’opération et ont leur propre journal (`probe.log`) ; le journal de la dernière vraie action reste lisible. Test : `scripts/test-control.sh`.
+- [x] Temps de démarrage décrit pareil sur Processeur et À propos (20/12/2026, #781) : étape « Noyau », micrologiciel non compté (les repères viennent de /proc/uptime) ; plus de « Révision : unknown » dans À propos pour une ISO construite hors dépôt git (#782). Test : `scripts/test-campaign.py`.
+- [x] « Micro par défaut » sans micro (20/12/2026, #783) : le moniteur de la sortie factice de PipeWire (« Dummy Output ») n’est plus présenté comme un micro ; « Aucun micro détecté » accentué et traduit. Test : `scripts/test-control.sh`.
 
 
 ---

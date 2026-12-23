@@ -7823,6 +7823,11 @@ pub extern "win64" fn close_handle(handle: usize) -> i32 {
     if handle == crate::dlls::security::TOKEN_HANDLE {
         return 1;
     }
+    // Demande d'éveil de PowerCreateRequest (PowerSaveBlocker de Chromium,
+    // #1067).
+    if crate::dlls::powrprof::close_request(handle) {
+        return 1;
+    }
     if handle == 1
         || handle == 2
         || handle == (-10isize) as usize
