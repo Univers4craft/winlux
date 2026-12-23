@@ -179,7 +179,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
-- [x] Installer: ticking automatic login greys out, empties and skips the password fields; Next requires matching passwords otherwise; passwordless account gets an empty /etc/shadow field (Forgejo #1200)
+- [x] Installer: ticking automatic login greys out, empties and skips the password fields; Next requires matching passwords otherwise; with automatic login the account is a standard one without password and an administrator (root) password is required (Forgejo #1200)
 - [x] .gitattributes: Suivi.md, TODO.md and TRACKING.md merged with the union driver, so PRs that each add a line no longer conflict
 - [x] CreateFile: CREATE_NEW on an existing file returns ERROR_FILE_EXISTS before the loaded-image check; NSIS plugins re-extracted (0 A.D.) (#1151)
 - [x] Inno Setup: first argument of a {code:Fn|a,b} parameter as fallback; Warzone 2100 installs to Program Files\Warzone 2100 (#1131)

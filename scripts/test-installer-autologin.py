@@ -1,6 +1,9 @@
 #!/usr/bin/python3
 """Page Compte local : la connexion automatique grise les mots de passe (#1200).
 
+Avec la case cochée, un mot de passe administrateur (root) est demandé et le
+compte devient standard : jamais d'administrateur sans mot de passe.
+
 À lancer avec xvfb-run (1366x768). Case cochée : les champs « Mot de passe »
 et « Confirmer » sont vidés et grisés, « Suivant » est permis sans mot de
 passe. Case décochée : les champs redeviennent actifs et « Suivant » demande
@@ -67,7 +70,9 @@ def check():
         pump(0.1)
         expect(app.btn_next.get_sensitive(), "« Suivant » grisé avec un mot de passe valide")
         expect(pw.get_sensitive() and confirm.get_sensitive(), "champs grisés sans connexion automatique")
+        expect(not app.admin_box.get_visible(), "mot de passe administrateur affiché sans connexion automatique")
         capture("avant")
+        admin, admin_confirm = entries["admin_password"], entries["admin_password_confirm"]
 
         app.autologin_check.set_active(True)
         pump(0.2)
@@ -76,14 +81,27 @@ def check():
         expect(not app.account_labels["password"].get_sensitive(), "libellé du mot de passe encore actif")
         expect(pw.get_text() == "" and confirm.get_text() == "", "champs non vidés, case cochée")
         expect(app.config["password"] == "", "mot de passe gardé dans la configuration")
-        expect(app.btn_next.get_sensitive(), "« Suivant » bloqué sans mot de passe, case cochée")
+        # Mot de passe administrateur obligatoire, avec sa confirmation.
+        expect(app.admin_box.get_visible() and admin.get_mapped(), "pas de mot de passe administrateur, case cochée")
+        expect(not app.btn_next.get_sensitive(), "« Suivant » permis sans mot de passe administrateur")
+        admin.set_text("racine")
+        admin_confirm.set_text("autre")
+        pump(0.1)
+        expect(not app.btn_next.get_sensitive(), "« Suivant » permis, mots de passe administrateur différents")
+        expect(app.account_error.get_text() == installer.tr("password_mismatch"), "différence non signalée")
+        admin_confirm.set_text("racine")
+        pump(0.1)
+        expect(app.btn_next.get_sensitive(), "« Suivant » bloqué avec un mot de passe administrateur valide")
         expect(app.account_error.get_text() == "", "message d'erreur affiché, case cochée")
+        expect(app.config["admin_password"] == "racine", "mot de passe administrateur non retenu")
         capture("apres")
 
         app.autologin_check.set_active(False)
         pump(0.1)
         expect(pw.get_sensitive() and confirm.get_sensitive(), "champs encore grisés, case décochée")
         expect(not app.btn_next.get_sensitive(), "« Suivant » permis sans mot de passe, case décochée")
+        expect(not app.admin_box.get_visible(), "mot de passe administrateur resté, case décochée")
+        expect(app.config["admin_password"] == "" and admin.get_text() == "", "mot de passe administrateur gardé")
         pw.set_text("secret")
         confirm.set_text("autre")
         pump(0.1)
@@ -92,16 +110,50 @@ def check():
         pump(0.1)
         expect(app.btn_next.get_sensitive(), "« Suivant » grisé avec deux mots de passe identiques")
 
-        # Compte écrit sans mot de passe : champ vide dans /etc/shadow.
-        app.autologin_check.set_active(True)
-        pump(0.1)
         os.chown = lambda *_a, **_k: None  # pas root ici
+
+        def accounts(root):
+            files = {}
+            for name in ("shadow", "group"):
+                with open(f"{root}/etc/{name}") as f:
+                    files[name] = {line.split(":")[0]: line.split(":") for line in f.read().splitlines()}
+            return files
+
+        # Avec mot de passe : compte administrateur (sudo), root inchangé.
         with tempfile.TemporaryDirectory() as root:
             app.configure_user(root)
-            with open(f"{root}/etc/shadow") as f:
-                lines = [line for line in f.read().splitlines() if line.startswith("damien:")]
-            expect(len(lines) == 1 and lines[0].split(":")[1] == "",
-                   f"/etc/shadow sans champ vide pour le compte : {lines}")
+            files = accounts(root)
+            expect(files["shadow"]["damien"][1].startswith("$6$"), "mot de passe du compte non chiffré")
+            expect("damien" in files["group"]["sudo"][3].split(","), "compte avec mot de passe hors du groupe sudo")
+            expect(os.path.exists(f"{root}/etc/sudoers.d/damien"), "pas de règle sudo pour l'administrateur")
+
+        # Connexion automatique : compte standard sans mot de passe (champ
+        # vide), root avec le mot de passe administrateur.
+        app.autologin_check.set_active(True)
+        pump(0.1)
+        admin.set_text("racine")
+        admin_confirm.set_text("racine")
+        pump(0.1)
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(f"{root}/etc/sudoers.d")
+            with open(f"{root}/etc/group", "w") as f:
+                f.write("root:x:0:\nsudo:x:27:damien,autre\naudio:x:29:\n")
+            with open(f"{root}/etc/sudoers.d/damien", "w") as f:
+                f.write("damien ALL=(ALL:ALL) ALL\n")
+            app.configure_user(root)
+            files = accounts(root)
+            expect(files["shadow"]["damien"][1] == "", f"compte sans champ vide : {files['shadow']['damien']}")
+            root_hash = files["shadow"]["root"][1]
+            expect(root_hash.startswith("$6$"), f"root sans mot de passe administrateur : {root_hash}")
+            import ctypes
+            import ctypes.util
+            lib = ctypes.CDLL(ctypes.util.find_library("crypt") or "libcrypt.so.1")
+            lib.crypt.restype = ctypes.c_char_p
+            expect(lib.crypt(b"racine", root_hash.encode()).decode() == root_hash, "mot de passe root différent")
+            expect(files["group"]["sudo"][3].split(",") == ["autre"], f"compte resté dans sudo : {files['group']['sudo']}")
+            expect("damien" in files["group"]["audio"][3].split(","), "autres groupes perdus")
+            expect(not os.path.exists(f"{root}/etc/sudoers.d/damien"), "règle sudo laissée au compte standard")
+            expect(os.path.exists(f"{root}/etc/winlux/root-enabled"), "su sans le mot de passe root")
     except Exception as exc:  # noqa: BLE001
         import traceback
         traceback.print_exc()
