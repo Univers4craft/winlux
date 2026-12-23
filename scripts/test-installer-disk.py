@@ -1,8 +1,11 @@
 #!/usr/bin/python3
-"""Installer error page (HP ProBook 6450b, Forgejo #1206).
+"""Installer partitioning on slow or busy disks (HP ProBook 6450b).
 
-A failed command is explained in the installer's language with the tool's own
-message, and the error page offers « Réessayer ».
+Without a disk: subprocess is mocked. Checks that a parted call has more than
+30 s, that a timeout or a failure is explained in the installer's language with
+the tool's own message, that every partition of the disk is released (umount,
+swapoff) before it is rewritten, that the whole table is written by a single
+parted call, and that the error page offers « Réessayer ».
 With DISPLAY (xvfb-run), also drives the real error page and its Retry button.
 """
 import importlib.util
@@ -32,13 +35,89 @@ def ok(cond, msg):
 installer.TRANSLATIONS  # noqa: B018
 os.environ.pop("LANG", None)
 
-# 1. A failed command keeps the tool's message.
+# 1. Timeout: long enough for an old disk, then a French message with dmesg lines.
+ok(installer.DISK_TOOL_TIMEOUT >= 120, f"délai de parted assez long ({installer.DISK_TOOL_TIMEOUT} s)")
+seen = {}
+
+
+def slow(argv, **kw):
+    if argv[0] == "dmesg":
+        return subprocess.CompletedProcess(argv, 0, stdout="[ 12.0] ata1.00: failed command: WRITE FPDMA QUEUED\n"
+                                                  "[ 13.0] usb 1-1: new device\n"
+                                                  "[ 14.0] sd 0:0:0:0: [sda] tag#3 timing out command\n")
+    seen["timeout"] = kw.get("timeout")
+    raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+
+
+with mock.patch("subprocess.run", side_effect=slow):
+    try:
+        installer.run_disk_tool(["parted", "-s", "/dev/sda", "--", "mklabel", "gpt"], "/dev/sda")
+        ok(False, "dépassement signalé")
+    except installer.DiskError as e:
+        text = str(e)
+        ok("n'a pas répondu à temps" in text and "/dev/sda" in text, "dépassement expliqué en français")
+        ok("timed out" not in text, "pas de message brut en anglais")
+        ok("ata1.00: failed command" in text and "[sda] tag#3" in text, "lignes du noyau sur le disque jointes")
+        ok("usb 1-1" not in text, "lignes du noyau sans rapport écartées")
+ok(seen.get("timeout") == installer.DISK_TOOL_TIMEOUT, "délai transmis à subprocess")
+
+# 2. Failure: parted's own stderr is shown, with a hint when the disk is in use.
+for busy_fr in ("Erreur: Au moins une partition de /dev/sda est en cours d’utilisation.",
+                "wipefs: erreur : /dev/sda : échec d'initialisation de l'analyse: Périphérique ou ressource occupé"):
+    with mock.patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, ["parted"], stderr=busy_fr)):
+        try:
+            installer.run_disk_tool(["parted"], "/dev/sda")
+        except installer.DiskError as e:
+            ok("encore utilisée" in str(e), f"disque occupé reconnu en français : {busy_fr[:40]}")
+busy = ("Error: Partition(s) 1 on /dev/sda have been written, but we have been unable to inform the kernel "
+        "of the change, probably because it/they are in use.")
+with mock.patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, ["parted"], output="", stderr=busy)):
+    try:
+        installer.run_disk_tool(["parted", "-s", "/dev/sda", "--", "mklabel", "gpt"], "/dev/sda")
+        ok(False, "échec signalé")
+    except installer.DiskError as e:
+        text = str(e)
+        ok("a échoué (code 1)" in text, "échec de parted en français avec son code")
+        ok("unable to inform the kernel" in text, "message de parted affiché")
+        ok("encore utilisée" in text and "Réessayer" in text, "conseil disque occupé + Réessayer")
+
 err = subprocess.CalledProcessError(1, ["parted", "-s", "/dev/sda"], stderr="Error: boom")
 ok("a échoué" in installer.command_failure_text(err) and "boom" in installer.command_failure_text(err),
    "échec générique : commande entière et sortie d'erreur")
 
+# 3. release_disk: umount, swapoff, then refuses clearly if something still holds the disk.
+calls = []
+uses = [[("/dev/sda1", "/run/winlux/win-import/sda1"), ("/dev/sda2", "swap")], []]
+with mock.patch.object(installer, "disk_uses", side_effect=lambda d: uses.pop(0)), \
+        mock.patch("subprocess.run", side_effect=lambda a, **k: calls.append(a) or
+                   subprocess.CompletedProcess(a, 0)):
+    installer.release_disk("/dev/sda")
+ok(["umount", "/run/winlux/win-import/sda1"] in calls, "partition montée démontée")
+ok(["swapoff", "/dev/sda2"] in calls, "swap du disque coupé")
+with mock.patch.object(installer, "disk_uses", return_value=[("/dev/sda1", "/media/x")]), \
+        mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1)):
+    try:
+        installer.release_disk("/dev/sda")
+        ok(False, "disque occupé refusé")
+    except installer.DiskError as e:
+        ok("/dev/sda1 : /media/x" in str(e) and "encore utilisé" in str(e), "disque occupé : ce qui le tient est nommé")
+
+# 4. Whole disk: one parted call for the table, after release_disk.
+order = []
+fake = mock.Mock()
+with mock.patch.object(installer, "release_disk", side_effect=lambda d: order.append("release")), \
+        mock.patch.object(installer, "run_disk_tool", side_effect=lambda a, d, **k: order.append(a)), \
+        mock.patch.object(installer, "reread_partitions"), \
+        mock.patch.object(installer, "wait_for_block", side_effect=lambda p, **k: p):
+    layout = installer.InstallerApp.partition_full_disk(fake, "/dev/sda", False)
+parted = [a for a in order if a != "release" and a[0] == "parted"]
+ok(order[0] == "release", "disque libéré avant wipefs")
+ok(len(parted) == 1 and "mklabel" in parted[0] and parted[0].count("mkpart") == 3, "table écrite en un seul parted")
+ok(layout["root"] == "/dev/sda3" and layout["esp"] == "/dev/sda2", "partitions attendues")
+
 # 5. Translations in the 6 languages.
-for key in ("btn_retry", "err_command_failed", "err_command_timeout"):
+for key in ("btn_retry", "err_disk_timeout", "err_disk_failed", "err_disk_busy", "err_disk_in_use_hint",
+            "err_disk_kernel", "err_command_failed", "err_command_timeout"):
     langs = [lang for lang, table in installer.TRANSLATIONS.items() if key in table]
     ok(len(langs) >= 6, f"{key} traduit ({len(langs)} langues)")
 

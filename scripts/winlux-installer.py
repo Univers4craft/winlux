@@ -1710,6 +1710,11 @@ TRANSLATIONS = {
 EXTRA_TRANSLATIONS = {
     "fr_FR": {
         "btn_retry": 'Réessayer',
+        "err_disk_timeout": "Le disque {device} n'a pas répondu à temps : « {command} » tournait encore au bout de {seconds} secondes. Le disque est peut-être très lent, fatigué ou en train de réessayer des secteurs abîmés.",
+        "err_disk_kernel": 'Derniers messages du système sur ce disque :',
+        "err_disk_failed": "La commande « {command} » a échoué (code {code}). Message de l'outil :",
+        "err_disk_in_use_hint": "Une partition de ce disque est encore utilisée (montée, swap ou autre volume). Fermez les fenêtres de l'explorateur ouvertes sur ce disque, puis cliquez sur « Réessayer ».",
+        "err_disk_busy": "Le disque {device} est encore utilisé et ne peut pas être réécrit :\n{uses}\nFermez ce qui s'en sert, puis cliquez sur « Réessayer ».",
         "err_command_failed": 'La commande « {command} » a échoué (code {code}).',
         "err_command_timeout": "La commande « {command} » ne s'est pas terminée en {seconds} secondes.",
         "browser_title": 'Navigateur web',
@@ -1802,6 +1807,11 @@ EXTRA_TRANSLATIONS = {
     },
     "en_US": {
         "btn_retry": 'Try again',
+        "err_disk_timeout": 'The disk {device} did not answer in time: “{command}” was still running after {seconds} seconds. The disk may be very slow, worn out or retrying damaged sectors.',
+        "err_disk_kernel": 'Latest system messages about this disk:',
+        "err_disk_failed": 'The command “{command}” failed (code {code}). Message from the tool:',
+        "err_disk_in_use_hint": 'A partition of this disk is still in use (mounted, swap or another volume). Close any file windows open on this disk, then click “Try again”.',
+        "err_disk_busy": 'The disk {device} is still in use and cannot be rewritten:\n{uses}\nClose what uses it, then click “Try again”.',
         "err_command_failed": 'The command “{command}” failed (code {code}).',
         "err_command_timeout": 'The command “{command}” did not finish within {seconds} seconds.',
         "browser_title": 'Web browser',
@@ -1894,6 +1904,11 @@ EXTRA_TRANSLATIONS = {
     },
     "de_DE": {
         "btn_retry": 'Erneut versuchen',
+        "err_disk_timeout": 'Der Datenträger {device} hat nicht rechtzeitig geantwortet: „{command}“ lief nach {seconds} Sekunden noch. Der Datenträger ist vielleicht sehr langsam, verschlissen oder wiederholt beschädigte Sektoren.',
+        "err_disk_kernel": 'Letzte Systemmeldungen zu diesem Datenträger:',
+        "err_disk_failed": 'Der Befehl „{command}“ ist fehlgeschlagen (Code {code}). Meldung des Werkzeugs:',
+        "err_disk_in_use_hint": 'Eine Partition dieses Datenträgers wird noch verwendet (eingehängt, Swap oder anderes Volume). Schließen Sie geöffnete Dateifenster auf diesem Datenträger und klicken Sie dann auf „Erneut versuchen“.',
+        "err_disk_busy": 'Der Datenträger {device} wird noch verwendet und kann nicht neu geschrieben werden:\n{uses}\nBeenden Sie, was ihn verwendet, und klicken Sie dann auf „Erneut versuchen“.',
         "err_command_failed": 'Der Befehl „{command}“ ist fehlgeschlagen (Code {code}).',
         "err_command_timeout": 'Der Befehl „{command}“ wurde nicht innerhalb von {seconds} Sekunden beendet.',
         "browser_title": "Webbrowser",
@@ -1986,6 +2001,11 @@ EXTRA_TRANSLATIONS = {
     },
     "es_ES": {
         "btn_retry": 'Reintentar',
+        "err_disk_timeout": 'El disco {device} no respondió a tiempo: «{command}» seguía en curso después de {seconds} segundos. Puede que el disco sea muy lento, esté desgastado o esté reintentando sectores dañados.',
+        "err_disk_kernel": 'Últimos mensajes del sistema sobre este disco:',
+        "err_disk_failed": 'El comando «{command}» ha fallado (código {code}). Mensaje de la herramienta:',
+        "err_disk_in_use_hint": 'Una partición de este disco sigue en uso (montada, swap u otro volumen). Cierre las ventanas de archivos abiertas en este disco y pulse «Reintentar».',
+        "err_disk_busy": 'El disco {device} sigue en uso y no se puede reescribir:\n{uses}\nCierre lo que lo usa y pulse «Reintentar».',
         "err_command_failed": 'El comando «{command}» ha fallado (código {code}).',
         "err_command_timeout": 'El comando «{command}» no terminó en {seconds} segundos.',
         "browser_title": "Navegador web",
@@ -2078,6 +2098,11 @@ EXTRA_TRANSLATIONS = {
     },
     "it_IT": {
         "btn_retry": 'Riprova',
+        "err_disk_timeout": 'Il disco {device} non ha risposto in tempo: «{command}» era ancora in corso dopo {seconds} secondi. Il disco potrebbe essere molto lento, usurato o stare ritentando settori danneggiati.',
+        "err_disk_kernel": 'Ultimi messaggi di sistema su questo disco:',
+        "err_disk_failed": 'Il comando «{command}» non è riuscito (codice {code}). Messaggio dello strumento:',
+        "err_disk_in_use_hint": 'Una partizione di questo disco è ancora in uso (montata, swap o altro volume). Chiudi le finestre dei file aperte su questo disco, poi fai clic su «Riprova».',
+        "err_disk_busy": 'Il disco {device} è ancora in uso e non può essere riscritto:\n{uses}\nChiudi ciò che lo usa, poi fai clic su «Riprova».',
         "err_command_failed": 'Il comando «{command}» non è riuscito (codice {code}).',
         "err_command_timeout": 'Il comando «{command}» non è terminato entro {seconds} secondi.',
         "browser_title": "Browser web",
@@ -2170,6 +2195,11 @@ EXTRA_TRANSLATIONS = {
     },
     "pt_BR": {
         "btn_retry": 'Tentar novamente',
+        "err_disk_timeout": 'O disco {device} não respondeu a tempo: “{command}” ainda estava em execução após {seconds} segundos. O disco pode estar muito lento, desgastado ou tentando novamente setores danificados.',
+        "err_disk_kernel": 'Últimas mensagens do sistema sobre este disco:',
+        "err_disk_failed": 'O comando “{command}” falhou (código {code}). Mensagem da ferramenta:',
+        "err_disk_in_use_hint": 'Uma partição deste disco ainda está em uso (montada, swap ou outro volume). Feche as janelas de arquivos abertas neste disco e clique em “Tentar novamente”.',
+        "err_disk_busy": 'O disco {device} ainda está em uso e não pode ser regravado:\n{uses}\nFeche o que o está usando e clique em “Tentar novamente”.',
         "err_command_failed": 'O comando “{command}” falhou (código {code}).',
         "err_command_timeout": 'O comando “{command}” não terminou em {seconds} segundos.',
         "browser_title": "Navegador web",
@@ -2636,9 +2666,15 @@ def wait_for_block(path, timeout=20):
 
 
 def reread_partitions(device):
-    subprocess.run(["partprobe", device], check=True, timeout=30)
+    run_disk_tool(["partprobe", device], device, timeout=DISK_TOOL_TIMEOUT)
     if shutil.which("udevadm"):
-        subprocess.run(["udevadm", "settle"], timeout=30)
+        subprocess.run(["udevadm", "settle", "--timeout=60"], timeout=90)
+
+
+# An old hard disk (HP ProBook 6450b, 2010) can take far longer than 30 s for
+# one parted call: each write ends with a cache flush, and a tired disk retries
+# its sectors before answering. Five minutes per call, then a clear message.
+DISK_TOOL_TIMEOUT = 300
 
 
 def command_failure_text(error):
@@ -2649,6 +2685,99 @@ def command_failure_text(error):
     text = tr("err_command_failed", command=" ".join(map(str, error.cmd)), code=error.returncode)
     output = output.strip()
     return f"{text}\n\n{output[-600:]}" if output else text
+
+
+# parted and wipefs speak the session's language: English and French wordings.
+DISK_IN_USE = re.compile(r"unable to inform the kernel|being used|in use|busy|"
+                         r"en cours d.utilisation|occupé|informer le noyau", re.IGNORECASE)
+
+
+class DiskError(RuntimeError):
+    """Partitioning failure already worded for the error page."""
+
+
+def disk_kernel_messages(device, limit=6):
+    """Last kernel lines about this disk or its ATA link (I/O errors, resets)."""
+    name = os.path.basename(os.path.realpath(device))
+    try:
+        out = subprocess.run(["dmesg"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    pattern = re.compile(rf"\b{re.escape(name)}\b|\bata\d+(\.\d+)?:|I/O error", re.IGNORECASE)
+    lines = [line.strip() for line in out.splitlines() if pattern.search(line)]
+    return "\n".join(lines[-limit:])
+
+
+def run_disk_tool(argv, device, timeout=DISK_TOOL_TIMEOUT, stdin=None):
+    """Run a partitioning tool; a timeout or a failure says what happened and why."""
+    command = " ".join(map(str, argv))
+    try:
+        return subprocess.run(argv, input=stdin, text=True, capture_output=True, check=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired:
+        message = tr("err_disk_timeout", device=device, command=command, seconds=timeout)
+        kernel = disk_kernel_messages(device)
+        if kernel:
+            message += "\n\n" + tr("err_disk_kernel") + "\n" + kernel
+        raise DiskError(message) from None
+    except subprocess.CalledProcessError as e:
+        output = ((e.stderr or "") + (e.stdout or "")).strip()
+        message = tr("err_disk_failed", command=command, code=e.returncode)
+        if output:
+            message += "\n\n" + output[-600:]
+        if DISK_IN_USE.search(output):
+            message += "\n\n" + tr("err_disk_in_use_hint")
+        raise DiskError(message) from None
+
+
+def disk_uses(device):
+    """[(partition, use)] still holding the disk: mounts, swap, other volumes."""
+    uses = []
+    try:
+        out = subprocess.check_output(["lsblk", "-lnpJ", "-o", "PATH,MOUNTPOINTS,MAJ:MIN", device],
+                                      text=True, timeout=10)
+        nodes = json.loads(out).get("blockdevices", [])
+    except (OSError, subprocess.SubprocessError, ValueError):
+        nodes = []
+    paths = {node.get("path") for node in nodes}
+    for node in nodes:
+        for mount in node.get("mountpoints") or []:
+            if mount:
+                uses.append((node["path"], mount))
+        holders = f"/sys/dev/block/{node.get('maj:min')}/holders"
+        if os.path.isdir(holders):
+            for holder in sorted(os.listdir(holders)):
+                uses.append((node["path"], f"/dev/{holder}"))
+    try:
+        with open("/proc/swaps") as f:
+            for line in f.readlines()[1:]:
+                name = line.split()[0] if line.split() else ""
+                if name in paths:
+                    uses.append((name, "swap"))
+    except OSError:
+        pass
+    return uses
+
+
+def release_disk(device):
+    """Unmount and swapoff every partition of the disk before it is rewritten.
+
+    The live session may hold a partition: the Windows import mount, a file
+    manager, a swap partition picked up by « swapon -a ». parted then cannot
+    tell the kernel about the new table and stops with code 1."""
+    for path, use in disk_uses(device):
+        if use == "swap":
+            subprocess.run(["swapoff", path], capture_output=True, timeout=120)
+        elif use.startswith("/") and not use.startswith("/dev/"):
+            result = subprocess.run(["umount", use], capture_output=True, timeout=120)
+            if result.returncode != 0:
+                subprocess.run(["umount", "-l", use], capture_output=True, timeout=60)
+    if shutil.which("udevadm"):
+        subprocess.run(["udevadm", "settle", "--timeout=60"], timeout=90)
+    left = disk_uses(device)
+    if left:
+        raise DiskError(tr("err_disk_busy", device=device,
+                           uses="\n".join(f"{path} : {use}" for path, use in left)))
 
 
 def blkid_value(path, tag):
@@ -5935,6 +6064,7 @@ class InstallerApp(Gtk.Application):
         if plan is None or plan.device != device or plan.validate():
             raise RuntimeError(tr("err_manual_plan"))
         self.set_progress(0.06, tr("progress_manual_apply"))
+        release_disk(device)
         winlux_partitioner.run_steps(plan.build_steps(), log=lambda cmd: self.set_progress(0.07, cmd))
         if not winlux_partitioner.wait_for_partitions(plan):
             raise RuntimeError(tr("err_partitions_missing"))
@@ -5950,21 +6080,19 @@ class InstallerApp(Gtk.Application):
                 "plan": plan}
 
     def partition_full_disk(self, device, luks):
-        subprocess.run(["wipefs", "-a", device], check=True, timeout=60)
-        cmds = [
-            ["parted", "-s", device, "--", "mklabel", "gpt"],
-            ["parted", "-s", device, "--", "mkpart", "BIOS", "1MiB", "3MiB", "set", "1", "bios_grub", "on"],
-            ["parted", "-s", device, "--", "mkpart", "ESP", "fat32", "3MiB", "515MiB", "set", "2", "esp", "on"],
-        ]
+        release_disk(device)
+        run_disk_tool(["wipefs", "-a", device], device)
+        # One parted call writes the whole table: a single flush and a single
+        # kernel update, instead of four, each of which an old disk made slow.
+        script = ["mklabel", "gpt",
+                  "mkpart", "BIOS", "1MiB", "3MiB", "set", "1", "bios_grub", "on",
+                  "mkpart", "ESP", "fat32", "3MiB", "515MiB", "set", "2", "esp", "on"]
         if luks:
-            cmds.append(["parted", "-s", device, "--", "mkpart", "WINLUX_BOOT", "ext4",
-                         "515MiB", f"{515 + BOOT_PART_MIB}MiB"])
-            cmds.append(["parted", "-s", device, "--", "mkpart", "WINLUX_ROOT",
-                         f"{515 + BOOT_PART_MIB}MiB", "100%"])
+            script += ["mkpart", "WINLUX_BOOT", "ext4", "515MiB", f"{515 + BOOT_PART_MIB}MiB",
+                       "mkpart", "WINLUX_ROOT", f"{515 + BOOT_PART_MIB}MiB", "100%"]
         else:
-            cmds.append(["parted", "-s", device, "--", "mkpart", "WINLUX_ROOT", "ext4", "515MiB", "100%"])
-        for cmd in cmds:
-            subprocess.run(cmd, check=True, timeout=30)
+            script += ["mkpart", "WINLUX_ROOT", "ext4", "515MiB", "100%"]
+        run_disk_tool(["parted", "-s", device, "--", *script], device)
         reread_partitions(device)
         esp = wait_for_block(partition_path(device, 2))
         if luks:
@@ -5988,6 +6116,7 @@ class InstallerApp(Gtk.Application):
         if win["min_size"] is None or new_size < win["min_size"] + WINDOWS_MARGIN:
             raise RuntimeError(tr("part_dualboot_no_room"))
         self.set_progress(0.06, tr("progress_resize"))
+        release_disk(device)
         check = subprocess.run(["ntfsresize", "--no-action", "--size", str(new_size), win["partition"]],
                                capture_output=True, text=True, timeout=600)
         if check.returncode != 0:
@@ -6008,11 +6137,11 @@ class InstallerApp(Gtk.Application):
         boot = None
         if luks:
             boot_end = start + BOOT_PART_MIB * MIB
-            subprocess.run(["parted", "-s", device, "--", "unit", "B", "mkpart", "WINLUX_BOOT", "ext4",
-                            f"{start}B", f"{boot_end - 1}B"], check=True, timeout=30)
+            run_disk_tool(["parted", "-s", device, "--", "unit", "B", "mkpart", "WINLUX_BOOT", "ext4",
+                           f"{start}B", f"{boot_end - 1}B"], device)
             start = boot_end
-        subprocess.run(["parted", "-s", device, "--", "unit", "B", "mkpart", "WINLUX_ROOT", "ext4",
-                        f"{start}B", f"{region_end - 1}B"], check=True, timeout=30)
+        run_disk_tool(["parted", "-s", device, "--", "unit", "B", "mkpart", "WINLUX_ROOT", "ext4",
+                       f"{start}B", f"{region_end - 1}B"], device)
         reread_partitions(device)
         created = sorted(set(disk_partitions_sysfs(device)) - before,
                          key=lambda n: disk_partitions_sysfs(device)[n]["start"])
