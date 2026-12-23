@@ -10,6 +10,9 @@ import pwd
 import grp
 import sys
 import xml.etree.ElementTree as ET
+# Période des greffons genmon servis par winlux-tray serve, en ms (#381) : le
+# service les fait relire sur changement, la période est un filet de sûreté.
+SERVED_PERIOD = 60000
 
 
 # ── Langue de l'interface (Paramètres > Langue) : fr, en, es ou de ──────────
@@ -430,6 +433,54 @@ if panel_config.is_file():
             tree.write(panel_config, encoding="UTF-8", xml_declaration=True)
     except (ET.ParseError, OSError, ValueError, TypeError):
         pass
+# Greffons servis par winlux-tray serve (#381) : il les fait relire dès que
+# leur sortie change, la période de genmon n'est plus qu'un filet de sûreté.
+# Avec 2 à 5 s, genmon redécodait leur image (glycin) sans arrêt : environ
+# 9 % d'un cœur pour une barre immobile. Les barres déjà configurées passent
+# à la période longue ; une période déjà plus longue est gardée.
+SERVED_KINDS = ("balance", "status", "search", "notifications", "osk")
+
+
+def served_periods(panel_config, rc_folder):
+    """Période longue pour les greffons servis ; vrai si quelque chose a changé."""
+    if not panel_config.is_file():
+        return False
+    changed = False
+    try:
+        tree = ET.parse(panel_config)
+        plugins = next((item for item in tree.getroot() if item.get("name") == "plugins"), None)
+        for plugin in list(plugins) if plugins is not None else []:
+            name = plugin.get("name") or ""
+            if plugin.get("value") != "genmon" or not name[7:].isdigit():
+                continue
+            command = next((child.get("value") for child in plugin if child.get("name") == "command"), "") or ""
+            words = command.split()
+            if len(words) != 2 or not words[0].endswith("/winlux-tray") or words[1] not in SERVED_KINDS:
+                continue
+            period = next((child for child in plugin if child.get("name") == "update-period"), None)
+            if period is None:
+                ET.SubElement(plugin, "property", {"name": "update-period", "type": "int", "value": str(SERVED_PERIOD)})
+                changed = True
+            elif int(period.get("value") or 0) < SERVED_PERIOD:
+                period.set("value", str(SERVED_PERIOD))
+                changed = True
+            rc = rc_folder / f"genmon-{name[7:]}.rc"
+            if rc.is_file():
+                text = rc.read_text(encoding="utf-8")
+                updated = re.sub(r"^UpdatePeriod=(\d*)$",
+                                 lambda match: match.group(0) if int(match.group(1) or 0) >= SERVED_PERIOD
+                                 else f"UpdatePeriod={SERVED_PERIOD}", text, flags=re.M)
+                if updated != text:
+                    rc.write_text(updated, encoding="utf-8")
+                    changed = True
+        if changed:
+            tree.write(panel_config, encoding="UTF-8", xml_declaration=True)
+    except (ET.ParseError, OSError, ValueError, TypeError, UnicodeDecodeError):
+        pass
+    return changed
+
+
+served_periods(panel_config, home / ".config/xfce4/panel")
 # Barre des tâches : un bouton par fenêtre. Regroupées, deux fenêtres de
 # l'Explorateur ne se rouvraient plus d'un clic (menu de choix à la place).
 # Migration unique du réglage livré auparavant.
@@ -573,7 +624,7 @@ def redesign_taskbar(panel_config, marker_folder, rc_folder):
             if plugin.get("value") == "genmon":
                 command = _plugin_command(plugin, rc_folder)
                 if command.endswith("winlux-tray network"):
-                    _set_genmon(plugin, rc_folder, "/usr/bin/winlux-tray status", 3000)
+                    _set_genmon(plugin, rc_folder, "/usr/bin/winlux-tray status", SERVED_PERIOD)
                     changed = True
                 elif command.endswith("winlux-tray audio") or command.endswith("winlux-tray battery"):
                     plugins.remove(plugin)
@@ -590,7 +641,7 @@ def redesign_taskbar(panel_config, marker_folder, rc_folder):
             elif plugin.get("value") == "launcher":
                 items = [entry.get("value") or "" for child in plugin if child.get("name") == "items" for entry in child]
                 if any(item.endswith("winlux-search.desktop") for item in items):
-                    _set_genmon(plugin, rc_folder, "/usr/bin/winlux-tray search", 3000)
+                    _set_genmon(plugin, rc_folder, "/usr/bin/winlux-tray search", SERVED_PERIOD)
                     changed = True
         for value in list(ids):
             if value.get("value") in removed:
