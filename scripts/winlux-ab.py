@@ -299,6 +299,23 @@ def publish_inhibit():
         raise
 
 
+CACHED_KERNEL = ROOT / "var/cache/winlux/installed-kernel.deb"
+CACHED_INITRAMFS = ROOT / "var/cache/winlux/installed-initramfs.cpio.gz"
+KERNEL_STAGED = ROOT / "var/lib/winlux/kernel-staged"
+
+
+def cached_kernel():
+    """Noyau et initramfs gardés par le client quand winlux-ab les a posés à
+    l'essai (#182) ; (None, None, "") sinon."""
+    try:
+        release = KERNEL_STAGED.read_text().split()[0]
+    except (OSError, IndexError):
+        return None, None, ""
+    if not CACHED_KERNEL.is_file() or not CACHED_INITRAMFS.is_file():
+        return None, None, ""
+    return CACHED_KERNEL, CACHED_INITRAMFS, release
+
+
 def refresh():
     """Logiciel installé entre la préparation et le redémarrage (#1347) :
     l'emplacement B est refait depuis le paquet gardé en cache, pour que le
@@ -316,7 +333,10 @@ def refresh():
         publish_inhibit()
         try:
             print(f"Paquets modifiés depuis la préparation : mise à jour {version} préparée de nouveau.")
-            prepare(CACHED, version)
+            kernel = cached_kernel()
+            # Avec le noyau livré (#182, PR 1361) : sans lui, prepare annulerait
+            # l'essai du nouveau noyau.
+            prepare(CACHED, version, *kernel) if kernel[0] else prepare(CACHED, version)
         finally:
             INHIBIT.unlink(missing_ok=True)
     return 0
