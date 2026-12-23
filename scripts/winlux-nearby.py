@@ -9,18 +9,24 @@ dossiers à un autre PC Winlux du même réseau local.
     winlux-nearby set name NOM          nom vu par les autres PC
     winlux-nearby set folder DOSSIER    dossier des fichiers reçus (Téléchargements par défaut)
     winlux-nearby discover [SECONDES]   PC trouvés sur le réseau (JSON)
-    winlux-nearby push ADRESSE CHEMIN…  envoi sans fenêtre (tests, scripts)
+    winlux-nearby push ADRESSE CHEMIN…  envoi sans fenêtre : affiche le code, « oui » sur l'entrée l'envoie
 
 Fonctionnement :
 - découverte : question en UDP diffusée sur le réseau local (port 47640),
   chaque PC qui reçoit répond par son nom ;
-- envoi : connexion TCP chiffrée en TLS (port 47641), avec le certificat
+- envoi : connexion TCP chiffrée en TLS 1.3 (port 47641), avec le certificat
   auto-signé du PC qui reçoit. Les deux écrans affichent le même code à six
-  chiffres, calculé sur ce certificat et un nombre tiré par l'envoyeur : un
-  intermédiaire qui se glisserait sur le réseau aurait un autre certificat,
-  donc un autre code ;
-- le PC qui reçoit demande d'abord (nom de l'envoyeur, fichiers, taille,
-  code), rien n'est écrit avant « Accepter ». Les fichiers arrivent dans un
+  chiffres (code court d'authentification à engagement) : l'envoyeur
+  s'engage sur un nombre secret (son empreinte SHA-256), le PC qui reçoit
+  répond par son propre nombre, puis l'envoyeur révèle le sien. Le code est
+  tiré du certificat du PC qui reçoit, des deux nombres et de l'offre. Un
+  intermédiaire glissé sur le réseau aurait un autre certificat et ne peut
+  plus choisir ses nombres après coup pour retomber sur le même code : il a
+  une chance sur un million ;
+- les deux personnes comparent le code : le PC qui reçoit demande d'abord
+  (nom de l'envoyeur, fichiers, taille, code), l'envoyeur confirme que le
+  même code est affiché en face ; aucune donnée ne part avant ces deux
+  accords, rien n'est écrit avant « Accepter ». Les fichiers arrivent dans un
   dossier caché provisoire puis prennent leur place sans jamais en écraser
   un autre (un numéro est ajouté).
 
@@ -30,6 +36,7 @@ ports restent fermés par le pare-feu Winlux.
 """
 import hashlib
 import json
+import unicodedata
 import os
 from pathlib import Path
 import re
@@ -112,6 +119,14 @@ _TR = {
         "Compruebe que el otro PC muestra el mismo código antes de aceptar.",
         "Prüfen Sie vor dem Annehmen, dass der andere PC denselben Code anzeigt."),
     "Accepter": ("Accept", "Aceptar", "Annehmen"),
+    "Le même code s’affiche sur l’autre PC ?": ("Does the other PC show the same code?", "¿El otro PC muestra el mismo código?", "Zeigt der andere PC denselben Code?"),
+    "Oui, envoyer": ("Yes, send", "Sí, enviar", "Ja, senden"),
+    "Annuler": ("Cancel", "Cancelar", "Abbrechen"),
+    "Envoi annulé.": ("Sending cancelled.", "Envío cancelado.", "Senden abgebrochen."),
+    "Contient des programmes : ne les ouvrez que si vous faites confiance à l’expéditeur.": (
+        "Contains programs: only open them if you trust the sender.",
+        "Contiene programas: ábralos solo si confía en el remitente.",
+        "Enthält Programme: Öffnen Sie sie nur, wenn Sie dem Absender vertrauen."),
     "Refuser": ("Decline", "Rechazar", "Ablehnen"),
     "et {n} autre(s)": ("and {n} more", "y {n} más", "und {n} weitere"),
     "{n} élément(s) reçu(s) de « {name} »": ("{n} item(s) received from “{name}”", "{n} elemento(s) recibido(s) de «{name}»", "{n} Element(e) von „{name}“ empfangen"),
@@ -164,10 +179,38 @@ def log(*parts):
     print("winlux-nearby:", *parts, file=sys.stderr, flush=True)
 
 
+# Caractères invisibles ou de mise en forme (contrôle, sens d'écriture, séparateurs de ligne) :
+# ils permettraient de maquiller un nom (« facture‮fdp.exe » affiché « facture exe.pdf »).
+def strip_hidden(text):
+    out = []
+    for char in unicodedata.normalize("NFC", str(text or "")):
+        kind = unicodedata.category(char)
+        if kind in ("Zs", "Zl", "Zp"): out.append(" ")
+        elif kind not in ("Cc", "Cf", "Cs", "Co", "Cn"): out.append(char)
+    return re.sub(r" +", " ", "".join(out)).strip()
+
+
 def clean_name(name, limit=40):
-    """Nom affichable d'un PC : ni caractère de contrôle ni guillemet, 40 caractères au plus."""
-    name = re.sub(r"[\x00-\x1f\x7f\"«»<>]", "", str(name or "")).strip()
+    """Nom affichable d'un PC : ni caractère invisible ni guillemet, 40 caractères au plus."""
+    name = re.sub(r"[\"«»<>]", "", strip_hidden(name))
     return name[:limit] or "Winlux"
+
+
+def shorten(name, limit=60):
+    """Nom de fichier long raccourci au milieu, l'extension toujours visible."""
+    if len(name) <= limit: return name
+    stem, dot, ext = name.rpartition(".")
+    tail = (dot + ext) if stem and len(ext) <= 10 else name[-12:]
+    keep = max(8, limit - len(tail) - 1)
+    return name[:keep] + "…" + tail
+
+
+EXECUTABLE = {"exe", "msi", "msix", "appx", "bat", "cmd", "com", "scr", "pif", "ps1", "vbs", "js", "jar", "lnk",
+              "sh", "run", "bin", "appimage", "desktop", "deb", "rpm", "py", "reg"}
+
+
+def is_program(name):
+    return name.rpartition(".")[2].lower() in EXECUTABLE if "." in name else False
 
 
 def downloads_dir():
@@ -237,9 +280,15 @@ def certificate_der():
     return ssl.PEM_cert_to_DER_cert(CERT.read_text())
 
 
-def pair_code(cert_der, nonce):
-    """Code à six chiffres commun aux deux écrans : certificat du PC qui reçoit + nombre de l'envoyeur."""
-    digest = hashlib.sha256(b"winlux-nearby-code\0" + hashlib.sha256(cert_der).digest() + bytes.fromhex(nonce)).digest()
+def commitment(nonce):
+    return hashlib.sha256(b"winlux-nearby-commit\0" + bytes.fromhex(nonce)).hexdigest()
+
+
+def pair_code(cert_der, sender_nonce, receiver_nonce, offer_line):
+    """Code à six chiffres commun aux deux écrans : certificat du PC qui reçoit, nombre de
+    l'envoyeur (engagé avant de connaître l'autre), nombre du PC qui reçoit, et l'offre."""
+    digest = hashlib.sha256(b"winlux-nearby-code-2\0" + hashlib.sha256(cert_der).digest() + bytes.fromhex(sender_nonce)
+                            + bytes.fromhex(receiver_nonce) + hashlib.sha256(offer_line).digest()).digest()
     number = int.from_bytes(digest[:8], "big") % 1000000
     return f"{number // 1000:03d} {number % 1000:03d}"
 
@@ -372,7 +421,8 @@ def safe_relpath(text):
     if len(parts) > 32: return None
     clean = []
     for part in parts:
-        part = re.sub(r"[\x00-\x1f\x7f]", "", part).strip()
+        if part in (".", ".."): return None
+        part = strip_hidden(part)
         if part in ("", ".", ".."): return None
         if len(part.encode("utf-8")) > 255: return None
         clean.append(part.lstrip(".") or "_")
@@ -396,7 +446,7 @@ def send_line(conn, message):
     conn.sendall(json.dumps(message, ensure_ascii=False).encode() + b"\n")
 
 
-def read_line(conn, buffer, limit=MAX_HEADER):
+def read_line(conn, buffer, limit=MAX_HEADER, raw=False):
     while b"\n" not in buffer:
         if len(buffer) > limit: raise ValueError("message trop long")
         data = conn.recv(65536)
@@ -406,7 +456,7 @@ def read_line(conn, buffer, limit=MAX_HEADER):
     buffer[:] = rest
     message = json.loads(line.decode("utf-8"))
     if not isinstance(message, dict): raise ValueError("message invalide")
-    return message
+    return (message, line) if raw else message
 
 
 def server_context():
@@ -473,10 +523,10 @@ class Receiver:
 
     def session(self, conn, address):
         buffer = bytearray()
-        offer = read_line(conn, buffer)
+        offer, offer_line = read_line(conn, buffer, raw=True)
         if offer.get("op") != "offer" or offer.get("v") != VERSION: raise ValueError("offre invalide")
-        nonce = offer.get("nonce")
-        if not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{32}", nonce): raise ValueError("offre invalide")
+        commit = offer.get("commit")
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{64}", commit): raise ValueError("offre invalide")
         files, total = [], 0
         entries = offer.get("files")
         if not isinstance(entries, list) or not 0 < len(entries) <= MAX_ITEMS: raise ValueError("offre invalide")
@@ -499,13 +549,26 @@ class Receiver:
             if shutil.disk_usage(folder).free < total + FREE_MARGIN:
                 send_line(conn, {"op": "answer", "accept": False, "reason": "space"})
                 return
+            # Code à engagement : notre nombre part seulement après l'engagement de l'envoyeur.
+            mine = secrets.token_hex(16)
+            send_line(conn, {"op": "challenge", "nonce": mine})
+            reveal = read_line(conn, buffer)
+            theirs = reveal.get("nonce")
+            if (reveal.get("op") != "reveal" or not isinstance(theirs, str) or not re.fullmatch(r"[0-9a-f]{32}", theirs)
+                    or commitment(theirs) != commit):
+                raise ValueError("engagement de l'envoyeur faux")
+            code = pair_code(certificate_der(), theirs, mine, offer_line)
             tops = sorted({parts[0] for parts, _ in files})
-            shown = {"from": name, "count": len(tops), "total": total, "names": tops[:5], "more": max(0, len(tops) - 5)}
+            shown = {"from": name, "count": len(tops), "total": total, "names": [shorten(t) for t in tops[:5]],
+                     "more": max(0, len(tops) - 5), "programs": any(is_program(parts[-1]) for parts, _ in files)}
             conn.settimeout(ASK_TIMEOUT + 30)
-            if not ask(shown, pair_code(certificate_der(), nonce)):
+            if not ask(shown, code):
                 send_line(conn, {"op": "answer", "accept": False, "reason": "declined"})
                 return
             send_line(conn, {"op": "answer", "accept": True})
+            # L'envoyeur confirme à son tour que le même code s'affiche chez lui.
+            go = read_line(conn, buffer)
+            if go.get("op") != "go": raise ConnectionError("envoi annulé par l'envoyeur")
             conn.settimeout(60)
             placed = self.receive(conn, buffer, files, folder)
             send_line(conn, {"op": "done", "ok": True})
@@ -639,21 +702,40 @@ class Refused(Exception):
         self.reason = reason
 
 
-def push(address, port, items, on_code=None, on_progress=None):
-    """Envoie `items` (de collect) ; renvoie le nombre d'octets. Refused si l'autre PC refuse."""
+def push(address, port, items, on_code=None, on_progress=None, confirm=None):
+    """Envoie `items` (de collect) ; renvoie le nombre d'octets. Refused si l'autre PC refuse
+    ou si `confirm()` (l'utilisateur compare le code) répond non. Sans `confirm`, rien ne part."""
     nonce = secrets.token_hex(16)
     total = sum(size for _, _, size in items)
     raw = socket.create_connection((address, port), timeout=15)
     conn = client_context().wrap_socket(raw)
     try:
-        code = pair_code(conn.getpeercert(binary_form=True), nonce)
-        if on_code: on_code(code)
-        send_line(conn, {"op": "offer", "v": VERSION, "from": device_name(), "nonce": nonce, "total": total,
-                         "files": [{"path": rel, "size": size} for _, rel, size in items]})
+        cert = conn.getpeercert(binary_form=True)
+        offer = {"op": "offer", "v": VERSION, "from": device_name(), "commit": commitment(nonce), "total": total,
+                 "files": [{"path": rel, "size": size} for _, rel, size in items]}
+        offer_line = json.dumps(offer, ensure_ascii=False).encode()
+        conn.sendall(offer_line + b"\n")
         conn.settimeout(ASK_TIMEOUT + 60)
         buffer = bytearray()
+        challenge = read_line(conn, buffer)
+        if challenge.get("op") == "answer": raise Refused(str(challenge.get("reason") or "declined"))
+        theirs = challenge.get("nonce")
+        if challenge.get("op") != "challenge" or not isinstance(theirs, str) or not re.fullmatch(r"[0-9a-f]{32}", theirs):
+            raise ValueError("réponse invalide")
+        send_line(conn, {"op": "reveal", "nonce": nonce})
+        code = pair_code(cert, nonce, theirs, offer_line)
+        if on_code: on_code(code)
+        # La personne qui envoie compare le code pendant que l'autre décide.
+        agreed = {}
+        checker = threading.Thread(target=lambda: agreed.setdefault("ok", bool(confirm and confirm(code))), daemon=True)
+        checker.start()
         answer = read_line(conn, buffer)
         if answer.get("op") != "answer" or not answer.get("accept"): raise Refused(str(answer.get("reason") or "declined"))
+        checker.join()
+        if not agreed.get("ok"):
+            send_line(conn, {"op": "cancel"})
+            raise Refused("cancelled")
+        send_line(conn, {"op": "go"})
         conn.settimeout(60)
         sent = 0
         for path, _, size in items:
@@ -706,9 +788,28 @@ def send_window(paths):
     code_label.set_name("nearby-code")
     code_label.set_no_show_all(True)
     outer.pack_start(code_label, False, False, 0)
+    ask_box = Gtk.Box(spacing=8)
+    ask_box.set_name("nearby-confirm")
+    ask_box.set_no_show_all(True)
+    ask_label = Gtk.Label(label=_t("Le même code s’affiche sur l’autre PC ?"), xalign=0, wrap=True)
+    ask_box.pack_start(ask_label, True, True, 0)
+    no_button = Gtk.Button(label=_t("Annuler"))
+    yes_button = Gtk.Button(label=_t("Oui, envoyer"))
+    yes_button.get_style_context().add_class("suggested-action")
+    ask_box.pack_end(yes_button, False, False, 0)
+    ask_box.pack_end(no_button, False, False, 0)
+    outer.pack_start(ask_box, False, False, 0)
     progress = Gtk.ProgressBar()
     progress.set_no_show_all(True)
     outer.pack_start(progress, False, False, 0)
+    decision = {}
+
+    def decided(answer):
+        decision["ok"] = answer
+        decision["event"].set()
+        ask_box.hide()
+    yes_button.connect("clicked", lambda *_: decided(True))
+    no_button.connect("clicked", lambda *_: decided(False))
     close = Gtk.Button(label=_t("Fermer"))
     close.connect("clicked", lambda *_: window.destroy())
     line = Gtk.Box()
@@ -728,10 +829,18 @@ def send_window(paths):
         name = entry["name"]
         status.set_text(_t("Envoi à « {name} »…").format(name=name))
 
+        decision.clear()
+        decision["event"] = threading.Event()
+
         def coded(code):
             GLib.idle_add(lambda: (code_label.set_markup(
                 f"<span size='x-large' weight='bold'>{GLib.markup_escape_text(_t('Code de vérification : {code}').format(code=code))}</span>"),
-                code_label.show(), status.set_text(_t("En attente de « {name} »… Le même code doit s’afficher sur son écran.").format(name=name))) and False)
+                code_label.show(), ask_box.show_all(),
+                status.set_text(_t("En attente de « {name} »… Le même code doit s’afficher sur son écran.").format(name=name))) and False)
+
+        def confirm(code):
+            decision["event"].wait()
+            return decision.get("ok", False)
 
         def moved(sent, total):
             GLib.idle_add(lambda: (progress.show(), status.set_text(_t("Envoi à « {name} »…").format(name=name)),
@@ -739,17 +848,19 @@ def send_window(paths):
 
         def work():
             try:
-                push(entry["address"], entry["port"], items, coded, moved)
+                push(entry["address"], entry["port"], items, coded, moved, confirm)
                 text = _t("Envoyé à « {name} ».").format(name=name)
                 GLib.idle_add(lambda: (progress.show(), progress.set_fraction(1)) and False)
             except Refused as refused:
-                text = {"busy": _t("« {name} » reçoit déjà des fichiers. Réessayez dans un instant."),
+                text = _t("Envoi annulé.") if refused.reason == "cancelled" else {"busy": _t("« {name} » reçoit déjà des fichiers. Réessayez dans un instant."),
                         "space": _t("« {name} » n’a pas assez de place.")}.get(refused.reason, _t("« {name} » a refusé.")).format(name=name)
             except (OSError, ValueError, ConnectionError, ssl.SSLError) as error:
                 text = _t("L’envoi a échoué : {error}").format(error=error)
             def finish():
                 status.set_text(text)
                 code_label.hide()
+                ask_box.hide()
+                if not decision["event"].is_set(): decided(False)
                 sending["on"] = False
                 for row in rows.values(): row.set_sensitive(True)
                 return False
@@ -784,7 +895,7 @@ def send_window(paths):
                 GLib.idle_add(lambda: (not rows and not sending["on"] and status.set_text(
                     _t("Aucun PC trouvé. Sur l’autre PC : Paramètres › Réseau › Partage et transfert › Partage de proximité."))) and False)
     threading.Thread(target=search, daemon=True).start()
-    window.connect("destroy", lambda *_: (stop.set(), Gtk.main_quit()))
+    window.connect("destroy", lambda *_: (stop.set(), decision.get("event") and decision["event"].set(), Gtk.main_quit()))
     window.show_all()
     Gtk.main()
     return 0
@@ -797,7 +908,7 @@ def prompt_window():
     from gi.repository import GLib, Gtk
     request = json.loads(sys.stdin.read())
     offer, code = request["offer"], request["code"]
-    names = ", ".join(clean_name(n, 80) for n in offer.get("names", []))
+    names = ", ".join(shorten(strip_hidden(n)) for n in offer.get("names", []))
     if offer.get("more"): names += " " + _t("et {n} autre(s)").format(n=offer["more"])
     dialog = Gtk.Dialog(title=_t("Partage de proximité"))
     dialog.set_name("nearby-prompt")
@@ -818,6 +929,10 @@ def prompt_window():
     code_label = Gtk.Label(xalign=0)
     code_label.set_markup(f"<span size='x-large' weight='bold'>{GLib.markup_escape_text(_t('Code de vérification : {code}').format(code=code))}</span>")
     area.pack_start(code_label, False, False, 0)
+    if offer.get("programs"):
+        warn = Gtk.Label(label=_t("Contient des programmes : ne les ouvrez que si vous faites confiance à l’expéditeur."), xalign=0, wrap=True)
+        warn.get_style_context().add_class("error")
+        area.pack_start(warn, False, False, 0)
     hint = Gtk.Label(label=_t("Vérifiez que l’autre PC affiche le même code avant d’accepter."), xalign=0, wrap=True)
     hint.get_style_context().add_class("dim-label")
     area.pack_start(hint, False, False, 0)
@@ -931,7 +1046,9 @@ def main(argv):
             print("winlux-nearby: rien à envoyer", file=sys.stderr)
             return 2
         try:
-            sent = push(host, int(port or TCP_PORT), items, on_code=lambda c: print("code", c, flush=True))
+            # Sans fenêtre : le code est affiché, puis une ligne « oui » sur l'entrée confirme.
+            sent = push(host, int(port or TCP_PORT), items, on_code=lambda c: print("code", c, flush=True),
+                        confirm=lambda c: sys.stdin.readline().strip().lower() in ("o", "oui", "y", "yes"))
         except Refused as refused:
             print("refused", refused.reason, flush=True)
             return 3

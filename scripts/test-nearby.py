@@ -54,8 +54,9 @@ with tempfile.TemporaryDirectory() as scratch:
         if auto is not None: env["WINLUX_NEARBY_AUTO_ACCEPT"] = auto
         return home, env
 
-    def tool(env, *args, timeout=60):
-        return subprocess.run([sys.executable, "-B", str(TOOL), *args], env=env, capture_output=True, text=True, timeout=timeout)
+    def tool(env, *args, timeout=60, answer=""):
+        return subprocess.run([sys.executable, "-B", str(TOOL), *args], env=env, capture_output=True, text=True,
+                              timeout=timeout, input=answer)
 
     salon, salon_env = pc("salon", auto="1")
     bureau, bureau_env = pc("bureau")
@@ -93,7 +94,12 @@ with tempfile.TemporaryDirectory() as scratch:
         (docs / "Vacances/.cache-cachée").write_text("x")
         (docs / "Vacances/lien").symlink_to("/etc/passwd")
         (salon / "Téléchargements/rapport.pdf").write_text("déjà là")
-        result = tool(bureau_env, "push", f"127.0.0.1:{port + 1}", str(docs / "rapport.pdf"), str(docs / "Vacances"))
+        # L'envoyeur compare le code et dit non : rien ne part, rien n'est écrit.
+        result = tool(bureau_env, "push", f"127.0.0.1:{port + 1}", str(docs / "rapport.pdf"), answer="non\n")
+        ok(result.returncode == 3 and "refused cancelled" in result.stdout, f"envoyeur : code refusé, envoi annulé ({result.stdout.strip()})")
+        time.sleep(0.5)
+        ok(sorted(p.name for p in (salon / "Téléchargements").iterdir()) == ["rapport.pdf"], "envoi annulé : rien d'écrit")
+        result = tool(bureau_env, "push", f"127.0.0.1:{port + 1}", str(docs / "rapport.pdf"), str(docs / "Vacances"), answer="oui\n")
         ok(result.returncode == 0 and "sent 370" in result.stdout, f"envoi accepté ({result.stdout.strip()} {result.stderr.strip()[-200:]})")
         inbox = salon / "Téléchargements"
         ok((inbox / "rapport.pdf").read_text() == "déjà là", "fichier existant jamais écrasé")
@@ -109,22 +115,41 @@ with tempfile.TemporaryDirectory() as scratch:
         code_line = next((l for l in result.stdout.splitlines() if l.startswith("code ")), "")
         ok(len(code_line) == 12, f"code à six chiffres affiché ({code_line!r})")
         cert = ssl.PEM_cert_to_DER_cert((salon / ".config/winlux/nearby/cert.pem").read_text())
-        nonce = "00" * 16
-        ok(mod["pair_code"](cert, nonce) == mod["pair_code"](cert, nonce) != mod["pair_code"](cert[:-1] + b"\0", nonce),
-           "code : dépend du certificat du PC qui reçoit")
+        a, b, line = "00" * 16, "11" * 16, b'{"op":"offer"}'
+        code = mod["pair_code"](cert, a, b, line)
+        ok(code == mod["pair_code"](cert, a, b, line) and code != mod["pair_code"](cert[:-1] + b"\0", a, b, line)
+           and code != mod["pair_code"](cert, a, "22" * 16, line) and code != mod["pair_code"](cert, a, b, line + b" "),
+           "code : dépend du certificat, des deux nombres et de l'offre")
+        ok(mod["strip_hidden"]("facture\u202efdp.exe") == "facturefdp.exe" and mod["clean_name"]("PC\u200b\u2028du salon") == "PC du salon",
+           "caractères invisibles (sens d'écriture, espace nul, saut de ligne) retirés")
+        ok(mod["safe_relpath"]("\u202e\u200b") is None, "nom fait seulement d'invisibles refusé")
+        ok(mod["shorten"]("x" * 100 + ".pdf.exe").endswith("….exe"), "nom long raccourci au milieu, extension gardée")
+        ok(mod["is_program"]("setup.EXE") and mod["is_program"]("run.sh") and not mod["is_program"]("photo.jpg"),
+           "programmes repérés pour l'avertissement")
 
         # ── Chemins dangereux refusés, rien n'est écrit ──
         for bad in ("../evil.sh", "/etc/cron.d/x", "a/../../b", "..", "a/./b", "x\0y"):
             ok(mod["safe_relpath"](bad) is None, f"chemin refusé : {bad!r}")
         ok(mod["safe_relpath"]("Vacances\\plage.jpg") == ["Vacances", "plage.jpg"], "séparateur Windows accepté")
 
-        def raw_offer(files, total):
+        def raw_offer(files, total, reveal=None):
             raw = socket.create_connection(("127.0.0.1", port + 1), timeout=10)
             conn = mod["client_context"]().wrap_socket(raw)
-            mod["send_line"](conn, {"op": "offer", "v": 1, "from": "intrus", "nonce": "ab" * 16, "total": total, "files": files})
-            answer = mod["read_line"](conn, bytearray())
+            mod["send_line"](conn, {"op": "offer", "v": 1, "from": "intrus", "commit": mod["commitment"]("ab" * 16),
+                                    "total": total, "files": files})
+            buffer = bytearray()
+            answer = mod["read_line"](conn, buffer)
+            if reveal and answer.get("op") == "challenge":
+                mod["send_line"](conn, {"op": "reveal", "nonce": reveal})
+                try:
+                    answer = mod["read_line"](conn, buffer)
+                except (ConnectionError, OSError, ValueError):
+                    answer = {"closed": True}
             conn.close()
             return answer
+        answer = raw_offer([{"path": "piege.txt", "size": 4}], 4, reveal="cd" * 16)
+        ok(answer == {"closed": True} and not (salon / "Téléchargements/piege.txt").exists(),
+           "nombre révélé différent de l'engagement : connexion coupée, rien d'écrit")
         answer = raw_offer([{"path": "../../evil.sh", "size": 4}], 4)
         ok(answer.get("accept") is False and answer.get("reason") == "invalid", f"offre avec « .. » refusée ({answer})")
         ok(not (salon / "evil.sh").exists() and not (scratch / "evil.sh").exists(), "rien d'écrit hors du dossier")
@@ -139,7 +164,7 @@ with tempfile.TemporaryDirectory() as scratch:
     time.sleep(1.5)
     try:
         (bureau / "secret.txt").write_text("non")
-        result = tool(bureau_env, "push", f"127.0.0.1:{port + 1}", str(bureau / "secret.txt"))
+        result = tool(bureau_env, "push", f"127.0.0.1:{port + 1}", str(bureau / "secret.txt"), answer="oui\n")
         ok(result.returncode == 3 and "refused declined" in result.stdout, f"refus de l'utilisateur ({result.stdout.strip()})")
         ok(not (salon / "Téléchargements/secret.txt").exists(), "refusé : rien n'est écrit")
     finally:
