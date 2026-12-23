@@ -1494,6 +1494,17 @@ mod tests {
 
 /// Appelé avant le chargement d'un `.exe` : désinstalleur connu ou
 /// installateur NSIS/Inno Setup. `None` : programme ordinaire.
+/// En-tête de l'installateur lisible par le lecteur natif ? Le fichier
+/// est projeté, pas lu (#997).
+fn native_readable(exe: &Path, kind: Kind) -> Result<(), String> {
+    let data = crate::loader::ImageFile::open(exe).map_err(|e| e.to_string())?;
+    match kind {
+        Kind::Nsis => nsis::readable(&data),
+        Kind::Inno => inno::readable(&data),
+        _ => Ok(()),
+    }
+}
+
 pub fn launch(exe: &Path, args: &[String]) -> Option<i32> {
     if !exe.is_file() {
         return None;
@@ -1510,6 +1521,20 @@ pub fn launch(exe: &Path, args: &[String]) -> Option<i32> {
     // le parcourait trois fois en entier (#2878).
     let bundle = burn::is_bundle_file(exe);
     let detected = detect_file(exe);
+    // Format que le lecteur natif ne sait pas lire (NSIS modifié de 0 A.D.,
+    // #1133) : l'installateur est exécuté tel quel, comme sous Windows,
+    // plutôt que d'échouer. Le lecteur natif reste le premier essayé.
+    if let Some(kind @ (Kind::Nsis | Kind::Inno)) = detected {
+        if let Err(e) = native_readable(exe, kind) {
+            crate::log_info!(
+                "installeur",
+                "{} : lecteur {kind:?} de Winlux impuissant ({e}), installateur lancé tel quel",
+                exe.display()
+            );
+            eprintln!("setup : format non lu par Winlux ({e}) : l'installateur est lancé tel quel");
+            return None;
+        }
+    }
     if bundle || detected.is_some() {
         if let Err(code) = elevation::require(exe, &[]) {
             return Some(code);

@@ -603,6 +603,7 @@ jobs:
           sh scripts/test-install-safety.sh
           sh scripts/test-network.sh
           sh scripts/test-control.sh
+          sh scripts/test-sysupdate-hors-ligne.sh
           python3 -B scripts/test-control-status-cost.py
           python3 -B scripts/test-second-session-taskbar.py
           python3 -B scripts/test-tray-serve.py
@@ -978,6 +979,10 @@ jobs:
       - name: Garde contre le retour d'XFCE (listes de paquets, mise à jour, retour arrière)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-no-xfce|')
         run: /usr/bin/python3 -B scripts/test-no-xfce.py
+
+      - name: Bord bas des fenêtres aux couleurs du mode clair ou sombre
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-window-edge|')
+        run: /usr/bin/python3 -B scripts/test-window-edge.py
 
       - name: Icônes cachées une par une derrière la flèche de la zone de notification
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-tray-overflow|')
