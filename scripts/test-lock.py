@@ -145,6 +145,16 @@ try:
 finally:
     lock["is_locked"].__globals__["os"].geteuid = real_geteuid
 marker.unlink()
+# Marqueur inamovible au pid mort (root d'une veille passée) : le verrou
+# s'affiche, jamais « déjà verrouillé » sans verrou vivant.
+marker.write_text("999999999\n")
+real_unlink = type(marker).unlink
+type(marker).unlink = lambda self, *a, **k: (_ for _ in ()).throw(PermissionError())
+try:
+    assert lock["claim_marker"](marker), "marqueur au pid mort inamovible : verrou empêché"
+finally:
+    type(marker).unlink = real_unlink
+marker.unlink()
 # Chaque texte de l'écran a ses trois traductions.
 assert all(len(row) == 3 and all(row) for row in lock["_TR"].values())
 print("OK: winlux-lock (compte, mot de passe crypt/Live, réglages, inactivité, réveil, état, langues)")

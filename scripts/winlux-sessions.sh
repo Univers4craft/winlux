@@ -132,7 +132,7 @@ start_session() {
     # Marqueurs de verrouillage de cet écran laissés par une session
     # précédente ou posés d'avance par un autre compte (#1301) : root les
     # retire avant que la nouvelle session n'existe.
-    rm -f "$run/lock/active-$n" "$run/lock/shown-$n" "$run/lock/power-$n" "$run/lock/release-$n"
+    rm -rf -- "$run/lock/active-$n" "$run/lock/shown-$n" "$run/lock/power-$n" "$run/lock/release-$n" 2>/dev/null || true
     home=$(home_of "$user")
     mkdir -p "$root$home"
     for sub in Bureau Documents Images Musique Vidéos Téléchargements; do mkdir -p "$root$home/$sub"; done

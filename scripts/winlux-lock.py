@@ -1467,10 +1467,12 @@ def claim_marker(marker):
                 marker.unlink()
             except OSError:
                 pass
-            if os.path.lexists(marker) and not own_marker(marker):
-                # Marqueur d'un autre compte, inamovible (dossier collant) :
-                # le verrou s'affiche quand même, sans marqueur (#1301).
-                print(f"winlux-lock : marqueur étranger ignoré : {marker}", file=sys.stderr)
+            if os.path.lexists(marker):
+                # Marqueur inamovible sans verrou vivant derrière (d'un autre
+                # compte, ou de root avec un pid mort) : le verrou s'affiche
+                # quand même, sans marqueur (#1301). Jamais « déjà verrouillé »
+                # sans verrou vivant.
+                print(f"winlux-lock : marqueur inamovible ignoré : {marker}", file=sys.stderr)
                 return True
             continue
         except OSError:
@@ -1479,7 +1481,9 @@ def claim_marker(marker):
         with os.fdopen(fd, "w") as handle:
             handle.write(f"{os.getpid()}\n")
         return True
-    return False
+    # Deux essais perdus contre un autre verrou qui vient de naître : seul un
+    # verrou vivant laisse renoncer.
+    return not is_locked()
 
 
 def lock_now(start="clock"):

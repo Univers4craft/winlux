@@ -155,7 +155,23 @@ pub(crate) fn shown_by(shown: &Path, owner: Option<u32>) -> bool {
     };
     // SAFETY: geteuid ne fait que lire l'identité du processus (root en service).
     let me = unsafe { libc::geteuid() };
-    info.file_type().is_file() && (info.uid() == me || info.uid() == 0 || Some(info.uid()) == owner)
+    if !(info.file_type().is_file()
+        && (info.uid() == me || info.uid() == 0 || Some(info.uid()) == owner))
+    {
+        return false;
+    }
+    // Et un verrou vivant derrière : un marqueur resté d'un verrou disparu
+    // ne dispense pas d'en lancer un. Un marqueur vide (anciens verrous,
+    // tests) compte encore.
+    let text = fs::read_to_string(shown).unwrap_or_default();
+    match text.trim().parse::<i32>() {
+        Ok(pid) if pid > 0 => {
+            // SAFETY: kill(pid, 0) ne fait que vérifier l'existence du processus.
+            let r = unsafe { libc::kill(pid, 0) };
+            r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        }
+        _ => text.trim().is_empty(),
+    }
 }
 
 /// Affiche l'écran de verrouillage de chaque session avant la mise en
