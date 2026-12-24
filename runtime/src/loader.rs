@@ -180,6 +180,7 @@ pub fn unload(base: usize) -> Option<Module> {
         mods.remove(pos)
     };
     crate::ldr::sync();
+    crate::dlls::kernel32::unregister_image(m.base);
     libc_munmap(m.base, m.size);
     Some(m)
 }
@@ -699,6 +700,7 @@ pub fn load(path: &Path, force_reloc: bool) -> Result<Module, String> {
         if let Some(t) = &m.tls {
             free_tls_slot(t.slot);
         }
+        crate::dlls::kernel32::unregister_image(m.base);
         unsafe {
             libc::munmap(m.base as *mut libc::c_void, m.size);
         }
