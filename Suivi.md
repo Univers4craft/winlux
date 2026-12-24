@@ -200,6 +200,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 - [x] Threads: a thread started by Winlux itself (WinHTTP async worker, CLR) no longer takes the TEB inherited from its parent through GS, and never frees another thread's TEB; OpenTTD 15.3 no longer crashes while downloading its graphics on first run.
 - [x] DXGI : chaque écran devient une sortie (`IDXGIAdapter::EnumOutputs`, `IDXGIOutput`/`IDXGIOutput1`) et `DuplicateOutput` copie le bureau X dans une texture BGRA : la « Capture d'écran » d'OBS Studio 33.0.3 filme enfin le bureau, vérifié en VM (#911). Restent ouverts : mémoire d'OBS qui grossit pendant l'aperçu (#912), regsvr32 absent pour la caméra virtuelle (#913).
+- [x] Menus MENUEX : un sous-menu garde l'identifiant de son modèle (MIIM_ID) au lieu de 0xFFFFFFFF ; 7-Zip 26.06 traduit enfin sa barre de menus en français (Forgejo #160).
 - [x] wow32: CryptProtectData and CryptUnprotectData read and write the 8-byte x86 DATA_BLOB (the Minecraft launcher's browser engine crashed copying from address 0).
 - [x] Disques branchés : btrfs, XFS et F2FS reconnus et montés avec une lettre, comme ext4 ; quelques essais de démontage avant le passage en écriture (un btrfs restait en lecture seule une fois). Un btrfs réparti sur plusieurs disques, ou dont le fsid est déjà connu du noyau (copie du disque système), n'est pas monté. Rejoué en VM : clés btrfs (D:) et XFS (E:) montées en écriture (GitHub #3483).
 - [x] pcscd and libccid in the winlux-desktop Depends, so updated systems get the smart card daemon too (Forgejo #1414)
