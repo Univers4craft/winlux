@@ -195,6 +195,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] test-desktop-shell.py waits for the desktop to settle (20 s at most) before its 8 s idle CPU measurement, so a loaded runner no longer fails it (#1404)
 - [x] CI Hygiène: master passes clippy 1.101 (GitHub) and 1.99 (local, 302) again: no closure around extern fns, a range pattern, a zip instead of an indexed loop (#1408)
 - [x] MFPlay.dll, oledlg.dll et httpapi.dll intégrées (réponses « pas encore servi ») : LibreOffice 26.8 (mergedlo.dll) dépasse le chargement de ses DLL (#314, Forgejo).
 - [x] comctl32 n° 6 = CreateStatusWindowA, lu dans ComCtl32.Lib du SDK public (CurrPorts, WinLister ; Forgejo #1073).
@@ -206,6 +207,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Audacity 4 : la fenêtre principale ne restait plus presque blanche sous rendu logiciel. Present attend la fin du dessin du contexte du périphérique (glFinish) avant de recopier le tampon arrière dans le contexte de la chaîne, et `release_to_creator` fait de même (Forgejo 122, test `present_attend_le_dessin_du_contexte_du_peripherique_x11`). Passe #3110 en VM : clic dans le menu Pistes corrigé par #3138.
 - [x] Mise en forme rustfmt de la PR 9 (Forgejo #1032).
 - [x] Disques branchés : une clé ou carte exFAT porte son nom de volume (entrée 0x83 du répertoire racine, spécification exFAT publiée) au lieu du modèle du lecteur. Rejoué en VM : clé « Clé Été » montée en F: sous `/media/root/Clé Été` (GitHub #3482).
+- [x] wow32: x86 versions of ntdll RtlInitUnicodeString, RtlFreeUnicodeString, RtlFormatCurrentUserKeyPath, NtOpenKey(Ex), NtCreateKey, NtQueryValueKey, NtSetValueKey and NtDeleteValueKey (x86 UNICODE_STRING and OBJECT_ATTRIBUTES); the Minecraft launcher's 32-bit browser engine (chrome_elf.dll) no longer crashes at start.
 - [x] Rufus 4.6 portable s'ouvre : ExitProcess réaligne la pile, DefineDosDeviceA, variantes A des volumes, EnumUILanguages, CryptHashCertificate, CM_Get_Device_ID_List*, SetupDiChangeState, NtAdjustPrivilegesToken (Forgejo #1059).
 - [x] wow32: PROC_THREAD_ATTRIBUTE_HANDLE_LIST of 32-bit programs is read as 4-byte handles (the Minecraft launcher's network process lost its shared memory and restarted in a loop).
 - [x] tests-302: stop at once when the 302's total memory is below the 7 + 3 GB the suite needs, instead of holding linux302 for 2 h (#1377)
