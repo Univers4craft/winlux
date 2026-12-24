@@ -50,6 +50,11 @@ logs=${WINLUX_SESSION_LOGS:-"$XDG_RUNTIME_DIR/winlux"}
 py=
 if test -x /usr/lib/winlux/winlux-python; then py=/usr/lib/winlux/winlux-python; fi
 mkdir -p "$logs"
+# Dossier d'état partagé par nos outils (#3082) : privé au compte, créé ici
+# en 0700 avant qu'un outil ne le crée en 0755 pour tous les autres.
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/winlux
+(umask 077 && mkdir -p "$state_dir") 2>/dev/null
+chmod 700 "$state_dir" 2>/dev/null || true
 cd "$HOME" 2>/dev/null || true
 
 pids=
@@ -198,8 +203,28 @@ fi
 # ~/.config/winlux/wallpaper.json et desktop.json ; sans réglage, le fond
 # Aurore dans la définition de l'écran et la Corbeille seule (#30, #596).
 # Compositeur facultatif : sans lui, un déplacement laisse des traînées.
+# Relancé s'il s'arrête (#502) : picom peut s'arrêter sur une assertion
+# pendant sa remise à zéro, et la session restait sans ombres ni coins, avec
+# des bandes noires (#68). Trois arrêts de suite après moins de 30 s : on le
+# laisse arrêté. Son numéro courant est dans compositor.pid (remise à zéro).
+compositor() {
+    picom_pid=
+    trap 'test -z "$picom_pid" || kill "$picom_pid" 2>/dev/null; exit 0' INT TERM HUP
+    quick=0
+    while :; do
+        born=$(date +%s)
+        /usr/bin/picom --config "$HOME/.config/picom/picom.conf" &
+        picom_pid=$!
+        printf '%s\n' "$picom_pid" >"$logs/compositor.pid"
+        if wait "$picom_pid"; then break; fi
+        echo "winlux-user-session : compositeur arrêté, relance" >&2
+        if test $(($(date +%s) - born)) -lt 30; then quick=$((quick + 1)); else quick=0; fi
+        test "$quick" -lt 3 || break
+        sleep 1
+    done
+}
 if test -x /usr/bin/picom && test "${WINLUX_COMPOSITOR:-1}" != 0 && test -f "$HOME/.config/picom/picom.conf"; then
-    start compositor.log /usr/bin/picom --config "$HOME/.config/picom/picom.conf"
+    start compositor.log compositor
     compositor_pid=$!
     # Coins carrés des fenêtres agrandies : l'état est recopié sur le cadre
     # openbox, seul lu par les règles de picom (#582).
@@ -467,7 +492,8 @@ while kill -0 "$wm_pid" 2>/dev/null; do
                     sleep 0.5
                 done
                 sleep 1
-                kill -USR1 "$compositor_pid" 2>/dev/null || true
+                picom_now=$(cat "$logs/compositor.pid" 2>/dev/null || true)
+                test -z "$picom_now" || kill -USR1 "$picom_now" 2>/dev/null || true
                 # Fond Aurore animé (#3079), seulement s'il est activé dans Paramètres.
                 if test -x /usr/bin/winlux-fond-anime; then /usr/bin/winlux-fond-anime ensure; fi
             ) </dev/null >/dev/null 2>&1 &

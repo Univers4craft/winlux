@@ -822,8 +822,15 @@ fi
 # resté en UTC, une heure de retard à Paris) : celui de la langue installée.
 # Système installé (install-config.json présent, même vide : #433) sans
 # fuseau : celui de sa langue, d'après /etc/default/locale.
-if test -e /etc/winlux/install-config.json && ! test -s /etc/timezone; then
+# Session live (#1220) : pas de fichier d'installation, horloge en UTC ; le
+# fuseau de la langue de la session vaut mieux, l'installateur le change
+# ensuite si on en choisit un autre.
+live_session=
+/bin/busybox grep -q ' /run/winlux/live/lower ' /proc/mounts 2>/dev/null && live_session=1
+if { test -e /etc/winlux/install-config.json || test -n "$live_session"; } && ! test -s /etc/timezone; then
     tz_locale=$(/bin/busybox sed -n 's/^LANG=\([a-zA-Z_]*\).*/\1/p' /etc/default/locale 2>/dev/null | /bin/busybox head -n 1)
+    # La session live démarre en français quand la locale n'est pas fixée (plus bas).
+    test -z "$tz_locale" && test -n "$live_session" && tz_locale=fr_FR
     case "$tz_locale" in
         fr_BE) tz=Europe/Brussels ;; fr_CH|de_CH) tz=Europe/Zurich ;; fr_CA|en_CA) tz=America/Toronto ;;
         fr_LU) tz=Europe/Luxembourg ;; fr*) tz=Europe/Paris ;; de_AT) tz=Europe/Vienna ;; de*) tz=Europe/Berlin ;;
