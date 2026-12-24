@@ -206,6 +206,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] test-all.sh : chaque étape attend que la mémoire qu'elle demande et le processeur soient libres (5 min au plus), et note son pic mémoire (#991).
 - [x] Installateurs NSIS : FindFirst/FindNext/FindClose listent vraiment les dossiers (ils échouaient toujours), et CopyFiles copie motifs et dossiers comme SHFileOperation ; Thunderbird n'installait que deux DLL (#309, Forgejo).
 - [x] ntdll : NtNotifyChangeKey et NtNotifyChangeMultipleKeys (événement : abonnement de RegNotifyChangeKeyValue ; APC seule : demande en attente). GIO de GIMP 3.2.8 les cherche par GetProcAddress ; un NULL bloquait GLib au démarrage (#318, Forgejo).
+- [x] wow32: x86 job object limits — SetInformationJobObject and QueryInformationJobObject convert the 48/112-byte x86 JOBOBJECT_BASIC/EXTENDED_LIMIT_INFORMATION (and the 4-byte process id list); the Chromium engine of the Minecraft launcher could not create the job for its network service and restarted it in a loop.
 - [x] CI Hygiène: master passes clippy 1.101 (GitHub) and 1.99 (local, 302) again: no closure around extern fns, a range pattern, a zip instead of an indexed loop (#1408)
 - [x] MFPlay.dll, oledlg.dll et httpapi.dll intégrées (réponses « pas encore servi ») : LibreOffice 26.8 (mergedlo.dll) dépasse le chargement de ses DLL (#314, Forgejo).
 - [x] comctl32 n° 6 = CreateStatusWindowA, lu dans ComCtl32.Lib du SDK public (CurrPorts, WinLister ; Forgejo #1073).
