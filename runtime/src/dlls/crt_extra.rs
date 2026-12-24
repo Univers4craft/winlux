@@ -175,6 +175,27 @@ extern "win64" fn nextafter(x: f64, y: f64) -> f64 {
 extern "win64" fn nextafterf(x: f32, y: f32) -> f32 {
     unsafe { m::nextafterf(x, y) }
 }
+/// nexttoward(x, y) : `long double` vaut `double` dans l'ABI de MSVC,
+/// c'est donc nextafter (Thunderbird, Firefox : #539). nexttowardl aussi.
+extern "win64" fn nexttoward(x: f64, y: f64) -> f64 {
+    unsafe { m::nextafter(x, y) }
+}
+/// nexttowardf(x, y) : le float voisin de x en direction du double y.
+extern "win64" fn nexttowardf(x: f32, y: f64) -> f32 {
+    if x.is_nan() || y.is_nan() {
+        return (x as f64 + y) as f32;
+    }
+    let xd = x as f64;
+    if xd == y {
+        return y as f32;
+    }
+    let toward = if y > xd {
+        f32::INFINITY
+    } else {
+        f32::NEG_INFINITY
+    };
+    unsafe { m::nextafterf(x, toward) }
+}
 extern "win64" fn remainder(x: f64, y: f64) -> f64 {
     unsafe { m::remainder(x, y) }
 }
@@ -1458,6 +1479,9 @@ enum FindLayout {
     T64I32,
     /// _finddata32_t : dates et taille sur 32 bits.
     T32,
+    /// _finddata32i64_t (le _finddatai64_t du msvcrt.dll x86) : dates
+    /// 32 bits, taille 64 bits.
+    T32I64,
 }
 unsafe fn store_find(
     out: *mut u8,
@@ -1500,6 +1524,13 @@ unsafe fn store_find(
             }
             std::ptr::write_unaligned(out.add(16) as *mut u32, size.min(u32::MAX as u64) as u32);
             20
+        }
+        FindLayout::T32I64 => {
+            for (i, t) in times.iter().enumerate() {
+                std::ptr::write_unaligned(out.add(4 + 4 * i) as *mut i32, *t as i32);
+            }
+            std::ptr::write_unaligned(out.add(16) as *mut u64, size);
+            24
         }
     };
     if wide {
@@ -1608,6 +1639,54 @@ unsafe extern "win64" fn wfindfirst32(p: *const u16, out: *mut u8) -> isize {
 unsafe extern "win64" fn wfindnext32(h: isize, out: *mut u8) -> i32 {
     find_next(h, out, FindLayout::T32, true)
 }
+unsafe extern "win64" fn findfirst32i64(p: *const u8, out: *mut u8) -> isize {
+    if p.is_null() {
+        *errno() = 22;
+        return -1;
+    }
+    find_first(&crate::dlls::cstr(p), out, FindLayout::T32I64, false)
+}
+unsafe extern "win64" fn findnext32i64(h: isize, out: *mut u8) -> i32 {
+    find_next(h, out, FindLayout::T32I64, false)
+}
+unsafe extern "win64" fn wfindfirst32i64(p: *const u16, out: *mut u8) -> isize {
+    if p.is_null() {
+        *errno() = 22;
+        return -1;
+    }
+    find_first(&crate::dlls::wstr(p), out, FindLayout::T32I64, true)
+}
+unsafe extern "win64" fn wfindnext32i64(h: isize, out: *mut u8) -> i32 {
+    find_next(h, out, FindLayout::T32I64, true)
+}
+
+/// Noms sans suffixe du msvcrt.dll x86, dont `time_t` a 32 bits : `_stat`
+/// remplit un `_stat32`, `_stati64` un `_stat32i64`, `_findfirst` un
+/// `_finddata32_t` et `_findfirsti64` un `_finddata32i64_t` (en-têtes
+/// publics sys/stat.h et io.h du SDK et de MinGW-w64). Les fonctions x64
+/// du même nom écrivent les formes à dates 64 bits, plus longues : un
+/// programme 32 bits voyait sa structure débordée sur la pile (#495).
+pub(crate) fn msvcrt_x86_time32(func: &str) -> Option<(usize, &'static str)> {
+    let f: usize = match func {
+        "_stat" => stat32 as *const () as usize,
+        "_wstat" => wstat32 as *const () as usize,
+        "_fstat" => fstat32 as *const () as usize,
+        "_stati64" => stat32i64 as *const () as usize,
+        "_wstati64" => wstat32i64 as *const () as usize,
+        "_fstati64" => fstat32i64 as *const () as usize,
+        "_findfirst" => findfirst32 as *const () as usize,
+        "_wfindfirst" => wfindfirst32 as *const () as usize,
+        "_findnext" => findnext32 as *const () as usize,
+        "_wfindnext" => wfindnext32 as *const () as usize,
+        "_findfirsti64" => findfirst32i64 as *const () as usize,
+        "_wfindfirsti64" => wfindfirst32i64 as *const () as usize,
+        "_findnexti64" => findnext32i64 as *const () as usize,
+        "_wfindnexti64" => wfindnext32i64 as *const () as usize,
+        _ => return None,
+    };
+    Some((f, "ii>i"))
+}
+
 extern "win64" fn findclose(h: isize) -> i32 {
     if crate::dlls::winfile::find_close(h as usize) != 0 {
         0
@@ -1631,6 +1710,7 @@ pub fn exports() -> crate::dlls::Exports {
         "lrint" => fn lrint, "lrintf" => fn lrintf, "llrint" => fn llrint, "llrintf" => fn llrintf,
         "lround" => fn lround, "lroundf" => fn lroundf, "llround" => fn llround, "llroundf" => fn llroundf,
         "nextafter" => fn nextafter, "_nextafter" => fn nextafter, "nextafterf" => fn nextafterf,
+        "nexttoward" => fn nexttoward, "nexttowardl" => fn nexttoward, "nexttowardf" => fn nexttowardf,
         "remainder" => fn remainder, "remainderf" => fn remainderf, "remquo" => fn remquo,
         "logb" => fn logb, "_logb" => fn logb, "logbf" => fn logbf,
         "erf" => fn erf, "erfc" => fn erfc, "tgamma" => fn tgamma, "lgamma" => fn lgamma,
@@ -1712,6 +1792,22 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #539 : nexttoward suit nextafter, nexttowardf vise un double.
+    #[test]
+    fn nexttoward_et_nexttowardf_539() {
+        assert_eq!(nexttoward(1.0, 2.0), 1.0 + f64::EPSILON);
+        assert_eq!(nexttoward(1.0, 1.0), 1.0);
+        assert_eq!(nexttowardf(1.0, 2.0), 1.0 + f32::EPSILON);
+        assert_eq!(nexttowardf(1.0, 1.0 + 1e-12), 1.0 + f32::EPSILON);
+        assert_eq!(nexttowardf(1.0, 0.5), 1.0 - f32::EPSILON / 2.0);
+        assert_eq!(nexttowardf(1.0, 1.0), 1.0);
+        assert!(nexttowardf(f32::NAN, 1.0).is_nan());
+        assert!(
+            crate::dlls::lookup("api-ms-win-crt-math-l1-1-0", "nexttoward").is_some()
+                || crate::dlls::lookup("ucrtbase", "nexttoward").is_some()
+        );
+    }
 
     #[test]
     fn ismbblead_suit_la_page_de_code() {

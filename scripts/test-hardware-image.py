@@ -206,7 +206,9 @@ def machine(base, vendor, product, pci_list, usb_list, inputs):
     write(sysfs / "class/power_supply/BAT1/type", "Battery")
     write(sysfs / "class/power_supply/BAT1/capacity", "80")
     write(hw / "proc/cpuinfo", "vendor_id\t: GenuineIntel\n")
-    write(hw / "proc/bus/input/devices", "".join(f'N: Name="{n}"\n\n' for n in inputs))
+    write(hw / "proc/bus/input/devices", "".join((f'N: Name="{n}"\n' if isinstance(n, str) else
+                                                  f'N: Name="{n[0]}"\nB: PROP={n[1]}\nB: KEY={n[2]}\nB: ABS={n[3]}\n') + "\n"
+                                                 for n in inputs))
     write(hw / "proc/asound/cards", " 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n")
     write(hw / "var/lib/dpkg/status", "Package: hello\nStatus: install ok installed\n")
     return json.loads(run(SCRIPTS / "winlux-hardware-check.py", "--json",
@@ -246,6 +248,23 @@ with tempfile.TemporaryDirectory() as temporary:
               env={"WINLUX_HW_ROOT": str(Path(temporary) / "hw"), "WINLUX_KERNEL_RELEASE": RELEASE, "WINLUX_KERNEL_LOG": "/dev/null",
                    "PATH": "/nonexistent"}).stdout.split()
     ok(out == acer["recommend"], "--items : un élément winlux-drivers par ligne (pour l'installateur)")
+
+# Pavés et écrans tactiles reconnus aux propriétés du noyau (#3485) : écran
+# ELAN et silead_ts sans « Touchscreen » dans le nom, pavé sans « Touchpad ».
+with tempfile.TemporaryDirectory() as temporary:
+    report = machine(Path(temporary), "CHUWI", "Hi10 X", [], [],
+                     [("ELAN2514:00 04F3:2A1C", "2", "400 0 0 0 0 0", "260800000000003"),
+                      ("silead_ts", "2", "400 0 0 0 0 0", "260800000000003"),
+                      ("AT Translated Set 2 keyboard", "0", "402000000 3803078f800d001 feffffdfffefffff fffffffffffffffe", "0")])
+    prof = report["profile"]
+    ok(prof["touchscreen"] and not prof["touchpad"], "écran ELAN et silead_ts : écran tactile, pas pavé tactile")
+    ok(any("ELAN2514" in c["text"] and "silead_ts" in c["text"] for c in report["checks"]), "diagnostic : ligne écran tactile")
+with tempfile.TemporaryDirectory() as temporary:
+    report = machine(Path(temporary), "Dell Inc.", "XPS 13", [], [],
+                     [("SYNA7DB5:01 06CB:CD41", "5", "e520 10000 0 0 0 0", "260800000000003"),
+                      ("Wacom HID 5256 Pen", "2", "1c03 0 0 0 0 0", "1000003")])
+    prof = report["profile"]
+    ok(prof["touchpad"] and prof["pen"] and not prof["touchscreen"], "pavé sans « Touchpad » dans le nom reconnu ; stylet seul ≠ écran tactile")
 
 print("Rotation automatique (winlux-rotation)")
 rotation = runpy.run_path(str(SCRIPTS / "winlux-rotation.py"), run_name="winlux_rotation")
