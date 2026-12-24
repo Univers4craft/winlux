@@ -236,7 +236,8 @@ def icon_for(path, identity):
 # Winlux's own .exe carry no icon resource: their window gets the Prisme icon of
 # their Start menu entry (#667, #681), the same name as the .desktop's Icon=.
 BUILTIN_APPS = Path("/opt/winlux/apps")
-BUILTIN_ICONS = {"mediaplayer.exe": "multimedia-video-player", "audioplayer.exe": "multimedia-video-player"}
+BUILTIN_ICONS = {"mediaplayer.exe": "multimedia-video-player", "audioplayer.exe": "multimedia-video-player",
+                 "calc.exe": "accessories-calculator"}
 # winlux-shell-app <mode> (WINLUX_SHELL_APP) and `winlux --regedit`.
 SHELL_APP_ICONS = {
     "explorer": "/usr/share/winlux/native/icons/explorer.svg",
@@ -245,13 +246,14 @@ SHELL_APP_ICONS = {
     "fonts": "font-x-generic", "taskschd": "x-office-calendar", "firewall": "security-high",
     "welcome": "winlux-welcome", "regedit": "preferences-system", "taskmgr": "utilities-system-monitor",
     "eventviewer": "utilities-system-monitor", "msinfo32": "computer", "notepad": "accessories-text-editor",
+    "photos": "image-x-generic",
 }
 ICON_ROOT = Path(os.environ.get("WINLUX_ICON_ROOT", "/usr/share/icons"))
 
 def icon_theme():
     """Winlux-Sombre in dark mode (the default), Winlux in light mode."""
     try:
-        name = subprocess.run(["xfconf-query", "-c", "xsettings", "-p", "/Net/IconThemeName"],
+        name = subprocess.run(["winlux-xsettings", "get", "/Net/IconThemeName"],
                               capture_output=True, text=True, timeout=2).stdout.strip()
     except (OSError, subprocess.SubprocessError): name = ""
     return name if name in ("Winlux", "Winlux-Sombre") else "Winlux-Sombre"
