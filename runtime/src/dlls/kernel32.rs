@@ -302,6 +302,14 @@ impl EventObject {
         if self.shared.get().is_none() {
             let w = crate::dlls::inherit::SharedWord::create(*local)?;
             let _ = self.shared.set(w);
+            // Les attentes locales en cours repartent sur la page partagée,
+            // comme pour les mutex et les sémaphores : sans ce réveil, un fil
+            // entré dans WaitForSingleObject(INFINITE) avant le partage
+            // dormait sur `changed` et ne voyait jamais le SetEvent de
+            // l'autre processus (processus GPU de Firefox et Thunderbird).
+            self.changed.notify_all();
+            drop(local);
+            wake_multi_waiters(self);
         }
         self.shared.get().map(|w| w.fd())
     }
@@ -3725,7 +3733,22 @@ pub unsafe extern "win64" fn move_file_ex_w(src: *const u16, dst: *const u16, fl
     move_file_ex_impl(&s.to_string_lossy(), &d.to_string_lossy(), flags)
 }
 
-pub extern "win64" fn exit_process(code: u32) -> ! {
+/// ExitProcess : la pile est d'abord réalignée sur 16 octets. Certains
+/// chargeurs de programmes compressés l'appellent avec une pile décalée ;
+/// le code Rust y range des registres XMM par movaps et la fin du programme
+/// devenait un plantage (Rufus 4.6 portable, #1059).
+#[unsafe(naked)]
+pub extern "win64" fn exit_process(_code: u32) -> ! {
+    core::arch::naked_asm!(
+        "and rsp, -16",
+        "sub rsp, 0x20",
+        "call {inner}",
+        "ud2",
+        inner = sym exit_process_aligned,
+    )
+}
+
+extern "win64" fn exit_process_aligned(code: u32) -> ! {
     flush_and_exit(code as i32)
 }
 pub extern "win64" fn get_command_line_a() -> usize {
@@ -3783,7 +3806,7 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
         if by_ordinal {
             let symbol = format!("#{}", name as usize);
             if let Some(a) = crate::dlls::lookup(dll, &symbol) {
-                return crate::thunks::api_trace(dll, &symbol, a);
+                return crate::thunks::api_export(dll, &symbol, a);
             }
             crate::thunks::api_trace_missing(dll, &symbol);
             crate::process::set_last_error(127);
@@ -3798,7 +3821,7 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
             crate::dlls::lookup(dll, &symbol)
         };
         return match found {
-            Some(a) => crate::thunks::api_trace(dll, &symbol, a),
+            Some(a) => crate::thunks::api_export(dll, &symbol, a),
             None => {
                 crate::trace!("GetProcAddress: {dll}!{symbol} non disponible");
                 crate::thunks::api_trace_missing(dll, &symbol);
@@ -13102,6 +13125,37 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::copy_keeping_write_time;
+
+    /// Événement partagé avec un autre processus pendant qu'un fil
+    /// l'attend déjà sans limite : le SetEvent de l'autre côté le réveille
+    /// (fournisseur de tampon distant de Firefox et Thunderbird).
+    #[test]
+    fn evenement_partage_pendant_une_attente_reveille_le_fil() {
+        use std::os::fd::FromRawFd;
+        let h = unsafe { super::create_event_w(0, 0, 0, std::ptr::null()) };
+        assert_ne!(h, 0);
+        let waiter = std::thread::spawn(move || super::wait_for_single_object(h, u32::MAX));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let (fd, manual) = super::share_event(h).expect("partage");
+        assert!(!manual);
+        // L'autre processus : sa propre projection de la page.
+        let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+        let other = crate::dlls::inherit::SharedWord::map(unsafe {
+            std::os::fd::OwnedFd::from_raw_fd(copy)
+        })
+        .expect("projection");
+        other.set(true);
+        other.wake();
+        let start = std::time::Instant::now();
+        while !waiter.is_finished() && start.elapsed() < std::time::Duration::from_secs(3) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(waiter.is_finished(), "le fil attend toujours");
+        assert_eq!(waiter.join().unwrap(), 0);
+        // Événement automatique : le signal a été consommé.
+        assert_eq!(other.get(), 0);
+        super::close_handle(h);
+    }
 
     /// Un fil créé hors de notre chemin hérite de la base GS (donc du TEB)
     /// de son créateur : son tid de propriétaire de mutex doit rester le sien.

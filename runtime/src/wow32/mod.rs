@@ -25,6 +25,7 @@
 mod com;
 mod com_audio;
 mod com_disp;
+mod com_dwrite;
 mod com_mf;
 mod com_mf_chaine;
 mod com_netfw;
@@ -55,6 +56,7 @@ pub fn virtual_query_ex32(process: u32, addr: u32, info: u32, len: u32) -> u32 {
     kernel::virtual_query_ex(process, addr, info, len)
 }
 mod layout;
+mod opengl;
 mod seh;
 mod user;
 mod vulkan;
@@ -1262,23 +1264,59 @@ pub fn note_export(addr: usize, module: &'static str, path: &'static str) {
 }
 
 struct SigIndex {
-    by_path: HashMap<String, &'static str>,
+    /// Nom de fonction → (module, signature) de chaque déclaration, dans
+    /// l'ordre de SIGS (la dernière d'un même module l'emporte). Clé sans
+    /// allocation : un `format!("{module}::{name}")` par ligne de SIGS
+    /// (~12 000) coûtait près de 2 ms au lancement de chaque programme
+    /// 32 bits (Gain #3073). Les noms de SIGS n'ont jamais de « :: ».
+    by_name_module: HashMap<&'static str, Vec<(&'static str, &'static str)>>,
     /// Nom de fonction → signature, s'il n'y en a qu'une pour ce nom.
     by_name: HashMap<&'static str, Option<&'static str>>,
+}
+
+impl SigIndex {
+    /// Signature du chemin complet `module::name` (ou `name` sans module).
+    fn by_path(&self, full: &str) -> Option<&'static str> {
+        let (module, name) = full.rsplit_once("::").unwrap_or(("", full));
+        self.by_name_module
+            .get(name)?
+            .iter()
+            .rev()
+            .find(|(m, _)| *m == module)
+            .map(|&(_, sig)| sig)
+    }
+
+    /// Signature unique des chemins complets qui finissent par `::path`.
+    fn by_suffix(&self, path: &str) -> Option<&'static str> {
+        let (prefix, name) = path.rsplit_once("::")?;
+        let mut found: Option<(&str, &'static str)> = None;
+        for &(module, sig) in self.by_name_module.get(name)?.iter().rev() {
+            // `module::name` finit par `::prefix::name`.
+            let matches = module
+                .strip_suffix(prefix)
+                .is_some_and(|head| head.ends_with("::"));
+            if !matches {
+                continue;
+            }
+            match found {
+                None => found = Some((module, sig)),
+                Some((m, _)) if m == module => {}
+                Some(_) => return None,
+            }
+        }
+        found.map(|(_, sig)| sig)
+    }
 }
 
 fn sig_index() -> &'static SigIndex {
     static I: OnceLock<SigIndex> = OnceLock::new();
     I.get_or_init(|| {
-        let mut by_path = HashMap::new();
-        let mut by_name: HashMap<&'static str, Option<&'static str>> = HashMap::new();
+        let mut by_name_module: HashMap<&'static str, Vec<(&'static str, &'static str)>> =
+            HashMap::with_capacity(SIGS.len());
+        let mut by_name: HashMap<&'static str, Option<&'static str>> =
+            HashMap::with_capacity(SIGS.len());
         for &(module, name, sig) in SIGS {
-            let key = if module.is_empty() {
-                name.to_string()
-            } else {
-                format!("{module}::{name}")
-            };
-            by_path.insert(key, sig);
+            by_name_module.entry(name).or_default().push((module, sig));
             by_name
                 .entry(name)
                 .and_modify(|s| {
@@ -1288,7 +1326,10 @@ fn sig_index() -> &'static SigIndex {
                 })
                 .or_insert(Some(sig));
         }
-        SigIndex { by_path, by_name }
+        SigIndex {
+            by_name_module,
+            by_name,
+        }
     })
 }
 
@@ -1324,21 +1365,12 @@ fn sig_of_path(module: &str, path: &str) -> Option<&'static str> {
         candidates.push(join("dlls", path));
     }
     for c in &candidates {
-        if let Some(s) = idx.by_path.get(c) {
+        if let Some(s) = idx.by_path(c) {
             return Some(s);
         }
     }
-    if path.contains("::") {
-        let tail = format!("::{path}");
-        let found: Vec<&&str> = idx
-            .by_path
-            .iter()
-            .filter(|(k, _)| k.ends_with(&tail))
-            .map(|(_, v)| v)
-            .collect();
-        if found.len() == 1 {
-            return Some(found[0]);
-        }
+    if let Some(s) = idx.by_suffix(path) {
+        return Some(s);
     }
     let name = path.rsplit("::").next().unwrap_or(path);
     idx.by_name.get(name).copied().flatten()
@@ -1468,8 +1500,7 @@ fn make_stub(desc: Desc, pop: Option<u16>) -> usize {
 
 /// Fonctions dont un `*mut usize` n'est pas une case unique (tableau,
 /// structure) : l'appelé reçoit l'adresse x86 telle quelle.
-const POINTER_ARRAYS: [&str; 11] = [
-    "GetKeyboardLayoutList",
+const POINTER_ARRAYS: [&str; 10] = [
     "EnumProcessModules",
     "EnumProcessModulesEx",
     "K32EnumProcessModules",
@@ -1481,6 +1512,19 @@ const POINTER_ARRAYS: [&str; 11] = [
     "__std_exception_copy",
     "__std_exception_destroy",
 ];
+
+/// GetKeyboardLayoutList pour un programme x86 : le tableau est fait de
+/// HKL de 4 octets. La version 64 bits y écrivait 8 octets pour un seul
+/// élément et débordait du tableau alloué juste à la taille (moteur
+/// Chromium du lanceur Minecraft : métadonnées de l'allocateur écrasées,
+/// arrêt sur « refcount »).
+extern "win64" fn keyboard_layout_list32(n: i32, list: u32) -> i32 {
+    if n > 0 && list != 0 {
+        let hkl = crate::intl::keyboard::current().hkl() as u32;
+        unsafe { (list as usize as *mut u32).write_unaligned(hkl) };
+    }
+    1
+}
 
 /// Passerelle x86 vers la fonction intégrée `orig` (appelée via `target`,
 /// qui peut être son traceur WINLUX_APITRACE).
@@ -1539,6 +1583,11 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
             return Some(f);
         }
     }
+    if n == "msvcrt" {
+        if let Some(f) = crate::dlls::crt_extra::msvcrt_x86_time32(func) {
+            return Some(f);
+        }
+    }
     Some(match func {
         "RaiseException" if kernel => (seh::raise_exception as *const () as usize, "iiii>v"),
         "RtlUnwind" if kernel => (seh::rtl_unwind as *const () as usize, "iiii>i"),
@@ -1550,6 +1599,9 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
             (seh::unhandled_exception_filter as *const () as usize, "i>i")
         }
         "GetProcAddress" if kernel => (get_proc_address32 as *const () as usize, "ii>i"),
+        "GetKeyboardLayoutList" if n == "user32" => {
+            (keyboard_layout_list32 as *const () as usize, "ii>i")
+        }
         // Structures à pointeurs ou handles remplies par kernel32 : versions
         // à la disposition x86 (étape 7).
         "GetSystemInfo" if kernel => (kernel::get_system_info as *const () as usize, "i>v"),
@@ -1590,6 +1642,14 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
         "InterlockedCompareExchange" if kernel => (
             kernel::interlocked_compare_exchange as *const () as usize,
             "iii>i",
+        ),
+        "UpdateProcThreadAttribute" if kernel => (
+            kernel::update_proc_thread_attribute as *const () as usize,
+            "iiiiiii>i",
+        ),
+        "DeleteProcThreadAttributeList" if kernel => (
+            kernel::delete_proc_thread_attribute_list as *const () as usize,
+            "i>v",
         ),
         "IsWow64Process" if kernel => (kernel::is_wow64_process as *const () as usize, "ii>i"),
         "IsWow64Process2" if kernel => (kernel::is_wow64_process2 as *const () as usize, "iii>i"),
@@ -1696,10 +1756,14 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
                 .or_else(|| comdlg::override_for(&n, func))
                 .or_else(|| comctl::override_for(&n, func))
                 .or_else(|| vulkan::override_for(&n, func))
+                .or_else(|| opengl::override_for(&n, func))
         }? {
             crt::Override::Data(addr) => return Some(addr),
             crt::Override::Native { target, sig, fix } => (target, sig, fix),
             crt::Override::Raw { target, aux, pop } => {
+                // WINLUX_APITRACE : GetMessage, PeekMessage, DispatchMessage…
+                // (versions x86 brutes de user.rs) sont notés eux aussi.
+                let target = crate::thunks::api_trace_entry(dll, func, target);
                 return Some(make_stub(
                     Desc {
                         ret: b'i',
@@ -1712,11 +1776,14 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
                         callbacks: 0,
                     },
                     pop,
-                ))
+                ));
             }
         },
     };
     let (args, ret) = sig.split_once('>')?;
+    // WINLUX_APITRACE : la version x86 propre est notée comme un import
+    // ordinaire, sous le même nom de DLL et de fonction.
+    let target = crate::thunks::api_trace_entry(dll, func, target);
     let slots: usize = args
         .bytes()
         .map(|k| if matches!(k, b'q' | b'd') { 2 } else { 1 })
@@ -1735,6 +1802,22 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
         },
         pop,
     ))
+}
+
+/// Sans WINLUX_APITRACE, la version x86 propre est appelée directement :
+/// le pont de trace n'est ajouté que si la trace est demandée.
+#[cfg(test)]
+#[test]
+fn version_x86_sans_pont_de_trace_par_defaut() {
+    if crate::thunks::api_trace_active() {
+        return;
+    }
+    let f = kernel::is_wow64_process2 as *const () as usize;
+    assert_eq!(
+        crate::thunks::api_trace_entry("kernel32.dll", "IsWow64Process2", f),
+        f
+    );
+    assert!(override_stub("kernel32.dll", "IsWow64Process2").is_some());
 }
 
 /// Passerelle x86 de `kernel32!func`, comme à l'import (#2367).
@@ -2308,6 +2391,27 @@ pub(crate) unsafe fn dump_history_in_signal(what: &[u8]) {
             l.write();
         }
     }
+}
+
+/// Un seul HKL de 4 octets écrit : la case suivante du tableau x86 reste
+/// intacte.
+#[cfg(test)]
+#[test]
+fn liste_des_claviers_x86_sans_debordement() {
+    let buf = alloc_low(4096, false) as *mut u32;
+    unsafe {
+        buf.write(0);
+        buf.add(1).write(0x5a5a_5a5a);
+        assert_eq!(keyboard_layout_list32(1, buf as usize as u32), 1);
+        assert_ne!(buf.read(), 0);
+        assert_eq!(buf.add(1).read(), 0x5a5a_5a5a);
+        assert_eq!(keyboard_layout_list32(0, 0), 1);
+    }
+    let (f, sig) = override_for("USER32.dll", "GetKeyboardLayoutList").unwrap();
+    assert_eq!(
+        (f, sig),
+        (keyboard_layout_list32 as *const () as usize, "ii>i")
+    );
 }
 
 #[cfg(test)]
@@ -3233,6 +3337,50 @@ pub fn x86_vtable(name: &str, methods: &[(usize, u8)]) -> u32 {
 mod tests {
     use super::*;
 
+    /// Index des signatures sans allocation (Gain #3073) : mêmes réponses
+    /// que l'ancien index à clés `format!("{module}::{name}")`, pour le
+    /// chemin complet de chaque ligne de SIGS et pour la recherche par fin
+    /// de chemin (une ligne sur 40, l'ancienne recherche parcourant tout).
+    #[test]
+    fn index_des_signatures_identique_a_l_ancien() {
+        let mut old: HashMap<String, &'static str> = HashMap::new();
+        for &(module, name, sig) in SIGS {
+            let key = if module.is_empty() {
+                name.to_string()
+            } else {
+                format!("{module}::{name}")
+            };
+            old.insert(key, sig);
+        }
+        let idx = sig_index();
+        for (key, &sig) in &old {
+            assert_eq!(idx.by_path(key), Some(sig), "{key}");
+        }
+        assert_eq!(idx.by_path("module_absent::CreateFileW"), None);
+        let old_suffix = |path: &str| {
+            let tail = format!("::{path}");
+            let found: Vec<&&str> = old
+                .iter()
+                .filter(|(k, _)| k.ends_with(&tail))
+                .map(|(_, v)| v)
+                .collect();
+            (found.len() == 1).then(|| *found[0])
+        };
+        let mut checked = 0;
+        for (i, &(module, name, _)) in SIGS.iter().enumerate() {
+            if i % 40 != 0 {
+                continue;
+            }
+            let segments: Vec<&str> = module.split("::").collect();
+            for keep in 1..=segments.len().min(3) {
+                let path = format!("{}::{name}", segments[segments.len() - keep..].join("::"));
+                assert_eq!(idx.by_suffix(&path), old_suffix(&path), "{path}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 100);
+    }
+
     #[test]
     fn filtre_du_flux_a_plusieurs_motifs() {
         let l = "KERNEL32.dll!MapViewOfFile (esp 0x1, retour 0x2) [0, 0, 0, 0] = 0x0";
@@ -3323,6 +3471,48 @@ mod tests {
             let a = crate::dlls::lookup("ucrtbase", n).unwrap();
             assert!(sig_of_addr(a).is_some(), "{n}");
         }
+    }
+
+    /// #495 : le msvcrt.dll x86 a des dates sur 32 bits. `_stat` et
+    /// `_findfirst` n'écrivent pas plus que la structure 32 bits du
+    /// programme, et le nom est au même décalage que dans les en-têtes.
+    #[test]
+    fn msvcrt_x86_stat_et_finddata_a_dates_32_bits() {
+        let (f, sig) = override_for("msvcrt.dll", "_wstat").unwrap();
+        assert_eq!(sig, "ii>i");
+        let mut buf = [0x5au8; 64];
+        let path: Vec<u16> = "/".encode_utf16().chain([0]).collect();
+        let stat: unsafe extern "win64" fn(*const u16, *mut u8) -> i32 =
+            unsafe { std::mem::transmute(f) };
+        assert_eq!(unsafe { stat(path.as_ptr(), buf.as_mut_ptr()) }, 0);
+        // struct _stat32 : 36 octets ; rien n'est écrit au-delà.
+        assert!(buf[36..].iter().all(|&b| b == 0x5a), "{buf:?}");
+        let dir = std::env::temp_dir().join(format!("wlx-find32-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("abc.txt"), b"12345").unwrap();
+        let pat = format!("{}/*.txt\0", dir.display());
+        let (ff, _) = override_for("msvcrt.dll", "_findfirst").unwrap();
+        let first: unsafe extern "win64" fn(*const u8, *mut u8) -> isize =
+            unsafe { std::mem::transmute(ff) };
+        let mut fd = [0x5au8; 300];
+        let h = unsafe { first(pat.as_ptr(), fd.as_mut_ptr()) };
+        assert_ne!(h, -1);
+        // _finddata32_t : taille à 16, nom à 20 ; 20 + 260 = 280 octets.
+        assert_eq!(u32::from_le_bytes(fd[16..20].try_into().unwrap()), 5);
+        assert_eq!(&fd[20..28], b"abc.txt\0");
+        assert!(fd[280..].iter().all(|&b| b == 0x5a));
+        let (fi, _) = override_for("msvcrt.dll", "_findfirsti64").unwrap();
+        let first64: unsafe extern "win64" fn(*const u8, *mut u8) -> isize =
+            unsafe { std::mem::transmute(fi) };
+        let mut fd = [0x5au8; 300];
+        assert_ne!(unsafe { first64(pat.as_ptr(), fd.as_mut_ptr()) }, -1);
+        // _finddata32i64_t : taille 64 bits à 16, nom à 24.
+        assert_eq!(u64::from_le_bytes(fd[16..24].try_into().unwrap()), 5);
+        assert_eq!(&fd[24..32], b"abc.txt\0");
+        // Le ucrtbase garde ses noms suffixés, et _stat64 reste 64 bits.
+        assert!(override_for("ucrtbase.dll", "_stat").is_none_or(|(a, _)| a != f));
+        assert!(crate::dlls::crt_extra::msvcrt_x86_time32("_stat64").is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// #2512 : toute fonction que shlwapi sert en x64 a une passerelle x86.

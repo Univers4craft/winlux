@@ -365,6 +365,8 @@ struct Vm<'a, 'b> {
     /// System::Call Wow64EnableWow64FsRedirection(i0)) : `$SYSDIR` vise
     /// alors System32 (#1800).
     fs_redirect_off: bool,
+    /// Fichiers ouverts par FileOpen : numéro → fichier.
+    files: HashMap<i64, std::fs::File>,
     /// Installation sans interface demandée (/S) : les boîtes de message du
     /// script prennent leur réponse /SD au lieu d'être montrées (#2882).
     silent: bool,
@@ -561,6 +563,11 @@ impl<'a, 'b> Vm<'a, 'b> {
 
     fn int(&self, ptr: i32) -> i64 {
         hex_int(&self.string(ptr))
+    }
+
+    /// Valeur numérique d'une variable (numéro de fichier ou de recherche).
+    fn var_int(&self, idx: i32) -> i64 {
+        hex_int(self.vars.get(idx.max(0) as usize).map_or("", |v| v))
     }
 
     fn set_var(&mut self, idx: i32, v: String) {
@@ -1347,12 +1354,111 @@ impl<'a, 'b> Vm<'a, 'b> {
                 self.set_var(p[0], String::new());
                 self.error();
             }
-            54 | 58 | 59 => {}
-            55 => {
-                self.set_var(p[3], String::new());
-                self.error();
+            54 => {
+                // EW_FCLOSE : variable du numéro de fichier.
+                let h = self.var_int(p[0]);
+                self.files.remove(&h);
             }
-            56 | 57 | 68 | 69 => self.error(),
+            55 => {
+                // EW_FOPEN : numéro (p0), accès (p1, GENERIC_READ/WRITE),
+                // création (p2, CREATE_NEW…OPEN_ALWAYS), chemin (p3).
+                let path = crate::paths::to_linux(&self.string(p[3]));
+                let write = p[1] as u32 & 0x4000_0000 != 0;
+                let existed = path.exists();
+                let mut o = std::fs::OpenOptions::new();
+                o.read(p[1] as u32 & 0x8000_0000 != 0 || !write)
+                    .write(write);
+                match p[2] {
+                    1 => o.create_new(true),
+                    2 => o.create(true).truncate(true),
+                    4 => o.create(write),
+                    5 => o.truncate(true),
+                    _ => &mut o,
+                };
+                match o.open(&path) {
+                    Ok(f) => {
+                        let h = (0x7000..)
+                            .find(|h| !self.files.contains_key(h))
+                            .unwrap_or(0x7000);
+                        self.files.insert(h, f);
+                        self.set_var(p[0], h.to_string());
+                        if write && !existed {
+                            if let Some(inst) = self.inst.as_deref_mut() {
+                                inst.note_file(&path);
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        self.set_var(p[0], String::new());
+                        self.error();
+                    }
+                }
+            }
+            56 | 68 => {
+                // EW_FPUTS (FileWrite, FileWriteByte) et EW_FPUTWS
+                // (FileWriteUTF16LE, FileWriteWord) : numéro (p0), texte
+                // (p1), p2 ≠ 0 : p1 est un nombre écrit sur 1 ou 2 octets.
+                use std::io::Write;
+                let h = self.var_int(p[0]);
+                let text = self.string(p[1]);
+                let wide = e[0] == 68;
+                let bytes: Vec<u8> = match (p[2] != 0, wide) {
+                    (true, false) => vec![hex_int(&text) as u8],
+                    (true, true) => (hex_int(&text) as u16).to_le_bytes().to_vec(),
+                    (false, false) => text.into_bytes(),
+                    (false, true) => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+                };
+                let ok = self
+                    .files
+                    .get_mut(&h)
+                    .is_some_and(|f| f.write_all(&bytes).is_ok());
+                if !ok {
+                    self.error();
+                }
+            }
+            57 | 69 => {
+                // EW_FGETS (FileRead, FileReadByte) et EW_FGETWS : numéro
+                // (p0), variable (p1), longueur maximale (p2), p3 ≠ 0 : un
+                // seul octet ou mot, rendu en nombre.
+                let h = self.var_int(p[0]);
+                let max = match self.int(p[2]) {
+                    n if n > 0 => n as usize,
+                    _ => 1023,
+                };
+                let wide = e[0] == 69;
+                let got = self
+                    .files
+                    .get_mut(&h)
+                    .and_then(|f| read_nsis_line(f, wide, p[3] != 0, max));
+                match got {
+                    Some(v) => self.set_var(p[1], v),
+                    None => {
+                        self.set_var(p[1], String::new());
+                        self.error();
+                    }
+                }
+            }
+            58 => {
+                // EW_FSEEK : numéro (p0), décalage (p1), position rendue
+                // (p2, variable ou -1), origine (p3 : SET, CUR, END).
+                use std::io::{Seek, SeekFrom};
+                let h = self.var_int(p[0]);
+                let off = self.int(p[1]);
+                let from = match p[3] {
+                    1 => SeekFrom::Current(off),
+                    2 => SeekFrom::End(off),
+                    _ => SeekFrom::Start(off.max(0) as u64),
+                };
+                match self.files.get_mut(&h).map(|f| f.seek(from)) {
+                    Some(Ok(pos)) => {
+                        if p[2] >= 0 {
+                            self.set_var(p[2], pos.to_string());
+                        }
+                    }
+                    _ => self.error(),
+                }
+            }
+            59 => {}
             60 => {
                 self.set_var(p[0], String::new());
                 self.error();
@@ -1860,6 +1966,7 @@ fn execute(
         uninstall_ids: Vec::new(),
         skipped: Vec::new(),
         fs_redirect_off: false,
+        files: HashMap::new(),
         silent: opts.silent,
     };
     vm.flags[F_SILENT] = 1;
@@ -1974,6 +2081,7 @@ pub fn install(
     for s in &skipped {
         inst.log.log(s);
     }
+    inst.adopt_untracked_files();
     inst.log.log(&format!("{name} {version} (NSIS) vers {dir}"));
     inst.manifest.name = name;
     inst.manifest.version = version;
@@ -2121,6 +2229,42 @@ fn int64_op(a: i64, op: &str, b: i64) -> i64 {
         "=" => i64::from(a == b),
         _ => 0,
     }
+}
+/// Lecture de FileRead : une ligne (fin de ligne comprise, au plus `max`
+/// caractères), ou avec `one` un seul octet (mot en UTF-16) rendu en
+/// nombre. `None` en fin de fichier.
+fn read_nsis_line(f: &mut std::fs::File, wide: bool, one: bool, max: usize) -> Option<String> {
+    let unit = if wide { 2 } else { 1 };
+    let mut next = || {
+        let mut b = [0u8; 2];
+        f.read_exact(&mut b[..unit]).ok()?;
+        Some(if wide {
+            u16::from_le_bytes(b)
+        } else {
+            b[0] as u16
+        })
+    };
+    if one {
+        return next().map(|c| c.to_string());
+    }
+    let mut units = Vec::new();
+    while units.len() < max {
+        let Some(c) = next() else { break };
+        units.push(c);
+        if c == u16::from(b'\n') {
+            break;
+        }
+    }
+    if units.is_empty() {
+        return None;
+    }
+    Some(if wide {
+        String::from_utf16_lossy(&units)
+    } else {
+        let bytes: Vec<u8> = units.iter().map(|&c| c as u8).collect();
+        String::from_utf8(bytes.clone())
+            .unwrap_or_else(|_| bytes.iter().map(|&b| b as char).collect())
+    })
 }
 
 /// Effet d'un greffon NSIS reproduit par Winlux.
@@ -2481,6 +2625,7 @@ mod tests {
                 uninstall_ids: Vec::new(),
                 skipped: Vec::new(),
                 fs_redirect_off: false,
+                files: HashMap::new(),
                 silent: false,
             };
             vm.string(0)
@@ -2567,6 +2712,44 @@ mod tests {
         assert_eq!(op(&["3", "<", "4"]), vec!["bas", "1"]);
         assert_eq!(op(&["0", "!"]), vec!["bas", "1"]);
         assert_eq!(op(&["7", "/", "0"]), vec!["bas", "0"]);
+    }
+
+    /// FileRead / FileReadUTF16LE / FileReadByte (journal relu par les
+    /// installeurs de Mozilla).
+    #[test]
+    fn lecture_de_fichier_par_ligne() {
+        let path = std::env::temp_dir().join(format!("winlux-nsis-lire-{}", std::process::id()));
+        std::fs::write(&path, b"un\r\ndeux").unwrap();
+        let mut f = std::fs::File::open(&path).unwrap();
+        assert_eq!(
+            read_nsis_line(&mut f, false, false, 1023).as_deref(),
+            Some("un\r\n")
+        );
+        assert_eq!(
+            read_nsis_line(&mut f, false, true, 1023).as_deref(),
+            Some("100")
+        );
+        assert_eq!(
+            read_nsis_line(&mut f, false, false, 2).as_deref(),
+            Some("eu")
+        );
+        assert_eq!(
+            read_nsis_line(&mut f, false, false, 1023).as_deref(),
+            Some("x")
+        );
+        assert_eq!(read_nsis_line(&mut f, false, false, 1023), None);
+        let wide: Vec<u8> = "é\nz".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&path, wide).unwrap();
+        let mut f = std::fs::File::open(&path).unwrap();
+        assert_eq!(
+            read_nsis_line(&mut f, true, false, 1023).as_deref(),
+            Some("é\n")
+        );
+        assert_eq!(
+            read_nsis_line(&mut f, true, true, 1023).as_deref(),
+            Some("122")
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
