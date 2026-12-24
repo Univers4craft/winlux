@@ -195,6 +195,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] **CFF fonts (#491, #522)**: `sfnt` reads CFF (PostScript, `OTTO`) outlines from the public Adobe specs (TN 5176/5177): INDEX/DICT, local and global subroutines, CID fonts (FDArray/FDSelect), every Type 2 path operator including flex; cubics become quadratics within 0.1 unit. DirectWrite now accepts CFF fonts supplied by the application (custom loaders, in-memory and font-set files) and reports the CFF file/face types; system CFF fonts stay out of the catalogue. `IDWriteFontFile::Analyze` no longer reports TrueType files as collections (#522). Checked against FreeType on 3,595 glyphs of 5 real fonts.
 - [x] CI Hygiène: master passes clippy 1.101 (GitHub) and 1.99 (local, 302) again: no closure around extern fns, a range pattern, a zip instead of an indexed loop (#1408)
 - [x] MFPlay.dll, oledlg.dll et httpapi.dll intégrées (réponses « pas encore servi ») : LibreOffice 26.8 (mergedlo.dll) dépasse le chargement de ses DLL (#314, Forgejo).
 - [x] comctl32 n° 6 = CreateStatusWindowA, lu dans ComCtl32.Lib du SDK public (CurrPorts, WinLister ; Forgejo #1073).
