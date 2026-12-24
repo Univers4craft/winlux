@@ -1,5 +1,5 @@
 Command=/usr/bin/winlux-tray notifications
 UseLabel=0
 Text=
-UpdatePeriod=5000
+UpdatePeriod=60000
 Font=DejaVu Sans 10
