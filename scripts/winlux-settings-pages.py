@@ -193,6 +193,9 @@ _TR = {
     'Ajouter un autre utilisateur à ce PC': ('Add someone else to this PC', 'Agregar otro usuario a este equipo', 'Andere Person zu diesem PC hinzufügen'),
     'Changer le mot de passe': ('Change password', 'Cambiar la contraseña', 'Kennwort ändern'),
     'Changer le type de compte': ('Change account type', 'Cambiar el tipo de cuenta', 'Kontotyp ändern'),
+    'Type de compte': ('Account type', 'Tipo de cuenta', 'Kontotyp'),
+    'Utilisateur standard': ('Standard User', 'Usuario estándar', 'Standardbenutzer'),
+    'OK': ('OK', 'Aceptar', 'OK'),
     'Nom du compte': ('User name', 'Nombre de usuario', 'Benutzername'),
     'Nom complet (facultatif)': ('Full name (optional)', 'Nombre completo (opcional)', 'Vollständiger Name (optional)'),
     'Confirmer le mot de passe': ('Confirm password', 'Confirmar la contraseña', 'Kennwort bestätigen'),
@@ -3436,7 +3439,39 @@ class ExtraPages:
         if account["admin"] and not others:
             self.show_error(_t("L’opération a échoué"), _t("Il faut garder au moins un compte administrateur."))
             return
-        self.account_action(["account-role", account["name"], "user" if account["admin"] else "admin"])
+        role = self.account_type_dialog(account)
+        # Type inchangé ou boîte annulée : rien à faire, pas d'UAC (#785).
+        if role is None or role == ("admin" if account["admin"] else "user"): return
+        self.account_action(["account-role", account["name"], role])
+
+    def account_type_dialog(self, account, answer=None):
+        """Boîte « Changer le type de compte » de Windows 11 : le type
+        actuel est coché, rien ne change avant OK (#785). Rend "admin",
+        "user" ou None (annulé). `answer` sert aux tests."""
+        dialog = Gtk.Dialog(title=_t("Changer le type de compte"), transient_for=self, modal=True)
+        # Assez large pour le titre entier (« Chan…mpte » sinon).
+        dialog.set_default_size(440, -1)
+        dialog.add_button(_t("OK"), Gtk.ResponseType.OK)
+        dialog.add_button(_t("Annuler"), Gtk.ResponseType.CANCEL)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        area = dialog.get_content_area()
+        area.set_spacing(8)
+        area.set_border_width(16)
+        name = account["fullname"] if account.get("fullname") and account["fullname"] != account["name"] else account["name"]
+        heading = Gtk.Label(label=name, xalign=0)
+        heading.get_style_context().add_class("section")
+        area.pack_start(heading, False, False, 0)
+        area.pack_start(Gtk.Label(label=_t("Type de compte"), xalign=0), False, False, 0)
+        admin = Gtk.RadioButton.new_with_label(None, _t("Administrateur"))
+        user = Gtk.RadioButton.new_with_label_from_widget(admin, _t("Utilisateur standard"))
+        (admin if account["admin"] else user).set_active(True)
+        area.pack_start(admin, False, False, 0)
+        area.pack_start(user, False, False, 0)
+        dialog.show_all()
+        response = answer(dialog, admin, user) if answer else dialog.run()
+        role = ("admin" if admin.get_active() else "user") if response == Gtk.ResponseType.OK else None
+        dialog.destroy()
+        return role
 
     def remove_account(self, account):
         dialog = Gtk.MessageDialog(transient_for=self, modal=True, buttons=Gtk.ButtonsType.OK_CANCEL,
