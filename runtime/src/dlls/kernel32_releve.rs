@@ -2077,6 +2077,8 @@ pub fn exports() -> Exports {
         // Rufus la cherche par GetProcAddress au démarrage (#1059).
         "DefineDosDeviceA" => fn not_supported,
         "DeleteVolumeMountPointW" => fn access_denied,
+        // Rufus la résout par GetProcAddress au démarrage (#576).
+        "DeleteVolumeMountPointA" => fn access_denied,
         "SetVolumeMountPointW" => fn access_denied,
         "SetVolumeLabelW" => fn access_denied,
         "DeleteVolumeMountPointA" => fn access_denied,
@@ -2153,6 +2155,12 @@ pub fn exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #576 : la version ANSI existe et refuse comme la version large.
+    #[test]
+    fn delete_volume_mount_point_a_exportee() {
+        assert!(exports().contains_key("DeleteVolumeMountPointA"));
+    }
 
     /// #587 : WriteConsoleOutputA existe et vérifie son handle comme la forme
     /// large ; __C_specific_handler est aussi servi par kernel32.
