@@ -68,6 +68,7 @@ def old_system(base):
     write(root / "usr/bin/ancienne-appli", "#!/bin/sh\n", 0o755)
     write(root / "usr/share/winlux/version", "v0.2.14\n")
     write(root / "var/lib/dpkg/status", "Package: bash\nStatus: install ok installed\n\n"
+          "Package: shared-mime-info\nStatus: install ok installed\n\n"
           "Package: gimp\nStatus: install ok installed\n\n")
     write(root / "opt/restes/fichier", "vieux\n")
     write(root / "init", "#!/bin/sh\necho ancien\n", 0o755)
@@ -101,7 +102,9 @@ def new_tree(base):
     write(tree / "usr/bin/nouvelle-appli", "#!/bin/sh\n", 0o755)
     write(tree / "usr/share/winlux/version", "v0.2.15\n")
     write(tree / "usr/share/applications/winlux-installer.desktop", "[Desktop Entry]\n")
-    write(tree / "var/lib/dpkg/status", "Package: bash\nStatus: install ok installed\n\n")
+    # Paquet de l'image dont les déclencheurs attendent le premier démarrage (#1396).
+    write(tree / "var/lib/dpkg/status", "Package: bash\nStatus: install ok installed\n\n"
+          "Package: shared-mime-info\nStatus: install ok triggers-pending\n\n")
     write(tree / "init", "#!/bin/sh\necho nouveau\n", 0o755)
     for name in ("dev", "proc", "sys", "run", "tmp", "home", "boot"):
         (tree / name).mkdir(exist_ok=True)
@@ -176,6 +179,7 @@ def test_keep(base, medium):
     check(not (root / "boot/vmlinuz.before-reset").exists() and not (root / ".winlux-reset").exists(), "restes de l'échange")
     report = root / "home/alice/Bureau/Applications supprimées.txt"
     check(report.is_file() and "gimp" in report.read_text(), "liste des applications supprimées absente")
+    check("shared-mime-info" not in report.read_text(), "paquet de l'image (déclencheurs en attente) listé comme supprimé")
     print("conserver mes fichiers : OK")
 
 
