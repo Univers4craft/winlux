@@ -9272,7 +9272,10 @@ pub unsafe extern "win64" fn set_current_directory_a(path: *const u8) -> i32 {
 unsafe fn set_current_directory_str(path: &str) -> i32 {
     let p = crate::paths::to_linux(path);
     match std::env::set_current_dir(&p) {
-        Ok(()) => 1,
+        Ok(()) => {
+            crate::process::publish_current_directory();
+            1
+        }
         Err(e) => {
             crate::process::set_last_error(path_error_code(&e, &p));
             0
