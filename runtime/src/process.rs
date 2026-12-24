@@ -147,8 +147,7 @@ fn own_inherited_base(base: usize) -> usize {
     let Some(threads) = THREAD_TEBS.get().and_then(|m| m.try_lock().ok()) else {
         return base;
     };
-    let mine =
-        threads.contains(&base) && unsafe { *((base + TEB_TID) as *const usize) } == tid;
+    let mine = threads.contains(&base) && unsafe { *((base + TEB_TID) as *const usize) } == tid;
     drop(threads);
     if mine {
         return base;
@@ -783,7 +782,10 @@ mod tests_teb_herite {
             .unwrap();
             assert_eq!(vu, 0, "le fil enfant a pris le TEB du parent");
             assert_eq!(teb(), parent);
-            assert_eq!(unsafe { *((parent + TEB_TLS_POINTER) as *const usize) }, tls);
+            assert_eq!(
+                unsafe { *((parent + TEB_TLS_POINTER) as *const usize) },
+                tls
+            );
             free_current_teb();
             assert_eq!(teb(), 0);
         })
