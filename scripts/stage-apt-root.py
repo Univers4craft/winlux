@@ -25,12 +25,11 @@ def owned_paths(root):
             for line in inventory.read_text().splitlines() if line not in ("/", "/.")}
 
 # Fichiers de la distribution remplacés par Winlux (dpkg-divert dans preinst) :
-# xscreensaver-gfx (écrans de veille), xscreensaver-systemd, qui plante sans
-# systemd ni logind (#634), et systemctl. Notre systemctl n'était recopié que
-# dans l'image, par-dessus celui du paquet systemd : la première mise à jour
-# de systemd le remettait, et reboot, poweroff, halt et shutdown (des liens
-# vers systemctl) répondaient « System has not been booted with systemd »
-# (Forgejo #183).
+# xscreensaver-gfx (écrans de veille) et xscreensaver-systemd, qui plante sans
+# systemd ni logind (#634), et systemctl (#183) : sans détournement, le shim de
+# Winlux (#2273) était écarté comme fichier du paquet systemd, si bien que
+# reboot, poweroff, shutdown et halt lançaient le vrai systemctl, qui échoue
+# sans systemd, sur l'image comme sur les systèmes installés.
 DIVERTED = ("usr/libexec/xscreensaver/xscreensaver-gfx", "usr/libexec/xscreensaver/xscreensaver-systemd",
             "usr/bin/systemctl")
 

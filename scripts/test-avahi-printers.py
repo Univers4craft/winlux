@@ -52,8 +52,16 @@ with tempfile.TemporaryDirectory() as directory:
             fake.chmod(0o755)
         for path in ("/usr/sbin/", "/etc/passwd", "/run/", "/var/"):
             script = script.replace(path, f"{fake_root}{path}")
+        # Au premier plan, le journal suit l'ordre de lancement ; en arrière-
+        # plan, il suivait l'ordonnanceur (cupsd noté avant avahi sur la CI,
+        # Forgejo #76). Le faux pgrep ignore un cups-browsed de la machine.
+        script = script.replace(" 2>&1 &\n", " 2>&1\n").replace('"$!"', '"$$"')
+        fake_bin = work / "bin"
+        fake_bin.mkdir(exist_ok=True)
+        (fake_bin / "pgrep").write_text("#!/bin/sh\nexit 1\n")
+        (fake_bin / "pgrep").chmod(0o755)
         result = subprocess.run(["sh", "-eu", "-c", script + "\nwait\n"], capture_output=True, text=True, timeout=30,
-                                env={**os.environ, "PATH": "/usr/bin:/bin"})
+                                env={**os.environ, "PATH": f"{fake_bin}:/usr/bin:/bin"})
         return result, log.read_text().splitlines()
 
     result, order = run("root:x:0:0::/root:/bin/sh\navahi:x:110:118::/run/avahi-daemon:/usr/sbin/nologin\n")

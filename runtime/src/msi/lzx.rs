@@ -208,8 +208,15 @@ impl Lzx {
         Ok(())
     }
 
-    /// Décompresse un dossier complet (données des blocs mises bout à bout).
-    pub fn decompress(&self, input: &[u8], total: usize) -> Result<Vec<u8>, String> {
+    /// Décompresse un dossier trame par trame : `sink` reçoit chaque trame
+    /// de 32 Kio dès qu'elle est prête, sans que le dossier entier soit
+    /// gardé en mémoire (un paquet de 1,5 Go ne tient pas en RAM, #178).
+    pub fn decompress_with(
+        &self,
+        input: &[u8],
+        total: usize,
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
         let (base, extra_bits) = position_tables();
         let window = 1usize << self.window_bits;
         let mut bits = Bits {
@@ -220,7 +227,7 @@ impl Lzx {
             padding: 0,
         };
         let mut raw: Vec<u8> = Vec::with_capacity(total.min(window * 4 + FRAME));
-        let mut out: Vec<u8> = Vec::with_capacity(total);
+        let mut produced = 0usize;
         let main_len = MAIN_CHARS + self.slots * 8;
         let mut main_lens = vec![0u8; main_len];
         let mut length_lens = vec![0u8; LENGTHS];
@@ -241,9 +248,9 @@ impl Lzx {
             0
         };
         let mut frame = 0usize;
-        while out.len() < total {
+        while produced < total {
             let frame_start = raw.len();
-            let frame_size = (total - out.len()).min(FRAME);
+            let frame_size = (total - produced).min(FRAME);
             let frame_end = frame_start + frame_size;
             while raw.len() < frame_end {
                 if remaining == 0 {
@@ -386,7 +393,7 @@ impl Lzx {
             bits.remove(drop);
             let mut chunk = raw[frame_start..frame_end].to_vec();
             if intel_started && intel_size != 0 && frame < 32768 && frame_size > 10 {
-                let mut curpos = out.len() as i32;
+                let mut curpos = produced as i32;
                 let mut i = 0;
                 while i < frame_size - 10 {
                     if chunk[i] != 0xE8 {
@@ -409,7 +416,8 @@ impl Lzx {
                     curpos += 5;
                 }
             }
-            out.extend_from_slice(&chunk);
+            sink(&chunk)?;
+            produced += frame_size;
             frame += 1;
             // La fenêtre n'a besoin que des derniers `window` octets.
             if raw.len() > window * 4 {
@@ -417,6 +425,6 @@ impl Lzx {
                 raw.drain(..cut);
             }
         }
-        Ok(out)
+        Ok(())
     }
 }
