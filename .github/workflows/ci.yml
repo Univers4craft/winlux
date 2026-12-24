@@ -488,6 +488,12 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-speech|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-speech.py
 
+      - name: Vérifier les réglages XSETTINGS sans xfsettingsd (winlux-xsettings, xsettingsd)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-xsettings|')
+        run: |
+          sudo apt-get install -y --no-install-recommends xsettingsd || true
+          xvfb-run -a /usr/bin/python3 -B scripts/test-xsettings.py
+
       - name: Vérifier le thème automatique, le diaporama et les thèmes partageables
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-appearance-auto|')
         run: python3 -B scripts/test-appearance-auto.py
