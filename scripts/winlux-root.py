@@ -50,6 +50,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -1175,12 +1176,27 @@ def available():
     return os.path.exists(SOCKET)
 
 
-def ask_elevation():
+def elevation_subject(op="control", args=()):
+    """Ce que le Contrôle de compte d'utilisateur annonce (#790).
+
+    Un outil de Winlux se nomme par WINLUX_ROOT_APP ; « control » et les
+    outils winlux-* sont ceux de Paramètres. Toute autre commande (tapée dans
+    un terminal, lancée par un script) est montrée telle quelle, sans se
+    présenter comme un outil vérifié de Winlux."""
+    app = os.environ.get("WINLUX_ROOT_APP")
+    if app:
+        return ["--app", app]
+    program = os.path.basename(args[0]) if args else ""
+    if op != "exec" or not program or program.startswith("winlux-"):
+        return ["--app", "Paramètres Winlux"]
+    return ["--command", shlex.join(args)]
+
+
+def ask_elevation(op="control", args=()):
     """Contrôle de compte d'utilisateur ; True si un administrateur a confirmé."""
     uac = shutil.which("winlux-uac") or "/usr/bin/winlux-uac"
-    app = os.environ.get("WINLUX_ROOT_APP", "Paramètres Winlux")
     try:
-        return subprocess.run([uac, "--elevate", "--app", app]).returncode == 0
+        return subprocess.run([uac, "--elevate", *elevation_subject(op, args)]).returncode == 0
     except OSError:
         return False
 
@@ -1206,7 +1222,7 @@ def run_relayed(op, args):
             print("winlux-root : le service système ne répond pas", file=sys.stderr)
             return 125
         if answer.get("auth") == "required" and attempt == 0 and os.environ.get("DISPLAY"):
-            if not ask_elevation():
+            if not ask_elevation(op, args):
                 print("Opération annulée : confirmation d'un administrateur refusée.", file=sys.stderr)
                 return 1223 % 256
             continue
