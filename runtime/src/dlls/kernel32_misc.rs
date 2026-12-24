@@ -1769,6 +1769,8 @@ pub fn exports() -> crate::dlls::Exports {
         "FreeEnvironmentStringsW" => fn free_environment_strings_w, "FreeEnvironmentStringsA" => fn free_environment_strings_a,
         "GetSystemDirectoryA" => fn get_system_directory_a, "GetSystemDirectoryW" => fn get_system_directory_w,
         "GetWindowsDirectoryA" => fn get_windows_directory_a, "GetWindowsDirectoryW" => fn get_windows_directory_w,
+        // Même dossier pour la session (Learn) ; CPU-Z s'arrêtait dessus (#1057).
+        "GetSystemWindowsDirectoryA" => fn get_windows_directory_a,
         "SetUnhandledExceptionFilter" => fn set_unhandled_exception_filter, "UnhandledExceptionFilter" => fn unhandled_exception_filter,
         "IsDebuggerPresent" => fn is_debugger_present,
         "OutputDebugStringA" => fn output_debug_string_a, "OutputDebugStringW" => fn output_debug_string_w,

@@ -413,6 +413,20 @@ unsafe fn resolve_name(name: *const u16) -> Option<&'static Locale> {
 pub extern "win64" fn get_user_default_lcid() -> u32 {
     locale::current().lcid
 }
+/// ConvertDefaultLocale (Learn, winnls.h) : LOCALE_USER_DEFAULT,
+/// LOCALE_SYSTEM_DEFAULT et LOCALE_NEUTRAL deviennent la langue de la
+/// session ; une langue à sous-langue neutre prend sa sous-langue par
+/// défaut (SUBLANG_DEFAULT). CPU-Z l'importe (#1057).
+pub extern "win64" fn convert_default_locale(lcid: u32) -> u32 {
+    let lang = lcid & 0xFFFF;
+    if lcid & !0xFFFF == 0 && (lang & 0x3FF) == 0 {
+        return get_user_default_lcid();
+    }
+    if lcid & !0xFFFF == 0 && lang >> 10 == 0 {
+        return lang | (1 << 10);
+    }
+    lcid
+}
 pub extern "win64" fn get_user_default_lang_id() -> u16 {
     locale::current().lcid as u16
 }
@@ -1619,6 +1633,7 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "MultiByteToWideChar" => fn multi_byte_to_wide_char,
         "WideCharToMultiByte" => fn wide_char_to_multi_byte,
         "GetUserDefaultLCID" => fn get_user_default_lcid,
+        "ConvertDefaultLocale" => fn convert_default_locale,
         "GetSystemDefaultLCID" => fn get_user_default_lcid,
         "GetThreadLocale" => fn get_user_default_lcid,
         "SetThreadLocale" => fn set_thread_locale,
@@ -2133,5 +2148,21 @@ mod tests {
                 usize::from_str_radix(&klid, 16).unwrap() & 0xFFFF
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod convert_default_locale_tests {
+    use super::*;
+    /// #1057 : valeurs par défaut, langue neutre, LCID déjà précis.
+    #[test]
+    fn locales_par_defaut() {
+        let me = get_user_default_lcid();
+        assert_eq!(convert_default_locale(0x0400), me);
+        assert_eq!(convert_default_locale(0x0800), me);
+        assert_eq!(convert_default_locale(0), me);
+        assert_eq!(convert_default_locale(0x000C), 0x040C);
+        assert_eq!(convert_default_locale(0x040C), 0x040C);
+        assert_eq!(convert_default_locale(0x0001_0407), 0x0001_0407);
     }
 }
