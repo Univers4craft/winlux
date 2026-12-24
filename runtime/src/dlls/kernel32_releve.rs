@@ -527,6 +527,15 @@ pub unsafe extern "win64" fn get_binary_type_w(path: *const u16, kind: *mut u32)
     }
 }
 
+/// Version ANSI de GetBinaryTypeW.
+pub unsafe extern "win64" fn get_binary_type_a(path: *const u8, kind: *mut u32) -> i32 {
+    if path.is_null() || kind.is_null() {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    let w: Vec<u16> = cstr(path).encode_utf16().chain(std::iter::once(0)).collect();
+    get_binary_type_w(w.as_ptr(), kind)
+}
+
 // ---------------------------------------------------------------------
 // Variantes « Transacted » : les transactions de ktmw32 n'ont pas
 // d'isolation (voir MoveFileTransactedW, #1475) ; l'opération est faite
@@ -2052,6 +2061,7 @@ pub fn exports() -> Exports {
         "OpenFile" => fn open_file,
         "CreateFile2" => fn create_file_2,
         "GetBinaryTypeW" => fn get_binary_type_w,
+        "GetBinaryTypeA" => fn get_binary_type_a,
         "CopyFileTransactedW" => fn copy_file_transacted_w,
         "CreateDirectoryTransactedW" => fn create_directory_transacted_w,
         "CreateFileTransactedW" => fn create_file_transacted_w,

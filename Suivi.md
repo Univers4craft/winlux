@@ -195,6 +195,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] kernel32: ANSI versions `CopyFileExA`, `ReplaceFileA` and `GetBinaryTypeA` (on top of their W versions). Luanti 5.18.1 closed while installing a game from ContentDB (Forgejo #201).
 - [x] CI Hygiène: master passes clippy 1.101 (GitHub) and 1.99 (local, 302) again: no closure around extern fns, a range pattern, a zip instead of an indexed loop (#1408)
 - [x] MFPlay.dll, oledlg.dll et httpapi.dll intégrées (réponses « pas encore servi ») : LibreOffice 26.8 (mergedlo.dll) dépasse le chargement de ses DLL (#314, Forgejo).
 - [x] comctl32 n° 6 = CreateStatusWindowA, lu dans ComCtl32.Lib du SDK public (CurrPorts, WinLister ; Forgejo #1073).

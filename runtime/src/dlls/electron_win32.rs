@@ -429,6 +429,28 @@ unsafe extern "win64" fn ReplaceFileW(
     }
 }
 
+/// Version ANSI de ReplaceFileW.
+unsafe extern "win64" fn ReplaceFileA(
+    replaced: *const u8,
+    replacement: *const u8,
+    backup: *const u8,
+    flags: u32,
+    exclude: *mut c_void,
+    reserved: *mut c_void,
+) -> i32 {
+    let wide = |p: *const u8| -> Option<Vec<u16>> {
+        (!p.is_null()).then(|| {
+            crate::dlls::cstr(p)
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect()
+        })
+    };
+    let (a, b, c) = (wide(replaced), wide(replacement), wide(backup));
+    let ptr = |v: &Option<Vec<u16>>| v.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+    ReplaceFileW(ptr(&a), ptr(&b), ptr(&c), flags, exclude, reserved)
+}
+
 unsafe extern "win64" fn VirtualFreeEx(
     process: usize,
     addr: *mut c_void,
@@ -509,6 +531,7 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "QueryProcessCycleTime" => fn QueryProcessCycleTime,
         "QueryThreadCycleTime" => fn QueryThreadCycleTime,
         "ReplaceFileW" => fn ReplaceFileW,
+        "ReplaceFileA" => fn ReplaceFileA,
         "TerminateJobObject" => fn super::jobs::terminate_job_object,
         "VirtualFreeEx" => fn VirtualFreeEx,
         "TransactNamedPipe" => fn TransactNamedPipe,
