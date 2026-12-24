@@ -3430,7 +3430,10 @@ mod rtl_get_version_tests {
     fn structure_etendue() {
         let mut buf = vec![0xAAu8; 284];
         buf[0..4].copy_from_slice(&284u32.to_le_bytes());
-        assert_eq!(unsafe { rtl_get_version(buf.as_mut_ptr().cast()) }, STATUS_SUCCESS);
+        assert_eq!(
+            unsafe { rtl_get_version(buf.as_mut_ptr().cast()) },
+            STATUS_SUCCESS
+        );
         assert_eq!(dword(&buf, 4), 10);
         assert_eq!(buf[282], 1);
         assert_eq!(u16::from_le_bytes([buf[276], buf[277]]), 0);
