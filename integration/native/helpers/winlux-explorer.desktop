@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=X-XFCE-Helper
 X-XFCE-Category=FileManager
-Name=Explorer Winlux
-Name[en]=Winlux Explorer
-Name[de]=Winlux Explorer
-Name[es]=Explorer de Winlux
+Name=Explorateur de fichiers
+Name[en]=File Explorer
+Name[de]=Datei-Explorer
+Name[es]=Explorador de archivos
 Icon=system-file-manager
 X-XFCE-Binaries=winlux-shell-app;
 X-XFCE-Commands=/usr/bin/winlux-shell-app explorer;

@@ -225,6 +225,9 @@ set default=0
 set winlux_efi_args=
 if [ "\${grub_platform}-\${grub_cpu}" = "efi-i386" ]; then
     set winlux_efi_args=no5lvl
+    # nokaslr : noyau à adresse fixe sous 4 Gio. Placé au hasard au-delà, le mode
+    # mixte revient du micrologiciel 32 bits à une adresse tronquée : panique (#673).
+    set winlux_efi_args="\$winlux_efi_args nokaslr"
     # Pilote vidéo GRUB obligatoire même en menu texte : sans lui, « no suitable
     # video mode found / Booting in blind mode » et le noyau n’a aucun écran (#1852).
     insmod efi_gop
@@ -234,6 +237,12 @@ fi
 set timeout=1
 set timeout_style=hidden
 set winlux_term=console
+# Entrées du menu en lecture seule (#237) : sans ce verrou, « e » au menu
+# ajoutait init=/bin/sh à la ligne du noyau et ouvrait un shell root. Les
+# entrées démarrent sans mot de passe (--unrestricted) ; modifier une entrée
+# ou ouvrir la console GRUB demande un compte qui n'a pas de mot de passe,
+# donc personne. Un administrateur lève le verrou avec /etc/winlux/grub-unlocked.
+set superusers="winlux-verrou"
 $theme_block
 # Terminal série seulement en machine virtuelle : sur un vrai PC il ralentit le clavier du menu.
 set winlux_vendor=
@@ -244,12 +253,12 @@ if [ "\$winlux_vendor" = "QEMU" ]; then
         terminal_output \$winlux_term serial
     fi
 fi
-menuentry "Winlux Desktop installé" {
+menuentry "Winlux Desktop installé" --unrestricted {
     search --no-floppy --fs-uuid $fsuuid --set=root
     linux /boot/vmlinuz root=$root_argument rw rootwait rootfstype=ext4 init=/init console=tty1 console=ttyS0,115200n8 quiet loglevel=3 vt.global_cursor_default=0 winlux.interactive=1 \$winlux_efi_args
     $initrd_line
 }
-menuentry "Winlux diagnostic installé" --hotkey=d {
+menuentry "Winlux diagnostic installé" --unrestricted --hotkey=d {
     search --no-floppy --fs-uuid $fsuuid --set=root
     linux /boot/vmlinuz root=$root_argument rw rootwait rootfstype=ext4 init=/init console=ttyS0,115200n8 \$winlux_efi_args
     $initrd_line
@@ -257,7 +266,7 @@ menuentry "Winlux diagnostic installé" --hotkey=d {
 EOF
 if test "$split_root" = 1; then
     cat >>"$work/target/boot/grub/grub.cfg" <<EOF
-menuentry "Winlux secours (restauration ou console)" --hotkey=s {
+menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
     search --no-floppy --fs-uuid $fsuuid --set=root
     linux /boot/vmlinuz root=$root_argument rw rootwait rootfstype=ext4 console=tty1 console=ttyS0,115200n8 winlux.recovery=1 \$winlux_efi_args
     initrd /boot/winlux-initramfs.cpio.gz
