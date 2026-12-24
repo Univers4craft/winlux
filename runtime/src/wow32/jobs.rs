@@ -165,7 +165,11 @@ pub extern "win64" fn query_information_job_object(
         set_ret(8 + 4 * shown.min(room));
         return ok as u32;
     }
-    let ret = if ret_len == 0 { std::ptr::null_mut() } else { ret_len as usize as *mut u32 };
+    let ret = if ret_len == 0 {
+        std::ptr::null_mut()
+    } else {
+        ret_len as usize as *mut u32
+    };
     unsafe {
         native::query_information_job_object(job, class, info as usize as *mut u8, len, ret) as u32
     }
@@ -185,27 +189,45 @@ mod tests {
         let x86 = mem as *mut u8;
         unsafe {
             std::ptr::write_bytes(x86, 0, EXTENDED32);
-            (mem as *mut u8).add(16).cast::<u32>().write_unaligned(0x2000);
+            (mem as *mut u8)
+                .add(16)
+                .cast::<u32>()
+                .write_unaligned(0x2000);
             (mem as *mut u8).add(32).cast::<u32>().write_unaligned(0xf);
-            (mem as *mut u8).add(96).cast::<u32>().write_unaligned(0x1234_5000);
+            (mem as *mut u8)
+                .add(96)
+                .cast::<u32>()
+                .write_unaligned(0x1234_5000);
         }
         // Taille x86 acceptée (la version 64 bits la refusait : 112 < 144).
         assert_eq!(set_information_job_object(job, 9, mem as u32, 112), 1);
         let mut wide = vec![0u8; EXTENDED64];
         unsafe {
             assert_eq!(
-                native::query_information_job_object(job, 9, wide.as_mut_ptr(), 144, std::ptr::null_mut()),
+                native::query_information_job_object(
+                    job,
+                    9,
+                    wide.as_mut_ptr(),
+                    144,
+                    std::ptr::null_mut()
+                ),
                 1
             );
         }
         assert_eq!(u32::from_le_bytes(wide[16..20].try_into().unwrap()), 0x2000);
         assert_eq!(u64::from_le_bytes(wide[48..56].try_into().unwrap()), 0xf);
-        assert_eq!(u64::from_le_bytes(wide[112..120].try_into().unwrap()), 0x1234_5000);
+        assert_eq!(
+            u64::from_le_bytes(wide[112..120].try_into().unwrap()),
+            0x1234_5000
+        );
         // Relu en x86 : 112 octets, sans écrire au-delà.
         let out = mem + 1024;
         let ret = mem + 2048;
         unsafe { std::ptr::write_bytes(out as *mut u8, 0x5a, 200) };
-        assert_eq!(query_information_job_object(job, 9, out as u32, 112, ret as u32), 1);
+        assert_eq!(
+            query_information_job_object(job, 9, out as u32, 112, ret as u32),
+            1
+        );
         unsafe {
             assert_eq!((ret as *const u32).read(), 112);
             assert_eq!(((out + 16) as *const u32).read(), 0x2000);
@@ -214,16 +236,30 @@ mod tests {
             assert_eq!(*((out + 112) as *const u8), 0x5a);
         }
         // Limites de base (48 octets en x86).
-        assert_eq!(query_information_job_object(job, 2, out as u32, 48, ret as u32), 1);
+        assert_eq!(
+            query_information_job_object(job, 2, out as u32, 48, ret as u32),
+            1
+        );
         unsafe { assert_eq!((ret as *const u32).read(), 48) };
         assert_eq!(set_information_job_object(job, 9, mem as u32, 100), 0);
     }
 
     #[test]
     fn substitution_x86_declaree() {
-        let (f, sig) = super::super::override_for("KERNEL32.dll", "SetInformationJobObject").unwrap();
-        assert_eq!((f, sig), (set_information_job_object as *const () as usize, "iiii>i"));
-        let (f, sig) = super::super::override_for("kernel32.dll", "QueryInformationJobObject").unwrap();
-        assert_eq!((f, sig), (query_information_job_object as *const () as usize, "iiiii>i"));
+        let (f, sig) =
+            super::super::override_for("KERNEL32.dll", "SetInformationJobObject").unwrap();
+        assert_eq!(
+            (f, sig),
+            (set_information_job_object as *const () as usize, "iiii>i")
+        );
+        let (f, sig) =
+            super::super::override_for("kernel32.dll", "QueryInformationJobObject").unwrap();
+        assert_eq!(
+            (f, sig),
+            (
+                query_information_job_object as *const () as usize,
+                "iiiii>i"
+            )
+        );
     }
 }
