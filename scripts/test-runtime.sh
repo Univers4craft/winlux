@@ -10,6 +10,7 @@ test -x "$runtime" || { echo "runtime absent : $runtime" >&2; exit 1; }
 # mais doivent être mentionnés ici pour satisfaire le contrôle d'hygiène :
 # audioplayer calc imageviewer mediaplayer pdfviewer postit screenshot sysinfo taskmgr
 # loadlib_search : lancé depuis un Bureau factice par test-loadlibrary-personal-cwd.sh (#1019).
+# souris_apparition : sous xvfb-run, sans gestionnaire de fenêtres, par test-souris-apparition.sh.
 
 # Faux sysfs pour power_api : batterie à 75 %, 30 Wh restants à 10 W.
 power_root="${TMPDIR:-/tmp}/winlux-power-test.$$"
