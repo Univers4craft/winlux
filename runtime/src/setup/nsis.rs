@@ -1457,11 +1457,6 @@ impl<'a, 'b> Vm<'a, 'b> {
                 let h = hex_int(&self.vars.get(p[0] as usize).cloned().unwrap_or_default());
                 self.finds.remove(&h);
             }
-            55 => {
-                self.set_var(p[3], String::new());
-                self.error();
-            }
-            56 | 57 | 68 | 69 => self.error(),
             60 => {
                 // EW_FINDNEXT : nom suivant (p0), numéro de recherche (p1).
                 let h = hex_int(&self.vars.get(p[1] as usize).cloned().unwrap_or_default());
