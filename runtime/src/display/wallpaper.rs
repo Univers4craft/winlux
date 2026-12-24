@@ -23,8 +23,14 @@ fn style_property(name: &str) -> String {
 
 /// Ce qu'il faut poser : (écran, image, style) pour chaque écran allumé
 /// sans fond. `read` rend la valeur d'une propriété du canal, si elle existe.
-pub fn plan(outputs: &[Output], read: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String, String)> {
-    let on: Vec<&Output> = outputs.iter().filter(|o| o.connected && o.geometry.is_some()).collect();
+pub fn plan(
+    outputs: &[Output],
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Vec<(String, String, String)> {
+    let on: Vec<&Output> = outputs
+        .iter()
+        .filter(|o| o.connected && o.geometry.is_some())
+        .collect();
     let image = |o: &Output| read(&image_property(&o.name)).filter(|v| !v.is_empty());
     let source = on
         .iter()
@@ -50,7 +56,9 @@ fn xfconf(args: &[&str]) -> Option<String> {
         .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// Pose le fond des écrans qui n'en ont pas ; renvoie leur nombre. Sans
@@ -59,8 +67,30 @@ pub fn apply(outputs: &[Output]) -> usize {
     let read = |property: &str| xfconf(&["-c", CHANNEL, "-p", property]);
     let mut done = 0;
     for (name, picture, style) in plan(outputs, &read) {
-        let image_ok = xfconf(&["-c", CHANNEL, "-p", &image_property(&name), "-n", "-t", "string", "-s", &picture]).is_some();
-        let style_ok = xfconf(&["-c", CHANNEL, "-p", &style_property(&name), "-n", "-t", "int", "-s", &style]).is_some();
+        let image_ok = xfconf(&[
+            "-c",
+            CHANNEL,
+            "-p",
+            &image_property(&name),
+            "-n",
+            "-t",
+            "string",
+            "-s",
+            &picture,
+        ])
+        .is_some();
+        let style_ok = xfconf(&[
+            "-c",
+            CHANNEL,
+            "-p",
+            &style_property(&name),
+            "-n",
+            "-t",
+            "int",
+            "-s",
+            &style,
+        ])
+        .is_some();
         if image_ok && style_ok {
             done += 1;
         }
@@ -85,36 +115,64 @@ mod tests {
     }
 
     fn store(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
     fn ecran_branche_reprend_le_fond_du_principal() {
         let outputs = [output("eDP-1", true, true), output("HDMI-1", false, true)];
         let s = store(&[
-            ("/backdrop/screen0/monitoreDP-1/workspace0/last-image", "/home/a/Images/lac.jpg"),
+            (
+                "/backdrop/screen0/monitoreDP-1/workspace0/last-image",
+                "/home/a/Images/lac.jpg",
+            ),
             ("/backdrop/screen0/monitoreDP-1/workspace0/image-style", "3"),
         ]);
         let p = plan(&outputs, &|k| s.get(k).cloned());
-        assert_eq!(p, vec![("HDMI-1".into(), "/home/a/Images/lac.jpg".into(), "3".into())]);
+        assert_eq!(
+            p,
+            vec![("HDMI-1".into(), "/home/a/Images/lac.jpg".into(), "3".into())]
+        );
     }
 
     #[test]
     fn fond_deja_choisi_garde_et_ecran_eteint_ignore() {
-        let outputs = [output("eDP-1", true, true), output("HDMI-1", false, true), output("DP-1", false, false)];
+        let outputs = [
+            output("eDP-1", true, true),
+            output("HDMI-1", false, true),
+            output("DP-1", false, false),
+        ];
         let s = store(&[
-            ("/backdrop/screen0/monitoreDP-1/workspace0/last-image", "/a.png"),
-            ("/backdrop/screen0/monitorHDMI-1/workspace0/last-image", "/b.png"),
+            (
+                "/backdrop/screen0/monitoreDP-1/workspace0/last-image",
+                "/a.png",
+            ),
+            (
+                "/backdrop/screen0/monitorHDMI-1/workspace0/last-image",
+                "/b.png",
+            ),
         ]);
         assert!(plan(&outputs, &|k| s.get(k).cloned()).is_empty());
     }
 
     #[test]
     fn principal_sans_fond_un_autre_ecran_sert_de_modele() {
-        let outputs = [output("Virtual-1", true, true), output("Virtual-2", false, true)];
-        let s = store(&[("/backdrop/screen0/monitorVirtual-2/workspace0/last-image", "/c.png")]);
+        let outputs = [
+            output("Virtual-1", true, true),
+            output("Virtual-2", false, true),
+        ];
+        let s = store(&[(
+            "/backdrop/screen0/monitorVirtual-2/workspace0/last-image",
+            "/c.png",
+        )]);
         let p = plan(&outputs, &|k| s.get(k).cloned());
-        assert_eq!(p, vec![("Virtual-1".into(), "/c.png".into(), DEFAULT_STYLE.into())]);
+        assert_eq!(
+            p,
+            vec![("Virtual-1".into(), "/c.png".into(), DEFAULT_STYLE.into())]
+        );
     }
 
     #[test]
@@ -122,8 +180,14 @@ mod tests {
         let outputs = [output("eDP-1", true, true), output("HDMI-1", false, true)];
         assert!(plan(&outputs, &|_| None).is_empty());
         let s = store(&[
-            ("/backdrop/screen0/monitoreDP-1/workspace0/last-image", "/a.png"),
-            ("/backdrop/screen0/monitoreDP-1/workspace0/image-style", "5; rm"),
+            (
+                "/backdrop/screen0/monitoreDP-1/workspace0/last-image",
+                "/a.png",
+            ),
+            (
+                "/backdrop/screen0/monitoreDP-1/workspace0/image-style",
+                "5; rm",
+            ),
         ]);
         assert_eq!(plan(&outputs, &|k| s.get(k).cloned())[0].2, DEFAULT_STYLE);
     }

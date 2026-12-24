@@ -23,9 +23,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub mod rescue;
-pub mod wallpaper;
 #[cfg(test)]
 mod tests;
+pub mod wallpaper;
 
 /// Échelles proposées dans les Paramètres (comme Windows).
 pub const SCALES: [&str; 7] = ["1", "1.25", "1.5", "1.75", "2", "2.5", "3"];
