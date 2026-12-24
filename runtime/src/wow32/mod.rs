@@ -1802,7 +1802,10 @@ fn version_x86_sans_pont_de_trace_par_defaut() {
         return;
     }
     let f = kernel::is_wow64_process2 as *const () as usize;
-    assert_eq!(crate::thunks::api_trace_entry("kernel32.dll", "IsWow64Process2", f), f);
+    assert_eq!(
+        crate::thunks::api_trace_entry("kernel32.dll", "IsWow64Process2", f),
+        f
+    );
     assert!(override_stub("kernel32.dll", "IsWow64Process2").is_some());
 }
 
