@@ -230,6 +230,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] shell32 : SHGetKnownFolderItem ; l'analyse de WinDirStat aboutit (Forgejo #1095).
 - [x] DefWindowProc : WM_WINDOWPOSCHANGING demande les bornes par WM_GETMINMAXINFO ; la boîte de WinDirStat ne fait plus 1 pixel (Forgejo #1093).
 - [x] wow32 : operator new/delete et new[]/delete[] du msvcrt x86 servis (WinLister ; Forgejo #1081).
+- [x] iphlpapi : tables TCP/UDP « OWNER_MODULE » servies, CurrPorts liste les ports (Forgejo #1085).
 - [x] CI : installation MinGW bornée à 8 min par essai, trois essais, au lieu d'un job bloqué une heure par un miroir lent (Forgejo #1020).
 - [x] Tests ConnectEx refusé et TEB de la réserve : plus sensibles aux tests lancés en parallèle (Forgejo #1023, #1024).
 - [x] Test __dllonexit : vérifie qu'aucune de ses fonctions n'est dans la liste du processus, au lieu de sa longueur partagée (Forgejo #1012).
