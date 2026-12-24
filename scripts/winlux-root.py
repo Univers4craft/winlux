@@ -111,7 +111,9 @@ CONTROL_POLICY = (
     (r"remote-[a-z-]+", "admin"),
     (r"share-(status|list|state|ensure)", "user"),
     (r"share-[a-z-]+", "admin"),
-    (r"transfer-[a-z-]+", "user"),
+    # transfer-* : action locale de winlux-control (#1100), jamais relayée. En
+    # root, elle lisait le fichier qu'un compte standard désignait et
+    # travaillait dans le dossier de root (#239).
     (r"phone-firewall-(on|off)", "user"),
     # Type de réseau (#1103) : passer en Public ne fait que fermer ; Privé
     # ouvre partage et découverte, donc un administrateur confirme.
@@ -721,7 +723,43 @@ def switch_request(uid, name, request, connection=None):
                                 timeout=90)
     except (OSError, subprocess.SubprocessError):
         return {"ok": False}
+    if result.returncode == 0:
+        release_lock(user)
     return {"ok": result.returncode == 0}
+
+
+def release_lock(user):
+    """Le compte vient d'être vérifié ici : son écran de verrouillage, s'il
+    en a un ouvert sur sa session, s'ouvre sans redemander le mot de passe
+    (#762, winlux-lock switch_released). Fichier de root à son nom dans
+    /run/winlux/lock, créé sans suivre de lien (dossier collant partagé)."""
+    display = ""
+    try:
+        with open(ROOT + "/run/winlux/sessions/" + user, encoding="utf-8", errors="replace") as entry:
+            for line in entry:
+                if line.startswith("display="):
+                    display = line[8:].strip()
+    except OSError:
+        return
+    number = display.rpartition(":")[2].split(".")[0]
+    if not number.isdigit():
+        return
+    folder = ROOT + "/run/winlux/lock"
+    if not os.path.isdir(folder):
+        return
+    target = os.path.join(folder, "release" + ("" if number == "0" else "-" + number))
+    try:
+        os.unlink(target)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    except OSError:
+        return
+    with os.fdopen(fd, "w") as handle:
+        handle.write(user + "\n")
 
 
 # ── Options de connexion : code PIN et empreinte (winlux-signin, #659) ──────
