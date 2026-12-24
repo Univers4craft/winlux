@@ -1102,7 +1102,9 @@ pub fn api_trace_load(name: &str, flags: u32, module: usize) {
     let wanted = api_trace_filter()
         .is_some_and(|f| f.is_empty() || f.iter().any(|x| "loadlibraryexw".contains(x.as_str())));
     if wanted {
-        api_log(&format!("winlux[api] LoadLibraryExW({name}, {flags:#x}) = {module:#x}"));
+        api_log(&format!(
+            "winlux[api] LoadLibraryExW({name}, {flags:#x}) = {module:#x}"
+        ));
     }
 }
 
