@@ -1202,6 +1202,37 @@ fn coord(c: u32) -> (i32, i32) {
 }
 
 /// WriteConsoleOutputW(h, CHAR_INFO[], taille, origine, région).
+/// WriteConsoleOutputA : CHAR_INFO dont le caractère est un octet ANSI
+/// (bas du premier mot) ; converti en UTF-16 puis écrit par la forme large.
+/// Le chargeur d'UPX la résout par GetProcAddress (#587).
+pub unsafe extern "win64" fn write_console_output_a(
+    h: usize,
+    cells: *const u16,
+    size: u32,
+    origin: u32,
+    region: *mut i16,
+) -> i32 {
+    if !is_console_out(h) {
+        return fail(ERROR_INVALID_HANDLE);
+    }
+    if cells.is_null() || region.is_null() {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    let (w, hgt) = coord(size);
+    let n = (w.max(0) * hgt.max(0)) as usize;
+    let mut wide = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let byte = std::ptr::read_unaligned(cells.add(i * 2)) as u8;
+        let ch = crate::dlls::decode_ansi(&[byte])
+            .encode_utf16()
+            .next()
+            .unwrap_or(0x20);
+        wide.push(ch);
+        wide.push(std::ptr::read_unaligned(cells.add(i * 2 + 1)));
+    }
+    write_console_output_w(h, wide.as_ptr(), size, origin, region)
+}
+
 pub unsafe extern "win64" fn write_console_output_w(
     h: usize,
     cells: *const u16,
@@ -2055,6 +2086,7 @@ pub fn exports() -> Exports {
         "SetConsoleActiveScreenBuffer" => fn set_console_active_screen_buffer,
         "SetConsoleWindowInfo" => fn set_console_window_info,
         "WriteConsoleOutputW" => fn write_console_output_w,
+        "WriteConsoleOutputA" => fn write_console_output_a,
         "WriteConsoleOutputCharacterW" => fn write_console_output_character_w,
         "WriteConsoleOutputAttribute" => fn write_console_output_attribute,
         "ReadConsoleOutputAttribute" => fn read_console_output_unsupported,
@@ -2121,6 +2153,22 @@ pub fn exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #587 : WriteConsoleOutputA existe et vérifie son handle comme la forme
+    /// large ; __C_specific_handler est aussi servi par kernel32.
+    #[test]
+    fn imports_d_upx() {
+        crate::process::init_thread();
+        assert!(exports().contains_key("WriteConsoleOutputA"));
+        let mut region = [0i16; 4];
+        let cells = [0x41u16, 7];
+        let r = unsafe {
+            write_console_output_a(0x1234, cells.as_ptr(), 1 | 1 << 16, 0, region.as_mut_ptr())
+        };
+        assert_eq!(r, 0);
+        assert_eq!(crate::process::last_error(), ERROR_INVALID_HANDLE);
+        assert!(crate::dlls::seh::kernel32_exports().contains_key("__C_specific_handler"));
+    }
 
     /// Octets lus par ce fil (rchar de /proc/thread-self/io).
     fn lus_par_le_fil() -> u64 {

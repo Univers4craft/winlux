@@ -2094,6 +2094,11 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "RemoveVectoredContinueHandler" => fn rtl_remove_vectored_continue_handler,
     };
     m.insert("RaiseException", raise_exception_export());
+    // kernel32 x64 le sert aussi (vers ntdll) : le chargeur d'UPX le résout
+    // par GetProcAddress sur kernel32 (#587).
+    if let Some(&f) = crate::dlls::cxx_eh::exports().get("__C_specific_handler") {
+        m.insert("__C_specific_handler", f);
+    }
     m
 }
 
