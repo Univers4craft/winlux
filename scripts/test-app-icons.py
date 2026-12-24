@@ -62,7 +62,7 @@ shell_app = (project / "scripts/winlux-shell-app.sh").read_text(encoding="utf-8"
 modes = set()
 for line in re.findall(r"^    ([a-z0-9|]+)\)$", shell_app, re.M):
     modes.update(line.split("|"))
-modes.discard("editor")  # Mousepad : sa propre icône
+modes.discard("editor")  # renvoie au Bloc-notes (notepad)
 modes.add("regedit")
 for mode in sorted(modes):
     name = catalogue.SHELL_APP_ICONS.get(mode)
@@ -83,5 +83,11 @@ assert min(catalogue.ICON_SIZES) <= 16 and max(catalogue.ICON_SIZES) >= 48
 assert catalogue.theme_icon("computer", "Winlux-Sombre").startswith(str(theme / "Winlux-Sombre")) \
     or catalogue.theme_icon("computer", "Winlux-Sombre").startswith(str(theme / "Winlux"))
 assert catalogue.theme_icon("absente-introuvable") is None
+
+# Tuiles côte à côte dans Démarrer : icônes distinctes (#773).
+updates = (project / "integration/native/applications/winlux-updates.desktop").read_text(encoding="utf-8")
+assert "\nIcon=system-software-update\n" in updates and resolves("system-software-update"), "Mise à jour OS : icône propre"
+catalogs = (project / "scripts/winlux-store-catalogs.py").read_text(encoding="utf-8")
+assert '"Icon=winlux-store-catalog"' in catalogs and resolves("winlux-store-catalog"), "Flathub : icône propre"
 
 print(f"OK: {len(desktops)} .desktop, fenêtres GTK et .exe maison ont une icône Prisme")
