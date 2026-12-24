@@ -189,6 +189,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] wow32: DirectWrite for 32-bit programs, in four steps (factory, system fonts, families, fonts, files, streams and faces; factory 1 and 2 with the system font fallback and the program's text source; glyph run analysis with DWRITE_GLYPH_RUN widened; glyph outlines towards the program's geometry sink), each with headless checks in dwrite32.exe/dwrite64.exe; the Minecraft launcher no longer stops on DirectWrite.
+- [x] wow32: GetKeyboardLayoutList writes 4-byte HKLs for 32-bit programs (8 bytes overflowed Chromium's array and tripped its allocator's corruption check in the Minecraft launcher).
 - [x] Release CI: fastest Ubuntu mirror chosen before apt (Azure kept as fallback), and .deb files kept between runs with actions/cache (#1329)
 - [x] wow32: msvcrt.dll's unsuffixed _stat, _stati64, _findfirst and _findfirsti64 families use the 32-bit-time structures for 32-bit programs instead of overflowing them with the x64 forms (SuperTuxKart 32-bit) (#495).
 - [x] wow32: 32-bit OpenGL bridge. Every gl* function gets an x86 __stdcall entry point from our table generated from the public Khronos headers (scripts/gen-x86-gl-signatures.py, wow32/gl32.txt); wglGetProcAddress returns those entry points; shader source arrays, GLsync, mapped buffers, glGet*Pointerv and WGL extension strings have hand-written wrappers (#497).
