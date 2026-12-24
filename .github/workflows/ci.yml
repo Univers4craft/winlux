@@ -352,6 +352,9 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-report|')
         run: python3 -B scripts/test-report.py
 
+      - name: Vérifier que la fenêtre de signalement tient dans l'écran
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-report-hauteur.py
+
       - name: Vérifier l'envoi automatique des plantages (file, anonymisation, dédoublonnage)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-report-auto|')
         run: python3 -B scripts/test-report-auto.py
@@ -467,6 +470,9 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-redesign|')
         run: python3 -B scripts/test-taskbar-redesign.py
 
+      - name: Barre des tâches à gauche ou à droite (Windows + X, menu, notifications, Paramètres)
+        run: python3 -B scripts/test-barre-position.py
+
       - name: Vérifier les petits outils (pipette, premier plan, renommage en masse)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-small-tools|')
         run: python3 -B scripts/test-small-tools.py
@@ -489,6 +495,8 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-appearance-auto|')
         run: python3 -B scripts/test-appearance-auto.py
 
+      - name: Vérifier l'alignement de la barre propre à chaque compte
+        run: python3 -B scripts/test-alignement-compte.py
       - name: Vérifier la barre en taille « Petite » (heure et cloche entières)
         run: python3 -B scripts/test-barre-petite.py
 
@@ -630,6 +638,9 @@ jobs:
           python3 -B scripts/test-store-licence.py
           python3 -B scripts/test-store-installe-hors-boutique.py
           sh scripts/test-display.sh
+          python3 -B scripts/test-compositor-restart.py
+          python3 -B scripts/test-taskbar-restart.py
+          python3 -B scripts/test-display-single-owner.py
           sh scripts/test-touchpad.sh
           sh scripts/test-speak.sh
 
@@ -934,7 +945,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb xauth openbox wmctrl python3-gi gir1.2-gtk-3.0 \
             gir1.2-gdkpixbuf-2.0 fonts-dejavu-core libx11-6 libxft2 libcairo2 python3-gi-cairo \
-            dbus-x11 xfce4-panel xfce4-genmon-plugin xdotool x11-utils imagemagick python3-pil xterm python3-xlib
+            dbus-x11 xfce4-panel xfce4-genmon-plugin xdotool x11-utils imagemagick python3-pil xterm \
+            gir1.2-wnck-3.0 python3-xlib
 
       - name: Contraste du menu Démarrer, des panneaux et de l'horloge en thème clair et sombre
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-shell-contrast|')
@@ -984,6 +996,8 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-tray-overflow|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-tray-overflow.py
 
+      - name: Barre des tâches de Winlux sans xfce4-panel (positions, styles, masquage, zone de notification)
+        run: /usr/bin/python3 -B scripts/test-taskbar.py
       - name: Bureau de Winlux sans xfdesktop (fond, icônes, sélection, clavier, menus, glisser)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-desktop-shell|')
         run: /usr/bin/python3 -B scripts/test-desktop-shell.py

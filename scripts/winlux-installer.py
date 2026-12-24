@@ -644,7 +644,7 @@ TRANSLATIONS = {
         "progress_extracting": "Extraction de l'ISO...",
         "progress_copying": "Copie du système (peut prendre plusieurs minutes)...",
         "progress_kernel": "Installation du noyau et initramfs...",
-        "progress_grub": "Configuration du bootloader GRUB...",
+        "progress_grub": "Configuration du chargeur de démarrage GRUB...",
         "progress_account": "Configuration du compte utilisateur...",
         "progress_firstboot": "Configuration du premier démarrage...",
         "progress_sync": "Synchronisation et démontage...",
@@ -3211,6 +3211,28 @@ TIMEZONE_BY_LANGUAGE = {"fr": "Europe/Paris", "de": "Europe/Berlin", "es": "Euro
 ZONEINFO = "/usr/share/zoneinfo"
 
 
+def apply_live_timezone(zone, live_root="/run/winlux/live/lower", etc="/etc",
+                        zoneinfo="/usr/share/zoneinfo"):
+    """Live session: the clock follows the time zone picked in the installer (#1220)."""
+    path = os.path.join(zoneinfo, zone or "")
+    if not zone or not os.path.isdir(live_root) or not os.path.isfile(path):
+        return False
+    try:
+        tmp = os.path.join(etc, ".localtime.winlux")
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        os.symlink(path, tmp)
+        os.replace(tmp, os.path.join(etc, "localtime"))
+        with open(os.path.join(etc, "timezone"), "w") as f:
+            f.write(zone + "\n")
+    except OSError as error:
+        print("Fuseau de la session live non appliqué :", error, file=sys.stderr)
+        return False
+    os.environ["TZ"] = zone
+    time.tzset()
+    return True
+
+
 def default_timezone(language):
     """Fuseau proposé d'après la langue choisie (fr_FR → Europe/Paris)."""
     language = (language or "").split(".")[0]
@@ -4297,6 +4319,7 @@ class InstallerApp(Gtk.Application):
     def apply_time_choice(self):
         """En quittant la page Réseau : fuseau retenu, heure saisie appliquée."""
         self.config["timezone"] = self.tz_combo.get_active_id() or default_timezone(self.config.get("language"))
+        apply_live_timezone(self.config["timezone"])
         if self.time_manual.get_active():
             values = {key: int(button.get_value()) for key, button in self.time_spins.items()}
             try:
@@ -5970,10 +5993,14 @@ class InstallerApp(Gtk.Application):
                 "bios": False, "own_esp": False}
 
     def format_layout(self, layout):
+        # No discard while formatting: on an SD card, some eMMC and USB disks,
+        # erasing every block first takes far longer than mkfs's own limit
+        # (QEMU SD card: 0 of 8 million blocks after 5 minutes). The installed
+        # system does not trim either for now (no fstrim timer, #1219).
         if layout["format_esp"]:
             subprocess.run(["mkfs.fat", "-F32", "-n", "EFI", layout["esp"]], check=True, timeout=60)
         if layout["boot"]:
-            subprocess.run(["mkfs.ext4", "-F", "-L", "WINLUX_BOOT", layout["boot"]], check=True, timeout=120)
+            subprocess.run(["mkfs.ext4", "-F", "-E", "nodiscard", "-L", "WINLUX_BOOT", layout["boot"]], check=True, timeout=120)
         layout["root_fs"] = layout["root"]
         if self.config["luks_enabled"]:
             self.set_progress(0.14, tr("progress_luks_setup"))
@@ -5992,7 +6019,7 @@ class InstallerApp(Gtk.Application):
                 os.unlink(keyfile)
             self._luks_open = True
             layout["root_fs"] = f"/dev/mapper/{LUKS_NAME}"
-        subprocess.run(["mkfs.ext4", "-F", "-L", "WINLUX_ROOT", layout["root_fs"]], check=True, timeout=600)
+        subprocess.run(["mkfs.ext4", "-F", "-E", "nodiscard", "-L", "WINLUX_ROOT", layout["root_fs"]], check=True, timeout=600)
 
     def mount_target(self, layout, target):
         subprocess.run(["mount", layout["root_fs"], target], check=True, timeout=30)
