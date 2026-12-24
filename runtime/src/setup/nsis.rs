@@ -2970,7 +2970,7 @@ mod tests {
     fn system_call_structure_de_version() {
         let mut vars = vec![String::new(); 20];
         let mut stack = vec!["bas".to_string()];
-        let mut call = |c: &str, stack: &mut Vec<String>, vars: &mut Vec<String>| {
+        let call = |c: &str, stack: &mut Vec<String>, vars: &mut Vec<String>| {
             stack.push(c.to_string());
             let done = plugin_call_with("System.dll", "Call", stack, "fr", false, vars).unwrap();
             for (i, v) in done.vars {
