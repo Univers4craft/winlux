@@ -838,7 +838,11 @@ fn write_failure_frames(exception: &str, code: u32, detail: &str, frames: &[Stri
         entry.push_str(&format!("  detail={line}\n"));
     }
     for (i, frame) in frames.iter().enumerate() {
-        let frame: String = frame.chars().filter(|c| !c.is_control()).take(300).collect();
+        let frame: String = frame
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(300)
+            .collect();
         entry.push_str(&format!("  frame#{i} {frame}\n"));
     }
     use std::os::unix::fs::OpenOptionsExt;
