@@ -9152,7 +9152,11 @@ mod desktop_dc_tests {
     #[test]
     fn dc_du_bureau() {
         let desktop = get_desktop_window();
-        for hdc in [get_dc(desktop), get_window_dc(desktop), get_dc_ex(desktop, 0, 0)] {
+        for hdc in [
+            get_dc(desktop),
+            get_window_dc(desktop),
+            get_dc_ex(desktop, 0, 0),
+        ] {
             assert_ne!(hdc, 0);
             assert_eq!(unsafe { release_dc(desktop, hdc) }, 1);
         }
