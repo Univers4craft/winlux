@@ -1972,7 +1972,10 @@ mod tests {
         unsafe { write_ole_tls(teb.as_mut_ptr() as usize, block.as_mut_ptr(), 0x140) };
         let p = usize::from_le_bytes(teb[0x1758..0x1760].try_into().unwrap());
         assert_eq!(p, block.as_ptr() as usize);
-        assert_eq!(u32::from_le_bytes(block[0x14..0x18].try_into().unwrap()), 0x140);
+        assert_eq!(
+            u32::from_le_bytes(block[0x14..0x18].try_into().unwrap()),
+            0x140
+        );
     }
 
     #[test]
