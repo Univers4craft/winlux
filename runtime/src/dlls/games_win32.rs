@@ -154,50 +154,6 @@ unsafe extern "win64" fn CryptHashCertificate(
     *out_len = h.len() as u32;
     1
 }
-/// CM_Get_Device_ID_List_SizeA / W : liste vide (un seul NUL), pas d'arbre
-/// de périphériques Plug and Play (#1059).
-unsafe extern "win64" fn CM_Get_Device_ID_List_Size(
-    len: *mut u32,
-    _filter: usize,
-    _flags: u32,
-) -> u32 {
-    if len.is_null() {
-        return 0x1F; // CR_INVALID_POINTER
-    }
-    *len = 1;
-    0
-}
-/// CM_Get_Device_ID_ListA / W : la liste vide, un NUL final.
-unsafe extern "win64" fn CM_Get_Device_ID_ListA(
-    _filter: usize,
-    buf: *mut u8,
-    len: u32,
-    _flags: u32,
-) -> u32 {
-    if buf.is_null() || len == 0 {
-        return 0x1F;
-    }
-    *buf = 0;
-    0
-}
-unsafe extern "win64" fn CM_Get_Device_ID_ListW(
-    _filter: usize,
-    buf: *mut u16,
-    len: u32,
-    _flags: u32,
-) -> u32 {
-    if buf.is_null() || len == 0 {
-        return 0x1F;
-    }
-    *buf = 0;
-    0
-}
-/// SetupDiChangeState : un programme ne peut pas activer ni désactiver de
-/// périphérique (ERROR_ACCESS_DENIED).
-extern "win64" fn SetupDiChangeState() -> i32 {
-    set_error(5);
-    0
-}
 /// Identifiant du thread d'un handle : le thread courant pour le
 /// pseudo-handle, sinon celui qu'enregistre kernel32.
 extern "win64" fn GetThreadId(h: usize) -> u32 {
@@ -1033,11 +989,6 @@ pub fn setupapi_exports() -> Exports {
         "CM_Get_Parent" => fn cr_no_such_devnode, "CM_Get_Child" => fn cr_no_such_devnode, "CM_Get_Sibling" => fn cr_no_such_devnode,
         "CM_Locate_DevNodeA" => fn cr_no_such_devnode, "CM_Locate_DevNodeW" => fn cr_no_such_devnode,
         "CM_Get_DevNode_Status" => fn cr_no_such_devnode,
-        "CM_Get_Device_ID_List_SizeA" => fn CM_Get_Device_ID_List_Size,
-        "CM_Get_Device_ID_List_SizeW" => fn CM_Get_Device_ID_List_Size,
-        "CM_Get_Device_ID_ListA" => fn CM_Get_Device_ID_ListA,
-        "CM_Get_Device_ID_ListW" => fn CM_Get_Device_ID_ListW,
-        "SetupDiChangeState" => fn SetupDiChangeState,
     }
 }
 
@@ -2193,8 +2144,8 @@ mod rufus_tests {
         1
     }
 
-    /// #1059 : langue d'interface en LANGID puis en nom, liste de
-    /// périphériques vide, condensat SHA-1 par défaut.
+    /// #1059 : langue d'interface en LANGID puis en nom,
+    /// condensat SHA-1 par défaut (la liste de périphériques vient de devnodes).
     #[test]
     fn fonctions_de_rufus() {
         let mut got = String::new();
@@ -2204,15 +2155,6 @@ mod rufus_tests {
         assert!(got.bytes().all(|b| b.is_ascii_hexdigit()));
         assert_eq!(unsafe { EnumUILanguagesW(noter as usize, 0x8, p) }, 1);
         assert_eq!(got, crate::intl::locale::current().name);
-        let mut len = 0u32;
-        assert_eq!(unsafe { CM_Get_Device_ID_List_Size(&mut len, 0, 0) }, 0);
-        assert_eq!(len, 1);
-        let mut buf = [0xFFu8; 4];
-        assert_eq!(
-            unsafe { CM_Get_Device_ID_ListA(0, buf.as_mut_ptr(), 4, 0) },
-            0
-        );
-        assert_eq!(buf[0], 0);
         let mut n = 0u32;
         assert_eq!(
             unsafe {
