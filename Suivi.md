@@ -198,6 +198,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Threads: a thread started by Winlux itself (WinHTTP async worker, CLR) no longer takes the TEB inherited from its parent through GS, and never frees another thread's TEB; OpenTTD 15.3 no longer crashes while downloading its graphics on first run.
 - [x] wow32: CryptProtectData and CryptUnprotectData read and write the 8-byte x86 DATA_BLOB (the Minecraft launcher's browser engine crashed copying from address 0).
 - [x] Disques branchés : btrfs, XFS et F2FS reconnus et montés avec une lettre, comme ext4 ; quelques essais de démontage avant le passage en écriture (un btrfs restait en lecture seule une fois). Un btrfs réparti sur plusieurs disques, ou dont le fsid est déjà connu du noyau (copie du disque système), n'est pas monté. Rejoué en VM : clés btrfs (D:) et XFS (E:) montées en écriture (GitHub #3483).
 - [x] test-desktop-shell.py waits for the desktop to settle (20 s at most) before its 8 s idle CPU measurement, so a loaded runner no longer fails it (#1404)
