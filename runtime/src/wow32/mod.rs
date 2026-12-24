@@ -41,6 +41,7 @@ mod comdlg;
 mod crt;
 mod cxx;
 mod dispcall;
+mod dpapi;
 mod fiber;
 mod jobs;
 mod kernel;
@@ -57,8 +58,10 @@ pub fn virtual_query_ex32(process: u32, addr: u32, info: u32, len: u32) -> u32 {
     kernel::virtual_query_ex(process, addr, info, len)
 }
 mod layout;
+mod ntreg;
 mod opengl;
 mod seh;
+mod sspi;
 mod user;
 mod vulkan;
 mod wow64;
@@ -1579,8 +1582,16 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
     let n = crate::dlls::normalize(dll);
     let kernel = n == "kernel32" || n == "ntdll";
     let crt = n == "msvcrt" || n == "ucrtbase" || n.starts_with("msvcr");
+    if n == "crypt32" {
+        if let Some(f) = dpapi::override_for(func) {
+            return Some(f);
+        }
+    }
     if kernel {
         if let Some(f) = fiber::override_for(func) {
+            return Some(f);
+        }
+        if let Some(f) = ntreg::override_for(func) {
             return Some(f);
         }
     }
@@ -1765,6 +1776,7 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
                 .or_else(|| comdlg::override_for(&n, func))
                 .or_else(|| comctl::override_for(&n, func))
                 .or_else(|| vulkan::override_for(&n, func))
+                .or_else(|| sspi::override_for(&n, func))
                 .or_else(|| opengl::override_for(&n, func))
         }? {
             crt::Override::Data(addr) => return Some(addr),

@@ -750,6 +750,22 @@ unsafe extern "win64" fn load_menu_w(inst: usize, name: *const u16) -> usize {
     menu_from_template(std::slice::from_raw_parts(p, n)).unwrap_or(0)
 }
 
+/// LoadMenuA : même modèle que LoadMenuW, seul le nom de la ressource est
+/// en ANSI (CurrPorts, #1069).
+unsafe extern "win64" fn load_menu_a(inst: usize, name: *const u8) -> usize {
+    let h = crate::dlls::resource::find_resource_a(inst, name, 4 as *const u8);
+    if h == 0 {
+        set_last_error(ERROR_RESOURCE_TYPE_NOT_FOUND);
+        return 0;
+    }
+    let p = crate::dlls::resource::load_resource(inst, h) as *const u8;
+    let n = crate::dlls::resource::sizeof_resource(inst, h) as usize;
+    if p.is_null() || n < 4 {
+        return 0;
+    }
+    menu_from_template(std::slice::from_raw_parts(p, n)).unwrap_or(0)
+}
+
 unsafe extern "win64" fn load_menu_indirect_w(template: *const u8) -> usize {
     if template.is_null() {
         set_last_error(ERROR_INVALID_PARAMETER);
@@ -2172,6 +2188,9 @@ pub fn user32_exports() -> Exports {
         "LoadBitmapW" => fn load_bitmap_w,
         "LoadMenuW" => fn load_menu_w,
         "LoadMenuIndirectW" => fn load_menu_indirect_w,
+        "LoadMenuA" => fn load_menu_a,
+        // Le modèle de menu est le même en A et en W (chaînes Unicode).
+        "LoadMenuIndirectA" => fn load_menu_indirect_w,
     }
 }
 
@@ -2329,6 +2348,8 @@ pub fn shell32_exports() -> Exports {
         "SHGetSpecialFolderLocation" => fn sh_get_special_folder_location,
         "SHGetFileInfoW" => fn sh_get_file_info_w,
         "SHGetFileInfoA" => fn sh_get_file_info_a,
+        // Ancien nom sans suffixe, importé par de vieux programmes (#584).
+        "SHGetFileInfo" => fn sh_get_file_info_a,
         "ExtractIconExW" => fn extract_icon_ex_w,
         "SHFileOperationW" => fn sh_file_operation_w,
         "SHChangeNotify" => fn sh_change_notify,
@@ -2465,6 +2486,13 @@ mod tests {
 
     /// #1202 : tailles de SHFILEINFOA/W en x86 et en x64 (shellapi.h), et
     /// SHGetFileInfoA qui écrit le nom de type en ANSI à sa place.
+    /// #584 : l'ancien nom SHGetFileInfo sert la version ANSI.
+    #[test]
+    fn sh_get_file_info_ancien_nom_584() {
+        let ex = shell32_exports();
+        assert!(ex.contains_key("SHGetFileInfoA") && ex.contains_key("SHGetFileInfo"));
+    }
+
     #[test]
     fn sh_get_file_info_a_et_dispositions_1202() {
         let l = |icon_size, char_size| FileInfoLayout {
