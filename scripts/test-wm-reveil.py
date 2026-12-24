@@ -12,7 +12,7 @@ l'openbox d'Ubuntu 3.6.1-12ubuntu3 : 10 fenêtres bloquées sur 10.
 À chaque tour : Xvfb neuf, openbox avec le rc.xml de la session lancé avec
 winlux-wm-reveil comme dans les deux scripts de session, puis une fenêtre GTK
 affichée dès que _NET_SUPPORTING_WM_CHECK apparaît. Elle doit être gérée
-(_NET_CLIENT_LIST) en moins de 5 s, à chaque tour. Un tour témoin sans
+(_NET_CLIENT_LIST) en moins de 30 s (machine chargée), à chaque tour. Un tour témoin sans
 winlux-wm-reveil dit si le gestionnaire testé a encore le défaut.
 
     python3 scripts/test-wm-reveil.py        (openbox du PATH ; WINLUX_OPENBOX pour un autre)
@@ -22,6 +22,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 OPENBOX = os.environ.get("WINLUX_OPENBOX") or shutil.which("openbox") or ""
@@ -51,7 +52,9 @@ try:
             break
     w.show_all(); Gdk.flush()
     debut = time.monotonic()
-    while time.monotonic() - debut < 5:
+    # 30 s : sur une machine chargée, openbox met plusieurs secondes à finir
+    # de démarrer ; le défaut #3190 retient la fenêtre pour toujours.
+    while time.monotonic() - debut < 30:
         while Gtk.events_pending(): Gtk.main_iteration()
         if titre in subprocess.run(["wmctrl", "-l"], capture_output=True, text=True).stdout:
             print(f"gérée en {(time.monotonic() - debut) * 1000:.0f} ms"); sys.exit(0)
@@ -69,12 +72,21 @@ def tour(avec_reveil):
     xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(ecrit), "-screen", "0", "1024x600x24", "-nolisten", "tcp"],
                             pass_fds=(ecrit,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     os.close(ecrit)
-    ecran = os.read(lu, 16).decode().strip()
+    # Xvfb écrit le numéro puis le saut de ligne en deux fois, et s'arrête
+    # (« Cannot write display number to fd ») si le tube est déjà fermé :
+    # lire jusqu'au saut de ligne avant de le fermer.
+    lu_xvfb = b""
+    while not lu_xvfb.endswith(b"\n"):
+        morceau = os.read(lu, 16)
+        if not morceau:
+            break
+        lu_xvfb += morceau
+    ecran = lu_xvfb.decode().strip()
     os.close(lu)
     try:
         env = dict(os.environ, DISPLAY=f":{ecran}", NO_AT_BRIDGE="1")
         r = subprocess.run([sys.executable, "-c", SONDE, OPENBOX, TITRE, str(RC), str(REVEIL) if avec_reveil else ""],
-                           env=env, capture_output=True, text=True, timeout=60)
+                           env=env, capture_output=True, text=True, timeout=120)
         sortie = (r.stdout + r.stderr).strip().splitlines()
         return r.returncode == 0, sortie[-1] if sortie else str(r.returncode)
     finally:
