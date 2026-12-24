@@ -64,6 +64,22 @@ T = {
                        "no driver in Winlux: Settings > Hardware and drivers > \"Install complete drivers\" may bring one",
                        "ningún controlador en Winlux: Configuración > Hardware y controladores > «Instalar controladores completos» puede traer uno",
                        "kein Treiber in Winlux: Einstellungen > Hardware und Treiber > „Vollständige Treiber installieren“ kann einen bringen"),
+    "app_mtp": ("téléphone ou appareil photo : pas de pilote du noyau, mais la prise en charge MTP/PTP (gvfs) n'est pas installée",
+                "phone or camera: no kernel driver is needed, but MTP/PTP support (gvfs) is not installed",
+                "teléfono o cámara: no necesita controlador del núcleo, pero la compatibilidad MTP/PTP (gvfs) no está instalada",
+                "Telefon oder Kamera: kein Kerneltreiber nötig, aber die MTP/PTP-Unterstützung (gvfs) ist nicht installiert"),
+    "app_smartcard": ("lecteur de cartes à puce : pas de pilote du noyau, mais le service pcscd n'est pas installé",
+                      "smart card reader: no kernel driver is needed, but the pcscd service is not installed",
+                      "lector de tarjetas inteligentes: no necesita controlador del núcleo, pero el servicio pcscd no está instalado",
+                      "Chipkartenleser: kein Kerneltreiber nötig, aber der Dienst pcscd ist nicht installiert"),
+    "app_ipp_usb": ("imprimante IPP sur USB : pas de pilote du noyau, mais le service ipp-usb n'est pas installé",
+                    "IPP-over-USB printer: no kernel driver is needed, but the ipp-usb service is not installed",
+                    "impresora IPP sobre USB: no necesita controlador del núcleo, pero el servicio ipp-usb no está instalado",
+                    "IPP-über-USB-Drucker: kein Kerneltreiber nötig, aber der Dienst ipp-usb ist nicht installiert"),
+    "app_fingerprint": ("lecteur d'empreintes : pas de pilote du noyau ; Paramètres > Matériel et pilotes > « Lecteur d'empreintes digitales » l'installe",
+                        "fingerprint reader: no kernel driver is needed; Settings > Hardware and drivers > \"Fingerprint reader\" installs it",
+                        "lector de huellas: no necesita controlador del núcleo; Configuración > Hardware y controladores > «Lector de huellas» lo instala",
+                        "Fingerabdruckleser: kein Kerneltreiber nötig; Einstellungen > Hardware und Treiber > „Fingerabdruckleser“ installiert ihn"),
     "no_driver": ("aucun pilote dans le noyau Linux : non pris en charge", "no driver in the Linux kernel: not supported",
                   "ningún controlador en el núcleo Linux: no compatible", "kein Treiber im Linux-Kernel: nicht unterstützt"),
     "firmware": ("Firmwares manquants", "Missing firmware", "Firmware que falta", "Fehlende Firmware"),
@@ -261,6 +277,7 @@ def usb_devices():
         devices.append({"bus": "usb", "slot": device.name, "class": read(interfaces[0] / "bInterfaceClass"), "id": ident,
                         "name": name, "driver": ",".join(sorted(set(filter(None, drivers)))),
                         "modalias": read(unbound[0] / "modalias") if unbound else "",
+                        "interfaces": [(read(i / "bInterfaceClass"), read(i / "bInterfaceProtocol")) for i in unbound],
                         "partial": bool(unbound) and len(unbound) < len(interfaces)})
     return devices
 
@@ -279,6 +296,39 @@ def acpi_bus_devices(bus):
     return devices
 
 
+# Appareils USB qu'aucun pilote du noyau ne prend : une application les sert
+# directement par libusb. (clé, nom affiché, fichiers dont l'un suffit.)
+USB_APPS = {
+    "mtp": ("gvfs (MTP/PTP)", ("/usr/libexec/gvfsd-mtp", "/usr/lib/gvfs/gvfsd-mtp", "/usr/libexec/gvfsd-gphoto2")),
+    "smartcard": ("pcscd", ("/usr/sbin/pcscd",)),
+    "ipp_usb": ("ipp-usb", ("/usr/sbin/ipp-usb",)),
+    "fingerprint": ("fprintd", ("/usr/libexec/fprintd", "/usr/lib/fprintd/fprintd")),
+    "dfu": ("fwupd", ()),
+}
+
+
+def usb_app(dev):
+    """Clé de USB_APPS quand toutes les interfaces libres de l'appareil
+    reviennent à une application : téléphone ou appareil photo (classe 06),
+    lecteur de cartes à puce (0b), imprimante IPP sur USB (07, protocole 04),
+    micrologiciel (DFU, fe), lecteur d'empreintes (ff, fabricants connus)."""
+    interfaces = dev.get("interfaces") or []
+    if dev["bus"] != "usb" or not interfaces:
+        return None
+    classes = {c for c, _ in interfaces}
+    if classes == {"06"}:
+        return "mtp"
+    if classes == {"0b"}:
+        return "smartcard"
+    if all(c == "07" and p == "04" for c, p in interfaces):
+        return "ipp_usb"
+    if classes == {"fe"}:
+        return "dfu"
+    if classes == {"ff"} and dev["id"].split(":")[0] in FINGERPRINT_VENDORS:
+        return "fingerprint"
+    return None
+
+
 def unsupported(devices, aliases):
     full = full_modules_installed()
     problems = []
@@ -289,6 +339,14 @@ def unsupported(devices, aliases):
             continue
         if dev.get("partial"):
             continue  # une interface secondaire sans pilote (ex. DFU) ne gêne pas
+        app = usb_app(dev)
+        if app:
+            label, files = USB_APPS[app]
+            if not files or have_file(*files):
+                dev["driver"] = label  # servi par l'application : pas un problème
+            else:
+                problems.append(dict(dev, module="", app=app, reason=t("app_" + app)))
+            continue
         module = module_for(dev["modalias"], aliases)
         if module:
             reason = t("not_loaded", module)
@@ -529,7 +587,7 @@ def recommend(prof, pci, usb, problems):
         if gpu in VAAPI_FILES and not have_file(f"/usr/lib/x86_64-linux-gnu/dri/{VAAPI_FILES[gpu]}"):
             items.append("vaapi")
             break
-    if any(not p["module"] for p in problems) and not full_modules_installed():
+    if any(not p["module"] and not p.get("app") for p in problems) and not full_modules_installed():
         items.append("modules")
     if not have_file("/usr/bin/fwupdtool", "/usr/libexec/fwupd/fwupdtool"):
         items.append("fwupd")
