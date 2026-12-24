@@ -141,6 +141,10 @@ if test -x /usr/bin/winlux-wm-reveil; then (/usr/bin/winlux-wm-reveil "$wm_pid" 
 # Son (#115) : PipeWire du compte, un flux par programme (volume par appli).
 if test -x /usr/bin/pipewire && test -x /usr/bin/wireplumber && ! pgrep -u "$uid" -x pipewire >/dev/null 2>&1; then
     start pipewire.log /usr/bin/pipewire
+    # Socket de PipeWire attendu avant WirePlumber, sinon il s'arrête et le
+    # compte n'a plus aucune carte son (Forgejo #191). 5 s au plus.
+    waited=0
+    while ! test -S "$XDG_RUNTIME_DIR/pipewire-0" && test "$waited" -lt 50; do sleep 0.1; waited=$((waited + 1)); done
     start wireplumber.log /usr/bin/wireplumber
     if test -x /usr/bin/pipewire-pulse; then start pipewire-pulse.log /usr/bin/pipewire-pulse; fi
 fi
