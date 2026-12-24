@@ -383,7 +383,7 @@ pub extern "win64" fn update_proc_thread_attribute(
     use crate::dlls::kernel32_node as node;
     let (value, size) = if attr as usize == node::PROC_THREAD_ATTRIBUTE_HANDLE_LIST
         && value != 0
-        && size % 4 == 0
+        && size.is_multiple_of(4)
         && size <= 4 * 4096
     {
         let wide: Vec<usize> = (0..size as usize / 4)
