@@ -7343,9 +7343,10 @@ unsafe fn create_process_common(
     }
     if !host_path.exists()
         && (crate::registry::cli::is_reg(&host_path)
-            || crate::registry::cli::is_regedit(&host_path))
+            || crate::registry::cli::is_regedit(&host_path)
+            || crate::cmd::is_cmd(&host_path))
     {
-        // reg.exe et regedit.exe sont intégrés au runtime eux aussi.
+        // reg.exe, regedit.exe et cmd.exe sont intégrés au runtime eux aussi.
         let name = host_path
             .file_name()
             .map(|n| n.to_string_lossy().to_lowercase())
