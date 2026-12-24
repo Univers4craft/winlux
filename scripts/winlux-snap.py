@@ -425,7 +425,7 @@ def other_windows(exclude, desktop=None):
         if "NORMAL" not in kind and "_NET_WM_WINDOW_TYPE" in kind and "not found" not in kind: continue
         if "_NET_WM_STATE_HIDDEN" in _run(["xprop", "-id", window, "_NET_WM_STATE"]): continue
         title = parts[3] if len(parts) > 3 else ""
-        if title in ("xfce4-panel", "Bureau", "Desktop", "xfdesktop"): continue
+        if title in ("Bureau", "Desktop"): continue
         found.append((window, title))
     return found
 
