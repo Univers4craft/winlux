@@ -93,6 +93,9 @@ fabricants de claviers, souris et casques à éclairage (Corsair, Razer, ASUS,
 MSI, HyperX, Cooler Master, Roccat, Turtle Beach, Glorious, Wooting, NZXT,
 ITE), et pour eux seulement : aucune règle générique, `/dev/bus/usb` et
 `/dev/uhid` restent fermés aux comptes.
+Sur l'ISO, ces règles sont installées dans `/usr/lib/udev/rules.d`, que les
+mises à jour livrent : dans `/etc`, un système installé avant leur ajout ne
+les recevait jamais (#396).
 
 Depuis #1523, `hid.dll` sert aussi les logiciels de matériel (éclairage,
 souris, claviers, casques) et hidapi :
