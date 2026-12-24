@@ -2495,11 +2495,12 @@ class ExtraPages:
         self.actions(box, [(_t("Explorateur"), lambda: self.execute("desktop-icon-explorer")),
                            (_t("Documents"), lambda: self.execute("desktop-icon-documents"))])
         self.hint(_t("Les raccourcis ajoutés se retirent d’un clic droit. Un clic droit sur une application du menu Démarrer crée aussi son raccourci."), box)
-        if have("xfdesktop"):
-            # xfdesktop range toujours les icônes sur une grille, comme
-            # « Aligner les icônes sur la grille » de Windows : seul le
-            # rangement automatique est proposé.
-            self.actions(box, [(_t("Réorganiser les icônes"), lambda: self.spawn(["xfdesktop", "--arrange"]))])
+        # Les icônes restent sur une grille : seul le rangement automatique
+        # est proposé (bureau de Winlux, #799 ; xfdesktop sur une ancienne image).
+        arrange = ["winlux-desktop-shell", "--arrange"] if have("winlux-desktop-shell") else \
+            ["xfdesktop", "--arrange"] if have("xfdesktop") else None
+        if arrange:
+            self.actions(box, [(_t("Réorganiser les icônes"), lambda: self.spawn(arrange))])
 
     def tray_icon_settings(self):
         """Icônes cachées derrière la flèche, à côté du réseau : une par

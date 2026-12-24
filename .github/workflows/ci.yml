@@ -995,6 +995,7 @@ jobs:
 
       - name: Barre des tâches de Winlux sans xfce4-panel (positions, styles, masquage, zone de notification)
         run: /usr/bin/python3 -B scripts/test-taskbar.py
+
       - name: Bureau de Winlux sans xfdesktop (fond, icônes, sélection, clavier, menus, glisser)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-desktop-shell|')
         run: /usr/bin/python3 -B scripts/test-desktop-shell.py
