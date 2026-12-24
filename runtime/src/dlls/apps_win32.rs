@@ -2660,7 +2660,10 @@ mod tests {
         let top = crate::dlls::menus::items(m).unwrap();
         assert_eq!(top[0].id, 500);
         assert_ne!(top[0].submenu, 0);
-        assert_eq!(crate::dlls::menus::items(top[0].submenu).unwrap()[0].id, 501);
+        assert_eq!(
+            crate::dlls::menus::items(top[0].submenu).unwrap()[0].id,
+            501
+        );
     }
 
     #[test]
