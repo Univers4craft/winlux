@@ -376,6 +376,15 @@ pub fn api_trace(dll: &str, func: &str, target: usize) -> usize {
     let target = stack_scrub(dll, func, target);
     // Valeur rendue et dernière erreur (#2167), sous la trace d'entrée.
     let target = api_ret(dll, func, target);
+    api_trace_entry(dll, func, target)
+}
+
+/// Pont qui note l'entrée dans `dll!func` au journal d'API, puis saute à
+/// `target` avec ses registres et sa pile intacts. Sert aussi aux
+/// versions 32 bits propres de wow32 (`override_stub`), qui ne passent pas
+/// par `api_trace` : sans lui, CreateProcessW ou UpdateProcThreadAttribute
+/// d'un programme x86 n'apparaissaient pas dans la trace.
+pub fn api_trace_entry(dll: &str, func: &str, target: usize) -> usize {
     let Some(filter) = api_trace_filter() else {
         return target;
     };
@@ -390,10 +399,18 @@ pub fn api_trace(dll: &str, func: &str, target: usize) -> usize {
     if !is_executable(target) {
         return target;
     }
-    static CACHE: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
-    if let Some(&(_, t)) = CACHE.lock().unwrap().iter().find(|(a, _)| *a == target) {
-        return t;
+    // Un pont par fonction et par nom : les versions x86 brutes de user.rs
+    // partagent une même fonction 64 bits (GetMessage et PeekMessage).
+    static CACHE: Mutex<Vec<(usize, String, usize)>> = Mutex::new(Vec::new());
+    if let Some((_, _, t)) = CACHE
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(a, l, _)| *a == target && *l == label)
+    {
+        return *t;
     }
+    let key = label.clone();
     let info = Box::into_raw(Box::new(Traced { label })) as u64;
     let mut c: Vec<u8> = Vec::with_capacity(128);
     // push rcx; push rdx; push r8; push r9; sub rsp, 0x68
@@ -418,7 +435,7 @@ pub fn api_trace(dll: &str, func: &str, target: usize) -> usize {
     c.extend_from_slice(&(target as u64).to_le_bytes());
     c.extend_from_slice(&[0xFF, 0xE0]);
     let t = alloc_code(&c);
-    CACHE.lock().unwrap().push((target, t));
+    CACHE.lock().unwrap().push((target, key, t));
     t
 }
 
