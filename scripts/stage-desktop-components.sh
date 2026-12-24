@@ -116,6 +116,21 @@ while IFS= read -r type; do
     grep -q "^$type=" "$mimeapps" && continue
     sed -i "/^\[Default Applications\]/a $type=winlux-explorer.desktop;" "$mimeapps"
 done
+# Textes et images : Bloc-notes et Visionneuse d'images de Winlux (Mousepad
+# et Ristretto retirés, #799). Un choix de l'utilisateur reste prioritaire.
+# Aussi dans la liste propre à XFCE, lue avant tant que la session s'annonce XFCE.
+for list in "$mimeapps" "$stage/etc/xdg/xfce-mimeapps.list" "$stage/usr/share/applications/xfce-mimeapps.list"; do
+    test -f "$list" || continue
+    grep -q '^\[Default Applications\]' "$list" || printf '[Default Applications]\n' >>"$list"
+    for handler in winlux-notepad winlux-photos; do
+        sed -n 's/^MimeType=//p' "$project/integration/native/applications/$handler.desktop" | tr ';' '\n' |
+        while IFS= read -r type; do
+            test -n "$type" || continue
+            sed -i "/^$(printf '%s' "$type" | sed 's@[/.+]@\\&@g')=/d" "$list"
+            sed -i "/^\[Default Applications\]/a $type=$handler.desktop;" "$list"
+        done
+    done
+done
 # Dossiers : toujours l'Explorateur (xdg-open, GIO, liens des navigateurs et
 # des .exe), y compris dans la liste propre à XFCE, qui passe avant.
 for list in "$mimeapps" "$stage/etc/xdg/xfce-mimeapps.list" "$stage/usr/share/applications/xfce-mimeapps.list"; do
