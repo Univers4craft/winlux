@@ -652,6 +652,32 @@ fn wow64_redirect(comps: &mut [String]) {
     }
 }
 
+/// `C:\Windows\System32\drivers\etc` : le dossier des fichiers réseau
+/// (hosts, services, protocol, networks), toujours présent sous Windows.
+/// Il désigne `/etc` de Linux, où vivent les mêmes fichiers. Sans lui,
+/// Chromium (VSCodium) surveillait, faute de hosts, le premier ancêtre
+/// existant, `C:\` = tout le dossier personnel, et tournait sans fin à
+/// chaque écriture (#634).
+fn network_etc(comps: &[String]) -> Option<PathBuf> {
+    let head = ["Windows", "System32", "drivers", "etc"];
+    if comps.len() < head.len()
+        || !comps
+            .iter()
+            .zip(head)
+            .all(|(c, h)| c.eq_ignore_ascii_case(h))
+    {
+        return None;
+    }
+    let mut p = PathBuf::from("/etc");
+    for c in &comps[head.len()..] {
+        if c == ".." {
+            return None;
+        }
+        p.push(linux_name(c));
+    }
+    Some(p)
+}
+
 fn to_linux_inner(w: &str, archives: bool) -> PathBuf {
     if w.trim_end_matches('\0').is_empty() {
         return PathBuf::new();
@@ -664,6 +690,9 @@ fn to_linux_inner(w: &str, archives: bool) -> PathBuf {
     };
     if on_c {
         wow64_redirect(&mut wp.comps);
+        if let Some(etc) = network_etc(&wp.comps) {
+            return etc;
+        }
     }
     let (base, segs, used): (Option<PathBuf>, Vec<String>, usize) = match &wp.root {
         Root::Device(d) => return PathBuf::from(d),
