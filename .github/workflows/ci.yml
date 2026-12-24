@@ -357,6 +357,8 @@ jobs:
 
       - name: Vérifier que la fenêtre de signalement tient dans l'écran
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-report-hauteur.py
+      - name: Vérifier qu'une seule fenêtre de rapport s'ouvre quand plusieurs programmes plantent
+        run: python3 -B scripts/test-report-one-window.py
 
       - name: Vérifier l'envoi automatique des plantages (file, anonymisation, dédoublonnage)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-report-auto|')

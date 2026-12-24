@@ -922,6 +922,11 @@ fn watch_key(key: usize, event: usize) -> bool {
 /// RegNotifyChangeKeyValue : prévient quand une appli modifie le registre.
 /// Le suivi porte sur tout le fichier partagé (plus large que la clé
 /// demandée, ce qui est permis : l'appli relit alors ses valeurs).
+/// Vrai si `handle` désigne une clé ouverte (NtNotifyChangeKey, ntdll).
+pub(crate) fn key_handle_valid(handle: usize) -> bool {
+    reg::handle_path(handle).is_ok()
+}
+
 pub unsafe extern "win64" fn reg_notify_change_key_value(
     handle: usize,
     _subtree: i32,

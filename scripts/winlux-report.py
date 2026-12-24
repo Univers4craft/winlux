@@ -2087,6 +2087,32 @@ def save_report(title, body):
     return path
 
 
+_window_lock = None
+
+
+def hold_window():
+    """Une seule fenêtre « Signaler un problème » ouverte à la fois par
+    compte (#243). Le verrou vit autant que la fenêtre : le noyau le rend
+    quand elle se ferme, même sur un arrêt brutal. Faux si une autre fenêtre
+    le tient déjà ; vrai aussi quand le verrou ne peut pas être créé (une
+    boîte de trop vaut mieux qu'aucune)."""
+    global _window_lock
+    import fcntl
+    try:
+        JOURNAL.mkdir(parents=True, exist_ok=True)
+        fd = os.open(JOURNAL / "report-window.lock",
+                     os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError:
+        return True
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return False
+    _window_lock = fd
+    return True
+
+
 def mark_offered(crash):
     """Une seule proposition par plantage, même si le bureau et le lanceur
     réagissent tous les deux."""
@@ -3248,6 +3274,11 @@ def main(argv):
                 return 4
             if not mark_offered(crash):
                 return 0
+            # Plusieurs programmes plantés en même temps (manque de mémoire) :
+            # une seule fenêtre, les autres plantages restent dans le journal
+            # (Observateur d'événements, Paramètres › Dernier plantage).
+            if not hold_window():
+                return 0
     report = Report(crash, option("--component"), system=system)
     if "--attach" in args:
         wanted = (option("--attach", "") or "").split(",")
@@ -3259,6 +3290,7 @@ def main(argv):
         print()
         print(report.body("", redacted))
         return 0
+    hold_window()
     gui(report, conf)
     return 0
 

@@ -750,6 +750,22 @@ unsafe extern "win64" fn load_menu_w(inst: usize, name: *const u16) -> usize {
     menu_from_template(std::slice::from_raw_parts(p, n)).unwrap_or(0)
 }
 
+/// LoadMenuA : même modèle que LoadMenuW, seul le nom de la ressource est
+/// en ANSI (CurrPorts, #1069).
+unsafe extern "win64" fn load_menu_a(inst: usize, name: *const u8) -> usize {
+    let h = crate::dlls::resource::find_resource_a(inst, name, 4 as *const u8);
+    if h == 0 {
+        set_last_error(ERROR_RESOURCE_TYPE_NOT_FOUND);
+        return 0;
+    }
+    let p = crate::dlls::resource::load_resource(inst, h) as *const u8;
+    let n = crate::dlls::resource::sizeof_resource(inst, h) as usize;
+    if p.is_null() || n < 4 {
+        return 0;
+    }
+    menu_from_template(std::slice::from_raw_parts(p, n)).unwrap_or(0)
+}
+
 unsafe extern "win64" fn load_menu_indirect_w(template: *const u8) -> usize {
     if template.is_null() {
         set_last_error(ERROR_INVALID_PARAMETER);
@@ -2172,6 +2188,9 @@ pub fn user32_exports() -> Exports {
         "LoadBitmapW" => fn load_bitmap_w,
         "LoadMenuW" => fn load_menu_w,
         "LoadMenuIndirectW" => fn load_menu_indirect_w,
+        "LoadMenuA" => fn load_menu_a,
+        // Le modèle de menu est le même en A et en W (chaînes Unicode).
+        "LoadMenuIndirectA" => fn load_menu_indirect_w,
     }
 }
 
@@ -2818,7 +2837,18 @@ mod tests {
         unsafe extern "win64" fn once(_id: u32, _m: u32, _u: usize, _a: usize, _b: usize) {
             HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
-        let fils = || std::fs::read_dir("/proc/self/task").map_or(0, |d| d.count());
+        // Seuls les fils du minuteur comptent : les autres tests lancent les
+        // leurs en même temps (#1410). Le nom est tronqué à 15 octets.
+        let fils = || {
+            std::fs::read_dir("/proc/self/task").map_or(0, |d| {
+                d.filter_map(Result::ok)
+                    .filter(|t| {
+                        std::fs::read_to_string(t.path().join("comm"))
+                            .is_ok_and(|c| c.trim_end() == "winlux-mm-timer")
+                    })
+                    .count()
+            })
+        };
         let cb: TimeCallback = once;
         // Premier minuteur : démarre le fil partagé.
         unsafe { assert_ne!(time_set_event(1, 1, cb as usize, 0, 0), 0) };
@@ -2827,7 +2857,7 @@ mod tests {
         let mut ids = Vec::new();
         for _ in 0..200 {
             ids.push(unsafe { time_set_event(1, 1, cb as usize, 0, 0) });
-            assert!(fils() <= avant + 2, "un fil par minuteur");
+            assert!(fils() <= avant.max(1), "un fil par minuteur");
         }
         let t0 = std::time::Instant::now();
         while HITS.load(std::sync::atomic::Ordering::SeqCst) < 201 {

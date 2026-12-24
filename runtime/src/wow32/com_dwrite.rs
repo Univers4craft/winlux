@@ -485,6 +485,365 @@ pub(super) static IDWRITENUMBERSUBSTITUTION: Iface = Iface {
     methods: &[],
 };
 
+// --- Étape 3 : IDWriteFactory3, jeux de polices (dwrite_3.h) -----------------
+// Le moteur du lanceur demande IDWriteFactory3 juste après la fabrique de
+// base ; sans elle il suit un pointeur nul. Toutes les interfaces que ses
+// méthodes rendent sont décrites ici, dans l'ordre de dwrite_3.h.
+
+pub(super) static IDWRITEFACTORY3: Iface = Iface {
+    name: "IDWriteFactory3",
+    iid: dw(
+        0x9a1b41c3,
+        0xd3bb,
+        0x466a,
+        [0x87, 0xfc, 0xfe, 0x67, 0x55, 0x6a, 0x3b, 0x65],
+    ),
+    parent: Some(&IDWRITEFACTORY2),
+    methods: &[
+        // CreateGlyphRunAnalysis(run, transform, DWRITE_RENDERING_MODE1,
+        // measuringMode, gridFitMode, antialiasMode, x, y, analysis)
+        m(&[
+            GlyphRunIn,
+            I,
+            I,
+            I,
+            I,
+            I,
+            I,
+            I,
+            Out(&IDWRITEGLYPHRUNANALYSIS),
+        ]),
+        // CreateCustomRenderingParams (quatre FLOAT, géométrie, mode, grille)
+        m(&[I, I, I, I, I, I, I, Out(&IDWRITERENDERINGPARAMS3)]),
+        // CreateFontFaceReference(fontFile, faceIndex, simulations, ref)
+        m(&[In(&IDWRITEFONTFILE), I, I, Out(&IDWRITEFONTFACEREFERENCE)]),
+        // CreateFontFaceReference(filePath, FILETIME const*, faceIndex,
+        // simulations, ref) : FILETIME a la même disposition en x86.
+        m(&[I, I, I, I, Out(&IDWRITEFONTFACEREFERENCE)]),
+        m(&[Out(&IDWRITEFONTSET)]),        // GetSystemFontSet
+        m(&[Out(&IDWRITEFONTSETBUILDER)]), // CreateFontSetBuilder
+        // CreateFontCollectionFromFontSet
+        m(&[In(&IDWRITEFONTSET), Out(&IDWRITEFONTCOLLECTION1)]),
+        // GetSystemFontCollection(includeDownloadable, collection, checkForUpdates)
+        m(&[I, Out(&IDWRITEFONTCOLLECTION1), I]),
+        m(&[Out(&IDWRITEFONTDOWNLOADQUEUE)]), // GetFontDownloadQueue
+    ],
+};
+
+pub(super) static IDWRITERENDERINGPARAMS3: Iface = Iface {
+    name: "IDWriteRenderingParams3",
+    iid: dw(
+        0xb7924baa,
+        0x391b,
+        0x412a,
+        [0x8c, 0x5c, 0xe4, 0x4c, 0xc2, 0xd8, 0x67, 0xdc],
+    ),
+    parent: Some(&IDWRITERENDERINGPARAMS2),
+    methods: &[
+        m(&[]), // GetRenderingMode1
+    ],
+};
+
+/// Jeu de polices. Les DWRITE_FONT_PROPERTY (identifiant et deux
+/// WCHAR const*) font 12 octets en x86 et 24 en x64 : `FontProps1` et
+/// `FontPropsNext` les recopient.
+pub(super) static IDWRITEFONTSET: Iface = Iface {
+    name: "IDWriteFontSet",
+    iid: dw(
+        0x53585141,
+        0xd9f8,
+        0x4095,
+        [0x83, 0x21, 0xd7, 0x3c, 0xf6, 0xbd, 0x11, 0x6b],
+    ),
+    parent: Some(&IUNKNOWN),
+    methods: &[
+        m(&[]),                                    // GetFontCount
+        m(&[I, Out(&IDWRITEFONTFACEREFERENCE)]),   // GetFontFaceReference
+        m(&[In(&IDWRITEFONTFACEREFERENCE), I, I]), // FindFontFaceReference
+        m(&[In(&IDWRITEFONTFACE), I, I]),          // FindFontFace
+        m(&[I, Out(&IDWRITESTRINGLIST)]),          // GetPropertyValues(id, values)
+        m(&[I, I, Out(&IDWRITESTRINGLIST)]),       // GetPropertyValues(id, locales, values)
+        // GetPropertyValues(listIndex, id, exists, values)
+        m(&[I, I, I, Out(&IDWRITELOCALIZEDSTRINGS)]),
+        m(&[FontProps1, I]), // GetPropertyOccurrenceCount
+        // GetMatchingFonts(familyName, weight, stretch, style, filteredSet)
+        m(&[I, I, I, I, Out(&IDWRITEFONTSET)]),
+        // GetMatchingFonts(properties, propertyCount, filteredSet)
+        m(&[FontPropsNext, I, Out(&IDWRITEFONTSET)]),
+    ],
+};
+
+pub(super) static IDWRITESTRINGLIST: Iface = Iface {
+    name: "IDWriteStringList",
+    iid: dw(
+        0xcfee3140,
+        0x1157,
+        0x47ca,
+        [0x8b, 0x85, 0x31, 0xbf, 0xcf, 0x3f, 0x2d, 0x0e],
+    ),
+    parent: Some(&IUNKNOWN),
+    methods: &[
+        m(&[]),        // GetCount
+        m(&[I, I]),    // GetLocaleNameLength
+        m(&[I, I, I]), // GetLocaleName
+        m(&[I, I]),    // GetStringLength
+        m(&[I, I, I]), // GetString
+    ],
+};
+
+/// Les UINT64 rendus (GetLocalFileSize, GetFileSize) reviennent au code x86
+/// dans EDX:EAX, comme le fait la passerelle pour toute valeur rendue.
+pub(super) static IDWRITEFONTFACEREFERENCE: Iface = Iface {
+    name: "IDWriteFontFaceReference",
+    iid: dw(
+        0x5e7fa7ca,
+        0xdde3,
+        0x424c,
+        [0x89, 0xf0, 0x9f, 0xcd, 0x6f, 0xed, 0x58, 0xcd],
+    ),
+    parent: Some(&IUNKNOWN),
+    methods: &[
+        m(&[Out(&IDWRITEFONTFACE3)]),        // CreateFontFace
+        m(&[I, Out(&IDWRITEFONTFACE3)]),     // CreateFontFaceWithSimulations
+        m(&[In(&IDWRITEFONTFACEREFERENCE)]), // Equals
+        m(&[]),                              // GetFontFaceIndex
+        m(&[]),                              // GetSimulations
+        m(&[Out(&IDWRITEFONTFILE)]),         // GetFontFile
+        m(&[]),                              // GetLocalFileSize (UINT64)
+        m(&[]),                              // GetFileSize (UINT64)
+        m(&[I]),                             // GetFileTime
+        m(&[]),                              // GetLocality
+        m(&[]),                              // EnqueueFontDownloadRequest
+        m(&[I, I]),                          // EnqueueCharacterDownloadRequest
+        m(&[I, I]),                          // EnqueueGlyphDownloadRequest
+        m(&[Q, Q]),                          // EnqueueFileFragmentDownloadRequest
+    ],
+};
+
+pub(super) static IDWRITEFONTSETBUILDER: Iface = Iface {
+    name: "IDWriteFontSetBuilder",
+    iid: dw(
+        0x2f642afe,
+        0x9c68,
+        0x4f40,
+        [0xb8, 0xbe, 0x45, 0x74, 0x01, 0xaf, 0xcb, 0x3d],
+    ),
+    parent: Some(&IUNKNOWN),
+    methods: &[
+        // AddFontFaceReference(ref, properties, propertyCount)
+        m(&[In(&IDWRITEFONTFACEREFERENCE), FontPropsNext, I]),
+        m(&[In(&IDWRITEFONTFACEREFERENCE)]), // AddFontFaceReference(ref)
+        m(&[In(&IDWRITEFONTSET)]),           // AddFontSet
+        m(&[Out(&IDWRITEFONTSET)]),          // CreateFontSet
+    ],
+};
+
+pub(super) static IDWRITEFONTDOWNLOADQUEUE: Iface = Iface {
+    name: "IDWriteFontDownloadQueue",
+    iid: dw(
+        0xb71e6052,
+        0x5aea,
+        0x4fa3,
+        [0x83, 0x2e, 0xf6, 0x0d, 0x43, 0x1f, 0x7e, 0x91],
+    ),
+    parent: Some(&IUNKNOWN),
+    methods: &[
+        m(&[In(&IDWRITEFONTDOWNLOADLISTENER), I]), // AddListener
+        m(&[I]),                                   // RemoveListener
+        m(&[]),                                    // IsEmpty
+        m(&[In(&IUNKNOWN)]),                       // BeginDownload
+        m(&[]),                                    // CancelDownload
+        m(&[]),                                    // GetGenerationCount (UINT64)
+    ],
+};
+
+/// Écouteur écrit par le programme, prévenu à la fin d'un téléchargement.
+pub(super) static IDWRITEFONTDOWNLOADLISTENER: Iface = Iface {
+    name: "IDWriteFontDownloadListener",
+    iid: dw(
+        0xb06fe5b9,
+        0x43ec,
+        0x4393,
+        [0x88, 0x1b, 0xdb, 0xe4, 0xdc, 0x72, 0xfd, 0xa7],
+    ),
+    parent: Some(&IUNKNOWN),
+    methods: &[
+        // DownloadCompleted(queue, context, downloadResult)
+        m(&[In(&IDWRITEFONTDOWNLOADQUEUE), In(&IUNKNOWN), I]),
+    ],
+};
+
+pub(super) static IDWRITEFONTCOLLECTION1: Iface = Iface {
+    name: "IDWriteFontCollection1",
+    iid: dw(
+        0x53585141,
+        0xd9f8,
+        0x4095,
+        [0x83, 0x21, 0xd7, 0x3c, 0xf6, 0xbd, 0x11, 0x6c],
+    ),
+    parent: Some(&IDWRITEFONTCOLLECTION),
+    methods: &[
+        m(&[Out(&IDWRITEFONTSET)]),        // GetFontSet
+        m(&[I, Out(&IDWRITEFONTFAMILY1)]), // GetFontFamily
+    ],
+};
+
+pub(super) static IDWRITEFONTFAMILY1: Iface = Iface {
+    name: "IDWriteFontFamily1",
+    iid: dw(
+        0xda20d8ef,
+        0x812a,
+        0x4c43,
+        [0x98, 0x02, 0x62, 0xec, 0x4a, 0xbd, 0x7a, 0xdf],
+    ),
+    parent: Some(&IDWRITEFONTFAMILY),
+    methods: &[
+        m(&[I]),                                 // GetFontLocality
+        m(&[I, Out(&IDWRITEFONT3)]),             // GetFont
+        m(&[I, Out(&IDWRITEFONTFACEREFERENCE)]), // GetFontFaceReference
+    ],
+};
+
+pub(super) static IDWRITEFONTLIST1: Iface = Iface {
+    name: "IDWriteFontList1",
+    iid: dw(
+        0xda20d8ef,
+        0x812a,
+        0x4c43,
+        [0x98, 0x02, 0x62, 0xec, 0x4a, 0xbd, 0x7a, 0xde],
+    ),
+    parent: Some(&IDWRITEFONTLIST),
+    methods: &[
+        m(&[I]),                                 // GetFontLocality
+        m(&[I, Out(&IDWRITEFONT3)]),             // GetFont
+        m(&[I, Out(&IDWRITEFONTFACEREFERENCE)]), // GetFontFaceReference
+    ],
+};
+
+pub(super) static IDWRITEFONT1: Iface = Iface {
+    name: "IDWriteFont1",
+    iid: dw(
+        0xacd16696,
+        0x8c14,
+        0x4f5d,
+        [0x87, 0x7e, 0xfe, 0x3f, 0xc1, 0xd3, 0x27, 0x38],
+    ),
+    parent: Some(&IDWRITEFONT),
+    methods: &[
+        m(&[I]),       // GetMetrics (DWRITE_FONT_METRICS1)
+        m(&[I]),       // GetPanose
+        m(&[I, I, I]), // GetUnicodeRanges
+        m(&[]),        // IsMonospacedFont
+    ],
+};
+
+/// IDWriteFont2 et IDWriteFont3 portent le même IID dans dwrite_3.h :
+/// seule IDWriteFont3, qui prolonge IDWriteFont2, est cherchée par IID.
+pub(super) static IDWRITEFONT2: Iface = Iface {
+    name: "IDWriteFont2",
+    iid: dw(
+        0x29748ed6,
+        0x8c9c,
+        0x4a6a,
+        [0xbe, 0x0b, 0xd9, 0x12, 0xe8, 0x53, 0x89, 0x44],
+    ),
+    parent: Some(&IDWRITEFONT1),
+    methods: &[
+        m(&[]), // IsColorFont
+    ],
+};
+
+pub(super) static IDWRITEFONT3: Iface = Iface {
+    name: "IDWriteFont3",
+    iid: dw(
+        0x29748ed6,
+        0x8c9c,
+        0x4a6a,
+        [0xbe, 0x0b, 0xd9, 0x12, 0xe8, 0x53, 0x89, 0x44],
+    ),
+    parent: Some(&IDWRITEFONT2),
+    methods: &[
+        m(&[Out(&IDWRITEFONTFACE3)]),         // CreateFontFace
+        m(&[In(&IDWRITEFONT)]),               // Equals
+        m(&[Out(&IDWRITEFONTFACEREFERENCE)]), // GetFontFaceReference
+        m(&[I]),                              // HasCharacter
+        m(&[]),                               // GetLocality
+    ],
+};
+
+pub(super) static IDWRITEFONTFACE1: Iface = Iface {
+    name: "IDWriteFontFace1",
+    iid: dw(
+        0xa71efdb4,
+        0x9fdb,
+        0x4838,
+        [0xad, 0x90, 0xcf, 0xc3, 0xbe, 0x8c, 0x3d, 0xaf],
+    ),
+    parent: Some(&IDWRITEFONTFACE),
+    methods: &[
+        m(&[I]),                      // GetMetrics (DWRITE_FONT_METRICS1)
+        m(&[I, I, I, I]),             // GetGdiCompatibleMetrics
+        m(&[I]),                      // GetCaretMetrics
+        m(&[I, I, I]),                // GetUnicodeRanges
+        m(&[]),                       // IsMonospacedFont
+        m(&[I, I, I, I]),             // GetDesignGlyphAdvances
+        m(&[I, I, I, I, I, I, I, I]), // GetGdiCompatibleGlyphAdvances
+        m(&[I, I, I]),                // GetKerningPairAdjustments
+        m(&[]),                       // HasKerningPairs
+        m(&[I, I, I, I, I, I, I, I]), // GetRecommendedRenderingMode
+        m(&[I, I, I]),                // GetVerticalGlyphVariants
+        m(&[]),                       // HasVerticalGlyphVariants
+    ],
+};
+
+pub(super) static IDWRITEFONTFACE2: Iface = Iface {
+    name: "IDWriteFontFace2",
+    iid: dw(
+        0xd8b768ff,
+        0x64bc,
+        0x4e66,
+        [0x98, 0x2b, 0xec, 0x8e, 0x87, 0xf6, 0x93, 0xf7],
+    ),
+    parent: Some(&IDWRITEFONTFACE1),
+    methods: &[
+        m(&[]),           // IsColorFont
+        m(&[]),           // GetColorPaletteCount
+        m(&[]),           // GetPaletteEntryCount
+        m(&[I, I, I, I]), // GetPaletteEntries
+        // GetRecommendedRenderingMode(emSize, dpiX, dpiY, transform,
+        // isSideways, outlineThreshold, measuringMode, params, mode*, gridFit*)
+        m(&[I, I, I, I, I, I, I, In(&IDWRITERENDERINGPARAMS), I, I]),
+    ],
+};
+
+pub(super) static IDWRITEFONTFACE3: Iface = Iface {
+    name: "IDWriteFontFace3",
+    iid: dw(
+        0xd37d7598,
+        0x09be,
+        0x4222,
+        [0xa2, 0x36, 0x20, 0x81, 0x34, 0x1c, 0xc1, 0xf2],
+    ),
+    parent: Some(&IDWRITEFONTFACE2),
+    methods: &[
+        m(&[Out(&IDWRITEFONTFACEREFERENCE)]), // GetFontFaceReference
+        m(&[I]),                              // GetPanose
+        m(&[]),                               // GetWeight
+        m(&[]),                               // GetStretch
+        m(&[]),                               // GetStyle
+        m(&[Out(&IDWRITELOCALIZEDSTRINGS)]),  // GetFamilyNames
+        m(&[Out(&IDWRITELOCALIZEDSTRINGS)]),  // GetFaceNames
+        m(&[I, Out(&IDWRITELOCALIZEDSTRINGS), I]), // GetInformationalStrings
+        m(&[I]),                              // HasCharacter
+        // GetRecommendedRenderingMode (DWRITE_RENDERING_MODE1)
+        m(&[I, I, I, I, I, I, I, In(&IDWRITERENDERINGPARAMS), I, I]),
+        m(&[I]),          // IsCharacterLocal
+        m(&[I]),          // IsGlyphLocal
+        m(&[I, I, I, I]), // AreCharactersLocal
+        m(&[I, I, I, I]), // AreGlyphsLocal
+    ],
+};
+
 pub(super) static ALL: &[&Iface] = &[
     &IDWRITEFACTORY,
     &IDWRITEFONTCOLLECTION,
@@ -509,6 +868,22 @@ pub(super) static ALL: &[&Iface] = &[
     &IDWRITENUMBERSUBSTITUTION,
     &IDWRITEGLYPHRUNANALYSIS,
     &ID2D1SIMPLIFIEDGEOMETRYSINK,
+    &IDWRITEFACTORY3,
+    &IDWRITERENDERINGPARAMS3,
+    &IDWRITEFONTSET,
+    &IDWRITESTRINGLIST,
+    &IDWRITEFONTFACEREFERENCE,
+    &IDWRITEFONTSETBUILDER,
+    &IDWRITEFONTDOWNLOADQUEUE,
+    &IDWRITEFONTDOWNLOADLISTENER,
+    &IDWRITEFONTCOLLECTION1,
+    &IDWRITEFONTFAMILY1,
+    &IDWRITEFONTLIST1,
+    &IDWRITEFONT1,
+    &IDWRITEFONT3,
+    &IDWRITEFONTFACE1,
+    &IDWRITEFONTFACE2,
+    &IDWRITEFONTFACE3,
 ];
 
 #[cfg(test)]
@@ -543,6 +918,25 @@ mod tests {
             (&IDWRITENUMBERSUBSTITUTION, 3),
             (&IDWRITEGLYPHRUNANALYSIS, 6),
             (&ID2D1SIMPLIFIEDGEOMETRYSINK, 10),
+            // dwrite_3.h : mêmes nombres que les tables du runtime
+            // (FACTORY_VT jusqu'à IDWriteFactory3, SET_VT, REF_VT…).
+            (&IDWRITEFACTORY3, 40),
+            (&IDWRITERENDERINGPARAMS3, 11),
+            (&IDWRITEFONTSET, 13),
+            (&IDWRITESTRINGLIST, 8),
+            (&IDWRITEFONTFACEREFERENCE, 17),
+            (&IDWRITEFONTSETBUILDER, 7),
+            (&IDWRITEFONTDOWNLOADQUEUE, 9),
+            (&IDWRITEFONTDOWNLOADLISTENER, 4),
+            (&IDWRITEFONTCOLLECTION1, 9),
+            (&IDWRITEFONTFAMILY1, 12),
+            (&IDWRITEFONTLIST1, 9),
+            (&IDWRITEFONT1, 18),
+            (&IDWRITEFONT2, 19),
+            (&IDWRITEFONT3, 24),
+            (&IDWRITEFONTFACE1, 30),
+            (&IDWRITEFONTFACE2, 35),
+            (&IDWRITEFONTFACE3, 49),
         ] {
             assert_eq!(f.count(), n, "{}", f.name);
         }
@@ -585,8 +979,57 @@ mod tests {
         assert_eq!(s[5], 1 | 2 << 32);
     }
 
+    static PROPS: std::sync::Mutex<[u64; 7]> = std::sync::Mutex::new([0; 7]);
+
+    extern "win64" fn props(_this: u64, p: *const u64, n: u64, _out: u64) -> u64 {
+        let mut s = PROPS.lock().unwrap();
+        for (i, v) in s.iter_mut().take(6).enumerate() {
+            *v = unsafe { p.add(i).read_unaligned() };
+        }
+        s[6] = n;
+        0
+    }
+
+    /// Deux DWRITE_FONT_PROPERTY de 12 octets lues en x86, rendues au
+    /// runtime sur 24 octets chacune (GetMatchingFonts).
+    #[test]
+    fn proprietes_de_police_x86_elargies() {
+        let mem = super::super::alloc_low(4096, false) as u32;
+        let w = |off: u32, v: u32| unsafe { ((mem + off) as usize as *mut u32).write(v) };
+        // Pile x86 : properties, propertyCount, filteredSet.
+        w(0, mem + 64);
+        w(4, 2);
+        w(8, 0);
+        for (i, v) in [3, mem + 200, mem + 240, 5, mem + 280, 0]
+            .into_iter()
+            .enumerate()
+        {
+            w(64 + 4 * i as u32, v);
+        }
+        let k: &[A] = &[FontPropsNext, I, I];
+        let r = unsafe { super::super::com::from32(props as *const () as usize, Some(7), mem, k) };
+        assert_eq!(r, 0);
+        let s = *PROPS.lock().unwrap();
+        assert_eq!(
+            s,
+            [
+                3,
+                (mem + 200) as u64,
+                (mem + 240) as u64,
+                5,
+                (mem + 280) as u64,
+                0,
+                2
+            ]
+        );
+    }
+
     #[test]
     fn retrouvees_par_iid() {
+        // IDWriteFont2 partage son IID avec IDWriteFont3 : c'est la plus
+        // complète qui répond.
+        let f2 = super::super::com::by_iid(&IDWRITEFONT2.iid).unwrap();
+        assert!(std::ptr::eq(f2, &IDWRITEFONT3));
         for f in ALL {
             let found = super::super::com::by_iid(&f.iid).expect(f.name);
             assert!(std::ptr::eq(found, *f), "{}", f.name);
