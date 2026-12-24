@@ -182,7 +182,8 @@ fn desktop_wallpapers() -> String {
     );
     for (key, value) in &fields {
         if let Some(output) = key.strip_prefix("outputs.") {
-            listing += &format!("/backdrop/screen0/monitor{output}/workspace0/last-image {value}\n");
+            listing +=
+                &format!("/backdrop/screen0/monitor{output}/workspace0/last-image {value}\n");
         }
     }
     listing
@@ -211,7 +212,9 @@ fn json_strings(text: &str) -> Vec<(String, String)> {
                             't' => value.push('\t'),
                             'u' if i + 4 < chars.len() => {
                                 let hex: String = chars[i + 1..i + 5].iter().collect();
-                                if let Some(c) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                                if let Some(c) =
+                                    u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+                                {
                                     value.push(c);
                                 }
                                 i += 4;
@@ -1712,7 +1715,10 @@ mod tests {
             r#"{"default": "/a/photo.jpg", "outputs": {"eDP-1": "/a/winlux-prisme-aurore.png", "HDMI-1": "/a/\u00e9t\u00e9.png"}}"#,
         );
         assert_eq!(f[0], ("default".into(), "/a/photo.jpg".into()));
-        assert_eq!(f[1], ("outputs.eDP-1".into(), "/a/winlux-prisme-aurore.png".into()));
+        assert_eq!(
+            f[1],
+            ("outputs.eDP-1".into(), "/a/winlux-prisme-aurore.png".into())
+        );
         assert_eq!(f[2], ("outputs.HDMI-1".into(), "/a/été.png".into()));
     }
 

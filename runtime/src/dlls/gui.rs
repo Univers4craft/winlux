@@ -421,7 +421,12 @@ pub fn publish_shared(hwnd: usize) {
     if top_level {
         flags |= FLAG_TOP_LEVEL;
     }
-    let tid = window_thread_id(hwnd).unwrap_or_else(|| super::kernel32::get_current_thread_id());
+    // Sans fermeture : clippy 1.101 la juge inutile, mais Rust 1.99 refuse
+    // d'y passer directement une fonction extern "win64" (#1408).
+    let tid = match window_thread_id(hwnd) {
+        Some(tid) => tid,
+        None => super::kernel32::get_current_thread_id(),
+    };
     super::gui_shared::publish(
         hwnd,
         Foreign {
