@@ -742,7 +742,8 @@ XFCE_REMOVABLE = re.compile(r"^(xfce4[a-z0-9.+-]*|xfdesktop4[a-z0-9.+-]*|xfconf|
 
 def planned_removals(output):
     """Paquets qu'APT retirerait, d'après `apt-get -s` (lignes « Remv » / « Purg »)."""
-    return sorted({line.split()[1] for line in output.splitlines()
+    # Sortie absente (stdout non capturé) ou vide : rien de prévu (#1406).
+    return sorted({line.split()[1] for line in (output or "").splitlines()
                    if line.startswith(("Remv ", "Purg ")) and len(line.split()) > 1})
 
 def missing_depends(package):
