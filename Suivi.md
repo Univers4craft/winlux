@@ -194,6 +194,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Audacity 4 : la fenêtre principale ne restait plus presque blanche sous rendu logiciel. Present attend la fin du dessin du contexte du périphérique (glFinish) avant de recopier le tampon arrière dans le contexte de la chaîne, et `release_to_creator` fait de même (Forgejo 122, test `present_attend_le_dessin_du_contexte_du_peripherique_x11`). Passe #3110 en VM : clic dans le menu Pistes corrigé par #3138.
 - [x] Rufus 4.6 portable s'ouvre : ExitProcess réaligne la pile, DefineDosDeviceA, variantes A des volumes, EnumUILanguages, CryptHashCertificate, CM_Get_Device_ID_List*, SetupDiChangeState, NtAdjustPrivilegesToken (Forgejo #1059).
 - [x] wow32: PROC_THREAD_ATTRIBUTE_HANDLE_LIST of 32-bit programs is read as 4-byte handles (the Minecraft launcher's network process lost its shared memory and restarted in a loop).
 - [x] tests-302: stop at once when the 302's total memory is below the 7 + 3 GB the suite needs, instead of holding linux302 for 2 h (#1377)
