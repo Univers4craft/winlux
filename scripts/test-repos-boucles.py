@@ -70,11 +70,19 @@ with tempfile.TemporaryDirectory() as directory:
     (stubs / "xinput").chmod(0o755)
     (stubs / "setxkbmap").write_text(f'#!/bin/sh\necho setxkbmap >>"{log}"\n')
     (stubs / "setxkbmap").chmod(0o755)
+    # sleep laisse aussi son nom : la boucle a démarré dès le premier.
+    (stubs / "sleep").write_text(f'#!/bin/sh\necho sleep >>"{log}"\nexec {shutil.which("sleep")} "$@"\n')
+    (stubs / "sleep").chmod(0o755)
     watch_env = dict(env, WINLUX_INPUT_ROOT=str(root), WINLUX_INPUT_INTERVAL="0.1",
                      XDG_RUNTIME_DIR=str(tmp), DISPLAY=":97")
     watcher = subprocess.Popen(["sh", str(HERE / "winlux-input-watch.sh")], env=watch_env)
     try:
-        time.sleep(0.5)
+        # Démarrage fini (verrou, première liste xinput) quand la boucle a
+        # dormi une fois : sous charge, 0,5 s fixe ne suffisait pas (#507).
+        for _ in range(100):
+            if "sleep" in log.read_text().split():
+                break
+            time.sleep(0.1)
         log.write_text("")
         time.sleep(1.5)  # 15 tours au repos
         idle = [name for name in log.read_text().split() if name != "sleep"]

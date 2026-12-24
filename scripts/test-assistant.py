@@ -237,7 +237,7 @@ data = json.loads(store.read_text())
 assert data["/plugins/plugin-30"] == "launcher"
 assert data["/plugins/plugin-30/items"] == ["/usr/share/applications/winlux-assistant.desktop"]
 assert data["/panels/panel-1/plugin-ids"] == [3, 1, 2, 8, 30, 10, 4, 5, 6, 9, 7]
-assert assistant.read_config() == {"enabled_claude": "1", "current": "claude", "panel_plugin": "30"}
+assert assistant.read_config() == {"enabled_claude": "1", "current": "claude", "panel_plugin": "30", "panel_button": "1"}
 assistant.enable()  # deuxième activation : rien en double
 assert json.loads(store.read_text())["/panels/panel-1/plugin-ids"].count(30) == 1
 # Un deuxième assistant : toujours un seul bouton, et il reste tant qu'un assistant est activé.
