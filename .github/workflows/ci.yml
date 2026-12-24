@@ -406,6 +406,9 @@ jobs:
       - name: Vérifier la date, l'heure et le fuseau dès l'installation
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-time|')
         run: python3 -B scripts/test-installer-time.py
+      - name: Check the weekly TRIM of the installed system
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-fstrim-weekly|')
+        run: python3 -B scripts/test-fstrim-weekly.py
       - name: Vérifier l'installateur sous disque lent (UUID par udev) et sa page d'erreur
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-blkid|')
         run: python3 -B scripts/test-installer-blkid.py
@@ -634,6 +637,7 @@ jobs:
           sh scripts/test-display.sh
           python3 -B scripts/test-compositor-restart.py
           python3 -B scripts/test-taskbar-restart.py
+          python3 -B scripts/test-display-single-owner.py
           sh scripts/test-touchpad.sh
           sh scripts/test-speak.sh
 
@@ -938,7 +942,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb xauth openbox wmctrl python3-gi gir1.2-gtk-3.0 \
             gir1.2-gdkpixbuf-2.0 fonts-dejavu-core libx11-6 libxft2 libcairo2 python3-gi-cairo \
-            dbus-x11 xfce4-panel xfce4-genmon-plugin xdotool x11-utils imagemagick python3-pil xterm python3-xlib
+            dbus-x11 xfce4-panel xfce4-genmon-plugin xdotool x11-utils imagemagick python3-pil xterm \
+            gir1.2-wnck-3.0 python3-xlib
 
       - name: Contraste du menu Démarrer, des panneaux et de l'horloge en thème clair et sombre
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-shell-contrast|')
@@ -987,6 +992,9 @@ jobs:
       - name: Icônes cachées une par une derrière la flèche de la zone de notification
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-tray-overflow|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-tray-overflow.py
+
+      - name: Barre des tâches de Winlux sans xfce4-panel (positions, styles, masquage, zone de notification)
+        run: /usr/bin/python3 -B scripts/test-taskbar.py
 
       - name: Bureau de Winlux sans xfdesktop (fond, icônes, sélection, clavier, menus, glisser)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-desktop-shell|')

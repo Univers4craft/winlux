@@ -17,6 +17,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 
@@ -851,6 +852,21 @@ def _t(text):
 HOME = Path.home()
 START_STATE = HOME / ".config/winlux/start.json"
 
+def write_private_text(path, text):
+    """Fichier né en 0600 (#3082), jamais lisible par un autre compte, puis
+    substitué d'un bloc."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out: out.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try: tmp.unlink()
+        except OSError: pass
+        raise
+
+
 
 def taskbar_preferences():
     """STYLE (classic|floating|statusbar), SEARCH (box|icon|hidden), POSITION
@@ -882,9 +898,7 @@ def update_start_menu_state(**changes):
     state = start_menu_state()
     state.update(changes)
     START_STATE.parent.mkdir(parents=True, exist_ok=True)
-    temporary = START_STATE.with_suffix(".settings.tmp")
-    temporary.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-    temporary.replace(START_STATE)
+    write_private_text(START_STATE, json.dumps(state, ensure_ascii=False))
 RUN = Path(os.environ.get("WINLUX_RUN_DIR", "/run/winlux"))
 
 
@@ -2481,11 +2495,12 @@ class ExtraPages:
         self.actions(box, [(_t("Explorateur"), lambda: self.execute("desktop-icon-explorer")),
                            (_t("Documents"), lambda: self.execute("desktop-icon-documents"))])
         self.hint(_t("Les raccourcis ajoutés se retirent d’un clic droit. Un clic droit sur une application du menu Démarrer crée aussi son raccourci."), box)
-        if have("xfdesktop"):
-            # xfdesktop range toujours les icônes sur une grille, comme
-            # « Aligner les icônes sur la grille » de Windows : seul le
-            # rangement automatique est proposé.
-            self.actions(box, [(_t("Réorganiser les icônes"), lambda: self.spawn(["xfdesktop", "--arrange"]))])
+        # Les icônes restent sur une grille : seul le rangement automatique
+        # est proposé (bureau de Winlux, #799 ; xfdesktop sur une ancienne image).
+        arrange = ["winlux-desktop-shell", "--arrange"] if have("winlux-desktop-shell") else \
+            ["xfdesktop", "--arrange"] if have("xfdesktop") else None
+        if arrange:
+            self.actions(box, [(_t("Réorganiser les icônes"), lambda: self.spawn(arrange))])
 
     def tray_icon_settings(self):
         """Icônes cachées derrière la flèche, à côté du réseau : une par

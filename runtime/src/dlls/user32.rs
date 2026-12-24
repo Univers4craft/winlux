@@ -2646,6 +2646,13 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         // cocher et boutons radio à 96 ppp. wxWidgets l'ajoute à la largeur
         // du libellé ; à 0, ses libellés finissaient en « … » (#842).
         71 | 72 => 15,
+        // SM_CYMENU : hauteur de notre barre de menus. SM_CXMENUSIZE et
+        // SM_CYMENUSIZE : taille des boutons de la barre, 19 à 96 ppp
+        // (Learn, GetSystemMetrics). La LCL donne à ses séparateurs de menu
+        // la moitié de SM_CYMENUSIZE : à 0, Double Commander les mesurait
+        // nuls et ils prenaient la hauteur d'un élément entier (#631).
+        15 => crate::dlls::menus::BAR_HEIGHT,
+        54 | 55 => 19,
         // SM_CONVERTIBLESLATEMODE : 0 en mode tablette, non nul sinon
         // (Learn, GetSystemMetrics). Un PC sans interrupteur mode tablette
         // n'est jamais en mode tablette (#1933).
@@ -3179,12 +3186,11 @@ pub unsafe extern "win64" fn adjust_window_rect_ex(
         }
         return 1;
     }
-    let border = if style & 0x0080_0000 != 0 { 8 } else { 0 }; // WS_BORDER
-    let caption = if style & 0x00C0_0000 != 0 { 31 } else { 0 }; // WS_CAPTION
-    (*rect).left -= border;
-    (*rect).top -= border + caption;
-    (*rect).right += border;
-    (*rect).bottom += border;
+    // Fenêtre enfant : Winlux dessine sa bordure à l'intérieur, et
+    // GetClientRect en rend toute la surface. Le rectangle ne change donc
+    // pas : un programme qui recompose la taille par GetClientRect +
+    // AdjustWindowRectEx (ResizeMoveCtrl de Rufus) garde la même taille,
+    // au lieu de grandir de 16 × 47 pixels à chaque déplacement (#621).
     1
 }
 
@@ -6534,6 +6540,9 @@ mod tests {
     #[test]
     fn taille_des_cases_a_cocher() {
         assert_eq!(get_system_metrics(71), 15);
+        // #631 : mesures des menus non nulles.
+        assert_eq!(get_system_metrics(15), crate::dlls::menus::BAR_HEIGHT);
+        assert_eq!((get_system_metrics(54), get_system_metrics(55)), (19, 19));
         assert_eq!(get_system_metrics(72), 15);
     }
 
@@ -6610,9 +6619,13 @@ mod tests {
         assert_eq!(r, Rect::from_size(0, 0, 884, 513));
         unsafe { adjust_window_rect_ex(&mut r, 0x00CF_0000, 1, 0) };
         assert_eq!(r.top, -crate::dlls::menus::BAR_HEIGHT);
-        let mut c = Rect::from_size(0, 0, 10, 10);
-        unsafe { adjust_window_rect_ex(&mut c, 0x4080_0000, 0, 0) }; // enfant WS_BORDER
-        assert!(c.left < 0);
+        // #621 : enfant à bordure ou à barre de titre, rectangle inchangé,
+        // comme l'écart entre ses GetWindowRect et GetClientRect.
+        for style in [0x4080_0000, 0x40C0_0000, 0x5000_0000] {
+            let mut c = Rect::from_size(0, 0, 10, 10);
+            unsafe { adjust_window_rect_ex(&mut c, style, 0, 0x200) };
+            assert_eq!(c, Rect::from_size(0, 0, 10, 10), "{style:#x}");
+        }
     }
 
     #[test]

@@ -47,6 +47,11 @@ logs=${WINLUX_SESSION_LOGS:-"$XDG_RUNTIME_DIR/winlux"}
 py=
 if test -x /usr/lib/winlux/winlux-python; then py=/usr/lib/winlux/winlux-python; fi
 mkdir -p "$logs"
+# Dossier d'état partagé par nos outils (#3082) : privé au compte, créé ici
+# en 0700 avant qu'un outil ne le crée en 0755 pour tous les autres.
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/winlux
+(umask 077 && mkdir -p "$state_dir") 2>/dev/null
+chmod 700 "$state_dir" 2>/dev/null || true
 cd "$HOME" 2>/dev/null || true
 
 pids=
@@ -115,7 +120,8 @@ if test -x /usr/bin/pipewire && test -x /usr/bin/wireplumber && ! pgrep -u "$uid
     if test -x /usr/bin/pipewire-pulse; then start pipewire-pulse.log /usr/bin/pipewire-pulse; fi
 fi
 # Service de fichiers du bureau (ouverture des fichiers depuis le bureau).
-if test -x /usr/bin/Thunar; then
+# Le bureau de Winlux (#799) ouvre lui-même ses fichiers : plus de Thunar.
+if ! test -x /usr/bin/winlux-desktop-shell && test -x /usr/bin/Thunar; then
     /usr/bin/Thunar --daemon >"$logs/file-manager.log" 2>&1 &
     thunar_pid=$!
     pids="$pids $thunar_pid"
@@ -138,6 +144,16 @@ fi
 # Raccourcis du Bureau approuvés en arrière-plan : seule leur ouverture en
 # dépend, pas l'affichage du bureau.
 if test -x /usr/bin/winlux-trust-shortcuts; then (/usr/bin/winlux-trust-shortcuts </dev/null >"$logs/trust-shortcuts.log" 2>&1 &); fi
+# Écrans : une seule politique, celle du runtime (winlux-display watch). Le
+# greffon d'écrans d'xfsettingsd réagissait lui aussi au branchement (profil
+# « Default », boîte « Écrans ») : les deux se disputaient la disposition, et
+# le compositeur gardait des fenêtres noires sur le premier écran (#475).
+if test -x /usr/bin/xfconf-query; then
+    /usr/bin/xfconf-query -c displays -p /Notify -n -t int -s 0 >/dev/null 2>&1 || true
+    /usr/bin/xfconf-query -c displays -p /AutoEnableProfiles -n -t bool -s false >/dev/null 2>&1 || true
+    /usr/bin/xfconf-query -c displays -p /Default -r -R >/dev/null 2>&1 || true
+    /usr/bin/xfconf-query -c displays -p /ActiveProfile -r >/dev/null 2>&1 || true
+fi
 if test -x /usr/bin/xfsettingsd; then /usr/bin/xfsettingsd --daemon >"$logs/xfsettings.log" 2>&1 || true; fi
 # Thème d'icônes Winlux par défaut, sans écraser un choix de l'utilisateur :
 # Winlux-Sombre en mode sombre (le défaut), Winlux en mode clair. Un compte
@@ -270,7 +286,8 @@ if test -x /usr/bin/winlux-osk; then WINLUX_OSK_NO_RESTART=1 /usr/bin/winlux-osk
 # Tablettes et convertibles : l'écran suit l'accéléromètre (s'arrête aussitôt
 # sans accéléromètre ou sur un PC qui n'est pas une tablette).
 if test -x /usr/bin/winlux-rotation; then start rotation.log /usr/bin/winlux-rotation watch; fi
-# Barre des tâches relancée si elle s'arrête (#244) : manque de mémoire,
+# xfce4-panel, sur une image qui n'a pas encore la barre de Winlux :
+# relancé s'il s'arrête (#244) : manque de mémoire,
 # greffon planté. « xfce4-panel -r » (winlux-control) remplace le panneau par
 # un autre qui n'est pas notre enfant : tant qu'il vit, on le surveille au
 # lieu d'en lancer un second. Un arrêt normal sans autre panneau (quitter)
@@ -300,7 +317,11 @@ taskbar() {
         sleep 2
     done
 }
-if test -x /usr/bin/xfce4-panel; then
+# Barre des tâches de Winlux (#799), relancée si elle s'arrête ; xfce4-panel
+# seulement sur une image qui n'a pas encore la barre maison.
+if test -x /usr/bin/winlux-taskbar; then
+    start panel.log /usr/bin/winlux-taskbar --keep
+elif test -x /usr/bin/xfce4-panel; then
     start panel.log taskbar
 fi
 # Menu Démarrer construit caché quelques secondes après la barre, comme dans
@@ -354,16 +375,16 @@ if test "$primary" = 1 && test ! -f "$HOME/.config/winlux/welcome-complete" && t
     # fenêtre restait parfois noire (cadre vide au centre de l'écran).
     (
         for attempt in $(seq 1 100); do
-            /usr/bin/xdotool search --onlyvisible --classname xfdesktop >/dev/null 2>&1 && break
+            /usr/bin/xdotool search --onlyvisible --classname '^(xfdesktop|winlux-desktop)$' >/dev/null 2>&1 && break
             sleep 0.2
         done
         exec /usr/bin/winlux-welcome
     ) </dev/null >"$logs/welcome.log" 2>&1 &
 fi
-# Bureau visible : xdotool trouve la fenêtre de xfdesktop (20 s au plus).
+# Bureau visible : xdotool trouve la fenêtre du bureau (20 s au plus).
 wait_desktop() {
     for attempt in $(seq 1 100); do
-        /usr/bin/xdotool search --onlyvisible --classname xfdesktop >/dev/null 2>&1 && return 0
+        /usr/bin/xdotool search --onlyvisible --classname '^(xfdesktop|winlux-desktop)$' >/dev/null 2>&1 && return 0
         sleep 0.2
     done
     return 0
@@ -543,16 +564,20 @@ while kill -0 "$wm_pid" 2>/dev/null; do
         export WINLUX_UI_SCALE="$ui_scale" WINLUX_THEME
         gtk_scale "$ui_scale"
     fi
-    if test -x /usr/bin/xfdesktop; then
-        /usr/bin/xfdesktop --disable-wm-check >>"$logs/desktop.log" 2>&1 &
+    # Bureau de Winlux (#799) ; xfdesktop sur une image qui ne l'a pas.
+    desktop=
+    if test -x /usr/bin/winlux-desktop-shell; then desktop=/usr/bin/winlux-desktop-shell
+    elif test -x /usr/bin/xfdesktop; then desktop="/usr/bin/xfdesktop --disable-wm-check"; fi
+    if test -n "$desktop"; then
+        $desktop >>"$logs/desktop.log" 2>&1 &
         desktop_pid=$!
         echo "WINLUX_DESKTOP_READY pid=$desktop_pid user=$(id -un)"
         # picom garde des fenêtres noires quand le fond du bureau change sous
-        # lui : remise à zéro (SIGUSR1) une fois la fenêtre de xfdesktop là.
+        # lui : remise à zéro (SIGUSR1) une fois la fenêtre du bureau là.
         if test -n "${compositor_pid:-}" && test -x /usr/bin/wmctrl; then
             (
                 for attempt in $(seq 1 240); do
-                    /usr/bin/wmctrl -l -x 2>/dev/null | grep -q ' xfdesktop\.Xfdesktop ' && break
+                    /usr/bin/wmctrl -l -x 2>/dev/null | grep -Eq ' (xfdesktop\.Xfdesktop|winlux-desktop\.Winlux-desktop) ' && break
                     kill -0 "$desktop_pid" 2>/dev/null || exit 0
                     sleep 0.5
                 done
