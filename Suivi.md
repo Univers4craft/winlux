@@ -190,6 +190,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] tests-302: stop at once when the 302's total memory is below the 7 + 3 GB the suite needs, instead of holding linux302 for 2 h (#1377)
 - [x] wow32: DirectWrite for 32-bit programs, in four steps (factory, system fonts, families, fonts, files, streams and faces; factory 1 and 2 with the system font fallback and the program's text source; glyph run analysis with DWRITE_GLYPH_RUN widened; glyph outlines towards the program's geometry sink), each with headless checks in dwrite32.exe/dwrite64.exe; the Minecraft launcher no longer stops on DirectWrite.
 - [x] wow32: GetKeyboardLayoutList writes 4-byte HKLs for 32-bit programs (8 bytes overflowed Chromium's array and tripped its allocator's corruption check in the Minecraft launcher).
 - [x] Release CI: fastest Ubuntu mirror chosen before apt (Azure kept as fallback), and .deb files kept between runs with actions/cache (#1329)
