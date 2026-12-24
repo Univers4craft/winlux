@@ -2912,11 +2912,15 @@ class ExtraPages:
             column.pack_start(line, False, False, 0)
             column.pack_start(unknown, False, False, 0)
             self.row(box, _t("Fuseau horaire"), column)
-        now = GLib.DateTime.new_now_local().format("%x %X")
-        self.hint(_t("Date et heure actuelles : {now}").format(now=now), box)
         # Heure réglée automatiquement : une date fausse fait refuser tous les sites sécurisés.
+        # Sa section « Date et heure » donne la date du système : pas une seconde
+        # fois ici dans un autre format (#817).
         module = certificates_page()
-        if module is not None: self.time_switch = module.time_section(self)
+        if module is not None:
+            self.time_switch = module.time_section(self)
+        else:
+            now = GLib.DateTime.new_now_local().format("%x %X")
+            self.hint(_t("Date et heure actuelles : {now}").format(now=now), box)
 
     # ── Accessibilité ──
 
