@@ -1,5 +1,6 @@
 #!/bin/sh
-# Start native services once. The init shell supervises xfdesktop separately.
+# Start native services once. The init shell supervises the desktop separately
+# (winlux-desktop-shell, or xfdesktop on an image that still has only XFCE).
 set -eu
 # Jeux Debian (/usr/games) et logiciels locaux : sans eux dans PATH, GIO
 # masquait leur raccourci (Démineur installé depuis la Boutique introuvable).
@@ -93,24 +94,36 @@ echo $! > /run/winlux/window-manager.pid
 if test -x /usr/bin/winlux-wm-reveil; then (/usr/bin/winlux-wm-reveil "$(cat /run/winlux/window-manager.pid)" </dev/null >/dev/null 2>&1 &); fi
 # Start the desktop file service after its hardware dependencies are ready.
 # An early GVfs activation could otherwise time out on software-emulated CPUs.
-/usr/bin/Thunar --daemon >/run/winlux/file-manager.log 2>&1 &
-# Thunar s'initialise pendant que la suite de la session démarre ; on
-# l'attend seulement avant de rendre la main au bureau (xfdesktop).
-thunar_pid=$!
+# Bureau de Winlux (#799) : il ouvre lui-même ses fichiers, sans Thunar.
+thunar_pid=
+if ! test -x /usr/bin/winlux-desktop-shell && test -x /usr/bin/Thunar; then
+    /usr/bin/Thunar --daemon >/run/winlux/file-manager.log 2>&1 &
+    # Thunar s'initialise pendant que la suite de la session démarre ; on
+    # l'attend seulement avant de rendre la main au bureau (xfdesktop).
+    thunar_pid=$!
+fi
 has_bluetooth=false
 if test "$(cat /run/winlux/hw/has-bluetooth 2>/dev/null)" = 1; then
     has_bluetooth=true
 elif test -d /sys/class/bluetooth && test -n "$(ls -A /sys/class/bluetooth/ 2>/dev/null)"; then
     has_bluetooth=true
 fi
-/usr/bin/xfsettingsd --daemon >/run/winlux/xfsettings.log 2>&1
+# Réglages XSETTINGS (thème, icônes, polices, échelle) du compte, servis
+# par xsettingsd ; répétition des touches et touches d'accessibilité.
+if test -x /usr/bin/winlux-xsettings; then
+    /usr/bin/winlux-xsettings apply >/run/winlux/xsettings.log 2>&1 || true
+    /usr/bin/winlux-xsettings keys >/dev/null 2>&1 || true
+    if test -x /usr/bin/xsettingsd; then
+        /usr/bin/xsettingsd -c "${XDG_CONFIG_HOME:-$HOME/.config}/winlux/xsettingsd.conf" >>/run/winlux/xsettings.log 2>&1 &
+    fi
+fi
 # Thème d'icônes Winlux par défaut, sans écraser un choix de l'utilisateur :
 # Winlux-Sombre en mode sombre (le défaut), Winlux en mode clair. Un compte
 # resté sur l'un des deux suit le mode de Personnalisation, sinon celui du
 # système (THEME= de /etc/winlux/preferences.conf).
 # Le défaut d'XFCE (elementary-xfce-dark) n'est pas livré : sans thème réel,
 # les icônes retombaient sur les silhouettes noires d'Adwaita (Installer…).
-icon_theme=$(/usr/bin/xfconf-query -c xsettings -p /Net/IconThemeName 2>/dev/null || true)
+icon_theme=$(/usr/bin/winlux-xsettings get /Net/IconThemeName 2>/dev/null || true)
 icon_wanted=Winlux-Sombre
 if test -f "$HOME/.config/winlux/appearance.json"; then
     if grep -q '"theme": *"light"' "$HOME/.config/winlux/appearance.json" 2>/dev/null; then icon_wanted=Winlux; fi
@@ -119,13 +132,13 @@ elif grep -qx 'THEME=light' /etc/winlux/preferences.conf 2>/dev/null; then
 fi
 test -d "/usr/share/icons/$icon_wanted" || icon_wanted=Winlux
 case "$icon_theme" in Winlux|Winlux-Sombre|'') icon_reset=1 ;; *) icon_reset=0; test -d "/usr/share/icons/$icon_theme" || icon_reset=1 ;; esac
-if test -d "/usr/share/icons/$icon_wanted" && test -x /usr/bin/xfconf-query && test "$icon_reset" = 1 && test "$icon_theme" != "$icon_wanted"; then
-    /usr/bin/xfconf-query -c xsettings -p /Net/IconThemeName -n -t string -s "$icon_wanted" || true
+if test -d "/usr/share/icons/$icon_wanted" && test -x /usr/bin/winlux-xsettings && test "$icon_reset" = 1 && test "$icon_theme" != "$icon_wanted"; then
+    /usr/bin/winlux-xsettings set /Net/IconThemeName string "$icon_wanted" || true
 fi
 # Thème GTK : le défaut d'XFCE (Greybird) n'est pas livré et GTK retombait
 # sur Adwaita clair, même en thème sombre (Boutique, Jeux, éditeur…). Un thème
 # absent est remplacé par Adwaita.
-gtk_theme=$(/usr/bin/xfconf-query -c xsettings -p /Net/ThemeName 2>/dev/null || true)
+gtk_theme=$(/usr/bin/winlux-xsettings get /Net/ThemeName 2>/dev/null || true)
 # Thème absent (défaut XFCE Greybird, « Adwaita-dark » d'anciennes versions) :
 # le thème Winlux du compte est créé d'après Personnalisation (clair ou
 # sombre), sinon Adwaita. Une installation neuve restait claire en mode sombre.
@@ -135,7 +148,7 @@ case "$gtk_theme" in Adwaita|HighContrast|HighContrastInverse) ;; *)
         mode=dark
         if grep -qx 'THEME=light' /etc/winlux/preferences.conf 2>/dev/null; then mode=light; fi
         if ! { test -x /usr/bin/winlux-personalize && WINLUX_PERSONALIZE_NO_SYSTEM=1 /usr/bin/winlux-personalize theme "$mode" >/dev/null 2>&1; }; then
-            /usr/bin/xfconf-query -c xsettings -p /Net/ThemeName -n -t string -s Adwaita 2>/dev/null || true
+            /usr/bin/winlux-xsettings set /Net/ThemeName string Adwaita 2>/dev/null || true
         fi
     fi ;;
 esac
@@ -176,12 +189,12 @@ done
 # (200 % en 4K), le reste par la densité des polices (150 % → 144 ppp).
 # Un réglage fait à la main dans xsettings est gardé.
 gtk_scale() {
-    test -x /usr/bin/xfconf-query || return 0
+    test -x /usr/bin/winlux-xsettings || return 0
     marker="$HOME/.local/share/winlux/gtk-scale"
     case "$1" in 1|1.25|1.5|1.75|2|2.5|3) ;; *) return 0 ;; esac
     factor=$(awk -v s="$1" 'BEGIN { print (s >= 2) ? 2 : 1 }')
     dpi=$(awk -v s="$1" -v f="$factor" 'BEGIN { printf "%d", 96 * s / f + 0.5 }')
-    current=$(/usr/bin/xfconf-query -c xsettings -p /Xft/DPI 2>/dev/null || true)
+    current=$(/usr/bin/winlux-xsettings get /Xft/DPI 2>/dev/null || true)
     previous=$(cat "$marker" 2>/dev/null || true)
     # Réglage manuel : une valeur différente de celle que nous avons posée.
     # Sans marqueur, 96 est la valeur par défaut de xsettings, pas un choix (#3437).
@@ -189,8 +202,7 @@ gtk_scale() {
         { test -n "$previous" || test "$current" != 96; }; then return 0; fi
     test "$previous" = "$factor:$dpi" && test "$current" = "$dpi" && return 0
     for setting in "/Gdk/WindowScalingFactor:$factor" "/Xft/DPI:$dpi"; do
-        /usr/bin/xfconf-query -c xsettings -p "${setting%:*}" -s "${setting##*:}" 2>/dev/null ||
-            /usr/bin/xfconf-query -c xsettings -p "${setting%:*}" -n -t int -s "${setting##*:}" || true
+        /usr/bin/winlux-xsettings set "${setting%:*}" int "${setting##*:}" || true
     done
     mkdir -p "${marker%/*}" && printf '%s:%s\n' "$factor" "$dpi" >"$marker"
 }
@@ -285,7 +297,7 @@ if test -x /usr/bin/picom && test "${WINLUX_COMPOSITOR:-1}" != 0; then
     # Une remise à zéro de picom, une fois le bureau affiché, les repeint.
     (
         tries=0
-        while ! pgrep -x xfdesktop >/dev/null 2>&1 && test "$tries" -lt 60; do sleep 0.5; tries=$((tries + 1)); done
+        while ! pgrep -x 'xfdesktop|winlux-desktop-' >/dev/null 2>&1 && test "$tries" -lt 60; do sleep 0.5; tries=$((tries + 1)); done
         sleep 2
         pkill -USR1 -x picom 2>/dev/null
         # Fond Aurore animé (#3079), seulement s'il est activé dans Paramètres :
@@ -293,7 +305,13 @@ if test -x /usr/bin/picom && test "${WINLUX_COMPOSITOR:-1}" != 0; then
         if test -x /usr/bin/winlux-fond-anime; then /usr/bin/winlux-fond-anime ensure; fi
     ) >/dev/null 2>&1 &
 fi
-/usr/bin/xfce4-panel --disable-wm-check >/run/winlux/panel.log 2>&1 &
+# Barre des tâches de Winlux (#799), relancée si elle s'arrête ; xfce4-panel
+# seulement sur une image qui n'a pas encore la barre maison.
+if test -x /usr/bin/winlux-taskbar; then
+    /usr/bin/winlux-taskbar --keep >/run/winlux/panel.log 2>&1 &
+else
+    /usr/bin/xfce4-panel --disable-wm-check >/run/winlux/panel.log 2>&1 &
+fi
 echo $! > /run/winlux/panel.pid
 # Menu Démarrer construit caché quelques secondes après la barre : le premier
 # appui sur Windows ne démarre plus Python et GTK à froid.
@@ -303,20 +321,22 @@ fi
 # Clavier ou souris USB branché pendant la session : disposition et réglages
 # réappliqués (un clavier branché à chaud tapait en QWERTY).
 if test -x /usr/bin/winlux-input-watch; then /usr/bin/winlux-input-watch >/run/winlux/input-watch.log 2>&1 & fi
-wait_bus_name session org.xfce.FileManager "$thunar_pid" /run/winlux/file-manager.log
-# Name ownership precedes GTK/GVfs initialization. Une fois le nom pris, une
-# demande d'ouverture envoyée par le bureau attend simplement dans la file de
-# Thunar : la réponse complète n'est attendue avant le bureau que pour les
-# tests automatiques, qui cliquent dès la première seconde.
-thunar_ping() {
-    /usr/bin/gdbus call --session --dest org.xfce.FileManager \
-        --object-path /org/xfce/FileManager --method org.freedesktop.DBus.Peer.Ping \
-        --timeout 90 >>/run/winlux/file-manager.log 2>&1
-}
-if grep -qw 'winlux.native-smoke=1' /proc/cmdline; then
-    thunar_ping || { cat /run/winlux/file-manager.log >&2; exit 1; }
-else
-    thunar_ping </dev/null >/dev/null 2>&1 &
+if test -n "$thunar_pid"; then
+    wait_bus_name session org.xfce.FileManager "$thunar_pid" /run/winlux/file-manager.log
+    # Name ownership precedes GTK/GVfs initialization. Une fois le nom pris, une
+    # demande d'ouverture envoyée par le bureau attend simplement dans la file de
+    # Thunar : la réponse complète n'est attendue avant le bureau que pour les
+    # tests automatiques, qui cliquent dès la première seconde.
+    thunar_ping() {
+        /usr/bin/gdbus call --session --dest org.xfce.FileManager \
+            --object-path /org/xfce/FileManager --method org.freedesktop.DBus.Peer.Ping \
+            --timeout 90 >>/run/winlux/file-manager.log 2>&1
+    }
+    if grep -qw 'winlux.native-smoke=1' /proc/cmdline; then
+        thunar_ping || { cat /run/winlux/file-manager.log >&2; exit 1; }
+    else
+        thunar_ping </dev/null >/dev/null 2>&1 &
+    fi
 fi
 # Raccourcis du Bureau approuvés en arrière-plan : seule leur ouverture
 # en dépend, pas l'affichage du bureau.
@@ -337,7 +357,7 @@ if test ! -f "$HOME/.config/winlux/welcome-complete" && test "${WINLUX_NO_WELCOM
     # fenêtre restait parfois noire (cadre vide au centre de l'écran).
     (
         for attempt in $(seq 1 100); do
-            /usr/bin/xdotool search --onlyvisible --classname xfdesktop >/dev/null 2>&1 && break
+            /usr/bin/xdotool search --onlyvisible --classname '^(xfdesktop|winlux-desktop)$' >/dev/null 2>&1 && break
             sleep 0.2
         done
         exec /usr/bin/winlux-welcome

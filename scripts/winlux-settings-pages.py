@@ -17,6 +17,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 
@@ -594,7 +595,7 @@ _TR = {
     "Ouvrir l’Explorateur": ("Open File Explorer", "Abrir el Explorador", "Explorer öffnen"),
     # Localisation
     "Langue de l’interface": ("Display language", "Idioma de la interfaz", "Anzeigesprache"),
-    "S’applique aux fenêtres ouvertes ensuite.": ("Applies to windows opened afterwards.", "Se aplica a las ventanas que se abran después.", "Gilt für danach geöffnete Fenster."),
+    "La langue s’applique à tout le bureau à la prochaine ouverture de session.": ("The language applies to the whole desktop at the next sign-in.", "El idioma se aplica a todo el escritorio en el próximo inicio de sesión.", "Die Sprache gilt ab der nächsten Anmeldung für den ganzen Desktop."),
     "Disposition du clavier": ("Keyboard layout", "Distribución del teclado", "Tastaturlayout"),
     "Fuseau horaire": ("Time zone", "Zona horaria", "Zeitzone"),
     "Fuseau horaire inconnu : choisissez-le dans la liste.": ("Unknown time zone: choose it from the list.", "Zona horaria desconocida: elíjala de la lista.", "Unbekannte Zeitzone: Wählen Sie sie aus der Liste."),
@@ -608,6 +609,9 @@ _TR = {
     "Italien": ("Italian", "Italiano", "Italienisch"),
     "Portugais": ("Portuguese", "Portugués", "Portugiesisch"),
     "Belge (AZERTY)": ("Belgian (AZERTY)", "Belga (AZERTY)", "Belgisch (AZERTY)"),
+    "Suisse (QWERTZ)": ("Swiss (QWERTZ)", "Suizo (QWERTZ)", "Schweiz (QWERTZ)"),
+    "Français (Canada)": ("French (Canada)", "Francés (Canadá)", "Französisch (Kanada)"),
+    "Portugais (Brésil)": ("Portuguese (Brazil)", "Portugués (Brasil)", "Portugiesisch (Brasilien)"),
     # Accessibilité
     "Vision": ("Vision", "Visión", "Sehen"),
     "Thème de contraste": ("Contrast theme", "Tema de contraste", "Kontrastdesign"),
@@ -851,6 +855,21 @@ def _t(text):
 HOME = Path.home()
 START_STATE = HOME / ".config/winlux/start.json"
 
+def write_private_text(path, text):
+    """Fichier né en 0600 (#3082), jamais lisible par un autre compte, puis
+    substitué d'un bloc."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out: out.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try: tmp.unlink()
+        except OSError: pass
+        raise
+
+
 
 def taskbar_preferences():
     """STYLE (classic|floating|statusbar), SEARCH (box|icon|hidden), POSITION
@@ -882,9 +901,7 @@ def update_start_menu_state(**changes):
     state = start_menu_state()
     state.update(changes)
     START_STATE.parent.mkdir(parents=True, exist_ok=True)
-    temporary = START_STATE.with_suffix(".settings.tmp")
-    temporary.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-    temporary.replace(START_STATE)
+    write_private_text(START_STATE, json.dumps(state, ensure_ascii=False))
 RUN = Path(os.environ.get("WINLUX_RUN_DIR", "/run/winlux"))
 
 
@@ -936,9 +953,13 @@ CONTRASTS = ("Aucun", "Aquatique", "Désert", "Crépuscule", "Ciel nocturne")
 # Désert est clair, les trois autres thèmes sont sombres.
 CONTRAST_GTK = (None, "HighContrastInverse", "HighContrast", "HighContrastInverse", "HighContrastInverse")
 POINTER_SIZES = (24, 32, 48, 64, 96)
-LAYOUTS = (("fr", "Français (AZERTY)"), ("be", "Belge (AZERTY)"), ("us", "Anglais (États-Unis, QWERTY)"),
+# Mêmes codes que l'installeur (KEYBOARDS de winlux-installer.py) et que
+# winlux-control keyboard-* : un clavier choisi à l'installation se retrouve
+# ici (#480). test-keyboard-layouts.py le vérifie.
+LAYOUTS = (("fr", "Français (AZERTY)"), ("be", "Belge (AZERTY)"), ("ch", "Suisse (QWERTZ)"),
+           ("ca", "Français (Canada)"), ("us", "Anglais (États-Unis, QWERTY)"),
            ("gb", "Anglais (Royaume-Uni)"), ("de", "Allemand (QWERTZ)"), ("es", "Espagnol"),
-           ("it", "Italien"), ("pt", "Portugais"))
+           ("it", "Italien"), ("pt", "Portugais"), ("br", "Portugais (Brésil)"))
 LANGUAGES = (("fr", "Français"), ("en", "English"), ("es", "Español"), ("de", "Deutsch"))
 VIEWS = ("Très grandes icônes", "Grandes icônes", "Icônes moyennes", "Petites icônes", "Liste", "Détails", "Mosaïques")
 DAYS = {"mon": "lundi", "tue": "mardi", "wed": "mercredi", "thu": "jeudi", "fri": "vendredi", "sat": "samedi", "sun": "dimanche"}
@@ -1267,14 +1288,21 @@ def run(args, timeout=5, env=None):
     return result if result.returncode == 0 else None
 
 
-# ── xsettings (xfsettingsd) et Openbox ──────────────────────────────────────
+# ── xsettings (winlux-xsettings) et Openbox ──────────────────────────────────────
 
 def xfconf_get(channel, prop):
+    if channel == "xsettings":
+        # Réglages XSETTINGS du compte : winlux-xsettings (xsettingsd).
+        result = run(["winlux-xsettings", "get", prop], timeout=5) if have("winlux-xsettings") else None
+        return result.stdout.strip() if result else None
     result = run(["xfconf-query", "-c", channel, "-p", prop], timeout=2) if have("xfconf-query") else None
     return result.stdout.strip() if result else None
 
 
 def xfconf_set(channel, prop, kind, value):
+    if channel == "xsettings":
+        if not have("winlux-xsettings"): return False
+        return run(["winlux-xsettings", "set", prop, kind, str(value)], timeout=10) is not None
     if not have("xfconf-query"): return False
     args = ["xfconf-query", "-c", channel, "-p", prop]
     create = [] if run(args, timeout=2) else ["-n", "-t", kind]
@@ -2481,11 +2509,12 @@ class ExtraPages:
         self.actions(box, [(_t("Explorateur"), lambda: self.execute("desktop-icon-explorer")),
                            (_t("Documents"), lambda: self.execute("desktop-icon-documents"))])
         self.hint(_t("Les raccourcis ajoutés se retirent d’un clic droit. Un clic droit sur une application du menu Démarrer crée aussi son raccourci."), box)
-        if have("xfdesktop"):
-            # xfdesktop range toujours les icônes sur une grille, comme
-            # « Aligner les icônes sur la grille » de Windows : seul le
-            # rangement automatique est proposé.
-            self.actions(box, [(_t("Réorganiser les icônes"), lambda: self.spawn(["xfdesktop", "--arrange"]))])
+        # Les icônes restent sur une grille : seul le rangement automatique
+        # est proposé (bureau de Winlux, #799 ; xfdesktop sur une ancienne image).
+        arrange = ["winlux-desktop-shell", "--arrange"] if have("winlux-desktop-shell") else \
+            ["xfdesktop", "--arrange"] if have("xfdesktop") else None
+        if arrange:
+            self.actions(box, [(_t("Réorganiser les icônes"), lambda: self.spawn(arrange))])
 
     def tray_icon_settings(self):
         """Icônes cachées derrière la flèche, à côté du réseau : une par
@@ -2852,7 +2881,7 @@ class ExtraPages:
         status = self.status
         box = self.card()
         self.combo(box, _t("Langue de l’interface"), LANGUAGES, status.get("lang") or "fr",
-                   lambda value: self.execute("lang-" + value), _t("S’applique aux fenêtres ouvertes ensuite."))
+                   lambda value: self.execute("lang-" + value), _t("La langue s’applique à tout le bureau à la prochaine ouverture de session."))
         self.combo(box, _t("Disposition du clavier"), [(k, _t(v)) for k, v in LAYOUTS], status.get("layout") or "fr",
                    lambda value: self.execute("keyboard-" + value))
         try:
@@ -2897,11 +2926,15 @@ class ExtraPages:
             column.pack_start(line, False, False, 0)
             column.pack_start(unknown, False, False, 0)
             self.row(box, _t("Fuseau horaire"), column)
-        now = GLib.DateTime.new_now_local().format("%x %X")
-        self.hint(_t("Date et heure actuelles : {now}").format(now=now), box)
         # Heure réglée automatiquement : une date fausse fait refuser tous les sites sécurisés.
+        # Sa section « Date et heure » donne la date du système : pas une seconde
+        # fois ici dans un autre format (#817).
         module = certificates_page()
-        if module is not None: self.time_switch = module.time_section(self)
+        if module is not None:
+            self.time_switch = module.time_section(self)
+        else:
+            now = GLib.DateTime.new_now_local().format("%x %X")
+            self.hint(_t("Date et heure actuelles : {now}").format(now=now), box)
 
     # ── Accessibilité ──
 
@@ -2918,7 +2951,7 @@ class ExtraPages:
         self.section(_t("Interaction"))
         box = self.card()
         self.switch(box, _t("Touches rémanentes"), values.get("sticky", 0) == 1,
-                    lambda on: (a11y_write(sticky=on), xfconf_set("accessibility", "/StickyKeys", "bool", str(on).lower())),
+                    lambda on: (a11y_write(sticky=on), run(["winlux-xsettings", "keys"], timeout=10)),
                     _t("Appuyez sur Ctrl, Maj ou Alt l’une après l’autre au lieu de les maintenir."))
         self.switch(box, _t("Touches filtres"), values.get("filter", 0) == 1, self.set_filter_keys,
                     _t("Ignore les frappes trop brèves ou répétées."))
@@ -3003,7 +3036,7 @@ class ExtraPages:
 
     def set_filter_keys(self, on):
         a11y_write(filter=on)
-        for prop in ("/SlowKeys", "/BounceKeys"): xfconf_set("accessibility", prop, "bool", str(on).lower())
+        run(["winlux-xsettings", "keys"], timeout=10)  # touches lentes et à rebond (XKB)
 
     # ── Effets visuels ──
 
@@ -3016,7 +3049,7 @@ class ExtraPages:
                         openbox_get("resize", "drawContents") != "no",
                         lambda on: openbox_set("resize", "drawContents", "yes" if on else "no"))
         antialias = xfconf_get("xsettings", "/Xft/Antialias")
-        if antialias is not None or have("xfconf-query"):
+        if antialias is not None or have("winlux-xsettings"):
             self.switch(box, _t("Lisser les polices de l’écran"), antialias != "0",
                         lambda on: xfconf_set("xsettings", "/Xft/Antialias", "int", 1 if on else 0))
             hint = xfconf_get("xsettings", "/Xft/HintStyle") or "hintslight"

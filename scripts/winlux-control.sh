@@ -89,6 +89,9 @@ demand_status() {
 # disparaissait jusqu'à la session suivante (#848). On attend qu'un nouveau
 # panneau tienne une seconde, sinon on en lance un.
 restart_panel() {
+    # Barre de Winlux (#799) : elle suit ses fichiers de réglages à chaud, il
+    # n'y a rien à relancer ; surtout pas un xfce4-panel en plus d'elle.
+    if have winlux-taskbar; then return 0; fi
     uid=$(id -u)
     # « xfce4-panel -r » envoyé à une barre qui n'a pas encore pris son nom
     # sur le bus ouvrait la même boîte D-Bus que --plugin-event (#42, #52) :
@@ -556,7 +559,7 @@ perform() {
             elif have amixer; then
                 case "$action" in volume-up) amixer set Master 5%+ ;; volume-down) amixer set Master 5%- ;; volume-set) amixer set Master "$level%" unmute ;; *) amixer set Master toggle ;; esac
             else echo 'Aucun mixeur audio installe.' >&2; return 1; fi ;;
-        keyboard-fr|keyboard-us|keyboard-de|keyboard-es|keyboard-gb|keyboard-it|keyboard-pt|keyboard-be)
+        keyboard-fr|keyboard-us|keyboard-de|keyboard-es|keyboard-gb|keyboard-it|keyboard-pt|keyboard-be|keyboard-br|keyboard-ch|keyboard-ca)
             layout=${action#keyboard-}
             have setxkbmap || { echo 'setxkbmap indisponible' >&2; return 1; }
             setxkbmap -layout "$layout" || return

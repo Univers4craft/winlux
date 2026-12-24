@@ -103,6 +103,13 @@ grep -q '^XKB_LAYOUT=us$' "$work/root/etc/winlux/input.conf"
 grep -q '^setxkbmap -layout us$' "$work/commands"
 if WINLUX_TEST_KEYBOARD_FAIL=1 control keyboard-fr; then echo 'ERROR: failed-layout accepted' >&2; exit 1; fi
 grep -q '^XKB_LAYOUT=us$' "$work/root/etc/winlux/input.conf"
+# Claviers proposés par l'installeur (#480) : acceptés aussi ensuite.
+for layout in ch ca br; do
+    control "keyboard-$layout"
+    grep -q "^XKB_LAYOUT=$layout$" "$work/root/etc/winlux/input.conf"
+    grep -q "^setxkbmap -layout $layout$" "$work/commands"
+done
+control keyboard-us
 control tap-on
 grep -q '^TAP_TO_CLICK=1$' "$work/root/etc/winlux/input.conf"
 cat > "$work/bin/xfconf-query" <<'MOCK'
