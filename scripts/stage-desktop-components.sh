@@ -160,6 +160,13 @@ for pair in 'winlux-native-session.sh:winlux-native-session' 'winlux-user-sessio
     cp --remove-destination "$project/scripts/$source" "$stage/usr/bin/$destination"
     chmod 755 "$stage/usr/bin/$destination"
 done
+# Plantage d'un outil Winlux en Python : pile au journal et proposition de
+# signalement, d'eux-mêmes (le .pth charge le crochet dans chaque Python, qui
+# ne s'active que pour nos programmes).
+mkdir -p "$stage/usr/lib/python3/dist-packages"
+cp --remove-destination "$project/scripts/winlux_crashhook.py" "$stage/usr/lib/python3/dist-packages/winlux_crashhook.py"
+cp --remove-destination "$project/integration/winlux-crashhook.pth" "$stage/usr/lib/python3/dist-packages/winlux-crashhook.pth"
+chmod 644 "$stage/usr/lib/python3/dist-packages/winlux_crashhook.py" "$stage/usr/lib/python3/dist-packages/winlux-crashhook.pth"
 # Barre des tâches : /usr/bin/winlux-tray lit les sorties du service résident
 # (winlux-tray-read.sh), le calcul en Python est installé ici.
 mkdir -p "$stage/usr/lib/winlux"
