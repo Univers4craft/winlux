@@ -541,7 +541,7 @@ pub fn exfat_root(boot: &[u8]) -> Option<(u64, usize)> {
 /// 0x83, § 7.3), nombre de caractères puis 11 caractères UTF-16 au plus.
 /// La lecture s'arrête à la fin du répertoire (type 0x00).
 pub fn exfat_label(root: &[u8]) -> String {
-    for entry in root.chunks_exact(32) {
+    for entry in root.as_chunks::<32>().0 {
         match entry[0] {
             0x00 => break,
             0x83 => {
