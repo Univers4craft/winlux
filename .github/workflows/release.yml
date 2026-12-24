@@ -27,6 +27,9 @@ on:
       - scripts/fetch-ovmf-ia32.sh
       - scripts/install.sh
       - scripts/test-install-vm-guest.sh
+      # Le test QEMU de l'ISO et le test terminal embarqué dans l'image (#3317).
+      - scripts/test-live-iso-qemu.sh
+      - scripts/test-terminal-guest.sh
       # Tout ce qui change le contenu de l'image : #359 a retiré Thunar via
       # stage-desktop-components.sh sans que l'ISO soit reconstruite ici.
       - scripts/build-live-iso.sh
@@ -76,10 +79,30 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      # Paquets .deb gardés d'une exécution à l'autre (#1329) : une Release
+      # suivante ne retélécharge presque rien.
+      - name: Cache des paquets apt
+        # Jamais pour une publication (tag) : elle télécharge tout elle-même.
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/cache@v4
+        with:
+          path: ~/apt-archives
+          key: apt-release-${{ runner.os }}-${{ hashFiles('.github/workflows/release.yml') }}
+          restore-keys: apt-release-${{ runner.os }}-
+
       - name: Installer les outils système
+        # Miroir lent (#1256, #1329) : le miroir le plus rapide est choisi,
+        # une heure au plus, et apt-get réessaie un téléchargement figé.
+        timeout-minutes: 60
         run: |
+          printf 'Acquire::http::Timeout "60";\nAcquire::https::Timeout "60";\nAcquire::Retries "5";\n' | sudo tee /etc/apt/apt.conf.d/80winlux-timeout >/dev/null
+          mkdir -p "$HOME/apt-archives/partial"
+          # Seulement pour les installations ci-dessous, pas pour apt en
+          # général (prepare-desktop-packages.py a son propre Dir::Cache).
+          arch="-o Dir::Cache::Archives=$HOME/apt-archives"
+          sh scripts/ci-apt-mirror.sh
           sudo apt-get update -q
-          sudo apt-get install -y -q \
+          sudo apt-get $arch install -y -q \
             xorriso squashfs-tools grub-pc-bin grub-efi-amd64-bin grub-efi-ia32-bin \
             linux-image-generic xserver-xorg-core \
             x11-xserver-utils xinput gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 \
@@ -93,12 +116,15 @@ jobs:
             python3-gi gir1.2-gtk-3.0 \
             clang lld llvm \
             dotnet-runtime-10.0
-          sudo apt-get install -y -q openbox wmctrl xdotool x11-utils
+          sudo apt-get $arch install -y -q openbox wmctrl xdotool x11-utils
           # Openbox de Winlux (#3064), construit par build-live-iso.sh.
-          sudo apt-get install -y -q autoconf automake libtool gettext autopoint pkg-config \
+          sudo apt-get $arch install -y -q autoconf automake libtool gettext autopoint pkg-config \
             libglib2.0-dev libxml2-dev libpango1.0-dev libx11-dev libxft-dev libxrandr-dev \
             libxinerama-dev libxcursor-dev libstartup-notification0-dev libsm-dev libxext-dev \
             libimlib2-dev librsvg2-dev libxi-dev
+          # Le cache est enregistré par l'utilisateur du job, pas par root.
+          sudo rm -rf "$HOME/apt-archives/partial" "$HOME/apt-archives/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/apt-archives"
           # UEFI 32 bits pour QEMU : Ubuntu 26.04 n a plus ovmf-ia32 (paquet 24.04 vérifié par SHA-256).
           ovmf32=$(sh scripts/fetch-ovmf-ia32.sh "$RUNNER_TEMP/ovmf-ia32")
           echo "WINLUX_OVMF32=$ovmf32/OVMF32_CODE_4M.fd" >>"$GITHUB_ENV"
@@ -134,10 +160,13 @@ jobs:
         # Without it QEMU falls back to TCG: the APT base install and the VM
         # validations are then far slower than their timeouts.
         run: |
+          # In a job container (302 runners) there is no udevd: the reload
+          # fails or does nothing, so the device is also opened up directly
+          # when the rule did not make it writable (#951).
           if test -e /dev/kvm; then
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-            sudo udevadm control --reload-rules
-            sudo udevadm trigger --name-match=kvm
+            sudo udevadm control --reload-rules 2>/dev/null && sudo udevadm trigger --name-match=kvm 2>/dev/null || true
+            test -w /dev/kvm || sudo chmod 0666 /dev/kvm
           fi
           ls -l /dev/kvm || true
 
@@ -178,6 +207,8 @@ jobs:
         run: |
           # Le test VM installe ce paquet puis lance « Mettre à jour » des
           # Paramètres avec l'outil de cette version vers le nouveau paquet.
+          # Sans gh (runners Forgejo), pas de version publiée à lire (#982).
+          if ! command -v gh >/dev/null 2>&1; then echo "gh absent : test de mise à jour ignoré"; exit 0; fi
           previous=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           if [ "$previous" = "$(cat VERSION)" ]; then echo "Version $previous déjà publiée : test de mise à jour ignoré"; exit 0; fi
           mkdir -p build/previous-release
