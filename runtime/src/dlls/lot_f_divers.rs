@@ -283,6 +283,48 @@ pub unsafe extern "win64" fn GetTimingReport(_monitor: usize, report: *mut u8) -
     0
 }
 
+// ---------- oledlg et HTTP Server API (LibreOffice, mergedlo.dll) ----------
+
+/// OleUIInsertObjectW : la boîte « Insérer un objet » OLE n'existe pas
+/// encore ; on répond comme si l'utilisateur l'avait fermée (OLEUI_CANCEL).
+pub unsafe extern "win64" fn OleUIInsertObjectW(_data: usize) -> u32 {
+    crate::trace!("oledlg!OleUIInsertObjectW : boîte pas encore servie (OLEUI_CANCEL)");
+    2 // OLEUI_CANCEL
+}
+
+const ERROR_NOT_SUPPORTED: u32 = 50;
+
+/// HTTP Server API (httpapi.dll) : pas de serveur HTTP du noyau sous
+/// Winlux. Chaque appel échoue proprement par ERROR_NOT_SUPPORTED et vide
+/// ses sorties : LibreOffice n'en a besoin que pour un serveur local
+/// facultatif.
+macro_rules! http_absent {
+    ($($name:ident($($a:ident),*) $(-> $out:ident)?;)*) => {$(
+        #[allow(unused_variables)]
+        pub unsafe extern "win64" fn $name($($a: usize),*) -> u32 {
+            crate::trace!(concat!("httpapi!", stringify!($name), " : ERROR_NOT_SUPPORTED"));
+            $(if $out != 0 {
+                crate::wow32::write_ptr($out, 0);
+            })?
+            ERROR_NOT_SUPPORTED
+        }
+    )*};
+}
+
+http_absent! {
+    HttpInitialize(version, flags, reserved);
+    HttpTerminate(flags, reserved);
+    HttpCreateServerSession(version, out, reserved) -> out;
+    HttpCreateUrlGroup(session, out, reserved) -> out;
+    HttpCreateRequestQueue(version, name, attrs, flags, out) -> out;
+    HttpSetUrlGroupProperty(group, property, info, len);
+    HttpAddUrlToUrlGroup(group, url, context, reserved);
+    HttpRemoveUrlFromUrlGroup(group, url, flags);
+    HttpReceiveHttpRequest(queue, id, flags, request, len, received, overlapped);
+    HttpSendHttpResponse(queue, id, flags, response, cache, sent, reserved1, reserved2, overlapped, log);
+    HttpShutdownRequestQueue(queue);
+}
+
 // ---------- Objets pas encore servis ----------
 
 macro_rules! absent {
@@ -305,13 +347,27 @@ absent! {
     "mf" MFCreateTopoLoader(out) -> out;
     "mf" MFCreateVideoRendererActivate(hwnd, out) -> out;
     "mfreadwrite" MFCreateSinkWriterFromMediaSink(sink, attrs, out) -> out;
+    // LibreOffice (mergedlo.dll) importe MFPlay pour lire les médias d'un
+    // document ; sans la DLL, soffice ne démarrait pas du tout.
+    "mfplay" MFPCreateMediaPlayer(url, start, options, callback, hwnd, out) -> out;
     "d3dcompiler_47" D3DCreateLinker(out) -> out;
     "d3dcompiler_47" D3DLoadModule(src, size, out) -> out;
     "d3d11" CreateDirect3D11DeviceFromDXGIDevice(device, out) -> out;
+    // XmlLite (riid, ppv, malloc) : libarchive de GIMP l'importe pour le
+    // seul format xar ; sans lecteur XML, ce format est refusé proprement.
+    "xmllite" CreateXmlReader(riid, out, malloc) -> out;
+    "xmllite" CreateXmlWriter(riid, out, malloc) -> out;
 }
 
 pub fn all() -> Vec<(&'static str, crate::dlls::Exports)> {
     vec![
+        (
+            "xmllite",
+            crate::exports! {
+                "CreateXmlReader" => fn CreateXmlReader,
+                "CreateXmlWriter" => fn CreateXmlWriter,
+            },
+        ),
         (
             "mmdevapi",
             crate::exports! { "ActivateAudioInterfaceAsync" => fn ActivateAudioInterfaceAsync },
@@ -345,6 +401,32 @@ pub fn all() -> Vec<(&'static str, crate::dlls::Exports)> {
             "mfreadwrite",
             crate::exports! {
                 "MFCreateSinkWriterFromMediaSink" => fn MFCreateSinkWriterFromMediaSink,
+            },
+        ),
+        (
+            "oledlg",
+            crate::exports! { "OleUIInsertObjectW" => fn OleUIInsertObjectW },
+        ),
+        (
+            "httpapi",
+            crate::exports! {
+                "HttpInitialize" => fn HttpInitialize,
+                "HttpTerminate" => fn HttpTerminate,
+                "HttpCreateServerSession" => fn HttpCreateServerSession,
+                "HttpCreateUrlGroup" => fn HttpCreateUrlGroup,
+                "HttpCreateRequestQueue" => fn HttpCreateRequestQueue,
+                "HttpSetUrlGroupProperty" => fn HttpSetUrlGroupProperty,
+                "HttpAddUrlToUrlGroup" => fn HttpAddUrlToUrlGroup,
+                "HttpRemoveUrlFromUrlGroup" => fn HttpRemoveUrlFromUrlGroup,
+                "HttpReceiveHttpRequest" => fn HttpReceiveHttpRequest,
+                "HttpSendHttpResponse" => fn HttpSendHttpResponse,
+                "HttpShutdownRequestQueue" => fn HttpShutdownRequestQueue,
+            },
+        ),
+        (
+            "mfplay",
+            crate::exports! {
+                "MFPCreateMediaPlayer" => fn MFPCreateMediaPlayer,
             },
         ),
         (
@@ -382,6 +464,32 @@ mod tests {
                 E_NOTIMPL
             );
             assert_eq!(out, 0);
+            // DLL importées par mergedlo.dll de LibreOffice.
+            assert!(crate::dlls::lookup("oledlg", "OleUIInsertObjectW").is_some());
+            assert!(crate::dlls::lookup("httpapi", "HttpInitialize").is_some());
+            assert_eq!(OleUIInsertObjectW(0), 2);
+            let mut session = 1usize;
+            assert_eq!(
+                HttpCreateServerSession(0x200, &mut session as *mut usize as usize, 0),
+                ERROR_NOT_SUPPORTED
+            );
+            assert_eq!(session, 0);
+            // MFPlay existe pour l'éditeur de liens (LibreOffice).
+            assert!(crate::dlls::lookup("mfplay", "MFPCreateMediaPlayer").is_some());
+            let mut out = 1usize;
+            assert_eq!(
+                MFPCreateMediaPlayer(0, 0, 0, 0, 0, &mut out as *mut usize as usize),
+                E_NOTIMPL
+            );
+            assert_eq!(out, 0);
+            // XmlLite importée par libarchive de GIMP.
+            assert!(crate::dlls::lookup("xmllite", "CreateXmlReader").is_some());
+            let mut lecteur = 1usize;
+            assert_eq!(
+                CreateXmlReader(0, &mut lecteur as *mut usize as usize, 0),
+                E_NOTIMPL
+            );
+            assert_eq!(lecteur, 0);
 
             let mut report = [0xFFu8; 9];
             assert_eq!(GetTimingReport(1, report.as_mut_ptr()), 0);
