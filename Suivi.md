@@ -195,6 +195,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] CI Hygiène: master passes clippy 1.101 (GitHub) and 1.99 (local, 302) again: no closure around extern fns, a range pattern, a zip instead of an indexed loop (#1408)
+- [x] Installateurs NSIS : System::Call lit types, sources et destinations (entrées et sorties sur la pile) répond comme Windows aux tests d'environnement (GetCurrentProcess, IsWow64Process, IsWow64Process2, IsProcessorFeaturePresent) et garde les structures (« *(…) », GetVersionEx relu par WinVer.nsh) ; l'installeur de Thunderbird va au bout au lieu de refuser « Windows 10 x64 et SSE2 » (#308, Forgejo).
 - [x] Rufus 4.6 portable s'ouvre : ExitProcess réaligne la pile, DefineDosDeviceA, variantes A des volumes, EnumUILanguages, CryptHashCertificate, CM_Get_Device_ID_List*, SetupDiChangeState, NtAdjustPrivilegesToken (Forgejo #1059).
 - [x] wow32: PROC_THREAD_ATTRIBUTE_HANDLE_LIST of 32-bit programs is read as 4-byte handles (the Minecraft launcher's network process lost its shared memory and restarted in a loop).
 - [x] tests-302: stop at once when the 302's total memory is below the 7 + 3 GB the suite needs, instead of holding linux302 for 2 h (#1377)
