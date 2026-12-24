@@ -149,3 +149,164 @@ fn ligne_rebatie_depuis_linux() {
     );
     assert_eq!(a(&["/c", "echo", "x"]), "/c echo x");
 }
+
+mod partie2_672 {
+    use super::super::parse::{parse, Node, Redir, RedirKind};
+    use super::super::*;
+
+    fn simple(text: &str) -> Node {
+        Node::Simple {
+            text: text.into(),
+            redirs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn priorites_des_operateurs() {
+        // `&` le plus faible, puis `&&`/`||`, puis `|`.
+        let n = parse("a & b && c | d").unwrap();
+        assert_eq!(
+            n,
+            Node::Seq(
+                Box::new(simple("a ")),
+                Box::new(Node::And(
+                    Box::new(simple("b ")),
+                    Box::new(Node::Pipe(Box::new(simple("c ")), Box::new(simple("d"))))
+                ))
+            )
+        );
+        let n = parse("a || b && c").unwrap();
+        assert_eq!(
+            n,
+            Node::And(
+                Box::new(Node::Or(Box::new(simple("a ")), Box::new(simple("b ")))),
+                Box::new(simple("c"))
+            )
+        );
+    }
+
+    #[test]
+    fn guillemets_echappement_et_blocs() {
+        assert_eq!(parse("echo \"a & b\"").unwrap(), simple("echo \"a & b\""));
+        assert_eq!(parse("echo a ^& b ^> c").unwrap(), simple("echo a & b > c"));
+        assert_eq!(
+            parse("(echo a & echo b) > out.txt").unwrap(),
+            Node::Group {
+                body: Box::new(Node::Seq(
+                    Box::new(simple("echo a ")),
+                    Box::new(simple("echo b"))
+                )),
+                redirs: vec![Redir {
+                    fd: 1,
+                    kind: RedirKind::Write("out.txt".into())
+                }]
+            }
+        );
+        // `)` hors bloc : texte ordinaire.
+        assert_eq!(parse("echo (x)").unwrap(), simple("echo (x)"));
+        assert!(parse("(echo a").is_err());
+    }
+
+    #[test]
+    fn redirections() {
+        let n = parse("prog arg 2>nul >>\"C:\\a b.log\" <in.txt 2>&1").unwrap();
+        assert_eq!(
+            n,
+            Node::Simple {
+                text: "prog arg    ".into(),
+                redirs: vec![
+                    Redir {
+                        fd: 2,
+                        kind: RedirKind::Write("nul".into())
+                    },
+                    Redir {
+                        fd: 1,
+                        kind: RedirKind::Append("C:\\a b.log".into())
+                    },
+                    Redir {
+                        fd: 0,
+                        kind: RedirKind::Read("in.txt".into())
+                    },
+                    Redir {
+                        fd: 2,
+                        kind: RedirKind::Dup(1)
+                    },
+                ]
+            }
+        );
+        // Un chiffre collé au mot précédent n'est pas un descripteur.
+        assert_eq!(
+            parse("echo a2>x").unwrap(),
+            Node::Simple {
+                text: "echo a2".into(),
+                redirs: vec![Redir {
+                    fd: 1,
+                    kind: RedirKind::Write("x".into())
+                }]
+            }
+        );
+        assert!(parse("echo >").is_err());
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("winlux-cmd2-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn enchainements_et_codes() {
+        let mut sh = Shell::new(true);
+        let mut out = Vec::new();
+        assert!(sh.run_line("echo a& echo b", &mut out).is_ok());
+        assert!(sh
+            .run_line("pas-un-programme-672 || echo repli", &mut out)
+            .is_ok());
+        assert_eq!(sh.errorlevel, 0);
+        assert!(sh
+            .run_line("pas-un-programme-672 && echo jamais", &mut out)
+            .is_ok());
+        assert_eq!(sh.errorlevel, NOT_FOUND);
+        assert!(sh.run_line("echo ok && echo aussi", &mut out).is_ok());
+        assert_eq!(String::from_utf8(out).unwrap(), "a\nb\nrepli\nok \naussi\n");
+        match sh.run_line("echo avant & exit 4 & echo apres", &mut Vec::new()) {
+            Err(ExitRequest(4)) => {}
+            _ => panic!("exit 4 attendu"),
+        }
+    }
+
+    #[test]
+    fn redirections_et_tubes_de_bout_en_bout() {
+        let d = scratch("e2e");
+        let f = d.join("sortie.txt");
+        let path = f.to_string_lossy().into_owned();
+        let mut sh = Shell::new(true);
+        let mut out = Vec::new();
+        assert!(sh.run_line(&format!("echo un>{path}"), &mut out).is_ok());
+        assert!(sh
+            .run_line(&format!("(echo deux & echo trois) >> {path}"), &mut out)
+            .is_ok());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "un\ndeux \ntrois\n");
+        // Tube vers un programme Linux, sortie dans un fichier.
+        let g = d.join("tube.txt");
+        let gp = g.to_string_lossy().into_owned();
+        assert!(sh
+            .run_line(&format!("echo abc| tr a-z A-Z > {gp}"), &mut out)
+            .is_ok());
+        assert_eq!(sh.errorlevel, 0);
+        assert_eq!(std::fs::read_to_string(&g).unwrap(), "ABC\n");
+        // Entrée redirigée.
+        assert!(sh
+            .run_line(&format!("tr a-z A-Z < {path} > {gp}"), &mut out)
+            .is_ok());
+        assert_eq!(std::fs::read_to_string(&g).unwrap(), "UN\nDEUX \nTROIS\n");
+        // nul et 2>&1 : rien à l'écran, rien d'écrit.
+        assert!(sh
+            .run_line("pas-un-programme-672 >nul 2>&1", &mut out)
+            .is_ok());
+        assert_eq!(sh.errorlevel, NOT_FOUND);
+        assert!(out.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
