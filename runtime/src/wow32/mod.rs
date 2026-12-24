@@ -1643,6 +1643,14 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
             kernel::interlocked_compare_exchange as *const () as usize,
             "iii>i",
         ),
+        "UpdateProcThreadAttribute" if kernel => (
+            kernel::update_proc_thread_attribute as *const () as usize,
+            "iiiiiii>i",
+        ),
+        "DeleteProcThreadAttributeList" if kernel => (
+            kernel::delete_proc_thread_attribute_list as *const () as usize,
+            "i>v",
+        ),
         "IsWow64Process" if kernel => (kernel::is_wow64_process as *const () as usize, "ii>i"),
         "IsWow64Process2" if kernel => (kernel::is_wow64_process2 as *const () as usize, "iii>i"),
         "_except_handler3" if crt => (seh::except_handler3 as *const () as usize, "iiii>i"),
