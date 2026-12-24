@@ -160,7 +160,11 @@ unsafe fn alloc_out(out: *mut *mut u16, units: &[u16]) -> i32 {
 }
 
 /// `PathCchCanonicalize(sortie, taille, chemin)` : « . » et « .. » retirés.
-pub unsafe extern "win64" fn path_cch_canonicalize(out: *mut u16, cch: usize, path: *const u16) -> i32 {
+pub unsafe extern "win64" fn path_cch_canonicalize(
+    out: *mut u16,
+    cch: usize,
+    path: *const u16,
+) -> i32 {
     if path.is_null() {
         return E_INVALIDARG;
     }
@@ -189,12 +193,21 @@ pub unsafe extern "win64" fn path_cch_canonicalize_ex(
 }
 
 /// `PathCchCombine(sortie, taille, chemin, suite)`.
-pub unsafe extern "win64" fn path_cch_combine(out: *mut u16, cch: usize, path: *const u16, more: *const u16) -> i32 {
+pub unsafe extern "win64" fn path_cch_combine(
+    out: *mut u16,
+    cch: usize,
+    path: *const u16,
+    more: *const u16,
+) -> i32 {
     path_cch_combine_ex(out, cch, path, more, 0)
 }
 
 /// `PathAllocCanonicalize(chemin, drapeaux, &sortie)` (LocalSend 1.19).
-pub unsafe extern "win64" fn path_alloc_canonicalize(path: *const u16, flags: u32, out: *mut *mut u16) -> i32 {
+pub unsafe extern "win64" fn path_alloc_canonicalize(
+    path: *const u16,
+    flags: u32,
+    out: *mut *mut u16,
+) -> i32 {
     if path.is_null() {
         if !out.is_null() {
             *out = std::ptr::null_mut();
@@ -337,21 +350,39 @@ mod tests {
             assert_eq!(txt(out), "C:\\a\\c");
             super::super::kernel32_misc::local_free(out.cast());
             let more = w("d\\..\\e.txt");
-            assert_eq!(path_alloc_combine(src.as_ptr(), more.as_ptr(), 0, &mut out), S_OK);
+            assert_eq!(
+                path_alloc_combine(src.as_ptr(), more.as_ptr(), 0, &mut out),
+                S_OK
+            );
             assert_eq!(txt(out), "C:\\a\\c\\e.txt");
             super::super::kernel32_misc::local_free(out.cast());
-            assert_eq!(path_alloc_canonicalize(std::ptr::null(), 0, &mut out), E_INVALIDARG);
+            assert_eq!(
+                path_alloc_canonicalize(std::ptr::null(), 0, &mut out),
+                E_INVALIDARG
+            );
             assert!(out.is_null());
             let mut small = [0u16; 4];
-            assert_eq!(path_cch_canonicalize(small.as_mut_ptr(), 4, src.as_ptr()), E_INSUFFICIENT_BUFFER);
+            assert_eq!(
+                path_cch_canonicalize(small.as_mut_ptr(), 4, src.as_ptr()),
+                E_INSUFFICIENT_BUFFER
+            );
             let mut big = [0u16; 32];
-            assert_eq!(path_cch_canonicalize(big.as_mut_ptr(), 32, src.as_ptr()), S_OK);
+            assert_eq!(
+                path_cch_canonicalize(big.as_mut_ptr(), 32, src.as_ptr()),
+                S_OK
+            );
             assert_eq!(txt(big.as_ptr()), "C:\\a\\c");
             // Au-delà de MAX_PATH : refusé sans PATHCCH_ALLOW_LONG_PATHS.
             let long = w(&format!("C:\\{}", "x".repeat(300)));
-            assert_eq!(path_alloc_canonicalize(long.as_ptr(), 0, &mut out), E_FILENAME_TOO_LONG);
+            assert_eq!(
+                path_alloc_canonicalize(long.as_ptr(), 0, &mut out),
+                E_FILENAME_TOO_LONG
+            );
             assert!(out.is_null());
-            assert_eq!(path_alloc_canonicalize(long.as_ptr(), PATHCCH_ALLOW_LONG_PATHS, &mut out), S_OK);
+            assert_eq!(
+                path_alloc_canonicalize(long.as_ptr(), PATHCCH_ALLOW_LONG_PATHS, &mut out),
+                S_OK
+            );
             super::super::kernel32_misc::local_free(out.cast());
         }
     }
