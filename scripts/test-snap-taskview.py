@@ -142,34 +142,8 @@ for color in strokes:
 for node in icon.iter():
     if node.get("fill", "none") not in ("none",):
         assert float(node.get("fill-opacity", "1")) <= 0.25, ("fond opaque", node.get("fill"))
-migration = {"ET": ET}
-for node in ast.parse(source).body:
-    if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "TASKBAR_BUTTONS" for t in node.targets)) \
-            or (isinstance(node, ast.FunctionDef) and node.name == "add_taskbar_buttons"):
-        exec(compile(ast.Module([node], []), "winlux-native-config", "exec"), migration)
-old_panel = """<?xml version="1.0" encoding="UTF-8"?><channel name="xfce4-panel" version="1.0">
-<property name="panels" type="array"><value type="int" value="1"/><property name="panel-1" type="empty">
-<property name="plugin-ids" type="array"><value type="int" value="3"/><value type="int" value="13"/><value type="int" value="1"/>
-<value type="int" value="2"/><value type="int" value="8"/><value type="int" value="14"/><value type="int" value="7"/></property></property></property>
-<property name="plugins" type="empty"><property name="plugin-1" type="string" value="launcher"/>
-<property name="plugin-2" type="string" value="tasklist"><property name="all-workspaces" type="bool" value="true"/></property>
-<property name="plugin-14" type="string" value="launcher"/><property name="plugin-13" type="string" value="genmon"/>
-<property name="plugin-3" type="string" value="separator"/><property name="plugin-8" type="string" value="separator"/>
-<property name="plugin-7" type="string" value="genmon"/></property></channel>"""
-with tempfile.TemporaryDirectory() as folder:
-    panel_xml, markers = Path(folder) / "xfce4-panel.xml", Path(folder) / "winlux"
-    panel_xml.write_text(old_panel)
-    assert migration["add_taskbar_buttons"](panel_xml, markers)
-    root = ET.parse(panel_xml).getroot()
-    order = [value.get("value") for value in root.find(".//property[@name='plugin-ids']")]
-    assert order == ["3", "13", "1", "15", "16", "2", "8", "14", "7"], order  # 14 déjà pris (assistant…)
-    assert root.find(".//property[@name='plugin-15']/property[@name='items']/value").get("value").endswith("winlux-search.desktop")
-    assert root.find(".//property[@name='plugin-16']/property[@name='items']/value").get("value").endswith("winlux-taskview.desktop")
-    assert root.find(".//property[@name='all-workspaces']").get("value") == "false"
-    # Bouton retiré par l'utilisateur, barre remise sur tous les bureaux : rien ne revient.
-    panel_xml.write_text(old_panel)
-    assert not migration["add_taskbar_buttons"](panel_xml, markers)
-    assert panel_xml.read_text() == old_panel
+# Comptes réglés sous xfce4-panel : plus de migration de ses greffons
+# depuis la sortie d'XFCE (#799), la barre de Winlux a ses propres boutons.
 stage = (HERE / "stage-desktop-components.sh").read_text()
 assert "'winlux-snap.py:winlux-snap'" in stage and "'winlux-taskview.py:winlux-taskview'" in stage
 print("ancrage et vue des tâches : OK")
