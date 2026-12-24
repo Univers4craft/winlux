@@ -2329,6 +2329,8 @@ pub fn shell32_exports() -> Exports {
         "SHGetSpecialFolderLocation" => fn sh_get_special_folder_location,
         "SHGetFileInfoW" => fn sh_get_file_info_w,
         "SHGetFileInfoA" => fn sh_get_file_info_a,
+        // Ancien nom sans suffixe, importé par de vieux programmes (#584).
+        "SHGetFileInfo" => fn sh_get_file_info_a,
         "ExtractIconExW" => fn extract_icon_ex_w,
         "SHFileOperationW" => fn sh_file_operation_w,
         "SHChangeNotify" => fn sh_change_notify,
@@ -2465,6 +2467,13 @@ mod tests {
 
     /// #1202 : tailles de SHFILEINFOA/W en x86 et en x64 (shellapi.h), et
     /// SHGetFileInfoA qui écrit le nom de type en ANSI à sa place.
+    /// #584 : l'ancien nom SHGetFileInfo sert la version ANSI.
+    #[test]
+    fn sh_get_file_info_ancien_nom_584() {
+        let ex = shell32_exports();
+        assert!(ex.contains_key("SHGetFileInfoA") && ex.contains_key("SHGetFileInfo"));
+    }
+
     #[test]
     fn sh_get_file_info_a_et_dispositions_1202() {
         let l = |icon_size, char_size| FileInfoLayout {
