@@ -299,8 +299,8 @@ fn optimal_table(counts: &[u32; 256]) -> HuffTable {
         vals,
         codes: [(0, 0); 256],
     };
-    for l in 1..=16 {
-        out.bits[l - 1] = bits[l] as u8;
+    for (dst, &n) in out.bits.iter_mut().zip(&bits[1..=16]) {
+        *dst = n as u8;
     }
     // Codes canoniques.
     let mut code = 0u16;
