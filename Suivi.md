@@ -191,6 +191,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] wow32: PROC_THREAD_ATTRIBUTE_HANDLE_LIST of 32-bit programs is read as 4-byte handles (the Minecraft launcher's network process lost its shared memory and restarted in a loop).
+- [x] **apitrace: raw x86 overrides**: GetMessage, PeekMessage, DispatchMessage and the other raw x86 versions from `wow32/user.rs` now show in `WINLUX_APITRACE` (found while following Hedgewars' message loop, #572).
+- [x] WINLUX_APITRACE also records the functions wow32 serves itself to 32-bit programs (CreateProcessW, UpdateProcThreadAttribute, SetInformationJobObject, the x86 COM entry points…), under their usual dll!name; before, the launch path of a 32-bit program was partly missing from the trace.
 - [x] wow32: DirectWrite for 32-bit programs, in four steps (factory, system fonts, families, fonts, files, streams and faces; factory 1 and 2 with the system font fallback and the program's text source; glyph run analysis with DWRITE_GLYPH_RUN widened; glyph outlines towards the program's geometry sink), each with headless checks in dwrite32.exe/dwrite64.exe; the Minecraft launcher no longer stops on DirectWrite.
 - [x] wow32: GetKeyboardLayoutList writes 4-byte HKLs for 32-bit programs (8 bytes overflowed Chromium's array and tripped its allocator's corruption check in the Minecraft launcher).
 - [x] Release CI: fastest Ubuntu mirror chosen before apt (Azure kept as fallback), and .deb files kept between runs with actions/cache (#1329)
