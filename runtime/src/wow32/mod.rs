@@ -1073,6 +1073,29 @@ pub(crate) fn teb32_addr() -> usize {
     TEB32_ADDR.with(Cell::get)
 }
 
+/// TEB32.ReservedForOle et le bloc qu'il désigne, rangé dans les cases
+/// par thread (après celles de la CRT) : les drapeaux de l'appartement COM
+/// y sont à +0x0C (deux pointeurs et un DWORD de 4 octets).
+const TEB32_RESERVED_FOR_OLE: usize = 0xF80;
+const SCRATCH_OLE_TLS: usize = 0x100;
+
+/// Appartement COM du thread vu par le code x86 qui lit
+/// TEB32.ReservedForOle (voir `ole32::publish_apartment`).
+pub(crate) fn set_ole_flags32(flags: u32) {
+    if !active() {
+        return;
+    }
+    let t = teb32_addr();
+    if t == 0 {
+        return;
+    }
+    let block = t + TEB32_SCRATCH + SCRATCH_OLE_TLS;
+    unsafe {
+        ((block + 0x0C) as *mut u32).write_unaligned(flags);
+        ((t + TEB32_RESERVED_FOR_OLE) as *mut u32).write_unaligned(block as u32);
+    }
+}
+
 /// Cases par thread de la CRT x86, sous 4 Go.
 fn scratch() -> usize {
     let t = teb32_addr();
