@@ -63,7 +63,7 @@ unsafe extern "win64" fn ConvertInterfaceLuidToGuid(luid: *const u64, guid: *mut
 }
 
 /// « {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX} » vers les 16 octets d'un GUID.
-fn parse_guid(s: &str) -> Option<[u8; 16]> {
+pub(crate) fn parse_guid(s: &str) -> Option<[u8; 16]> {
     let hex: String = s.chars().filter(|c| c.is_ascii_hexdigit()).collect();
     if hex.len() != 32 {
         return None;
