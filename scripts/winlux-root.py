@@ -27,6 +27,11 @@ winlux-signin) et op « switch » avec « pin » ou « finger » au lieu du mot 
 passe. Un compte ne touche qu'à son propre code et à ses propres empreintes,
 et confirme d'abord son mot de passe pour les créer ou les effacer.
 
+Son propre mot de passe (#763) : op « own-password » avec « current » (le
+mot de passe actuel, vérifié ici) et « password » (le nouveau). Aucun
+administrateur n'est demandé, et l'action « account-password » sur son
+propre compte est refusée, délai de grâce de l'élévation compris.
+
 Le relais vérifie l'appelant par SO_PEERCRED : root, ou un compte du bureau
 (/etc/winlux/users.conf, UID ≥ 1000) ; le compte isolé du navigateur n'y a
 pas accès. Les actions « admin » (installer un logiciel, partager un dossier,
@@ -728,6 +733,30 @@ def switch_request(uid, name, request, connection=None):
     return {"ok": result.returncode == 0}
 
 
+def own_password_request(uid, name, request):
+    """Changer son propre mot de passe (#763) : le mot de passe actuel du
+    compte suffit, comme sous Windows. Un compte standard n'a pas besoin d'un
+    administrateur, et un administrateur ne profite pas du délai de grâce de
+    l'élévation : l'ancien mot de passe est toujours demandé."""
+    current = request.get("current", "")
+    new = request.get("password", "")
+    if not isinstance(current, str) or not isinstance(new, str) or "\n" in new or "\r" in new or \
+            not NAME.match(name) or name not in users_conf():
+        return {"ok": False}
+    throttle(uid)
+    if not password_ok(name, current):
+        FAILURES[uid] = FAILURES.get(uid, 0) + 1
+        return {"ok": False, "error": "wrong-password"}
+    FAILURES.pop(uid, None)
+    try:
+        result = run_waited([CONTROL, "account-password", name], env=root_env(request, name),
+                            input=new + "\n", text=True, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return {"ok": False}
+    return {"ok": result.returncode == 0}
+
+
 def release_lock(user):
     """Le compte vient d'être vérifié ici : son écran de verrouillage, s'il
     en a un ouvert sur sa session, s'ouvre sans redemander le mot de passe
@@ -948,6 +977,11 @@ def effective_level(op, args, uid, name):
     # passe par l'écran de verrouillage (op « switch »), sinon un administrateur.
     if op == "control" and args[0] in ("session-switch", "session-logoff") and len(args) > 1 and args[1] != name:
         level = "admin"
+    # Son propre mot de passe passe par l'op « own-password », qui demande
+    # l'actuel (#763) : sans cela, le délai de grâce de l'élévation laissait
+    # n'importe qui devant une session ouverte le remplacer.
+    if op == "control" and args[0] == "account-password" and len(args) > 1 and args[1] == name:
+        return None
     # Compte surveillé : changer de fuseau horaire décalerait ses horaires.
     if op == "control" and re.match(r"(tz|timezone)-", args[0]) and supervised(name):
         level = "admin"
@@ -960,6 +994,8 @@ def handle(connection, uid, name, request, fds, admitted_here=False):
         return check_request(uid, name, request)
     if op == "switch":
         return switch_request(uid, name, request, connection)
+    if op == "own-password":
+        return own_password_request(uid, name, request)
     if op == "signin":
         return signin_prepare(uid, name, request) or signin_child(connection, uid, name, request)
     if op == "conf":

@@ -194,6 +194,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Comptes : changer son propre mot de passe demande le mot de passe actuel, vérifié par le relais root (op `own-password`), et plus celui d'un administrateur : un compte standard peut le faire seul, et le délai de grâce de l'élévation ne permet plus de remplacer le mot de passe d'une session laissée ouverte (#763).
 - [x] CI Hygiène: master passes clippy 1.101 (GitHub) and 1.99 (local, 302) again: no closure around extern fns, a range pattern, a zip instead of an indexed loop (#1408)
 - [x] Rufus 4.6 portable s'ouvre : ExitProcess réaligne la pile, DefineDosDeviceA, variantes A des volumes, EnumUILanguages, CryptHashCertificate, CM_Get_Device_ID_List*, SetupDiChangeState, NtAdjustPrivilegesToken (Forgejo #1059).
 - [x] wow32: PROC_THREAD_ATTRIBUTE_HANDLE_LIST of 32-bit programs is read as 4-byte handles (the Minecraft launcher's network process lost its shared memory and restarted in a loop).
