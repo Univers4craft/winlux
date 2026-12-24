@@ -1007,6 +1007,24 @@ struct TbButtonT {
 }
 
 #[test]
+fn tb_addbitmap_largeur_de_bande_annoncee_comme_case() {
+    // NirSoft (HashMyFiles) : TB_SETBITMAPSIZE 160×16 pour une bande de
+    // dix images de 16 px ; chaque image doit rester une case (#1078).
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let tb = child(p, "ToolbarWindow32", "", 0x0800, 62, (0, 0, 0, 0));
+    assert!(tb != 0);
+    sendw(tb, 0x0420, 0, 0x0010_00A0); // TB_SETBITMAPSIZE 160×16
+    let mut px = [0xFF00_00FFu32; 160 * 16];
+    px[0] = 0xFFFF_FFFF;
+    let bande = [0usize, gui::bitmap_from_pixels(160, 16, &px).unwrap()];
+    assert_eq!(sendw(tb, 0x0413, 10, bande.as_ptr() as isize), 0);
+    let list = sendw(tb, 0x0431, 0, 0) as usize; // TB_GETIMAGELIST
+    assert_eq!(crate::dlls::icons::image_list_get_image_count(list), 10);
+    assert_eq!(crate::dlls::icons::list_size(list), Some((16, 16)));
+}
+
+#[test]
 fn tb_addbitmap_nul_ne_consomme_pas_d_index() {
     // Notepad++ passe un HBITMAP nul pour chaque séparateur ; ses boutons
     // numérotent leurs images sans les compter (#1287).
@@ -2222,4 +2240,72 @@ fn saisie_et_creation_de_fenetres_sur_deux_fils_sans_verrou_mort() {
     for f in fils {
         f.join().unwrap();
     }
+}
+
+/// BCM_GETIDEALSIZE  : la taille idéale contient le libellé ; les
+/// programmes qui en déduisent la place de leurs boutons (installateur de
+/// SumatraPDF) ne les écrasent plus à quelques pixels.
+#[test]
+fn bouton_taille_ideale_et_marges() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let court = child(p, "BUTTON", "OK", 0, 1, (10, 10, 4, 4));
+    let long = child(p, "BUTTON", "Installer SumatraPDF", 0, 2, (10, 40, 4, 4));
+    let case = child(p, "BUTTON", "Pour tous", 0x3, 3, (10, 70, 4, 4));
+    let ideal = |h: usize| {
+        let mut size = [0i32; 2];
+        let ok = sendw(h, 0x1601, 0, size.as_mut_ptr() as isize);
+        assert_eq!(ok, 1, "BCM_GETIDEALSIZE rend TRUE");
+        (size[0], size[1])
+    };
+    let (cw, ch) = ideal(court);
+    let (lw, lh) = ideal(long);
+    assert!(cw > 20 && ch >= 16, "bouton court : {cw}×{ch}");
+    assert!(
+        lw > cw + 40,
+        "le libellé long élargit le bouton : {lw} contre {cw}"
+    );
+    assert_eq!(lh, ch, "même hauteur sur une ligne");
+    let (kw, kh) = ideal(case);
+    assert!(kw > 13 + 20 && kh >= 13, "case : {kw}×{kh}");
+    // Marges du texte : posées, relues, et la taille idéale les suit.
+    let mut m = [0i32; 4];
+    assert_eq!(sendw(court, 0x1605, 0, m.as_mut_ptr() as isize), 1);
+    let set = [20i32, 5, 20, 5];
+    assert_eq!(sendw(court, 0x1604, 0, set.as_ptr() as isize), 1);
+    let mut lu = [0i32; 4];
+    sendw(court, 0x1605, 0, lu.as_mut_ptr() as isize);
+    assert_eq!(lu, set);
+    let (cw2, ch2) = ideal(court);
+    assert_eq!(cw2 - cw, (20 - m[0]) + (20 - m[2]));
+    assert_eq!(ch2 - ch, (5 - m[1]) + (5 - m[3]));
+    // Libellé sur deux lignes (lien de commande) : deux fois plus haut.
+    let deux = child(
+        p,
+        "BUTTON",
+        "Titre\nNote",
+        0x2000 | 0x100,
+        4,
+        (10, 100, 4, 4),
+    );
+    let (_, dh) = ideal(deux);
+    assert!(dh > ch, "deux lignes : {dh} contre {ch}");
+    gui::destroy_window(p);
+}
+
+/// PuTTYgen (#1049) : la souris traverse un statique sans SS_NOTIFY et un
+/// cadre de groupe, pas un statique SS_NOTIFY ni un bouton ordinaire.
+#[test]
+fn souris_traverse_statique_et_cadre_de_groupe() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let texte = child(p, "Static", "Aléa", 0x0, 41, (0, 0, 100, 20));
+    let lien = child(p, "Static", "Lien", 0x100, 42, (0, 30, 100, 20));
+    let cadre = child(p, "Button", "Key", 0x7, 43, (0, 60, 300, 200));
+    let bouton = child(p, "Button", "OK", 0x0, 44, (0, 270, 80, 24));
+    assert!(passes_mouse_to_parent(texte));
+    assert!(!passes_mouse_to_parent(lien));
+    assert!(passes_mouse_to_parent(cadre));
+    assert!(!passes_mouse_to_parent(bouton));
+    unsafe { user32::destroy_window(p) };
 }
