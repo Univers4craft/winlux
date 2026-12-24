@@ -421,7 +421,12 @@ pub fn publish_shared(hwnd: usize) {
     if top_level {
         flags |= FLAG_TOP_LEVEL;
     }
-    let tid = window_thread_id(hwnd).unwrap_or_else(|| super::kernel32::get_current_thread_id());
+    // Sans fermeture : clippy 1.101 la juge inutile, mais Rust 1.99 refuse
+    // d'y passer directement une fonction extern "win64" (#1408).
+    let tid = match window_thread_id(hwnd) {
+        Some(tid) => tid,
+        None => super::kernel32::get_current_thread_id(),
+    };
     super::gui_shared::publish(
         hwnd,
         Foreign {
@@ -3653,6 +3658,12 @@ pub trait GuiBackend: Send {
     /// Marque une fenêtre X où une chaîne d'échange Direct3D présente (#1374).
     fn mark_direct3d(&mut self, _xid: u64) {}
     fn show_window(&mut self, _hwnd: usize, _show: bool) {}
+    /// Fenêtre de premier niveau posée hors du gestionnaire de fenêtres
+    /// (menu, bulle : override-redirect) : il ne la réduit pas avec sa
+    /// propriétaire, c'est à nous de la cacher (#3438).
+    fn is_unmanaged(&self, _hwnd: usize) -> bool {
+        false
+    }
     fn set_title(&mut self, _hwnd: usize, _title: &str) {}
     /// Icône de la fenêtre au format _NET_WM_ICON (largeur, hauteur, pixels
     /// ARGB, une ou plusieurs tailles) ; vide : rien à publier (#2836).
@@ -3856,6 +3867,15 @@ fn build_backend() -> Box<dyn GuiBackend> {
     let force_headless = std::env::var("WINLUX_GUI")
         .map(|v| v == "headless")
         .unwrap_or(false);
+    // Tests unitaires : toujours sans affichage, comme en CI, même lancés
+    // depuis une session graphique. Avec le vrai gestionnaire, le cadre
+    // simulé (TEST_FRAME) était ignoré et les mesures dépendaient du bureau
+    // (#3145 : 350 au lieu de 354) ; des fenêtres s'ouvraient aussi à l'écran.
+    // WINLUX_TEST_X11=1 garde le backend X11 pour un essai à la main.
+    #[cfg(test)]
+    if std::env::var_os("WINLUX_TEST_X11").is_none() {
+        return Box::new(HeadlessBackend);
+    }
     if !force_headless && std::env::var_os("DISPLAY").is_some() {
         if let Some(b) = crate::dlls::gui_x11::X11Backend::connect() {
             crate::trace!("backend graphique : X11");
@@ -4346,7 +4366,8 @@ pub fn pump_backend() {
             }
         })
         .collect();
-    for (e, promoted) in events {
+    for (mut e, promoted) in events {
+        through_transparent_control(&mut e);
         if e.message == WM_HOTKEY && e.hwnd == 0 {
             hotkey_pressed(e.lparam as u32, e.wparam as u32);
             continue;
@@ -4453,6 +4474,38 @@ pub fn pump_backend() {
 
 const SIZE_MINIMIZED: usize = 1;
 
+/// Message souris de la zone client (coordonnées clientes) : de WM_MOUSEMOVE
+/// à WM_XBUTTONDBLCLK, sans les molettes qui sont en coordonnées écran.
+fn is_client_mouse_message(message: u32) -> bool {
+    (0x0200..=0x020D).contains(&message) && message != 0x020A
+}
+
+/// Un message souris posé sur un contrôle que la souris traverse (statique
+/// sans SS_NOTIFY, cadre de groupe) va au parent, en coordonnées du parent,
+/// comme sous Windows (HTTRANSPARENT, #1049). La fenêtre qui a la capture
+/// garde ses messages.
+fn through_transparent_control(e: &mut PendingEvent) {
+    if !is_client_mouse_message(e.message) || e.hwnd == get_capture() {
+        return;
+    }
+    let mut hops = 0;
+    while hops < 8 && super::controls::passes_mouse_to_parent(e.hwnd) {
+        let parent = window_parent(e.hwnd).unwrap_or(0);
+        if parent == 0 {
+            return;
+        }
+        let (Some((cx, cy)), Some((px, py))) = (content_origin(e.hwnd), content_origin(parent))
+        else {
+            return;
+        };
+        let x = e.lparam as u32 as u16 as i16 as i32 + cx - px;
+        let y = (e.lparam as u32 >> 16) as u16 as i16 as i32 + cy - py;
+        e.lparam = ((y as u16 as isize) << 16) | (x as u16 as isize);
+        e.hwnd = parent;
+        hops += 1;
+    }
+}
+
 /// Événements SetWinEventHook d'un changement de géométrie venu du
 /// gestionnaire de fenêtres (fenêtres de premier niveau) : déplacement ou
 /// taille (EVENT_OBJECT_LOCATIONCHANGE), début et fin de réduction
@@ -4471,17 +4524,91 @@ fn geometry_win_events(hwnd: usize, size_kind: Option<usize>) {
             minimized.push(hwnd);
             drop(minimized);
             w::notify_win_event(w::EVENT_SYSTEM_MINIMIZESTART, hwnd);
+            hide_owned_with_owner(hwnd);
             return;
         }
         if was && !now {
             minimized.retain(|&h| h != hwnd);
             drop(minimized);
             w::notify_win_event(w::EVENT_SYSTEM_MINIMIZEEND, hwnd);
+            show_owned_with_owner(hwnd);
             // Restaurée : tout est à redessiner, comme sous Windows.
             request_paint(hwnd);
         }
     }
     w::notify_win_event(w::EVENT_OBJECT_LOCATIONCHANGE, hwnd);
+}
+
+/// Fenêtres possédées cachées avec leur propriétaire réduite : (propriétaire,
+/// possédée), pour les rendre à la restauration (#3438).
+static HIDDEN_WITH_OWNER: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+
+/// Fenêtres de premier niveau visibles possédées par `owner` et posées hors
+/// du gestionnaire de fenêtres (`unmanaged`).
+fn owned_unmanaged(owner: usize, unmanaged: &dyn Fn(usize) -> bool) -> Vec<usize> {
+    const WS_CHILD: u32 = 0x4000_0000;
+    let candidates: Vec<usize> = lock(windows())
+        .iter()
+        .filter(|(&h, w)| h != owner && w.parent == owner && w.visible && w.style & WS_CHILD == 0)
+        .map(|(&h, _)| h)
+        .collect();
+    candidates.into_iter().filter(|&h| unmanaged(h)).collect()
+}
+
+/// Learn, Window Features › Owned Windows : « When an owner window is
+/// minimized, the system automatically hides the associated owned windows
+/// [...] the system sends the WM_SHOWWINDOW message to the owned windows
+/// before hiding or showing them. » Le gestionnaire réduit lui-même les
+/// fenêtres possédées qu'il gère (WM_TRANSIENT_FOR) ; restent celles posées
+/// hors gestionnaire, comme la bulle « Restaurer les pages ? » de Chromium,
+/// qui restait seule sur le bureau (#3438). Leur WS_VISIBLE est gardé : le
+/// programme les retrouve telles qu'il les a laissées.
+fn hide_owned_with_owner(owner: usize) {
+    let mut owned = Vec::new();
+    {
+        let candidates = owned_unmanaged(owner, &|_| true);
+        with_backend(|b| {
+            owned = candidates
+                .into_iter()
+                .filter(|&h| b.is_unmanaged(h))
+                .collect()
+        });
+    }
+    hide_owned_list(owner, &owned);
+}
+
+fn hide_owned_list(owner: usize, owned: &[usize]) {
+    const SW_PARENTCLOSING: isize = 1;
+    for &h in owned {
+        unsafe { crate::dlls::user32::send_message_w(h, WM_SHOWWINDOW, 0, SW_PARENTCLOSING) };
+        with_backend(|b| b.show_window(h, false));
+        lock(&HIDDEN_WITH_OWNER).push((owner, h));
+    }
+}
+
+/// Restaurée : les fenêtres cachées avec elle reviennent, si le programme
+/// ne les a ni détruites ni cachées entre-temps.
+fn show_owned_with_owner(owner: usize) -> Vec<usize> {
+    const SW_PARENTOPENING: isize = 3;
+    let mut back = Vec::new();
+    lock(&HIDDEN_WITH_OWNER).retain(|&(o, h)| {
+        if o == owner {
+            back.push(h);
+            false
+        } else {
+            true
+        }
+    });
+    back.retain(|&h| {
+        lock(windows())
+            .get(&h)
+            .is_some_and(|w| w.visible && w.parent == owner)
+    });
+    for &h in &back {
+        with_backend(|b| b.show_window(h, true));
+        unsafe { crate::dlls::user32::send_message_w(h, WM_SHOWWINDOW, 1, SW_PARENTOPENING) };
+    }
+    back
 }
 
 // ---------- Raccourcis globaux (RegisterHotKey) ----------
@@ -4744,6 +4871,13 @@ fn destroying() -> &'static Mutex<HashSet<usize>> {
 }
 
 pub fn destroy_window(hwnd: usize) -> bool {
+    // HWND nulle : aucune fenêtre, échec comme sous Windows. Les fenêtres de
+    // premier niveau ont 0 pour parent : sans ce garde, toutes étaient
+    // détruites comme ses « enfants » (assistant NSIS de X-Moto et 0 A.D.
+    // fermé avant d'apparaître, #1155).
+    if hwnd == 0 {
+        return false;
+    }
     // La fenêtre reste dans la table pendant WM_DESTROY et WM_NCDESTROY :
     // WinForms y compare le fil de la fenêtre au fil appelant (#1079).
     let (wnd_proc, owner) = {
@@ -5618,6 +5752,12 @@ fn top_level_window(hwnd: usize) -> usize {
 pub fn def_window_proc(hwnd: usize, message: u32, wparam: usize, lparam: isize) -> isize {
     crate::dlls::pointer::on_default(message);
     match message {
+        // WM_WINDOWPOSCHANGING : la taille demandée est soumise aux bornes
+        // que la fenêtre donne dans WM_GETMINMAXINFO (#1093).
+        0x0046 => {
+            unsafe { crate::dlls::user32::window_pos_changing_default(hwnd, lparam) };
+            0
+        }
         // WM_WINDOWPOSCHANGED : WM_MOVE et WM_SIZE du SetWindowPos en cours
         // (#2044).
         0x0047 => {
@@ -7517,6 +7657,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn detruire_la_hwnd_nulle_ne_touche_a_rien() {
+        let hwnd = fenetre_de_test();
+        assert!(!destroy_window(0));
+        assert!(is_window(hwnd), "une fenêtre de premier niveau survit");
+        assert!(destroy_window(hwnd));
+    }
+
+    #[test]
     fn detruire_une_fenetre_libere_capture_et_messages() {
         let hwnd = fenetre_de_test();
         let q = current_queue();
@@ -7639,6 +7787,43 @@ pub(crate) mod tests {
             destroy_window(h);
         }
         activate_top_for_focus(0);
+    }
+
+    /// #3438 : réduite, la propriétaire emporte ses fenêtres possédées hors
+    /// gestionnaire ; restaurée, elle les rend, sauf celle que le programme a
+    /// cachée entre-temps. Une fenêtre gérée, un enfant ou une fenêtre d'une
+    /// autre propriétaire ne bougent pas.
+    #[test]
+    fn possedees_hors_gestionnaire_cachees_avec_leur_proprietaire_3438() {
+        let principale = fenetre_de_test();
+        let bulle = fenetre_de_test();
+        let bulle2 = fenetre_de_test();
+        let geree = fenetre_de_test();
+        let enfant = fenetre_de_test();
+        let autre = fenetre_de_test();
+        for h in [bulle, bulle2, geree, enfant] {
+            set_window_parent(h, principale);
+        }
+        set_window_style(enfant, 0x4000_0000); // WS_CHILD
+        set_window_parent(autre, geree);
+        let hors = [bulle, bulle2, autre];
+        let unmanaged = |h: usize| hors.contains(&h);
+        let mut cachees = owned_unmanaged(principale, &unmanaged);
+        cachees.sort();
+        let mut attendu = vec![bulle, bulle2];
+        attendu.sort();
+        assert_eq!(cachees, attendu);
+        hide_owned_list(principale, &cachees);
+        assert!(is_window_visible(bulle), "WS_VISIBLE gardé");
+        lock(windows()).get_mut(&bulle2).unwrap().visible = false; // cachée par le programme
+        assert_eq!(show_owned_with_owner(principale), vec![bulle]);
+        assert!(
+            show_owned_with_owner(principale).is_empty(),
+            "rendues une seule fois"
+        );
+        for h in [autre, enfant, geree, bulle2, bulle, principale] {
+            destroy_window(h);
+        }
     }
 
     #[test]
