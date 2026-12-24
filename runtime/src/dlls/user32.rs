@@ -1506,8 +1506,23 @@ fn sync_frame(hwnd: usize) {
     }
     let mut frame = None;
     with_backend(|b| frame = b.frame_extents(hwnd));
-    if let Some(frame) = frame.filter(|f| *f != gui::frame_of(hwnd)) {
-        gui::set_frame_keep_outer(hwnd, frame);
+    let Some(frame) = frame.filter(|f| *f != gui::frame_of(hwnd)) else {
+        return;
+    };
+    match super::dialogs::assumed_frame(hwnd) {
+        // Boîte de dialogue d'après un modèle : sa zone client est celle du
+        // modèle. Son rectangle l'entourait du cadre supposé à la création
+        // (nul si le gestionnaire n'a pas répondu à la sonde) ; il
+        // l'entoure maintenant du vrai cadre, sinon le bas de la boîte,
+        // boutons compris, sort de la fenêtre (TrackMania, #1149).
+        Some(assumed) if assumed != frame => {
+            gui::set_frame_keep_outer(hwnd, assumed);
+            gui::set_frame_keep_client(hwnd, frame);
+            if let Some(rect) = gui::window_rect(hwnd) {
+                with_backend(|b| b.set_window_rect(hwnd, rect));
+            }
+        }
+        _ => gui::set_frame_keep_outer(hwnd, frame),
     }
 }
 
