@@ -34,6 +34,13 @@ macro_rules! seh_trace {
 }
 
 pub const CONTEXT_SIZE: usize = 1232;
+/// Partie d'un CONTEXT que Windows écrit dans un tampon du programme :
+/// jusqu'à la fin de la zone XMM (FltSave, 0x100 à 0x300). VectorRegister,
+/// VectorControl et les champs de débogage qui suivent ne sont jamais
+/// écrits. Free Pascal ne réserve que 0x478 octets pour le CONTEXT qu'il
+/// passe à RtlUnwindEx : une copie entière écrasait le cadre de son
+/// appelant (#573).
+pub const CONTEXT_WRITTEN: usize = 0x300;
 
 pub const CTX_RAX: usize = 0x78;
 pub const CTX_RSP: usize = 0x98;
@@ -963,7 +970,7 @@ pub unsafe extern "win64" fn rtl_virtual_unwind(
         &mut ctx,
         ctx_pointers.cast(),
     );
-    std::ptr::copy_nonoverlapping(ctx.0.as_ptr(), ctx_raw as *mut u8, CONTEXT_SIZE);
+    std::ptr::copy_nonoverlapping(ctx.0.as_ptr(), ctx_raw as *mut u8, CONTEXT_WRITTEN);
     if !handler_data.is_null() {
         *handler_data = data;
     }
@@ -1889,7 +1896,7 @@ unsafe fn unwind_ex(
     context.set(CTX_RAX, retval);
     context.set(CTX_RIP, target_ip);
     if !out_ctx.is_null() {
-        std::ptr::copy_nonoverlapping(context.0.as_ptr(), out_ctx, CONTEXT_SIZE);
+        std::ptr::copy_nonoverlapping(context.0.as_ptr(), out_ctx, CONTEXT_WRITTEN);
     }
     rtl_restore_context(context.ptr(), rec)
 }
@@ -2188,5 +2195,45 @@ mod tests {
         let xmm6 = CTX_XMM0 + 6 * 16;
         assert_eq!(ctx.get(xmm6), 0x1111_2222_3333_4444);
         assert_eq!(ctx.get(xmm6 + 8), 0x5555_6666_7777_8888);
+    }
+    /// #573 : RtlVirtualUnwind n'écrit dans le CONTEXT du programme que
+    /// jusqu'à la fin de la zone XMM ; les octets suivants (VectorRegister,
+    /// champs de débogage) restent tels quels, comme sous Windows. Free
+    /// Pascal ne réserve que 0x478 octets pour ce tampon.
+    #[test]
+    fn deroulement_n_ecrit_pas_la_fin_du_context() {
+        let mut image = vec![0u8; 0x400];
+        let base = image.as_mut_ptr() as u64;
+        image[0..4].copy_from_slice(&0x100u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x200u32.to_le_bytes());
+        image[8..12].copy_from_slice(&0x40u32.to_le_bytes());
+        // UNWIND_INFO : prologue de 4 octets, UWOP_ALLOC_SMALL de 8.
+        image[0x40..0x46].copy_from_slice(&[1, 4, 1, 0, 4, 0x02]);
+        let stack = [0u64, 0xDEAD_BEEF, 0];
+        let rsp = stack.as_ptr() as u64;
+        let mut buffer = vec![0xABu8; CONTEXT_SIZE];
+        buffer[..CONTEXT_WRITTEN].fill(0);
+        let mut ctx = Context::zeroed();
+        ctx.set(CTX_RSP, rsp);
+        ctx.set(CTX_RIP, base + 0x150);
+        unsafe {
+            std::ptr::copy_nonoverlapping(ctx.0.as_ptr(), buffer.as_mut_ptr(), CONTEXT_WRITTEN)
+        };
+        let mut frame = 0u64;
+        unsafe {
+            rtl_virtual_unwind(
+                0,
+                base,
+                base + 0x150,
+                image.as_ptr() as *const c_void,
+                buffer.as_mut_ptr() as *mut c_void,
+                std::ptr::null_mut(),
+                &mut frame,
+                std::ptr::null_mut(),
+            )
+        };
+        let rip = u64::from_le_bytes(buffer[CTX_RIP..CTX_RIP + 8].try_into().unwrap());
+        assert_eq!(rip, 0xDEAD_BEEF);
+        assert!(buffer[CONTEXT_WRITTEN..].iter().all(|&b| b == 0xAB));
     }
 }
