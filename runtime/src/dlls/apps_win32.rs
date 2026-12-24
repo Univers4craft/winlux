@@ -750,6 +750,22 @@ unsafe extern "win64" fn load_menu_w(inst: usize, name: *const u16) -> usize {
     menu_from_template(std::slice::from_raw_parts(p, n)).unwrap_or(0)
 }
 
+/// LoadMenuA : même modèle que LoadMenuW, seul le nom de la ressource est
+/// en ANSI (CurrPorts, #1069).
+unsafe extern "win64" fn load_menu_a(inst: usize, name: *const u8) -> usize {
+    let h = crate::dlls::resource::find_resource_a(inst, name, 4 as *const u8);
+    if h == 0 {
+        set_last_error(ERROR_RESOURCE_TYPE_NOT_FOUND);
+        return 0;
+    }
+    let p = crate::dlls::resource::load_resource(inst, h) as *const u8;
+    let n = crate::dlls::resource::sizeof_resource(inst, h) as usize;
+    if p.is_null() || n < 4 {
+        return 0;
+    }
+    menu_from_template(std::slice::from_raw_parts(p, n)).unwrap_or(0)
+}
+
 unsafe extern "win64" fn load_menu_indirect_w(template: *const u8) -> usize {
     if template.is_null() {
         set_last_error(ERROR_INVALID_PARAMETER);
@@ -839,7 +855,7 @@ unsafe extern "win64" fn sh_get_special_folder_location(
         return 0x8007_0057; // E_INVALIDARG
     }
     *out = 0;
-    let Some(path) = crate::dlls::knownfolders::csidl_path(csidl) else {
+    let Some(path) = crate::dlls::knownfolders::csidl_location(csidl) else {
         return 0x8000_4005; // E_FAIL
     };
     match pidl_from_path(&path) {
@@ -852,7 +868,11 @@ unsafe extern "win64" fn sh_get_special_folder_location(
 }
 
 unsafe extern "win64" fn sh_get_path_from_id_list_w(pidl: *const u8, out: *mut u16) -> i32 {
-    match (path_from_pidl(pidl), out.is_null()) {
+    // Un dossier virtuel (« ::{CLSID} ») n'a pas de chemin de fichier.
+    match (
+        path_from_pidl(pidl).filter(|p| !p.starts_with("::")),
+        out.is_null(),
+    ) {
         (Some(p), false) => {
             put_fixed(&p, out, 260);
             1
@@ -1069,6 +1089,49 @@ fn system_image_list(small: bool) -> usize {
     super::icons::system_list(small)
 }
 
+/// Disposition de SHFILEINFOA/W (shellapi.h) : HICON de la taille d'un
+/// pointeur, puis iIcon, dwAttributes, szDisplayName[260] et
+/// szTypeName[80], en caractères de 1 ou 2 octets (#1202).
+struct FileInfoLayout {
+    icon_size: usize,
+    char_size: usize,
+}
+
+impl FileInfoLayout {
+    fn current(char_size: usize) -> Self {
+        let icon_size = if crate::wow32::active() { 4 } else { 8 };
+        Self {
+            icon_size,
+            char_size,
+        }
+    }
+    fn index(&self) -> usize {
+        self.icon_size
+    }
+    fn attributes(&self) -> usize {
+        self.icon_size + 4
+    }
+    fn display_name(&self) -> usize {
+        self.icon_size + 8
+    }
+    fn type_name(&self) -> usize {
+        self.display_name() + 260 * self.char_size
+    }
+    /// sizeof : 692 ou 352 octets en x86, 696 ou 360 en x64.
+    fn size(&self) -> usize {
+        let end = self.type_name() + 80 * self.char_size;
+        end.div_ceil(self.icon_size) * self.icon_size
+    }
+}
+
+/// Copie `s` en ANSI dans un tableau de `cap` octets (tronqué, terminé par 0).
+unsafe fn put_fixed_ansi(s: &str, buf: *mut u8, cap: usize) {
+    let b = crate::dlls::encode_ansi(s);
+    let n = b.len().min(cap.saturating_sub(1));
+    std::ptr::copy_nonoverlapping(b.as_ptr(), buf, n);
+    *buf.add(n) = 0;
+}
+
 /// SHGetFileInfoW : nom affiché, nom de type, attributs Shell, index et
 /// icône de la liste d'images système (icônes génériques du thème : dossier,
 /// fichier, archive, programme…).
@@ -1084,7 +1147,35 @@ unsafe extern "win64" fn sh_get_file_info_w(
     } else {
         wstr(path)
     };
-    let linux: PathBuf = crate::paths::to_linux(&win);
+    file_info(&win, attrs, info, size, flags, FileInfoLayout::current(2))
+}
+
+/// SHGetFileInfoA : comme la version W, chaînes ANSI. L'installateur NSIS
+/// de FreeOrion l'appelle avant d'afficher sa première page (#1202).
+unsafe extern "win64" fn sh_get_file_info_a(
+    path: *const u8,
+    attrs: u32,
+    info: *mut u8,
+    size: u32,
+    flags: u32,
+) -> usize {
+    let win = if flags & SHGFI_PIDL != 0 {
+        path_from_pidl(path).unwrap_or_default()
+    } else {
+        crate::dlls::cstr(path)
+    };
+    file_info(&win, attrs, info, size, flags, FileInfoLayout::current(1))
+}
+
+unsafe fn file_info(
+    win: &str,
+    attrs: u32,
+    info: *mut u8,
+    size: u32,
+    flags: u32,
+    l: FileInfoLayout,
+) -> usize {
+    let linux: PathBuf = crate::paths::to_linux(win);
     let dir = if flags & SHGFI_USEFILEATTRIBUTES != 0 {
         attrs & FILE_ATTRIBUTE_DIRECTORY != 0
     } else {
@@ -1099,15 +1190,22 @@ unsafe extern "win64" fn sh_get_file_info_w(
         .rsplit(['\\', '/'])
         .next()
         .filter(|s| !s.is_empty())
-        .unwrap_or(&win)
+        .unwrap_or(win)
         .to_string();
-    if !info.is_null() && size as usize >= 696 {
-        std::ptr::write_bytes(info, 0, 696);
+    if !info.is_null() && size as usize >= l.size() {
+        std::ptr::write_bytes(info, 0, l.size());
+        let put = |s: &str, off: usize, cap: usize| {
+            if l.char_size == 2 {
+                put_fixed(s, info.add(off) as *mut u16, cap);
+            } else {
+                put_fixed_ansi(s, info.add(off), cap);
+            }
+        };
         if flags & SHGFI_DISPLAYNAME != 0 {
-            put_fixed(&base, info.add(16) as *mut u16, 260);
+            put(&base, l.display_name(), 260);
         }
         if flags & SHGFI_TYPENAME != 0 {
-            put_fixed(&type_name(&base, dir), info.add(536) as *mut u16, 80);
+            put(&type_name(&base, dir), l.type_name(), 80);
         }
         if flags & SHGFI_ATTRIBUTES != 0 {
             let mut a = SFGAO_FILESYSTEM
@@ -1118,15 +1216,16 @@ unsafe extern "win64" fn sh_get_file_info_w(
             if dir {
                 a |= SFGAO_FOLDER;
             }
-            std::ptr::write_unaligned(info.add(12) as *mut u32, a);
+            std::ptr::write_unaligned(info.add(l.attributes()) as *mut u32, a);
         }
         let index = super::icons::system_index(&base, dir);
-        std::ptr::write_unaligned(info.add(8) as *mut i32, index);
+        std::ptr::write_unaligned(info.add(l.index()) as *mut i32, index);
         if flags & SHGFI_ICON != 0 {
             let small = flags & SHGFI_SMALLICON != 0;
             let icon = super::icons::list_image(system_image_list(small), index)
                 .map_or(0, super::icons::new_icon);
-            std::ptr::write_unaligned(info as *mut usize, icon);
+            // HICON de 4 octets en x86 : write_ptr n'écrit pas au-delà.
+            crate::wow32::write_ptr(info as usize, icon);
         }
     }
     if flags & SHGFI_SYSICONINDEX != 0 {
@@ -2082,10 +2181,16 @@ pub fn user32_exports() -> Exports {
         "CharPrevExA" => fn char_prev_ex_a,
         "ChildWindowFromPointEx" => fn child_window_from_point_ex,
         "WindowFromPoint" => fn window_from_point,
+        // Winlux ne virtualise pas les PPP d'un programme : ses coordonnées
+        // sont déjà celles de l'écran (Learn, « WindowFromPhysicalPoint »).
+        "WindowFromPhysicalPoint" => fn window_from_point,
         "GetClassInfoW" => fn get_class_info_w,
         "LoadBitmapW" => fn load_bitmap_w,
         "LoadMenuW" => fn load_menu_w,
         "LoadMenuIndirectW" => fn load_menu_indirect_w,
+        "LoadMenuA" => fn load_menu_a,
+        // Le modèle de menu est le même en A et en W (chaînes Unicode).
+        "LoadMenuIndirectA" => fn load_menu_indirect_w,
     }
 }
 
@@ -2242,6 +2347,9 @@ pub fn shell32_exports() -> Exports {
         "SHGetDesktopFolder" => fn sh_get_desktop_folder,
         "SHGetSpecialFolderLocation" => fn sh_get_special_folder_location,
         "SHGetFileInfoW" => fn sh_get_file_info_w,
+        "SHGetFileInfoA" => fn sh_get_file_info_a,
+        // Ancien nom sans suffixe, importé par de vieux programmes (#584).
+        "SHGetFileInfo" => fn sh_get_file_info_a,
         "ExtractIconExW" => fn extract_icon_ex_w,
         "SHFileOperationW" => fn sh_file_operation_w,
         "SHChangeNotify" => fn sh_change_notify,
@@ -2375,6 +2483,49 @@ pub fn crt_exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1202 : tailles de SHFILEINFOA/W en x86 et en x64 (shellapi.h), et
+    /// SHGetFileInfoA qui écrit le nom de type en ANSI à sa place.
+    /// #584 : l'ancien nom SHGetFileInfo sert la version ANSI.
+    #[test]
+    fn sh_get_file_info_ancien_nom_584() {
+        let ex = shell32_exports();
+        assert!(ex.contains_key("SHGetFileInfoA") && ex.contains_key("SHGetFileInfo"));
+    }
+
+    #[test]
+    fn sh_get_file_info_a_et_dispositions_1202() {
+        let l = |icon_size, char_size| FileInfoLayout {
+            icon_size,
+            char_size,
+        };
+        assert_eq!(l(4, 2).size(), 692);
+        assert_eq!(l(4, 1).size(), 352);
+        assert_eq!(l(8, 2).size(), 696);
+        assert_eq!(l(8, 1).size(), 360);
+        assert_eq!((l(4, 1).display_name(), l(4, 1).type_name()), (12, 272));
+        assert_eq!((l(8, 2).display_name(), l(8, 2).type_name()), (16, 536));
+        let mut info = vec![0xAAu8; 400];
+        let path = b"C:\\setup.exe\0";
+        // SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES, fichier ordinaire.
+        let r = unsafe {
+            sh_get_file_info_a(path.as_ptr(), 0x80, info.as_mut_ptr(), 360, 0x400 | 0x10)
+        };
+        assert_eq!(r, 1);
+        let fin = info[276..].iter().position(|&b| b == 0).unwrap();
+        assert_eq!(
+            decode_ansi_for_test(&info[276..276 + fin]),
+            type_name("setup.exe", false)
+        );
+        assert!(
+            info[360..].iter().all(|&b| b == 0xAA),
+            "rien au-delà de sizeof"
+        );
+    }
+
+    fn decode_ansi_for_test(b: &[u8]) -> String {
+        crate::dlls::decode_ansi(b)
+    }
 
     fn w(s: &str) -> Vec<u8> {
         s.encode_utf16()
@@ -2695,7 +2846,18 @@ mod tests {
         unsafe extern "win64" fn once(_id: u32, _m: u32, _u: usize, _a: usize, _b: usize) {
             HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
-        let fils = || std::fs::read_dir("/proc/self/task").map_or(0, |d| d.count());
+        // Seuls les fils du minuteur comptent : les autres tests lancent les
+        // leurs en même temps (#1410). Le nom est tronqué à 15 octets.
+        let fils = || {
+            std::fs::read_dir("/proc/self/task").map_or(0, |d| {
+                d.filter_map(Result::ok)
+                    .filter(|t| {
+                        std::fs::read_to_string(t.path().join("comm"))
+                            .is_ok_and(|c| c.trim_end() == "winlux-mm-timer")
+                    })
+                    .count()
+            })
+        };
         let cb: TimeCallback = once;
         // Premier minuteur : démarre le fil partagé.
         unsafe { assert_ne!(time_set_event(1, 1, cb as usize, 0, 0), 0) };
@@ -2704,7 +2866,7 @@ mod tests {
         let mut ids = Vec::new();
         for _ in 0..200 {
             ids.push(unsafe { time_set_event(1, 1, cb as usize, 0, 0) });
-            assert!(fils() <= avant + 2, "un fil par minuteur");
+            assert!(fils() <= avant.max(1), "un fil par minuteur");
         }
         let t0 = std::time::Instant::now();
         while HITS.load(std::sync::atomic::Ordering::SeqCst) < 201 {

@@ -67,6 +67,12 @@ namespace System.Collections
         public virtual bool IsFixedSize { get { return false; } }
         public virtual bool IsSynchronized { get { return false; } }
         public virtual object SyncRoot { get { return this; } }
+        // Learn : copie des DictionaryEntry dans le tableau.
+        public virtual void CopyTo(Array array, int arrayIndex)
+        {
+            if (array == null) throw new ArgumentNullException("array");
+            foreach (DictionaryEntry e in this) array.SetValue(e, arrayIndex++);
+        }
 
         private static void Cle(object key)
         {
@@ -194,6 +200,9 @@ namespace System.Collections
         // Keys et Values : copie des éléments au moment de l'appel.
         private sealed class CollectionFigee : ICollection
         {
+            object ICollection.SyncRoot { get { return this; } }
+            bool ICollection.IsSynchronized { get { return false; } }
+            void ICollection.CopyTo(Array array, int index) { if (array == null) throw new ArgumentNullException("array"); foreach (object o in this) array.SetValue(o, index++); }
             private readonly object[] _elements;
 
             public CollectionFigee(object[] elements) { _elements = elements; }
@@ -226,5 +235,23 @@ namespace System.Collections
                 }
             }
         }
+    }
+}
+
+namespace System.Collections
+{
+    // Learn : base des collections non génériques en lecture seule
+    // (FormCollection, #167). InnerList est déclarée ArrayList par Learn ;
+    // la BCL Winlux n'a pas encore d'ArrayList, elle est rendue en IList.
+    public abstract class ReadOnlyCollectionBase : ICollection
+    {
+        private readonly System.Collections.Generic.List<object> _liste = new System.Collections.Generic.List<object>();
+
+        protected IList InnerList { get { return _liste; } }
+        public virtual int Count { get { return _liste.Count; } }
+        public virtual IEnumerator GetEnumerator() { return ((IEnumerable)_liste).GetEnumerator(); }
+        object ICollection.SyncRoot { get { return this; } }
+        bool ICollection.IsSynchronized { get { return false; } }
+        void ICollection.CopyTo(Array array, int index) { ((ICollection)_liste).CopyTo(array, index); }
     }
 }
