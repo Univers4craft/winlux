@@ -8,6 +8,7 @@
 pub mod api;
 mod bmp;
 mod dds;
+pub mod encode;
 mod exr;
 mod gif;
 mod inflate;
