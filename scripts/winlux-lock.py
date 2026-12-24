@@ -240,6 +240,27 @@ def power_request_file():
     return path("/run/winlux/lock/power" + _screen_suffix())
 
 
+def release_file():
+    return path("/run/winlux/lock/release" + _screen_suffix())
+
+
+def switch_released(owner, since):
+    """« Changer d'utilisateur » vers une session déjà ouverte (#762) : le
+    relais root, qui vient de vérifier le mot de passe (ou le code PIN, ou le
+    doigt) de ce compte, écrit release-<écran> à son nom. Le verrou de cette
+    session s'ouvre alors sans redemander le mot de passe. Seul un fichier
+    ordinaire de root, plus récent que le verrouillage et au nom du compte
+    verrouillé, compte."""
+    import stat as _stat
+    try:
+        info = os.lstat(release_file())
+        if not _stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mtime < since:
+            return False
+        return release_file().read_text(errors="replace").split("\n", 1)[0].strip() == owner
+    except OSError:
+        return False
+
+
 def power_request_pid():
     """Écran d'arrêt (winlux-power) qui demande la saisie au-dessus du verrou
     (#2254) : pid vivant d'un processus winlux-power appartenant à root ou au
@@ -691,6 +712,7 @@ def run_lock(start="clock"):
             self.finger_request = None
             self.finger_failures = 0
             self.last_typing = time.monotonic()
+            self.locked_at = time.time()
             provider = Gtk.CssProvider()
             provider.load_from_data(css)
             Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, 900)
@@ -729,6 +751,7 @@ def run_lock(start="clock"):
             GLib.timeout_add(100, self.grab)
             GLib.timeout_add(1000, self.tick)
             GLib.timeout_add(100, self.watch_power)
+            GLib.timeout_add(250, self.watch_release)
             self.tick()
             if start == "signin":
                 self.show_signin()
@@ -1186,6 +1209,16 @@ def run_lock(start="clock"):
                 empty = self.entry is None or not self.entry.get_text()
                 if empty and time.monotonic() - self.last_typing > 30:
                     self.show_clock()
+            return True
+
+        def watch_release(self):
+            """Retour sur cette session par « Changer d'utilisateur » : le
+            compte vient d'être vérifié sur l'autre écran (#762)."""
+            if switch_released(self.owner, self.locked_at):
+                print("winlux-lock : compte vérifié par « Changer d'utilisateur », déverrouillage",
+                      file=sys.stderr, flush=True)
+                self.unlock()
+                return False
             return True
 
         def watch_power(self):

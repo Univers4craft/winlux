@@ -132,7 +132,8 @@ _TR = {
     "Mettre à jour le micrologiciel maintenant ? Gardez l’ordinateur branché sur le secteur ; certains appareils redémarrent pour terminer.": ("Update the firmware now? Keep the computer plugged in; some devices restart to finish.", "¿Actualizar el firmware ahora? Mantenga el equipo enchufado; algunos dispositivos se reinician para terminar.", "Firmware jetzt aktualisieren? Lassen Sie den Computer am Netz; manche Geräte starten zum Abschluss neu."),
     "Installer le pilote NVIDIA propriétaire ? Le téléchargement fait plusieurs centaines de Mo ; un redémarrage sera nécessaire.": ("Install the proprietary NVIDIA driver? The download is several hundred MB; a restart will be needed.", "¿Instalar el controlador propietario de NVIDIA? La descarga ocupa varios cientos de MB; será necesario reiniciar.", "Den proprietären NVIDIA-Treiber installieren? Der Download umfasst mehrere hundert MB; ein Neustart ist erforderlich."),
     "Retirer le pilote NVIDIA et revenir au pilote libre nouveau ?": ("Remove the NVIDIA driver and go back to the open nouveau driver?", "¿Quitar el controlador de NVIDIA y volver al controlador libre nouveau?", "NVIDIA-Treiber entfernen und zum freien Treiber nouveau zurückkehren?"),
-    "Microcode, pilote de fréquence et températures : Processeur. Pilote NVIDIA et vidéo matérielle : Graphismes.": ("Microcode, frequency driver and temperatures: Processor. NVIDIA driver and hardware video: Graphics.", "Microcódigo, controlador de frecuencia y temperaturas: Procesador. Controlador NVIDIA y vídeo por hardware: Gráficos.", "Microcode, Frequenztreiber und Temperaturen: Prozessor. NVIDIA-Treiber und Hardware-Video: Grafik."),
+    "Microcode, pilote de fréquence et températures : Processeur.": ("Microcode, frequency driver and temperatures: Processor.", "Microcódigo, controlador de frecuencia y temperaturas: Procesador.", "Microcode, Frequenztreiber und Temperaturen: Prozessor."),
+    "Pilote de la carte graphique et vidéo matérielle : Graphismes.": ("Graphics card driver and hardware video: Graphics.", "Controlador de la tarjeta gráfica y vídeo por hardware: Gráficos.", "Grafikkartentreiber und Hardware-Video: Grafik."),
     "Ouvrir Processeur": ("Open Processor", "Abrir Procesador", "Prozessor öffnen"),
     "Ouvrir Graphismes": ("Open Graphics", "Abrir Gráficos", "Grafik öffnen"),
     # Votre PC (À propos)
@@ -195,6 +196,7 @@ _TR = {
     "Mesuré par l’init à chaque étape ; le micrologiciel du PC avant le noyau n’est pas compté.": ("Measured by init at each step; the PC firmware before the kernel is not counted.", "Medido por init en cada paso; el firmware del PC antes del núcleo no se cuenta.", "Von init bei jedem Schritt gemessen; die Firmware des PCs vor dem Kernel zählt nicht mit."),
     "Noyau": ("Kernel", "Núcleo", "Kernel"),
     "Vérification du système": ("System check", "Comprobación del sistema", "Systemprüfung"),
+    "Affichage de secours": ("Fallback display", "Pantalla de emergencia", "Notfallanzeige"),
     "Pilotes": ("Drivers", "Controladores", "Treiber"),
     "Détection du matériel": ("Hardware detection", "Detección del hardware", "Hardwareerkennung"),
     "Services": ("Services", "Servicios", "Dienste"),
@@ -350,13 +352,17 @@ def _button(label, callback, sensitive=True):
 
 # ── Processeur : microcode, pilote de fréquence, températures ──────────────
 
+def cpu_section_shown(r):
+    """La section « Microcode et fréquence » de Processeur existe (#810)."""
+    return bool(r) and bool(r.get("freq_driver") or (r.get("cpu_vendor") and not r.get("drivers_virtual")))
+
+
 def cpu_section(w):
     r = report()
     if not r:
         return
     installable = can_install(r) and r.get("busy") != "1"
-    shown = r.get("freq_driver") or (r.get("cpu_vendor") and not r.get("drivers_virtual"))
-    if shown:
+    if cpu_section_shown(r):
         w.section(_t("Microcode et fréquence"))
         box = w.card()
         if r.get("freq_driver"):
@@ -552,7 +558,7 @@ BOOT_ROOT = Path(os.environ.get("WINLUX_BOOT_ROOT", "/"))
 BOOT_HISTORY = 20
 BOOT_STEPS = {"init": "Noyau", "recovery": "Vérification du système", "drivers": "Pilotes",
               "hardware": "Détection du matériel", "services": "Services", "xorg": "Affichage",
-              "session": "Session", "desktop": "Bureau"}
+              "xorg-secours": "Affichage de secours", "session": "Session", "desktop": "Bureau"}
 REMOVABLE = ("usb", "sd")
 
 
@@ -1075,6 +1081,15 @@ def page(w):
     w.section(_t("Diagnostic du matériel"), _t("Dit quels appareils de ce PC n’ont pas de pilote et pourquoi ; le rapport s’ouvre et peut être joint à un signalement."))
     box = w.card()
     w.actions(box, [(_t("Lancer le diagnostic"), run_check, True)])
-    w.hint(_t("Microcode, pilote de fréquence et températures : Processeur. Pilote NVIDIA et vidéo matérielle : Graphismes."))
-    w.actions(w.body, [(_t("Ouvrir Processeur"), lambda: w.open_page(PAGE_CPU)),
-                       (_t("Ouvrir Graphismes"), lambda: w.open_page(PAGE_GRAPHICS))])
+    # Renvois seulement vers ce que ces pages montrent vraiment (#810 : en VM,
+    # ni microcode ni pilote de carte graphique).
+    hints, buttons = [], []
+    if cpu_section_shown(r):
+        hints.append(_t("Microcode, pilote de fréquence et températures : Processeur."))
+        buttons.append((_t("Ouvrir Processeur"), lambda: w.open_page(PAGE_CPU)))
+    if gpus(r):
+        hints.append(_t("Pilote de la carte graphique et vidéo matérielle : Graphismes."))
+        buttons.append((_t("Ouvrir Graphismes"), lambda: w.open_page(PAGE_GRAPHICS)))
+    if hints:
+        w.hint(" ".join(hints))
+        w.actions(w.body, buttons)
