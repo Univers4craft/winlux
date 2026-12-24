@@ -97,6 +97,29 @@ def offline_checks():
         labels = {item.get("label"): ET.tostring(item, encoding="unicode") for item in root.iter("item")}
         check(label in labels and "winlux-force-close $wid" in labels[label], f"menu de fenêtre ({lang}) : « {label} » absent")
     import runpy
+    # #513 : un programme Winlux qui relève ses messages répond, même sans
+    # nouvelle fenêtre ; un fichier vieux ou absent ne prouve rien.
+    with tempfile.TemporaryDirectory() as runtime:
+        saved = os.environ.get("XDG_RUNTIME_DIR")
+        os.environ["XDG_RUNTIME_DIR"] = runtime
+        try:
+            watch = runpy.run_path(str(HERE / "winlux-close-watch.py"), run_name="essai")
+            answers = watch["answers_messages"]
+            check(not answers(4242), "fichier de relève absent : programme déclaré actif")
+            pump = Path(runtime) / "winlux" / "pump-4242"
+            pump.parent.mkdir()
+            pump.touch()
+            check(answers(4242), "programme Winlux qui relève ses messages déclaré bloqué")
+            check(not answers(4242, now=time.time() + 10), "relève vieille de 10 s : programme déclaré actif")
+            pump.unlink()
+            pump.symlink_to(Path(runtime) / "ailleurs")
+            (Path(runtime) / "ailleurs").touch()
+            check(not answers(4242), "lien symbolique pris pour une relève")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_RUNTIME_DIR", None)
+            else:
+                os.environ["XDG_RUNTIME_DIR"] = saved
     module = runpy.run_path(str(HERE / "winlux-force-close.py"), run_name="essai")
     check(module["_TR"] and all(len(row) == 3 and all(row) for row in module["_TR"].values()), "traductions incomplètes")
     refusal = module["refusal"]
@@ -143,8 +166,8 @@ def offline_checks():
     namespace = {"ET": ET, "sys": sys, "_t": lambda text: text}
     source = (HERE / "winlux-native-config.py").read_text(encoding="utf-8")
     for node in ast.parse(source).body:
-        if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("ADDED_KEYS", "REPLACED_KEYS", "OLD_SNAP_ACTIONS") for t in node.targets)) \
-                or (isinstance(node, ast.FunctionDef) and node.name == "migrate_openbox"):
+        if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("ADDED_KEYS", "REPLACED_KEYS", "OLD_SNAP_ACTIONS", "XFCE_SHORTCUTS", "PREVIOUS_SHORTCUTS") for t in node.targets)) \
+                or (isinstance(node, ast.FunctionDef) and node.name in ("migrate_openbox", "personal_xfce_shortcuts", "openbox_key")):
             exec(compile(ast.Module([node], []), "winlux-native-config", "exec"), namespace)
     old = """<?xml version="1.0"?><openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard>
 <keybind key="A-F4"><action name="Close"/></keybind>
