@@ -6188,6 +6188,7 @@ fn frame_kind(style: u32, ex_style: u32) -> Option<u8> {
     match popup_decorations(style) {
         Some(0) => None,
         Some(_) => Some(gui::FRAME_BORDER),
+
         // Palette fixe : la vraie fenêtre perd sa poignée, comme FRAME_FIXED.
         None if captioned_tool_window(style, ex_style) && fixed_size_frame(style) => {
             Some(gui::FRAME_TOOL_FIXED)
@@ -6335,6 +6336,8 @@ mod tests {
         assert_eq!(frame_kind(0x00C9_0000, 0), Some(gui::FRAME_NORMAL));
         // Palette flottante : reste une fenêtre outil.
         assert_eq!(frame_kind(0x02CC_0000, 0x0001_0180), Some(gui::FRAME_TOOL));
+        // Palette sans WS_THICKFRAME (palette_suite) : outil, sans poignée (#2984).
+
         // Palette sans WS_THICKFRAME (palette_suite « outil ») : pas de poignée.
         assert_eq!(
             frame_kind(0x00C8_0000, 0x0000_0080),
@@ -8787,6 +8790,26 @@ mod tests_messages {
             // processus.
             assert_ne!(get_window(gui::DESKTOP_HWND, 5), 0);
             assert_ne!(get_top_window(0), 0);
+            // Les tests voisins créent et détruisent leurs fenêtres pendant
+            // la marche : GetWindow(GW_HWNDNEXT) sur une fenêtre détruite
+            // rend NULL, comme sous Windows (Learn, GetWindow, Remarques), et
+            // la marche s'arrête avant `top`. On la recommence, avec un
+            // plafond (#3135).
+            let mut walked = Vec::new();
+            for _ in 0..200 {
+                let mut h = get_window(top, 0);
+                walked.clear();
+                while h != 0 && walked.len() < 10_000 {
+                    walked.push(h);
+                    h = get_window(h, 2);
+                }
+                if walked.contains(&top) {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            assert!(walked.contains(&top), "{walked:x?}");
+
             // GW_HWNDFIRST et GW_HWNDLAST ne répondent que pour une fenêtre
             // de la fratrie : l'autre processus en fait partie. Pas de
             // parcours GW_HWNDNEXT de toute la liste : les tests parallèles
