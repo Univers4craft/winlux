@@ -2292,6 +2292,11 @@ pub const KERNELBASE_ONLY: &[&str] = &[
     // api-ms-win-core-path (KernelBase), pas kernel32 (#1383).
     "PathCchCombineEx",
     "PathCchSkipRoot",
+    "PathCchCombine",
+    "PathCchCanonicalize",
+    "PathCchCanonicalizeEx",
+    "PathAllocCanonicalize",
+    "PathAllocCombine",
     // Reste de la famille PathCch (#2921).
     "PathCchRemoveFileSpec",
     "PathCchRemoveBackslash",
