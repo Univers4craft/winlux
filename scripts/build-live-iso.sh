@@ -1164,7 +1164,7 @@ if /bin/busybox grep -qw 'winlux.native-smoke=1' /proc/cmdline; then
     for service in catalogue panel screensaver window-manager; do
         if test -f "/run/winlux/$service.pid"; then /bin/busybox kill "$(/bin/busybox cat "/run/winlux/$service.pid")" 2>/dev/null || true; fi
     done
-    /bin/busybox killall xfdesktop mousepad xterm winlux msedge chrome firefox xfconfd dconf-service 2>/dev/null || true
+    /bin/busybox killall xfdesktop winlux-desktop-shell winlux-taskbar mousepad xterm winlux msedge chrome firefox xfconfd dconf-service 2>/dev/null || true
     /bin/busybox sleep 1
     /bin/busybox killall Xvfb 2>/dev/null || true
     /bin/busybox sync
@@ -1230,6 +1230,34 @@ gamemode_active() {
         /bin/busybox sleep 60
     done
 ) &
+# TRIM des SSD et eMMC (#1219) : rien ne rendait les blocs libres au disque
+# (pas de systemd, pas de « discard » au montage, plus de TRIM au formatage :
+# #1218). Une fois par semaine, un quart d'heure après le démarrage, au plus
+# bas niveau de priorité, sur le système installé seulement, jamais pendant
+# une partie. fstrim -a saute les systèmes de fichiers sans TRIM.
+if test -e /etc/winlux/install-config.json && test -x /usr/sbin/fstrim; then
+    (
+        fstrim_stamp=/var/lib/winlux/fstrim.stamp
+        /bin/busybox sleep 900
+        while :; do
+            while gamemode_active; do /bin/busybox sleep 30; done
+            fstrim_now=$(/bin/busybox date +%s)
+            fstrim_last=$(/bin/busybox cat "$fstrim_stamp" 2>/dev/null)
+            case "$fstrim_last" in ''|*[!0-9]*) fstrim_last=0 ;; esac
+            # Horloge revenue en arrière (pile du BIOS) : la semaine repart d'ici.
+            test "$fstrim_last" -gt "$fstrim_now" && fstrim_last=0
+            if test $((fstrim_now - fstrim_last)) -ge 604800; then
+                /bin/busybox mkdir -p /var/lib/winlux
+                {
+                    /bin/busybox date
+                    /bin/busybox nice -n 19 /usr/sbin/fstrim -a -v
+                } >>/var/log/winlux-fstrim.log 2>&1
+                echo "$fstrim_now" >"$fstrim_stamp"
+            fi
+            /bin/busybox sleep 21600
+        done
+    ) &
+fi
 
 if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
     echo "Winlux desktop preview: starting Xorg"
@@ -1560,7 +1588,12 @@ Journal : /run/winlux/xorg-secours" ;;
             if test -r "$state" && test "$(/bin/busybox cat "$state")" = up; then tray_network=1; break; fi
         done
         export WINLUX_UI_SCALE="$ui_scale" WINLUX_THEME="$desktop_theme"
-        /usr/bin/xfdesktop --disable-wm-check >/run/winlux/desktop.log 2>&1 &
+        # Bureau de Winlux (#799) ; xfdesktop sur une image qui ne l'a pas.
+        if test -x /usr/bin/winlux-desktop-shell; then
+            /usr/bin/winlux-desktop-shell >/run/winlux/desktop.log 2>&1 &
+        else
+            /usr/bin/xfdesktop --disable-wm-check >/run/winlux/desktop.log 2>&1 &
+        fi
         desktop_pid=$!
         # Bureau relancé (plantage, redémarrage de session) : picom gardait
         # alors toutes les fenêtres noires ; une remise à zéro les repeint.
