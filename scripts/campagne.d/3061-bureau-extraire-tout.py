@@ -32,9 +32,11 @@ with tempfile.TemporaryDirectory() as _d:
     _d = Path(_d)
     _rt = fake_tool(_d, "runtime", 'env | grep "^WINLUX_SHELL_" | sort > "$0.env"; echo "$@" >> "$0.env"')
     for _arg, _attendu in (
-        ("/home/damien/Téléchargements/photos d'été.zip", "Z:\\home\\damien\\Téléchargements\\photos d'été.zip"),
-        ("file:///home/damien/T%C3%A9l%C3%A9chargements/photos%20d'%C3%A9t%C3%A9.zip",
-         "Z:\\home\\damien\\Téléchargements\\photos d'été.zip"),
+        # Hors du dossier personnel : sous $HOME, le chemin devient C:\…
+        # (le test échouait sur le poste du compte « damien », Forgejo #98).
+        ("/srv/partage/Téléchargements/photos d'été.zip", "Z:\\srv\\partage\\Téléchargements\\photos d'été.zip"),
+        ("file:///srv/partage/T%C3%A9l%C3%A9chargements/photos%20d'%C3%A9t%C3%A9.zip",
+         "Z:\\srv\\partage\\Téléchargements\\photos d'été.zip"),
     ):
         _p = subprocess.run(["sh", str(SCRIPTS / "winlux-shell-app.sh"), "explorer", "--extraire", _arg],
                             env={**os.environ, "WINLUX_RUNTIME": str(_rt)}, capture_output=True, text=True)

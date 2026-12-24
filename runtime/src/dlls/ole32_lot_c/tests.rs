@@ -26,6 +26,29 @@ static PROBE_VT: VTable<8> = VTable([
     p_slot7 as *const (),
 ]);
 
+/// IApartmentShutdown seul : son OnUninitialize reçoit l'identifiant de
+/// l'appartement, c'est-à-dire le numéro du fil pour un STA. Sur une machine
+/// allumée depuis longtemps ce numéro dépasse 0x10000, et `p_slot3`, qui le
+/// prenait pour le pointeur de sortie de GetClassID, écrivait 16 octets à
+/// cette adresse : faute de segmentation ou tas corrompu.
+static SHUTDOWN_VT: VTable<4> = VTable([
+    p_qi as *const (),
+    p_add_ref as *const (),
+    p_release as *const (),
+    p_on_uninitialize as *const (),
+]);
+
+unsafe extern "win64" fn p_on_uninitialize(this: usize, id: u64) {
+    p(this).calls[3].fetch_add(1, Ordering::SeqCst);
+    p(this).last.store(id, Ordering::SeqCst);
+}
+
+fn shutdown_probe() -> usize {
+    let this = probe();
+    unsafe { (*(this as *mut Probe)).vtbl = &SHUTDOWN_VT as *const _ as *const () };
+    this
+}
+
 fn probe() -> usize {
     Box::into_raw(Box::new(Probe {
         vtbl: &PROBE_VT as *const _ as *const (),
@@ -219,7 +242,7 @@ fn espions_d_initialisation_et_fin_d_appartement() {
         assert_eq!(co_get_apartment_type(&mut kind, &mut qual), S_OK);
         assert_eq!((kind, qual), (APTTYPE_STA, APTTYPEQUALIFIER_NONE));
 
-        let cb = probe();
+        let cb = shutdown_probe();
         let (mut id, mut c) = (0u64, 0usize);
         assert_eq!(
             ro_register_for_apartment_shutdown(cb, &mut id, &mut c),

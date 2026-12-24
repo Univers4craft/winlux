@@ -275,9 +275,10 @@ fn lock(l: &Link) -> std::sync::MutexGuard<'_, State> {
 /// # Safety
 /// `out` doit être nul ou inscriptible.
 pub unsafe fn create_builtin(clsid: &Guid, riid: &Guid, out: *mut *mut c_void) -> Option<i32> {
-    // Tables 64 bits seulement : un programme x86 garde l'ancien refus
-    // (REGDB_E_CLASSNOTREG) plutôt que d'appeler du code d'une autre ABI.
-    if *clsid != CLSID_SHELL_LINK || crate::wow32::active() {
+    // Un programme x86 reçoit l'objet par les mandataires de
+    // wow32/com_shell.rs (IShellLinkW/A, IPersistFile), IPropertyStore par
+    // celui de wow32/com.rs (#1161).
+    if *clsid != CLSID_SHELL_LINK {
         return None;
     }
     let obj = Box::into_raw(Box::new(Link {
