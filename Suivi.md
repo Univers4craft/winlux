@@ -196,6 +196,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] pcscd and libccid in the winlux-desktop Depends, so updated systems get the smart card daemon too (Forgejo #1414)
 - [x] Guard: a package added to the ISO list after the last release (v0.2.22) and launched by a menu entry or a Winlux script must be a `winlux-desktop` Depends, otherwise updated systems miss it (galculator case, #44). Test: `scripts/test-depends-nouveaux-paquets.py` (CI); refresh its `RELEASED` list at each release.
 - [x] test-desktop-shell.py waits for the desktop to settle (20 s at most) before its 8 s idle CPU measurement, so a loaded runner no longer fails it (#1404)
 - [x] **CFF fonts (#491, #522)**: `sfnt` reads CFF (PostScript, `OTTO`) outlines from the public Adobe specs (TN 5176/5177): INDEX/DICT, local and global subroutines, CID fonts (FDArray/FDSelect), every Type 2 path operator including flex; cubics become quadratics within 0.1 unit. DirectWrite now accepts CFF fonts supplied by the application (custom loaders, in-memory and font-set files) and reports the CFF file/face types; system CFF fonts stay out of the catalogue. `IDWriteFontFile::Analyze` no longer reports TrueType files as collections (#522). Checked against FreeType on 3,595 glyphs of 5 real fonts.
