@@ -532,7 +532,10 @@ pub unsafe extern "win64" fn get_binary_type_a(path: *const u8, kind: *mut u32) 
     if path.is_null() || kind.is_null() {
         return fail(ERROR_INVALID_PARAMETER);
     }
-    let w: Vec<u16> = cstr(path).encode_utf16().chain(std::iter::once(0)).collect();
+    let w: Vec<u16> = cstr(path)
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     get_binary_type_w(w.as_ptr(), kind)
 }
 

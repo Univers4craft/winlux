@@ -2009,9 +2009,7 @@ mod tests {
         let src = dir.join("a.txt");
         let dst = dir.join("b.txt");
         std::fs::write(&src, b"luanti").unwrap();
-        let c = |p: &std::path::Path| {
-            std::ffi::CString::new(p.to_str().unwrap()).unwrap()
-        };
+        let c = |p: &std::path::Path| std::ffi::CString::new(p.to_str().unwrap()).unwrap();
         let (s, d) = (c(&src), c(&dst));
         unsafe {
             let p = |x: &std::ffi::CString| x.as_ptr() as *const u8;
