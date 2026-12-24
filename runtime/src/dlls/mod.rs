@@ -2035,6 +2035,12 @@ pub fn prefers_real_file(normalized: &str) -> bool {
     if normalized == "msvcp140_2" {
         return true;
     }
+    // ICU : notre icuuc ne sert que l'API C de Qt6Core (#1792) ; un
+    // programme qui livre la sienne (Cyberpunk 2077, ICU 65) en importe les
+    // symboles C++ versionnés (#1388).
+    if normalized == "icuuc" {
+        return true;
+    }
     // Runtime MinGW (libstdc++, libgcc, winpthread) : la copie maison ne
     // couvre que les petits tests C++ ; une appli qui livre la sienne
     // (FileZilla, wxWidgets…) en a besoin en entier (#783).
