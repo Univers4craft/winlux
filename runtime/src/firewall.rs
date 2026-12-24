@@ -583,6 +583,18 @@ pub fn ruleset(
             }
         }
     }
+    // Point d'accès sans fil mobile : les téléphones connectés demandent leur
+    // adresse (DHCP) et leurs noms (DNS) au dnsmasq que NetworkManager lance
+    // sur 10.42.x.1 en mode partagé. Sans ces règles ils rejoignent le Wi-Fi
+    // sans jamais obtenir d'adresse (Forgejo #174). Placées après les règles
+    // de l'utilisateur, pour qu'un blocage explicite l'emporte, et limitées
+    // au réseau partagé (le DHCP d'un client sans adresse arrive en diffusion).
+    input
+        .push("ip daddr { 255.255.255.255, 10.42.0.0/16 } udp sport 68 udp dport 67 accept".into());
+    input.push(
+        "ip saddr 10.42.0.0/16 ip daddr 10.42.0.0/16 meta l4proto { tcp, udp } th dport 53 accept"
+            .into(),
+    );
     let policy_in = if cfg.inbound[p] == Verdict::Block {
         input.push(
             "limit rate 10/second burst 20 packets log prefix \"winlux-fw-in: \" level info".into(),
@@ -2175,6 +2187,34 @@ mod tests {
             .contains("th dport { 9000 } accept"));
         cfg.enabled[2] = false;
         assert!(ruleset(&cfg, &BTreeMap::new(), false).is_none());
+    }
+
+    #[test]
+    fn ruleset_lets_hotspot_clients_get_an_address() {
+        // Forgejo #174 : DHCP et DNS du point d'accès (NetworkManager, mode
+        // partagé, 10.42.x.1) passent ; le DNS d'un autre réseau reste fermé.
+        let rs = ruleset(&Config::default(), &BTreeMap::new(), false).unwrap();
+        let input = &rs[..rs.find("chain output").unwrap()];
+        let dhcp = input
+            .find("ip daddr { 255.255.255.255, 10.42.0.0/16 } udp sport 68 udp dport 67 accept")
+            .expect(&rs);
+        assert!(
+            input.contains(
+                "ip saddr 10.42.0.0/16 ip daddr 10.42.0.0/16 meta l4proto { tcp, udp } th dport 53 accept"
+            ),
+            "{rs}"
+        );
+        // Un blocage choisi par l'utilisateur passe avant.
+        let mut cfg = Config::default();
+        cfg.rules
+            .push(rule(1, Dir::In, Verdict::Block, Proto::Udp, "67", ""));
+        let rs = ruleset(&cfg, &BTreeMap::new(), false).unwrap();
+        let block = rs.find("udp dport { 67 } drop").expect(&rs);
+        assert!(
+            block < rs.find("udp sport 68 udp dport 67 accept").unwrap(),
+            "{rs}"
+        );
+        let _ = dhcp;
     }
 
     #[test]
