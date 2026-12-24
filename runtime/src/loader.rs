@@ -694,6 +694,7 @@ pub fn load(path: &Path, force_reloc: bool) -> Result<Module, String> {
     };
     if let Err(e) = linked {
         remove_module(m.base);
+        crate::image_lock::release(path);
         crate::ldr::sync();
         if let Some(t) = &m.tls {
             free_tls_slot(t.slot);
@@ -783,8 +784,12 @@ fn load_unlocked(path: &Path, force_reloc: bool) -> Result<Module, String> {
             None => map_aligned(size).ok_or("mémoire insuffisante pour l'image")?,
         }
     };
+    // Jusqu'au succès, toute sortie en erreur (section hors du fichier,
+    // relocation invalide) rend la projection : un LoadLibrary refusé ne
+    // doit pas laisser l'image en mémoire, et un programme qui réessaie en
+    // boucle ne doit pas l'accumuler.
+    let mut projection = Projection { base, size };
     if pe.x86 && base + size > crate::wow32::limit() {
-        libc_munmap(base, size);
         return Err(format!(
             "{} : pas de place sous 0x{:x} pour l'image 32 bits",
             path.display(),
@@ -850,9 +855,6 @@ fn load_unlocked(path: &Path, force_reloc: bool) -> Result<Module, String> {
         }
     }
 
-    // Image en cours d'exécution : plus d'écriture ni de troncature tant que
-    // ce processus vit, comme sous Windows (#1917).
-    crate::image_lock::hold(path);
     let name = path
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -871,6 +873,8 @@ fn load_unlocked(path: &Path, force_reloc: bool) -> Result<Module, String> {
     if m.pe.il_only32 {
         // Ni relocations, ni imports (mscoree), ni point d'entrée : le CLR
         // lit les métadonnées directement dans l'image projetée.
+        projection.garder();
+        crate::image_lock::hold(path);
         MODULES.lock().unwrap().push(m.clone());
         crate::ldr::sync();
         return Ok(m);
@@ -898,9 +902,35 @@ fn load_unlocked(path: &Path, force_reloc: bool) -> Result<Module, String> {
         t
     });
 
+    projection.garder();
+    // Image en cours d'exécution : plus d'écriture ni de troncature tant que
+    // ce processus vit, comme sous Windows (#1917). Posé une fois l'image
+    // acceptée : un chargement refusé ne verrouille pas le fichier.
+    crate::image_lock::hold(path);
     MODULES.lock().unwrap().push(m.clone());
     crate::ldr::sync();
     Ok(m)
+}
+
+/// Projection d'une image en cours de chargement, rendue au noyau si le
+/// chargement échoue avant `garder`.
+struct Projection {
+    base: usize,
+    size: usize,
+}
+
+impl Projection {
+    fn garder(&mut self) {
+        self.size = 0;
+    }
+}
+
+impl Drop for Projection {
+    fn drop(&mut self) {
+        if self.size != 0 {
+            libc_munmap(self.base, self.size);
+        }
+    }
 }
 
 fn apply_relocations(m: &Module, delta: usize) -> Result<(), String> {
@@ -1013,11 +1043,11 @@ fn resolve_one(dll: &str, want: &Want, importer: &Module) -> Result<usize, Strin
         };
         return Ok(match found {
             Some(a) => {
-                let traced = thunks::api_trace(dll, &label, a);
                 if importer.pe.x86 {
+                    let traced = thunks::api_trace(dll, &label, a);
                     crate::wow32::import_stub(dll, &label, a, traced)
                 } else {
-                    traced
+                    thunks::api_export(dll, &label, a)
                 }
             }
             None => {
@@ -1558,6 +1588,12 @@ fn exports(m: &Module) -> Option<(usize, usize, usize, usize, usize, usize, usiz
     ))
 }
 
+/// Transferts d'export en cours sur ce fil, et leur limite.
+const MAX_TRANSFERTS: u32 = 16;
+thread_local! {
+    static TRANSFERTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 fn export_addr(m: &Module, idx: usize) -> Option<usize> {
     let (_, nfun, _, funcs, _, _, _) = exports(m)?;
     if idx >= nfun {
@@ -1568,8 +1604,22 @@ fn export_addr(m: &Module, idx: usize) -> Option<usize> {
         return None;
     }
     let d = m.pe.dir(DIR_EXPORT);
-    if rva >= d.rva as usize && rva < (d.rva + d.size) as usize {
-        // Export « transféré » : « AUTREDLL.Fonction ».
+    if rva >= d.rva as usize && rva < d.rva as usize + d.size as usize {
+        // Export « transféré » : « AUTREDLL.Fonction ». Une chaîne qui
+        // revient sur elle-même (A.f → A.f, ou A.f → B.f → A.f) épuisait
+        // la pile : au-delà de MAX_TRANSFERTS, l'export est introuvable.
+        let profondeur = TRANSFERTS.with(|t| t.get());
+        if profondeur >= MAX_TRANSFERTS {
+            return None;
+        }
+        TRANSFERTS.with(|t| t.set(profondeur + 1));
+        struct Retour;
+        impl Drop for Retour {
+            fn drop(&mut self) {
+                TRANSFERTS.with(|t| t.set(t.get().saturating_sub(1)));
+            }
+        }
+        let _retour = Retour;
         let fwd = m.cstr_at(rva as u32)?;
         let (dll, func) = fwd.split_once('.')?;
         let want = match func.strip_prefix('#') {
@@ -1933,6 +1983,167 @@ mod tests {
         assert_eq!(export_by_name(&m, "demo"), Some(m.base + 0x250));
         assert_eq!(export_by_ordinal(&m, 7), Some(m.base + 0x250));
         assert_eq!(export_by_ordinal(&m, 6), None);
+    }
+
+    /// PE32+ console minimal pour les tests de chargement : en-têtes de
+    /// 0x200 octets, SizeOfImage 0x2000, une section .text (RVA 0x1000,
+    /// fichier 0x200..0x400), relocations éventuelles dans les en-têtes.
+    fn pe_de_test(image_base: u64, relocs: &[u8]) -> Vec<u8> {
+        let mut f = vec![0u8; 0x400];
+        f[0..2].copy_from_slice(b"MZ");
+        put32(&mut f, 0x3c, 0x40);
+        f[0x40..0x44].copy_from_slice(b"PE\0\0");
+        let coff = 0x44;
+        f[coff..coff + 2].copy_from_slice(&0x8664u16.to_le_bytes());
+        f[coff + 2..coff + 4].copy_from_slice(&1u16.to_le_bytes());
+        f[coff + 16..coff + 18].copy_from_slice(&0xf0u16.to_le_bytes());
+        f[coff + 18..coff + 20].copy_from_slice(&0x0022u16.to_le_bytes());
+        let opt = coff + 20;
+        f[opt..opt + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+        f[opt + 24..opt + 32].copy_from_slice(&image_base.to_le_bytes());
+        put32(&mut f, opt + 32, 0x1000);
+        put32(&mut f, opt + 36, 0x200);
+        put32(&mut f, opt + 56, 0x2000);
+        put32(&mut f, opt + 60, 0x200);
+        f[opt + 68..opt + 70].copy_from_slice(&3u16.to_le_bytes());
+        put32(&mut f, opt + 108, 16);
+        if !relocs.is_empty() {
+            f[0x180..0x180 + relocs.len()].copy_from_slice(relocs);
+            put32(&mut f, opt + 112 + DIR_BASERELOC * 8, 0x180);
+            put32(&mut f, opt + 116 + DIR_BASERELOC * 8, relocs.len() as u32);
+        }
+        let sec = opt + 0xf0;
+        f[sec..sec + 5].copy_from_slice(b".text");
+        put32(&mut f, sec + 8, 0x200);
+        put32(&mut f, sec + 12, 0x1000);
+        put32(&mut f, sec + 16, 0x200);
+        put32(&mut f, sec + 20, 0x200);
+        put32(&mut f, sec + 36, 0x6000_0020);
+        f
+    }
+
+    /// L'adresse `base` est-elle libre (rien n'y est projeté) ?
+    fn adresse_libre(base: usize) -> bool {
+        unsafe {
+            match map_at(base, PAGE, true) {
+                Some(p) => {
+                    libc_munmap(p, PAGE);
+                    true
+                }
+                None => false,
+            }
+        }
+    }
+
+    /// Un chargement refusé après la projection (section au-delà de la fin
+    /// du fichier, relocation invalide) rend la mémoire de l'image et ne
+    /// laisse pas le fichier verrouillé en écriture.
+    #[test]
+    fn chargement_refuse_ne_laisse_ni_projection_ni_verrou() {
+        let dir = std::env::temp_dir().join(format!("winlux-refus-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Adresse préférée fixe et inhabituelle : l'image y est projetée,
+        // puis la section, annoncée au-delà de la fin du fichier, est refusée.
+        let base = 0x7e5a_0000_0000usize;
+        assert!(adresse_libre(base));
+        let mut f = pe_de_test(base as u64, &[]);
+        let sec = 0x44 + 20 + 0xf0;
+        put32(&mut f, sec + 20, 0x10_0000);
+        let tronque = dir.join("tronque.dll");
+        std::fs::write(&tronque, &f).unwrap();
+        let e = load(&tronque, false).unwrap_err();
+        assert!(e.contains("tronqué"), "{e}");
+        assert!(adresse_libre(base), "projection laissée après le refus");
+        assert!(!crate::image_lock::in_use(&tronque));
+
+        // ImageBase non alignée : relogée ailleurs, et la relocation de
+        // type 5 (inconnu ici) fait échouer le chargement après le verrou.
+        let mut bloc = Vec::new();
+        bloc.extend_from_slice(&0x1000u32.to_le_bytes());
+        bloc.extend_from_slice(&10u32.to_le_bytes());
+        bloc.extend_from_slice(&(5u16 << 12).to_le_bytes());
+        let reloge = dir.join("reloge.dll");
+        std::fs::write(&reloge, pe_de_test(0x1_0001, &bloc)).unwrap();
+        let e = load(&reloge, false).unwrap_err();
+        assert!(e.contains("relocation"), "{e}");
+        assert!(find_module_by_path(&reloge).is_none());
+        assert!(
+            !crate::image_lock::in_use(&reloge),
+            "fichier resté verrouillé"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Un export transféré vers lui-même (« boucle.F » dans boucle.dll) ou
+    /// une chaîne qui se referme rendent « introuvable » au lieu d'épuiser
+    /// la pile ; la profondeur est rendue ensuite.
+    #[test]
+    fn export_transfere_en_boucle_ne_deborde_pas_la_pile() {
+        // IMAGE_EXPORT_DIRECTORY à 0x100 (taille 0x100) : une fonction
+        // « F » dont l'adresse 0x180 tombe dans le répertoire, donc
+        // transférée vers la chaîne « boucle.F ».
+        let mut image = vec![0u8; 0x400];
+        put32(&mut image, 0x110, 1);
+        put32(&mut image, 0x114, 1);
+        put32(&mut image, 0x118, 1);
+        put32(&mut image, 0x11c, 0x140);
+        put32(&mut image, 0x120, 0x150);
+        put32(&mut image, 0x124, 0x160);
+        put32(&mut image, 0x140, 0x180);
+        put32(&mut image, 0x150, 0x170);
+        image[0x170..0x172].copy_from_slice(b"F\0");
+        image[0x180..0x189].copy_from_slice(b"boucle.F\0");
+        let mut dirs = vec![DataDir::default(); 16];
+        dirs[DIR_EXPORT] = DataDir {
+            rva: 0x100,
+            size: 0x100,
+        };
+        let m = Module {
+            name: "boucle.dll".into(),
+            path: "boucle.dll".into(),
+            base: image.as_ptr() as usize,
+            size: image.len(),
+            pe: PeImage {
+                characteristics: IMAGE_FILE_DLL,
+                entry_rva: 0,
+                image_base: 0,
+                section_alignment: 0x1000,
+                size_of_image: image.len() as u32,
+                size_of_headers: 0,
+                subsystem: 3,
+                dll_characteristics: 0,
+                stack_reserve: 0,
+                stack_commit: 0,
+                dirs,
+                sections: vec![],
+                il_only32: false,
+                x86: false,
+            },
+            tls: None,
+            initialized: false,
+            refcount: 1,
+        };
+        MODULES.lock().unwrap().push(m.clone());
+        // Sur un fil à part : sans la limite, la pile déborde et le test
+        // s'arrête par SIGSEGV au lieu d'échouer.
+        let base = m.base;
+        let r = std::thread::spawn(move || {
+            let m = find_module_by_name("boucle.dll").unwrap();
+            let a = export_by_name(&m, "F");
+            let b = export_by_ordinal(&m, 1);
+            (a, b, TRANSFERTS.with(|t| t.get()))
+        })
+        .join();
+        MODULES.lock().unwrap().retain(|x| x.base != base);
+        let (a, b, reste) = r.unwrap();
+        // Introuvable : au mieux le bouchon « fonction absente », jamais
+        // une adresse dans l'image.
+        for r in [a, b] {
+            assert!(r.is_none_or(|x| x < base || x >= base + 0x400), "{r:x?}");
+        }
+        assert_eq!(reste, 0);
+        drop(image);
     }
 
     #[test]

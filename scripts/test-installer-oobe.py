@@ -52,12 +52,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert gpu["vendor"] == "0x1002" and gpu["score"] == 8.0, gpu
     _tips, rec = bench.recommend({"gpu": gpu, "ram": {"total_bytes": 16 * GiB}, "cpu": {"threads": 16}})
     assert rec == "gaming"
+    # Le conseil mémoire dépend des espaces d'échange de la machine (#241) :
+    # on fixe une zram active pour ne pas dépendre de l'hôte de la CI.
+    bench.active_swaps = lambda path="/proc/swaps": ["/dev/zram0"]
     tips, rec = bench.recommend({"gpu": {"score": 2.0, "available": True}, "ram": {"total_bytes": 2 * GiB},
                                  "cpu": {"threads": 2}, "disk": {"type": "HDD", "read_mbs": 80}})
     assert rec == "office" and any("zram" in t for t in tips) and any("BFQ" in t for t in tips)
 
 # ── Profils ──────────────────────────────────────────────────────
 assert profiles.ORDER == ["gaming", "office", "dev", "server"]
+# Une seule calculatrice : celle de l'image (#102), aucune autre dans un profil.
+assert not any("calc" in app for pid in profiles.ORDER for app in profiles.PROFILES[pid]["apps"]), \
+    "un profil installe une deuxième calculatrice"
 for pid in profiles.ORDER:
     p = profiles.PROFILES[pid]
     assert {"nvme", "ssd", "hdd"} == set(p["io"]) and p["apps"] and "vm.swappiness" in p["sysctl"]

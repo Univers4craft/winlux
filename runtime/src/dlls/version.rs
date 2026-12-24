@@ -148,10 +148,17 @@ fn is_vc_runtime(file: &str) -> bool {
 /// disque : Windows y trouve une ressource de version, que Chromium exige
 /// (base::win::OSInfo lit celle de kernelbase.dll, puis de kernel32.dll,
 /// et s'arrête sur un CHECK si les deux manquent).
+///
+/// Même chose pour quelques programmes système que Windows a toujours et
+/// dont on lit la version sans les lancer : Rufus lit celle de bcdboot.exe
+/// et plante si la lecture échoue (#598).
+const SYSTEM_PROGRAMS: &[&str] = &["bcdboot.exe"];
+
 fn builtin_version(path: &str) -> Option<Vec<u8>> {
     let file = path.rsplit(['\\', '/']).next()?;
     let lower = file.to_ascii_lowercase();
-    if !(lower.ends_with(".dll") || lower.ends_with(".drv") || !lower.contains('.')) {
+    let program = SYSTEM_PROGRAMS.contains(&lower.as_str());
+    if !(program || lower.ends_with(".dll") || lower.ends_with(".drv") || !lower.contains('.')) {
         return None;
     }
     let dir = path[..path.len() - file.len()]
@@ -161,7 +168,7 @@ fn builtin_version(path: &str) -> Option<Vec<u8>> {
         || dir.ends_with("\\windows\\system32\\")
         || dir.ends_with("\\windows\\syswow64\\")
         || dir.ends_with("\\windows\\");
-    if !system_dir || !crate::dlls::is_builtin(&crate::dlls::normalize(file)) {
+    if !system_dir || !(program || crate::dlls::is_builtin(&crate::dlls::normalize(file))) {
         return None;
     }
     let (a, b, c, d) = if is_vc_runtime(&lower) {
@@ -179,10 +186,14 @@ fn builtin_version(path: &str) -> Option<Vec<u8>> {
         ls,
         ms,
         ls,
-        0x3F,                                        // masque des indicateurs
-        0,                                           // indicateurs
-        0x0004_0004,                                 // VOS_NT_WINDOWS32
-        if lower.ends_with(".drv") { 3 } else { 2 }, // VFT_DRV / VFT_DLL
+        0x3F,        // masque des indicateurs
+        0,           // indicateurs
+        0x0004_0004, // VOS_NT_WINDOWS32
+        match () {
+            _ if program => 1,                 // VFT_APP
+            _ if lower.ends_with(".drv") => 3, // VFT_DRV
+            _ => 2,                            // VFT_DLL
+        },
         0,
         0,
         0,
@@ -526,6 +537,39 @@ mod tests {
             let unknown = wide("C:\\Windows\\System32\\pas-une-dll-winlux.dll");
             assert_eq!(
                 get_file_version_info_size_w(unknown.as_ptr(), std::ptr::null_mut()),
+                0
+            );
+        }
+    }
+
+    /// #598 : bcdboot.exe dans System32 a une version (application, 10.0),
+    /// pas un autre .exe.
+    #[test]
+    fn version_de_bcdboot() {
+        let _teb = crate::process::test_teb();
+        unsafe {
+            let path = wide("C:\\Windows\\System32\\bcdboot.exe");
+            let size = get_file_version_info_size_w(path.as_ptr(), std::ptr::null_mut());
+            assert!(size > 52);
+            let mut buf = vec![0u8; size as usize];
+            assert_eq!(
+                get_file_version_info_w(path.as_ptr(), 0, size, buf.as_mut_ptr()),
+                1
+            );
+            let mut p: *mut u8 = std::ptr::null_mut();
+            let mut n = 0u32;
+            let root = wide("\\");
+            assert_eq!(
+                ver_query_value_w(buf.as_ptr(), root.as_ptr(), &mut p, &mut n),
+                1
+            );
+            let fixed = std::slice::from_raw_parts(p as *const u32, 13);
+            assert_eq!(fixed[0], 0xFEEF_04BD);
+            assert_eq!(fixed[2], 10 << 16);
+            assert_eq!(fixed[9], 1); // VFT_APP
+            let autre = wide("C:\\Windows\\System32\\pas-winlux.exe");
+            assert_eq!(
+                get_file_version_info_size_w(autre.as_ptr(), std::ptr::null_mut()),
                 0
             );
         }
