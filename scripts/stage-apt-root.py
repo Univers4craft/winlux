@@ -37,7 +37,7 @@ def winlux_path(relative):
     if relative == "usr/share/winlux/kernel-version": return False
     return (relative.startswith(("usr/bin/winlux", "usr/share/winlux/", "usr/lib/winlux/", "opt/winlux/",
                                 "usr/share/themes/Winlux/", "usr/share/icons/Winlux/", "usr/share/icons/Winlux-Sombre/",
-                                "usr/share/xfce4/helpers/winlux", "usr/share/thumbnailers/winlux",
+                                "usr/share/thumbnailers/winlux",
                                 "usr/share/doc/winlux-desktop/"))
             or relative.startswith("usr/share/applications/winlux")
             # Xorg : seuls les fichiers Winlux (20-winlux-display.conf), jamais 40-libinput.conf.
@@ -156,13 +156,15 @@ def build(stage, base, output):
             raise ValueError("winlux-desktop contient des fichiers exclus par dpkg (dpkg.cfg.d) : "
                              + ", ".join(filtered[:20]))
         metadata = package / "DEBIAN"; metadata.mkdir()
+        base = runpy.run_path(str(Path(__file__).with_name("prepare-apt-base.py")))
         installed_kib = (sum(path.lstat().st_size for path in package.rglob("*") if path.is_file() and not path.is_symlink()) + 1023) // 1024
         (metadata / "control").write_text(
             f"Package: winlux-desktop\nVersion: {version}\nArchitecture: amd64\n"
             f"Installed-Size: {installed_kib}\n"
             "Maintainer: Winlux <winlux@localhost>\nSection: metapackages\nPriority: required\n"
             "Essential: yes\nProtected: yes\n"
-            "Depends: " + ", ".join(runpy.run_path(str(Path(__file__).with_name("prepare-apt-base.py")))["DESKTOP_REQUIRED"]) + "\n"
+            "Depends: " + ", ".join(base["DESKTOP_REQUIRED"]) + "\n"
+            "Conflicts: " + ", ".join(base["XFCE_CONFLICTS"]) + "\n"
             "Description: Winlux desktop and runtime integration on native APT\n")
         (metadata / "preinst").write_text('#!/bin/sh\nset -e\n' + ''.join(
             'dpkg-divert --root="${DPKG_ROOT:-/}" --package winlux-desktop --add --rename '

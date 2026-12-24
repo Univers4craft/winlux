@@ -13,11 +13,12 @@ Vérifie le comportement de winlux-fond-anime, vu de dehors :
 
 Le compositeur et le gestionnaire de fenêtres sont simulés par libX11 (ctypes) :
 seule leur trace compte pour l'animation (sélection _NET_WM_CM_S0,
-_NET_CLIENT_LIST, _NET_WM_STATE). Le fond affiché vient d'un faux
-`xfconf-query -l -v` (WINLUX_FOND_ANIME_XFCONF).
+_NET_CLIENT_LIST, _NET_WM_STATE). Le fond affiché vient de
+`wallpaper.json` (dossier XDG_CONFIG_HOME du test).
 """
 import ctypes
 import ctypes.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -141,20 +142,21 @@ def compositor(on):
 
 # ── Programme sous test ─────────────────────────────────────────────────────
 work = Path(tempfile.mkdtemp(prefix="fond-anime-"))
-xfconf = work / "xfconf.txt"
+wallpapers = work / "config" / "winlux" / "wallpaper.json"
+wallpapers.parent.mkdir(parents=True)
 power = work / "power"
 (power / "BAT0").mkdir(parents=True)
 (work / "lock").mkdir()
 for name, value in (("type", "Battery"), ("status", "Charging"), ("capacity", "80")):
     (power / "BAT0" / name).write_text(value + "\n")
-env = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"), WINLUX_FOND_ANIME_XFCONF=str(xfconf),
+env = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"),
            WINLUX_FOND_ANIME_POWER=str(power), WINLUX_FOND_ANIME_LOCK_DIR=str(work / "lock"),
            WINLUX_FOND_ANIME_ETOILES=str(ROOT / "assets" / "wallpapers" / "winlux-prisme-aurore.etoiles"))
 
 
 def wallpaper(name):
     path = name if name.startswith("/") else f"/usr/share/winlux/wallpapers/{name}"
-    xfconf.write_text(f"/backdrop/screen0/monitorscreen/workspace0/last-image   {path}\n")
+    wallpapers.write_text(json.dumps({"default": path}))
 
 
 def cli(*args):

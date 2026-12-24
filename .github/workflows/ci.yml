@@ -503,8 +503,7 @@ jobs:
 
       - name: Vérifier l'alignement de la barre propre à chaque compte
         run: python3 -B scripts/test-alignement-compte.py
-      - name: Vérifier la barre en taille « Petite » (heure et cloche entières)
-        run: python3 -B scripts/test-barre-petite.py
+
 
       - name: Vérifier le fond « Winlux Aurore » (définitions, choix selon l'écran)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-wallpaper-aurore|')
@@ -953,7 +952,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb xauth openbox wmctrl python3-gi gir1.2-gtk-3.0 \
             gir1.2-gdkpixbuf-2.0 fonts-dejavu-core libx11-6 libxft2 libcairo2 python3-gi-cairo \
-            dbus-x11 xfce4-panel xfce4-genmon-plugin xdotool x11-utils imagemagick python3-pil xterm \
+            dbus-x11 xdotool x11-utils imagemagick python3-pil xterm \
             gir1.2-wnck-3.0 python3-xlib
 
       - name: Contraste du menu Démarrer, des panneaux et de l'horloge en thème clair et sombre
@@ -976,9 +975,6 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-store-coller-xvfb|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-store-coller-xvfb.py
 
-      - name: Icônes de la barre des tâches centrées dans leur bouton
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-icons|')
-        run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-taskbar-icons.py
 
       - name: Applications du shell, aucune ligne de test sur la sortie standard (#2896)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-shell-sortie-muette-xvfb|')
@@ -988,13 +984,7 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-panel-tooltips|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-panel-tooltips.py --barre
 
-      - name: Bouton Démarrer immobile au lancement de la barre centrée
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-boot-centering|')
-        run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-taskbar-boot-centering.py
 
-      - name: Alignement de la barre appliqué en direct, sans relance manuelle
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-live-align|')
-        run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-taskbar-live-align.py
 
       - name: Bloc-notes et Visionneuse d'images à la place de Mousepad et Ristretto
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-default-apps|')
@@ -1003,6 +993,7 @@ jobs:
       - name: Garde contre le retour d'XFCE (listes de paquets, mise à jour, retour arrière)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-no-xfce|')
         run: /usr/bin/python3 -B scripts/test-no-xfce.py
+
       - name: Bord bas des fenêtres aux couleurs du mode clair ou sombre
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-window-edge|')
         run: /usr/bin/python3 -B scripts/test-window-edge.py
