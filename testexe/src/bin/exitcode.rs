@@ -12,6 +12,11 @@ pub extern "C" fn mainCRTStartup() -> ! {
         if !strstr(GetCommandLineA(), c" 3010".as_ptr()).is_null() {
             exit(3010)
         }
+        // « exitcode.exe faute » (test-crash-box-fault.sh, #735) : écriture
+        // à l'adresse 0, faute matérielle que rien ne prend en charge.
+        if !strstr(GetCommandLineA(), c" faute".as_ptr()).is_null() {
+            core::ptr::write_volatile(core::ptr::null_mut::<u32>(), 42);
+        }
         exit(42)
     }
 }
