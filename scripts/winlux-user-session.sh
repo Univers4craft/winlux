@@ -40,6 +40,31 @@ export WINLUX_NATIVE_SHELL=1
 if test -z "${LANG:-}"; then
     if test -d /usr/lib/locale/fr_FR.utf8; then export LANG=fr_FR.UTF-8; else export LANG=C.UTF-8; fi
 fi
+# Langue choisie dans Paramètres (#479) : enregistrée dans
+# /etc/winlux/locale.conf (fr, en, es, de), elle vaut pour tout le bureau
+# (xfdesktop, Thunar, applications), pas seulement pour les outils Winlux.
+# Une langue système de la même langue (fr_BE, en_GB…) est gardée.
+saved_lang=$(sed -n 's/^LANG=//p' /etc/winlux/locale.conf 2>/dev/null | head -n 1)
+case "$saved_lang" in
+    fr) wanted_locale=fr_FR ;;
+    en) wanted_locale=en_US ;;
+    es) wanted_locale=es_ES ;;
+    de) wanted_locale=de_DE ;;
+    *) wanted_locale= ;;
+esac
+if test -n "$wanted_locale"; then
+    case "${LANG:-}" in
+        "$saved_lang"_*) ;;
+        *)
+            if locale -a 2>/dev/null | grep -qix "$wanted_locale.utf-\{0,1\}8"; then
+                export LANG="$wanted_locale.UTF-8"
+            fi ;;
+    esac
+    # LANGUAGE choisit la langue des textes même si la locale manque ;
+    # LC_ALL passerait avant tout le reste.
+    export LANGUAGE="$saved_lang"
+    unset LC_ALL
+fi
 primary=${WINLUX_PRIMARY_SESSION:-0}
 logs=${WINLUX_SESSION_LOGS:-"$XDG_RUNTIME_DIR/winlux"}
 # Démons Python résidents lancés depuis leur bytecode en cache (#3107) : sans

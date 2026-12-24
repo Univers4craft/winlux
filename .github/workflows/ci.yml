@@ -301,6 +301,9 @@ jobs:
       - name: Carte d'arrêt sur le verrou, mot de passe pour forcer (#2300)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-power-carte-verrou|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-power-carte-verrou.py
+      - name: Paramètres › Heure et langue, date du système affichée une fois (#817)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-locale-date|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-locale-date.py
       - name: Vérifier Paramètres › Sauvegarde (destination, planification, restauration)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-backup-page|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-backup-page.py
@@ -638,6 +641,7 @@ jobs:
           python3 -B scripts/test-store-appstream-listes.py
           python3 -B scripts/test-store-editeurs.py
           python3 -B scripts/test-store-locale-session.py
+          python3 -B scripts/test-session-language.py
           python3 -B scripts/test-store-licence.py
           python3 -B scripts/test-store-installe-hors-boutique.py
           sh scripts/test-display.sh
@@ -990,6 +994,10 @@ jobs:
       - name: Alignement de la barre appliqué en direct, sans relance manuelle
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-live-align|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-taskbar-live-align.py
+
+      - name: Bloc-notes et Visionneuse d'images à la place de Mousepad et Ristretto
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-default-apps|')
+        run: /usr/bin/python3 -B scripts/test-default-apps.py
 
       - name: Garde contre le retour d'XFCE (listes de paquets, mise à jour, retour arrière)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-no-xfce|')
