@@ -974,11 +974,23 @@ mod tests {
         let mut lectures = 0;
         let ttl = std::time::Duration::from_millis(50);
         for _ in 0..20 {
-            assert_eq!(cached(&slot, ttl, || { lectures += 1; 7 }), 7);
+            assert_eq!(
+                cached(&slot, ttl, || {
+                    lectures += 1;
+                    7
+                }),
+                7
+            );
         }
         assert_eq!(lectures, 1);
         std::thread::sleep(std::time::Duration::from_millis(60));
-        assert_eq!(cached(&slot, ttl, || { lectures += 1; 8 }), 8);
+        assert_eq!(
+            cached(&slot, ttl, || {
+                lectures += 1;
+                8
+            }),
+            8
+        );
         assert_eq!(lectures, 2);
         // La liste réelle est la même d'un appel à l'autre.
         assert_eq!(adapters().len(), adapters().len());
