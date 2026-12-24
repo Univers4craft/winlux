@@ -132,6 +132,33 @@ fn read_gs_base() -> usize {
     base
 }
 
+/// Base de GS lue au noyau pour un fil qui ne l'a pas posée lui-même.
+/// Linux recopie la base de GS du fil parent dans un fil créé par
+/// `std::thread` : ce TEB est celui du parent, pas le sien. Le fil de
+/// travail asynchrone de WinHTTP lançait alors le rappel d'OpenTTD sur le
+/// TEB du fil appelant, puis le libérait en finissant : le fil d'OpenTTD
+/// retrouvait un tableau TLS nul et plantait. Un TEB dont l'identifiant de
+/// fil n'est pas le nôtre est donc ignoré, et GS remis à zéro.
+fn own_inherited_base(base: usize) -> usize {
+    if base == 0 {
+        return 0;
+    }
+    let tid = unsafe { libc::gettid() } as usize;
+    // Seul un TEB encore vivant est lu : celui d'un parent déjà fini est
+    // démappé. Verrou pris ailleurs (signal pendant une mise à jour de la
+    // liste) : la base est rendue telle quelle, comme avant.
+    let Some(threads) = THREAD_TEBS.get().and_then(|m| m.try_lock().ok()) else {
+        return base;
+    };
+    let mine = threads.contains(&base) && unsafe { *((base + TEB_TID) as *const usize) } == tid;
+    drop(threads);
+    if mine {
+        return base;
+    }
+    set_gs_base(0);
+    0
+}
+
 /// Adresse du TEB du thread courant (base de GS, comme la verrait un programme Windows).
 #[inline]
 pub fn teb() -> usize {
@@ -143,7 +170,7 @@ pub fn teb() -> usize {
     // GetLastError, GetCurrentThreadId…).
     match GS_BASE.try_with(|c| c.get()) {
         Ok(usize::MAX) => {
-            let base = read_gs_base();
+            let base = own_inherited_base(read_gs_base());
             let _ = GS_BASE.try_with(|c| c.set(base));
             base
         }
@@ -822,6 +849,40 @@ fn teb_in_dir(read: impl Fn(usize, &mut [u8]) -> bool, tid: i32) -> Option<usize
 }
 
 #[cfg(test)]
+mod tests_teb_herite {
+    use super::*;
+
+    /// Un fil `std::thread` créé depuis un fil Windows hérite de la base de
+    /// GS de son parent : il ne doit ni voir ce TEB comme le sien, ni le
+    /// libérer en finissant (WinHTTP asynchrone et OpenTTD 15.3).
+    #[test]
+    fn fil_enfant_sans_le_teb_du_parent() {
+        std::thread::spawn(|| {
+            let parent = init_thread();
+            let tls = unsafe { *((parent + TEB_TLS_POINTER) as *const usize) };
+            assert_ne!(tls, 0);
+            let vu = std::thread::spawn(|| {
+                let vu = teb();
+                free_current_teb();
+                vu
+            })
+            .join()
+            .unwrap();
+            assert_eq!(vu, 0, "le fil enfant a pris le TEB du parent");
+            assert_eq!(teb(), parent);
+            assert_eq!(
+                unsafe { *((parent + TEB_TLS_POINTER) as *const usize) },
+                tls
+            );
+            free_current_teb();
+            assert_eq!(teb(), 0);
+        })
+        .join()
+        .unwrap();
+    }
+}
+
+#[cfg(test)]
 mod tests_annuaire_teb {
     use super::*;
 
@@ -867,6 +928,11 @@ mod tests_annuaire_teb {
 pub fn free_current_teb() {
     let t = teb();
     if t == 0 {
+        return;
+    }
+    // Jamais le TEB d'un autre fil : seul son propriétaire le libère.
+    if unsafe { *((t + TEB_TID) as *const usize) } != unsafe { libc::gettid() } as usize {
+        set_gs_base(0);
         return;
     }
     {

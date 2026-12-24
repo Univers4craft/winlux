@@ -779,6 +779,16 @@ impl GlContext {
             let previous = current_binding();
             let switched =
                 previous.context != self.context as usize || previous.drawable != self.target();
+            // L'image a été dessinée dans un autre contexte (celui du
+            // périphérique, cas de Qt Quick). Le changement de contexte ne
+            // fait qu'un glFlush : le dessin peut être encore en cours quand
+            // le contexte de la chaîne recopie le tampon arrière. Sous
+            // llvmpipe, l'écran gardait alors l'image précédente avec des
+            // carrés de 64×64 de la nouvelle (Audacity 4, Forgejo 122). On
+            // attend la fin du dessin avant de passer au contexte de la chaîne.
+            if switched && previous.context != 0 {
+                (g.Finish)();
+            }
             if switched && (glx.MakeCurrent)(self.display, self.target(), self.context) == 0 {
                 // Chaque refus est compté et journalisé à intervalles : un
                 // seul message, au tout premier appel, laissait croire que
@@ -1001,9 +1011,10 @@ impl GlContext {
         unsafe {
             if current_binding().context == self.context as usize {
                 // Ce qui a été dessiné dans le contexte de la chaîne doit
-                // être visible d'un autre contexte partagé.
+                // être visible d'un autre contexte partagé : un glFlush ne
+                // suffit pas, le dessin peut être encore en cours (Forgejo 122).
                 if let Some(g) = gl::gl() {
-                    (g.Flush)();
+                    (g.Finish)();
                 }
                 self.restore_binding(Some(creator));
             }
@@ -1196,12 +1207,14 @@ unsafe extern "win64" fn adapter_get_parent(
     DxgiFactory::query_interface(factory, riid, out)
 }
 
+/// Un écran par moniteur, dans l'ordre d'EnumDisplayMonitors : la
+/// capture d'écran d'OBS Studio (DuplicateOutput) en a besoin.
 unsafe extern "win64" fn adapter_enum_outputs(
-    _: *mut DxgiAdapter,
-    _: u32,
-    _: *mut *mut c_void,
+    this: *mut DxgiAdapter,
+    index: u32,
+    out: *mut *mut c_void,
 ) -> i32 {
-    DXGI_ERROR_NOT_FOUND
+    crate::dlls::dxgi_output::enum_output(this.cast(), index, out)
 }
 
 unsafe extern "win64" fn adapter_get_desc(
@@ -1337,6 +1350,10 @@ pub(crate) unsafe fn adapter_query_interface(
     out: *mut *mut c_void,
 ) -> i32 {
     unsafe { DxgiAdapter::query_interface(adapter.cast(), riid, out) }
+}
+
+pub(crate) unsafe fn adapter_add_ref(adapter: *mut c_void) -> u32 {
+    unsafe { DxgiAdapter::add_ref(adapter.cast()) }
 }
 
 pub(crate) unsafe fn adapter_release(adapter: *mut c_void) -> u32 {
@@ -2997,6 +3014,108 @@ mod presentation_x11_tests {
             assert_eq!(px, 0x0000FF, "l'image du thread graphique est à l'écran");
             drop(chain);
             assert_eq!(current_binding().context, device.context as usize);
+        }
+        conn.destroy_window(win).unwrap();
+        conn.sync().unwrap();
+    }
+
+    /// Forgejo 122 : Audacity 4 (Qt Quick) dessine son image dans le contexte
+    /// du périphérique et la présente aussitôt, sans glFinish. Present passe
+    /// alors au contexte de la chaîne et y recopie le tampon arrière. Sous
+    /// llvmpipe, le dessin de l'autre contexte pouvait être encore en cours :
+    /// l'écran montrait l'image précédente avec des carrés de 64×64 de la
+    /// nouvelle. Toute la fenêtre doit montrer chaque nouvelle image.
+    #[test]
+    #[ignore = "requires an X11 server with GLX"]
+    fn present_attend_le_dessin_du_contexte_du_peripherique_x11() {
+        const W: u16 = 1280;
+        const H: u16 = 720;
+        let (conn, screen) = x11rb::connect(None).expect("X11");
+        let root = conn.setup().roots[screen].clone();
+        let win = conn.generate_id().unwrap();
+        conn.create_window(
+            root.root_depth,
+            win,
+            root.root,
+            0,
+            0,
+            W,
+            H,
+            0,
+            x11rb::protocol::xproto::WindowClass::INPUT_OUTPUT,
+            root.root_visual,
+            &CreateWindowAux::new().background_pixel(root.black_pixel),
+        )
+        .unwrap();
+        conn.map_window(win).unwrap();
+        conn.sync().unwrap();
+        let glx = gl::glx().expect("GLX");
+        let g = gl::gl().expect("GL");
+        unsafe {
+            let device = GlContext::create_for_window(0).expect("contexte du périphérique");
+            let mut chain = GlContext::create_for_window(0).expect("contexte de la chaîne");
+            chain.drawable = u64::from(win);
+            assert_ne!(
+                (glx.MakeCurrent)(chain.display, chain.drawable, chain.context),
+                0
+            );
+            chain.resize(u32::from(W), u32::from(H));
+            (g.Finish)();
+            assert_ne!(
+                (glx.MakeCurrent)(device.display, device.drawable, device.context),
+                0
+            );
+            let mut fb = 0;
+            (g.GenFramebuffers)(1, &mut fb);
+            (g.BindFramebuffer)(gl::GL_FRAMEBUFFER, fb);
+            (g.FramebufferTexture2D)(
+                gl::GL_FRAMEBUFFER,
+                gl::GL_COLOR_ATTACHMENT0,
+                gl::GL_TEXTURE_2D,
+                chain.back_texture,
+                0,
+            );
+            let mut fautes = Vec::new();
+            for image in 0..30u32 {
+                let (r, b, attendu) = if image % 2 == 0 {
+                    (1.0, 0.0, 0xFF0000u32)
+                } else {
+                    (0.0, 1.0, 0x0000FFu32)
+                };
+                (g.BindFramebuffer)(gl::GL_FRAMEBUFFER, fb);
+                // Plusieurs passes : du travail pour les fils de llvmpipe.
+                for _ in 0..8 {
+                    (g.ClearColor)(r, 0.0, b, 1.0);
+                    (g.Clear)(gl::GL_COLOR_BUFFER_BIT);
+                }
+                (g.BindFramebuffer)(gl::GL_FRAMEBUFFER, 0);
+                // Comme Qt : Present tout de suite, sans glFinish.
+                chain.present();
+                (glx.MakeCurrent)(chain.display, chain.drawable, chain.context);
+                (g.Finish)();
+                (glx.MakeCurrent)(device.display, device.drawable, device.context);
+                conn.sync().unwrap();
+                let img = conn
+                    .get_image(ImageFormat::Z_PIXMAP, win, 0, 0, W, H, !0)
+                    .unwrap()
+                    .reply()
+                    .unwrap();
+                let fausses = img
+                    .data
+                    .chunks_exact(4)
+                    .filter(|p| u32::from_le_bytes([p[0], p[1], p[2], 0]) != attendu)
+                    .count();
+                if fausses != 0 {
+                    fautes.push((image, fausses));
+                }
+            }
+            (g.DeleteFramebuffers)(1, &fb);
+            assert!(
+                fautes.is_empty(),
+                "images présentées incomplètes (image, pixels faux) : {fautes:?}"
+            );
+            (glx.MakeCurrent)(device.display, 0, std::ptr::null_mut());
+            drop(chain);
         }
         conn.destroy_window(win).unwrap();
         conn.sync().unwrap();

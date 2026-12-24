@@ -411,12 +411,17 @@ jobs:
       - name: Vérifier la date, l'heure et le fuseau dès l'installation
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-time|')
         run: python3 -B scripts/test-installer-time.py
+
+      - name: ISO packages new since the last release are winlux-desktop Depends
+        run: python3 -B scripts/test-depends-nouveaux-paquets.py
       - name: Check the weekly TRIM of the installed system
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-fstrim-weekly|')
         run: python3 -B scripts/test-fstrim-weekly.py
       - name: Vérifier l'installateur sous disque lent (UUID par udev) et sa page d'erreur
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-blkid|')
         run: python3 -B scripts/test-installer-blkid.py
+      - name: Vérifier le libellé du clavier canadien de l'installeur
+        run: python3 -B scripts/test-installer-keyboard-labels.py
       - name: Vérifier l'entrée de démarrage UEFI « Winlux » (NVRAM) en plus du chemin de secours
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-efi-boot-entry|')
         run: python3 -B scripts/test-efi-boot-entry.py

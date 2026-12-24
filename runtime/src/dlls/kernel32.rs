@@ -106,7 +106,13 @@ impl PageMap {
 /// PE mappings belong to the loader, but must be visible to the Windows VM APIs.
 pub(crate) fn register_image(base: usize, protection: Vec<u32>) {
     let pages = protection.len();
-    allocs().insert(
+    let mut maps = allocs();
+    // Une image déchargée sans être retirée laisserait une entrée qui
+    // recouvre celle-ci : VirtualQuery et VirtualProtect la trouveraient
+    // d'abord (GIMP, relocations MinGW refusées).
+    let end = base + pages * 4096;
+    maps.retain(|&b, r| b + r.size <= base || b >= end);
+    maps.insert(
         base,
         VmRegion {
             size: pages * 4096,
@@ -116,6 +122,16 @@ pub(crate) fn register_image(base: usize, protection: Vec<u32>) {
         },
     );
 }
+/// Image déchargée (FreeLibrary, liaison ratée) : ses pages ne sont plus
+/// visibles de VirtualQuery et VirtualProtect. Ne touche qu'une entrée
+/// d'image, jamais une réservation de VirtualAlloc.
+pub(crate) fn unregister_image(base: usize) {
+    let mut maps = allocs();
+    if maps.get(&base).is_some_and(|r| r.kind == 0x1000000) {
+        maps.remove(&base);
+    }
+}
+
 static ALLOCS: OnceLock<Mutex<HashMap<usize, VmRegion>>> = OnceLock::new();
 
 /// Table des réservations VirtualAlloc, verrouillée : le thread qui la
@@ -1503,6 +1519,9 @@ pub(crate) struct PendingIo {
     h: usize,
     overlapped: usize,
     op: Arc<IoOperation>,
+    /// Port lié à `h` au début de l'opération : son paquet y arrive même si
+    /// le handle est fermé entre-temps, comme sous Windows.
+    completion: Option<(Arc<CompletionPort>, usize)>,
 }
 
 /// Début d'une E/S asynchrone sur `h` : `Internal` = STATUS_PENDING et
@@ -1538,7 +1557,15 @@ pub(crate) unsafe fn begin_overlapped(h: usize, overlapped: usize) -> Option<Pen
     if event != 0 {
         let _ = reset_event(event);
     }
-    Some(PendingIo { h, overlapped, op })
+    let completion = lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+        .get(&h)
+        .cloned();
+    Some(PendingIo {
+        h,
+        overlapped,
+        op,
+        completion,
+    })
 }
 
 impl PendingIo {
@@ -1560,7 +1587,14 @@ impl PendingIo {
             );
         }
         self.op.note_result(bytes, error);
-        signal_overlapped(self.h, self.overlapped, bytes, error, Some(&self.op));
+        signal_overlapped_to(
+            self.h,
+            self.overlapped,
+            bytes,
+            error,
+            Some(&self.op),
+            self.completion,
+        );
     }
     /// Le fil n'a pas pu partir : l'opération est oubliée.
     pub(crate) fn abandon(self) {
@@ -1595,6 +1629,19 @@ fn signal_overlapped(
     error: u32,
     op: Option<&IoOperation>,
 ) {
+    signal_overlapped_to(h, overlapped, bytes, error, op, None)
+}
+
+/// Comme `signal_overlapped`, le port pouvant être celui relevé au début de
+/// l'opération (`completion`) plutôt que celui lié à `h` maintenant.
+fn signal_overlapped_to(
+    h: usize,
+    overlapped: usize,
+    bytes: u32,
+    error: u32,
+    op: Option<&IoOperation>,
+    completion: Option<(Arc<CompletionPort>, usize)>,
+) {
     unsafe {
         let raw = ov_event(overlapped);
         if raw & !1 != 0 {
@@ -1607,9 +1654,11 @@ fn signal_overlapped(
             return;
         }
     }
-    let completion = lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
-        .get(&h)
-        .cloned();
+    let completion = completion.or_else(|| {
+        lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+            .get(&h)
+            .cloned()
+    });
     if let Some((port, key)) = completion {
         post_iocp(
             &port,
@@ -1620,6 +1669,16 @@ fn signal_overlapped(
                 error,
             },
         );
+    }
+}
+
+/// Marque annulées les E/S avec OVERLAPPED encore en cours sur `h`.
+fn cancel_pending_io_of(h: usize) {
+    let ops = lock(IO_OPERATIONS.get_or_init(|| Mutex::new(HashMap::new())));
+    for op in ops.values() {
+        if op.file_handle == h && !lock(&op.state).done {
+            op.cancelled.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -4498,6 +4557,23 @@ unsafe fn lfh_free(p: *mut c_void, size: usize) {
 }
 #[cfg(test)]
 mod tests_diagnostic_tas {
+
+    /// Une image déchargée ne laisse pas d'entrée périmée : GIMP chargeait
+    /// une DLL dans la place d'une autre, et VirtualProtect suivait
+    /// l'ancienne taille jusque dans un trou (ENOMEM).
+    #[test]
+    fn image_dechargee_retiree_de_la_table() {
+        let a = 0x7e10_0000_0000usize;
+        super::register_image(a, vec![0x20; 0x1c4]);
+        super::register_image(a + 0xe0000, vec![0x02; 4]);
+        {
+            let maps = super::allocs();
+            assert!(!maps.contains_key(&a), "entrée recouverte retirée");
+            assert_eq!(maps.get(&(a + 0xe0000)).map(|r| r.size), Some(0x4000));
+        }
+        super::unregister_image(a + 0xe0000);
+        assert!(!super::allocs().contains_key(&(a + 0xe0000)));
+    }
 
     /// VirtualProtect(PAGE_EXECUTE_READWRITE) sur un bloc du tas, comme le
     /// pont UNO de LibreOffice pour ses trampolines : le code devient
@@ -8066,6 +8142,10 @@ pub extern "win64" fn close_handle(handle: usize) -> i32 {
         .remove(&handle)
         .is_some()
     {
+        // Fermer un handle annule ses E/S en attente : elles finissent sur
+        // ERROR_OPERATION_ABORTED, avec leur paquet au port. libuv ferme un
+        // tube puis attend cette fin avant de lâcher sa boucle (#430).
+        cancel_pending_io_of(handle);
         lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new()))).remove(&handle);
         lock(overlapped_handles()).remove(&handle);
         set_pipe_nowait(handle, false);
@@ -16152,6 +16232,77 @@ mod tests_internal_avant_fin_2629 {
             lock(IO_OPERATIONS.get().unwrap()).remove(&key);
             close_handle(event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_fermeture_annule {
+    use super::*;
+
+    /// Attend un paquet sur `port` pendant 2 s : (erreur, OVERLAPPED).
+    fn packet(port: usize) -> Option<(u32, usize)> {
+        let (mut n, mut key, mut ov) = (0u32, 0usize, std::ptr::null_mut());
+        let ok = unsafe { get_queued_completion_status(port, &mut n, &mut key, &mut ov, 2000) };
+        if ov.is_null() {
+            return None;
+        }
+        Some((
+            if ok != 0 {
+                0
+            } else {
+                crate::process::last_error()
+            },
+            ov as usize,
+        ))
+    }
+
+    /// Fermer un handle annule ses E/S en attente : la lecture d'un tube dont
+    /// l'autre bout reste ouvert finit sur ERROR_OPERATION_ABORTED, et son
+    /// paquet arrive au port auquel le handle était lié.
+    #[test]
+    fn fermer_annule_la_lecture_en_attente() {
+        let _teb = crate::process::test_teb();
+        let (mut r, mut w) = (0usize, 0usize);
+        assert_eq!(
+            unsafe { create_pipe(&mut r, &mut w, std::ptr::null(), 0) },
+            1
+        );
+        mark_overlapped_handle(r);
+        let port = create_io_completion_port(r, 0, 5, 1);
+        assert_ne!(port, 0);
+        let mut ov: Overlapped = unsafe { std::mem::zeroed() };
+        let at = &mut ov as *mut Overlapped as usize;
+        let mut buf = [0u8; 16];
+        let rc = unsafe { read_file(r, buf.as_mut_ptr(), 16, std::ptr::null_mut(), at) };
+        assert_eq!((rc, crate::process::last_error()), (0, 997));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        close_handle(r);
+        assert_eq!(packet(port), Some((995, at)));
+        close_handle(w);
+        close_handle(port);
+    }
+
+    /// Un ConnectNamedPipe en attente, puis la fermeture du tube : le paquet
+    /// d'abandon arrive au port, même si la fermeture a délié le handle.
+    #[test]
+    fn fermer_un_tube_nomme_poste_la_fin_de_la_connexion() {
+        let _teb = crate::process::test_teb();
+        let name: Vec<u16> = format!("\\\\.\\pipe\\winlux-test-ferme-{}", std::process::id())
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let h = unsafe { create_named_pipe_w(name.as_ptr(), 3 | 0x4000_0000, 0, 1, 0, 0, 0, 0) };
+        assert_ne!(h, usize::MAX);
+        let port = create_io_completion_port(h, 0, 9, 1);
+        assert_ne!(port, 0);
+        let mut ov: Overlapped = unsafe { std::mem::zeroed() };
+        let at = &mut ov as *mut Overlapped as usize;
+        assert_eq!(connect_named_pipe(h, at), 0);
+        assert_eq!(crate::process::last_error(), 997);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        close_handle(h);
+        assert_eq!(packet(port), Some((995, at)));
+        close_handle(port);
     }
 }
 
