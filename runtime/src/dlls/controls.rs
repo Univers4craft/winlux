@@ -526,10 +526,17 @@ fn expand_tabs(text: &str) -> String {
 }
 
 fn wrap(font: usize, text: &str, width: i32) -> Vec<String> {
+    wrap_with(text, width, &|s: &str| measure(font, s).0)
+}
+
+/// Coupure des lignes d'une statique, avec une mesure donnée : chaque ligne
+/// candidate est mesurée entière, comme elle sera dessinée. La boîte de
+/// message calcule sa taille avec cette même coupure (#3010).
+pub(crate) fn wrap_with(text: &str, width: i32, measure: &dyn Fn(&str) -> i32) -> Vec<String> {
     let mut lines = Vec::new();
     for raw in text.split('\n') {
         let raw = raw.trim_end_matches('\r');
-        if width <= 0 || measure(font, raw).0 <= width {
+        if width <= 0 || measure(raw) <= width {
             lines.push(raw.to_string());
             continue;
         }
@@ -540,7 +547,7 @@ fn wrap(font: usize, text: &str, width: i32) -> Vec<String> {
             // DrawText(DT_WORDBREAK) : le couper renvoyait son dernier
             // caractère sur une ligne invisible (empreinte SHA256 tronquée de
             // FileZilla, #951).
-            if line.is_empty() || measure(font, candidate.trim_end()).0 <= width {
+            if line.is_empty() || measure(candidate.trim_end()) <= width {
                 line = candidate;
             } else {
                 lines.push(line.trim_end().to_string());
@@ -921,7 +928,27 @@ pub fn is_backdrop(hwnd: usize) -> bool {
         // SS_OWNERDRAW aussi : le logo de « À propos » de Notepad++ occupe
         // 192 × 192 pixels mais n'en dessine que 80 ; devant, il masquerait
         // le numéro de version et le lien posés à côté.
-        Some(Kind::Static) => matches!(style(hwnd) & 0x1F, 0x4..=0x9 | 0x0D | 0x10..=0x12),
+        Some(Kind::Static) => match style(hwnd) & 0x1F {
+            0x4..=0x9 | 0x0D | 0x10..=0x12 => true,
+            // Texte vide : un simple fond (bandeau blanc et filet des boîtes
+            // de Rufus, qui recouvrent l'icône et le message, #613).
+            0x0..=0x2 | 0x0B | 0x0C => title(hwnd).is_empty(),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Contrôle que la souris traverse, comme sous Windows où il répond
+/// HTTRANSPARENT à WM_NCHITTEST : un statique sans SS_NOTIFY et un cadre de
+/// groupe. Le message souris va à la fenêtre de dessous, son parent. PuTTYgen
+/// compte les mouvements sur sa boîte de dialogue pour son aléa ; posés sur le
+/// cadre « Key », ils n'arrivaient jamais et la clé ne se générait pas (#1049).
+pub fn passes_mouse_to_parent(hwnd: usize) -> bool {
+    const SS_NOTIFY: u32 = 0x100;
+    match kind_of(hwnd) {
+        Some(Kind::Static) => style(hwnd) & SS_NOTIFY == 0,
+        Some(Kind::Button) => button_type(hwnd) == BS_GROUPBOX,
         _ => false,
     }
 }
