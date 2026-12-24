@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 pub mod rescue;
 #[cfg(test)]
 mod tests;
+pub mod wallpaper;
 
 /// Échelles proposées dans les Paramètres (comme Windows).
 pub const SCALES: [&str; 7] = ["1", "1.25", "1.5", "1.75", "2", "2.5", "3"];
@@ -1101,6 +1102,9 @@ pub fn watch(root: &Path) -> i32 {
                         if let Err(e) = rescue::bring_back(&now, primary) {
                             eprintln!("winlux-display : {e}");
                         }
+                        // Écran branché en cours de session : le fond du
+                        // principal plutôt qu'un écran noir (#476).
+                        wallpaper::apply(&outputs);
                     }
                     screens = Some(now);
                 }
