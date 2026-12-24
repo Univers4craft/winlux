@@ -1,0 +1,96 @@
+# Suite complète de tests (scripts/test-all.sh) sur le Forgejo local de
+# damien (conteneur 302, runner « linux302 » en mode hôte). Le runner n'a ni
+# Node ni MinGW : le dépôt est cloné à la main et les tests tournent dans
+# l'image winlux-ci:24.04 (ci/forgejo/Dockerfile, mêmes paquets que la CI
+# GitHub). L'image est reconstruite quand son Dockerfile change.
+# Rangé dans .github/workflows : dès qu'un dossier .forgejo/workflows existe,
+# Forgejo ignore .github/workflows, et ci.yml et release.yml ne tourneraient plus.
+#
+# Le 302 a saturé deux fois le 18/12 (charge 124 sur 40 cœurs) : les
+# tâches passent en parallèle (runner ci : capacity 6) et chaque suite
+# a 12 processeurs, 8 compilations et 7 Go au plus ; elle ne démarre que si
+# la mémoire laisse 3 Go libres au conteneur une fois réservés les 7 Go
+# de chaque suite déjà en cours (demande de damien).
+name: Tests
+on:
+  push:
+  workflow_dispatch:
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    # Seulement sur le Forgejo : sur GitHub, aucun runner linux302.
+    if: github.server_url != 'https://github.com'
+    runs-on: linux302
+    timeout-minutes: 240
+    steps:
+      - name: Récupérer le dépôt
+        env:
+          JETON: ${{ github.token }}
+        run: |
+          rm -rf src && mkdir src && cd src
+          git init -q
+          git fetch -q --depth 1 "http://jeton:${JETON}@192.168.1.78:3000/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+          git log --oneline -1
+      - name: Image de CI
+        run: |
+          cd src
+          tag=winlux-ci:$(sha256sum ci/forgejo/Dockerfile | cut -c1-12)
+          docker image inspect "$tag" >/dev/null 2>&1 || docker build -q -t "$tag" -f ci/forgejo/Dockerfile ci/forgejo
+          echo "IMAGE=$tag" >> "$GITHUB_ENV"
+      - name: Suite complète (scripts/test-all.sh)
+        run: |
+          # Réservation sous verrou : mémoire disponible, moins ce que les
+          # suites en cours peuvent encore prendre jusqu'à leur borne de
+          # 7 Go, doit laisser 7 Go à celle-ci et 3 Go au conteneur. On
+          # attend jusqu'à 2 h (plusieurs paquets testés en même temps se
+          # passent la main), sinon la suite est différée.
+          borne=7168; marge=3072
+          libre() {
+            dispo=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)
+            for c in $(docker ps -q --filter name=winlux-suite-); do
+              pris=$(docker stats --no-stream --format '{{.MemUsage}}' "$c" | awk '{v=$1; u=v; gsub(/[0-9.]/,"",u); gsub(/[^0-9.]/,"",v); if (u=="GiB") v*=1024; else if (u=="KiB") v/=1024; else if (u=="B") v=0; print int(v)}')
+              dispo=$(( dispo - (borne - ${pris:-0}) ))
+            done
+            echo "$dispo"
+          }
+          nom=winlux-suite-${{ github.run_id }}-$$
+          # Limiteur commun du 302 : au plus 3 compilations de winlux à la
+          # fois, toutes exécutions confondues (#721).
+          verrou=
+          if test -x /opt/compil/rustc-verrou; then
+            verrou="-e RUSTC_WRAPPER=/opt/compil/rustc-verrou -v /opt/compil:/opt/compil:ro -v /opt/compil/jetons:/opt/compil/jetons"
+          fi
+          docker volume create winlux-cargo >/dev/null
+          # Machine trop petite pour la borne et la marge (10 Go sur la 302
+          # depuis le 23/12) : inutile d'attendre 2 h une mémoire qu'elle
+          # n'aura jamais ; le lot passe alors par GitHub (#1377).
+          total=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+          if test "$total" -lt $(( borne + marge )); then
+            echo "Le 302 n'a que $total Mo en tout, il en faut $(( borne + marge )) : suite différée"
+            exit 1
+          fi
+          pret=
+          for i in $(seq 1 240); do
+            exec 9>/tmp/winlux-suite.lock
+            flock 9
+            if test "$(libre)" -ge $(( borne + marge )); then
+              docker run -d --name "$nom" --init --shm-size=2g --cpus=12 \
+                --memory="${borne}m" --memory-swap="${borne}m" \
+                -e CARGO_BUILD_JOBS=8 -e RUST_TEST_THREADS=8 \
+                $verrou \
+                -v "$PWD/src:/src" -v winlux-cargo:/home/ci/.cargo/registry \
+                "$IMAGE" sh -c 'sudo chown -R 1001:1001 /home/ci/.cargo/registry; sh scripts/test-all.sh' >/dev/null
+              pret=1
+            fi
+            flock -u 9
+            test -n "$pret" && break
+            echo "Mémoire disponible pour la suite : $(libre) Mo, il en faut $(( borne + marge )) : attente"
+            sleep 30
+          done
+          test -n "$pret" || { echo "Pas assez de mémoire libre sur le 302 : suite différée"; exit 1; }
+          trap 'docker rm -f "$nom" >/dev/null 2>&1' EXIT
+          docker logs -f "$nom"
+          exit "$(docker wait "$nom")"
