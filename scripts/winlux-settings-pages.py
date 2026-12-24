@@ -1605,6 +1605,18 @@ def screen_height():
         return 1080
 
 
+def desktop_wallpaper():
+    """Fond affiché par le bureau (xfdesktop, premier écran) : celui d'un
+    compte neuf, que appearance.json ne nomme pas tant qu'on n'a pas choisi
+    de fond ; la page annonçait alors « Couleur unie » (#101)."""
+    listing = run(["xfconf-query", "-c", "xfce4-desktop", "-l"], timeout=2) if have("xfconf-query") else None
+    for prop in sorted(listing.stdout.split() if listing else []):
+        if prop.startswith("/backdrop/") and prop.endswith("/last-image"):
+            value = xfconf_get("xfce4-desktop", prop)
+            if value and Path(value).is_file(): return value
+    return ""
+
+
 def wallpaper_variant(path, height=None):
     """Fond « Aurore » (#596) : définition 1440p ou 4K quand l'écran la vaut
     et qu'elle est installée, sinon le 1080p au nom court."""
@@ -2387,11 +2399,15 @@ class ExtraPages:
                 self.tool(tool + ["set", key, value], refresh=False, after=lambda: self.tool(args))
             else:
                 self.tool(args)
-        current = prefs.get("wallpaper", "")
+        current = prefs.get("wallpaper") or desktop_wallpaper()
         accent = prefs.get("accent", "#6a3df0")
         dark = prefs.get("theme", "dark") != "light"
         # Aperçu en tête de page (#898) : fond, mode et accentuation d'un coup d'œil.
-        named = dict((str(path), title) for path, title in wallpapers())
+        named = {}
+        for path, title in wallpapers():
+            named[str(path)] = title
+            # Le bureau peut tenir le fond au nom court même sur un écran 1440p ou 4K.
+            named[str(path.with_name(re.sub(r"-(3840x2160|2560x1440)$", "", path.stem) + path.suffix))] = title
         preview = Gtk.Box(spacing=20)
         preview.get_style_context().add_class("card")
         preview.get_style_context().add_class("hero")
