@@ -65,6 +65,139 @@ unsafe extern "win64" fn EnumSystemLocalesW(cb: usize, _flags: u32) -> i32 {
     }
     1
 }
+/// EnumUILanguagesW / A (Learn, winnls.h) : une seule langue d'interface,
+/// celle de la session, en nom (« fr-FR », MUI_LANGUAGE_NAME) ou en LANGID
+/// hexadécimal (« 040C », MUI_LANGUAGE_ID). Rufus l'appelle au démarrage
+/// (#1059).
+fn ui_language(flags: u32) -> String {
+    const MUI_LANGUAGE_NAME: u32 = 0x8;
+    let l = crate::intl::locale::current();
+    if flags & MUI_LANGUAGE_NAME != 0 {
+        l.name.to_string()
+    } else {
+        format!("{:04X}", l.lcid & 0xFFFF)
+    }
+}
+unsafe extern "win64" fn EnumUILanguagesW(cb: usize, flags: u32, param: isize) -> i32 {
+    if cb == 0 {
+        set_error(87);
+        return 0;
+    }
+    let f: extern "win64" fn(*const u16, isize) -> i32 = std::mem::transmute(cb);
+    let w: Vec<u16> = ui_language(flags).encode_utf16().chain([0]).collect();
+    f(w.as_ptr(), param);
+    1
+}
+unsafe extern "win64" fn EnumUILanguagesA(cb: usize, flags: u32, param: isize) -> i32 {
+    if cb == 0 {
+        set_error(87);
+        return 0;
+    }
+    let f: extern "win64" fn(*const u8, isize) -> i32 = std::mem::transmute(cb);
+    let c = format!("{}\0", ui_language(flags));
+    f(c.as_ptr(), param);
+    1
+}
+/// GetVolumeInformationByHandleW : les fichiers ouverts sont sur des
+/// systèmes de fichiers Linux, sans numéro de série ni nom de volume
+/// Windows à donner (ERROR_NOT_SUPPORTED) (#1059).
+extern "win64" fn GetVolumeInformationByHandleW() -> i32 {
+    set_error(50);
+    0
+}
+/// CryptHashCertificate (Learn, wincrypt.h) : condensat des octets donnés,
+/// SHA-1 par défaut (Algid 0) (#1059, Rufus).
+unsafe extern "win64" fn CryptHashCertificate(
+    _prov: usize,
+    algid: u32,
+    _flags: u32,
+    data: *const u8,
+    len: u32,
+    out: *mut u8,
+    out_len: *mut u32,
+) -> i32 {
+    const NTE_BAD_ALGID: u32 = 0x8009_0008;
+    let name = match algid {
+        0 | 0x8004 => c"SHA1",
+        0x8003 => c"MD5",
+        0x800c => c"SHA256",
+        0x800d => c"SHA384",
+        0x800e => c"SHA512",
+        _ => {
+            set_error(NTE_BAD_ALGID);
+            return 0;
+        }
+    };
+    if out_len.is_null() {
+        set_error(87);
+        return 0;
+    }
+    let input = if data.is_null() || len == 0 {
+        &[][..]
+    } else {
+        std::slice::from_raw_parts(data, len as usize)
+    };
+    let Some(h) = crate::dlls::hostssl::digest(name, input) else {
+        set_error(NTE_BAD_ALGID);
+        return 0;
+    };
+    if out.is_null() {
+        *out_len = h.len() as u32;
+        return 1;
+    }
+    if (*out_len as usize) < h.len() {
+        *out_len = h.len() as u32;
+        set_error(234); // ERROR_MORE_DATA
+        return 0;
+    }
+    std::ptr::copy_nonoverlapping(h.as_ptr(), out, h.len());
+    *out_len = h.len() as u32;
+    1
+}
+/// CM_Get_Device_ID_List_SizeA / W : liste vide (un seul NUL), pas d'arbre
+/// de périphériques Plug and Play (#1059).
+unsafe extern "win64" fn CM_Get_Device_ID_List_Size(
+    len: *mut u32,
+    _filter: usize,
+    _flags: u32,
+) -> u32 {
+    if len.is_null() {
+        return 0x1F; // CR_INVALID_POINTER
+    }
+    *len = 1;
+    0
+}
+/// CM_Get_Device_ID_ListA / W : la liste vide, un NUL final.
+unsafe extern "win64" fn CM_Get_Device_ID_ListA(
+    _filter: usize,
+    buf: *mut u8,
+    len: u32,
+    _flags: u32,
+) -> u32 {
+    if buf.is_null() || len == 0 {
+        return 0x1F;
+    }
+    *buf = 0;
+    0
+}
+unsafe extern "win64" fn CM_Get_Device_ID_ListW(
+    _filter: usize,
+    buf: *mut u16,
+    len: u32,
+    _flags: u32,
+) -> u32 {
+    if buf.is_null() || len == 0 {
+        return 0x1F;
+    }
+    *buf = 0;
+    0
+}
+/// SetupDiChangeState : un programme ne peut pas activer ni désactiver de
+/// périphérique (ERROR_ACCESS_DENIED).
+extern "win64" fn SetupDiChangeState() -> i32 {
+    set_error(5);
+    0
+}
 /// Identifiant du thread d'un handle : le thread courant pour le
 /// pseudo-handle, sinon celui qu'enregistre kernel32.
 extern "win64" fn GetThreadId(h: usize) -> u32 {
@@ -413,6 +546,8 @@ pub fn kernel32_exports() -> Exports {
     crate::exports! {
         "CompareFileTime" => fn CompareFileTime,
         "EnumSystemLocalesA" => fn EnumSystemLocalesA, "EnumSystemLocalesW" => fn EnumSystemLocalesW,
+        "EnumUILanguagesA" => fn EnumUILanguagesA, "EnumUILanguagesW" => fn EnumUILanguagesW,
+        "GetVolumeInformationByHandleW" => fn GetVolumeInformationByHandleW,
         "GetThreadId" => fn GetThreadId,
         "K32EnumProcessModulesEx" => fn K32EnumProcessModulesEx, "EnumProcessModulesEx" => fn K32EnumProcessModulesEx,
         "Module32FirstW" => fn Module32FirstW, "Module32NextW" => fn Module32FirstW,
@@ -898,6 +1033,11 @@ pub fn setupapi_exports() -> Exports {
         "CM_Get_Parent" => fn cr_no_such_devnode, "CM_Get_Child" => fn cr_no_such_devnode, "CM_Get_Sibling" => fn cr_no_such_devnode,
         "CM_Locate_DevNodeA" => fn cr_no_such_devnode, "CM_Locate_DevNodeW" => fn cr_no_such_devnode,
         "CM_Get_DevNode_Status" => fn cr_no_such_devnode,
+        "CM_Get_Device_ID_List_SizeA" => fn CM_Get_Device_ID_List_Size,
+        "CM_Get_Device_ID_List_SizeW" => fn CM_Get_Device_ID_List_Size,
+        "CM_Get_Device_ID_ListA" => fn CM_Get_Device_ID_ListA,
+        "CM_Get_Device_ID_ListW" => fn CM_Get_Device_ID_ListW,
+        "SetupDiChangeState" => fn SetupDiChangeState,
     }
 }
 
@@ -1448,6 +1588,7 @@ extern "win64" fn null_ptr() -> usize {
 pub fn crypt32_exports() -> Exports {
     crate::exports! {
         "CertAddCertificateContextToStore" => fn ok1,
+        "CryptHashCertificate" => fn CryptHashCertificate,
         "CertCreateCertificateChainEngine" => fn crypt_not_found,
         "CertFindExtension" => fn null_ptr,
         "CertFreeCRLContext" => fn ok1, "CertFreeCTLContext" => fn ok1,
@@ -2035,5 +2176,50 @@ mod tests {
         assert_eq!(recs[0].name, "_s._udp.x");
         assert_eq!(recs[0].ty, 33);
         assert_eq!(dns_name(&m, recs[0].rdata_off + 6).unwrap().0, "h.x");
+    }
+}
+
+#[cfg(test)]
+mod rufus_tests {
+    use super::*;
+
+    extern "win64" fn noter(name: *const u16, param: isize) -> i32 {
+        let out = unsafe { &mut *(param as *mut String) };
+        let mut n = 0;
+        while unsafe { *name.add(n) } != 0 {
+            n += 1;
+        }
+        *out = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(name, n) });
+        1
+    }
+
+    /// #1059 : langue d'interface en LANGID puis en nom, liste de
+    /// périphériques vide, condensat SHA-1 par défaut.
+    #[test]
+    fn fonctions_de_rufus() {
+        let mut got = String::new();
+        let p = &mut got as *mut String as isize;
+        assert_eq!(unsafe { EnumUILanguagesW(noter as usize, 0, p) }, 1);
+        assert_eq!(got.len(), 4);
+        assert!(got.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(unsafe { EnumUILanguagesW(noter as usize, 0x8, p) }, 1);
+        assert_eq!(got, crate::intl::locale::current().name);
+        let mut len = 0u32;
+        assert_eq!(unsafe { CM_Get_Device_ID_List_Size(&mut len, 0, 0) }, 0);
+        assert_eq!(len, 1);
+        let mut buf = [0xFFu8; 4];
+        assert_eq!(
+            unsafe { CM_Get_Device_ID_ListA(0, buf.as_mut_ptr(), 4, 0) },
+            0
+        );
+        assert_eq!(buf[0], 0);
+        let mut n = 0u32;
+        assert_eq!(
+            unsafe {
+                CryptHashCertificate(0, 0, 0, b"abc".as_ptr(), 3, std::ptr::null_mut(), &mut n)
+            },
+            1
+        );
+        assert_eq!(n, 20);
     }
 }
