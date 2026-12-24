@@ -203,6 +203,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Paramètres > Fond d'écran et couleurs : sur un compte neuf, la page nomme et montre le fond du bureau (Winlux Aurore) au lieu de « Couleur unie » (Forgejo #101). `desktop_wallpaper()` lit xfconf quand `appearance.json` ne nomme pas de fond. Test : `test-settings-redesign.py` ; vérifié dans une VM installée.
 - [x] CurrPorts : LoadMenuA, LoadMenuIndirectA et EnumServicesStatusExA ajoutées, la fenêtre s'ouvre avec ses menus (Forgejo #1069).
 - [x] test-all.sh : chaque étape attend que la mémoire qu'elle demande et le processeur soient libres (5 min au plus), et note son pic mémoire (#991).
+- [x] Installateurs NSIS : FindFirst/FindNext/FindClose listent vraiment les dossiers (ils échouaient toujours), et CopyFiles copie motifs et dossiers comme SHFileOperation ; Thunderbird n'installait que deux DLL (#309, Forgejo).
 - [x] CI Hygiène: master passes clippy 1.101 (GitHub) and 1.99 (local, 302) again: no closure around extern fns, a range pattern, a zip instead of an indexed loop (#1408)
 - [x] MFPlay.dll, oledlg.dll et httpapi.dll intégrées (réponses « pas encore servi ») : LibreOffice 26.8 (mergedlo.dll) dépasse le chargement de ses DLL (#314, Forgejo).
 - [x] comctl32 n° 6 = CreateStatusWindowA, lu dans ComCtl32.Lib du SDK public (CurrPorts, WinLister ; Forgejo #1073).
