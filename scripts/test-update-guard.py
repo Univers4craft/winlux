@@ -121,4 +121,15 @@ with tempfile.TemporaryDirectory(prefix="update-guard.") as temporary:
     assert updater.fields(updater.read(updater.RESTORE_POINT))["id"].startswith("rp-")
     assert updater.fields(updater.read(run / "update-progress"))["phase"] == "restore-point"
 
+    # "Previous version kept" names what a rollback would bring back: the A/B
+    # reserve when there is one, never the installed version itself.
+    version_file.write_text("v0.2.22\n")
+    (cache / "previous.deb").write_text("v0.2.22\n")
+    updater.ab_state = lambda: {"state": "confirmed", "previous_version": "v0.2.21", "reserve": "yes"}
+    assert updater.kept_previous() == "0.2.21", "A/B reserve, not previous.deb"
+    updater.ab_state = lambda: {"state": "rolled-back", "reserve": "no"}
+    assert updater.kept_previous() == "", "previous.deb holding the installed version is not a previous version"
+    (cache / "previous.deb").write_text("v0.2.20\n")
+    assert updater.kept_previous() == "0.2.20"
+
 print("OK: restore point, file verification, trial boots and automatic return to the previous version")

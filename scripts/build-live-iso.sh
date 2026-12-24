@@ -261,6 +261,9 @@ chmod 755 \
 for name in hello exitcode p1_suite dll_import dll_deps ntdll_exports register_wait fil_etranger taches_compte chromium_compat cabinet_lz delay_import findfiles crt_suite gui_suite controls_suite gui_demo explorer_regression imageviewer voicerecorder power_api audio_suite d3d_suite gl_vk_suite system32_suite tls_suite print_suite winpaths uac_suite comctl_suite bars_suite commdlg_suite menu_suite calc palette_suite libelle_vide_suite; do
     cp "$root/target/x86_64-pc-windows-msvc/release/$name.exe" "$stage/opt/winlux/tests/$name.exe"
 done
+# Calculatrice (calculatrice, chronomètre, minuteur, réveil) au menu Démarrer
+# (#3047) : à côté du lecteur multimédia, avec les applications de Winlux.
+install -D -m 644 "$root/target/x86_64-pc-windows-msvc/release/calc.exe" "$stage/opt/winlux/apps/calc.exe"
 cp "$root/target/x86_64-pc-windows-msvc/release/testdll.dll" "$stage/opt/winlux/tests/testdll.dll"
 cp "$root/target/x86_64-pc-windows-msvc/release/testdll2.dll" "$stage/opt/winlux/tests/testdll2.dll"
 # Tests C MinGW, dont games_suite (fonctions des vrais jeux, msvcrt et UCRT),
@@ -681,7 +684,13 @@ safe_power() {
             xorg_alive=
             for xorg_pid in $xorg_pids; do
                 # Un Xorg zombie (sorti, pas encore récupéré) n'affiche plus rien.
-                xorg_state=$(/bin/busybox awk '{ print $3 }' "/proc/$xorg_pid/stat" 2>/dev/null || true)
+                # Lu par read (interne) : un awk par tour faisait durer les
+                # 30 tours de 0,1 s plus de 5 s (#383).
+                xorg_state=
+                if { read -r xorg_stat <"/proc/$xorg_pid/stat"; } 2>/dev/null; then
+                    xorg_stat=${xorg_stat##*) }
+                    xorg_state=${xorg_stat%% *}
+                fi
                 test -n "$xorg_state" && test "$xorg_state" != Z && xorg_alive=1
             done
             test -z "$xorg_alive" && break
@@ -710,7 +719,31 @@ safe_power() {
         /bin/busybox sleep 1
         echo "$sysrq_key" >/proc/sysrq-trigger
     ) &
-    /bin/busybox sleep 5
+    power_watchdog=$!
+    # Les programmes ont jusqu'à 5 s pour partir, mais on n'attend plus les
+    # 5 s entières quand ils sont déjà sortis (#383) : on regarde toutes les
+    # 0,1 s s'il reste un processus, hors init, garde-fou, threads du noyau
+    # (parent 0 ou 2) et zombies. Lecture par read, sans fork.
+    power_wait=0
+    while test "$power_wait" -lt 50; do
+        power_left=
+        for power_proc in /proc/[0-9]*; do
+            power_pid=${power_proc##*/}
+            case "$power_pid" in 1|"$$"|"$power_watchdog") continue ;; esac
+            { read -r power_stat <"$power_proc/stat"; } 2>/dev/null || continue
+            power_stat=${power_stat##*) }
+            power_state=${power_stat%% *}
+            power_ppid=${power_stat#* }
+            power_ppid=${power_ppid%% *}
+            case "$power_ppid" in 0|2|"$power_watchdog") continue ;; esac
+            test "$power_state" = Z && continue
+            power_left=1
+            break
+        done
+        test -z "$power_left" && break
+        /bin/busybox sleep 0.1
+        power_wait=$((power_wait + 1))
+    done
     echo "Winlux : écriture des disques"
     /bin/busybox sync
     /bin/busybox mount -o remount,ro / 2>/dev/null || true
@@ -789,8 +822,15 @@ fi
 # resté en UTC, une heure de retard à Paris) : celui de la langue installée.
 # Système installé (install-config.json présent, même vide : #433) sans
 # fuseau : celui de sa langue, d'après /etc/default/locale.
-if test -e /etc/winlux/install-config.json && ! test -s /etc/timezone; then
+# Session live (#1220) : pas de fichier d'installation, horloge en UTC ; le
+# fuseau de la langue de la session vaut mieux, l'installateur le change
+# ensuite si on en choisit un autre.
+live_session=
+/bin/busybox grep -q ' /run/winlux/live/lower ' /proc/mounts 2>/dev/null && live_session=1
+if { test -e /etc/winlux/install-config.json || test -n "$live_session"; } && ! test -s /etc/timezone; then
     tz_locale=$(/bin/busybox sed -n 's/^LANG=\([a-zA-Z_]*\).*/\1/p' /etc/default/locale 2>/dev/null | /bin/busybox head -n 1)
+    # La session live démarre en français quand la locale n'est pas fixée (plus bas).
+    test -z "$tz_locale" && test -n "$live_session" && tz_locale=fr_FR
     case "$tz_locale" in
         fr_BE) tz=Europe/Brussels ;; fr_CH|de_CH) tz=Europe/Zurich ;; fr_CA|en_CA) tz=America/Toronto ;;
         fr_LU) tz=Europe/Luxembourg ;; fr*) tz=Europe/Paris ;; de_AT) tz=Europe/Vienna ;; de*) tz=Europe/Berlin ;;
@@ -1124,7 +1164,7 @@ if /bin/busybox grep -qw 'winlux.native-smoke=1' /proc/cmdline; then
     for service in catalogue panel screensaver window-manager; do
         if test -f "/run/winlux/$service.pid"; then /bin/busybox kill "$(/bin/busybox cat "/run/winlux/$service.pid")" 2>/dev/null || true; fi
     done
-    /bin/busybox killall xfdesktop mousepad xterm winlux msedge chrome firefox xfconfd dconf-service 2>/dev/null || true
+    /bin/busybox killall xfdesktop winlux-desktop-shell winlux-taskbar mousepad xterm winlux msedge chrome firefox xfconfd dconf-service 2>/dev/null || true
     /bin/busybox sleep 1
     /bin/busybox killall Xvfb 2>/dev/null || true
     /bin/busybox sync
@@ -1190,6 +1230,34 @@ gamemode_active() {
         /bin/busybox sleep 60
     done
 ) &
+# TRIM des SSD et eMMC (#1219) : rien ne rendait les blocs libres au disque
+# (pas de systemd, pas de « discard » au montage, plus de TRIM au formatage :
+# #1218). Une fois par semaine, un quart d'heure après le démarrage, au plus
+# bas niveau de priorité, sur le système installé seulement, jamais pendant
+# une partie. fstrim -a saute les systèmes de fichiers sans TRIM.
+if test -e /etc/winlux/install-config.json && test -x /usr/sbin/fstrim; then
+    (
+        fstrim_stamp=/var/lib/winlux/fstrim.stamp
+        /bin/busybox sleep 900
+        while :; do
+            while gamemode_active; do /bin/busybox sleep 30; done
+            fstrim_now=$(/bin/busybox date +%s)
+            fstrim_last=$(/bin/busybox cat "$fstrim_stamp" 2>/dev/null)
+            case "$fstrim_last" in ''|*[!0-9]*) fstrim_last=0 ;; esac
+            # Horloge revenue en arrière (pile du BIOS) : la semaine repart d'ici.
+            test "$fstrim_last" -gt "$fstrim_now" && fstrim_last=0
+            if test $((fstrim_now - fstrim_last)) -ge 604800; then
+                /bin/busybox mkdir -p /var/lib/winlux
+                {
+                    /bin/busybox date
+                    /bin/busybox nice -n 19 /usr/sbin/fstrim -a -v
+                } >>/var/log/winlux-fstrim.log 2>&1
+                echo "$fstrim_now" >"$fstrim_stamp"
+            fi
+            /bin/busybox sleep 21600
+        done
+    ) &
+fi
 
 if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
     echo "Winlux desktop preview: starting Xorg"
@@ -1214,16 +1282,98 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
         /usr/bin/dbus-daemon --system --fork >/run/winlux/system-bus.log 2>&1 || true
     fi
     xorg_args=':0 -background none -noreset -nolisten tcp -logfile /tmp/Xorg.0.log'
-    if command -v setsid >/dev/null 2>&1; then
-        # Xorg est épargné par le tueur du noyau (#2132) : seul Xorg, car un
-        # réglage posé sur la session passerait à toutes ses applications.
-        # shellcheck disable=SC2016
-        setsid /bin/sh -c 'trap "kill \$x 2>/dev/null" TERM INT HUP; echo -900 >/proc/self/oom_score_adj 2>/dev/null; /usr/bin/Xorg "$@" & x=$!; wait "$x"' winlux-xorg $xorg_args >/tmp/xorg-console.log 2>&1 &
-    else
-        # shellcheck disable=SC2086
-        /usr/bin/Xorg $xorg_args >/tmp/xorg-console.log 2>&1 &
-    fi
-    xorg_pid=$!
+    xorg_start() {
+        if command -v setsid >/dev/null 2>&1; then
+            # Xorg est épargné par le tueur du noyau (#2132) : seul Xorg, car un
+            # réglage posé sur la session passerait à toutes ses applications.
+            # shellcheck disable=SC2016
+            setsid /bin/sh -c 'trap "kill \$x 2>/dev/null" TERM INT HUP; echo -900 >/proc/self/oom_score_adj 2>/dev/null; /usr/bin/Xorg "$@" & x=$!; wait "$x"' winlux-xorg $xorg_args >/tmp/xorg-console.log 2>&1 &
+        else
+            # shellcheck disable=SC2086
+            /usr/bin/Xorg $xorg_args >/tmp/xorg-console.log 2>&1 &
+        fi
+        xorg_pid=$!
+    }
+    # Attendre que Xorg réponde (au plus 10 s) au lieu d'une pause fixe de 3 s.
+    xorg_wait() {
+        for attempt in $(/bin/busybox seq 1 100); do
+            if test -S /tmp/.X11-unix/X0; then
+                ! test -x /usr/bin/xrandr && break
+                DISPLAY=:0 /usr/bin/xrandr --query >/dev/null 2>&1 && break
+            fi
+            /bin/busybox kill -0 "$xorg_pid" 2>/dev/null || break
+            /bin/busybox sleep 0.1
+        done
+    }
+    # Affichage impossible (#3148) : plus de console root sans mot de passe
+    # sur un système installé. Un message dit quoi faire, sur l'écran et la
+    # console ; l'init reste à l'écoute (sleep & wait) pour que le bouton
+    # d'alimentation éteigne proprement. La session live garde son shell.
+    display_unavailable() {
+        if test -e /etc/winlux/live-session; then /bin/sh; return; fi
+        unavailable_lang=$(/bin/busybox sed -n 's/^LANG=\([a-z][a-z]\).*/\1/p' /etc/default/locale 2>/dev/null | /bin/busybox head -n 1)
+        case "$unavailable_lang" in
+            en) unavailable_text="Winlux could not start the display.
+Press the power button briefly to shut down. At the next start, choose « Winlux secours » (key S) in the boot menu, then « Restore the previous version ».
+Log: /run/winlux/xorg-secours" ;;
+            de) unavailable_text="Winlux konnte die Anzeige nicht starten.
+Drücken Sie kurz den Netzschalter, um auszuschalten. Wählen Sie beim nächsten Start im Startmenü « Winlux secours » (Taste S) und dann « Vorherige Version wiederherstellen ».
+Protokoll: /run/winlux/xorg-secours" ;;
+            es) unavailable_text="Winlux no pudo iniciar la pantalla.
+Pulse brevemente el botón de encendido para apagar. En el próximo inicio, elija « Winlux secours » (tecla S) en el menú de inicio y luego « Restaurar la versión anterior ».
+Registro: /run/winlux/xorg-secours" ;;
+            *) unavailable_text="Winlux n'a pas pu démarrer l'affichage.
+Appuyez brièvement sur le bouton d'alimentation pour éteindre. Au démarrage suivant, choisissez « Winlux secours » (touche S) dans le menu de démarrage, puis « Restaurer le point de restauration précédent ».
+Journal : /run/winlux/xorg-secours" ;;
+        esac
+        /bin/busybox chvt 1 2>/dev/null || true
+        while :; do
+            printf '\033[2J\033[H%s\n' "$unavailable_text" >/dev/tty1 2>/dev/null || true
+            echo "WINLUX_DISPLAY_UNAVAILABLE"
+            /bin/busybox sleep 3600 &
+            wait "$!"
+        done
+    }
+    # Xorg sorti au démarrage (#3148) : seconde tentative sans la configuration
+    # générée par Winlux (winlux-hardware : *-winlux-*.conf), Xorg choisissant
+    # lui-même son pilote (modesetting, sinon fbdev). Les fichiers écartés et
+    # le premier journal restent dans /run/winlux/xorg-secours ; winlux-hardware
+    # les réécrit au démarrage suivant. Les fichiers des paquets ne bougent pas.
+    xorg_recover() {
+        /bin/busybox cat /tmp/Xorg.0.log /tmp/xorg-console.log >&2
+        /usr/bin/winlux-update --boot-failed >>/run/winlux/boot-update.log 2>&1 || true
+        /bin/busybox mkdir -p /run/winlux/xorg-secours
+        /bin/busybox cp /tmp/Xorg.0.log /run/winlux/xorg-secours/Xorg.premier-essai.log 2>/dev/null || true
+        for xorg_conf in /usr/share/X11/xorg.conf.d/*-winlux-*.conf /etc/X11/xorg.conf.d/*-winlux-*.conf; do
+            test -f "$xorg_conf" && /bin/busybox mv "$xorg_conf" /run/winlux/xorg-secours/
+        done
+        echo "Winlux : Xorg n'a pas démarré, seconde tentative avec l'affichage générique (#3148)"
+        /bin/busybox rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
+        xorg_start
+        xorg_wait
+        if /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
+            boot_mark xorg-secours
+            return 0
+        fi
+        /bin/busybox cat /tmp/Xorg.0.log /tmp/xorg-console.log >&2
+        /bin/busybox cp /tmp/Xorg.0.log /run/winlux/xorg-secours/Xorg.second-essai.log 2>/dev/null || true
+        display_unavailable
+    }
+    # Session du compte qui ne tient pas (#3148) : l'écran de secours au lieu
+    # d'une console root, tant que l'affichage vit.
+    session_failed() {
+        /usr/bin/winlux-update --boot-failed >>/run/winlux/boot-update.log 2>&1 || true
+        while /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; do
+            if test -x /usr/bin/winlux-rescue-screen; then
+                NO_AT_BRIDGE=1 /usr/bin/winlux-rescue-screen >>/run/winlux/rescue-screen.log 2>&1 &
+                wait "$!"
+            fi
+            /bin/busybox sleep 2 &
+            wait "$!"
+        done
+        display_unavailable
+    }
+    xorg_start
     # Bus D-Bus, polkit, udisks, réseau, impression et son n'ont pas besoin de
     # l'écran : ils démarrent pendant que Xorg s'initialise.
     # Système installé : seuls les services système (root) ; le son et le bus
@@ -1242,22 +1392,12 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
         exec /usr/bin/winlux-native-session --early
     ) >/run/winlux/native-early.log 2>&1 &
     echo "$!" >/run/winlux/session-early.pid
-    # Attendre que Xorg réponde (au plus 10 s) au lieu d'une pause fixe de 3 s.
-    for attempt in $(/bin/busybox seq 1 100); do
-        if test -S /tmp/.X11-unix/X0; then
-            ! test -x /usr/bin/xrandr && break
-            DISPLAY=:0 /usr/bin/xrandr --query >/dev/null 2>&1 && break
-        fi
-        /bin/busybox kill -0 "$xorg_pid" 2>/dev/null || break
-        /bin/busybox sleep 0.1
-    done
+    xorg_wait
     boot_mark xorg
     echo "Winlux Xorg input probe:"
     /bin/busybox grep -Ei 'libinput|input device|mouse|keyboard|error|cursor|config' /tmp/Xorg.0.log 2>/dev/null || true
     if ! /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
-        /bin/busybox cat /tmp/Xorg.0.log /tmp/xorg-console.log >&2
-        /usr/bin/winlux-update --boot-failed >>/run/winlux/boot-update.log 2>&1 || true
-        /bin/sh
+        xorg_recover
     fi
     export DISPLAY=:0 XDG_CURRENT_DESKTOP=XFCE XDG_SESSION_DESKTOP=winlux XDG_MENU_PREFIX=xfce-
     export XDG_CONFIG_DIRS=/etc/xdg
@@ -1418,15 +1558,15 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
                 quick_exits=$((quick_exits + 1))
                 if test "$quick_exits" -ge 3; then
                     /bin/busybox tail -n 40 "/run/winlux/session-$desktop_user.log" >&2
-                    /usr/bin/winlux-update --boot-failed >>/run/winlux/boot-update.log 2>&1 || true
-                    /bin/sh
+                    session_failed
                 fi
             else
                 quick_exits=0
             fi
             /bin/busybox sleep 1
         done
-        /bin/sh
+        # Affichage perdu pendant la session (#3148) : pas de console root.
+        display_unavailable
     fi
     while /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; do
         taskbar_align=$(/bin/busybox sed -n 's/^TASKBAR_ALIGN=//p' /etc/winlux/preferences.conf 2>/dev/null)
@@ -1448,7 +1588,12 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
             if test -r "$state" && test "$(/bin/busybox cat "$state")" = up; then tray_network=1; break; fi
         done
         export WINLUX_UI_SCALE="$ui_scale" WINLUX_THEME="$desktop_theme"
-        /usr/bin/xfdesktop --disable-wm-check >/run/winlux/desktop.log 2>&1 &
+        # Bureau de Winlux (#799) ; xfdesktop sur une image qui ne l'a pas.
+        if test -x /usr/bin/winlux-desktop-shell; then
+            /usr/bin/winlux-desktop-shell >/run/winlux/desktop.log 2>&1 &
+        else
+            /usr/bin/xfdesktop --disable-wm-check >/run/winlux/desktop.log 2>&1 &
+        fi
         desktop_pid=$!
         # Bureau relancé (plantage, redémarrage de session) : picom gardait
         # alors toutes les fenêtres noires ; une remise à zéro les repeint.

@@ -208,6 +208,7 @@ def keyboard_widget(send=send_x11, layout=None, on_close=None):
     modificateurs X tenus (ctrl, alt, super, shift)."""
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk
 
     install_css()
@@ -415,6 +416,7 @@ def install_css():
 def run_window(start_hidden=False):
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, Gio, Gtk
 
     class App(Gtk.Application):
@@ -537,7 +539,7 @@ def set_panel(enabled):
             command = f"python3 {Path(__file__).resolve()} tray"
         for prop, kind, value in (("", "string", "genmon"), ("/command", "string", command),
                                   ("/use-label", "bool", "false"), ("/text", "string", ""),
-                                  ("/update-period", "int", "5000")):
+                                  ("/update-period", "int", "60000")):
             path = f"/plugins/plugin-{PLUGIN}{prop}"
             if (_xfconf("-p", path) or "").strip() != value and _xfconf("-p", path, "-s", value) is None:
                 _xfconf("-p", path, "-n", "-t", kind, "-s", value)

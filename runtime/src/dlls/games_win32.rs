@@ -816,6 +816,32 @@ unsafe extern "win64" fn wvsprintfW(dst: *mut u16, fmt: *const u16, va: *const u
     *dst.add(w.len()) = 0;
     w.len() as i32
 }
+/// OpenIcon (Learn, winuser.h) : rend sa taille et sa place à une fenêtre
+/// réduite, puis l'active ; Everything s'en sert pour se montrer (#441).
+unsafe extern "win64" fn OpenIcon(hwnd: usize) -> i32 {
+    if crate::dlls::user32::is_window(hwnd) == 0 {
+        set_error(1400); // ERROR_INVALID_WINDOW_HANDLE
+        return 0;
+    }
+    crate::dlls::user32::show_window(hwnd, 9); // SW_RESTORE
+    1
+}
+/// GetDCOrgEx (Learn, wingdi.h) : origine finale de traduction du DC, en
+/// coordonnées écran : le coin de la zone client pour le DC d'une fenêtre,
+/// (0, 0) pour un DC mémoire ou d'écran (#441).
+unsafe extern "win64" fn GetDCOrgEx(hdc: usize, out: *mut crate::dlls::gui::Point) -> i32 {
+    if hdc == 0 || out.is_null() {
+        set_error(87);
+        return 0;
+    }
+    let mut origin = crate::dlls::gui::Point { x: 0, y: 0 };
+    let hwnd = crate::dlls::gui::window_from_dc(hdc);
+    if hwnd != 0 {
+        crate::dlls::user32::client_to_screen(hwnd, &mut origin);
+    }
+    *out = origin;
+    1
+}
 extern "win64" fn GetShellWindow() -> usize {
     crate::dlls::user32::get_desktop_window()
 }
@@ -853,6 +879,7 @@ pub fn user32_exports() -> Exports {
         "GetWindowRgn" => fn zero, "GetWindowRgnBox" => fn zero,
         "wvsprintfA" => fn wvsprintfA, "wvsprintfW" => fn wvsprintfW,
         "GetShellWindow" => fn GetShellWindow, "WindowFromDC" => fn WindowFromDC,
+        "OpenIcon" => fn OpenIcon,
     }
 }
 
@@ -864,6 +891,7 @@ pub fn gdi32_exports() -> Exports {
     crate::exports! {
         "GetDeviceGammaRamp" => fn gamma_unsupported, "SetDeviceGammaRamp" => fn gamma_unsupported,
         "GetICMProfileW" => fn gamma_unsupported, "GetICMProfileA" => fn gamma_unsupported,
+        "GetDCOrgEx" => fn GetDCOrgEx,
     }
 }
 
