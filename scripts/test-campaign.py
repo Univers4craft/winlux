@@ -87,6 +87,41 @@ with tempfile.TemporaryDirectory() as directory:
     ok(keys.get("<Super>p") == "mon-outil", "profil existant : un raccourci personnalisé est conservé")
     ok("Print" not in keys, "profil existant : Impr écran vers un programme absent retiré")
 
+# ── Raccourcis de xfsettingsd repris par openbox (#839) ───────────────────
+with tempfile.TemporaryDirectory() as directory:
+    home = Path(directory)
+    channel = home / ".config/xfce4/xfconf/xfce-perchannel-xml"
+    channel.mkdir(parents=True)
+    (channel / "xfce4-keyboard-shortcuts.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<channel name="xfce4-keyboard-shortcuts" version="1.0">'
+        '<property name="commands" type="empty"><property name="custom" type="empty">'
+        '<property name="&lt;Primary&gt;&lt;Alt&gt;m" type="string" value="mon-script --vite"/>'
+        '<property name="&lt;Super&gt;p" type="string" value="mon-outil"/>'
+        '<property name="&lt;Primary&gt;&lt;Alt&gt;l" type="string" value="xflock4"/>'
+        '<property name="override" type="bool" value="true"/></property></property></channel>\n')
+    native_config(home)
+    rc_path = home / ".config/openbox/rc.xml"
+
+    def bindings():
+        keyboard = ET.parse(rc_path).getroot().find(f"{OB}keyboard")
+        return [(item.get("key"), item.findtext(f"{OB}action/{OB}command")) for item in keyboard]
+    bound = dict(bindings())
+    for key, command in (("C-A-l", "winlux-lock now"), ("C-A-Delete", "winlux-system-tools tasks"),
+                         ("XF86Display", "winlux-shell-app settings 8"), ("XF86WWW", "winlux-browser")):
+        ok(bound.get(key) == command, f"sans xfsettingsd : {key} tenu par openbox ({bound.get(key)})")
+    ok(bound.get("C-A-m") == "mon-script --vite", "raccourci personnel d'XFCE repris dans openbox")
+    ok(bound.get("W-p") == "winlux-shell-app settings 8", "raccourci personnel sur une touche déjà prise : rc.xml gardé")
+    keyboard_tree = ET.parse(rc_path)
+    keyboard = keyboard_tree.getroot().find(f"{OB}keyboard")
+    for item in [item for item in keyboard if item.get("key") in ("C-A-l", "C-A-m")]:
+        keyboard.remove(item)
+    keyboard_tree.write(rc_path)
+    native_config(home)
+    bound = bindings()
+    ok(("C-A-l", "winlux-lock now") in bound, "compte existant : Ctrl+Alt+L ajouté au rc.xml")
+    ok(all(key != "C-A-m" for key, _ in bound), "raccourci personnel repris une seule fois (retiré ensuite : il ne revient pas)")
+    ok(len([key for key, _ in bound if key == "C-A-l"]) == 1, "pas de doublon")
+
 # ── Bureau : menu clic droit des fichiers et clavier (Ctrl+C/V, Suppr) ──────
 with tempfile.TemporaryDirectory() as directory:
     home = Path(directory)
@@ -127,7 +162,10 @@ with tempfile.TemporaryDirectory() as directory:
     ok(keys.get("W-F10") == "winlux-desktop-menu"
        and contexts["Root"].findtext(f"{OB}mousebind/{OB}action/{OB}menu") == "winlux-desktop-menu",
        "profil existant : Windows + F10 et la racine ouvrent le menu du bureau traduit (#787)")
-    for lang, word in (("en", "Open Explorer"), ("es", "Abrir Explorer"), ("de", "Explorer öffnen"), ("fr", "Ouvrir Explorer")):
+    ok(all(line.startswith(("Name=Explorateur de fichiers", "Name[en]=File Explorer", "Name[de]=Datei-Explorer", "Name[es]=Explorador de archivos"))
+           for d in ("applications", "helpers") for line in (NATIVE / d / "winlux-explorer.desktop").read_text(encoding="utf-8").splitlines() if line.startswith("Name")),
+       "Démarrer nomme l’Explorateur comme sa fenêtre (#769)")
+    for lang, word in (("en", "Open File Explorer"), ("es", "Abrir el Explorador de archivos"), ("de", "Datei-Explorer öffnen"), ("fr", "Ouvrir l’Explorateur de fichiers")):
         menu = subprocess.run([sys.executable, str(SCRIPTS / "winlux-run.py"), "desktop-menu"], capture_output=True, text=True,
                               env={**os.environ, "WINLUX_LANG": lang}).stdout
         ok(word in menu and "<openbox_pipe_menu>" in menu, f"menu du bureau en {lang} (#787)")
@@ -279,10 +317,20 @@ with patch.dict(os.environ, {"WINLUX_LANG": "fr"}):
 about = settings["about_build"]("version=v0.2.13\ncommit=b0ee03dd41cef83\ntracked_sources=clean\nbuilt_at_utc=2026-11-01T21:30:12Z\nscope=system\n")
 ok("Révision : b0ee03dd41" in about and "Compilée le : 01/11/2026" in about and "scope" not in about,
    "À propos : révision et date lisibles, sans clés brutes")
+unknown = settings["about_build"]("version=v0.2.13\ncommit=unknown\ntracked_sources=unknown\nbuilt_at_utc=2026-12-20T16:50:00Z\nscope=system\n")
+ok("Révision" not in unknown and "unknown" not in unknown and "Compilée le : 20/12/2026" in unknown,
+   "À propos : pas de « Révision : unknown » hors dépôt git (#782)")
+boot = settings["boot_summary"]({"boot_known": "1", "boot_total_ms": "9000", "boot_phases": "init:2000"})
+ok("Noyau 2,0 s" in boot and "Noyau et" not in boot, "Processeur : étape « Noyau » comme À propos (#781)")
+ok("allumage" not in boot and "micrologiciel" in boot and "n’est pas compté" in boot,
+   "Processeur : même description du temps de démarrage qu'À propos (#781)")
 control = (SCRIPTS / "winlux-control.sh").read_text()
 ok("Opération terminée." in control and "Operation terminee" not in control, "messages d'opération accentués")
 settings_source = (SCRIPTS / "winlux-settings.py").read_text()
 ok("page_opened" in settings_source, "« Opération terminée. » ne suit plus d'une page à l'autre")
+ok(settings["UAC_CANCELLED"] == 199 and "result == UAC_CANCELLED" in (SCRIPTS / "winlux-settings.py").read_text()
+   and "returncode != 1223 % 256" in (SCRIPTS / "winlux-settings-pages.py").read_text(),
+   "Contrôle de compte annulé : pas de boîte « L'opération a échoué » (#786)")
 
 # ── Image et session ───────────────────────────────────────────────────────
 build = (SCRIPTS / "build-live-iso.sh").read_text()
@@ -384,8 +432,15 @@ ok("apt_candidate(target[4:])" in (SCRIPTS / "winlux-store.py").read_text(),
 ok('chmod 644 "$resolver"' in (SCRIPTS / "winlux-dhcp-hook.sh").read_text(),
    "DHCP : resolv.conf lisible par apt (_apt) après un renouvellement")
 
-ok("Éditeur vérifié : Winlux" in (SCRIPTS / "winlux-uac.py").read_text(),
-   "UAC : un outil de Winlux (Store, Paramètres) affiche un éditeur vérifié, pas « inconnu »")
+ok("Éditeur reconnu : Winlux" in (SCRIPTS / "winlux-uac.py").read_text(),
+   "UAC : un outil de Winlux (Store, Paramètres) affiche un éditeur reconnu, pas « non identifié »")
+
+# #820 : pas d'anglicismes dans les textes français des Paramètres et de l'installateur.
+_pages_fr = [key for key in __import__("re").findall(r"^    ['\"](.+?)['\"]: \(", (SCRIPTS / "winlux-settings-pages.py").read_text(encoding="utf-8"), __import__("re").M)]
+ok(not [k for k in _pages_fr if __import__("re").search(r"\b(overlay|firmware|bootloader)\b", k, __import__("re").I)],
+   "Paramètres : superposition, micrologiciel (pas overlay ni firmware)")
+ok("bootloader" not in (SCRIPTS / "winlux-installer.py").read_text(encoding="utf-8").split('"progress_grub": "', 1)[1].split('"', 1)[0],
+   "Installateur : « chargeur de démarrage GRUB » en français")
 
 ok('"LC_ALL": "C"' in (SCRIPTS / "winlux-store.py").read_text(),
    "Boutique : version candidate APT lue en anglais (session en français : « Candidat : »)")
