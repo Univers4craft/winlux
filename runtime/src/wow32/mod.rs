@@ -1761,6 +1761,9 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
             crt::Override::Data(addr) => return Some(addr),
             crt::Override::Native { target, sig, fix } => (target, sig, fix),
             crt::Override::Raw { target, aux, pop } => {
+                // WINLUX_APITRACE : GetMessage, PeekMessage, DispatchMessage…
+                // (versions x86 brutes de user.rs) sont notés eux aussi.
+                let target = crate::thunks::api_trace_entry(dll, func, target);
                 return Some(make_stub(
                     Desc {
                         ret: b'i',
@@ -1773,11 +1776,14 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
                         callbacks: 0,
                     },
                     pop,
-                ))
+                ));
             }
         },
     };
     let (args, ret) = sig.split_once('>')?;
+    // WINLUX_APITRACE : la version x86 propre est notée comme un import
+    // ordinaire, sous le même nom de DLL et de fonction.
+    let target = crate::thunks::api_trace_entry(dll, func, target);
     let slots: usize = args
         .bytes()
         .map(|k| if matches!(k, b'q' | b'd') { 2 } else { 1 })
@@ -1796,6 +1802,22 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
         },
         pop,
     ))
+}
+
+/// Sans WINLUX_APITRACE, la version x86 propre est appelée directement :
+/// le pont de trace n'est ajouté que si la trace est demandée.
+#[cfg(test)]
+#[test]
+fn version_x86_sans_pont_de_trace_par_defaut() {
+    if crate::thunks::api_trace_active() {
+        return;
+    }
+    let f = kernel::is_wow64_process2 as *const () as usize;
+    assert_eq!(
+        crate::thunks::api_trace_entry("kernel32.dll", "IsWow64Process2", f),
+        f
+    );
+    assert!(override_stub("kernel32.dll", "IsWow64Process2").is_some());
 }
 
 /// Passerelle x86 de `kernel32!func`, comme à l'import (#2367).
