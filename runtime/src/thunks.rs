@@ -376,6 +376,15 @@ pub fn api_trace(dll: &str, func: &str, target: usize) -> usize {
     let target = stack_scrub(dll, func, target);
     // Valeur rendue et dernière erreur (#2167), sous la trace d'entrée.
     let target = api_ret(dll, func, target);
+    api_trace_entry(dll, func, target)
+}
+
+/// Pont qui note l'entrée dans `dll!func` au journal d'API, puis saute à
+/// `target` avec ses registres et sa pile intacts. Sert aussi aux
+/// versions 32 bits propres de wow32 (`override_stub`), qui ne passent pas
+/// par `api_trace` : sans lui, CreateProcessW ou UpdateProcThreadAttribute
+/// d'un programme x86 n'apparaissaient pas dans la trace.
+pub fn api_trace_entry(dll: &str, func: &str, target: usize) -> usize {
     let Some(filter) = api_trace_filter() else {
         return target;
     };
