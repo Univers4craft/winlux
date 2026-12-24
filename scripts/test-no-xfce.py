@@ -62,6 +62,8 @@ def updater_checks():
     removals = updater.planned_removals(plan)
     check(removals == ["libxfce4ui-2-0", "thunar", "xfce4-panel"], "updater: removals read from apt-get -s", removals)
     check(all(XFCE.match(name) for name in removals), "updater: XFCE removals accepted")
+    check(updater.planned_removals(None) == [] and updater.planned_removals("") == [],
+          "updater: no apt-get -s output, nothing planned")
     others = ["libc6", "network-manager", "openbox", "xterm", "gvfs", "udisks2", "libxfixes3", "exo", "thunderbird"]
     check(not [name for name in others if XFCE.match(name)], "updater: other removals refused",
           [name for name in others if XFCE.match(name)])
