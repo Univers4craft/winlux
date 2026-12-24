@@ -3209,6 +3209,7 @@ impl X11Backend {
                             key_levels_to_vk(base.unwrap_or(0), s.get(1).copied().unwrap_or(0))
                         })
                     })
+                    .or_else(|| layout_vk(e.detail))
                     .unwrap_or(e.detail as usize);
                 let alt = e.state.contains(x11rb::protocol::xproto::KeyButMask::MOD1);
                 if self.overlay.hotkey(vk, ctrl, shift, alt) {
@@ -3293,6 +3294,7 @@ impl X11Backend {
                             )
                         })
                     })
+                    .or_else(|| layout_vk(e.detail))
                     .unwrap_or(e.detail as usize);
                 gui::update_async_key_state(vk, false);
                 let alt = e.state.contains(x11rb::protocol::xproto::KeyButMask::MOD1);
@@ -4305,6 +4307,25 @@ fn effective_keysym(syms: &[u32], shift: bool, caps: bool, level3: bool) -> Opti
         .or(Some(base))
 }
 
+/// VK d'une touche dont le symbole X n'en donne pas (², ù, ç… en AZERTY) :
+/// celui de sa position dans la disposition, comme MapVirtualKey le rend au
+/// programme. Sans cela, le code de touche X (49 pour ²) partait comme VK
+/// (0x31, VK_1) : Ctrl+² arrivait en Ctrl+1 (#651).
+fn layout_vk(keycode: u8) -> Option<usize> {
+    let (scan, e0) = (keycode as u16)
+        .checked_sub(8)
+        .and_then(crate::dlls::rawinput::scancode)?;
+    if e0 {
+        return None;
+    }
+    let klid = crate::intl::keymap::current_klid();
+    // MAPVK_VSC_TO_VK
+    match crate::intl::keymap::map_virtual_key(klid, scan as u32, 1) {
+        0 => None,
+        vk => Some(vk as usize),
+    }
+}
+
 pub(crate) fn key_levels_to_vk(base: u32, shifted: u32) -> Option<usize> {
     // Sur AZERTY le chiffre est au niveau Maj (&/1, é/2…), mais le VK reste
     // VK_1/VK_2 ; les lettres suivent la disposition choisie sur le serveur.
@@ -4744,6 +4765,11 @@ mod tests {
         assert_eq!(keysym_to_vk(0xFF8D), Some(gui::VK_RETURN));
         assert_eq!(key_levels_to_vk(0xFF9C, 0xFFB1), Some(0x23));
         assert_eq!(key_levels_to_vk(b'a' as u32, b'A' as u32), Some(0x41));
+        // ² (keysym twosuperior) n'a pas de VK par son symbole : celui de sa
+        // position (code X 49, balayage 0x29) est VK_OEM_3, jamais VK_1 (#651).
+        assert_eq!(keysym_to_vk(0xB2), None);
+        assert_eq!(layout_vk(49), Some(0xC0));
+        assert_ne!(layout_vk(49), Some(0x31));
         let french_e = [b'e' as u32, b'E' as u32, 0x20AC, 0x0100_00A2];
         assert_eq!(
             effective_keysym(&french_e, false, false, true),
@@ -6056,7 +6082,9 @@ impl gui::GuiBackend for X11Backend {
         // partiel : au-delà d'un plafond, on garde les plus récents.
         const CONTENT_MAX: usize = 50_000;
         if let Some(content) = self.content.get_mut(&hwnd) {
+            let start = content.len();
             content.extend_from_slice(cmds);
+            gui::prune_covered(content, start);
             if content.len() > CONTENT_MAX {
                 let excess = content.len() - CONTENT_MAX;
                 content.drain(..excess);
@@ -6262,6 +6290,10 @@ impl gui::GuiBackend for X11Backend {
             .conn
             .reparent_window(win, parent_win, x as i16, y as i16);
         let _ = self.conn.flush();
+    }
+
+    fn is_unmanaged(&self, hwnd: usize) -> bool {
+        self.popups.contains(&hwnd)
     }
 
     fn set_popup(&mut self, hwnd: usize) {

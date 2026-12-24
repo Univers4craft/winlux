@@ -153,6 +153,27 @@ try:
         answer = _json.loads(sock.makefile().readline())
     check(answer.get("ok") is False and log.read_text().splitlines()[-1].endswith("session-switch bob"),
           f"bascule ratée signalée comme ratée : {answer}")
+    check(not (work / "run/winlux/lock/release-1").exists(), "bascule ratée : aucun verrou libéré")
+    # Bascule réussie vers une session ouverte (#762) : son verrou est libéré
+    # au nom du compte vérifié, sur son écran.
+    os.environ["WINLUX_ROOT_PREFIX"] = str(work)
+    prefixed = runpy.run_path(str(TOOL), run_name="winlux_root_prefixed")
+    del os.environ["WINLUX_ROOT_PREFIX"]
+    (work / "run/winlux/sessions").mkdir(parents=True, exist_ok=True)
+    (work / "run/winlux/lock").mkdir(parents=True, exist_ok=True)
+    (work / "run/winlux/sessions/bob").write_text("display=:1\nvt=8\n")
+    (work / "run/winlux/lock/release-1").symlink_to(work / "etc/winlux/users.conf")
+    prefixed["release_lock"]("bob")
+    released = work / "run/winlux/lock/release-1"
+    check(not released.is_symlink() and released.read_text() == "bob\n", "verrou de bob libéré sur :1")
+    check((work / "etc/winlux/users.conf").read_text() == "alice:root:shadow\nbob:user:shadow\n",
+          "le lien posé à la place n'est pas suivi")
+    (work / "run/winlux/sessions/alice").write_text("display=:0\n")
+    prefixed["release_lock"]("alice")
+    check((work / "run/winlux/lock/release").read_text() == "alice\n", "écran :0 : nom sans suffixe")
+    prefixed["release_lock"]("inconnu")
+    check(sorted(p.name for p in (work / "run/winlux/lock").iterdir()) == ["release", "release-1"],
+          "compte sans session : rien n'est écrit")
     # La Boutique : refus d'une commande hors liste, même élevé.
     check(client("exec", "sh", "-c", "id").returncode != 0, "commande quelconque refusée par le serveur")
 finally:
