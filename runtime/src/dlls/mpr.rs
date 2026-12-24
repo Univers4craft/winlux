@@ -162,6 +162,19 @@ pub unsafe extern "win64" fn WNetGetLastErrorA(
 pub unsafe extern "win64" fn WNetConnectionDialog(_owner: usize, _kind: u32) -> u32 {
     ERROR_NO_NETWORK
 }
+/// WNetConnectionDialog1A/W, WNetDisconnectDialog(1)A/W : aucun réseau
+/// Windows, comme WNetConnectionDialog (Double Commander, #593).
+pub unsafe extern "win64" fn wnet_dialog_no_network(_a: usize, _b: usize) -> u32 {
+    ERROR_NO_NETWORK
+}
+/// WNetGetResourceParentA/W : pas de ressource réseau connue.
+pub unsafe extern "win64" fn wnet_get_resource_parent(
+    _res: usize,
+    _buf: usize,
+    _size: usize,
+) -> u32 {
+    ERROR_NO_NETWORK
+}
 pub unsafe extern "win64" fn MultinetGetConnectionPerformance(_res: usize, _info: usize) -> u32 {
     ERROR_NOT_CONNECTED
 }
@@ -192,6 +205,13 @@ pub fn exports() -> crate::dlls::Exports {
         "WNetGetLastErrorW" => fn WNetGetLastErrorW,
         "WNetGetLastErrorA" => fn WNetGetLastErrorA,
         "WNetConnectionDialog" => fn WNetConnectionDialog,
+        "WNetConnectionDialog1A" => fn wnet_dialog_no_network,
+        "WNetConnectionDialog1W" => fn wnet_dialog_no_network,
+        "WNetDisconnectDialog" => fn wnet_dialog_no_network,
+        "WNetDisconnectDialog1A" => fn wnet_dialog_no_network,
+        "WNetDisconnectDialog1W" => fn wnet_dialog_no_network,
+        "WNetGetResourceParentA" => fn wnet_get_resource_parent,
+        "WNetGetResourceParentW" => fn wnet_get_resource_parent,
         "MultinetGetConnectionPerformanceW" => fn MultinetGetConnectionPerformance,
         "MultinetGetConnectionPerformanceA" => fn MultinetGetConnectionPerformance,
     }
@@ -200,6 +220,23 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #593 : les boîtes de connexion réseau et la ressource parente.
+    #[test]
+    fn dialogues_reseau_de_double_commander() {
+        let ex = exports();
+        for f in [
+            "WNetConnectionDialog1A",
+            "WNetDisconnectDialog",
+            "WNetGetResourceParentW",
+        ] {
+            assert!(ex.contains_key(f), "{f}");
+        }
+        unsafe {
+            assert_eq!(wnet_dialog_no_network(0, 1), ERROR_NO_NETWORK);
+            assert_eq!(wnet_get_resource_parent(0, 0, 0), ERROR_NO_NETWORK);
+        }
+    }
 
     #[test]
     fn mpr_sans_connexion_reseau() {
