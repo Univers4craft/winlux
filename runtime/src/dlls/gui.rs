@@ -4857,9 +4857,6 @@ pub const FRAME_FIXED: u8 = 4;
 /// WS_CAPTION | WS_SYSMENU sans WS_THICKFRAME) : barre de titre d'outil et,
 /// comme FRAME_FIXED, pas de poignée en bas. Mesurée comme FRAME_TOOL, elle
 /// recevait 4 pixels de trop (#2984).
-
-/// Palette (fenêtre outil) sans WS_THICKFRAME : barre de titre d'outil et,
-/// comme FRAME_FIXED, pas de poignée en bas.
 pub const FRAME_TOOL_FIXED: u8 = 5;
 
 /// Fenêtres en cours de destruction : encore dans la table (IsWindow,
