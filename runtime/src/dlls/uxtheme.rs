@@ -159,8 +159,17 @@ pub unsafe extern "win64" fn GetThemeFont(
 pub unsafe extern "win64" fn OpenThemeDataEx(_hwnd: usize, _cls: *const u16, _flags: u32) -> usize {
     0
 }
-pub unsafe extern "win64" fn GetThemeSysFont(_theme: usize, _id: i32, _font: usize) -> i32 {
-    E_NOTIMPL
+/// GetThemeSysFont : avec un HTHEME nul, la police système demandée, comme
+/// SystemParametersInfo(SPI_GETNONCLIENTMETRICS / SPI_GETICONMETRICS)
+/// (documentation Microsoft Learn). Identifiants TMT_CAPTIONFONT (801) à
+/// TMT_ICONTITLEFONT (806) de vssym32.h. Le rapporteur de plantage de
+/// Mozilla s'arrête si la police de titre manque (#406).
+pub unsafe extern "win64" fn GetThemeSysFont(_theme: usize, id: i32, font: *mut u8) -> i32 {
+    if font.is_null() || !(801..=806).contains(&id) {
+        return E_INVALIDARG;
+    }
+    crate::dlls::user32::write_system_logfont(font, true, 400);
+    S_OK
 }
 
 // ── Fonctions que la VCL de Delphi demande par GetProcAddress ──────────
@@ -402,6 +411,23 @@ mod tests {
     fn read(buf: &[u16]) -> String {
         let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         String::from_utf16_lossy(&buf[..n])
+    }
+
+    /// #406 : le rapporteur de plantage de Mozilla demande la police de
+    /// titre avec un HTHEME nul et s'arrête si ce n'est pas S_OK.
+    #[test]
+    fn police_systeme_de_titre_sans_theme() {
+        let mut lf = [0u8; 92];
+        unsafe {
+            assert_eq!(GetThemeSysFont(0, 801, lf.as_mut_ptr()), S_OK);
+            let f = std::ptr::read_unaligned(lf.as_ptr().cast::<crate::dlls::gdi32::LogFontW>());
+            assert!(f.height != 0);
+            assert_eq!(f.weight, 400);
+            assert_ne!(f.face[0], 0, "nom de police rempli");
+            assert_eq!(GetThemeSysFont(0, 805, lf.as_mut_ptr()), S_OK);
+            assert_eq!(GetThemeSysFont(0, 800, lf.as_mut_ptr()), E_INVALIDARG);
+            assert_eq!(GetThemeSysFont(0, 801, std::ptr::null_mut()), E_INVALIDARG);
+        }
     }
 
     #[test]
