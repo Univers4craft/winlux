@@ -2537,9 +2537,6 @@ fn plugin_call_with(
             }
             done.note = Some("élévation UAC demandée : déjà suffisante sous Winlux".into());
         }
-        // System::Call : seules les sorties sont simulées (0) ; « ?e »
-        // pose la dernière erreur.
-
         // System::Call : la fonction n'est pas appelée ; ses sorties sont
         // simulées (0, ou la réponse de Windows pour quelques tests
         // d'environnement, voir `system_call_results`), les entrées « s »
@@ -3048,7 +3045,7 @@ mod tests {
     #[test]
     fn greffon_uac_sans_elevation() {
         let mut stack = vec!["avant".to_string(), "0".to_string()];
-        let done = plugin_call("UAC.dll", "_", &mut stack, "fr").unwrap();
+        let done = plugin_call("UAC.dll", "_", &mut stack, "fr", false).unwrap();
         assert_eq!(stack, vec!["avant"]);
         assert_eq!(
             done.vars,
@@ -3061,7 +3058,7 @@ mod tests {
         );
         // Opération inconnue : pile laissée telle quelle.
         let mut stack = vec!["5".to_string()];
-        assert!(plugin_call("UAC.dll", "_", &mut stack, "fr").is_none());
+        assert!(plugin_call("UAC.dll", "_", &mut stack, "fr", false).is_none());
         assert_eq!(stack, vec!["5"]);
     }
 
