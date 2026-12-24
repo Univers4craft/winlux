@@ -511,6 +511,59 @@ pub fn ntfs_volume(node: &Path, boot: &[u8]) -> Option<NtfsVolume> {
     parse_volume_record(&raw, g.bytes_per_sector)
 }
 
+// ---------- Nom d'un volume exFAT ----------
+
+/// Où chercher le nom d'un volume exFAT, d'après son secteur d'amorçage
+/// (spécification exFAT publiée par Microsoft, § 3.1) : décalage en octets du
+/// premier cluster du répertoire racine et taille d'un cluster.
+pub fn exfat_root(boot: &[u8]) -> Option<(u64, usize)> {
+    if boot.len() < 512 || &boot[3..11] != b"EXFAT   " {
+        return None;
+    }
+    let sector_shift = boot[108] as u32;
+    let cluster_shift = boot[109] as u32;
+    if !(9..=12).contains(&sector_shift) || sector_shift + cluster_shift > 25 {
+        return None;
+    }
+    let heap = le32(boot, 88) as u64;
+    let root = le32(boot, 96) as u64;
+    if root < 2 {
+        return None;
+    }
+    let cluster = 1usize << (sector_shift + cluster_shift);
+    Some((
+        (heap << sector_shift) + (root - 2) * cluster as u64,
+        cluster,
+    ))
+}
+
+/// Nom du volume dans le répertoire racine : entrée « Volume Label » (type
+/// 0x83, § 7.3), nombre de caractères puis 11 caractères UTF-16 au plus.
+/// La lecture s'arrête à la fin du répertoire (type 0x00).
+pub fn exfat_label(root: &[u8]) -> String {
+    for entry in root.as_chunks::<32>().0 {
+        match entry[0] {
+            0x00 => break,
+            0x83 => {
+                let count = (entry[1] as usize).min(11);
+                let units: Vec<u16> = (0..count).map(|i| le16(entry, 2 + 2 * i)).collect();
+                return String::from_utf16_lossy(&units).trim().to_string();
+            }
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+fn exfat_volume_label(node: &Path, boot: &[u8]) -> String {
+    let Some((offset, cluster)) = exfat_root(boot) else {
+        return String::new();
+    };
+    read_at(node, offset, cluster.min(64 * 1024))
+        .map(|root| exfat_label(&root))
+        .unwrap_or_default()
+}
+
 // ---------- Pilotes et montage ----------
 
 fn find_tool(names: &[&str]) -> Option<PathBuf> {
@@ -848,8 +901,153 @@ fn system_lang() -> String {
         .unwrap_or_else(|| "fr_FR.UTF-8".into())
 }
 
-/// Publie un message : fichier lu par le bureau Winlux (texte traduit par
-/// lui) et `notify-send` pour les bureaux Linux.
+/// Environnement d'un processus du compte `uid` qui connaît le bus de
+/// session (DISPLAY, DBUS_SESSION_BUS_ADDRESS, LANG, HOME). Le service tourne
+/// en root, avant la session : il emprunte le bus d'un programme de celle-ci.
+pub fn session_env(uid: u32) -> Option<Vec<(String, String)>> {
+    let proc_dir = admin::path("proc");
+    let mut best: Option<Vec<(String, String)>> = None;
+    for entry in std::fs::read_dir(&proc_dir).ok()?.flatten() {
+        let pid = entry.file_name();
+        if !pid.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let owner = admin::read_text(&entry.path().join("status")).and_then(|t| {
+            t.lines()
+                .find_map(|l| l.strip_prefix("Uid:"))
+                .and_then(|v| v.split_whitespace().next()?.parse::<u32>().ok())
+        });
+        if owner != Some(uid) {
+            continue;
+        }
+        let Ok(raw) = std::fs::read(entry.path().join("environ")) else {
+            continue;
+        };
+        let env: Vec<(String, String)> = raw
+            .split(|&b| b == 0)
+            .filter_map(|kv| {
+                let kv = String::from_utf8_lossy(kv);
+                let (k, v) = kv.split_once('=')?;
+                matches!(k, "DISPLAY" | "DBUS_SESSION_BUS_ADDRESS" | "LANG" | "HOME")
+                    .then(|| (k.to_string(), v.to_string()))
+            })
+            .collect();
+        if env
+            .iter()
+            .any(|(k, v)| k == "DBUS_SESSION_BUS_ADDRESS" && !v.is_empty())
+        {
+            let has_display = env.iter().any(|(k, _)| k == "DISPLAY");
+            if has_display {
+                return Some(env);
+            }
+            best.get_or_insert(env);
+        }
+    }
+    best
+}
+
+/// Chaîne au format texte de GVariant, telle que `gdbus call` la lit.
+pub fn gvariant_string(text: &str) -> String {
+    let mut out = String::from("'");
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Titre de la bulle, dans la langue de la session.
+pub fn notice_title(lang: &str) -> &'static str {
+    match lang.get(..2) {
+        Some("en") => "Drives",
+        Some("es") => "Unidades",
+        Some("de") => "Laufwerke",
+        _ => "Lecteurs",
+    }
+}
+
+/// Bulle dans la session active, par `gdbus` (GLib, toujours dans l'image)
+/// vers org.freedesktop.Notifications (winlux-notifications), sous l'identité
+/// du compte et sur son propre bus. `notify-send` n'est pas dans l'image
+/// (#630) et le service, en root, n'a pas le bus de session (#3481).
+fn notify_session(n: Notice, name: &str) -> bool {
+    let (_, uid, gid) = session_owner();
+    let Some(env) = session_env(uid) else {
+        return false;
+    };
+    let Some(gdbus) = find_tool(&["gdbus"]) else {
+        return false;
+    };
+    let lang = env
+        .iter()
+        .find(|(k, _)| k == "LANG")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(system_lang);
+    let icon = if n == Notice::Mounted {
+        "drive-removable-media"
+    } else {
+        "dialog-warning"
+    };
+    let call = [
+        "call".to_string(),
+        "--session".into(),
+        "--timeout".into(),
+        "5".into(),
+        "--dest".into(),
+        "org.freedesktop.Notifications".into(),
+        "--object-path".into(),
+        "/org/freedesktop/Notifications".into(),
+        "--method".into(),
+        "org.freedesktop.Notifications.Notify".into(),
+        "--".into(),
+        gvariant_string("Winlux"),
+        "0".into(),
+        gvariant_string(icon),
+        gvariant_string(notice_title(&lang)),
+        gvariant_string(&notice_text(n, name, &lang)),
+        "@as []".into(),
+        "@a{sv} {}".into(),
+        "-1".into(),
+    ];
+    let mut cmd = if uid == 0 {
+        Command::new(&gdbus)
+    } else {
+        let mut c = Command::new("setpriv");
+        c.args([
+            format!("--reuid={uid}"),
+            format!("--regid={gid}"),
+            "--init-groups".into(),
+        ])
+        .arg(&gdbus);
+        c
+    };
+    cmd.args(&call)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match cmd.spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Publie un message : fichier d'état (`winlux --volumes`), bulle dans la
+/// session active, et `notify-send` en dernier recours.
 pub fn post_notice(n: Notice, letter: Option<char>, label: &str) {
     let path = admin::path(RUN_DIR).join("notices.txt");
     let seq = admin::read_text(&path)
@@ -875,6 +1073,9 @@ pub fn post_notice(n: Notice, letter: Option<char>, label: &str) {
         Some(c) => format!("{c}:"),
         None => label.to_string(),
     };
+    if notify_session(n, &name) {
+        return;
+    }
     if let Ok(mut child) = Command::new("notify-send")
         .args(["Winlux", &notice_text(n, &name, &system_lang())])
         .env(
@@ -961,6 +1162,9 @@ fn attach(d: &Device, cfg: &Config, owner: &(String, u32, u32)) -> Option<char> 
             label = v.label.clone();
             dirty = v.dirty;
         }
+    }
+    if probe.fs == Fs::Exfat {
+        label = exfat_volume_label(&node, &head);
     }
     if label.is_empty() {
         label = d.model.clone();
@@ -1375,6 +1579,38 @@ pub fn cli(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exfat_lit_le_nom_du_volume() {
+        let mut boot = vec![0u8; 512];
+        boot[3..11].copy_from_slice(b"EXFAT   ");
+        boot[88..92].copy_from_slice(&128u32.to_le_bytes()); // tas à 128 secteurs
+        boot[96..100].copy_from_slice(&5u32.to_le_bytes()); // racine : cluster 5
+        boot[108] = 9; // 512 octets par secteur
+        boot[109] = 3; // 8 secteurs par cluster
+        assert_eq!(exfat_root(&boot), Some((128 * 512 + 3 * 4096, 4096)));
+        let mut root = vec![0u8; 4096];
+        root[0] = 0x81; // bitmap d'allocation, avant le nom
+        root[32] = 0x83;
+        let name: Vec<u16> = "Clé Été".encode_utf16().collect();
+        root[33] = name.len() as u8;
+        for (i, u) in name.iter().enumerate() {
+            root[34 + 2 * i..36 + 2 * i].copy_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(exfat_label(&root), "Clé Été");
+        root[32] = 0x03; // nom supprimé (bit « en service » à 0)
+        assert_eq!(exfat_label(&root), "");
+        boot[108] = 20;
+        assert_eq!(exfat_root(&boot), None);
+    }
+
+    #[test]
+    fn gvariant_string_echappe_guillemets_et_controles() {
+        assert_eq!(gvariant_string("Clé d'Anne"), "'Clé d\\'Anne'");
+        assert_eq!(gvariant_string("a\\b\nc"), "'a\\\\b\\nc'");
+        assert_eq!(notice_title("en_US.UTF-8"), "Drives");
+        assert_eq!(notice_title("fr_FR.UTF-8"), "Lecteurs");
+    }
 
     #[test]
     fn unescape_mount_decode_tous_les_echappements() {

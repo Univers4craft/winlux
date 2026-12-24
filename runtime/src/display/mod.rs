@@ -793,8 +793,15 @@ fn xrandr(args: &[String]) -> Result<String, String> {
 }
 
 pub fn query() -> Result<Vec<Output>, String> {
-    let text =
-        xrandr(&["--query".into()]).map_err(|_| "Affichage Xorg indisponible.".to_string())?;
+    query_with(true)
+}
+
+/// État des écrans ; `probe = false` lit l'état connu du serveur X
+/// (`xrandr --current`) sans relire l'EDID de chaque sortie. Une sonde
+/// complète réécrit l'EDID et tous les modes dans le journal Xorg (#382).
+fn query_with(probe: bool) -> Result<Vec<Output>, String> {
+    let flag = if probe { "--query" } else { "--current" };
+    let text = xrandr(&[flag.into()]).map_err(|_| "Affichage Xorg indisponible.".to_string())?;
     let outputs = parse_query(&text);
     if !outputs.iter().any(|o| o.connected) {
         return Err("Aucun \u{e9}cran connect\u{e9}.".into());
@@ -817,7 +824,11 @@ pub fn current_session_scale(root: &Path) -> Option<f64> {
 
 /// Applique la configuration mémorisée ; `Ok(false)` si rien ne change.
 pub fn sync(root: &Path) -> Result<bool, String> {
-    let outputs = query()?;
+    sync_with(root, true)
+}
+
+fn sync_with(root: &Path, probe: bool) -> Result<bool, String> {
+    let outputs = query_with(probe)?;
     let config = load(root);
     let w = wanted(&config, &outputs);
     let lid = lid_closed(root);
@@ -1057,13 +1068,20 @@ const USAGE: &str = "usage: winlux --display status | sync | watch | session-sca
 /// Boucle de surveillance (lancée par la session) : réapplique la
 /// configuration au branchement, au débranchement, à la fermeture du capot
 /// et, en VM, quand la fenêtre change de taille.
+/// En VM, secondes entre deux vraies sondes des écrans (#382).
+const VM_PROBE: u32 = 60;
+
 pub fn watch(root: &Path) -> i32 {
     let mut last = String::new();
     let mut ticks = 0u32;
     let mut lost = 0u32;
     // En VM, certains pilotes ne publient pas la nouvelle taille de fenêtre
-    // dans sysfs : repli toutes les 2 s. Sur une vraie machine, on ne sonde
-    // jamais les écrans en boucle (lecture EDID, clignotements).
+    // dans sysfs : repli toutes les 2 s sur l'état connu du serveur X, et
+    // une vraie sonde au plus toutes les VM_PROBE secondes. Une sonde toutes
+    // les 2 s ajoutait l'EDID et la liste des modes au journal Xorg, en
+    // mémoire (/tmp) : ~80 Ko par minute, sans fin (#382). Sur une vraie
+    // machine, on ne sonde jamais les écrans en boucle (lecture EDID,
+    // clignotements).
     let virtual_machine = crate::power::is_virtual_at(&crate::power::root());
     // Écrans allumés au dernier passage : quand l'ensemble change, les
     // fenêtres restées hors des écrans restants sont ramenées (#1412).
@@ -1071,9 +1089,10 @@ pub fn watch(root: &Path) -> i32 {
     loop {
         let sig = hardware_signature(root);
         if sig != last || ticks == 0 || virtual_machine && ticks.is_multiple_of(2) {
-            let result = sync(root);
+            let probe = sig != last || ticks.is_multiple_of(VM_PROBE);
+            let result = sync_with(root, probe);
             if sig != last || matches!(result, Ok(true)) || screens.is_none() {
-                if let Ok(outputs) = query() {
+                if let Ok(outputs) = query_with(false) {
                     let (now, primary) = rescue::monitors(&outputs);
                     if screens.as_ref().is_some_and(|before| *before != now) && !now.is_empty() {
                         // Laisser le gestionnaire de fenêtres prendre en
