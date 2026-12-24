@@ -1366,6 +1366,19 @@ pub unsafe extern "win64" fn scroll_console_screen_buffer_w(
     vt(&seq) as i32
 }
 
+/// ScrollConsoleScreenBufferA : même défilement ; le caractère de
+/// remplissage (CHAR_INFO) n'est pas utilisé. Le chargeur d'UPX la résout
+/// par GetProcAddress et quitte sans rien dire si elle manque (#575).
+pub unsafe extern "win64" fn scroll_console_screen_buffer_a(
+    h: usize,
+    scroll: *const i16,
+    clip: *const i16,
+    dest: u32,
+    fill: *const u16,
+) -> i32 {
+    scroll_console_screen_buffer_w(h, scroll, clip, dest, fill)
+}
+
 pub unsafe extern "win64" fn get_console_display_mode(flags: *mut u32) -> i32 {
     if flags.is_null() {
         return fail(ERROR_INVALID_PARAMETER);
@@ -2092,6 +2105,7 @@ pub fn exports() -> Exports {
         "ReadConsoleOutputAttribute" => fn read_console_output_unsupported,
         "ReadConsoleOutputCharacterW" => fn read_console_output_unsupported,
         "ScrollConsoleScreenBufferW" => fn scroll_console_screen_buffer_w,
+        "ScrollConsoleScreenBufferA" => fn scroll_console_screen_buffer_a,
         "GetConsoleDisplayMode" => fn get_console_display_mode,
         "SetConsoleDisplayMode" => fn set_console_display_mode,
         "GetConsoleFontSize" => fn get_console_font_size,
@@ -2153,6 +2167,24 @@ pub fn exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #575 : la version ANSI existe et se comporte comme la version large.
+    #[test]
+    fn scroll_console_screen_buffer_a_exportee() {
+        crate::process::init_thread();
+        assert!(exports().contains_key("ScrollConsoleScreenBufferA"));
+        let r = unsafe {
+            scroll_console_screen_buffer_a(
+                0x1234,
+                [0i16; 4].as_ptr(),
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(r, 0);
+        assert_eq!(crate::process::last_error(), ERROR_INVALID_HANDLE);
+    }
 
     /// #587 : WriteConsoleOutputA existe et vérifie son handle comme la forme
     /// large ; __C_specific_handler est aussi servi par kernel32.
