@@ -196,6 +196,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] test-all.sh : chaque étape attend que la mémoire qu'elle demande et le processeur soient libres (5 min au plus), et note son pic mémoire (#991).
+- [x] Installateurs NSIS : les écritures du registre sont groupées et appliquées avant toute lecture du registre ou tout programme, greffon ou DLL lancé, puis à la fin ; banc de 1 500 WriteRegStr 11,5 → 1,1 s (VLC mettait 4 min à s'installer, Forgejo #157).
 - [x] CI Hygiène: master passes clippy 1.101 (GitHub) and 1.99 (local, 302) again: no closure around extern fns, a range pattern, a zip instead of an indexed loop (#1408)
 - [x] MFPlay.dll, oledlg.dll et httpapi.dll intégrées (réponses « pas encore servi ») : LibreOffice 26.8 (mergedlo.dll) dépasse le chargement de ses DLL (#314, Forgejo).
 - [x] comctl32 n° 6 = CreateStatusWindowA, lu dans ComCtl32.Lib du SDK public (CurrPorts, WinLister ; Forgejo #1073).
