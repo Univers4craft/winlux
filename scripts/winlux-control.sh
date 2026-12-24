@@ -1131,7 +1131,11 @@ if perform "$@" > "$log" 2>&1; then
     result=0
 else
     result=$?
-    if test "$result" = 75; then
+    if test "$result" = 199; then
+        # Contrôle de compte annulé (ERROR_CANCELLED, 1223 % 256) : comme
+        # Windows, rien à signaler ; « Opération en cours… » s'efface (#786).
+        message ''
+    elif test "$result" = 75; then
         # Reporté faute de réseau (navigateur, boutique) : pas une panne.
         message 'Pas de connexion Internet : ce sera fait automatiquement au prochain démarrage connecté.'
     elif test "${action#update-}" != "$action" || test "${action#sysupdate-}" != "$action"; then
