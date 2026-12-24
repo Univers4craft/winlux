@@ -80,6 +80,23 @@ pub(super) enum A {
     /// nombre d'éléments écrits est lu au retour dans l'UINT32* qui le suit.
     /// Chaque élément revient au code x86 par son mandataire (#3179).
     OutArr(&'static Iface),
+    /// Tableau d'interfaces rendu dont la capacité est lue dans l'UINT32*
+    /// passé juste avant, qui reçoit aussi le nombre écrit
+    /// (IDWriteFontFace::GetFiles). Chaque élément revient au code x86 par
+    /// son mandataire.
+    OutArrN(&'static Iface),
+    /// DWRITE_GLYPH_RUN const* (dwrite.h) : 32 octets en x86, 48 en x64.
+    /// La face (IDWriteFontFace*) passe par son mandataire ; les tableaux
+    /// d'indices, d'avances et de décalages ont la même disposition dans
+    /// les deux sens et restent ceux du programme.
+    GlyphRunIn,
+    /// DWRITE_FONT_PROPERTY const* (dwrite_3.h) : identifiant et deux
+    /// WCHAR const*, 12 octets en x86, 24 en x64. Une seule propriété
+    /// (IDWriteFontSet::GetPropertyOccurrenceCount).
+    FontProps1,
+    /// Tableau de DWRITE_FONT_PROPERTY dont le nombre est la case suivante
+    /// de la pile x86 (GetMatchingFonts, AddFontFaceReference).
+    FontPropsNext,
     /// DISPPARAMS* d'IDispatch::Invoke : 16 octets et VARIANT de 16 octets
     /// en x86, 24 et 24 en x64 ; les VARIANT par référence reviennent
     /// (#2771, `com_disp.rs`).
@@ -178,6 +195,21 @@ pub(super) static IMALLOC: Iface = Iface {
         Some(&[I]),
         Some(&[]),
     ],
+};
+
+/// ID3DBlob (ID3D10Blob, d3dcommon.h) : tampon rendu par d3dcompiler.
+/// GetBufferPointer et GetBufferSize, sans argument ; le tampon est sous
+/// 4 Go comme le tas du runtime d'un programme x86.
+pub(super) static ID3DBLOB: Iface = Iface {
+    name: "ID3DBlob",
+    iid: guid(
+        0x8BA5_FB08,
+        0x5195,
+        0x40E2,
+        [0xAC, 0x58, 0x0D, 0x98, 0x9C, 0x3A, 0x01, 0x02],
+    ),
+    parent: Some(&IUNKNOWN),
+    methods: &[Some(&[]), Some(&[])],
 };
 
 pub(super) static ISEQUENTIALSTREAM: Iface = Iface {
@@ -1064,6 +1096,7 @@ pub(super) static IAUDIOENDPOINTVOLUME: Iface = Iface {
 };
 
 static ALL: &[&Iface] = &[
+    &ID3DBLOB,
     &IMMDEVICEENUMERATOR,
     &IMMDEVICECOLLECTION,
     &IMMDEVICE,
@@ -1137,6 +1170,7 @@ pub(super) fn by_iid(iid: &Guid) -> Option<&'static Iface> {
         .chain(super::com_mf_chaine::ALL.iter())
         .chain(super::com_webbrowser::ALL.iter())
         .chain(super::com_winrt::ALL.iter())
+        .chain(super::com_dwrite::ALL.iter())
         .copied()
         .find(|f| &f.iid == iid)
 }
@@ -1589,6 +1623,8 @@ pub(super) unsafe fn from32(target: usize, this: Option<u64>, args: u32, kinds: 
     // Tableaux d'interfaces rendus : image x64, tableau x86, UINT32* du
     // nombre d'éléments écrits, type des éléments.
     let mut out_arrays: Vec<(Vec<u64>, u32, u32, &'static Iface)> = Vec::new();
+    // DWRITE_GLYPH_RUN à la disposition x64 et face prêtée.
+    let mut runs: Vec<Vec<u64>> = Vec::new();
     let mut count = 0u32;
     let mut slots: Vec<u64> = Vec::with_capacity(kinds.len() + 5);
     slots.extend(this);
@@ -1653,6 +1689,58 @@ pub(super) unsafe fn from32(target: usize, this: Option<u64>, args: u32, kinds: 
                 slots.push(t.as_ptr() as u64);
                 // L'UINT32* du nombre écrit est la case suivante de la pile.
                 out_arrays.push((t, v, rd(p), f));
+            }
+            GlyphRunIn => {
+                if v == 0 {
+                    slots.push(0);
+                    continue;
+                }
+                let face = to64(rd(v), Some(&super::com_dwrite::IDWRITEFONTFACE));
+                // fontFace, fontEmSize|glyphCount, glyphIndices,
+                // glyphAdvances, glyphOffsets, isSideways|bidiLevel.
+                let t: Vec<u64> = vec![
+                    face,
+                    rd(v + 4) as u64 | (rd(v + 8) as u64) << 32,
+                    rd(v + 12) as u64,
+                    rd(v + 16) as u64,
+                    rd(v + 20) as u64,
+                    rd(v + 24) as u64 | (rd(v + 28) as u64) << 32,
+                ];
+                slots.push(t.as_ptr() as u64);
+                // Face prêtée (`to64` ne prend pas de référence).
+                runs.push(t);
+            }
+            FontProps1 | FontPropsNext => {
+                if v == 0 {
+                    slots.push(0);
+                    continue;
+                }
+                let n = if matches!(k, FontProps1) {
+                    1
+                } else {
+                    rd(p).min(4096)
+                };
+                let mut t: Vec<u64> = Vec::with_capacity(3 * n.max(1) as usize);
+                for j in 0..n {
+                    let e = v + 12 * j;
+                    t.extend([rd(e) as u64, rd(e + 4) as u64, rd(e + 8) as u64]);
+                }
+                if t.is_empty() {
+                    t.push(0);
+                }
+                slots.push(t.as_ptr() as u64);
+                runs.push(t);
+            }
+            OutArrN(f) => {
+                if v == 0 {
+                    slots.push(0);
+                    continue;
+                }
+                // `count` est l'UINT32* de l'argument précédent.
+                let cap = if count == 0 { 0 } else { rd(count) };
+                let t = vec![0u64; cap.clamp(1, 4096) as usize];
+                slots.push(t.as_ptr() as u64);
+                out_arrays.push((t, v, count, f));
             }
             DispParams => match super::com_disp::to64(v) {
                 Some(d) => {
@@ -1723,6 +1811,7 @@ pub(super) unsafe fn from32(target: usize, this: Option<u64>, args: u32, kinds: 
     let mut xmm0 = 0u64;
     let mut r = super::winlux_wow_call64(target, slots.as_ptr(), n, &mut xmm0);
     drop(arrays);
+    drop(runs);
     for (t, dst, actual, f) in out_arrays {
         let written = if (r as i32) >= 0 && actual != 0 {
             (rd(actual) as usize).min(t.len())
@@ -1831,7 +1920,15 @@ extern "win64" fn method64(m: u32, args: *const u64) -> u64 {
         if kinds.iter().any(|k| {
             matches!(
                 k,
-                DescOut(_) | DescIn | InPtrsNext | OutPtrsNext | OutArr(_)
+                DescOut(_)
+                    | DescIn
+                    | InPtrsNext
+                    | OutPtrsNext
+                    | OutArr(_)
+                    | OutArrN(_)
+                    | GlyphRunIn
+                    | FontProps1
+                    | FontPropsNext
             )
         }) {
             crate::log_warn!(
@@ -1861,7 +1958,8 @@ extern "win64" fn method64(m: u32, args: *const u64) -> u64 {
                     a.push(v as u32);
                 }
                 // Refusées plus haut.
-                DescOut(_) | DescIn | InPtrsNext | OutPtrsNext | OutArr(_) => a.push(0),
+                DescOut(_) | DescIn | InPtrsNext | OutPtrsNext | OutArr(_) | OutArrN(_)
+                | GlyphRunIn | FontProps1 | FontPropsNext => a.push(0),
                 StrRet | Pidls => {
                     if v == 0 {
                         a.push(0);
@@ -2047,6 +2145,8 @@ macro_rules! k {
 pub(super) fn api_kinds(dll: &str, func: &str) -> Option<(&'static [A], Option<&'static Iface>)> {
     let k: &'static [A] = match (dll, func) {
         ("ole32", "CoCreateInstance") => k!(I, In(&IUNKNOWN), I, Iid, OutQ),
+        // DirectWrite (#198) : fabrique choisie par REFIID (com_dwrite.rs).
+        ("dwrite", "DWriteCreateFactory") => k!(I, Iid, OutQ),
         // WinRT (#2740) : fabrique d'une classe, interface choisie par REFIID ;
         // objet activé par le constructeur par défaut.
         ("ole32" | "combase", "RoGetActivationFactory") => k!(I, Iid, OutQ),
@@ -2093,6 +2193,33 @@ pub(super) fn api_kinds(dll: &str, func: &str) -> Option<(&'static [A], Option<&
         ("ole32", "OleRun" | "OleIsRunning") => k!(In(&IUNKNOWN)),
         ("ole32", "OleLockRunning") => k!(In(&IUNKNOWN), I, I),
         ("ole32", "OleSetContainedObject") => k!(In(&IUNKNOWN), I),
+        // d3dcompiler (d3dcompiler.h) : code et messages rendus en ID3DBlob.
+        ("d3dcompiler_47", "D3DCompile") => {
+            k!(I, I, I, I, I, I, I, I, I, Out(&ID3DBLOB), Out(&ID3DBLOB))
+        }
+        ("d3dcompiler_47", "D3DCompile2") => {
+            k!(
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                I,
+                Out(&ID3DBLOB),
+                Out(&ID3DBLOB)
+            )
+        }
+        ("d3dcompiler_47", "D3DCompileFromFile") => {
+            k!(I, I, I, I, I, I, I, Out(&ID3DBLOB), Out(&ID3DBLOB))
+        }
+        ("d3dcompiler_47", "D3DPreprocess") => k!(I, I, I, I, I, Out(&ID3DBLOB), Out(&ID3DBLOB)),
+        ("d3dcompiler_47", "D3DCreateBlob") => k!(I, Out(&ID3DBLOB)),
         ("shell32", "SHGetMalloc") => k!(Out(&IMALLOC)),
         ("shell32", "SHGetDesktopFolder") => k!(Out(&ISHELLFOLDER)),
         // Éléments du shell (#2428, lot A ; shobjidl_core.h, shlobj_core.h).
@@ -2206,6 +2333,17 @@ pub(super) fn override_for(dll: &str, func: &str) -> Option<super::crt::Override
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn d3dcompile_x86_rend_des_blobs() {
+        assert_eq!(ID3DBLOB.count(), 5);
+        assert!(std::ptr::eq(by_iid(&ID3DBLOB.iid).unwrap(), &ID3DBLOB));
+        let (k, _) = api_kinds("d3dcompiler_47", "D3DCompile").unwrap();
+        assert_eq!(slots(k), 11);
+        assert!(matches!(k[9], A::Out(i) if std::ptr::eq(i, &ID3DBLOB)));
+        let (k, _) = api_kinds("d3dcompiler_47", "D3DCreateBlob").unwrap();
+        assert_eq!(slots(k), 2);
+    }
 
     #[test]
     fn methodes_heritees() {
