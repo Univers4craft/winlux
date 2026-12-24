@@ -66,8 +66,8 @@ assert keys["W-C-Right"] == [("GoToDesktop", None)] and keys["W-S-Right"] == [("
 source = (HERE / "winlux-native-config.py").read_text(encoding="utf-8")
 namespace_globals = {"ET": ET, "sys": sys, "_t": lambda text: text}
 for node in ast.parse(source).body:
-    if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("ADDED_KEYS", "REPLACED_KEYS", "OLD_SNAP_ACTIONS") for t in node.targets)) \
-            or (isinstance(node, ast.FunctionDef) and node.name == "migrate_openbox"):
+    if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("ADDED_KEYS", "REPLACED_KEYS", "OLD_SNAP_ACTIONS", "XFCE_SHORTCUTS", "PREVIOUS_SHORTCUTS") for t in node.targets)) \
+            or (isinstance(node, ast.FunctionDef) and node.name in ("migrate_openbox", "personal_xfce_shortcuts", "openbox_key")):
         exec(compile(ast.Module([node], []), "winlux-native-config", "exec"), namespace_globals)
 old = """<?xml version="1.0"?><openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard>
 <keybind key="W-Left"><action name="UnmaximizeFull"/><action name="MoveResizeTo"><x>0</x></action></keybind>

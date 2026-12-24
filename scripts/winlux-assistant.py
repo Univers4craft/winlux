@@ -1814,6 +1814,7 @@ textview, textview text { background: #14131b; color: #d6d9e6; font-family: mono
 def _gtk():
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk
     provider = Gtk.CssProvider()
     provider.load_from_data(CSS)
