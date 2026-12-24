@@ -12,6 +12,7 @@
 
 use super::lzma::{BcjReader, LzmaReader};
 use super::{le_u32, Folders, Info, Installer, Kind, Options};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -365,6 +366,8 @@ struct Vm<'a, 'b> {
     /// System::Call Wow64EnableWow64FsRedirection(i0)) : `$SYSDIR` vise
     /// alors System32 (#1800).
     fs_redirect_off: bool,
+    /// Fichiers ouverts par FileOpen : numéro → fichier.
+    files: HashMap<i64, std::fs::File>,
     /// Installation sans interface demandée (/S) : les boîtes de message du
     /// script prennent leur réponse /SD au lieu d'être montrées (#2882).
     silent: bool,
@@ -561,6 +564,11 @@ impl<'a, 'b> Vm<'a, 'b> {
 
     fn int(&self, ptr: i32) -> i64 {
         hex_int(&self.string(ptr))
+    }
+
+    /// Valeur numérique d'une variable (numéro de fichier ou de recherche).
+    fn var_int(&self, idx: i32) -> i64 {
+        hex_int(self.vars.get(idx.max(0) as usize).map_or("", |v| v))
     }
 
     fn set_var(&mut self, idx: i32, v: String) {
@@ -1180,7 +1188,7 @@ impl<'a, 'b> Vm<'a, 'b> {
                     } else if self.in_plugins(&dll) {
                         let admin =
                             crate::uac::level_of_file(self.stub) != crate::uac::Level::AsInvoker;
-                        plugin_call(&name, &func, &mut self.stack, &lang, admin)
+                        plugin_call_with(&name, &func, &mut self.stack, &lang, admin, &self.vars)
                     } else {
                         None
                     };
@@ -1347,12 +1355,111 @@ impl<'a, 'b> Vm<'a, 'b> {
                 self.set_var(p[0], String::new());
                 self.error();
             }
-            54 | 58 | 59 => {}
-            55 => {
-                self.set_var(p[3], String::new());
-                self.error();
+            54 => {
+                // EW_FCLOSE : variable du numéro de fichier.
+                let h = self.var_int(p[0]);
+                self.files.remove(&h);
             }
-            56 | 57 | 68 | 69 => self.error(),
+            55 => {
+                // EW_FOPEN : numéro (p0), accès (p1, GENERIC_READ/WRITE),
+                // création (p2, CREATE_NEW…OPEN_ALWAYS), chemin (p3).
+                let path = crate::paths::to_linux(&self.string(p[3]));
+                let write = p[1] as u32 & 0x4000_0000 != 0;
+                let existed = path.exists();
+                let mut o = std::fs::OpenOptions::new();
+                o.read(p[1] as u32 & 0x8000_0000 != 0 || !write)
+                    .write(write);
+                match p[2] {
+                    1 => o.create_new(true),
+                    2 => o.create(true).truncate(true),
+                    4 => o.create(write),
+                    5 => o.truncate(true),
+                    _ => &mut o,
+                };
+                match o.open(&path) {
+                    Ok(f) => {
+                        let h = (0x7000..)
+                            .find(|h| !self.files.contains_key(h))
+                            .unwrap_or(0x7000);
+                        self.files.insert(h, f);
+                        self.set_var(p[0], h.to_string());
+                        if write && !existed {
+                            if let Some(inst) = self.inst.as_deref_mut() {
+                                inst.note_file(&path);
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        self.set_var(p[0], String::new());
+                        self.error();
+                    }
+                }
+            }
+            56 | 68 => {
+                // EW_FPUTS (FileWrite, FileWriteByte) et EW_FPUTWS
+                // (FileWriteUTF16LE, FileWriteWord) : numéro (p0), texte
+                // (p1), p2 ≠ 0 : p1 est un nombre écrit sur 1 ou 2 octets.
+                use std::io::Write;
+                let h = self.var_int(p[0]);
+                let text = self.string(p[1]);
+                let wide = e[0] == 68;
+                let bytes: Vec<u8> = match (p[2] != 0, wide) {
+                    (true, false) => vec![hex_int(&text) as u8],
+                    (true, true) => (hex_int(&text) as u16).to_le_bytes().to_vec(),
+                    (false, false) => text.into_bytes(),
+                    (false, true) => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+                };
+                let ok = self
+                    .files
+                    .get_mut(&h)
+                    .is_some_and(|f| f.write_all(&bytes).is_ok());
+                if !ok {
+                    self.error();
+                }
+            }
+            57 | 69 => {
+                // EW_FGETS (FileRead, FileReadByte) et EW_FGETWS : numéro
+                // (p0), variable (p1), longueur maximale (p2), p3 ≠ 0 : un
+                // seul octet ou mot, rendu en nombre.
+                let h = self.var_int(p[0]);
+                let max = match self.int(p[2]) {
+                    n if n > 0 => n as usize,
+                    _ => 1023,
+                };
+                let wide = e[0] == 69;
+                let got = self
+                    .files
+                    .get_mut(&h)
+                    .and_then(|f| read_nsis_line(f, wide, p[3] != 0, max));
+                match got {
+                    Some(v) => self.set_var(p[1], v),
+                    None => {
+                        self.set_var(p[1], String::new());
+                        self.error();
+                    }
+                }
+            }
+            58 => {
+                // EW_FSEEK : numéro (p0), décalage (p1), position rendue
+                // (p2, variable ou -1), origine (p3 : SET, CUR, END).
+                use std::io::{Seek, SeekFrom};
+                let h = self.var_int(p[0]);
+                let off = self.int(p[1]);
+                let from = match p[3] {
+                    1 => SeekFrom::Current(off),
+                    2 => SeekFrom::End(off),
+                    _ => SeekFrom::Start(off.max(0) as u64),
+                };
+                match self.files.get_mut(&h).map(|f| f.seek(from)) {
+                    Some(Ok(pos)) => {
+                        if p[2] >= 0 {
+                            self.set_var(p[2], pos.to_string());
+                        }
+                    }
+                    _ => self.error(),
+                }
+            }
+            59 => {}
             60 => {
                 self.set_var(p[0], String::new());
                 self.error();
@@ -1860,6 +1967,7 @@ fn execute(
         uninstall_ids: Vec::new(),
         skipped: Vec::new(),
         fs_redirect_off: false,
+        files: HashMap::new(),
         silent: opts.silent,
     };
     vm.flags[F_SILENT] = 1;
@@ -1974,6 +2082,7 @@ pub fn install(
     for s in &skipped {
         inst.log.log(s);
     }
+    inst.adopt_untracked_files();
     inst.log.log(&format!("{name} {version} (NSIS) vers {dir}"));
     inst.manifest.name = name;
     inst.manifest.version = version;
@@ -2097,6 +2206,218 @@ fn fs_redirection_call(call: &str) -> Option<bool> {
     }
 }
 
+/// Où un System::Call range une sortie : variable ($0-$9 = 0-9,
+/// $R0-$R9 = 10-19) ou pile.
+#[derive(Debug, PartialEq)]
+enum CallDest {
+    Var(i32),
+    Stack,
+}
+
+/// Un System::Call lu : nom de la fonction (en minuscules), ou pour une
+/// opération sur une structure (« *ptr(champs) ») l'adresse donnée
+/// (`Some("")` : nouvelle structure) ; puis source et destination de
+/// chaque paramètre et destination de la valeur de retour.
+#[derive(Debug, PartialEq)]
+struct SystemCall {
+    name: String,
+    structure: Option<String>,
+    params: Vec<(Option<String>, Option<CallDest>)>,
+    ret: Option<CallDest>,
+}
+
+/// Lit « dll::Fonction(type source destination, …)type .destination ?options »
+/// (syntaxe du greffon System de NSIS). Une source « . » est absente.
+fn parse_system_call(call: &str) -> SystemCall {
+    let (head, params, ret) = match (call.find('('), call.rfind(')')) {
+        (Some(a), Some(b)) if b > a => (&call[..a], &call[a + 1..b], &call[b + 1..]),
+        _ => (call, "", ""),
+    };
+    let head = head.trim();
+    let structure = head
+        .strip_prefix('*')
+        .filter(|_| !head.contains("::"))
+        .map(|p| p.trim().to_string());
+    let name = head
+        .rsplit("::")
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let mut parts = Vec::new();
+    let (mut depth, mut quoted, mut start) = (0, None::<char>, 0);
+    for (i, c) in params.char_indices() {
+        match (quoted, c) {
+            (Some(q), _) if c == q => quoted = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'' | '`') => quoted = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => depth -= 1,
+            (None, ',') if depth == 0 => {
+                parts.push(&params[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if !params.trim().is_empty() {
+        parts.push(&params[start..]);
+    }
+    let ret = ret.split('?').next().unwrap_or("");
+    SystemCall {
+        name,
+        structure,
+        params: parts.iter().map(|p| split_call_param(p)).collect(),
+        ret: split_call_param(ret).1,
+    }
+}
+
+thread_local! {
+    /// Structures créées par « System::Call '*(…)' » : adresse fictive →
+    /// valeurs des champs. Assez pour les scripts qui remplissent une
+    /// structure, la passent à une fonction simulée puis la relisent.
+    static SYSTEM_STRUCTS: RefCell<(u64, HashMap<u64, Vec<String>>)> =
+        RefCell::new((0x10_0000, HashMap::new()));
+}
+
+/// Valeur d'une source : nombre ou texte littéral, variable ($0-$9 « r0 »,
+/// $R0-$R9 « R0 »), ou valeur retirée de la pile (« s », déjà lue).
+fn call_source(source: &str, vars: &[String], popped: &mut impl Iterator<Item = String>) -> String {
+    let var = |i: usize| vars.get(i).cloned().unwrap_or_default();
+    match source.as_bytes() {
+        [b's'] => popped.next().unwrap_or_default(),
+        [b'n'] => "0".into(),
+        [b'r', d] if d.is_ascii_digit() => var((d - b'0') as usize),
+        [b'R', d] if d.is_ascii_digit() => var((d - b'0') as usize + 10),
+        [q, .., e] if matches!(q, b'"' | b'\'' | b'`') && q == e => {
+            source[1..source.len() - 1].into()
+        }
+        _ => source.to_string(),
+    }
+}
+
+/// OSVERSIONINFOEXW d'un Windows 10 22H2 64 bits (poste de travail) :
+/// taille, version 10.0.19045, plate-forme NT, pas de service pack.
+fn os_version_info(size: &str) -> Vec<String> {
+    let size = if size.is_empty() { "284" } else { size };
+    [size, "10", "0", "19045", "2", "", "0", "0", "0", "1", "0"]
+        .map(String::from)
+        .to_vec()
+}
+
+/// Source et destination d'un paramètre : « i 10 », « ps », « *i.r0 »,
+/// « *i0s », « i .s ».
+fn split_call_param(p: &str) -> (Option<String>, Option<CallDest>) {
+    let p = p.trim();
+    let structure = p.trim_start_matches('*').starts_with('&');
+    let mut rest = p.trim_start_matches(['*', '&']);
+    // Type : une lettre (i, p, l, b, h, t, w, m, g, k), suivie d'une
+    // taille pour les types de structure (&l4, &i2…).
+    match rest.chars().next() {
+        Some(c) if c.is_ascii_alphabetic() => {
+            let end = if structure {
+                rest[1..]
+                    .find(|c: char| !c.is_ascii_digit())
+                    .map_or(rest.len(), |e| e + 1)
+            } else {
+                1
+            };
+            rest = &rest[end..];
+        }
+        _ => return (None, None),
+    }
+    let rest = rest.trim_start();
+    // Source.
+    let (source, rest) = if let Some(r) = rest.strip_prefix('.') {
+        (None, r)
+    } else if let Some(q) = rest
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '"' | '\'' | '`'))
+    {
+        let end = rest[1..].find(q).map_or(rest.len(), |e| e + 2);
+        (Some(rest[..end].to_string()), &rest[end..])
+    } else if rest.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
+        // Nombre décimal ou 0x… ; « 0s » : la destination suit, collée.
+        let end = rest
+            .char_indices()
+            .skip(1)
+            .find(|(_, c)| !(c.is_ascii_hexdigit() || *c == 'x'))
+            .map_or(rest.len(), |(i, _)| i);
+        (Some(rest[..end].to_string()), &rest[end..])
+    } else if rest.starts_with(['r', 'R']) && rest[1..].starts_with(|c: char| c.is_ascii_digit()) {
+        (Some(rest[..2].to_string()), &rest[2..])
+    } else if rest.starts_with(['s', 'n']) {
+        (Some(rest[..1].to_string()), &rest[1..])
+    } else {
+        (None, rest)
+    };
+    let d = rest.trim().trim_start_matches('.').trim();
+    let dest = if d == "s" {
+        Some(CallDest::Stack)
+    } else if d.len() == 2 && d.starts_with(['r', 'R']) {
+        d[1..]
+            .parse::<i32>()
+            .ok()
+            .map(|n| CallDest::Var(n + if d.starts_with('R') { 10 } else { 0 }))
+    } else {
+        None
+    };
+    (source, dest)
+}
+
+/// Réponses de Windows pour les tests d'environnement des installateurs :
+/// processus 32 bits sur un système x64 (x64.nsh : ${RunningX64}),
+/// processeur SSE2 (Firefox, Thunderbird). Tout le reste rend 0.
+/// Renvoie (sorties des paramètres par position, valeur de retour).
+fn system_call_results(name: &str) -> (Vec<&'static str>, &'static str) {
+    match name {
+        "getcurrentprocess" => (vec![], "-1"),
+        "iswow64process" => (vec!["0", "1"], "1"),
+        // IMAGE_FILE_MACHINE_I386 (332) dans un système AMD64 (34404).
+        "iswow64process2" => (vec!["0", "332", "34404"], "1"),
+        "isprocessorfeaturepresent" => (vec![], "1"),
+        _ => (vec![], "0"),
+    }
+}
+
+/// Lecture de FileRead : une ligne (fin de ligne comprise, au plus `max`
+/// caractères), ou avec `one` un seul octet (mot en UTF-16) rendu en
+/// nombre. `None` en fin de fichier.
+fn read_nsis_line(f: &mut std::fs::File, wide: bool, one: bool, max: usize) -> Option<String> {
+    let unit = if wide { 2 } else { 1 };
+    let mut next = || {
+        let mut b = [0u8; 2];
+        f.read_exact(&mut b[..unit]).ok()?;
+        Some(if wide {
+            u16::from_le_bytes(b)
+        } else {
+            b[0] as u16
+        })
+    };
+    if one {
+        return next().map(|c| c.to_string());
+    }
+    let mut units = Vec::new();
+    while units.len() < max {
+        let Some(c) = next() else { break };
+        units.push(c);
+        if c == u16::from(b'\n') {
+            break;
+        }
+    }
+    if units.is_empty() {
+        return None;
+    }
+    Some(if wide {
+        String::from_utf16_lossy(&units)
+    } else {
+        let bytes: Vec<u8> = units.iter().map(|&c| c as u8).collect();
+        String::from_utf8(bytes.clone())
+            .unwrap_or_else(|_| bytes.iter().map(|&b| b as char).collect())
+    })
+}
+
 /// Effet d'un greffon NSIS reproduit par Winlux.
 #[derive(Debug, Default, PartialEq)]
 struct PluginDone {
@@ -2115,12 +2436,26 @@ struct PluginDone {
 /// `admin` : l'installateur demande l'élévation dans son manifeste
 /// (`RequestExecutionLevel admin`) ; Winlux l'a accordée avant de le
 /// dérouler, son jeton est donc celui d'un administrateur.
+#[cfg(test)]
 fn plugin_call(
     dll: &str,
     func: &str,
     stack: &mut Vec<String>,
     lang: &str,
     admin: bool,
+) -> Option<PluginDone> {
+    plugin_call_with(dll, func, stack, lang, admin, &[])
+}
+
+/// `plugin_call` avec les variables du script ($0-$9 puis $R0-$R9), que
+/// System::Call lit comme sources (« r0 », « R7 »).
+fn plugin_call_with(
+    dll: &str,
+    func: &str,
+    stack: &mut Vec<String>,
+    lang: &str,
+    admin: bool,
+    vars: &[String],
 ) -> Option<PluginDone> {
     let dll = dll.to_ascii_lowercase();
     let dll = dll.trim_end_matches(".dll");
@@ -2189,17 +2524,91 @@ fn plugin_call(
             push.push("603".into()); // processus absent
         }
         ("nsprocess", "_unload") => {}
-        // System::Call : seules les sorties sont simulées (0) ; « ?e »
-        // pose la dernière erreur.
+        // System::Call : la fonction n'est pas appelée ; ses sorties sont
+        // simulées (0, ou la réponse de Windows pour quelques tests
+        // d'environnement, voir `system_call_results`), les entrées « s »
+        // sont retirées de la pile et les sorties « s » y sont posées ;
+        // « ?e » pose la dernière erreur.
         ("system", "call") => {
             let call = take(stack, 1).remove(0);
-            for (i, _) in call.match_indices(".r").chain(call.match_indices(".R")) {
-                let rest = &call[i + 2..];
-                if let Some(d) = rest.chars().next().and_then(|c| c.to_digit(10)) {
-                    let upper = call[i + 1..].starts_with('R');
-                    done.vars
-                        .push((d as i32 + if upper { 10 } else { 0 }, "0".into()));
+            let parsed = parse_system_call(&call);
+            let inputs = parsed
+                .params
+                .iter()
+                .filter(|(src, _)| src.as_deref() == Some("s"))
+                .count();
+            let mut popped = take(stack, inputs).into_iter();
+            let sources: Vec<Option<String>> = parsed
+                .params
+                .iter()
+                .map(|(src, _)| src.as_deref().map(|v| call_source(v, vars, &mut popped)))
+                .collect();
+            // Valeurs des paramètres après l'appel, et valeur de retour.
+            let (outs, ret): (Vec<String>, String) = match &parsed.structure {
+                Some(addr) => SYSTEM_STRUCTS.with(|m| {
+                    let (next, structs) = &mut *m.borrow_mut();
+                    let addr = match addr.parse::<u64>() {
+                        Ok(a) if a != 0 => a,
+                        _ => {
+                            *next += 0x1000;
+                            *next
+                        }
+                    };
+                    let fields = structs.entry(addr).or_default();
+                    if fields.len() < sources.len() {
+                        fields.resize(sources.len(), "0".into());
+                    }
+                    for (i, src) in sources.iter().enumerate() {
+                        if let Some(v) = src {
+                            fields[i] = v.clone();
+                        }
+                    }
+                    (fields.clone(), addr.to_string())
+                }),
+                None => {
+                    let (params, ret) = system_call_results(&parsed.name);
+                    let mut outs: Vec<String> = (0..sources.len())
+                        .map(|i| params.get(i).copied().unwrap_or("0").to_string())
+                        .collect();
+                    // GetVersionEx remplit la structure qu'on lui passe.
+                    if matches!(
+                        parsed.name.as_str(),
+                        "getversionexw" | "getversionexa" | "getversionex" | "rtlgetversion"
+                    ) {
+                        if let Some(addr) = sources
+                            .first()
+                            .and_then(|a| a.as_deref()?.parse::<u64>().ok())
+                        {
+                            SYSTEM_STRUCTS.with(|m| {
+                                let structs = &mut m.borrow_mut().1;
+                                let size = structs
+                                    .get(&addr)
+                                    .and_then(|f| f.first().cloned())
+                                    .unwrap_or_default();
+                                structs.insert(addr, os_version_info(&size));
+                            });
+                        }
+                        outs.clear();
+                        outs.resize(sources.len(), "0".into());
+                    }
+                    (outs, ret.to_string())
                 }
+            };
+            // Sorties : variables, et pile dans l'ordre inverse (le premier
+            // paramètre se retrouve au sommet, la valeur de retour au-dessus).
+            let mut stacked = Vec::new();
+            for (i, (_, dest)) in parsed.params.iter().enumerate() {
+                match dest {
+                    Some(CallDest::Var(n)) => done.vars.push((*n, outs[i].clone())),
+                    Some(CallDest::Stack) => stacked.push(outs[i].clone()),
+                    None => {}
+                }
+            }
+            push.extend(stacked.into_iter().rev());
+            match parsed.ret {
+                Some(CallDest::Var(n)) => done.vars.push((n, ret)),
+                Some(CallDest::Stack) => push.push(ret),
+                None => {}
             }
             if call.contains("?e") {
                 push.push("0".into());
@@ -2212,10 +2621,19 @@ fn plugin_call(
         }
         ("system", "alloc") => {
             take(stack, 1);
-            push.push("0".into());
+            let addr = SYSTEM_STRUCTS.with(|m| {
+                let (next, structs) = &mut *m.borrow_mut();
+                *next += 0x1000;
+                structs.insert(*next, Vec::new());
+                *next
+            });
+            push.push(addr.to_string());
         }
         ("system", "free") => {
-            take(stack, 1);
+            let addr = take(stack, 1).remove(0);
+            if let Ok(a) = addr.parse::<u64>() {
+                SYSTEM_STRUCTS.with(|m| m.borrow_mut().1.remove(&a));
+            }
         }
         // Pages personnalisées : rien n'est affiché en installation
         // automatique, chaque contrôle reçoit un identifiant.
@@ -2441,6 +2859,7 @@ mod tests {
                 uninstall_ids: Vec::new(),
                 skipped: Vec::new(),
                 fs_redirect_off: false,
+                files: HashMap::new(),
                 silent: false,
             };
             vm.string(0)
@@ -2508,6 +2927,106 @@ mod tests {
         let both = |key: &str| Some(if key.contains("Wow6432Node") { 32 } else { 64 });
         let view = key_in_view(k(npp), 0, true);
         assert_eq!(read_in_view(npp, &view, both), Some(32));
+    }
+
+    /// Tests d'environnement des installateurs Mozilla (x64.nsh, SSE2) :
+    /// sans réponse, Thunderbird refusait de s'installer (« nécessite
+    /// Windows 10 x64 … SSE2 »).
+    #[test]
+    fn system_call_tests_d_environnement() {
+        let call = |c: &str, stack: &mut Vec<String>| {
+            stack.push(c.to_string());
+            plugin_call("System.dll", "Call", stack, "fr", false).unwrap()
+        };
+        let mut stack = vec!["bas".to_string()];
+        call("kernel32::GetCurrentProcess()p.s", &mut stack);
+        assert_eq!(stack, vec!["bas", "-1"]);
+        let done = call("kernel32::IsWow64Process2(ps,*i.r0,*i.r1)i.s", &mut stack);
+        assert_eq!(
+            done.vars,
+            vec![(0, "332".to_string()), (1, "34404".to_string())]
+        );
+        assert_eq!(stack, vec!["bas", "1"]);
+        stack.pop();
+        call("kernel32::GetCurrentProcess()p.s", &mut stack);
+        call("kernel32::IsWow64Process(ps,*i0s)", &mut stack);
+        assert_eq!(stack, vec!["bas", "1"]);
+        stack.pop();
+        let done = call("kernel32::IsProcessorFeaturePresent(i 10)i .R7", &mut stack);
+        assert_eq!(done.vars, vec![(17, "1".to_string())]);
+        assert_eq!(stack, vec!["bas"]);
+        // Une fonction inconnue rend toujours 0.
+        let done = call("user32::GetSystemMetrics(i 80)i.r2", &mut stack);
+        assert_eq!(done.vars, vec![(2, "0".to_string())]);
+        assert_eq!(
+            parse_system_call("kernel32::GetVersionEx(p r1) i .s ? e").ret,
+            Some(CallDest::Stack)
+        );
+    }
+
+    /// WinVer.nsh (${AtLeastWin10}) : structure créée, passée à
+    /// GetVersionEx, puis relue champ par champ, le premier au sommet.
+    #[test]
+    fn system_call_structure_de_version() {
+        let mut vars = vec![String::new(); 20];
+        let mut stack = vec!["bas".to_string()];
+        let call = |c: &str, stack: &mut Vec<String>, vars: &mut Vec<String>| {
+            stack.push(c.to_string());
+            let done = plugin_call_with("System.dll", "Call", stack, "fr", false, vars).unwrap();
+            for (i, v) in done.vars {
+                vars[i as usize] = v;
+            }
+        };
+        call("*(&i284)p.r0", &mut stack, &mut vars);
+        assert_ne!(vars[0], "0");
+        let ptr = vars[0].clone();
+        call(&format!("*{ptr}(i 284)"), &mut stack, &mut vars);
+        call("kernel32::GetVersionEx(pr0)i.r3", &mut stack, &mut vars);
+        call(
+            &format!("*{ptr}(i.s,i.r1,i.r2,i.r3,i.s,&t128.s,&i2.s,&i2,&i2,&i1.s,&i1)"),
+            &mut stack,
+            &mut vars,
+        );
+        assert_eq!((&*vars[1], &*vars[2], &*vars[3]), ("10", "0", "19045"));
+        assert_eq!(stack, vec!["bas", "1", "0", "", "2", "284"]);
+    }
+
+    /// FileRead / FileReadUTF16LE / FileReadByte (journal relu par les
+    /// installeurs de Mozilla).
+    #[test]
+    fn lecture_de_fichier_par_ligne() {
+        let path = std::env::temp_dir().join(format!("winlux-nsis-lire-{}", std::process::id()));
+        std::fs::write(&path, b"un\r\ndeux").unwrap();
+        let mut f = std::fs::File::open(&path).unwrap();
+        assert_eq!(
+            read_nsis_line(&mut f, false, false, 1023).as_deref(),
+            Some("un\r\n")
+        );
+        assert_eq!(
+            read_nsis_line(&mut f, false, true, 1023).as_deref(),
+            Some("100")
+        );
+        assert_eq!(
+            read_nsis_line(&mut f, false, false, 2).as_deref(),
+            Some("eu")
+        );
+        assert_eq!(
+            read_nsis_line(&mut f, false, false, 1023).as_deref(),
+            Some("x")
+        );
+        assert_eq!(read_nsis_line(&mut f, false, false, 1023), None);
+        let wide: Vec<u8> = "é\nz".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&path, wide).unwrap();
+        let mut f = std::fs::File::open(&path).unwrap();
+        assert_eq!(
+            read_nsis_line(&mut f, true, false, 1023).as_deref(),
+            Some("é\n")
+        );
+        assert_eq!(
+            read_nsis_line(&mut f, true, true, 1023).as_deref(),
+            Some("122")
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

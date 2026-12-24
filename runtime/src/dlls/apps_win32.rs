@@ -2165,6 +2165,9 @@ pub fn user32_exports() -> Exports {
         "CharPrevExA" => fn char_prev_ex_a,
         "ChildWindowFromPointEx" => fn child_window_from_point_ex,
         "WindowFromPoint" => fn window_from_point,
+        // Winlux ne virtualise pas les PPP d'un programme : ses coordonnées
+        // sont déjà celles de l'écran (Learn, « WindowFromPhysicalPoint »).
+        "WindowFromPhysicalPoint" => fn window_from_point,
         "GetClassInfoW" => fn get_class_info_w,
         "LoadBitmapW" => fn load_bitmap_w,
         "LoadMenuW" => fn load_menu_w,
@@ -2815,7 +2818,18 @@ mod tests {
         unsafe extern "win64" fn once(_id: u32, _m: u32, _u: usize, _a: usize, _b: usize) {
             HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
-        let fils = || std::fs::read_dir("/proc/self/task").map_or(0, |d| d.count());
+        // Seuls les fils du minuteur comptent : les autres tests lancent les
+        // leurs en même temps (#1410). Le nom est tronqué à 15 octets.
+        let fils = || {
+            std::fs::read_dir("/proc/self/task").map_or(0, |d| {
+                d.filter_map(Result::ok)
+                    .filter(|t| {
+                        std::fs::read_to_string(t.path().join("comm"))
+                            .is_ok_and(|c| c.trim_end() == "winlux-mm-timer")
+                    })
+                    .count()
+            })
+        };
         let cb: TimeCallback = once;
         // Premier minuteur : démarre le fil partagé.
         unsafe { assert_ne!(time_set_event(1, 1, cb as usize, 0, 0), 0) };
@@ -2824,7 +2838,7 @@ mod tests {
         let mut ids = Vec::new();
         for _ in 0..200 {
             ids.push(unsafe { time_set_event(1, 1, cb as usize, 0, 0) });
-            assert!(fils() <= avant + 2, "un fil par minuteur");
+            assert!(fils() <= avant.max(1), "un fil par minuteur");
         }
         let t0 = std::time::Instant::now();
         while HITS.load(std::sync::atomic::Ordering::SeqCst) < 201 {

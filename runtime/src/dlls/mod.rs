@@ -928,6 +928,23 @@ fn builtins() -> &'static Vec<Builtin> {
                 exports: mfplat::exports(),
                 handle: 0,
             },
+            // Lecteur multimédia simple (MFPlay) : complété par lot_f_divers.
+            Builtin {
+                name: "mfplay",
+                exports: Exports::new(),
+                handle: 0,
+            },
+            // Boîtes OLE et HTTP Server API (LibreOffice) : lot_f_divers.
+            Builtin {
+                name: "oledlg",
+                exports: Exports::new(),
+                handle: 0,
+            },
+            Builtin {
+                name: "httpapi",
+                exports: Exports::new(),
+                handle: 0,
+            },
             // XmlLite (GIMP, libarchive) : lot_f_divers.
             Builtin {
                 name: "xmllite",

@@ -302,6 +302,14 @@ impl EventObject {
         if self.shared.get().is_none() {
             let w = crate::dlls::inherit::SharedWord::create(*local)?;
             let _ = self.shared.set(w);
+            // Les attentes locales en cours repartent sur la page partagée,
+            // comme pour les mutex et les sémaphores : sans ce réveil, un fil
+            // entré dans WaitForSingleObject(INFINITE) avant le partage
+            // dormait sur `changed` et ne voyait jamais le SetEvent de
+            // l'autre processus (processus GPU de Firefox et Thunderbird).
+            self.changed.notify_all();
+            drop(local);
+            wake_multi_waiters(self);
         }
         self.shared.get().map(|w| w.fd())
     }
@@ -1495,6 +1503,9 @@ pub(crate) struct PendingIo {
     h: usize,
     overlapped: usize,
     op: Arc<IoOperation>,
+    /// Port lié à `h` au début de l'opération : son paquet y arrive même si
+    /// le handle est fermé entre-temps, comme sous Windows.
+    completion: Option<(Arc<CompletionPort>, usize)>,
 }
 
 /// Début d'une E/S asynchrone sur `h` : `Internal` = STATUS_PENDING et
@@ -1530,7 +1541,15 @@ pub(crate) unsafe fn begin_overlapped(h: usize, overlapped: usize) -> Option<Pen
     if event != 0 {
         let _ = reset_event(event);
     }
-    Some(PendingIo { h, overlapped, op })
+    let completion = lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+        .get(&h)
+        .cloned();
+    Some(PendingIo {
+        h,
+        overlapped,
+        op,
+        completion,
+    })
 }
 
 impl PendingIo {
@@ -1552,7 +1571,14 @@ impl PendingIo {
             );
         }
         self.op.note_result(bytes, error);
-        signal_overlapped(self.h, self.overlapped, bytes, error, Some(&self.op));
+        signal_overlapped_to(
+            self.h,
+            self.overlapped,
+            bytes,
+            error,
+            Some(&self.op),
+            self.completion,
+        );
     }
     /// Le fil n'a pas pu partir : l'opération est oubliée.
     pub(crate) fn abandon(self) {
@@ -1587,6 +1613,19 @@ fn signal_overlapped(
     error: u32,
     op: Option<&IoOperation>,
 ) {
+    signal_overlapped_to(h, overlapped, bytes, error, op, None)
+}
+
+/// Comme `signal_overlapped`, le port pouvant être celui relevé au début de
+/// l'opération (`completion`) plutôt que celui lié à `h` maintenant.
+fn signal_overlapped_to(
+    h: usize,
+    overlapped: usize,
+    bytes: u32,
+    error: u32,
+    op: Option<&IoOperation>,
+    completion: Option<(Arc<CompletionPort>, usize)>,
+) {
     unsafe {
         let raw = ov_event(overlapped);
         if raw & !1 != 0 {
@@ -1599,9 +1638,11 @@ fn signal_overlapped(
             return;
         }
     }
-    let completion = lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
-        .get(&h)
-        .cloned();
+    let completion = completion.or_else(|| {
+        lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+            .get(&h)
+            .cloned()
+    });
     if let Some((port, key)) = completion {
         post_iocp(
             &port,
@@ -1612,6 +1653,16 @@ fn signal_overlapped(
                 error,
             },
         );
+    }
+}
+
+/// Marque annulées les E/S avec OVERLAPPED encore en cours sur `h`.
+fn cancel_pending_io_of(h: usize) {
+    let ops = lock(IO_OPERATIONS.get_or_init(|| Mutex::new(HashMap::new())));
+    for op in ops.values() {
+        if op.file_handle == h && !lock(&op.state).done {
+            op.cancelled.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -1957,8 +2008,14 @@ pub unsafe extern "win64" fn cancel_io_ex(h: usize, overlapped: *mut Overlapped)
         crate::process::set_last_error(6);
         return 0;
     }
+    // Les ReadDirectoryChangesW synchrones aussi, quand aucun OVERLAPPED
+    // précis n'est désigné (#565).
+    let mut cancelled = if overlapped.is_null() {
+        cancel_sync_dir_waits(h)
+    } else {
+        0
+    };
     let ops = lock(IO_OPERATIONS.get_or_init(|| Mutex::new(HashMap::new())));
-    let mut cancelled = 0;
     for (key, op) in ops.iter() {
         if op.file_handle == h
             && (overlapped.is_null() || *key == overlapped as usize)
@@ -3719,7 +3776,22 @@ pub unsafe extern "win64" fn move_file_ex_w(src: *const u16, dst: *const u16, fl
     move_file_ex_impl(&s.to_string_lossy(), &d.to_string_lossy(), flags)
 }
 
-pub extern "win64" fn exit_process(code: u32) -> ! {
+/// ExitProcess : la pile est d'abord réalignée sur 16 octets. Certains
+/// chargeurs de programmes compressés l'appellent avec une pile décalée ;
+/// le code Rust y range des registres XMM par movaps et la fin du programme
+/// devenait un plantage (Rufus 4.6 portable, #1059).
+#[unsafe(naked)]
+pub extern "win64" fn exit_process(_code: u32) -> ! {
+    core::arch::naked_asm!(
+        "and rsp, -16",
+        "sub rsp, 0x20",
+        "call {inner}",
+        "ud2",
+        inner = sym exit_process_aligned,
+    )
+}
+
+extern "win64" fn exit_process_aligned(code: u32) -> ! {
     flush_and_exit(code as i32)
 }
 pub extern "win64" fn get_command_line_a() -> usize {
@@ -3777,7 +3849,7 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
         if by_ordinal {
             let symbol = format!("#{}", name as usize);
             if let Some(a) = crate::dlls::lookup(dll, &symbol) {
-                return crate::thunks::api_trace(dll, &symbol, a);
+                return crate::thunks::api_export(dll, &symbol, a);
             }
             crate::thunks::api_trace_missing(dll, &symbol);
             crate::process::set_last_error(127);
@@ -3792,7 +3864,7 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
             crate::dlls::lookup(dll, &symbol)
         };
         return match found {
-            Some(a) => crate::thunks::api_trace(dll, &symbol, a),
+            Some(a) => crate::thunks::api_export(dll, &symbol, a),
             None => {
                 crate::trace!("GetProcAddress: {dll}!{symbol} non disponible");
                 crate::thunks::api_trace_missing(dll, &symbol);
@@ -8037,6 +8109,10 @@ pub extern "win64" fn close_handle(handle: usize) -> i32 {
         .remove(&handle)
         .is_some()
     {
+        // Fermer un handle annule ses E/S en attente : elles finissent sur
+        // ERROR_OPERATION_ABORTED, avec leur paquet au port. libuv ferme un
+        // tube puis attend cette fin avant de lâcher sa boucle (#430).
+        cancel_pending_io_of(handle);
         lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new()))).remove(&handle);
         lock(overlapped_handles()).remove(&handle);
         set_pipe_nowait(handle, false);
@@ -11479,9 +11555,55 @@ fn watcher_for(h: usize, subtree: bool, filter: u32) -> Result<SharedWatcher, u3
     Ok(shared)
 }
 
-/// Oublie le surveillant d'un handle fermé (appelé par CloseHandle).
+/// Oublie le surveillant d'un handle fermé (appelé par CloseHandle), et
+/// met fin aux ReadDirectoryChangesW synchrones en cours sur ce handle.
 pub(crate) fn forget_dir_watcher(h: usize) {
+    cancel_sync_dir_waits(h);
     lock(dir_watchers()).remove(&h);
+}
+
+type SyncDirWaits = Mutex<Vec<(usize, Arc<std::sync::atomic::AtomicBool>)>>;
+
+/// ReadDirectoryChangesW synchrones en cours : handle et drapeau
+/// d'annulation. L'appel s'inscrit dès son entrée, avant de créer son
+/// surveillant inotify, qui peut prendre longtemps sur un gros arbre : une
+/// annulation ou une fermeture arrivée entre-temps n'est pas perdue (#565).
+fn sync_dir_waits() -> &'static SyncDirWaits {
+    static WAITS: OnceLock<SyncDirWaits> = OnceLock::new();
+    WAITS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Annule les ReadDirectoryChangesW synchrones en cours sur `h` ; rend
+/// leur nombre. CancelIoEx(h, NULL) les annule comme sous Windows : Lite XL
+/// réveille ainsi le fil de sa surveillance de dossier (#565).
+fn cancel_sync_dir_waits(h: usize) -> usize {
+    let waits = lock(sync_dir_waits());
+    let mut n = 0;
+    for (handle, cancelled) in waits.iter() {
+        if *handle == h {
+            cancelled.store(true, Ordering::Release);
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Inscription d'un ReadDirectoryChangesW synchrone, retirée à sa fin.
+struct SyncDirWait(Arc<std::sync::atomic::AtomicBool>);
+impl SyncDirWait {
+    fn new(h: usize) -> Self {
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        lock(sync_dir_waits()).push((h, flag.clone()));
+        SyncDirWait(flag)
+    }
+    fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+impl Drop for SyncDirWait {
+    fn drop(&mut self) {
+        lock(sync_dir_waits()).retain(|(_, f)| !Arc::ptr_eq(f, &self.0));
+    }
 }
 
 // File d'APC par thread : routines d'achèvement (ReadDirectoryChangesW,
@@ -11626,6 +11748,7 @@ unsafe fn read_directory_changes(
         crate::process::set_last_error(87);
         return 0;
     }
+    let sync_wait = (ov == 0).then(|| SyncDirWait::new(h));
     let watcher = match watcher_for(h, subtree != 0, filter) {
         Ok(w) => w,
         Err(e) => {
@@ -11634,15 +11757,23 @@ unsafe fn read_directory_changes(
         }
     };
     if ov == 0 {
-        // Synchrone : attend le premier changement.
+        // Synchrone : attend le premier changement, jusqu'à CancelIoEx ou
+        // CloseHandle sur ce handle.
+        let sync_wait = sync_wait.expect("inscrit plus haut");
         loop {
-            let ready = lock(&watcher).wait(200);
-            if ready {
-                break;
-            }
-            if !lock(dir_watchers()).contains_key(&h) {
+            if sync_wait.cancelled() || !lock(dir_watchers()).contains_key(&h) {
+                // Fermé pendant la création du surveillant : ne pas le
+                // laisser inscrit sous un handle mort.
+                if sync_wait.cancelled()
+                    && !lock(HANDLES.get_or_init(|| Mutex::new(HashMap::new()))).contains_key(&h)
+                {
+                    lock(dir_watchers()).remove(&h);
+                }
                 crate::process::set_last_error(ERROR_OPERATION_ABORTED);
                 return 0;
+            }
+            if lock(&watcher).wait(200) {
+                break;
             }
         }
         let (n, error) = deliver_changes(&watcher, buf, len, extended);
@@ -13041,6 +13172,37 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::copy_keeping_write_time;
+
+    /// Événement partagé avec un autre processus pendant qu'un fil
+    /// l'attend déjà sans limite : le SetEvent de l'autre côté le réveille
+    /// (fournisseur de tampon distant de Firefox et Thunderbird).
+    #[test]
+    fn evenement_partage_pendant_une_attente_reveille_le_fil() {
+        use std::os::fd::FromRawFd;
+        let h = unsafe { super::create_event_w(0, 0, 0, std::ptr::null()) };
+        assert_ne!(h, 0);
+        let waiter = std::thread::spawn(move || super::wait_for_single_object(h, u32::MAX));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let (fd, manual) = super::share_event(h).expect("partage");
+        assert!(!manual);
+        // L'autre processus : sa propre projection de la page.
+        let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+        let other = crate::dlls::inherit::SharedWord::map(unsafe {
+            std::os::fd::OwnedFd::from_raw_fd(copy)
+        })
+        .expect("projection");
+        other.set(true);
+        other.wake();
+        let start = std::time::Instant::now();
+        while !waiter.is_finished() && start.elapsed() < std::time::Duration::from_secs(3) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(waiter.is_finished(), "le fil attend toujours");
+        assert_eq!(waiter.join().unwrap(), 0);
+        // Événement automatique : le signal a été consommé.
+        assert_eq!(other.get(), 0);
+        super::close_handle(h);
+    }
 
     /// Un fil créé hors de notre chemin hérite de la base GS (donc du TEB)
     /// de son créateur : son tid de propriétaire de mutex doit rester le sien.
@@ -15818,6 +15980,53 @@ mod surveillance_de_dossiers {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #565 : CancelIoEx(h, NULL) puis CloseHandle mettent fin à un
+    /// ReadDirectoryChangesW synchrone en cours sur un autre fil (Lite XL).
+    #[test]
+    fn synchrone_annule_par_cancelioex() {
+        crate::process::init_thread();
+        let dir = temp("annule");
+        let h = insert_file(File::open(&dir).unwrap());
+        let attente = |h: usize| {
+            std::thread::spawn(move || {
+                crate::process::init_thread();
+                let mut buffer = vec![0u8; 4096];
+                let mut bytes = 0u32;
+                let t = std::time::Instant::now();
+                let ok = unsafe {
+                    read_directory_changes_w(
+                        h,
+                        buffer.as_mut_ptr() as *mut c_void,
+                        4096,
+                        1,
+                        0x3,
+                        &mut bytes,
+                        0,
+                        0,
+                    )
+                };
+                (ok, crate::process::last_error(), t.elapsed())
+            })
+        };
+        let fil = attente(h);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(unsafe { cancel_io_ex(h, std::ptr::null_mut()) }, 1);
+        let (ok, err, duree) = fil.join().unwrap();
+        assert_eq!((ok, err), (0, ERROR_OPERATION_ABORTED));
+        assert!(duree < std::time::Duration::from_secs(2), "{duree:?}");
+        // Rien en cours : ERROR_NOT_FOUND, comme avant.
+        assert_eq!(unsafe { cancel_io_ex(h, std::ptr::null_mut()) }, 0);
+        assert_eq!(crate::process::last_error(), 1168);
+        // Fermeture pendant l'attente : fin de l'appel, rien ne reste inscrit.
+        let fil = attente(h);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(close_handle(h), 1);
+        let (ok, err, _) = fil.join().unwrap();
+        assert_eq!((ok, err), (0, ERROR_OPERATION_ABORTED));
+        assert!(!lock(dir_watchers()).contains_key(&h));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     static ROUTINE_BYTES: AtomicU32 = AtomicU32::new(0);
     extern "win64" fn routine(error: u32, bytes: u32, _ov: usize) {
         ROUTINE_BYTES.store(if error == 0 { bytes } else { u32::MAX }, Ordering::SeqCst);
@@ -16045,6 +16254,77 @@ mod tests_internal_avant_fin_2629 {
             lock(IO_OPERATIONS.get().unwrap()).remove(&key);
             close_handle(event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_fermeture_annule {
+    use super::*;
+
+    /// Attend un paquet sur `port` pendant 2 s : (erreur, OVERLAPPED).
+    fn packet(port: usize) -> Option<(u32, usize)> {
+        let (mut n, mut key, mut ov) = (0u32, 0usize, std::ptr::null_mut());
+        let ok = unsafe { get_queued_completion_status(port, &mut n, &mut key, &mut ov, 2000) };
+        if ov.is_null() {
+            return None;
+        }
+        Some((
+            if ok != 0 {
+                0
+            } else {
+                crate::process::last_error()
+            },
+            ov as usize,
+        ))
+    }
+
+    /// Fermer un handle annule ses E/S en attente : la lecture d'un tube dont
+    /// l'autre bout reste ouvert finit sur ERROR_OPERATION_ABORTED, et son
+    /// paquet arrive au port auquel le handle était lié.
+    #[test]
+    fn fermer_annule_la_lecture_en_attente() {
+        let _teb = crate::process::test_teb();
+        let (mut r, mut w) = (0usize, 0usize);
+        assert_eq!(
+            unsafe { create_pipe(&mut r, &mut w, std::ptr::null(), 0) },
+            1
+        );
+        mark_overlapped_handle(r);
+        let port = create_io_completion_port(r, 0, 5, 1);
+        assert_ne!(port, 0);
+        let mut ov: Overlapped = unsafe { std::mem::zeroed() };
+        let at = &mut ov as *mut Overlapped as usize;
+        let mut buf = [0u8; 16];
+        let rc = unsafe { read_file(r, buf.as_mut_ptr(), 16, std::ptr::null_mut(), at) };
+        assert_eq!((rc, crate::process::last_error()), (0, 997));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        close_handle(r);
+        assert_eq!(packet(port), Some((995, at)));
+        close_handle(w);
+        close_handle(port);
+    }
+
+    /// Un ConnectNamedPipe en attente, puis la fermeture du tube : le paquet
+    /// d'abandon arrive au port, même si la fermeture a délié le handle.
+    #[test]
+    fn fermer_un_tube_nomme_poste_la_fin_de_la_connexion() {
+        let _teb = crate::process::test_teb();
+        let name: Vec<u16> = format!("\\\\.\\pipe\\winlux-test-ferme-{}", std::process::id())
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let h = unsafe { create_named_pipe_w(name.as_ptr(), 3 | 0x4000_0000, 0, 1, 0, 0, 0, 0) };
+        assert_ne!(h, usize::MAX);
+        let port = create_io_completion_port(h, 0, 9, 1);
+        assert_ne!(port, 0);
+        let mut ov: Overlapped = unsafe { std::mem::zeroed() };
+        let at = &mut ov as *mut Overlapped as usize;
+        assert_eq!(connect_named_pipe(h, at), 0);
+        assert_eq!(crate::process::last_error(), 997);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        close_handle(h);
+        assert_eq!(packet(port), Some((995, at)));
+        close_handle(port);
     }
 }
 

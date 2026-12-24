@@ -89,6 +89,9 @@ demand_status() {
 # disparaissait jusqu'à la session suivante (#848). On attend qu'un nouveau
 # panneau tienne une seconde, sinon on en lance un.
 restart_panel() {
+    # Barre de Winlux (#799) : elle suit ses fichiers de réglages à chaud, il
+    # n'y a rien à relancer ; surtout pas un xfce4-panel en plus d'elle.
+    if have winlux-taskbar; then return 0; fi
     uid=$(id -u)
     # « xfce4-panel -r » envoyé à une barre qui n'a pas encore pris son nom
     # sur le bus ouvrait la même boîte D-Bus que --plugin-event (#42, #52) :
@@ -556,7 +559,7 @@ perform() {
             elif have amixer; then
                 case "$action" in volume-up) amixer set Master 5%+ ;; volume-down) amixer set Master 5%- ;; volume-set) amixer set Master "$level%" unmute ;; *) amixer set Master toggle ;; esac
             else echo 'Aucun mixeur audio installe.' >&2; return 1; fi ;;
-        keyboard-fr|keyboard-us|keyboard-de|keyboard-es|keyboard-gb|keyboard-it|keyboard-pt|keyboard-be)
+        keyboard-fr|keyboard-us|keyboard-de|keyboard-es|keyboard-gb|keyboard-it|keyboard-pt|keyboard-be|keyboard-br|keyboard-ch|keyboard-ca)
             layout=${action#keyboard-}
             have setxkbmap || { echo 'setxkbmap indisponible' >&2; return 1; }
             setxkbmap -layout "$layout" || return
@@ -670,8 +673,24 @@ perform() {
                 # barre classique ou flottante.
                 taskbar_conf=${XDG_CONFIG_HOME:-$HOME/.config}/winlux/taskbar.conf
                 if test "$(sed -n 's/^SEARCH=//p' "$taskbar_conf" 2>/dev/null | head -n 1)" = hidden; then search=; fi
-                floating=0
-                if test "$(sed -n 's/^STYLE=//p' "$taskbar_conf" 2>/dev/null | head -n 1)" = floating; then floating=1; fi
+                floating=0 statusbar=0
+                # Style « barre d'état en haut, dock en bas » : capsule flottante
+                # en bas (le dock) et panneau 2 sur toute la largeur en haut.
+                case "$(sed -n 's/^STYLE=//p' "$taskbar_conf" 2>/dev/null | head -n 1)" in
+                    floating) floating=1 ;;
+                    statusbar) floating=1 statusbar=1 ;;
+                esac
+                # Position de la barre (#110) : en bas (par défaut), en haut, ou
+                # verticale à gauche ou à droite. Verticale, elle est toujours
+                # classique (pas de capsule).
+                side=$(sed -n 's/^POSITION=//p' "$taskbar_conf" 2>/dev/null | head -n 1)
+                case "$side" in left|right) floating=0 statusbar=0 ;; top) statusbar=0 ;; *) side=bottom ;; esac
+                vertical=0
+                case "$side" in left|right) vertical=1 ;; esac
+                # Taille choisie dans Personnalisation, pour revenir d'une barre
+                # verticale, dont la largeur est fixe (76 px).
+                chosen=$(sed -n 's/.*"panel-size": *"\([0-9]*\)".*/\1/p' "${XDG_CONFIG_HOME:-$HOME/.config}/winlux/appearance.json" 2>/dev/null | head -n 1)
+                case "$chosen" in 32|40|48|56|64) ;; *) chosen= ;; esac
                 buttons="${search:+$search }${taskview:+$taskview }"
                 # Bloc de droite (#703) : réseau, son et batterie réunis dans le
                 # genmon 4 ; 5 et 6 ne restent que sur un compte pas encore
@@ -709,7 +728,7 @@ perform() {
                             fi
                         done
                     done
-                elif test "$alignment" = center; then
+                elif test "$alignment" = center && test "$vertical" = 0; then
                     ids="${widgets:+11 }3 13 1 ${buttons}2 8 46 ${assistant:+$assistant }${tray:+10 }${keyboard:+12 }$right"
                 else
                     # Même ordre qu'au centre (#920) : la bascule ne change que
@@ -722,13 +741,38 @@ perform() {
                 panels=$(xfconf-query -c xfce4-panel -p /panels 2>/dev/null | grep -E '^[0-9]+$' | tr '\n' ' ' || true)
                 status_current=
                 case " $panels" in *' 2 '*) status_current=$(xfconf-query -c xfce4-panel -p /panels/panel-2/plugin-ids 2>/dev/null | grep -E '^[0-9]+$' | tr '\n' ' ' || true) ;; esac
+                # Coin de la zone de notification (#110) : en bas à droite (p=4),
+                # en haut à droite (p=2) avec la barre en haut. Passer de l'un à
+                # l'autre ne change pas l'ordre des greffons : déplacé ici, à chaud.
+                # Barre d'état en haut : toute la largeur (p=6), 40 px : l'heure et la date
+                # tiennent sur deux lignes dans la capsule (marges comprises).
+                corner='p=4;x=0;y=0' strip=1 strip_adjust=true
+                strip_size=$(xfconf-query -c xfce4-panel -p /panels/panel-1/size 2>/dev/null || echo 40)
+                test "$strip_size" != 76 || strip_size=${chosen:-40}
+                test "$side" != top || corner='p=2;x=0;y=0'
+                if test "$statusbar" = 1; then corner='p=6;x=0;y=0' strip=100 strip_adjust=false strip_size=40; fi
+                strip_specs="position:string:$corner length:uint:$strip length-adjust:bool:$strip_adjust size:uint:$strip_size"
+                if test -n "$status_ids" && test -n "$status_current"; then
+                    for spec in $strip_specs; do
+                        property=${spec%%:*}; rest=${spec#*:}; setting=${rest#*:}
+                        if test "$(xfconf-query -c xfce4-panel -p "/panels/panel-2/$property" 2>/dev/null)" != "$setting"; then
+                            xfconf-query -c xfce4-panel -p "/panels/panel-2/$property" -s "$setting" || return
+                        fi
+                    done
+                fi
+                # Barre d'état : le séparateur de tête (40) pousse l'état à droite.
+                if test -n "$status_ids"; then
+                    spread_status=false
+                    test "$statusbar" = 0 || spread_status=true
+                    if test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-40/expand 2>/dev/null)" != "$spread_status"; then
+                        xfconf-query -c xfce4-panel -p /plugins/plugin-40/expand -s "$spread_status" || return
+                    fi
+                fi
                 if test "$current" != "$ids " || test "$status_current" != "${status_ids:+$status_ids }"; then
                     if test -n "$status_ids"; then
                         # Panneau 2 : longueur ajustée à son contenu, ancré en bas
                         # à droite (p=4), même hauteur que la barre.
-                        size=$(xfconf-query -c xfce4-panel -p /panels/panel-1/size 2>/dev/null || echo 40)
-                        for spec in "position:string:p=4;x=0;y=0" "position-locked:bool:true" "length:uint:1" \
-                            "length-adjust:bool:true" "size:uint:$size" "nrows:uint:1" "mode:uint:0"; do
+                        for spec in $strip_specs "position-locked:bool:true" "nrows:uint:1" "mode:uint:0"; do
                             property=${spec%%:*}; rest=${spec#*:}; kind=${rest%%:*}; setting=${rest#*:}
                             xfconf-query -c xfce4-panel -p "/panels/panel-2/$property" -s "$setting" 2>/dev/null ||
                                 xfconf-query -c xfce4-panel -p "/panels/panel-2/$property" -n -t "$kind" -s "$setting" || return
@@ -786,19 +830,69 @@ perform() {
                 # Longueur et ancrage de la barre : capsule à la longueur de son
                 # contenu (au centre, ou en bas à gauche) en flottant, toute la
                 # largeur sinon. Réécrits seulement s'ils changent.
-                if test "$floating" = 1; then
+                mode=0
+                if test "$floating" = 1 && test "$side" = top; then
+                    # Capsule en haut (#110) : au centre (p=9) ou en haut à gauche (p=6).
+                    length=1 adjust=true position='p=9;x=0;y=0'
+                    test "$alignment" = center || position='p=6;x=0;y=0'
+                elif test "$floating" = 1; then
                     length=1 adjust=true position='p=10;x=0;y=0'
                     test "$alignment" = center || position='p=8;x=0;y=0'
+                elif test "$side" = top; then
+                    # Barre classique en haut de l'écran (#110), sur toute la largeur.
+                    length=100 adjust=false position='p=6;x=0;y=0'
+                elif test "$vertical" = 1; then
+                    # Barre verticale (#110) : mode « barre de bureau » (2), sur
+                    # toute la hauteur, à gauche (p=5) ou à droite (p=1).
+                    length=100 adjust=false mode=2 position='p=5;x=0;y=0'
+                    test "$side" = left || position='p=1;x=0;y=0'
                 else
                     length=100 adjust=false position='p=10;x=0;y=0'
                 fi
-                for spec in "length:uint:$length" "length-adjust:bool:$adjust" "position:string:$position"; do
+                # Épaisseur : verticale, largeur fixe où l'heure et la date
+                # tiennent en entier, la taille choisie allant aux icônes ; en
+                # bas, la taille choisie (appearance.json) et des icônes à la
+                # taille de la barre (0).
+                if test "$vertical" = 1; then
+                    thickness=76
+                    case "${chosen:-40}" in 32) icons=24 ;; 48) icons=32 ;; 56) icons=36 ;; 64) icons=40 ;; *) icons=28 ;; esac
+                else
+                    thickness=$(xfconf-query -c xfce4-panel -p /panels/panel-1/size 2>/dev/null || true)
+                    # Retour de la barre verticale : sa largeur fixe ne reste pas.
+                    case "$thickness" in ''|76) thickness=${chosen:-40} ;; esac
+                    icons=0
+                fi
+                for spec in "length:uint:$length" "length-adjust:bool:$adjust" "position:string:$position" "mode:uint:$mode" \
+                    "size:uint:$thickness" "icon-size:uint:$icons"; do
                     property=${spec%%:*}; rest=${spec#*:}; kind=${rest%%:*}; setting=${rest#*:}
                     if test "$(xfconf-query -c xfce4-panel -p "/panels/panel-1/$property" 2>/dev/null || true)" != "$setting"; then
                         xfconf-query -c xfce4-panel -p "/panels/panel-1/$property" -s "$setting" 2>/dev/null ||
                             xfconf-query -c xfce4-panel -p "/panels/panel-1/$property" -n -t "$kind" -s "$setting" || return
                     fi
                 done
+                # Barre masquée (AUTOHIDE=on) : elle se cache et revient quand le
+                # pointeur touche son bord (2 = toujours). La barre d'état en
+                # haut reste visible : seul le dock se cache.
+                hide=0
+                test "$(sed -n 's/^AUTOHIDE=//p' "$taskbar_conf" 2>/dev/null | head -n 1)" != on || hide=2
+                hide_status=$hide
+                test "$statusbar" = 0 || hide_status=0
+                for spec in "1:$hide" "2:$hide_status"; do
+                    number=${spec%%:*} setting=${spec#*:}
+                    case " $(xfconf-query -c xfce4-panel -p /panels 2>/dev/null | grep -E '^[0-9]+$' | tr '\n' ' ') " in *" $number "*) ;; *) continue ;; esac
+                    if test "$(xfconf-query -c xfce4-panel -p "/panels/panel-$number/autohide-behavior" 2>/dev/null || echo 0)" != "$setting"; then
+                        xfconf-query -c xfce4-panel -p "/panels/panel-$number/autohide-behavior" -s "$setting" 2>/dev/null ||
+                            xfconf-query -c xfce4-panel -p "/panels/panel-$number/autohide-behavior" -n -t uint -s "$setting" || return
+                    fi
+                done
+                # Noms des fenêtres (LABELS=on) : le titre à côté de l'icône.
+                labels=false
+                test "$(sed -n 's/^LABELS=//p' "$taskbar_conf" 2>/dev/null | head -n 1)" != on || labels=true
+                if test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-2 2>/dev/null)" = tasklist &&
+                    test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-2/show-labels 2>/dev/null || echo false)" != "$labels"; then
+                    xfconf-query -c xfce4-panel -p /plugins/plugin-2/show-labels -s "$labels" 2>/dev/null ||
+                        xfconf-query -c xfce4-panel -p /plugins/plugin-2/show-labels -n -t bool -s "$labels" || return
+                fi
             fi
             # Windows + X s'ouvre au-dessus du bouton Démarrer, pas sous le
             # pointeur : position réécrite dans le rc.xml du compte.
