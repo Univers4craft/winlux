@@ -65,6 +65,95 @@ unsafe extern "win64" fn EnumSystemLocalesW(cb: usize, _flags: u32) -> i32 {
     }
     1
 }
+/// EnumUILanguagesW / A (Learn, winnls.h) : une seule langue d'interface,
+/// celle de la session, en nom (« fr-FR », MUI_LANGUAGE_NAME) ou en LANGID
+/// hexadécimal (« 040C », MUI_LANGUAGE_ID). Rufus l'appelle au démarrage
+/// (#1059).
+fn ui_language(flags: u32) -> String {
+    const MUI_LANGUAGE_NAME: u32 = 0x8;
+    let l = crate::intl::locale::current();
+    if flags & MUI_LANGUAGE_NAME != 0 {
+        l.name.to_string()
+    } else {
+        format!("{:04X}", l.lcid & 0xFFFF)
+    }
+}
+unsafe extern "win64" fn EnumUILanguagesW(cb: usize, flags: u32, param: isize) -> i32 {
+    if cb == 0 {
+        set_error(87);
+        return 0;
+    }
+    let f: extern "win64" fn(*const u16, isize) -> i32 = std::mem::transmute(cb);
+    let w: Vec<u16> = ui_language(flags).encode_utf16().chain([0]).collect();
+    f(w.as_ptr(), param);
+    1
+}
+unsafe extern "win64" fn EnumUILanguagesA(cb: usize, flags: u32, param: isize) -> i32 {
+    if cb == 0 {
+        set_error(87);
+        return 0;
+    }
+    let f: extern "win64" fn(*const u8, isize) -> i32 = std::mem::transmute(cb);
+    let c = format!("{}\0", ui_language(flags));
+    f(c.as_ptr(), param);
+    1
+}
+/// GetVolumeInformationByHandleW : les fichiers ouverts sont sur des
+/// systèmes de fichiers Linux, sans numéro de série ni nom de volume
+/// Windows à donner (ERROR_NOT_SUPPORTED) (#1059).
+extern "win64" fn GetVolumeInformationByHandleW() -> i32 {
+    set_error(50);
+    0
+}
+/// CryptHashCertificate (Learn, wincrypt.h) : condensat des octets donnés,
+/// SHA-1 par défaut (Algid 0) (#1059, Rufus).
+unsafe extern "win64" fn CryptHashCertificate(
+    _prov: usize,
+    algid: u32,
+    _flags: u32,
+    data: *const u8,
+    len: u32,
+    out: *mut u8,
+    out_len: *mut u32,
+) -> i32 {
+    const NTE_BAD_ALGID: u32 = 0x8009_0008;
+    let name = match algid {
+        0 | 0x8004 => c"SHA1",
+        0x8003 => c"MD5",
+        0x800c => c"SHA256",
+        0x800d => c"SHA384",
+        0x800e => c"SHA512",
+        _ => {
+            set_error(NTE_BAD_ALGID);
+            return 0;
+        }
+    };
+    if out_len.is_null() {
+        set_error(87);
+        return 0;
+    }
+    let input = if data.is_null() || len == 0 {
+        &[][..]
+    } else {
+        std::slice::from_raw_parts(data, len as usize)
+    };
+    let Some(h) = crate::dlls::hostssl::digest(name, input) else {
+        set_error(NTE_BAD_ALGID);
+        return 0;
+    };
+    if out.is_null() {
+        *out_len = h.len() as u32;
+        return 1;
+    }
+    if (*out_len as usize) < h.len() {
+        *out_len = h.len() as u32;
+        set_error(234); // ERROR_MORE_DATA
+        return 0;
+    }
+    std::ptr::copy_nonoverlapping(h.as_ptr(), out, h.len());
+    *out_len = h.len() as u32;
+    1
+}
 /// Identifiant du thread d'un handle : le thread courant pour le
 /// pseudo-handle, sinon celui qu'enregistre kernel32.
 extern "win64" fn GetThreadId(h: usize) -> u32 {
@@ -413,6 +502,8 @@ pub fn kernel32_exports() -> Exports {
     crate::exports! {
         "CompareFileTime" => fn CompareFileTime,
         "EnumSystemLocalesA" => fn EnumSystemLocalesA, "EnumSystemLocalesW" => fn EnumSystemLocalesW,
+        "EnumUILanguagesA" => fn EnumUILanguagesA, "EnumUILanguagesW" => fn EnumUILanguagesW,
+        "GetVolumeInformationByHandleW" => fn GetVolumeInformationByHandleW,
         "GetThreadId" => fn GetThreadId,
         "K32EnumProcessModulesEx" => fn K32EnumProcessModulesEx, "EnumProcessModulesEx" => fn K32EnumProcessModulesEx,
         "Module32FirstW" => fn Module32FirstW, "Module32NextW" => fn Module32FirstW,
@@ -681,6 +772,32 @@ unsafe extern "win64" fn wvsprintfW(dst: *mut u16, fmt: *const u16, va: *const u
     *dst.add(w.len()) = 0;
     w.len() as i32
 }
+/// OpenIcon (Learn, winuser.h) : rend sa taille et sa place à une fenêtre
+/// réduite, puis l'active ; Everything s'en sert pour se montrer (#441).
+unsafe extern "win64" fn OpenIcon(hwnd: usize) -> i32 {
+    if crate::dlls::user32::is_window(hwnd) == 0 {
+        set_error(1400); // ERROR_INVALID_WINDOW_HANDLE
+        return 0;
+    }
+    crate::dlls::user32::show_window(hwnd, 9); // SW_RESTORE
+    1
+}
+/// GetDCOrgEx (Learn, wingdi.h) : origine finale de traduction du DC, en
+/// coordonnées écran : le coin de la zone client pour le DC d'une fenêtre,
+/// (0, 0) pour un DC mémoire ou d'écran (#441).
+unsafe extern "win64" fn GetDCOrgEx(hdc: usize, out: *mut crate::dlls::gui::Point) -> i32 {
+    if hdc == 0 || out.is_null() {
+        set_error(87);
+        return 0;
+    }
+    let mut origin = crate::dlls::gui::Point { x: 0, y: 0 };
+    let hwnd = crate::dlls::gui::window_from_dc(hdc);
+    if hwnd != 0 {
+        crate::dlls::user32::client_to_screen(hwnd, &mut origin);
+    }
+    *out = origin;
+    1
+}
 extern "win64" fn GetShellWindow() -> usize {
     crate::dlls::user32::get_desktop_window()
 }
@@ -718,6 +835,7 @@ pub fn user32_exports() -> Exports {
         "GetWindowRgn" => fn zero, "GetWindowRgnBox" => fn zero,
         "wvsprintfA" => fn wvsprintfA, "wvsprintfW" => fn wvsprintfW,
         "GetShellWindow" => fn GetShellWindow, "WindowFromDC" => fn WindowFromDC,
+        "OpenIcon" => fn OpenIcon,
     }
 }
 
@@ -729,6 +847,7 @@ pub fn gdi32_exports() -> Exports {
     crate::exports! {
         "GetDeviceGammaRamp" => fn gamma_unsupported, "SetDeviceGammaRamp" => fn gamma_unsupported,
         "GetICMProfileW" => fn gamma_unsupported, "GetICMProfileA" => fn gamma_unsupported,
+        "GetDCOrgEx" => fn GetDCOrgEx,
     }
 }
 
@@ -1420,6 +1539,7 @@ extern "win64" fn null_ptr() -> usize {
 pub fn crypt32_exports() -> Exports {
     crate::exports! {
         "CertAddCertificateContextToStore" => fn ok1,
+        "CryptHashCertificate" => fn CryptHashCertificate,
         "CertCreateCertificateChainEngine" => fn crypt_not_found,
         "CertFindExtension" => fn null_ptr,
         "CertFreeCRLContext" => fn ok1, "CertFreeCTLContext" => fn ok1,
@@ -2007,5 +2127,41 @@ mod tests {
         assert_eq!(recs[0].name, "_s._udp.x");
         assert_eq!(recs[0].ty, 33);
         assert_eq!(dns_name(&m, recs[0].rdata_off + 6).unwrap().0, "h.x");
+    }
+}
+
+#[cfg(test)]
+mod rufus_tests {
+    use super::*;
+
+    extern "win64" fn noter(name: *const u16, param: isize) -> i32 {
+        let out = unsafe { &mut *(param as *mut String) };
+        let mut n = 0;
+        while unsafe { *name.add(n) } != 0 {
+            n += 1;
+        }
+        *out = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(name, n) });
+        1
+    }
+
+    /// #1059 : langue d'interface en LANGID puis en nom,
+    /// condensat SHA-1 par défaut (la liste de périphériques vient de devnodes).
+    #[test]
+    fn fonctions_de_rufus() {
+        let mut got = String::new();
+        let p = &mut got as *mut String as isize;
+        assert_eq!(unsafe { EnumUILanguagesW(noter as usize, 0, p) }, 1);
+        assert_eq!(got.len(), 4);
+        assert!(got.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(unsafe { EnumUILanguagesW(noter as usize, 0x8, p) }, 1);
+        assert_eq!(got, crate::intl::locale::current().name);
+        let mut n = 0u32;
+        assert_eq!(
+            unsafe {
+                CryptHashCertificate(0, 0, 0, b"abc".as_ptr(), 3, std::ptr::null_mut(), &mut n)
+            },
+            1
+        );
+        assert_eq!(n, 20);
     }
 }

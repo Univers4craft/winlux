@@ -359,3 +359,99 @@ pub extern "win64" fn interlocked_compare_exchange(p: u32, xchg: i32, cmp: i32) 
         Ok(v) | Err(v) => v,
     }
 }
+
+/// Copies 64 bits des PROC_THREAD_ATTRIBUTE_HANDLE_LIST x86, par liste
+/// d'attributs : elles doivent vivre jusqu'à CreateProcess.
+static HANDLE_LISTS: std::sync::Mutex<Vec<(u32, Vec<usize>)>> = std::sync::Mutex::new(Vec::new());
+
+/// `UpdateProcThreadAttribute` d'un programme x86. Pour
+/// PROC_THREAD_ATTRIBUTE_HANDLE_LIST, la valeur est un tableau de HANDLE
+/// de 4 octets (`size` = 4 × n) : la liste de Winlux attend des handles de
+/// 8 octets. Le tableau est recopié élargi ; lu tel quel, le processus
+/// enfant (service réseau du moteur Chromium du lanceur Minecraft)
+/// n'héritait que de la moitié des handles, mal formés, et sa mémoire
+/// partagée lui restait inconnue.
+pub extern "win64" fn update_proc_thread_attribute(
+    list: u32,
+    flags: u32,
+    attr: u32,
+    value: u32,
+    size: u32,
+    prev: u32,
+    ret: u32,
+) -> u32 {
+    use crate::dlls::kernel32_node as node;
+    let (value, size) = if attr as usize == node::PROC_THREAD_ATTRIBUTE_HANDLE_LIST
+        && value != 0
+        && size.is_multiple_of(4)
+        && size <= 4 * 4096
+    {
+        let wide: Vec<usize> = (0..size as usize / 4)
+            .map(|i| widen(unsafe { get(value as usize, 4 * i) }))
+            .collect();
+        let at = wide.as_ptr() as usize;
+        let n = wide.len();
+        let mut lists = HANDLE_LISTS.lock().unwrap_or_else(|e| e.into_inner());
+        lists.retain(|(l, _)| *l != list);
+        lists.push((list, wide));
+        (at, n * 8)
+    } else {
+        (value as usize, size as usize)
+    };
+    let _ = (prev, ret);
+    unsafe {
+        node::UpdateProcThreadAttribute(list as usize, flags, attr as usize, value, size, 0, 0)
+            as u32
+    }
+}
+
+/// `DeleteProcThreadAttributeList` : libère la copie élargie.
+pub extern "win64" fn delete_proc_thread_attribute_list(list: u32) {
+    HANDLE_LISTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(l, _)| *l != list);
+    unsafe { crate::dlls::kernel32_node::DeleteProcThreadAttributeList(list as usize) }
+}
+
+#[cfg(test)]
+mod tests_attributs {
+    use super::*;
+    use crate::dlls::kernel32_node as node;
+
+    #[test]
+    fn liste_de_handles_x86_elargie() {
+        let mem = super::super::alloc_low(4096, false);
+        unsafe {
+            let mut size = 4096usize;
+            assert_eq!(
+                node::InitializeProcThreadAttributeList(mem as *mut u8, 2, 0, &mut size),
+                1
+            );
+            // Trois HANDLE x86 à +2048, dont un pseudo-handle étendu.
+            for (i, h) in [0x10384u32, 0x2a8, 0xffff_fffe].into_iter().enumerate() {
+                put(mem + 2048, 4 * i, h);
+            }
+            let r = update_proc_thread_attribute(
+                mem as u32,
+                0,
+                node::PROC_THREAD_ATTRIBUTE_HANDLE_LIST as u32,
+                (mem + 2048) as u32,
+                12,
+                0,
+                0,
+            );
+            assert_eq!(r, 1);
+            assert_eq!(
+                node::attribute_handle_list(mem),
+                Some(vec![0x10384, 0x2a8, usize::MAX - 1])
+            );
+            delete_proc_thread_attribute_list(mem as u32);
+        }
+        assert!(HANDLE_LISTS
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(l, _)| *l != mem as u32));
+    }
+}

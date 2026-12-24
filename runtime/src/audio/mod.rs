@@ -167,6 +167,9 @@ fn stream_gain() -> f32 {
 
 /// Prépare le thread courant à appeler du code Windows (TEB, TLS des DLL).
 /// À appeler avant un rappel vers le programme depuis un thread audio.
+/// Un thread du programme (rappel MOM_OPEN envoyé pendant midiStreamOpen)
+/// garde son TEB : en recevoir un neuf effaçait ses valeurs TlsSetValue,
+/// et Qt prenait le thread principal pour un thread inconnu (#568).
 pub fn ensure_windows_thread() {
     thread_local! {
         static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -174,6 +177,9 @@ pub fn ensure_windows_thread() {
     READY.with(|r| {
         if !r.get() {
             r.set(true);
+            if crate::process::teb() != 0 {
+                return;
+            }
             crate::process::thread_attach_current();
         }
     });
@@ -473,6 +479,20 @@ pub fn self_test() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thread_windows_garde_son_teb_568() {
+        std::thread::spawn(|| {
+            let _teb = crate::process::test_teb();
+            let before = crate::process::teb();
+            assert!(crate::process::set_tls_value(3, 0x5a5a));
+            ensure_windows_thread();
+            assert_eq!(crate::process::teb(), before);
+            assert_eq!(crate::process::tls_value(3), Some(0x5a5a));
+        })
+        .join()
+        .unwrap();
+    }
 
     struct Tone {
         left: AtomicU32,
