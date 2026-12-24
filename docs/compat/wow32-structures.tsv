@@ -146,6 +146,11 @@ dxgi.rs	DxgiFactoryVTable	x86	objet COM : passerelles x86 tirées des signatures
 dxgi.rs	DxgiSwapChain	x86	objet COM : passerelles x86 tirées des signatures (dx11_x86.rs) ; d3d1132.c
 dxgi.rs	DxgiSwapChainDesc	x86	60 octets en x86 (HWND), converti par dx11_x86::swap_desc_in/out ; d3d1132.c n° 27-35
 dxgi.rs	DxgiSwapChainVTable	x86	objet COM : passerelles x86 tirées des signatures (dx11_x86.rs) ; d3d1132.c
+dxgi_output.rs	Duplication	a-verifier	
+dxgi_output.rs	DuplicationVTable	a-verifier	
+dxgi_output.rs	DxgiOutput	a-verifier	
+dxgi_output.rs	DxgiOutputDesc	a-verifier	
+dxgi_output.rs	DxgiOutputVTable	a-verifier	
 dxva2.rs	BufferDesc	a-verifier	
 dxva2.rs	Obj	a-verifier	
 electron_win32.rs	Header	interne	test unitaire : HSTRING bâti par le programme (C++/WinRT, windows-rs), lu à la taille de pointeur du programme (#1712)
