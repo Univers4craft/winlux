@@ -1602,7 +1602,7 @@ Journal : /run/winlux/xorg-secours" ;;
         # Clavier et pavé tactile appliqués pendant que le bureau se dessine
         # (le pavé seul prenait plusieurs secondes avant le fond d'écran).
         keyboard_layout=$(/bin/busybox sed -n 's/^XKB_LAYOUT=//p' /etc/winlux/input.conf 2>/dev/null)
-        case "$keyboard_layout" in fr|us|de|es|gb|it|pt|be) DISPLAY=:0 /usr/bin/setxkbmap "$keyboard_layout" >/dev/null 2>&1 & ;; esac
+        case "$keyboard_layout" in fr|us|de|es|gb|it|pt|be|br|ch|ca) DISPLAY=:0 /usr/bin/setxkbmap "$keyboard_layout" >/dev/null 2>&1 & ;; esac
         # Pavé tactile : toucher-clic, deux doigts, défilement naturel, vitesse.
         DISPLAY=:0 /usr/bin/winlux-touchpad apply >/dev/null 2>&1 &
         echo "WINLUX_DESKTOP_READY pid=$desktop_pid"
