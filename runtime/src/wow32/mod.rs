@@ -59,6 +59,7 @@ mod layout;
 mod ntreg;
 mod opengl;
 mod seh;
+mod sspi;
 mod user;
 mod vulkan;
 mod wow64;
@@ -1760,6 +1761,7 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
                 .or_else(|| comdlg::override_for(&n, func))
                 .or_else(|| comctl::override_for(&n, func))
                 .or_else(|| vulkan::override_for(&n, func))
+                .or_else(|| sspi::override_for(&n, func))
                 .or_else(|| opengl::override_for(&n, func))
         }? {
             crt::Override::Data(addr) => return Some(addr),
