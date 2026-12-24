@@ -443,9 +443,7 @@ fn run_program(program: &str, args: &str) -> i32 {
             c.arg(p).args(&argv);
             c.env(
                 "WINLUX_COMMAND_LINE",
-                format!("{program} {}", args.trim_start())
-                    .trim_end()
-                    .to_string(),
+                format!("{program} {}", args.trim_start()).trim_end(),
             );
             c
         }
