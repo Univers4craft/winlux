@@ -174,16 +174,107 @@ fn extra() -> &'static Mutex<Vec<FaceInfo>> {
 }
 
 fn system_faces() -> &'static Vec<FaceInfo> {
-    static S: OnceLock<Vec<FaceInfo>> = OnceLock::new();
+    &system().0
+}
+
+/// Faces du système (alias Windows compris) et paires (police Windows
+/// absente, remplaçante libre) que ces alias représentent.
+#[allow(clippy::type_complexity)]
+fn system() -> &'static (Vec<FaceInfo>, Vec<(&'static str, &'static str)>) {
+    static S: OnceLock<(Vec<FaceInfo>, Vec<(&'static str, &'static str)>)> = OnceLock::new();
     S.get_or_init(|| {
-        with_windows_families(
-            super::gdi32_fonts::all_faces()
-                .iter()
-                .filter(|f| !f.cff)
-                .map(info)
-                .collect(),
-        )
+        let real: Vec<FaceInfo> = super::gdi32_fonts::all_faces()
+            .iter()
+            .filter(|f| !f.cff)
+            .map(info)
+            .collect();
+        let pairs = alias_pairs(&real);
+        (with_windows_families(real), pairs)
     })
+}
+
+/// (police Windows absente, remplaçante présente) pour chaque police de
+/// WINDOWS_FAMILIES que la collection sert sous son nom.
+fn alias_pairs(real: &[FaceInfo]) -> Vec<(&'static str, &'static str)> {
+    let has = |n: &str| real.iter().any(|f| f.family.eq_ignore_ascii_case(n));
+    super::gdi32_fonts::WINDOWS_FAMILIES
+        .iter()
+        .filter(|name| !has(name))
+        .filter_map(|name| {
+            substitutes(name)
+                .iter()
+                .find(|s| has(s))
+                .map(|s| (*name, *s))
+        })
+        .collect()
+}
+
+/// Noms des polices Windows que la famille `family` (ou la remplaçante
+/// derrière l'alias `family`) représente.
+fn windows_names_of(pairs: &[(&'static str, &'static str)], family: &str) -> Vec<&'static str> {
+    let sub = pairs
+        .iter()
+        .find(|(w, _)| w.eq_ignore_ascii_case(family))
+        .map_or(family, |(_, s)| *s);
+    pairs
+        .iter()
+        .filter(|(_, s)| s.eq_ignore_ascii_case(sub))
+        .map(|(w, _)| *w)
+        .collect()
+}
+
+/// Table « name » où la remplaçante porte aussi, en noms de famille
+/// (nameID 1, Windows, Unicode BMP, anglais) ajoutés à la fin, les noms des
+/// polices Windows qu'elle sert. Un moteur de page qui demande « Consolas »
+/// vérifie que la police obtenue porte bien ce nom, en lisant cette table,
+/// et l'écarte sinon (#746). `None` : table illisible, rien à ajouter.
+fn name_table_with(table: &[u8], names: &[&str]) -> Option<Vec<u8>> {
+    let u16_at = |o: usize| -> Option<u16> {
+        Some(u16::from_be_bytes([*table.get(o)?, *table.get(o + 1)?]))
+    };
+    if names.is_empty() {
+        return None;
+    }
+    let format = u16_at(0)?;
+    let count = u16_at(2)? as usize;
+    let storage = u16_at(4)? as usize;
+    let records_end = 6 + 12 * count;
+    // Format 1 : étiquettes de langue après les enregistrements.
+    let tags_end = if format == 1 {
+        records_end + 2 + 4 * u16_at(records_end)? as usize
+    } else {
+        records_end
+    };
+    if format > 1 || tags_end > storage || storage > table.len() {
+        return None;
+    }
+    let old_strings = &table[storage..];
+    let new_count = count + names.len();
+    if new_count > u16::MAX as usize {
+        return None;
+    }
+    let new_storage = 6 + 12 * new_count + (tags_end - records_end);
+    let mut strings = old_strings.to_vec();
+    let mut extra = Vec::new();
+    for name in names {
+        let bytes: Vec<u8> = name.encode_utf16().flat_map(|c| c.to_be_bytes()).collect();
+        if strings.len() + bytes.len() > u16::MAX as usize {
+            return None;
+        }
+        for v in [3u16, 1, 0x0409, 1, bytes.len() as u16, strings.len() as u16] {
+            extra.extend(v.to_be_bytes());
+        }
+        strings.extend(bytes);
+    }
+    let mut out = Vec::with_capacity(new_storage + strings.len());
+    out.extend(format.to_be_bytes());
+    out.extend((new_count as u16).to_be_bytes());
+    out.extend((new_storage as u16).to_be_bytes());
+    out.extend(&table[6..records_end]);
+    out.extend(extra);
+    out.extend(&table[records_end..tags_end]);
+    out.extend(strings);
+    Some(out)
 }
 
 /// Les polices Windows absentes (Segoe UI, Arial…) sont aussi des familles
@@ -193,15 +284,8 @@ fn system_faces() -> &'static Vec<FaceInfo> {
 /// ainsi la police d'interface que NONCLIENTMETRICS annonce, au lieu de se
 /// rabattre sur une famille sans rapport (#3078).
 fn with_windows_families(real: Vec<FaceInfo>) -> Vec<FaceInfo> {
-    let has = |n: &str| real.iter().any(|f| f.family.eq_ignore_ascii_case(n));
     let mut out = real.clone();
-    for name in super::gdi32_fonts::WINDOWS_FAMILIES {
-        if has(name) {
-            continue;
-        }
-        let Some(sub) = substitutes(name).iter().find(|s| has(s)) else {
-            continue;
-        };
+    for (name, sub) in alias_pairs(&real) {
         out.extend(
             real.iter()
                 .filter(|f| f.family.eq_ignore_ascii_case(sub))
@@ -1525,12 +1609,35 @@ pub struct GlyphRun {
 pub struct Face {
     info: FaceInfo,
     font: Arc<sfnt::Font>,
+    /// Table « name » complétée des noms Windows (#746), faite à la demande.
+    names: OnceLock<Option<Vec<u8>>>,
 }
 
 type FaceObj = Com<Face>;
 
 fn new_face(info: FaceInfo, font: Arc<sfnt::Font>) -> *mut FaceObj {
-    Com::create(FACE_VT.ptr(), Face { info, font })
+    Com::create(
+        FACE_VT.ptr(),
+        Face {
+            info,
+            font,
+            names: OnceLock::new(),
+        },
+    )
+}
+
+impl Face {
+    fn table(&self, tag: &[u8; 4]) -> Option<&[u8]> {
+        let raw = self.font.raw_table(tag);
+        if tag != b"name" {
+            return raw;
+        }
+        let names = self.names.get_or_init(|| {
+            let windows = windows_names_of(&system().1, &self.info.family);
+            name_table_with(raw?, &windows)
+        });
+        names.as_deref().or(raw)
+    }
 }
 
 /// La face derrière un IDWriteFontFace, s'il vient de Winlux.
@@ -1646,7 +1753,7 @@ unsafe extern "win64" fn face_table(
     if data.is_null() || size.is_null() || ctx.is_null() || exists.is_null() {
         return E_INVALIDARG;
     }
-    let table = Com::get(this).font.raw_table(&tag.to_le_bytes());
+    let table = Com::get(this).table(&tag.to_le_bytes());
     *ctx = std::ptr::null_mut();
     *data = table.map_or(std::ptr::null(), |t| t.as_ptr().cast());
     *size = table.map_or(0, |t| t.len() as u32);
@@ -3952,5 +4059,117 @@ pub mod tests {
                 method::<Unary>(o, 2)(o);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_noms_windows_746 {
+    use super::*;
+
+    fn family_names(t: &[u8]) -> Vec<String> {
+        names(t, 1)
+    }
+
+    /// Noms `id` (Windows Unicode) d'une table « name ».
+    fn names(t: &[u8], id: usize) -> Vec<String> {
+        let r = |o: usize| u16::from_be_bytes([t[o], t[o + 1]]) as usize;
+        let storage = r(4);
+        (0..r(2))
+            .map(|i| 6 + 12 * i)
+            .filter(|&o| r(o) == 3 && r(o + 2) == 1 && r(o + 6) == id)
+            .map(|o| {
+                let s = &t[storage + r(o + 10)..storage + r(o + 10) + r(o + 8)];
+                let u: Vec<u16> = s
+                    .chunks(2)
+                    .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                    .collect();
+                String::from_utf16_lossy(&u)
+            })
+            .collect()
+    }
+
+    fn table(names: &[(u16, &str)]) -> Vec<u8> {
+        let mut recs = Vec::new();
+        let mut strings = Vec::new();
+        for (id, n) in names {
+            let b: Vec<u8> = n.encode_utf16().flat_map(|c| c.to_be_bytes()).collect();
+            for v in [3u16, 1, 0x0409, *id, b.len() as u16, strings.len() as u16] {
+                recs.extend(v.to_be_bytes());
+            }
+            strings.extend(b);
+        }
+        let mut t = Vec::new();
+        for v in [0u16, names.len() as u16, (6 + recs.len()) as u16] {
+            t.extend(v.to_be_bytes());
+        }
+        t.extend(recs);
+        t.extend(strings);
+        t
+    }
+
+    #[test]
+    fn la_remplacante_porte_aussi_les_noms_windows() {
+        let t = table(&[
+            (1, "Liberation Mono"),
+            (2, "Regular"),
+            (4, "Liberation Mono"),
+        ]);
+        let out = name_table_with(&t, &["Consolas", "Courier New"]).unwrap();
+        assert_eq!(
+            family_names(&out),
+            ["Liberation Mono", "Consolas", "Courier New"]
+        );
+        // Les autres noms ne bougent pas.
+        assert_eq!(names(&out, 2), ["Regular"]);
+        assert_eq!(names(&out, 4), ["Liberation Mono"]);
+        assert!(name_table_with(&t, &[]).is_none());
+        assert!(name_table_with(&t[..10], &["Consolas"]).is_none());
+    }
+
+    /// Face de la vraie remplaçante, lue par TryGetFontTable : sa table
+    /// « name » porte aussi les noms Windows qu'elle sert (#746).
+    #[test]
+    fn try_get_font_table_name_porte_les_noms_windows() {
+        let (faces, pairs) = system();
+        let Some((windows, sub)) = pairs.first() else {
+            return; // aucune police Windows servie par une remplaçante ici
+        };
+        let fi = faces
+            .iter()
+            .find(|f| f.family.eq_ignore_ascii_case(sub))
+            .unwrap()
+            .clone();
+        let font = sfnt::load(&fi.path, fi.index).unwrap();
+        let face = new_face(fi, font);
+        let (mut data, mut size, mut ctx, mut exists) =
+            (std::ptr::null(), 0u32, std::ptr::null_mut(), 0i32);
+        let tag = u32::from_le_bytes(*b"name");
+        assert_eq!(
+            unsafe { face_table(face, tag, &mut data, &mut size, &mut ctx, &mut exists) },
+            S_OK
+        );
+        assert_eq!(exists, 1);
+        let t = unsafe { std::slice::from_raw_parts(data as *const u8, size as usize) };
+        let fams = family_names(t);
+        assert!(fams.iter().any(|n| n == windows), "{fams:?}");
+        assert!(fams.iter().any(|n| n.eq_ignore_ascii_case(sub)), "{fams:?}");
+    }
+
+    #[test]
+    fn noms_windows_d_une_remplacante() {
+        let pairs = [
+            ("Consolas", "Liberation Mono"),
+            ("Courier New", "Liberation Mono"),
+            ("Arial", "Liberation Sans"),
+        ];
+        assert_eq!(
+            windows_names_of(&pairs, "Liberation Mono"),
+            ["Consolas", "Courier New"]
+        );
+        assert_eq!(
+            windows_names_of(&pairs, "consolas"),
+            ["Consolas", "Courier New"]
+        );
+        assert!(windows_names_of(&pairs, "DejaVu Sans Mono").is_empty());
     }
 }

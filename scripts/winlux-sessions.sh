@@ -186,6 +186,9 @@ start_session() {
     fi
     (
         export DISPLAY=":$n" HOME="$home" USER="$user" LOGNAME="$user"
+        # Lancée via le relais root (winlux-root) : ses variables ne
+        # concernent que la commande relayée, pas le bureau du compte (#825).
+        unset WINLUX_CONTROL_RELAYED WINLUX_PEER_USER
         # Ouverte par un compte déjà authentifié sur l'écran de verrouillage.
         export WINLUX_SESSION_USER="$user" WINLUX_NO_SPLASH=1
         if test -n "$runtime"; then export XDG_RUNTIME_DIR="/run/user/$uid"; fi
