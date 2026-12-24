@@ -368,6 +368,8 @@ struct Vm<'a, 'b> {
     fs_redirect_off: bool,
     /// Fichiers ouverts par FileOpen : numéro → fichier.
     files: HashMap<i64, std::fs::File>,
+    /// Recherches FindFirst en cours : numéro → noms restants.
+    finds: HashMap<i64, std::vec::IntoIter<String>>,
     /// Installation sans interface demandée (/S) : les boîtes de message du
     /// script prennent leur réponse /SD au lieu d'être montrées (#2882).
     silent: bool,
@@ -773,6 +775,16 @@ impl<'a, 'b> Vm<'a, 'b> {
     /// Exécute une instruction ; renvoie l'adresse de saut (0 : suivante).
     fn exec(&mut self, e: &[i32; 7]) -> Result<i32, Stop> {
         let p = &e[1..];
+        // Les écritures du registre (WriteRegStr…) sont gardées en attente
+        // et appliquées d'un bloc : réécrire tout registry.tsv à chaque
+        // valeur prenait plusieurs minutes pour VLC (#157). On les applique
+        // avant toute instruction qui lit le registre ou lance du code
+        // (programme, greffon, DLL), puis à la fin de l'installation.
+        if matches!(e[0], 40 | 41 | 44 | 50 | 52 | 53) {
+            if let Some(inst) = self.inst.as_deref_mut() {
+                inst.flush_registry();
+            }
+        }
         match e[0] {
             2 => return Ok(p[0]), // EW_NOP / Goto
             3 => return Err(Stop::Abort),
@@ -1237,16 +1249,7 @@ impl<'a, 'b> Vm<'a, 'b> {
                 let from = self.string(p[0]);
                 let to = self.string(p[1]);
                 if let Some(inst) = self.inst.as_deref_mut() {
-                    let src = crate::paths::to_linux(&from);
-                    let dest = crate::paths::to_linux(&to);
-                    let target = if dest.is_dir() {
-                        dest.join(src.file_name().unwrap_or_default())
-                    } else {
-                        dest
-                    };
-                    if src.is_file() && std::fs::copy(&src, &target).is_ok() {
-                        inst.note_file(&target);
-                    } else {
+                    if !copy_files(inst, &from, &to) {
                         self.flags[F_ERROR] += 1;
                     }
                 }
@@ -1327,7 +1330,6 @@ impl<'a, 'b> Vm<'a, 'b> {
                     .insert((key.to_lowercase(), name.to_lowercase()), text);
                 if let Some(inst) = self.inst.as_deref_mut() {
                     inst.reg_set(&key, &name, kind, bytes, true);
-                    inst.flush_registry();
                 }
             }
             52 => {
@@ -1459,15 +1461,43 @@ impl<'a, 'b> Vm<'a, 'b> {
                     _ => self.error(),
                 }
             }
-            59 => {}
+            59 => {
+                // EW_FINDCLOSE : variable du numéro de recherche.
+                let h = hex_int(&self.vars.get(p[0] as usize).cloned().unwrap_or_default());
+                self.finds.remove(&h);
+            }
             60 => {
-                self.set_var(p[0], String::new());
-                self.error();
+                // EW_FINDNEXT : nom suivant (p0), numéro de recherche (p1).
+                let h = hex_int(&self.vars.get(p[1] as usize).cloned().unwrap_or_default());
+                match self.finds.get_mut(&h).and_then(|it| it.next()) {
+                    Some(name) => self.set_var(p[0], name),
+                    None => {
+                        self.set_var(p[0], String::new());
+                        self.error();
+                    }
+                }
             }
             61 => {
-                self.set_var(p[1], String::new());
-                self.set_var(p[2], String::new());
-                self.error();
+                // EW_FINDFIRST : premier nom (p0), numéro (p1), motif (p2).
+                // Les noms sont lus d'un coup, comme FindFirstFile les
+                // donnerait (« . » et « .. » compris pour un dossier).
+                let spec = self.string(p[2]);
+                let mut names = find_files(&spec).into_iter();
+                match names.next() {
+                    Some(first) => {
+                        let h = (0x5000..)
+                            .find(|h| !self.finds.contains_key(h))
+                            .unwrap_or(0x5000);
+                        self.finds.insert(h, names);
+                        self.set_var(p[0], first);
+                        self.set_var(p[1], h.to_string());
+                    }
+                    None => {
+                        self.set_var(p[0], String::new());
+                        self.set_var(p[1], "0".into());
+                        self.error();
+                    }
+                }
             }
             62 => {
                 // EW_WRITEUNINSTALLER
@@ -1968,6 +1998,7 @@ fn execute(
         skipped: Vec::new(),
         fs_redirect_off: false,
         files: HashMap::new(),
+        finds: HashMap::new(),
         silent: opts.silent,
     };
     vm.flags[F_SILENT] = 1;
@@ -2204,6 +2235,105 @@ fn fs_redirection_call(call: &str) -> Option<bool> {
     } else {
         Some(true)
     }
+}
+
+/// Noms trouvés par FindFirstFile pour un motif Windows (« C:\dir\* »,
+/// « C:\dir\*.dll », ou un chemin exact) : « . » et « .. » d'abord quand
+/// le motif les accepte et que le dossier n'est pas une racine, puis les
+/// entrées du dossier dans l'ordre des noms.
+fn find_files(spec: &str) -> Vec<String> {
+    let (dir, pattern) = match spec.rfind('\\') {
+        Some(i) => (&spec[..i], &spec[i + 1..]),
+        None => ("", spec),
+    };
+    if pattern.is_empty() {
+        return Vec::new();
+    }
+    // « *.* » prend aussi les noms sans point, comme sous Windows.
+    let pattern = if pattern == "*.*" { "*" } else { pattern };
+    let linux = crate::paths::to_linux(if dir.is_empty() { "." } else { dir });
+    let Ok(entries) = std::fs::read_dir(&linux) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| super::wildcard(pattern, n))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    let root = dir.len() <= 2;
+    let dots = ["..", "."]
+        .into_iter()
+        .filter(|d| !root && super::wildcard(pattern, d));
+    for d in dots {
+        names.insert(0, d.to_string());
+    }
+    names
+}
+
+/// CopyFiles (SHFileOperation FO_COPY) : la source est un fichier, un
+/// dossier (copié avec son contenu) ou un motif dans un dossier
+/// (« $EXEDIR\core\* » de l'installeur de Thunderbird). Si la destination
+/// est un dossier existant, ou si la source est un motif, les éléments
+/// vont dedans ; sinon la destination est le nom de la copie. Faux si rien
+/// n'a été copié ou si une copie a échoué.
+fn copy_files(inst: &mut Installer, from: &str, to: &str) -> bool {
+    fn copy_tree(inst: &mut Installer, src: &Path, target: &Path) -> bool {
+        if src.is_dir() {
+            if inst.mkdirs(target).is_err() {
+                return false;
+            }
+            let Ok(entries) = std::fs::read_dir(src) else {
+                return false;
+            };
+            let mut ok = true;
+            for e in entries.flatten() {
+                ok &= copy_tree(inst, &e.path(), &target.join(e.file_name()));
+            }
+            ok
+        } else if std::fs::copy(src, target).is_ok() {
+            inst.note_file(target);
+            true
+        } else {
+            false
+        }
+    }
+    let (dir, pattern) = match from.rfind('\\') {
+        Some(i) if from[i + 1..].contains(['*', '?']) => (&from[..i], Some(&from[i + 1..])),
+        _ => (from, None),
+    };
+    let dest = crate::paths::to_linux(to);
+    let sources: Vec<PathBuf> = match pattern {
+        None => vec![crate::paths::to_linux(dir)],
+        Some(pat) => {
+            let mut v: Vec<PathBuf> = std::fs::read_dir(crate::paths::to_linux(dir))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| super::wildcard(pat, &e.file_name().to_string_lossy()))
+                .map(|e| e.path())
+                .collect();
+            v.sort();
+            v
+        }
+    };
+    if sources.is_empty() || !sources.iter().all(|s| s.exists()) {
+        return false;
+    }
+    let into = pattern.is_some() || dest.is_dir();
+    if into && inst.mkdirs(&dest).is_err() {
+        return false;
+    }
+    let mut ok = true;
+    for src in &sources {
+        let target = if into {
+            dest.join(src.file_name().unwrap_or_default())
+        } else {
+            dest.clone()
+        };
+        ok &= copy_tree(inst, src, &target);
+    }
+    ok
 }
 
 /// Où un System::Call range une sortie : variable ($0-$9 = 0-9,
@@ -2860,6 +2990,7 @@ mod tests {
                 skipped: Vec::new(),
                 fs_redirect_off: false,
                 files: HashMap::new(),
+                finds: HashMap::new(),
                 silent: false,
             };
             vm.string(0)
@@ -3027,6 +3158,60 @@ mod tests {
             Some("122")
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// CopyFiles « $EXEDIR\core\* » « $INSTDIR » (Thunderbird) : tout le
+    /// contenu, sous-dossiers compris, est copié et noté pour la
+    /// désinstallation ; un dossier seul est copié avec son contenu.
+    #[test]
+    fn copyfiles_motif_et_dossiers() {
+        let root = std::env::temp_dir().join(format!("winlux-copyfiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let core = root.join("src").join("core");
+        std::fs::create_dir_all(core.join("defaults").join("pref")).unwrap();
+        std::fs::write(core.join("thunderbird.exe"), b"exe").unwrap();
+        std::fs::write(core.join("defaults").join("pref").join("p.js"), b"js").unwrap();
+        let win = |p: &Path| crate::paths::to_windows(p);
+        let dest = root.join("Program Files").join("Mozilla Thunderbird");
+        let mut inst = Installer::new(Kind::Nsis, super::super::Logger { quiet: true });
+
+        assert!(copy_files(
+            &mut inst,
+            &format!("{}\\*", win(&core)),
+            &win(&dest)
+        ));
+        assert_eq!(std::fs::read(dest.join("thunderbird.exe")).unwrap(), b"exe");
+        assert_eq!(
+            std::fs::read(dest.join("defaults/pref/p.js")).unwrap(),
+            b"js"
+        );
+        assert!(inst
+            .manifest
+            .files
+            .contains(&dest.join("defaults/pref/p.js")));
+        assert!(inst.manifest.dirs.contains(&dest.join("defaults")));
+
+        // FindFirst/FindNext (FileFunc.nsh ${Locate}, CopyFilesFromDir de Mozilla).
+        assert_eq!(
+            find_files(&format!("{}\\*", win(&core))),
+            vec![".", "..", "defaults", "thunderbird.exe"]
+        );
+        assert_eq!(
+            find_files(&format!("{}\\*.exe", win(&core))),
+            vec!["thunderbird.exe"]
+        );
+        assert!(find_files(&format!("{}\\*.dll", win(&core))).is_empty());
+        assert_eq!(find_files(&format!("{}\\*.*", win(&core))).len(), 4);
+
+        let copie = root.join("copie");
+        assert!(copy_files(&mut inst, &win(&core), &win(&copie)));
+        assert!(copie.join("defaults/pref/p.js").is_file());
+        assert!(!copy_files(
+            &mut inst,
+            &format!("{}\\*.dll", win(&core)),
+            &win(&dest)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -41,6 +41,7 @@ mod comdlg;
 mod crt;
 mod cxx;
 mod dispcall;
+mod dpapi;
 mod fiber;
 mod kernel;
 
@@ -1580,6 +1581,11 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
     let n = crate::dlls::normalize(dll);
     let kernel = n == "kernel32" || n == "ntdll";
     let crt = n == "msvcrt" || n == "ucrtbase" || n.starts_with("msvcr");
+    if n == "crypt32" {
+        if let Some(f) = dpapi::override_for(func) {
+            return Some(f);
+        }
+    }
     if kernel {
         if let Some(f) = fiber::override_for(func) {
             return Some(f);

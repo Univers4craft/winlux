@@ -106,7 +106,13 @@ impl PageMap {
 /// PE mappings belong to the loader, but must be visible to the Windows VM APIs.
 pub(crate) fn register_image(base: usize, protection: Vec<u32>) {
     let pages = protection.len();
-    allocs().insert(
+    let mut maps = allocs();
+    // Une image déchargée sans être retirée laisserait une entrée qui
+    // recouvre celle-ci : VirtualQuery et VirtualProtect la trouveraient
+    // d'abord (GIMP, relocations MinGW refusées).
+    let end = base + pages * 4096;
+    maps.retain(|&b, r| b + r.size <= base || b >= end);
+    maps.insert(
         base,
         VmRegion {
             size: pages * 4096,
@@ -116,6 +122,16 @@ pub(crate) fn register_image(base: usize, protection: Vec<u32>) {
         },
     );
 }
+/// Image déchargée (FreeLibrary, liaison ratée) : ses pages ne sont plus
+/// visibles de VirtualQuery et VirtualProtect. Ne touche qu'une entrée
+/// d'image, jamais une réservation de VirtualAlloc.
+pub(crate) fn unregister_image(base: usize) {
+    let mut maps = allocs();
+    if maps.get(&base).is_some_and(|r| r.kind == 0x1000000) {
+        maps.remove(&base);
+    }
+}
+
 static ALLOCS: OnceLock<Mutex<HashMap<usize, VmRegion>>> = OnceLock::new();
 
 /// Table des réservations VirtualAlloc, verrouillée : le thread qui la
@@ -4541,6 +4557,23 @@ unsafe fn lfh_free(p: *mut c_void, size: usize) {
 }
 #[cfg(test)]
 mod tests_diagnostic_tas {
+
+    /// Une image déchargée ne laisse pas d'entrée périmée : GIMP chargeait
+    /// une DLL dans la place d'une autre, et VirtualProtect suivait
+    /// l'ancienne taille jusque dans un trou (ENOMEM).
+    #[test]
+    fn image_dechargee_retiree_de_la_table() {
+        let a = 0x7e10_0000_0000usize;
+        super::register_image(a, vec![0x20; 0x1c4]);
+        super::register_image(a + 0xe0000, vec![0x02; 4]);
+        {
+            let maps = super::allocs();
+            assert!(!maps.contains_key(&a), "entrée recouverte retirée");
+            assert_eq!(maps.get(&(a + 0xe0000)).map(|r| r.size), Some(0x4000));
+        }
+        super::unregister_image(a + 0xe0000);
+        assert!(!super::allocs().contains_key(&(a + 0xe0000)));
+    }
 
     /// VirtualProtect(PAGE_EXECUTE_READWRITE) sur un bloc du tas, comme le
     /// pont UNO de LibreOffice pour ses trampolines : le code devient
