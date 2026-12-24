@@ -25,14 +25,17 @@ speak --rate 7 "Paramètres, fenêtre"
 wait_for 'espeak-ng -v fr -s 230 -- Paramètres, fenêtre'
 pid=$(cat "$work/run/voice.pid")
 kill -0 "$pid"
+# Rattachée au PID 1 d'un conteneur de CI qui ne récolte pas, une voix
+# arrêtée reste zombie : kill -0 réussit encore (#521).
+alive() { st=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f1); test -n "$st" && test "$st" != Z && test "$st" != X; }
 # Une nouvelle phrase interrompt la précédente.
 speak "Bonjour"
 wait_for 'espeak-ng -v fr -s 190 -- Bonjour'
-i=0; while kill -0 "$pid" 2>/dev/null; do i=$((i + 1)); test "$i" -lt 30 || { echo "Voix precedente non interrompue" >&2; exit 1; }; sleep 0.1; done
+i=0; while alive "$pid"; do i=$((i + 1)); test "$i" -lt 30 || { echo "Voix precedente non interrompue" >&2; exit 1; }; sleep 0.1; done
 pid=$(cat "$work/run/voice.pid")
 speak --stop
 test ! -e "$work/run/voice.pid"
-i=0; while kill -0 "$pid" 2>/dev/null; do i=$((i + 1)); test "$i" -lt 30 || { echo "--stop ne coupe pas la voix" >&2; exit 1; }; sleep 0.1; done
+i=0; while alive "$pid"; do i=$((i + 1)); test "$i" -lt 30 || { echo "--stop ne coupe pas la voix" >&2; exit 1; }; sleep 0.1; done
 # Débit borné.
 speak --rate 99 "Vite"
 wait_for 'espeak-ng -v fr -s 290 -- Vite'
