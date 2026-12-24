@@ -148,7 +148,10 @@ pub fn probe(head: &[u8]) -> Option<Probe> {
     if &head[0..4] == b"XFSB" {
         return Some(Probe {
             fs: Fs::Xfs,
-            serial: head[0x20..0x30].iter().map(|b| format!("{b:02X}")).collect(),
+            serial: head[0x20..0x30]
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect(),
             label: ascii_label(&head[0x6C..0x78]),
         });
     }
@@ -173,7 +176,14 @@ pub fn btrfs_known(serial: &str) -> bool {
         return false;
     }
     let s = serial.to_ascii_lowercase();
-    let uuid = format!("{}-{}-{}-{}-{}", &s[..8], &s[8..12], &s[12..16], &s[16..20], &s[20..]);
+    let uuid = format!(
+        "{}-{}-{}-{}-{}",
+        &s[..8],
+        &s[8..12],
+        &s[12..16],
+        &s[16..20],
+        &s[20..]
+    );
     admin::path("sys/fs/btrfs").join(uuid).exists()
 }
 
@@ -1916,7 +1926,10 @@ mod tests {
         sb[0x20] = 0xAB;
         sb[0x12B..0x12B + 7].copy_from_slice(b"Fedora ");
         sb[0x88] = 2;
-        assert!(probe_btrfs(&sb).is_none(), "volume réparti sur deux disques");
+        assert!(
+            probe_btrfs(&sb).is_none(),
+            "volume réparti sur deux disques"
+        );
         sb[0x88] = 1;
         let p = probe_btrfs(&sb).unwrap();
         assert_eq!((p.fs, p.label.as_str()), (Fs::Btrfs, "Fedora"));
