@@ -1230,6 +1230,34 @@ gamemode_active() {
         /bin/busybox sleep 60
     done
 ) &
+# TRIM des SSD et eMMC (#1219) : rien ne rendait les blocs libres au disque
+# (pas de systemd, pas de « discard » au montage, plus de TRIM au formatage :
+# #1218). Une fois par semaine, un quart d'heure après le démarrage, au plus
+# bas niveau de priorité, sur le système installé seulement, jamais pendant
+# une partie. fstrim -a saute les systèmes de fichiers sans TRIM.
+if test -e /etc/winlux/install-config.json && test -x /usr/sbin/fstrim; then
+    (
+        fstrim_stamp=/var/lib/winlux/fstrim.stamp
+        /bin/busybox sleep 900
+        while :; do
+            while gamemode_active; do /bin/busybox sleep 30; done
+            fstrim_now=$(/bin/busybox date +%s)
+            fstrim_last=$(/bin/busybox cat "$fstrim_stamp" 2>/dev/null)
+            case "$fstrim_last" in ''|*[!0-9]*) fstrim_last=0 ;; esac
+            # Horloge revenue en arrière (pile du BIOS) : la semaine repart d'ici.
+            test "$fstrim_last" -gt "$fstrim_now" && fstrim_last=0
+            if test $((fstrim_now - fstrim_last)) -ge 604800; then
+                /bin/busybox mkdir -p /var/lib/winlux
+                {
+                    /bin/busybox date
+                    /bin/busybox nice -n 19 /usr/sbin/fstrim -a -v
+                } >>/var/log/winlux-fstrim.log 2>&1
+                echo "$fstrim_now" >"$fstrim_stamp"
+            fi
+            /bin/busybox sleep 21600
+        done
+    ) &
+fi
 
 if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
     echo "Winlux desktop preview: starting Xorg"
