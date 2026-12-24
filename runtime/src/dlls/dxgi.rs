@@ -1207,12 +1207,14 @@ unsafe extern "win64" fn adapter_get_parent(
     DxgiFactory::query_interface(factory, riid, out)
 }
 
+/// Un écran par moniteur, dans l'ordre d'EnumDisplayMonitors : la
+/// capture d'écran d'OBS Studio (DuplicateOutput) en a besoin.
 unsafe extern "win64" fn adapter_enum_outputs(
-    _: *mut DxgiAdapter,
-    _: u32,
-    _: *mut *mut c_void,
+    this: *mut DxgiAdapter,
+    index: u32,
+    out: *mut *mut c_void,
 ) -> i32 {
-    DXGI_ERROR_NOT_FOUND
+    crate::dlls::dxgi_output::enum_output(this.cast(), index, out)
 }
 
 unsafe extern "win64" fn adapter_get_desc(
@@ -1348,6 +1350,10 @@ pub(crate) unsafe fn adapter_query_interface(
     out: *mut *mut c_void,
 ) -> i32 {
     unsafe { DxgiAdapter::query_interface(adapter.cast(), riid, out) }
+}
+
+pub(crate) unsafe fn adapter_add_ref(adapter: *mut c_void) -> u32 {
+    unsafe { DxgiAdapter::add_ref(adapter.cast()) }
 }
 
 pub(crate) unsafe fn adapter_release(adapter: *mut c_void) -> u32 {

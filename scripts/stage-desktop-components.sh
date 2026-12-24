@@ -174,6 +174,9 @@ chmod 755 "$stage/usr/lib/winlux/mesure-barre-taches.sh"
 # (winlux-start-menu.sh), le menu en Python est installé ici.
 cp --remove-destination "$project/scripts/winlux-start-menu.py" "$stage/usr/lib/winlux/winlux-start-menu"
 chmod 755 "$stage/usr/lib/winlux/winlux-start-menu"
+# Plantages des applications Linux (#57), appelé par le noyau (core_pattern).
+cp --remove-destination "$project/scripts/winlux-core.py" "$stage/usr/lib/winlux/winlux-core"
+chmod 755 "$stage/usr/lib/winlux/winlux-core"
 # Valeurs par défaut GSettings de Winlux pour des logiciels de la Boutique
 # (#2190) : prises en compte quand dpkg recompile les schémas à leur
 # installation ; une surcharge sans son schéma est ignorée.

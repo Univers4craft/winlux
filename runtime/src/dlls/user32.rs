@@ -507,9 +507,11 @@ unsafe fn create_window_inner(
             // Win32 : un nouvel enfant passe derrière ses voisins (le premier
             // créé reste devant). Les contrôles de fond (cadres de groupe,
             // onglets), transparents sous Windows mais opaques en X11,
-            // restent tout au fond pour ne jamais masquer leur contenu.
+            // restent tout au fond pour ne jamais masquer leur contenu ;
+            // entre eux, le dernier créé devant, comme Windows les peint
+            // (filet puis bandeau des boîtes de Rufus, #613).
             b.lower_window(hwnd);
-            for sibling in gui::child_windows(parent) {
+            for sibling in gui::child_windows(parent).into_iter().rev() {
                 if sibling != hwnd && super::controls::is_backdrop(sibling) {
                     b.lower_window(sibling);
                 }
@@ -2517,10 +2519,13 @@ pub unsafe extern "win64" fn end_paint(hwnd: usize, ps: *const PaintStruct) -> i
 
 // ---------- DC et primitives de dessin ----------
 
-/// DC ciblant une fenêtre (le `hwnd` 0 désigne le bureau, sans rendu).
-/// Une fenêtre d'un autre processus du compte est valable aussi : le
-/// processus GPU de Chromium peint ainsi les surgissants (#1345).
+/// DC ciblant une fenêtre (le `hwnd` 0 et `GetDesktopWindow()` désignent
+/// le bureau, sans rendu : MFC ouvre un `CWindowDC` sur le bureau au
+/// démarrage de WinMerge et s'arrête si GetDC échoue). Une fenêtre d'un
+/// autre processus du compte est valable aussi : le processus GPU de
+/// Chromium peint ainsi les surgissants (#1345).
 pub extern "win64" fn get_dc(hwnd: usize) -> usize {
+    let hwnd = if hwnd == gui::DESKTOP_HWND { 0 } else { hwnd };
     if hwnd != 0 && gui::wnd_proc_of(hwnd).is_none() && gui::foreign_window(hwnd).is_none() {
         crate::process::set_last_error(1400); // ERROR_INVALID_WINDOW_HANDLE
         return 0;
@@ -4372,7 +4377,7 @@ fn draw_text_impl(hdc: usize, text: &str, rect: &mut Rect, format: u32) -> i32 {
 }
 
 pub extern "win64" fn get_window_dc(hwnd: usize) -> usize {
-    if hwnd == 0 {
+    if hwnd == 0 || hwnd == gui::DESKTOP_HWND {
         return gui::create_screen_dc();
     }
     gui::create_dc(hwnd)
@@ -5779,7 +5784,7 @@ pub unsafe extern "win64" fn unregister_class_w(name: *const u16, instance: usiz
 }
 
 pub extern "win64" fn get_dc_ex(hwnd: usize, _rgn: usize, _flags: u32) -> usize {
-    if hwnd == 0 {
+    if hwnd == 0 || hwnd == gui::DESKTOP_HWND {
         return gui::create_screen_dc();
     }
     gui::create_dc(hwnd)
@@ -9137,5 +9142,27 @@ mod tests_winforms {
         assert_eq!(lock_set_foreground_window(1), 1);
         assert_eq!(lock_set_foreground_window(2), 1);
         assert_eq!(lock_set_foreground_window(7), 0);
+    }
+}
+
+#[cfg(test)]
+mod desktop_dc_tests {
+    use super::*;
+
+    /// GetDC(GetDesktopWindow()) : un DC d'écran, comme GetDC(NULL)
+    /// (MFC CWindowDC sur le bureau, démarrage de WinMerge 2.16).
+    #[test]
+    fn dc_du_bureau() {
+        let desktop = get_desktop_window();
+        for hdc in [
+            get_dc(desktop),
+            get_window_dc(desktop),
+            get_dc_ex(desktop, 0, 0),
+        ] {
+            assert_ne!(hdc, 0);
+            assert_eq!(unsafe { release_dc(desktop, hdc) }, 1);
+        }
+        // Une poignée inconnue reste refusée.
+        assert_eq!(get_dc(0x7777_0000), 0);
     }
 }

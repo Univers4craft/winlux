@@ -775,6 +775,16 @@ impl<'a, 'b> Vm<'a, 'b> {
     /// Exécute une instruction ; renvoie l'adresse de saut (0 : suivante).
     fn exec(&mut self, e: &[i32; 7]) -> Result<i32, Stop> {
         let p = &e[1..];
+        // Les écritures du registre (WriteRegStr…) sont gardées en attente
+        // et appliquées d'un bloc : réécrire tout registry.tsv à chaque
+        // valeur prenait plusieurs minutes pour VLC (#157). On les applique
+        // avant toute instruction qui lit le registre ou lance du code
+        // (programme, greffon, DLL), puis à la fin de l'installation.
+        if matches!(e[0], 40 | 41 | 44 | 50 | 52 | 53) {
+            if let Some(inst) = self.inst.as_deref_mut() {
+                inst.flush_registry();
+            }
+        }
         match e[0] {
             2 => return Ok(p[0]), // EW_NOP / Goto
             3 => return Err(Stop::Abort),
@@ -1320,7 +1330,6 @@ impl<'a, 'b> Vm<'a, 'b> {
                     .insert((key.to_lowercase(), name.to_lowercase()), text);
                 if let Some(inst) = self.inst.as_deref_mut() {
                     inst.reg_set(&key, &name, kind, bytes, true);
-                    inst.flush_registry();
                 }
             }
             52 => {
@@ -2645,6 +2654,19 @@ fn plugin_call_with(
             push.push("603".into()); // processus absent
         }
         ("nsprocess", "_unload") => {}
+        // Greffon UAC (UAC_RunElevated : « UAC::_ 0 ») : Winlux installe
+        // pour l'utilisateur courant, sans élévation. On répond « déjà
+        // administrateur » : $0 = 0 (pas d'erreur), $1 = 0 (pas d'instance
+        // élevée lancée, on continue ici), $2 et $3 = 1 (droits suffisants).
+        // Sans réponse, FileZilla affichait « Could not elevate process »
+        // (#158). Les autres opérations restent inconnues.
+        ("uac", "_") if stack.last().is_some_and(|op| op == "0") => {
+            take(stack, 1);
+            for (var, value) in [(0, "0"), (1, "0"), (2, "1"), (3, "1")] {
+                done.vars.push((var, value.into()));
+            }
+            done.note = Some("élévation UAC demandée : déjà suffisante sous Winlux".into());
+        }
         // System::Call : la fonction n'est pas appelée ; ses sorties sont
         // simulées (0, ou la réponse de Windows pour quelques tests
         // d'environnement, voir `system_call_results`), les entrées « s »
@@ -3203,6 +3225,26 @@ mod tests {
             &win(&dest)
         ));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn greffon_uac_sans_elevation() {
+        let mut stack = vec!["avant".to_string(), "0".to_string()];
+        let done = plugin_call("UAC.dll", "_", &mut stack, "fr", false).unwrap();
+        assert_eq!(stack, vec!["avant"]);
+        assert_eq!(
+            done.vars,
+            vec![
+                (0, "0".to_string()),
+                (1, "0".to_string()),
+                (2, "1".to_string()),
+                (3, "1".to_string())
+            ]
+        );
+        // Opération inconnue : pile laissée telle quelle.
+        let mut stack = vec!["5".to_string()];
+        assert!(plugin_call("UAC.dll", "_", &mut stack, "fr", false).is_none());
+        assert_eq!(stack, vec!["5"]);
     }
 
     #[test]
