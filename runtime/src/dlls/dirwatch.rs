@@ -25,6 +25,8 @@ pub const FILTER_DIR_NAME: u32 = 0x2;
 pub const FILTER_ATTRIBUTES: u32 = 0x4;
 pub const FILTER_SIZE: u32 = 0x8;
 pub const FILTER_LAST_WRITE: u32 = 0x10;
+// Accepted but never watched: a read is not a change (#742).
+#[allow(dead_code)]
 pub const FILTER_LAST_ACCESS: u32 = 0x20;
 pub const FILTER_CREATION: u32 = 0x40;
 pub const FILTER_SECURITY: u32 = 0x100;
@@ -61,8 +63,8 @@ pub struct Watcher {
     overflow: bool,
 }
 
-fn mask_for(filter: u32) -> u32 {
-    let mut mask = libc::IN_CREATE
+fn mask_for(_filter: u32) -> u32 {
+    let mask = libc::IN_CREATE
         | libc::IN_DELETE
         | libc::IN_MOVED_FROM
         | libc::IN_MOVED_TO
@@ -70,9 +72,11 @@ fn mask_for(filter: u32) -> u32 {
         | libc::IN_ATTRIB
         | libc::IN_ONLYDIR
         | libc::IN_EXCL_UNLINK;
-    if filter & FILTER_LAST_ACCESS != 0 {
-        mask |= libc::IN_ACCESS;
-    }
+    // FILE_NOTIFY_CHANGE_LAST_ACCESS n'ajoute pas IN_ACCESS : Windows met
+    // la date de dernier accès à jour paresseusement (ou pas du tout), une
+    // lecture n'y produit donc pas de notification. Avec IN_ACCESS, un
+    // programme qui relit le fichier qu'on lui signale bouclait sans fin
+    // (VSCodium et son settings.json, #742).
     mask
 }
 
@@ -262,14 +266,11 @@ impl Watcher {
             if self.filter & (FILTER_SIZE | FILTER_LAST_WRITE) != 0 {
                 self.push(FILE_ACTION_MODIFIED, &relative);
             }
-        } else if mask & libc::IN_ATTRIB != 0 {
-            if self.filter
+        } else if mask & libc::IN_ATTRIB != 0
+            && self.filter
                 & (FILTER_ATTRIBUTES | FILTER_SECURITY | FILTER_CREATION | FILTER_LAST_WRITE)
                 != 0
-            {
-                self.push(FILE_ACTION_MODIFIED, &relative);
-            }
-        } else if mask & libc::IN_ACCESS != 0 && self.filter & FILTER_LAST_ACCESS != 0 {
+        {
             self.push(FILE_ACTION_MODIFIED, &relative);
         }
     }
@@ -538,6 +539,21 @@ mod tests {
             change(FILE_ACTION_RENAMED_NEW_NAME, "été.txt")
         );
         assert_eq!(got.last(), Some(&change(FILE_ACTION_REMOVED, "été.txt")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Lire un fichier n'est pas une modification, même quand le filtre
+    /// demande la date de dernier accès (Node le fait toujours) : sinon un
+    /// programme qui relit ce qu'on lui signale boucle (#742).
+    #[test]
+    fn lecture_sans_notification_742() {
+        let dir = temp("lecture");
+        std::fs::write(dir.join("settings.json"), b"{}").unwrap();
+        let mut w = Watcher::new(&dir, false, FILTER_ALL).unwrap();
+        for _ in 0..3 {
+            assert_eq!(std::fs::read(dir.join("settings.json")).unwrap(), b"{}");
+        }
+        assert_eq!(collect(&mut w), Vec::new());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
