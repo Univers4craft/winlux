@@ -156,6 +156,16 @@ grep -qx 'privacy_location_history=off' "$work/root/run/winlux/control.txt"
 control privacy-microphone-deny
 grep -qx 'MICROPHONE=deny' "$work/root/etc/winlux/privacy.conf"
 grep -qx 'privacy_microphone=deny' "$work/root/run/winlux/control.txt"
+# Contrôle de compte annulé (#786) : code 199 transmis, aucun message d'échec.
+cat > "$work/bin/winlux-accounts" <<'MOCK'
+#!/bin/sh
+echo "Opération annulée : confirmation d'un administrateur refusée." >&2
+exit 199
+MOCK
+chmod +x "$work/bin/winlux-accounts"
+set +e; control account-role alice admin < /dev/null; code=$?; set -e
+test "$code" = 199
+test -z "$(cat "$work/root/run/winlux/action.txt")"
 # Verrouillage de l'ecran : etat reel de winlux-lock, delai, reveil, Windows+L.
 printf 'root:root:winlux\n' > "$work/root/etc/winlux/users.conf"
 cat > "$work/bin/winlux-lock" <<MOCK

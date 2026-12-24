@@ -239,7 +239,13 @@ Gtk.main()
         ok([task["active"] for task in current.get("tasks", [])] == [False, True], "la fenêtre active est marquée")
         start = next(item for item in current["items"] if item["name"] == "start")["box"]
         tasks_left = current["tasks"][0]["box"][0]
-        ok(600 < start[0] < 800 and tasks_left > start[0], f"Démarrer centré, fenêtres après lui ({start}, {tasks_left})")
+        # Centré : le groupe Démarrer…dernière fenêtre a son milieu au milieu de
+        # l'écran, quelle que soit la largeur de la recherche selon les polices
+        # (en CI, Démarrer tombait à x = 598, #1390).
+        group_right = max(task["box"][0] + task["box"][2] for task in current["tasks"])
+        middle = (start[0] + group_right) / 2
+        ok(abs(middle - 800) <= 30 and start[0] < 800 and tasks_left > start[0],
+           f"Démarrer centré, fenêtres après lui ({start}, {tasks_left}, milieu {middle:.0f})")
         first = current["tasks"][0]["box"]
         x("xdotool", "mousemove", str(first[0] + first[2] // 2), str(first[1] + first[3] // 2), "click", "1")
         current = wait(lambda s: s["tasks"][0]["active"])
