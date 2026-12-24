@@ -595,7 +595,7 @@ _TR = {
     "Ouvrir l’Explorateur": ("Open File Explorer", "Abrir el Explorador", "Explorer öffnen"),
     # Localisation
     "Langue de l’interface": ("Display language", "Idioma de la interfaz", "Anzeigesprache"),
-    "S’applique aux fenêtres ouvertes ensuite.": ("Applies to windows opened afterwards.", "Se aplica a las ventanas que se abran después.", "Gilt für danach geöffnete Fenster."),
+    "La langue s’applique à tout le bureau à la prochaine ouverture de session.": ("The language applies to the whole desktop at the next sign-in.", "El idioma se aplica a todo el escritorio en el próximo inicio de sesión.", "Die Sprache gilt ab der nächsten Anmeldung für den ganzen Desktop."),
     "Disposition du clavier": ("Keyboard layout", "Distribución del teclado", "Tastaturlayout"),
     "Fuseau horaire": ("Time zone", "Zona horaria", "Zeitzone"),
     "Fuseau horaire inconnu : choisissez-le dans la liste.": ("Unknown time zone: choose it from the list.", "Zona horaria desconocida: elíjala de la lista.", "Unbekannte Zeitzone: Wählen Sie sie aus der Liste."),
@@ -2874,7 +2874,7 @@ class ExtraPages:
         status = self.status
         box = self.card()
         self.combo(box, _t("Langue de l’interface"), LANGUAGES, status.get("lang") or "fr",
-                   lambda value: self.execute("lang-" + value), _t("S’applique aux fenêtres ouvertes ensuite."))
+                   lambda value: self.execute("lang-" + value), _t("La langue s’applique à tout le bureau à la prochaine ouverture de session."))
         self.combo(box, _t("Disposition du clavier"), [(k, _t(v)) for k, v in LAYOUTS], status.get("layout") or "fr",
                    lambda value: self.execute("keyboard-" + value))
         try:
