@@ -19,13 +19,10 @@ command -v timeout >/dev/null 2>&1 || { echo "timeout est requis" >&2; exit 1; }
 test -f "$iso" || { echo "ISO absente : $iso" >&2; exit 1; }
 mkdir -p "$(dirname -- "$log")"
 
-# bios prend KVM quand le runner l'offre, comme test-browsers-vm.sh et
-# test-install-vm-guest.sh (#3317) : en TCG, il mangeait 141 à 179 s des
-# 180 s de budget ; en KVM, 46 s. uefi reste en TCG (126 s) : sous KVM,
-# OVMF est resté muet 180 s sur une passe sur deux (run 45112741426).
-# uefi32 reste en TCG pour #3199.
+# KVM quand le runner l'offre : en émulation pure, un runner chargé dépasse
+# le délai (#979). WINLUX_QEMU_ACCEL force l'un ou l'autre.
 accel=tcg
-if test "$mode" = bios && test -r /dev/kvm && test -w /dev/kvm; then accel=kvm; fi
+if test -r /dev/kvm && test -w /dev/kvm; then accel=kvm; fi
 accel=${WINLUX_QEMU_ACCEL:-$accel}
 case "$accel" in kvm|tcg) ;; *) echo "accélérateur invalide : $accel" >&2; exit 1 ;; esac
 

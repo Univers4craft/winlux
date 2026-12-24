@@ -1002,6 +1002,15 @@ fn special(name: &str) -> Option<usize> {
     Some(f)
 }
 
+/// Extension WGL servie ici (passerelles x86 de wow32, #497).
+pub fn wgl_extension(name: &str) -> Option<usize> {
+    if name.starts_with("wgl") {
+        special(name)
+    } else {
+        None
+    }
+}
+
 /// Adresse Windows d'une fonction OpenGL ou WGL, ou 0.
 pub fn proc_address(name: &str) -> usize {
     if let Some(f) = special(name) {

@@ -1381,11 +1381,6 @@ pub unsafe extern "win64" fn RtlCompareMemory(a: *const u8, b: *const u8, len: u
     (0..len).take_while(|&i| *a.add(i) == *b.add(i)).count()
 }
 
-/// `RtlExitUserProcess(code)`.
-pub extern "win64" fn RtlExitUserProcess(code: u32) -> ! {
-    crate::dlls::kernel32::flush_and_exit(code as i32)
-}
-
 /// `RtlCaptureStackBackTrace` : pas de pile remontée (0 trame), ce que
 /// les appelants (diagnostics) acceptent.
 pub unsafe extern "win64" fn RtlCaptureStackBackTrace(
@@ -1464,6 +1459,15 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "FindFirstVolumeW" => fn fail_no_more_files,
         "FindNextVolumeW" => fn fail_not_supported,
         "FindVolumeClose" => fn find_volume_close,
+        // Variantes ANSI et points de montage : aucun volume à parcourir
+        // (Rufus les demande toutes au démarrage, #1059).
+        "FindFirstVolumeA" => fn fail_no_more_files,
+        "FindNextVolumeA" => fn fail_not_supported,
+        "FindFirstVolumeMountPointA" => fn fail_no_more_files,
+        "FindFirstVolumeMountPointW" => fn fail_no_more_files,
+        "FindNextVolumeMountPointA" => fn fail_not_supported,
+        "FindNextVolumeMountPointW" => fn fail_not_supported,
+        "FindVolumeMountPointClose" => fn find_volume_close,
         "QueryDosDeviceW" => fn fail_not_supported,
         "WaitNamedPipeW" => fn crate::dlls::named_pipes::wait_named_pipe_w,
         "Thread32First" => fn fail_not_supported,
@@ -1487,8 +1491,25 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
     }
 }
 
+/// NtAdjustPrivilegesToken : comme AdjustTokenPrivileges, tous les
+/// privilèges demandés sont accordés (STATUS_SUCCESS) (#1059, Rufus).
+pub unsafe extern "win64" fn NtAdjustPrivilegesToken(
+    _token: usize,
+    _disable_all: u8,
+    _new: usize,
+    _len: u32,
+    _prev: usize,
+    ret: *mut u32,
+) -> i32 {
+    if !ret.is_null() {
+        *ret = 0;
+    }
+    0
+}
+
 pub fn ntdll_exports() -> crate::dlls::Exports {
     crate::exports! {
+        "NtAdjustPrivilegesToken" => fn NtAdjustPrivilegesToken,
         "RtlWaitOnAddress" => fn RtlWaitOnAddress,
         "RtlWakeAddressSingle" => fn WakeByAddressSingle,
         "RtlWakeAddressAll" => fn WakeByAddressAll,
@@ -1499,7 +1520,8 @@ pub fn ntdll_exports() -> crate::dlls::Exports {
         "RtlCopyMemory" => fn RtlCopyMemory,
         "RtlMoveMemory" => fn RtlMoveMemory,
         "RtlCompareMemory" => fn RtlCompareMemory,
-        "RtlExitUserProcess" => fn RtlExitUserProcess,
+        // Même chemin qu'ExitProcess, qui réaligne la pile (#1059).
+        "RtlExitUserProcess" => fn crate::dlls::kernel32::exit_process,
         "RtlCaptureStackBackTrace" => fn RtlCaptureStackBackTrace,
         "NtQuerySecurityObject" => fn nt_not_supported,
         "NtSetSecurityObject" => fn nt_not_supported,
@@ -1564,11 +1586,19 @@ mod fils_windows_tests {
         }));
         let teb = rx.recv().unwrap();
         assert_ne!(teb, 0);
+        // Une fois libérée, l'adresse peut resservir aussitôt au TEB d'un
+        // fil d'un autre test lancé en parallèle : on retient le premier
+        // instant où elle n'est plus connue, sans la relire après (#1024).
         let fin = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while crate::process::teb_known(teb) && std::time::Instant::now() < fin {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let mut libere = false;
+        while std::time::Instant::now() < fin {
+            if !crate::process::teb_known(teb) {
+                libere = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(!crate::process::teb_known(teb), "TEB jamais libéré");
+        assert!(libere, "TEB jamais libéré");
     }
 }
 
