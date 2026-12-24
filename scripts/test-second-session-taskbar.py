@@ -40,7 +40,7 @@ block = block[:block.index("\nfi\n")]
 ok('winlux-control "align-$alignment"' in block and "TASKBAR_ALIGN" in block,
    "2e session : l'alignement de la barre est appliqué")
 ok(session.index('if test "$primary" != 1 && test -x /usr/bin/winlux-control') >
-   session.index("start panel.log /usr/bin/xfce4-panel"),
+   session.index("start panel.log taskbar"),
    "alignement après le lancement de la barre (xfconf la met à jour en direct)")
 
 # ── 2. État de camille corrigé par winlux-control ───────────────────────────
@@ -354,7 +354,9 @@ with tempfile.TemporaryDirectory() as directory:
     # Barre lancée : pgrep la trouve, xfce4-panel note ses appels.
     (work / "bin/pgrep").write_text("#!/bin/sh\necho 4242\n")
     (work / "bin/xfce4-panel").write_text('#!/bin/sh\necho "xfce4-panel $*" >> "$FAKE_XFCONF_LOG"\n')
-    for tool in ("pgrep", "xfce4-panel"):
+    # Nom org.xfce.Panel pris sur le bus, sauf si FAKE_PANEL_OFF_BUS est posé.
+    (work / "bin/gdbus").write_text('#!/bin/sh\nif test -n "${FAKE_PANEL_OFF_BUS:-}"; then echo "(false,)"; else echo "(true,)"; fi\n')
+    for tool in ("pgrep", "xfce4-panel", "gdbus"):
         (work / "bin" / tool).chmod(0o755)
     state = {"/panels/panel-1/plugin-ids": "3 13 1 2 8 46 10 12 4 7 9".split(),
              "/plugins/plugin-3": "separator", "/plugins/plugin-3/expand": "true",
@@ -379,6 +381,17 @@ with tempfile.TemporaryDirectory() as directory:
         ok("xfce4-panel -r" not in calls and "--plugin-event=genmon-13:refresh:bool:true" in calls,
            f"align-{how} en direct : barre pas relancée, contrepoids rafraîchi tout de suite")
         ok(f"TASKBAR_ALIGN={how}" in saved, f"align-{how} : alignement enregistré pour le contrepoids")
+
+    # Ouverture de session : le processus xfce4-panel existe (pgrep le voit)
+    # mais n'a pas encore pris org.xfce.Panel. Aucun --plugin-event ne doit
+    # partir, sinon xfce4-panel ouvre « Impossible d'envoyer un message D-Bus ».
+    log.write_text("")
+    result = subprocess.run(["sh", str(ROOT / "scripts/winlux-control.sh"), "align-center"],
+                            env={**env, "FAKE_PANEL_OFF_BUS": "1"}, capture_output=True, text=True, timeout=30)
+    data = json.loads(store.read_text())
+    ok(result.returncode == 0 and data["/plugins/plugin-3/expand"] == "true"
+       and "--plugin-event" not in log.read_text(),
+       f"barre pas encore sur le bus : réglage appliqué, aucun message D-Bus envoyé {result.stderr.strip()[:200]}")
 
 if failures:
     raise SystemExit(f"{len(failures)} échec(s)")

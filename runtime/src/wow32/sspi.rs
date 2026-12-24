@@ -280,7 +280,10 @@ unsafe fn initialize(
     handle_out(new_ctx, &n);
     let ok = Desc::back(&inp) & Desc::back(&out);
     if !ok {
-        crate::log_warn!("schannel", "programme 32 bits : tampon rendu au-delà de 4 Go");
+        crate::log_warn!(
+            "schannel",
+            "programme 32 bits : tampon rendu au-delà de 4 Go"
+        );
         return SEC_E_INSUFFICIENT_MEMORY;
     }
     r as u32
@@ -361,7 +364,9 @@ extern "win64" fn query_attributes(ctx: u32, attr: u32, out: u32) -> u32 {
         return SEC_E_UNSUPPORTED_FUNCTION;
     }
     let mut h = SecHandle { lower: 0, upper: 0 };
-    unsafe { s::query_context_attributes(handle_in(ctx, &mut h), attr, out as usize as *mut u8) as u32 }
+    unsafe {
+        s::query_context_attributes(handle_in(ctx, &mut h), attr, out as usize as *mut u8) as u32
+    }
 }
 
 extern "win64" fn query_attributes_ex(ctx: u32, attr: u32, out: u32, _size: u32) -> u32 {
@@ -550,7 +555,10 @@ fn slots(wide: bool) -> [Option<&'static str>; 32] {
         aw("SetCredentialsAttributesA", "SetCredentialsAttributesW"),
         aw("ChangeAccountPasswordA", "ChangeAccountPasswordW"),
         aw("QueryContextAttributesExA", "QueryContextAttributesExW"),
-        aw("QueryCredentialsAttributesExA", "QueryCredentialsAttributesExW"),
+        aw(
+            "QueryCredentialsAttributesExA",
+            "QueryCredentialsAttributesExW",
+        ),
     ]
 }
 
@@ -706,7 +714,10 @@ mod tests {
             let p = Desc::ptr(&mut d);
             assert_eq!((*p).count, 2);
             let b = std::slice::from_raw_parts_mut((*p).buffers, 2);
-            assert_eq!((b[0].cb, b[0].ty, b[0].pv as usize), (5, 2, (m + 512) as usize));
+            assert_eq!(
+                (b[0].cb, b[0].ty, b[0].pv as usize),
+                (5, 2, (m + 512) as usize)
+            );
             b[1].ty = 5;
             b[1].cb = 3;
             b[1].pv = (m + 600) as usize as *mut u8;
