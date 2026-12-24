@@ -62,7 +62,13 @@ K="$PYTHON -I $HELPER unlock"
 restart() {
     pid=$(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
         --method org.freedesktop.DBus.GetConnectionUnixProcessID org.freedesktop.secrets 2>/dev/null | sed -n 's/.*uint32 \([0-9]*\).*/\1/p')
-    if test -n "$pid"; then kill "$pid"; while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done; fi
+    if test -n "$pid"; then kill "$pid"; while alive "$pid"; do sleep 0.1; done; fi
+}
+# Un démon détaché finit rattaché au PID 1 ; dans un conteneur de CI dont
+# le PID 1 ne récolte pas, il reste zombie et kill -0 réussit toujours (#483).
+alive() {
+    state=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f1)
+    test -n "$state" && test "$state" != Z && test "$state" != X
 }
 printf '%s' "$PASSWORD" | $K >/dev/null || echo "create-failed"
 printf s3cret | timeout 15 secret-tool store --label=essai service winlux-test key k || echo "store-failed"
