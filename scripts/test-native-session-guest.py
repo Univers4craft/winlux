@@ -119,9 +119,10 @@ def start_session(timeout=240):
     raise AssertionError("winlux-native-session did not complete")
 
 start_session()
-file_manager = run("gdbus", "introspect", "--session", "--dest", "org.xfce.FileManager",
-                   "--object-path", "/org/xfce/FileManager", timeout=60)
-assert "Launch" in file_manager, "Desktop file manager cannot launch files"
+# Sans Thunar, l'Explorateur Winlux sert org.freedesktop.FileManager1 (#799).
+file_manager = run("gdbus", "introspect", "--session", "--dest", "org.freedesktop.FileManager1",
+                   "--object-path", "/org/freedesktop/FileManager1", timeout=60)
+assert "ShowItems" in file_manager, "Desktop file manager cannot show files"
 print("WINLUX_NATIVE_DESKTOP_FILE_SERVICE=0", flush=True)
 for service,object_path in [("org.freedesktop.NetworkManager","/org/freedesktop/NetworkManager"),
                             ("org.freedesktop.UDisks2","/org/freedesktop/UDisks2")]:
