@@ -1194,6 +1194,9 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-snap-assist|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-snap-assist.py
 
+      - name: Terminal Winlux, son icône et sa classe (pas le « X » d'xterm)
+        run: /usr/bin/python3 -B scripts/test-terminal-icone.py
+
       - name: Raccourcis Windows (Win+I/S/R/X/P), boîte Exécuter et menu d'accès rapide
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-run-dialog|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-run-dialog.py
