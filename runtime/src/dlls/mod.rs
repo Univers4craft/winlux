@@ -108,6 +108,7 @@ pub mod dwrite_glyphs;
 pub(crate) mod dx11_x86;
 pub mod dxbc;
 pub mod dxgi;
+pub(crate) mod dxgi_output;
 pub(crate) mod dxgi_private;
 pub mod dxva2;
 pub mod electron_win32;
@@ -926,6 +927,23 @@ fn builtins() -> &'static Vec<Builtin> {
             Builtin {
                 name: "mfreadwrite",
                 exports: mfplat::exports(),
+                handle: 0,
+            },
+            // Lecteur multimédia simple (MFPlay) : complété par lot_f_divers.
+            Builtin {
+                name: "mfplay",
+                exports: Exports::new(),
+                handle: 0,
+            },
+            // Boîtes OLE et HTTP Server API (LibreOffice) : lot_f_divers.
+            Builtin {
+                name: "oledlg",
+                exports: Exports::new(),
+                handle: 0,
+            },
+            Builtin {
+                name: "httpapi",
+                exports: Exports::new(),
                 handle: 0,
             },
             // XmlLite (GIMP, libarchive) : lot_f_divers.
@@ -2049,6 +2067,12 @@ pub fn normalize(dll: &str) -> String {
 pub fn prefers_real_file(normalized: &str) -> bool {
     // msvcp140_2 : la vraie DLL du redistribuable passe avant (#2187).
     if normalized == "msvcp140_2" {
+        return true;
+    }
+    // ICU : notre icuuc ne sert que l'API C de Qt6Core (#1792) ; un
+    // programme qui livre la sienne (Cyberpunk 2077, ICU 65) en importe les
+    // symboles C++ versionnés (#1388).
+    if normalized == "icuuc" {
         return true;
     }
     // Runtime MinGW (libstdc++, libgcc, winpthread) : la copie maison ne
