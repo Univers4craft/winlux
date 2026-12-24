@@ -78,6 +78,18 @@ for script in ("scripts/build-live-iso.sh", "scripts/install.sh", "scripts/winlu
     assert text.count("set gfxpayload=keep") == text.count("set winlux_efi_args=no5lvl"), script
     lines = [line for line in text.splitlines() if re.match(r"\s*(f')?\s*linux [^ ]*vmlinuz", line)]
     assert lines and all("winlux_efi_args" in line for line in lines), (script, [line for line in lines if "winlux_efi_args" not in line])
+# Forgejo #90 : en mode mixte, toute mémoire au-delà de 4 Gio casse les variables
+# UEFI (adresses tronquées par le noyau). La clé démarre en mem=4G pour que
+# l'installateur crée l'entrée ; les systèmes installés gardent toute la mémoire.
+assert build.count('set winlux_efi_args="$winlux_efi_args mem=4G"') == 1
+for script in ("scripts/install.sh", "scripts/winlux-installer.py", "scripts/winlux-reset.py"):
+    assert "mem=4G" not in (project / script).read_text(), script
+# #673 : un noyau placé au hasard au-delà de 4 Gio panique au retour du
+# micrologiciel 32 bits. Les systèmes installés (toute leur mémoire) démarrent
+# en nokaslr ; la clé, en mem=4G, n'a pas de mémoire au-delà.
+for script in ("scripts/install.sh", "scripts/winlux-installer.py", "scripts/winlux-reset.py"):
+    text = (project / script).read_text()
+    assert text.count('winlux_efi_args nokaslr"') == text.count("set winlux_efi_args=no5lvl"), script
 assert 'ia32_loader "$iso_root"' in (project / "scripts/winlux-secureboot.sh").read_text()
 
 if all(shutil.which(tool) for tool in ("grub-mkrescue", "xorriso", "mdir")) and all(
