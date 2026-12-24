@@ -153,6 +153,7 @@ EncodePointer
 EndUpdateResourceA
 EndUpdateResourceW
 EnterCriticalSection
+EnumCalendarInfoA
 EnumCalendarInfoExEx
 EnumCalendarInfoExW
 EnumCalendarInfoW
