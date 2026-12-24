@@ -998,6 +998,10 @@ jobs:
       - name: Bloc-notes et Visionneuse d'images à la place de Mousepad et Ristretto
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-default-apps|')
         run: /usr/bin/python3 -B scripts/test-default-apps.py
+
+      - name: Garde contre le retour d'XFCE (listes de paquets, mise à jour, retour arrière)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-no-xfce|')
+        run: /usr/bin/python3 -B scripts/test-no-xfce.py
       - name: Bord bas des fenêtres aux couleurs du mode clair ou sombre
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-window-edge|')
         run: /usr/bin/python3 -B scripts/test-window-edge.py
