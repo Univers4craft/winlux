@@ -47,6 +47,11 @@ logs=${WINLUX_SESSION_LOGS:-"$XDG_RUNTIME_DIR/winlux"}
 py=
 if test -x /usr/lib/winlux/winlux-python; then py=/usr/lib/winlux/winlux-python; fi
 mkdir -p "$logs"
+# Dossier d'état partagé par nos outils (#3082) : privé au compte, créé ici
+# en 0700 avant qu'un outil ne le crée en 0755 pour tous les autres.
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/winlux
+(umask 077 && mkdir -p "$state_dir") 2>/dev/null
+chmod 700 "$state_dir" 2>/dev/null || true
 cd "$HOME" 2>/dev/null || true
 
 pids=
@@ -138,6 +143,16 @@ fi
 # Raccourcis du Bureau approuvés en arrière-plan : seule leur ouverture en
 # dépend, pas l'affichage du bureau.
 if test -x /usr/bin/winlux-trust-shortcuts; then (/usr/bin/winlux-trust-shortcuts </dev/null >"$logs/trust-shortcuts.log" 2>&1 &); fi
+# Écrans : une seule politique, celle du runtime (winlux-display watch). Le
+# greffon d'écrans d'xfsettingsd réagissait lui aussi au branchement (profil
+# « Default », boîte « Écrans ») : les deux se disputaient la disposition, et
+# le compositeur gardait des fenêtres noires sur le premier écran (#475).
+if test -x /usr/bin/xfconf-query; then
+    /usr/bin/xfconf-query -c displays -p /Notify -n -t int -s 0 >/dev/null 2>&1 || true
+    /usr/bin/xfconf-query -c displays -p /AutoEnableProfiles -n -t bool -s false >/dev/null 2>&1 || true
+    /usr/bin/xfconf-query -c displays -p /Default -r -R >/dev/null 2>&1 || true
+    /usr/bin/xfconf-query -c displays -p /ActiveProfile -r >/dev/null 2>&1 || true
+fi
 if test -x /usr/bin/xfsettingsd; then /usr/bin/xfsettingsd --daemon >"$logs/xfsettings.log" 2>&1 || true; fi
 # Thème d'icônes Winlux par défaut, sans écraser un choix de l'utilisateur :
 # Winlux-Sombre en mode sombre (le défaut), Winlux en mode clair. Un compte
@@ -236,8 +251,28 @@ if test -x /usr/bin/xfconf-query; then
     done
 fi
 # Compositeur facultatif : sans lui, un déplacement laisse des traînées.
+# Relancé s'il s'arrête (#502) : picom peut s'arrêter sur une assertion
+# pendant sa remise à zéro, et la session restait sans ombres ni coins, avec
+# des bandes noires (#68). Trois arrêts de suite après moins de 30 s : on le
+# laisse arrêté. Son numéro courant est dans compositor.pid (remise à zéro).
+compositor() {
+    picom_pid=
+    trap 'test -z "$picom_pid" || kill "$picom_pid" 2>/dev/null; exit 0' INT TERM HUP
+    quick=0
+    while :; do
+        born=$(date +%s)
+        /usr/bin/picom --config "$HOME/.config/picom/picom.conf" &
+        picom_pid=$!
+        printf '%s\n' "$picom_pid" >"$logs/compositor.pid"
+        if wait "$picom_pid"; then break; fi
+        echo "winlux-user-session : compositeur arrêté, relance" >&2
+        if test $(($(date +%s) - born)) -lt 30; then quick=$((quick + 1)); else quick=0; fi
+        test "$quick" -lt 3 || break
+        sleep 1
+    done
+}
 if test -x /usr/bin/picom && test "${WINLUX_COMPOSITOR:-1}" != 0 && test -f "$HOME/.config/picom/picom.conf"; then
-    start compositor.log /usr/bin/picom --config "$HOME/.config/picom/picom.conf"
+    start compositor.log compositor
     compositor_pid=$!
     # Coins carrés des fenêtres agrandies : l'état est recopié sur le cadre
     # openbox, seul lu par les règles de picom (#582).
@@ -250,8 +285,38 @@ if test -x /usr/bin/winlux-osk; then WINLUX_OSK_NO_RESTART=1 /usr/bin/winlux-osk
 # Tablettes et convertibles : l'écran suit l'accéléromètre (s'arrête aussitôt
 # sans accéléromètre ou sur un PC qui n'est pas une tablette).
 if test -x /usr/bin/winlux-rotation; then start rotation.log /usr/bin/winlux-rotation watch; fi
+# Barre des tâches relancée si elle s'arrête (#244) : manque de mémoire,
+# greffon planté. « xfce4-panel -r » (winlux-control) remplace le panneau par
+# un autre qui n'est pas notre enfant : tant qu'il vit, on le surveille au
+# lieu d'en lancer un second. Un arrêt normal sans autre panneau (quitter)
+# n'est pas relancé ; trois arrêts de suite après moins de 30 s : abandon.
+taskbar() {
+    panel_pid=
+    trap 'test -z "$panel_pid" || kill "$panel_pid" 2>/dev/null; exit 0' INT TERM HUP
+    quick=0
+    uid=$(id -u)
+    while :; do
+        if pgrep -u "$uid" -x xfce4-panel >/dev/null 2>&1; then
+            sleep 5
+            continue
+        fi
+        born=$(date +%s)
+        /usr/bin/xfce4-panel --disable-wm-check &
+        panel_pid=$!
+        if wait "$panel_pid"; then
+            panel_pid=
+            pgrep -u "$uid" -x xfce4-panel >/dev/null 2>&1 || break
+            continue
+        fi
+        panel_pid=
+        echo "winlux-user-session : barre des tâches arrêtée, relance" >&2
+        if test $(($(date +%s) - born)) -lt 30; then quick=$((quick + 1)); else quick=0; fi
+        test "$quick" -lt 3 || break
+        sleep 2
+    done
+}
 if test -x /usr/bin/xfce4-panel; then
-    start panel.log /usr/bin/xfce4-panel --disable-wm-check
+    start panel.log taskbar
 fi
 # Menu Démarrer construit caché quelques secondes après la barre, comme dans
 # la session native : le premier appui sur Windows ne démarre plus Python et
@@ -275,14 +340,20 @@ fi
 # bouton Démarrer tombait vers x≈838, ni à gauche ni au milieu.
 if test "$primary" != 1 && test -x /usr/bin/winlux-control; then (
     export WINLUX_CONTROL_NO_STATUS=1
-    alignment=$(sed -n 's/^TASKBAR_ALIGN=//p' /etc/winlux/preferences.conf 2>/dev/null || true)
+    # Alignement propre au compte (#32), à défaut celui du système.
+    alignment=$(sed -n 's/^ALIGN=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/winlux/taskbar.conf" 2>/dev/null | head -n 1)
+    case "$alignment" in left|center) ;; *) alignment=$(sed -n 's/^TASKBAR_ALIGN=//p' /etc/winlux/preferences.conf 2>/dev/null || true) ;; esac
+    export WINLUX_ALIGN_RESTORE=1
     case "$alignment" in left|center) /usr/bin/winlux-control "align-$alignment" ;; esac
     ) </dev/null >"$logs/session-settings.log" 2>&1 &
 fi
 if test "$primary" = 1 && test -x /usr/bin/winlux-control; then (
     # L'état est publié par la boucle de la session : pas de sondes ici.
     export WINLUX_CONTROL_NO_STATUS=1
-    alignment=$(sed -n 's/^TASKBAR_ALIGN=//p' /etc/winlux/preferences.conf 2>/dev/null || true)
+    # Alignement propre au compte (#32), à défaut celui du système.
+    alignment=$(sed -n 's/^ALIGN=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/winlux/taskbar.conf" 2>/dev/null | head -n 1)
+    case "$alignment" in left|center) ;; *) alignment=$(sed -n 's/^TASKBAR_ALIGN=//p' /etc/winlux/preferences.conf 2>/dev/null || true) ;; esac
+    export WINLUX_ALIGN_RESTORE=1
     case "$alignment" in left|center) /usr/bin/winlux-control "align-$alignment" >/dev/null 2>&1 || true ;; esac
     speed=$(sed -n 's/^MOUSE_SPEED=//p' /etc/winlux/input.conf 2>/dev/null || true)
     case "$speed" in
@@ -501,7 +572,8 @@ while kill -0 "$wm_pid" 2>/dev/null; do
                     sleep 0.5
                 done
                 sleep 1
-                kill -USR1 "$compositor_pid" 2>/dev/null || true
+                picom_now=$(cat "$logs/compositor.pid" 2>/dev/null || true)
+                test -z "$picom_now" || kill -USR1 "$picom_now" 2>/dev/null || true
                 # Fond Aurore animé (#3079), seulement s'il est activé dans Paramètres.
                 if test -x /usr/bin/winlux-fond-anime; then /usr/bin/winlux-fond-anime ensure; fi
             ) </dev/null >/dev/null 2>&1 &

@@ -613,6 +613,36 @@ impl Installer {
         }
     }
 
+    /// Fichiers laissés pendant l'installation dans des dossiers qu'elle a
+    /// créés, sans passer par le journal : écrits par un outil que
+    /// l'installateur a lancé (vlc-cache-gen.exe et son plugins.dat, #159).
+    /// Ils appartiennent à l'application et partent avec elle ; un dossier
+    /// qui existait déjà n'est jamais parcouru.
+    pub fn adopt_untracked_files(&mut self) {
+        let mut stack: Vec<PathBuf> = self.manifest.dirs.clone();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(dir) = stack.pop() {
+            if !seen.insert(dir.clone()) {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                let Ok(t) = e.file_type() else { continue };
+                let path = e.path();
+                if t.is_dir() {
+                    if !self.manifest.dirs.contains(&path) {
+                        self.manifest.dirs.push(path.clone());
+                    }
+                    stack.push(path);
+                } else if self.manifest.uninstaller.as_ref() != Some(&path) {
+                    self.note_file(&path);
+                }
+            }
+        }
+    }
+
     pub fn note_file(&mut self, path: &Path) {
         if self.files_seen.insert(path.to_path_buf()) {
             self.manifest.files.push(path.to_path_buf());
@@ -1449,6 +1479,41 @@ mod tests {
         assert!(wildcard("*.*", "fichier"));
         assert!(wildcard("unins???.*", "unins000.dat"));
         assert!(!wildcard("*.dll", "app.exe"));
+    }
+
+    /// #159 : plugins.dat, écrit par vlc-cache-gen.exe pendant
+    /// l'installation, entre au journal ; un dossier qui existait avant
+    /// l'installation n'est pas parcouru.
+    #[test]
+    fn fichiers_crees_par_un_outil_adoptes() {
+        let root = std::env::temp_dir().join(format!("winlux-setup-adopte-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let avant = root.join("avant");
+        std::fs::create_dir_all(&avant).unwrap();
+        std::fs::write(avant.join("perso.txt"), b"x").unwrap();
+        let win = |p: &Path| crate::paths::to_windows(p);
+        let mut inst = Installer::new(Kind::Nsis, Logger { quiet: true });
+        let app = avant.join("VLC");
+        inst.write_file(&win(&app.join("vlc.exe")), b"MZ").unwrap();
+        inst.mkdirs(&app.join("plugins")).unwrap();
+        // Écrits par un outil lancé, hors du journal.
+        std::fs::write(app.join("plugins").join("plugins.dat"), b"cache").unwrap();
+        std::fs::create_dir_all(app.join("plugins").join("sous")).unwrap();
+        std::fs::write(app.join("plugins").join("sous").join("a.bin"), b"1").unwrap();
+        inst.adopt_untracked_files();
+        let files = &inst.manifest.files;
+        assert!(files.contains(&app.join("plugins").join("plugins.dat")));
+        assert!(files.contains(&app.join("plugins").join("sous").join("a.bin")));
+        assert!(
+            !files.contains(&avant.join("perso.txt")),
+            "dossier d'avant ignoré"
+        );
+        assert_eq!(files.iter().filter(|f| f.ends_with("vlc.exe")).count(), 1);
+        assert!(inst
+            .manifest
+            .dirs
+            .contains(&app.join("plugins").join("sous")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Un dossier n'est jamais ouvert comme fichier ni rendu inscriptible

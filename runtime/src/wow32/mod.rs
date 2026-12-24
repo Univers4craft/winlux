@@ -25,6 +25,7 @@
 mod com;
 mod com_audio;
 mod com_disp;
+mod com_dwrite;
 mod com_mf;
 mod com_mf_chaine;
 mod com_netfw;
@@ -55,6 +56,7 @@ pub fn virtual_query_ex32(process: u32, addr: u32, info: u32, len: u32) -> u32 {
     kernel::virtual_query_ex(process, addr, info, len)
 }
 mod layout;
+mod opengl;
 mod seh;
 mod user;
 mod vulkan;
@@ -1468,8 +1470,7 @@ fn make_stub(desc: Desc, pop: Option<u16>) -> usize {
 
 /// Fonctions dont un `*mut usize` n'est pas une case unique (tableau,
 /// structure) : l'appelé reçoit l'adresse x86 telle quelle.
-const POINTER_ARRAYS: [&str; 11] = [
-    "GetKeyboardLayoutList",
+const POINTER_ARRAYS: [&str; 10] = [
     "EnumProcessModules",
     "EnumProcessModulesEx",
     "K32EnumProcessModules",
@@ -1481,6 +1482,19 @@ const POINTER_ARRAYS: [&str; 11] = [
     "__std_exception_copy",
     "__std_exception_destroy",
 ];
+
+/// GetKeyboardLayoutList pour un programme x86 : le tableau est fait de
+/// HKL de 4 octets. La version 64 bits y écrivait 8 octets pour un seul
+/// élément et débordait du tableau alloué juste à la taille (moteur
+/// Chromium du lanceur Minecraft : métadonnées de l'allocateur écrasées,
+/// arrêt sur « refcount »).
+extern "win64" fn keyboard_layout_list32(n: i32, list: u32) -> i32 {
+    if n > 0 && list != 0 {
+        let hkl = crate::intl::keyboard::current().hkl() as u32;
+        unsafe { (list as usize as *mut u32).write_unaligned(hkl) };
+    }
+    1
+}
 
 /// Passerelle x86 vers la fonction intégrée `orig` (appelée via `target`,
 /// qui peut être son traceur WINLUX_APITRACE).
@@ -1539,6 +1553,11 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
             return Some(f);
         }
     }
+    if n == "msvcrt" {
+        if let Some(f) = crate::dlls::crt_extra::msvcrt_x86_time32(func) {
+            return Some(f);
+        }
+    }
     Some(match func {
         "RaiseException" if kernel => (seh::raise_exception as *const () as usize, "iiii>v"),
         "RtlUnwind" if kernel => (seh::rtl_unwind as *const () as usize, "iiii>i"),
@@ -1550,6 +1569,9 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
             (seh::unhandled_exception_filter as *const () as usize, "i>i")
         }
         "GetProcAddress" if kernel => (get_proc_address32 as *const () as usize, "ii>i"),
+        "GetKeyboardLayoutList" if n == "user32" => {
+            (keyboard_layout_list32 as *const () as usize, "ii>i")
+        }
         // Structures à pointeurs ou handles remplies par kernel32 : versions
         // à la disposition x86 (étape 7).
         "GetSystemInfo" if kernel => (kernel::get_system_info as *const () as usize, "i>v"),
@@ -1605,6 +1627,16 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
         "_local_unwind2" if crt => (seh::local_unwind2 as *const () as usize, "ii>v"),
         "_global_unwind2" if crt => (seh::global_unwind2 as *const () as usize, "i>v"),
         "_local_unwind4" if crt => (seh::local_unwind4 as *const () as usize, "iii>v"),
+        // operator new / delete (et leurs formes []) du msvcrt x86, noms
+        // décorés 32 bits : la mémoire au-dessus de 2 Gio est réservée, le
+        // tas rend des adresses x86 (WinLister, #1081).
+        "??2@YAPAXI@Z" | "??_U@YAPAXI@Z" if crt => {
+            (crate::dlls::crt_releve::op_new as *const () as usize, "i>i")
+        }
+        "??3@YAXPAX@Z" | "??_V@YAXPAX@Z" if crt => (
+            crate::dlls::crt_releve::op_delete as *const () as usize,
+            "i>v",
+        ),
         _ => return None,
     })
 }
@@ -1643,6 +1675,10 @@ pub fn x86_only_candidates() -> Vec<(&'static str, String)> {
             "?what@exception@@UBEPBDXZ",
             "??0bad_cast@@QAE@ABV0@@Z",
             "??1bad_cast@@UAE@XZ",
+            "??2@YAPAXI@Z",
+            "??_U@YAPAXI@Z",
+            "??3@YAXPAX@Z",
+            "??_V@YAXPAX@Z",
             "__p___initenv",
             "__p___winitenv",
             "__CxxFrameHandler",
@@ -1682,6 +1718,7 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
                 .or_else(|| comdlg::override_for(&n, func))
                 .or_else(|| comctl::override_for(&n, func))
                 .or_else(|| vulkan::override_for(&n, func))
+                .or_else(|| opengl::override_for(&n, func))
         }? {
             crt::Override::Data(addr) => return Some(addr),
             crt::Override::Native { target, sig, fix } => (target, sig, fix),
@@ -2296,6 +2333,27 @@ pub(crate) unsafe fn dump_history_in_signal(what: &[u8]) {
     }
 }
 
+/// Un seul HKL de 4 octets écrit : la case suivante du tableau x86 reste
+/// intacte.
+#[cfg(test)]
+#[test]
+fn liste_des_claviers_x86_sans_debordement() {
+    let buf = alloc_low(4096, false) as *mut u32;
+    unsafe {
+        buf.write(0);
+        buf.add(1).write(0x5a5a_5a5a);
+        assert_eq!(keyboard_layout_list32(1, buf as usize as u32), 1);
+        assert_ne!(buf.read(), 0);
+        assert_eq!(buf.add(1).read(), 0x5a5a_5a5a);
+        assert_eq!(keyboard_layout_list32(0, 0), 1);
+    }
+    let (f, sig) = override_for("USER32.dll", "GetKeyboardLayoutList").unwrap();
+    assert_eq!(
+        (f, sig),
+        (keyboard_layout_list32 as *const () as usize, "ii>i")
+    );
+}
+
 #[cfg(test)]
 #[test]
 fn pas_a_pas_cible() {
@@ -2633,11 +2691,15 @@ fn read_u64_checked(addr: u64) -> Option<u64> {
 }
 
 /// `v` est-il un objet COM du runtime, à table win64 (#2429) ? Sa table
-/// est lue à `v`, sa première méthode (QueryInterface) dans la table, et
-/// cette méthode doit être du code de winlux lui-même. Aucune donnée d'un
+/// est lue à `v`, et ses trois premières méthodes (QueryInterface, AddRef,
+/// Release) doivent être du code de winlux lui-même. Aucune donnée d'un
 /// programme x86 ne contient d'adresse dans notre code (un objet x86 ou un
-/// mandataire P32 a une table de fonctions x86) ; toutes les lectures
-/// passent par `read_u64_checked`.
+/// mandataire P32 a une table de fonctions x86). Les trois méthodes sont
+/// exigées, pas la première seule : un petit bloc fraîchement alloué (la
+/// chaîne vide de GetThreadDescription) peut garder dans ses octets non
+/// écrits un reste de pointeur qui ressemble à une table, et Release, nulle
+/// dans ce reste, était alors appelée (#487). Toutes les lectures passent
+/// par `read_u64_checked`.
 fn runtime_com_object(v: u64) -> bool {
     if v == 0 {
         return false;
@@ -2645,12 +2707,9 @@ fn runtime_com_object(v: u64) -> bool {
     let Some(vt) = read_u64_checked(v) else {
         return false;
     };
-    let Some(qi) = read_u64_checked(vt) else {
-        return false;
-    };
     let start = std::ptr::addr_of!(__executable_start) as u64;
     let end = std::ptr::addr_of!(etext) as u64;
-    qi >= start && qi < end
+    (0..3).all(|i| read_u64_checked(vt.wrapping_add(8 * i)).is_some_and(|m| m >= start && m < end))
 }
 
 /// Objets du runtime qui servent aussi de handle, laissés passer par la
@@ -3310,6 +3369,48 @@ mod tests {
         }
     }
 
+    /// #495 : le msvcrt.dll x86 a des dates sur 32 bits. `_stat` et
+    /// `_findfirst` n'écrivent pas plus que la structure 32 bits du
+    /// programme, et le nom est au même décalage que dans les en-têtes.
+    #[test]
+    fn msvcrt_x86_stat_et_finddata_a_dates_32_bits() {
+        let (f, sig) = override_for("msvcrt.dll", "_wstat").unwrap();
+        assert_eq!(sig, "ii>i");
+        let mut buf = [0x5au8; 64];
+        let path: Vec<u16> = "/".encode_utf16().chain([0]).collect();
+        let stat: unsafe extern "win64" fn(*const u16, *mut u8) -> i32 =
+            unsafe { std::mem::transmute(f) };
+        assert_eq!(unsafe { stat(path.as_ptr(), buf.as_mut_ptr()) }, 0);
+        // struct _stat32 : 36 octets ; rien n'est écrit au-delà.
+        assert!(buf[36..].iter().all(|&b| b == 0x5a), "{buf:?}");
+        let dir = std::env::temp_dir().join(format!("wlx-find32-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("abc.txt"), b"12345").unwrap();
+        let pat = format!("{}/*.txt\0", dir.display());
+        let (ff, _) = override_for("msvcrt.dll", "_findfirst").unwrap();
+        let first: unsafe extern "win64" fn(*const u8, *mut u8) -> isize =
+            unsafe { std::mem::transmute(ff) };
+        let mut fd = [0x5au8; 300];
+        let h = unsafe { first(pat.as_ptr(), fd.as_mut_ptr()) };
+        assert_ne!(h, -1);
+        // _finddata32_t : taille à 16, nom à 20 ; 20 + 260 = 280 octets.
+        assert_eq!(u32::from_le_bytes(fd[16..20].try_into().unwrap()), 5);
+        assert_eq!(&fd[20..28], b"abc.txt\0");
+        assert!(fd[280..].iter().all(|&b| b == 0x5a));
+        let (fi, _) = override_for("msvcrt.dll", "_findfirsti64").unwrap();
+        let first64: unsafe extern "win64" fn(*const u8, *mut u8) -> isize =
+            unsafe { std::mem::transmute(fi) };
+        let mut fd = [0x5au8; 300];
+        assert_ne!(unsafe { first64(pat.as_ptr(), fd.as_mut_ptr()) }, -1);
+        // _finddata32i64_t : taille 64 bits à 16, nom à 24.
+        assert_eq!(u64::from_le_bytes(fd[16..24].try_into().unwrap()), 5);
+        assert_eq!(&fd[24..32], b"abc.txt\0");
+        // Le ucrtbase garde ses noms suffixés, et _stat64 reste 64 bits.
+        assert!(override_for("ucrtbase.dll", "_stat").is_none_or(|(a, _)| a != f));
+        assert!(crate::dlls::crt_extra::msvcrt_x86_time32("_stat64").is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// #2512 : toute fonction que shlwapi sert en x64 a une passerelle x86.
     /// Les enveloppes A et W engendrées par macro_rules! n'avaient pas de
     /// signature : l'outil de déploiement d'Office mourait sur PathIsUNCW.
@@ -3518,5 +3619,18 @@ mod tests {
         };
         assert!(!runtime_com_object(page as u64));
         unsafe { libc::munmap(page, 4096) };
+    }
+
+    /// Reste d'une table dans un bloc réutilisé : QueryInterface semble à
+    /// nous, mais Release est nulle. Pas un objet du runtime (#487).
+    #[test]
+    fn reste_de_table_sans_release_n_est_pas_un_objet() {
+        let qi = garde_rend_valeur as *const () as usize as u64;
+        let table = Box::new([qi, qi, 0u64]);
+        let bloc = Box::new([&*table as *const _ as u64]);
+        assert!(!runtime_com_object(&*bloc as *const _ as u64));
+        let complete = Box::new([qi, qi, qi]);
+        let bloc = Box::new([&*complete as *const _ as u64]);
+        assert!(runtime_com_object(&*bloc as *const _ as u64));
     }
 }
