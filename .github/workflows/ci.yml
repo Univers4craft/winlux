@@ -301,6 +301,9 @@ jobs:
       - name: Carte d'arrêt sur le verrou, mot de passe pour forcer (#2300)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-power-carte-verrou|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-power-carte-verrou.py
+      - name: Paramètres › Heure et langue, date du système affichée une fois (#817)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-locale-date|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-locale-date.py
       - name: Vérifier Paramètres › Sauvegarde (destination, planification, restauration)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-backup-page|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-backup-page.py
