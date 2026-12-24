@@ -293,11 +293,11 @@ pub extern "C" fn mainCRTStartup() -> ! {
             SetCurrentDirectoryW(profile.ptr()) != 0,
             "SetCurrentDirectoryW(profil)"
         );
+        // Comparé à GetCurrentDirectoryW : sous le banc, le profil et C:\
+        // peuvent désigner le même dossier Linux.
         let (dos, handle2) = peb_curdir();
-        let mut attendu = W::new();
-        attendu.push_w(profile.slice()).push("\\");
         check!(
-            dos.slice() == attendu.slice() && handle2 != 0,
+            dos.slice() == cwd_slash().slice() && handle2 != 0,
             "PEB : dossier courant suit SetCurrentDirectoryW"
         );
 
