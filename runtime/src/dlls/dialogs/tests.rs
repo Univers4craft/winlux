@@ -534,7 +534,8 @@ fn cadre_appris_a_l_affichage_garde_la_zone_client_1149() {
         if msg == WM_INITDIALOG {
             let mut r = Rect::default();
             user32::get_window_rect(h, &mut r);
-            user32::set_window_pos(h, 0, 100, 200, r.width(), r.height(), 0x0004); // SWP_NOZORDER
+            user32::set_window_pos(h, 0, 100, 200, r.width(), r.height(), 0x0004);
+            // SWP_NOZORDER
         }
         (msg == WM_INITDIALOG) as isize
     }
