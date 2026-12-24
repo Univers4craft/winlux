@@ -2646,6 +2646,13 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         // cocher et boutons radio à 96 ppp. wxWidgets l'ajoute à la largeur
         // du libellé ; à 0, ses libellés finissaient en « … » (#842).
         71 | 72 => 15,
+        // SM_CYMENU : hauteur de notre barre de menus. SM_CXMENUSIZE et
+        // SM_CYMENUSIZE : taille des boutons de la barre, 19 à 96 ppp
+        // (Learn, GetSystemMetrics). La LCL donne à ses séparateurs de menu
+        // la moitié de SM_CYMENUSIZE : à 0, Double Commander les mesurait
+        // nuls et ils prenaient la hauteur d'un élément entier (#631).
+        15 => crate::dlls::menus::BAR_HEIGHT,
+        54 | 55 => 19,
         // SM_CONVERTIBLESLATEMODE : 0 en mode tablette, non nul sinon
         // (Learn, GetSystemMetrics). Un PC sans interrupteur mode tablette
         // n'est jamais en mode tablette (#1933).
@@ -6533,6 +6540,9 @@ mod tests {
     #[test]
     fn taille_des_cases_a_cocher() {
         assert_eq!(get_system_metrics(71), 15);
+        // #631 : mesures des menus non nulles.
+        assert_eq!(get_system_metrics(15), crate::dlls::menus::BAR_HEIGHT);
+        assert_eq!((get_system_metrics(54), get_system_metrics(55)), (19, 19));
         assert_eq!(get_system_metrics(72), 15);
     }
 
