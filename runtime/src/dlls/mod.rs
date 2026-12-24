@@ -108,6 +108,7 @@ pub mod dwrite_glyphs;
 pub(crate) mod dx11_x86;
 pub mod dxbc;
 pub mod dxgi;
+pub(crate) mod dxgi_output;
 pub(crate) mod dxgi_private;
 pub mod dxva2;
 pub mod electron_win32;
