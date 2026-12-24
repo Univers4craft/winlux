@@ -977,5 +977,28 @@ pub fn exports() -> crate::dlls::Exports {
         "DispInvoke" => fn disp_invoke,
         "DispGetParam" => fn disp_get_param,
         "#35" => fn get_active_object,
+        // Numéros lus dans OleAut32.Lib du SDK public (Transmission 4.1 les importe ainsi).
+        "#33" => fn register_active_object,
+        "#34" => fn revoke_active_object,
+    }
+}
+
+#[cfg(test)]
+mod ordinal_tests {
+    use super::exports;
+
+    /// Numéros d'OleAut32.Lib (SDK public) : 33 RegisterActiveObject,
+    /// 34 RevokeActiveObject, 35 GetActiveObject.
+    #[test]
+    fn numeros_des_objets_actifs() {
+        let e = exports();
+        for (ordinal, name) in [
+            ("#33", "RegisterActiveObject"),
+            ("#34", "RevokeActiveObject"),
+            ("#35", "GetActiveObject"),
+        ] {
+            assert_eq!(e.get(ordinal), e.get(name), "{ordinal}");
+            assert!(e.contains_key(name));
+        }
     }
 }

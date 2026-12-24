@@ -79,6 +79,42 @@ impl Drop for Dossier {
     }
 }
 
+/// CompareStringA et CompareStringOrdinal avec une chaîne absente :
+/// ERROR_INVALID_PARAMETER et 0, comme CompareStringW, au lieu d'une
+/// tranche construite sur un pointeur nul (plantage).
+#[test]
+fn codes_d_erreur_de_comparestring_sur_pointeur_nul() {
+    let mut s = Sonde::new();
+    let abc = b"abc";
+    let wabc = w("abc");
+    let nul8: *const u8 = std::ptr::null();
+    let nul16: *const u16 = std::ptr::null();
+    let cas: [(&str, &dyn Fn() -> i32); 5] = [
+        ("CompareStringA, 1re chaîne nulle", &|| unsafe {
+            k::compare_string_a(0x400, 0, nul8, 3, abc.as_ptr(), 3)
+        }),
+        ("CompareStringA, 2e chaîne nulle", &|| unsafe {
+            k::compare_string_a(0x400, 0, abc.as_ptr(), 3, nul8, 3)
+        }),
+        ("CompareStringA, nulle et -1", &|| unsafe {
+            k::compare_string_a(0x400, 0, nul8, -1, abc.as_ptr(), -1)
+        }),
+        ("CompareStringOrdinal, 1re chaîne nulle", &|| unsafe {
+            k::compare_string_ordinal(nul16, 3, wabc.as_ptr(), 3, 0)
+        }),
+        ("CompareStringOrdinal, 2e chaîne nulle", &|| unsafe {
+            k::compare_string_ordinal(wabc.as_ptr(), 3, nul16, -1, 1)
+        }),
+    ];
+    for (nom, appel) in cas {
+        s.poison();
+        let r = appel();
+        s.code(nom, r, 87);
+        s.vrai(nom, r == 0, format!("retour {r}, attendu 0"));
+    }
+    s.fin();
+}
+
 #[test]
 fn codes_d_erreur_des_fichiers_et_dossiers() {
     let mut s = Sonde::new();
