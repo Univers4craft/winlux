@@ -70,8 +70,8 @@ Code : `runtime/src/dlls/security.rs`, `runtime/src/uac.rs`,
   SYSTEM a le contrôle total, comme root).
 - UAC : manifeste `requireAdministrator` (ou `highestAvailable` pour un
   administrateur) et verbe `runas` de `ShellExecute(Ex)` → fenêtre
-  « Voulez-vous autoriser cette application à apporter des modifications à
-  votre appareil ? » (FR/EN/ES/DE). Un administrateur tape son propre mot de
+  « Cette application demande à modifier le système. L'autoriser ? »
+  (FR/EN/ES/DE, libellés rédigés pour Winlux). Un administrateur tape son propre mot de
   passe, un compte standard celui d'un administrateur. Accepté : jeton
   administrateur (`WINLUX_ELEVATED=1`, hérité par les enfants), mais le
   programme reste lancé sous le compte de l'utilisateur, donc tous les
