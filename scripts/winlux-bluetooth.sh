@@ -54,7 +54,8 @@ status() {
             printf 'adapter=%s\n' "$(printf '%s\n' "$show" | sed -n 's/^[[:space:]]*Alias: //p' | head -n 1 | clean)"
             powered=0; printf '%s\n' "$show" | grep -q 'Powered: yes' && powered=1
             discovering=0; printf '%s\n' "$show" | grep -q 'Discovering: yes' && discovering=1
-            printf 'powered=%s\ndiscovering=%s\n' "$powered" "$discovering"
+            discoverable=0; printf '%s\n' "$show" | grep -q 'Discoverable: yes' && discoverable=1
+            printf 'powered=%s\ndiscovering=%s\ndiscoverable=%s\n' "$powered" "$discovering" "$discoverable"
             connected=0
             for mac in $(query devices 2>/dev/null | awk '$1 == "Device" { print $2 }' | head -n 12); do
                 valid_mac "$mac" || continue
@@ -72,6 +73,12 @@ status() {
     } > "$tmp"
     chmod 644 "$tmp"
     mv "$tmp" "$out"
+}
+
+connected_check() {
+    if query info "$1" 2>/dev/null | grep -q 'Connected: yes'; then return 0; fi
+    echo "L'appareil est appairé mais ne s'est pas connecté. Rallumez-le ou rapprochez-le, puis cliquez sur « Connecter »." >&2
+    return 1
 }
 
 action=${1:-status}
@@ -97,12 +104,23 @@ case "$action" in
     pair)
         # Agent « NoInputNoOutput » : appairage simple (casques, manettes,
         # souris). Un clavier qui exige un code reste à appairer à la main.
-        "$ctl" --agent NoInputNoOutput --timeout 25 pair "$mac" || rc=$?
+        # Sortie de bluetoothctl (codes de couleur, « Attempting… ») gardée
+        # hors du message montré par les Paramètres.
+        "$ctl" --agent NoInputNoOutput --timeout 25 pair "$mac" >/dev/null 2>&1 || rc=$?
+        # bluetoothctl sort avec 0 quand le délai expire sans réponse de
+        # l'appareil : seul « Paired: yes » prouve l'appairage (Forgejo #170).
+        if test "$rc" != 0 || ! query info "$mac" 2>/dev/null | grep -q 'Paired: yes'; then
+            echo "L'appairage n'a pas abouti : l'appareil n'a pas répondu. Vérifiez qu'il est allumé, proche et en mode appairage, puis relancez la recherche." >&2
+            rc=1
+        fi
         if test "$rc" = 0; then
             "$ctl" trust "$mac" || true
-            "$ctl" --timeout 15 connect "$mac" || rc=$?
+            "$ctl" --timeout 15 connect "$mac" >/dev/null 2>&1 || true
+            connected_check "$mac" || rc=1
         fi ;;
-    connect) "$ctl" --timeout 15 connect "$mac" || rc=$? ;;
+    connect)
+        "$ctl" --timeout 15 connect "$mac" >/dev/null 2>&1 || true
+        connected_check "$mac" || rc=1 ;;
     disconnect) "$ctl" disconnect "$mac" || rc=$? ;;
     remove) "$ctl" remove "$mac" || rc=$? ;;
     *) echo "Action Bluetooth inconnue : $action" >&2; exit 1 ;;
