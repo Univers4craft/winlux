@@ -699,7 +699,9 @@ fn parse_menu_ex(r: &mut Reader, menu: usize, depth: u32) -> Option<()> {
             let _help = r.u32()?;
             let sub = crate::dlls::menus::create();
             parse_menu_ex(r, sub, depth + 1)?;
-            crate::dlls::menus::append(menu, flags | MF_POPUP, sub, Some(text));
+            // L'identifiant du sous-menu reste lisible par MIIM_ID (0 s'il
+            // n'est pas donné dans le modèle).
+            crate::dlls::menus::append_popup(menu, flags, sub, text, id as u32);
         } else if ty & MF_SEPARATOR != 0 {
             crate::dlls::menus::append(menu, MF_SEPARATOR, 0, None);
         } else {
@@ -2690,6 +2692,40 @@ mod tests {
         let sub = crate::dlls::menus::items(top[0].submenu).unwrap();
         assert_eq!(sub.len(), 1);
         assert_eq!(sub[0].id, 300);
+        // Sans identifiant dans le modèle, le sous-menu se lit avec wID = 0.
+        assert_eq!(top[0].id, 0);
+    }
+
+    /// 7-Zip traduit ses menus de premier niveau d'après leur identifiant
+    /// MENUEX (IDM_FILE…) lu par GetMenuItemInfoW : sans lui, la barre
+    /// restait en anglais.
+    #[test]
+    fn menu_etendu_garde_l_identifiant_des_sous_menus() {
+        let mut t = vec![1, 0, 4, 0, 0, 0, 0, 0];
+        let item = |t: &mut Vec<u8>, id: u32, res: u16, text: &str| {
+            while !t.len().is_multiple_of(4) {
+                t.push(0);
+            }
+            t.extend(0u32.to_le_bytes());
+            t.extend(0u32.to_le_bytes());
+            t.extend(id.to_le_bytes());
+            t.extend(res.to_le_bytes());
+            t.extend(w(text));
+            while !t.len().is_multiple_of(4) {
+                t.push(0);
+            }
+        };
+        item(&mut t, 500, 0x81, "&File");
+        t.extend(0u32.to_le_bytes());
+        item(&mut t, 501, 0x80, "&Open");
+        let m = menu_from_template(&t).unwrap();
+        let top = crate::dlls::menus::items(m).unwrap();
+        assert_eq!(top[0].id, 500);
+        assert_ne!(top[0].submenu, 0);
+        assert_eq!(
+            crate::dlls::menus::items(top[0].submenu).unwrap()[0].id,
+            501
+        );
     }
 
     #[test]
