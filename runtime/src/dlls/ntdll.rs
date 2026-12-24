@@ -42,15 +42,42 @@ pub extern "win64" fn rtl_set_last_win32_error(code: u32) {
     crate::process::set_last_error(code);
 }
 
+/// RtlGetVersion : Learn documente une seule valeur de retour,
+/// STATUS_SUCCESS. Contrairement à GetVersionExW, la taille annoncée dans
+/// `dwOSVersionInfoSize` n'est pas un motif de refus : Avalonia déclare
+/// `szCSDVersion` en chaîne ANSI de 128 octets (structure de 148 octets) et
+/// lève « RtlGetVersion failed! » au moindre code d'échec, ce qui empêchait
+/// ShareX 22.5 de démarrer. On remplit les champs qui tiennent dans la taille
+/// annoncée, sans jamais écrire au-delà ; RTL_OSVERSIONINFOEXW (284 octets)
+/// reçoit en plus ses champs étendus (poste de travail, sans service pack).
 pub unsafe extern "win64" fn rtl_get_version(info: *mut u16) -> i32 {
     if info.is_null() {
         return STATUS_INVALID_PARAMETER;
     }
-    if crate::dlls::kernel32::get_version_ex_w(info) == 0 {
-        STATUS_INVALID_PARAMETER
-    } else {
-        STATUS_SUCCESS
+    let bytes = info as *mut u8;
+    let size = std::ptr::read_unaligned(bytes as *const u32) as usize;
+    // dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformId : les
+    // mêmes valeurs que GetVersionExW.
+    for (i, v) in [10u32, 0, 19045, 2].into_iter().enumerate() {
+        let off = 4 + 4 * i;
+        if off + 4 <= size {
+            std::ptr::write_unaligned(bytes.add(off) as *mut u32, v);
+        }
     }
+    // szCSDVersion[128] (WCHAR) : vide, effacé dans la limite de la taille.
+    if size > 20 {
+        std::ptr::write_bytes(bytes.add(20), 0, (size - 20).min(256));
+    }
+    // Champs de RTL_OSVERSIONINFOEXW : wServicePackMajor/Minor, wSuiteMask,
+    // wProductType (VER_NT_WORKSTATION), wReserved.
+    if size >= 284 {
+        std::ptr::write_unaligned(bytes.add(276) as *mut u16, 0);
+        std::ptr::write_unaligned(bytes.add(278) as *mut u16, 0);
+        std::ptr::write_unaligned(bytes.add(280) as *mut u16, 0x0100); // VER_SUITE_SINGLEUSERTS
+        *bytes.add(282) = 1; // VER_NT_WORKSTATION
+        *bytes.add(283) = 0;
+    }
+    STATUS_SUCCESS
 }
 
 /// Famille d'appareil rendue par RtlConvertDeviceFamilyInfoToString (#2222) :
@@ -3242,6 +3269,50 @@ pub fn exports() -> crate::dlls::Exports {
         "NtCreateMutant" => fn nt_create_mutant,
         "NtRaiseHardError" => fn nt_raise_hard_error,
         "NtImpersonateAnonymousToken" => fn nt_impersonate_anonymous_token,
+    }
+}
+
+#[cfg(test)]
+mod rtl_get_version_tests {
+    use super::*;
+
+    fn dword(b: &[u8], off: usize) -> u32 {
+        u32::from_le_bytes(b[off..off + 4].try_into().unwrap())
+    }
+
+    /// Structure d'Avalonia (148 octets, szCSDVersion en ANSI) : succès,
+    /// version remplie, rien d'écrit après la taille annoncée.
+    #[test]
+    fn structure_courte_acceptee_sans_debordement() {
+        let mut buf = vec![0xAAu8; 300];
+        buf[0..4].copy_from_slice(&148u32.to_le_bytes());
+        let status = unsafe { rtl_get_version(buf.as_mut_ptr().cast()) };
+        assert_eq!(status, STATUS_SUCCESS);
+        assert_eq!(dword(&buf, 4), 10);
+        assert_eq!(dword(&buf, 8), 0);
+        assert_eq!(dword(&buf, 12), 19045);
+        assert_eq!(dword(&buf, 16), 2);
+        assert!(buf[20..148].iter().all(|&b| b == 0));
+        assert!(buf[148..].iter().all(|&b| b == 0xAA));
+    }
+
+    /// RTL_OSVERSIONINFOEXW : champs étendus d'un poste de travail.
+    #[test]
+    fn structure_etendue() {
+        let mut buf = vec![0xAAu8; 284];
+        buf[0..4].copy_from_slice(&284u32.to_le_bytes());
+        assert_eq!(unsafe { rtl_get_version(buf.as_mut_ptr().cast()) }, STATUS_SUCCESS);
+        assert_eq!(dword(&buf, 4), 10);
+        assert_eq!(buf[282], 1);
+        assert_eq!(u16::from_le_bytes([buf[276], buf[277]]), 0);
+    }
+
+    #[test]
+    fn pointeur_nul_refuse() {
+        assert_eq!(
+            unsafe { rtl_get_version(std::ptr::null_mut()) },
+            STATUS_INVALID_PARAMETER
+        );
     }
 }
 
