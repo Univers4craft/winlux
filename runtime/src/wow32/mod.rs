@@ -56,8 +56,10 @@ pub fn virtual_query_ex32(process: u32, addr: u32, info: u32, len: u32) -> u32 {
     kernel::virtual_query_ex(process, addr, info, len)
 }
 mod layout;
+mod ntreg;
 mod opengl;
 mod seh;
+mod sspi;
 mod user;
 mod vulkan;
 mod wow64;
@@ -1582,6 +1584,9 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
         if let Some(f) = fiber::override_for(func) {
             return Some(f);
         }
+        if let Some(f) = ntreg::override_for(func) {
+            return Some(f);
+        }
     }
     if n == "msvcrt" {
         if let Some(f) = crate::dlls::crt_extra::msvcrt_x86_time32(func) {
@@ -1756,6 +1761,7 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
                 .or_else(|| comdlg::override_for(&n, func))
                 .or_else(|| comctl::override_for(&n, func))
                 .or_else(|| vulkan::override_for(&n, func))
+                .or_else(|| sspi::override_for(&n, func))
                 .or_else(|| opengl::override_for(&n, func))
         }? {
             crt::Override::Data(addr) => return Some(addr),

@@ -421,7 +421,12 @@ pub fn publish_shared(hwnd: usize) {
     if top_level {
         flags |= FLAG_TOP_LEVEL;
     }
-    let tid = window_thread_id(hwnd).unwrap_or_else(|| super::kernel32::get_current_thread_id());
+    // Sans fermeture : clippy 1.101 la juge inutile, mais Rust 1.99 refuse
+    // d'y passer directement une fonction extern "win64" (#1408).
+    let tid = match window_thread_id(hwnd) {
+        Some(tid) => tid,
+        None => super::kernel32::get_current_thread_id(),
+    };
     super::gui_shared::publish(
         hwnd,
         Foreign {
@@ -3723,7 +3728,7 @@ pub trait GuiBackend: Send {
         None
     }
     /// Cadre que le gestionnaire poserait sur une fenêtre de premier niveau
-    /// du genre `kind` (FRAME_BORDER, FRAME_NORMAL, FRAME_TOOL, FRAME_FIXED), en pixels
+    /// du genre `kind` (FRAME_BORDER, FRAME_NORMAL, FRAME_TOOL, FRAME_FIXED, FRAME_TOOL_FIXED), en pixels
     /// logiques : AdjustWindowRectEx en a besoin avant que la fenêtre
     /// existe (#3016). None : pas de gestionnaire, donc pas de cadre.
     fn frame_for_kind(&mut self, _kind: u8) -> Option<[i32; 4]> {
@@ -4853,8 +4858,10 @@ pub const FRAME_TOOL: u8 = 3;
 /// (barre de titre sans WS_THICKFRAME ni WS_MAXIMIZEBOX, #3011) : le
 /// gestionnaire ne lui pose pas de poignée, son bas est plus fin (#3222).
 pub const FRAME_FIXED: u8 = 4;
-/// Palette (fenêtre outil) sans WS_THICKFRAME : barre de titre d'outil et,
-/// comme FRAME_FIXED, pas de poignée en bas.
+/// Fenêtre outil que l'utilisateur ne peut pas redimensionner (palette
+/// WS_CAPTION | WS_SYSMENU sans WS_THICKFRAME) : barre de titre d'outil et,
+/// comme FRAME_FIXED, pas de poignée en bas. Mesurée comme FRAME_TOOL, elle
+/// recevait 4 pixels de trop (#2984).
 pub const FRAME_TOOL_FIXED: u8 = 5;
 
 /// Fenêtres en cours de destruction : encore dans la table (IsWindow,
