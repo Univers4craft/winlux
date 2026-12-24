@@ -198,6 +198,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] MFPlay.dll, oledlg.dll et httpapi.dll intégrées (réponses « pas encore servi ») : LibreOffice 26.8 (mergedlo.dll) dépasse le chargement de ses DLL (#314, Forgejo).
 - [x] comctl32 n° 6 = CreateStatusWindowA, lu dans ComCtl32.Lib du SDK public (CurrPorts, WinLister ; Forgejo #1073).
 - [x] wow32: IDWriteFactory3 served whole to 32-bit programs, with the interfaces it returns (IDWriteFontSet, IDWriteStringList, IDWriteFontFaceReference, IDWriteFontSetBuilder, IDWriteFontDownloadQueue and its listener, IDWriteFontCollection1, IDWriteFontFamily1, IDWriteFontList1, IDWriteFont1 to 3, IDWriteFontFace1 to 3, IDWriteRenderingParams3); DWRITE_FONT_PROPERTY arrays widened from 12 to 24 bytes. The launcher's engine followed a null pointer after this interface was refused.
+- [x] One-shot timer test counts only the timer thread, not threads of other tests running alongside (#1410)
 - [x] Rufus 4.6 portable s'ouvre : ExitProcess réaligne la pile, DefineDosDeviceA, variantes A des volumes, EnumUILanguages, CryptHashCertificate, CM_Get_Device_ID_List*, SetupDiChangeState, NtAdjustPrivilegesToken (Forgejo #1059).
 - [x] wow32: PROC_THREAD_ATTRIBUTE_HANDLE_LIST of 32-bit programs is read as 4-byte handles (the Minecraft launcher's network process lost its shared memory and restarted in a loop).
 - [x] tests-302: stop at once when the 302's total memory is below the 7 + 3 GB the suite needs, instead of holding linux302 for 2 h (#1377)
