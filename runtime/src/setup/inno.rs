@@ -315,6 +315,12 @@ pub struct Setup {
     offset1: u64,
 }
 
+/// Le lecteur Inno Setup de Winlux sait-il lire cet installateur ? Sinon,
+/// il est lancé tel quel (#1133).
+pub fn readable(data: &[u8]) -> Result<(), String> {
+    parse(data).map(|_| ())
+}
+
 fn parse(data: &[u8]) -> Result<Setup, String> {
     let (o0, o1) = find_offsets(data).ok_or("table Inno Setup introuvable")?;
     let o0 = o0 as usize;
@@ -586,7 +592,10 @@ impl Ctx {
         }
         for pre in ["param:", "ini:", "drive:", "code:"] {
             if let Some(rest) = c.strip_prefix(pre) {
-                let def = rest.split_once('|').map(|x| x.1).unwrap_or("");
+                let mut def = rest.split_once('|').map(|x| x.1).unwrap_or("");
+                if pre == "code:" {
+                    def = first_code_arg(def);
+                }
                 return if pre == "drive:" {
                     "C:".into()
                 } else {
@@ -997,6 +1006,24 @@ fn make_ctx(setup: &Setup, path: &Path, opts: &Options) -> Ctx {
     };
     ctx.app = ctx.app.trim_end_matches('\\').to_string();
     ctx
+}
+
+/// Premier argument du paramètre d'une fonction `{code:Fn|a,b}` que Winlux
+/// n'exécute pas. Le paramètre est passé à la fonction, ce n'est pas une
+/// valeur par défaut : quand il en porte plusieurs (« Warzone 2100,4.7.0 »),
+/// seul le premier, d'ordinaire le nom de l'application, peut servir de
+/// repli (#1131). Les virgules dans une constante imbriquée sont gardées.
+fn first_code_arg(param: &str) -> &str {
+    let mut depth = 0i32;
+    for (i, c) in param.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => return &param[..i],
+            _ => {}
+        }
+    }
+    param
 }
 
 /// Dossier d'installation par défaut : DefaultDirName développé. Une
@@ -1654,6 +1681,14 @@ mod tests {
             "C:\\Program Files\\Demo"
         );
         assert_eq!(rooted_app_dir("x", "\\\\serveur\\p", pf), "\\\\serveur\\p");
+    }
+
+    #[test]
+    fn parametre_a_plusieurs_arguments_d_une_fonction_code() {
+        // #1131 : {code:InstallModes_DefaultDirName|Warzone 2100,4.7.0}.
+        assert_eq!(first_code_arg("Warzone 2100,4.7.0"), "Warzone 2100");
+        assert_eq!(first_code_arg("{cm:Nom,a},b"), "{cm:Nom,a}");
+        assert_eq!(first_code_arg("Seul"), "Seul");
     }
 
     fn ctx(x64: bool) -> Ctx {
