@@ -406,6 +406,9 @@ jobs:
       - name: Vérifier la date, l'heure et le fuseau dès l'installation
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-time|')
         run: python3 -B scripts/test-installer-time.py
+      - name: Check the weekly TRIM of the installed system
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-fstrim-weekly|')
+        run: python3 -B scripts/test-fstrim-weekly.py
       - name: Vérifier l'installateur sous disque lent (UUID par udev) et sa page d'erreur
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-blkid|')
         run: python3 -B scripts/test-installer-blkid.py
@@ -484,6 +487,12 @@ jobs:
       - name: Vérifier la dictée vocale et les sous-titres en direct (Windows + H, Windows + Ctrl + L)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-speech|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-speech.py
+
+      - name: Vérifier les réglages XSETTINGS sans xfsettingsd (winlux-xsettings, xsettingsd)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-xsettings|')
+        run: |
+          sudo apt-get install -y --no-install-recommends xsettingsd || true
+          xvfb-run -a /usr/bin/python3 -B scripts/test-xsettings.py
 
       - name: Vérifier le thème automatique, le diaporama et les thèmes partageables
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-appearance-auto|')
@@ -995,6 +1004,7 @@ jobs:
 
       - name: Barre des tâches de Winlux sans xfce4-panel (positions, styles, masquage, zone de notification)
         run: /usr/bin/python3 -B scripts/test-taskbar.py
+
       - name: Bureau de Winlux sans xfdesktop (fond, icônes, sélection, clavier, menus, glisser)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-desktop-shell|')
         run: /usr/bin/python3 -B scripts/test-desktop-shell.py
