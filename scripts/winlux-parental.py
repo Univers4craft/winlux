@@ -82,6 +82,7 @@ RESOLV = Path(ROOT + "/etc/resolv.conf")
 NFT = os.environ.get("WINLUX_PARENTAL_NFT", "nft")
 RELAY_SOCKET = os.environ.get("WINLUX_ROOT_SOCKET", "/run/winlux-root.sock")
 SELF = os.path.abspath(__file__)
+LOADER = "/usr/lib/winlux/winlux-python"
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 ADMIN_GROUPS = ("sudo", "wheel", "admin")
@@ -1920,7 +1921,9 @@ def lean_supervise():
     """La supervision tourne à vie : elle n'a besoin que de supervise(). Ce
     processus a compilé tout le contrôle parental (≈ 24 Mo) ; il se remplace,
     même pid, par un interpréteur qui ne charge que supervise() (Gain #3316)."""
-    command = [sys.executable, "-B", SELF, "daemon"]
+    # Le service aussi depuis son bytecode en cache (#3107), comme les démons de la session.
+    loader = [LOADER] if os.access(LOADER, os.X_OK) else []
+    command = [sys.executable, "-B", *loader, SELF, "daemon"]
     try:
         import inspect
         source = "\n".join([
@@ -2332,6 +2335,7 @@ class ParentalPanel:
     def __init__(self, host):
         import gi
         gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
         from gi.repository import GLib, Gtk
         self.Gtk, self.GLib, self.host = Gtk, GLib, host
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
