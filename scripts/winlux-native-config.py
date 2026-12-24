@@ -10,9 +10,6 @@ import pwd
 import grp
 import sys
 import xml.etree.ElementTree as ET
-# Période des greffons genmon servis par winlux-tray serve, en ms (#381) : le
-# service les fait relire sur changement, la période est un filet de sûreté.
-SERVED_PERIOD = 60000
 
 
 # ── Langue de l'interface (Paramètres > Langue) : fr, en, es ou de ──────────

@@ -124,7 +124,7 @@ Contents, left to right
     icon including `.exe` windows (`_NET_WM_ICON`); grey dot under an open
     window, accent line under the active one; click activates / minimises;
     tooltip with the window title; middle click and right-click menu (close).
-    *(xfce4-panel tasklist, `test-taskbar-icons.py`, `test-panel-tooltips.py`)*
+    *(`winlux-taskbar`, `test-taskbar.py`)*
 12. Launchers added by the Assistant setting (numbered from 30).
     *(`docs/ASSISTANT-IA.md`)*
 13. Widgets button when enabled (plugin 11), on-screen keyboard icon when
@@ -146,7 +146,7 @@ Contents, left to right
 Look and behaviour
 
 19. Dark and light, following the account theme, with the accent colour;
-    switch live. *(#703, `panel_css`)*
+    switch live. *(#703, `winlux-taskbar`)*
 20. Interface language fr/en/es/de, switch live. *(open PR 499)*
 21. Rises from the bottom edge in 0.4 s, only once complete, also after a
     locked start. *(open PR 610, issue 603)*

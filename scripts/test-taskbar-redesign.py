@@ -120,36 +120,15 @@ for theme, expected in (("Winlux-light-2", "l"), ("Winlux-dark-1", "d"), ("Adwai
 # ── 5. Couleurs de la barre dans le thème du compte ─────────────────────────
 os.environ["HOME"] = str(work / "home-personalize")
 personalize = runpy.run_path(str(HERE / "winlux-personalize.py"), run_name="winlux_personalize")
-dark_css = personalize["panel_css"](True, "#6a3df0")
-light_css = personalize["panel_css"](False, "#6a3df0")
-ok(".xfce4-panel {background-color:#1c1a26" in dark_css and ".xfce4-panel {background-color:#f3f0f9" in light_css,
-   "barre sombre en thème sombre, claire en thème clair")
-ok(".tasklist button:checked" in dark_css and "linear-gradient(#6a3df0,#6a3df0)" in light_css,
-   "repère de la fenêtre active à la couleur d'accent")
-ok("#XfcePanelWindow.xfce4-panel" not in dark_css, "style classique : pas de capsule")
-floating = personalize["panel_css"](True, "#6a3df0", True)
-ok("#XfcePanelWindow.xfce4-panel" in floating and "border-radius:10px;" in floating and " / " not in floating.split("#XfcePanelWindow.xfce4-panel", 1)[1].split("}", 1)[0]
-   and "background-clip:padding-box" in floating and "border-color:transparent" in floating,
-   "style flottant : capsule à coins arrondis détachée des bords par une marge transparente (#889)")
-ok('panel_css(dark,accent,floating,taskbar["POSITION"])' in (HERE / "winlux-personalize.py").read_text(), "le thème GTK du compte inclut la barre")
-top = personalize["panel_css"](True, "#6a3df0", True, "top")
-ok("border-width:6px 8px 3px 8px;" in top and "margin-top:6px; margin-bottom:3px;" in top
-   and "border-bottom:1px solid" in top and "border-top:1px solid" not in top,
-   "capsule en haut : grand vide et filet côté bureau, sous la barre (#110)")
-ok("border-right:1px solid" in personalize["panel_css"](True, "#6a3df0", False, "left"),
-   "barre à gauche : filet sur son bord droit, côté bureau (#110)")
-wrapper = re.search(r"#XfcePanelWindowWrapper\.xfce4-panel \{([^}]*)\}", floating)
-ok(wrapper is not None and "border:none" in wrapper.group(1) and "inset 0 -1px 0" in wrapper.group(1)
-   and "transparent" not in wrapper.group(1),
-   "style flottant : greffons externes peints jusqu'en bas, bas de capsule continu (#70)")
+css = personalize["appearance_css"](True, "#6a3df0") + personalize["appearance_css"](False, "#6a3df0", True)
+ok(".xfce4-panel" not in css and "XfcePanel" not in css and "panel_css" not in (HERE / "winlux-personalize.py").read_text(),
+   "thème GTK du compte : plus de règles pour xfce4-panel, la barre de Winlux a ses couleurs (#1152)")
 taskbar = Path(os.environ["HOME"]) / ".config/winlux/taskbar.conf"
 taskbar.parent.mkdir(parents=True)
 taskbar.write_text("STYLE=floating\nSEARCH=hidden\n")
-ok("#XfcePanelWindow.xfce4-panel" in personalize["appearance_css"](True, "#6a3df0"), "taskbar.conf : style flottant appliqué au thème")
 ok(personalize["taskbar_preferences"]() == {"STYLE": "floating", "SEARCH": "hidden", "POSITION": "bottom", "AUTOHIDE": "off", "LABELS": "off"}, "taskbar.conf relu")
 taskbar.write_text("STYLE=floating\nSEARCH=box\nPOSITION=left\n")
-ok(personalize["taskbar_preferences"]()["POSITION"] == "left" and "#XfcePanelWindow.xfce4-panel" not in personalize["appearance_css"](True, "#6a3df0"),
-   "barre à gauche : position relue, pas de capsule flottante dans le thème (#110)")
+ok(personalize["taskbar_preferences"]()["POSITION"] == "left", "barre à gauche : position relue (#110)")
 taskbar.write_text("STYLE=nimporte\nSEARCH=\n")
 ok(personalize["taskbar_preferences"]() == {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom", "AUTOHIDE": "off", "LABELS": "off"}, "valeurs inconnues ignorées")
 source = (HERE / "winlux-personalize.py").read_text()
@@ -157,10 +136,7 @@ ok('elif kind in TASKBAR_KINDS:' in source and '"taskbar-autohide":"AUTOHIDE","t
    and '("taskbar-autohide", "off"), ("taskbar-labels", "off"), ("taskbar-position", "bottom"), ("taskbar-style", "classic"), ("search", "box")' in source,
    "winlux-personalize taskbar-style / search, remis d'origine par « Rétablir »")
 shipped_css = (ROOT / "integration/native/config/gtk-3.0/gtk.css").read_text()
-block = shipped_css[shipped_css.index("/* Winlux panel */"):shipped_css.index("/* End Winlux panel */")]
-rules = re.sub(r"/\*.*?\*/", "", block, flags=re.S)
-ok(not re.search(r"#[0-9a-fA-F]{3,6}\b|rgba?\(", re.sub(r"#XfcePanelWindowWrapper|#clock-button", "", rules)) and ".xfce4-panel {" not in shipped_css,
-   "gtk.css livré : la forme seule, aucune couleur (elle passerait au-dessus du thème)")
+ok(not re.sub(r"/\*.*?\*/", "", shipped_css, flags=re.S).strip(), "gtk.css livré : aucune règle XFCE (#1152)")
 
 # ── 6. Compte d'avant #703 : anciennes couleurs, thème du compte ────────────
 # (l'ancienne configuration de xfce4-panel n'est plus migrée : la barre de
@@ -192,8 +168,8 @@ theme_css.write_text('@import url("x");\n/* Winlux appearance */\nwindow {color:
 os.environ["HOME"] = str(user)
 changed = migration["refresh_account_theme"](user, HERE / "winlux-personalize.py")
 text = theme_css.read_text()
-ok(changed and ".xfce4-panel {background-color:#f3f0f9" in text and "linear-gradient(#0f7b6c,#0f7b6c)" in text and text.startswith('@import url("x");'),
-   "thème du compte réécrit avec la barre claire et son accent")
+ok(changed and "window, list, viewport" in text and "#0f7b6c" in text and ".xfce4-panel" not in text and text.startswith('@import url("x");'),
+   "thème du compte réécrit avec son accent, sans les anciennes règles de xfce4-panel (#1152)")
 ok(not migration["refresh_account_theme"](user, HERE / "winlux-personalize.py"), "thème déjà à jour : pas réécrit")
 
 # ── 7. Modèle livré et Paramètres ───────────────────────────────────────────

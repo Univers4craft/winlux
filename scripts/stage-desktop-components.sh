@@ -154,8 +154,8 @@ for pair in 'winlux-native-session.sh:winlux-native-session' 'winlux-user-sessio
     cp --remove-destination "$project/scripts/$source" "$stage/usr/bin/$destination"
     chmod 755 "$stage/usr/bin/$destination"
 done
-# Barre des tâches : /usr/bin/winlux-tray lit les sorties du service résident
-# (winlux-tray-read.sh), le calcul en Python est installé ici.
+# Barre des tâches : /usr/bin/winlux-tray (winlux-tray-read.sh) appelle le
+# calcul en Python, installé ici.
 mkdir -p "$stage/usr/lib/winlux"
 cp --remove-destination "$project/scripts/winlux-tray.py" "$stage/usr/lib/winlux/winlux-tray"
 chmod 755 "$stage/usr/lib/winlux/winlux-tray"
