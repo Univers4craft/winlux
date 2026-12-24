@@ -208,6 +208,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Mise en forme rustfmt de la PR 9 (Forgejo #1032).
 - [x] Disques branchés : une clé ou carte exFAT porte son nom de volume (entrée 0x83 du répertoire racine, spécification exFAT publiée) au lieu du modèle du lecteur. Rejoué en VM : clé « Clé Été » montée en F: sous `/media/root/Clé Été` (GitHub #3482).
 - [x] wow32: x86 versions of ntdll RtlInitUnicodeString, RtlFreeUnicodeString, RtlFormatCurrentUserKeyPath, NtOpenKey(Ex), NtCreateKey, NtQueryValueKey, NtSetValueKey and NtDeleteValueKey (x86 UNICODE_STRING and OBJECT_ATTRIBUTES); the Minecraft launcher's 32-bit browser engine (chrome_elf.dll) no longer crashes at start.
+- [x] Une DLL déchargée (FreeLibrary, liaison ratée) est retirée de la table mémoire de VirtualQuery/VirtualProtect ; une image enregistrée efface les entrées qu'elle recouvre. GIMP 3.2.8 mourait sur « VirtualProtect failed with code 0x8 » (relocations MinGW) (#319, Forgejo).
 - [x] Rufus 4.6 portable s'ouvre : ExitProcess réaligne la pile, DefineDosDeviceA, variantes A des volumes, EnumUILanguages, CryptHashCertificate, CM_Get_Device_ID_List*, SetupDiChangeState, NtAdjustPrivilegesToken (Forgejo #1059).
 - [x] wow32: PROC_THREAD_ATTRIBUTE_HANDLE_LIST of 32-bit programs is read as 4-byte handles (the Minecraft launcher's network process lost its shared memory and restarted in a loop).
 - [x] tests-302: stop at once when the 302's total memory is below the 7 + 3 GB the suite needs, instead of holding linux302 for 2 h (#1377)
