@@ -90,7 +90,11 @@ unsafe fn attrs64(p: u32, name: &mut Ustr64) -> Option<Attrs64> {
     Some(Attrs64 {
         len: 48,
         root: widen(get(p, 4)),
-        name: if name32 == 0 { 0 } else { name as *mut Ustr64 as usize },
+        name: if name32 == 0 {
+            0
+        } else {
+            name as *mut Ustr64 as usize
+        },
         attributes: get(p, 12),
         sd: get(p, 16) as usize,
         sqos: get(p, 20) as usize,
@@ -154,7 +158,9 @@ extern "win64" fn nt_open_key(out: u32, access: u32, attrs: u32) -> i32 {
         let Some(a) = attrs64(attrs, &mut name) else {
             return STATUS_INVALID_PARAMETER;
         };
-        with_key_out(out, |k| nt::nt_open_key(k, access, (&a as *const Attrs64).cast()))
+        with_key_out(out, |k| {
+            nt::nt_open_key(k, access, (&a as *const Attrs64).cast())
+        })
     }
 }
 
@@ -184,7 +190,11 @@ extern "win64" fn nt_create_key(
         let Some(a) = attrs64(attrs, &mut name) else {
             return STATUS_INVALID_PARAMETER;
         };
-        let class64 = if class == 0 { None } else { Some(ustr64(class)) };
+        let class64 = if class == 0 {
+            None
+        } else {
+            Some(ustr64(class))
+        };
         let class_ptr = class64
             .as_ref()
             .map_or(std::ptr::null(), |c| (c as *const Ustr64).cast());
@@ -263,9 +273,10 @@ pub fn override_for(func: &str) -> Option<(usize, &'static str)> {
     Some(match func {
         "RtlInitUnicodeString" => (rtl_init_unicode_string as *const () as usize, "ii>v"),
         "RtlFreeUnicodeString" => (rtl_free_unicode_string as *const () as usize, "i>v"),
-        "RtlFormatCurrentUserKeyPath" => {
-            (rtl_format_current_user_key_path as *const () as usize, "i>i")
-        }
+        "RtlFormatCurrentUserKeyPath" => (
+            rtl_format_current_user_key_path as *const () as usize,
+            "i>i",
+        ),
         "NtOpenKey" | "ZwOpenKey" => (nt_open_key as *const () as usize, "iii>i"),
         "NtOpenKeyEx" | "ZwOpenKeyEx" => (nt_open_key_ex as *const () as usize, "iiii>i"),
         "NtCreateKey" | "ZwCreateKey" => (nt_create_key as *const () as usize, "iiiiiii>i"),
@@ -334,7 +345,11 @@ mod tests {
         let mem = low(4096);
         let text: Vec<u16> = "\\Registry\\Machine\\Software".encode_utf16().collect();
         unsafe {
-            std::ptr::copy_nonoverlapping(text.as_ptr(), (mem + 256) as usize as *mut u16, text.len());
+            std::ptr::copy_nonoverlapping(
+                text.as_ptr(),
+                (mem + 256) as usize as *mut u16,
+                text.len(),
+            );
             // UNICODE_STRING x86 à +64, OBJECT_ATTRIBUTES x86 à +0.
             put16(mem + 64, 0, (text.len() * 2) as u16);
             put16(mem + 64, 2, (text.len() * 2) as u16);
