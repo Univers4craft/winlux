@@ -429,6 +429,7 @@ _TR = {
     # Bluetooth et appareils
     "Bluetooth": ("Bluetooth", "Bluetooth", "Bluetooth"),
     "Recherche d’appareils en cours…": ("Searching for devices…", "Buscando dispositivos…", "Geräte werden gesucht…"),
+    "Activé, nom du PC : « {name} »": ("On, this PC's name: “{name}”", "Activado, nombre del PC: «{name}»", "Ein, Name des PCs: „{name}“"),
     "Visible pour les appareils à proximité": ("Visible to nearby devices", "Visible para dispositivos cercanos", "Für Geräte in der Nähe sichtbar"),
     "Ajouter un appareil": ("Add a device", "Agregar un dispositivo", "Gerät hinzufügen"),
     "Mettez l’appareil en mode appairage, puis lancez la recherche.": ("Put the device in pairing mode, then start the search.", "Ponga el dispositivo en modo de emparejamiento y luego inicie la búsqueda.", "Versetzen Sie das Gerät in den Kopplungsmodus und starten Sie dann die Suche."),
@@ -2315,7 +2316,11 @@ class ExtraPages:
             box = self.card()
             powered = info.get("powered") == "1"
             state = _t("Recherche d’appareils en cours…") if info.get("discovering") == "1" else (
-                _t("Visible pour les appareils à proximité") if powered else _t("Désactivé"))
+                # « Visible » seulement si l'adaptateur l'est vraiment ; sinon
+                # le nom sous lequel le PC apparaît (Forgejo #169).
+                (_t("Visible pour les appareils à proximité") if info.get("discoverable") == "1" else
+                 _t("Activé, nom du PC : « {name} »").format(name=info["adapter"]) if info.get("adapter") else _t("Activé"))
+                if powered else _t("Désactivé"))
             self.switch(box, _t("Bluetooth"), powered,
                         lambda on: self.execute("bluetooth-on" if on else "bluetooth-off"), state)
             self.actions(box, [(_t("Ajouter un appareil"), lambda: self.execute("bluetooth-scan"), powered)])
