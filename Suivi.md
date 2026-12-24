@@ -195,6 +195,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Disques branchés : btrfs, XFS et F2FS reconnus et montés avec une lettre, comme ext4 ; quelques essais de démontage avant le passage en écriture (un btrfs restait en lecture seule une fois). Un btrfs réparti sur plusieurs disques, ou dont le fsid est déjà connu du noyau (copie du disque système), n'est pas monté. Rejoué en VM : clés btrfs (D:) et XFS (E:) montées en écriture (GitHub #3483).
 - [x] CI Hygiène: master passes clippy 1.101 (GitHub) and 1.99 (local, 302) again: no closure around extern fns, a range pattern, a zip instead of an indexed loop (#1408)
 - [x] MFPlay.dll, oledlg.dll et httpapi.dll intégrées (réponses « pas encore servi ») : LibreOffice 26.8 (mergedlo.dll) dépasse le chargement de ses DLL (#314, Forgejo).
 - [x] comctl32 n° 6 = CreateStatusWindowA, lu dans ComCtl32.Lib du SDK public (CurrPorts, WinLister ; Forgejo #1073).

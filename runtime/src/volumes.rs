@@ -1,6 +1,7 @@
 //! Disques branchés (clés USB, disques externes, disque interne d'un Windows
 //! existant) montés automatiquement avec une lettre de lecteur, comme sous
-//! Windows : NTFS en lecture et écriture, FAT32, exFAT et ext4.
+//! Windows : NTFS en lecture et écriture, FAT32, exFAT, ext4, btrfs, XFS et
+//! F2FS (disques d'une autre distribution Linux, cartes SD d'Android).
 //!
 //! Le service `winlux --volumes daemon` (root) surveille `/sys/class/block`
 //! toutes les deux secondes :
@@ -39,6 +40,9 @@ pub enum Fs {
     Fat,
     Exfat,
     Ext,
+    Btrfs,
+    Xfs,
+    F2fs,
     /// Volume chiffré BitLocker : reconnu pour l'expliquer, jamais monté.
     BitLocker,
 }
@@ -140,7 +144,55 @@ pub fn probe(head: &[u8]) -> Option<Probe> {
             label: ascii_label(&head[1024 + 0x78..1024 + 0x88]),
         });
     }
+    // XFS : superbloc au début du volume, « XFSB », UUID à 0x20, nom à 0x6C.
+    if &head[0..4] == b"XFSB" {
+        return Some(Probe {
+            fs: Fs::Xfs,
+            serial: head[0x20..0x30].iter().map(|b| format!("{b:02X}")).collect(),
+            label: ascii_label(&head[0x6C..0x78]),
+        });
+    }
+    // F2FS : superbloc à 1 Kio, nombre magique 0xF2F52010.
+    if le32(head, 1024) == 0xF2F5_2010 {
+        return Some(Probe {
+            fs: Fs::F2fs,
+            serial: String::new(),
+            label: String::new(),
+        });
+    }
     None
+}
+
+/// btrfs : superbloc à 64 Kio (`sb`, lu à part), « _BHRfS_M » à 0x40,
+/// identifiant du système de fichiers à 0x20, nom à 0x12B.
+/// Dossier sysfs d'un btrfs déjà connu du noyau : une clé qui porterait le
+/// même fsid qu'un volume monté (la racine, une copie de disque) n'est pas
+/// montée, pour ne jamais la confondre avec lui.
+pub fn btrfs_known(serial: &str) -> bool {
+    if serial.len() != 32 {
+        return false;
+    }
+    let s = serial.to_ascii_lowercase();
+    let uuid = format!("{}-{}-{}-{}-{}", &s[..8], &s[8..12], &s[12..16], &s[16..20], &s[20..]);
+    admin::path("sys/fs/btrfs").join(uuid).exists()
+}
+
+pub fn probe_btrfs(sb: &[u8]) -> Option<Probe> {
+    if sb.len() < 0x22B || &sb[0x40..0x48] != b"_BHRfS_M" {
+        return None;
+    }
+    // Un volume réparti sur plusieurs disques n'est pas une clé qu'on monte
+    // seule : le noyau irait chercher ses autres membres par leur fsid.
+    if u64::from_le_bytes(sb[0x88..0x90].try_into().ok()?) != 1 {
+        return None;
+    }
+    let name = &sb[0x12B..0x22B];
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    Some(Probe {
+        fs: Fs::Btrfs,
+        serial: sb[0x20..0x30].iter().map(|b| format!("{b:02X}")).collect(),
+        label: String::from_utf8_lossy(&name[..end]).trim().to_string(),
+    })
 }
 
 // ---------- État d'un volume NTFS ($Volume) ----------
@@ -602,6 +654,9 @@ pub fn driver(fs: Fs) -> Option<&'static str> {
         Fs::Fat => kernel_fs("vfat").then_some("vfat"),
         Fs::Exfat => kernel_fs("exfat").then_some("exfat"),
         Fs::Ext => kernel_fs("ext4").then_some("ext4"),
+        Fs::Btrfs => kernel_fs("btrfs").then_some("btrfs"),
+        Fs::Xfs => kernel_fs("xfs").then_some("xfs"),
+        Fs::F2fs => kernel_fs("f2fs").then_some("f2fs"),
         Fs::BitLocker => None,
     }
 }
@@ -1137,7 +1192,10 @@ fn attach(d: &Device, cfg: &Config, owner: &(String, u32, u32)) -> Option<char> 
     }
     let node = dev_node(&d.name);
     let head = read_at(&node, 0, 4096)?;
-    let probe = probe(&head)?;
+    let probe = probe(&head).or_else(|| probe_btrfs(&read_at(&node, 0x10000, 4096)?))?;
+    if probe.fs == Fs::Btrfs && btrfs_known(&probe.serial) {
+        return None;
+    }
     if d.disk != d.name {
         let sector = sector_size(&d.disk);
         let disk = read_at(&dev_node(&d.disk), 0, sector * 34)?;
@@ -1202,7 +1260,17 @@ fn attach(d: &Device, cfg: &Config, owner: &(String, u32, u32)) -> Option<char> 
         }
     }
     let mut read_only = true;
-    if reason.is_empty() && unmount(&mp, false) {
+    // Le volume vient d'être monté : udisks ou le moniteur de volumes peut
+    // encore l'examiner (vu avec btrfs, #3483). Quelques essais avant de le
+    // laisser en lecture seule.
+    let released = reason.is_empty()
+        && (0..5).any(|i| {
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            unmount(&mp, false)
+        });
+    if released {
         match mount_volume(driver, &node, &mp, uid, gid, false) {
             Ok(()) => read_only = false,
             Err(e) => {
@@ -1839,5 +1907,28 @@ mod tests {
         assert_eq!(remembered_letter("AB12"), Some('H'));
         assert_eq!(remembered_letter("CD34"), Some('G'));
         assert_eq!(remembered_letter(""), None);
+    }
+
+    #[test]
+    fn reconnait_btrfs_xfs_et_f2fs() {
+        let mut sb = vec![0u8; 4096];
+        sb[0x40..0x48].copy_from_slice(b"_BHRfS_M");
+        sb[0x20] = 0xAB;
+        sb[0x12B..0x12B + 7].copy_from_slice(b"Fedora ");
+        sb[0x88] = 2;
+        assert!(probe_btrfs(&sb).is_none(), "volume réparti sur deux disques");
+        sb[0x88] = 1;
+        let p = probe_btrfs(&sb).unwrap();
+        assert_eq!((p.fs, p.label.as_str()), (Fs::Btrfs, "Fedora"));
+        assert!(p.serial.starts_with("AB"));
+        assert!(probe_btrfs(&vec![0u8; 4096]).is_none());
+        let mut head = vec![0u8; 4096];
+        head[0..4].copy_from_slice(b"XFSB");
+        head[0x6C..0x6C + 4].copy_from_slice(b"Data");
+        let p = probe(&head).unwrap();
+        assert_eq!((p.fs, p.label.as_str()), (Fs::Xfs, "Data"));
+        let mut head = vec![0u8; 4096];
+        head[1024..1028].copy_from_slice(&0xF2F5_2010u32.to_le_bytes());
+        assert_eq!(probe(&head).unwrap().fs, Fs::F2fs);
     }
 }
