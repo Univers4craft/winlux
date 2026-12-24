@@ -439,10 +439,61 @@ unsafe fn extended(
     };
     let socks = sockets(!udp, udp, !v6, v6);
     let owners = socket_owners();
-    match build_table(udp, v6, class, &socks, &owners, sort != 0) {
+    let built = match module_class(udp, class) {
+        Some(pid_class) => build_table(udp, v6, pid_class, &socks, &owners, sort != 0)
+            .map(|d| with_module_info(&d, udp, v6)),
+        None => build_table(udp, v6, class, &socks, &owners, sort != 0),
+    };
+    match built {
         Ok(data) => copy_table(table, size, &data),
-        Err(e) => e,
+        Err(e) => {
+            crate::log_info!(
+                "iphlpapi",
+                "table {} classe {class} non servie : {e}",
+                if udp { "UDP" } else { "TCP" }
+            );
+            e
+        }
     }
+}
+
+/// Classes « OWNER_MODULE » (TCP 6 à 8, UDP 2) : mêmes lignes que les
+/// classes avec PID (TCP 3 à 5, UDP 1), plus un horodatage et les
+/// informations de module (CurrPorts, #1085).
+fn module_class(udp: bool, class: u32) -> Option<u32> {
+    match (udp, class) {
+        (false, 6..=8) => Some(class - 3),
+        (true, 2) => Some(1),
+        _ => None,
+    }
+}
+
+/// Réécrit une table « avec PID » en lignes MIB_*ROW_OWNER_MODULE :
+/// champs de la ligne, alignement sur 8, liCreateTimestamp (0), pour UDP
+/// le champ de drapeaux, puis OwningModuleInfo[16] (zéros). Le nombre de
+/// lignes est suivi de 4 octets de remplissage (lignes alignées sur 8).
+fn with_module_info(data: &[u8], udp: bool, v6: bool) -> Vec<u8> {
+    let row = match (udp, v6) {
+        (false, false) => 24,
+        (false, true) => 56,
+        (true, false) => 12,
+        (true, true) => 28,
+    };
+    let mut out = data[..4].to_vec();
+    out.extend_from_slice(&[0; 4]);
+    for r in data[4..].chunks(row) {
+        let start = out.len();
+        out.extend_from_slice(r);
+        while !(out.len() - start).is_multiple_of(8) {
+            out.push(0);
+        }
+        out.extend_from_slice(&[0; 8]); // liCreateTimestamp
+        if udp {
+            out.extend_from_slice(&[0; 8]); // dwFlags + remplissage
+        }
+        out.extend_from_slice(&[0; 128]); // OwningModuleInfo
+    }
+    out
 }
 
 pub unsafe extern "win64" fn get_extended_tcp_table(
@@ -502,6 +553,31 @@ mod tests {
     const TCP6: &str = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 00000000000000000000000001000000:0BB8 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 555 1 0000000000000000 100 0 0 10 0
 ";
+
+    #[test]
+    fn tables_owner_module_tailles_documentees() {
+        // MIB_TCPROW_OWNER_MODULE 160 octets, MIB_TCP6ROW_OWNER_MODULE 192,
+        // MIB_UDPROW_OWNER_MODULE 160, MIB_UDP6ROW_OWNER_MODULE 176 (#1085).
+        let s = parse_proc_net(TCP, false, false);
+        let owners = BTreeMap::new();
+        let pid = build_table(false, false, 5, &s, &owners, false).unwrap();
+        let n = u32::from_le_bytes(pid[..4].try_into().unwrap()) as usize;
+        assert_eq!(n, 3);
+        let m = with_module_info(&pid, false, false);
+        assert_eq!(m.len(), 8 + n * 160);
+        assert_eq!(&m[8..32], &pid[4..28]);
+        let one = |row: usize| {
+            let mut t = vec![1u8, 0, 0, 0];
+            t.resize(4 + row, 0);
+            t
+        };
+        assert_eq!(with_module_info(&one(56), false, true).len(), 8 + 192);
+        assert_eq!(with_module_info(&one(12), true, false).len(), 8 + 160);
+        assert_eq!(with_module_info(&one(28), true, true).len(), 8 + 176);
+        assert_eq!(module_class(false, 8), Some(5));
+        assert_eq!(module_class(true, 2), Some(1));
+        assert_eq!(module_class(false, 5), None);
+    }
 
     #[test]
     fn parses_kernel_tables() {

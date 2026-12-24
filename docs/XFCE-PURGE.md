@@ -1,0 +1,69 @@
+# Removing XFCE: purge list and verification recipe (step 6 of #799)
+
+Step 6 runs once the session starts `winlux-taskbar` and `winlux-desktop-shell`
+instead of `xfce4-panel` and `xfdesktop` (step 3b). Everything below is ready;
+the guard `scripts/test-no-xfce.py` already runs in CI and fails if a new XFCE
+package is added to the image.
+
+## 1. Packages that leave
+
+Named by the image today (`STILL_SHIPPED` in `test-no-xfce.py`), removed from
+`DESKTOP_REQUIRED` (`prepare-apt-base.py`) and `PACKAGES`
+(`prepare-desktop-packages.py`):
+
+| Package | Replaced by |
+|---|---|
+| `xfce4-panel`, `xfce4-genmon-plugin`, `xfce4-whiskermenu-plugin` | `winlux-taskbar` (PR 833) |
+| `xfdesktop4` | `winlux-desktop-shell` (PR 835) |
+| `xfce4-settings`, `xfconf` | `xsettingsd` + `winlux-xsettings` (PR 818), JSON settings files |
+| `thunar`, `thunar-volman`, `tumbler` | Explorer, desktop paste (PR 844); automount was off |
+| `mousepad`, `ristretto` | Notepad (PR 842), Image viewer (PR 843) |
+
+Pulled only by those and removed with them (all installed packages of
+v0.2.21 that match `XFCE_REMOVABLE` in `winlux-update-apt.py`):
+`exo-utils`, `libexo-*`, `libgarcon-*`, `libmousepad0`, `libthunarx-3-0`,
+`libtumbler-*`, `libxfce4panel-*`, `libxfce4ui-*`, `libxfce4util*`,
+`libxfce4windowing-*`, `libxfconf-0-3`, `thunar-data`, `tumbler-common`,
+`xfce4-helpers`, `xfdesktop4-data`.
+
+## 2. Changes of the step-6 PR
+
+1. `prepare-apt-base.py` / `prepare-desktop-packages.py`: drop the packages
+   above; empty `STILL_SHIPPED`.
+2. `stage-apt-root.py`: `winlux-desktop` gets
+   `Conflicts:` on every package of section 1 (and `Replaces:` where a file
+   moved). It is `Essential` and `Protected`, so apt can never remove it to
+   install an XFCE package.
+3. `config/xfce4`, `config/Thunar`, the xfconf migrations of
+   `winlux-native-config.py`, `/etc/xdg/xfce4` in the image: removed.
+4. `XDG_CURRENT_DESKTOP=Winlux`; the `xfce-mimeapps.list` writes of
+   `stage-desktop-components.sh` dropped.
+5. CI: the steps that start `xfce4-panel` move to `winlux-taskbar`.
+6. Update path (this PR): `winlux-update-apt` simulates the install; if APT
+   wants to remove XFCE packages only, it installs with `--purge` (their
+   configuration goes too); any other removal still stops the update. A
+   return to a version that still needs XFCE is refused, with a restore point
+   offered; the automatic return at boot keeps the current version.
+
+## 3. Verification recipe (disposable VM, then the fresh ISO)
+
+1. Install the previous release, create an account, pin Mousepad, set a
+   wallpaper, choose a text and image association.
+2. Update to the step-6 build through Settings > Updates.
+3. In the guest, as root: `python3 /path/to/test-no-xfce.py --guest`.
+   It checks `dpkg -l` (nothing installed, no config-files left), the process
+   list, `apt-get -s full-upgrade` (no XFCE package in the plan) and
+   `apt-get -s install thunar` (refused).
+4. Then `apt-get update && apt-get full-upgrade -y` and run step 3 again.
+5. Check by hand: taskbar in the four positions and the centred style, the
+   desktop menu, the pins moved to Notepad and Image viewer, the wallpaper
+   kept, Ctrl+Alt+L, Ctrl+Alt+Delete, the intro animation and the startup
+   sound.
+6. Settings > Updates > go back: refused, the message points to
+   Recovery; a restore point from before the update brings the old version
+   back.
+7. Fresh ISO, clean install, same checks, full campaign, then the screenshot
+   series (every position and style, light and dark).
+
+At build time: `python3 scripts/test-no-xfce.py --stage <staged root>` checks
+the staged image (dpkg status and leftover XFCE programs).
