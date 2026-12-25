@@ -245,7 +245,14 @@ fn theme(dark: bool) -> Theme {
 
 /// Thème clair/sombre choisi dans Paramètres (`theme=dark`).
 fn shell_dark() -> bool {
-    std::fs::read_to_string("/run/winlux/control.txt")
+    // Relevé du compte (#74), celui de root seulement en session live.
+    let uid = unsafe { libc::getuid() };
+    let path = if uid == 0 {
+        "/run/winlux/control.txt".to_string()
+    } else {
+        format!("/run/winlux/control-{uid}/control.txt")
+    };
+    std::fs::read_to_string(path)
         .map(|t| t.lines().any(|l| l.trim() == "theme=dark"))
         .unwrap_or(false)
 }

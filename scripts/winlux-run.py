@@ -70,7 +70,7 @@ _TR = {
     'Arrêter': ('Shut down', 'Apagar', 'Herunterfahren'),
     'Bureau': ('Desktop', 'Escritorio', 'Desktop'),
     # Menu du bureau (Windows + F10, clic droit sur la racine, #787).
-    'Ouvrir Explorer': ('Open Explorer', 'Abrir Explorer', 'Explorer öffnen'),
+    'Ouvrir l’Explorateur de fichiers': ('Open File Explorer', 'Abrir el Explorador de archivos', 'Datei-Explorer öffnen'),
     'Fichiers et périphériques': ('Files and devices', 'Archivos y dispositivos', 'Dateien und Geräte'),
     'Ouvrir le terminal': ('Open Terminal', 'Abrir el terminal', 'Terminal öffnen'),
     'Coller': ('Paste', 'Pegar', 'Einfügen'),
@@ -276,7 +276,7 @@ def quick_entries():
 def desktop_entries():
     """Menu du bureau (Windows + F10, clic droit sur la racine)."""
     return [
-        {"label": "Ouvrir Explorer", "command": "winlux-shell-app explorer", "icon": "system-file-manager"},
+        {"label": "Ouvrir l’Explorateur de fichiers", "command": "winlux-shell-app explorer", "icon": "system-file-manager"},
         {"label": "Fichiers et périphériques", "command": "winlux-system-tools files", "icon": "drive-harddisk"},
         {"label": "Ouvrir le terminal", "command": "winlux-terminal", "icon": "utilities-terminal"},
         {"separator": True},
@@ -367,15 +367,35 @@ def show_menu(name):
         return 1
 
 
-def menu_position(alignment, size):
+def menu_position(alignment, size, side="bottom"):
     """Position openbox du menu Windows + X, au-dessus du bouton Démarrer.
 
     Sans <position>, openbox ouvre le menu sous le pointeur. Un y négatif
     compte depuis le bas de l'écran jusqu'au bas du menu : -TAILLE le pose
     juste au-dessus de la barre. Barre centrée : le bouton Démarrer est au
     début du groupe centré, le menu est centré au-dessus de la barre."""
+    if side in ("left", "right"):
+        # Barre verticale (#110) : à côté de la barre, au milieu de la hauteur
+        # si elle est centrée, en haut sinon. Un x négatif compte depuis la
+        # droite de l'écran.
+        y = "center" if alignment == "center" else "0"
+        return f"<position><x>{size if side == 'left' else -int(size)}</x><y>{y}</y></position>"
     x = "center" if alignment == "center" else "0"
+    if side == "top":
+        # Barre en haut : sous la barre, un y positif compte depuis le haut.
+        return f"<position><x>{x}</x><y>{size}</y></position>"
     return f"<position><x>{x}</x><y>-{size}</y></position>"
+
+
+def _side():
+    """Position de la barre du compte (POSITION de taskbar.conf, #110)."""
+    try:
+        conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
+        for line in conf.read_text(encoding="utf-8").splitlines():
+            if line.startswith("POSITION=") and line[9:].strip() in ("top", "left", "right"): return line[9:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
+    return "bottom"
 
 
 def _panel_size():
@@ -388,6 +408,13 @@ def _panel_size():
 
 
 def _alignment():
+    # Alignement propre au compte (#32), à défaut celui du système.
+    try:
+        conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
+        for line in conf.read_text(encoding="utf-8").splitlines():
+            if line.startswith("ALIGN=") and line[6:].strip() in ("left", "center"): return line[6:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
     try:
         for line in Path("/etc/winlux/preferences.conf").read_text(encoding="utf-8").splitlines():
             if line.startswith("TASKBAR_ALIGN="): return line.split("=", 1)[1].strip()
@@ -409,7 +436,8 @@ def place_menu(alignment=None, size=None, config=None):
         return 1
     pattern = re.compile(r'(<keybind key="W-x">\s*<action name="ShowMenu">\s*<menu>winlux-quick-link</menu>)'
                          r'\s*(?:<position>.*?</position>)?(\s*</action>)', re.S)
-    updated = pattern.sub(lambda m: m.group(1) + menu_position(alignment, size) + m.group(2), text, count=1)
+    side = _side()
+    updated = pattern.sub(lambda m: m.group(1) + menu_position(alignment, size, side) + m.group(2), text, count=1)
     if updated == text: return 0
     temp = config.with_name(config.name + ".tmp")
     temp.write_text(updated, encoding="utf-8")
