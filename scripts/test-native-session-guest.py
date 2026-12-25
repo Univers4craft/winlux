@@ -77,8 +77,8 @@ def capture(name):
 def client_ids():
     return {int(value, 16) for value in re.findall(r"0x[0-9a-fA-F]+", run("xprop", "-root", "_NET_CLIENT_LIST"))}
 
-os.environ.update(DISPLAY=":99", WINLUX_NATIVE_SHELL="1", XDG_CURRENT_DESKTOP="XFCE",
-                  XDG_MENU_PREFIX="xfce-", XDG_RUNTIME_DIR="/run/user/0",
+os.environ.update(DISPLAY=":99", WINLUX_NATIVE_SHELL="1", XDG_CURRENT_DESKTOP="Winlux",
+                  XDG_SESSION_DESKTOP="winlux", XDG_RUNTIME_DIR="/run/user/0",
                   DBUS_SESSION_BUS_ADDRESS="unix:path=/run/winlux/session-bus",
                   XDG_CONFIG_DIRS="/etc/xdg", XDG_DATA_DIRS="/usr/local/share:/usr/share",
                   LANG="fr_FR.UTF-8" if Path("/usr/lib/locale/fr_FR.utf8").is_dir() else "C.UTF-8", WINLUX_UI_SCALE="1")
@@ -260,7 +260,7 @@ print("WINLUX_WINDOW_LATENCY=" + json.dumps(report), flush=True)
 run("wmctrl", "-ia", editor)
 time.sleep(0.2)
 run("xdotool", "key", "ctrl+End")
-run("xdotool", "type", "Texte sauvegarde dans Mousepad.")
+run("xdotool", "type", "Texte sauvegarde dans le Bloc-notes.")
 run("xdotool", "key", "ctrl+s")
 wait_for(lambda: "Texte sauvegarde" in document.read_text(), "editor save")
 print("WINLUX_NATIVE_EDITOR_SAVE=0", flush=True)
