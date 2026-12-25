@@ -1140,6 +1140,11 @@ fn builtins() -> &'static Vec<Builtin> {
                 handle: 0,
             },
             Builtin {
+                name: "avifil32",
+                exports: sysdlls::avifil32_exports(),
+                handle: 0,
+            },
+            Builtin {
                 name: "credui",
                 exports: sysdlls::credui_exports(),
                 handle: 0,

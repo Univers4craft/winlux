@@ -363,6 +363,8 @@ jobs:
       - name: Vérifier l'envoi automatique des plantages (file, anonymisation, dédoublonnage)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-report-auto|')
         run: python3 -B scripts/test-report-auto.py
+      - name: Crashes reported with their stack, by themselves
+        run: python3 -B scripts/test-crash-stacks.py
       - name: Udev rules shipped where updates deliver them
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-udev-rules-payload|')
         run: python3 -B scripts/test-udev-rules-payload.py
@@ -370,6 +372,9 @@ jobs:
       - name: Vérifier le journal et l'état isolés entre comptes (#633)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-journal-isolation|')
         run: python3 -B scripts/test-journal-isolation.py
+
+      - name: Vérifier les plantages des applications Linux (winlux-core, #57)
+        run: python3 -B scripts/test-core-linux.py
 
       - name: Vérifier l'écran de verrouillage (mot de passe, inactivité, réveil)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-lock|')
@@ -1193,6 +1198,9 @@ jobs:
       - name: Assistant et groupes d'ancrage sous openbox (place libre, quarts, cases prises, clavier, survol de la barre)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-snap-assist|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-snap-assist.py
+
+      - name: Terminal Winlux, son icône et sa classe (pas le « X » d'xterm)
+        run: /usr/bin/python3 -B scripts/test-terminal-icone.py
 
       - name: Raccourcis Windows (Win+I/S/R/X/P), boîte Exécuter et menu d'accès rapide
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-run-dialog|')
