@@ -255,6 +255,23 @@ fn main() {
     if exe.as_os_str() == "--cmd" || (cmd::is_cmd(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(cmd::main(&rest));
     }
+    // Fichier de commandes lancé par son nom : `cmd.exe /c ""fichier" args"`
+    // (#684).
+    if exe.is_file()
+        && exe.extension().is_some_and(|e| {
+            let e = e.to_string_lossy().to_ascii_lowercase();
+            e == "bat" || e == "cmd"
+        })
+    {
+        let win = paths::to_windows(&exe);
+        let tail = cmd::linux_args_tail(&rest);
+        let line = if tail.is_empty() {
+            format!("\"\"{win}\"\"")
+        } else {
+            format!("\"\"{win}\" {tail}\"")
+        };
+        dlls::kernel32::exit_with(cmd::main(&["/c".to_string(), line]));
+    }
     // reg.exe et regedit.exe sont fournis par Winlux (module registry).
     if exe.as_os_str() == "--reg" || (registry::cli::is_reg(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(registry::cli::reg_main(&rest));
