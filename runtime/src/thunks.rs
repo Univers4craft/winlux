@@ -49,23 +49,38 @@ pub fn log_missing(label: &str, called: bool) {
     }
 }
 
-extern "win64" fn missing_called(info: *const Missing) -> u64 {
-    let label = unsafe { &(*info).label };
-    log_missing(label, true);
-    if std::env::var("WINLUX_MISSING").as_deref() == Ok("ignore") {
-        eprintln!("winlux: {label} non implémentée, appel ignoré (renvoie 0)");
-        return 0;
-    }
-    eprintln!(
+/// Écrit une ligne sur la sortie de diagnostic de Winlux, jamais dans la
+/// sortie d'erreur qu'un programme Windows a donnée à son enfant (#2515) :
+/// le parent la lirait comme une donnée, en page de code ANSI, d'où des
+/// accents illisibles (« appelÃ© ») dans la fenêtre d'erreur de Git GUI.
+fn diag(line: &str) {
+    crate::log::write_diag(format!("{line}\n").as_bytes());
+}
+
+/// Message d'un appel à une fonction absente, sur la sortie de diagnostic.
+pub(crate) fn report_missing(label: &str) {
+    diag(&format!(
         "\nwinlux: le programme a appelé {label}, qui n'est pas encore implémentée dans Winlux."
-    );
-    eprintln!(
+    ));
+    diag(&format!(
         "winlux: c'est noté dans le journal des fonctions manquantes ({}).",
         crate::paths::data_dir()
             .map(|d| d.join("manquants.log").display().to_string())
             .unwrap_or_default()
-    );
-    eprintln!("winlux: (WINLUX_MISSING=ignore permet de continuer en renvoyant 0, à vos risques)");
+    ));
+    diag("winlux: (WINLUX_MISSING=ignore permet de continuer en renvoyant 0, à vos risques)");
+}
+
+extern "win64" fn missing_called(info: *const Missing) -> u64 {
+    let label = unsafe { &(*info).label };
+    log_missing(label, true);
+    if std::env::var("WINLUX_MISSING").as_deref() == Ok("ignore") {
+        diag(&format!(
+            "winlux: {label} non implémentée, appel ignoré (renvoie 0)"
+        ));
+        return 0;
+    }
+    report_missing(label);
     crate::crash::record_failure("ENTRYPOINT_NOT_FOUND", &format!("fonction={label}"));
     crate::dlls::kernel32::flush_and_exit(0xC000_0139u32 as i32)
 }
@@ -104,7 +119,9 @@ pub fn getproc_stub(dll: &str, func: &str) -> Option<usize> {
     if let Some(&s) = m.get(&label) {
         return Some(s);
     }
-    eprintln!("winlux: GetProcAddress {label} absente : bouchon rendu (WINLUX_GETPROC_STUBS=1)");
+    diag(&format!(
+        "winlux: GetProcAddress {label} absente : bouchon rendu (WINLUX_GETPROC_STUBS=1)"
+    ));
     let stub = missing_stub(dll, func);
     m.insert(label, stub);
     Some(stub)
@@ -359,6 +376,15 @@ pub fn api_trace(dll: &str, func: &str, target: usize) -> usize {
     let target = stack_scrub(dll, func, target);
     // Valeur rendue et dernière erreur (#2167), sous la trace d'entrée.
     let target = api_ret(dll, func, target);
+    api_trace_entry(dll, func, target)
+}
+
+/// Pont qui note l'entrée dans `dll!func` au journal d'API, puis saute à
+/// `target` avec ses registres et sa pile intacts. Sert aussi aux
+/// versions 32 bits propres de wow32 (`override_stub`), qui ne passent pas
+/// par `api_trace` : sans lui, CreateProcessW ou UpdateProcThreadAttribute
+/// d'un programme x86 n'apparaissaient pas dans la trace.
+pub fn api_trace_entry(dll: &str, func: &str, target: usize) -> usize {
     let Some(filter) = api_trace_filter() else {
         return target;
     };
@@ -373,10 +399,18 @@ pub fn api_trace(dll: &str, func: &str, target: usize) -> usize {
     if !is_executable(target) {
         return target;
     }
-    static CACHE: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
-    if let Some(&(_, t)) = CACHE.lock().unwrap().iter().find(|(a, _)| *a == target) {
-        return t;
+    // Un pont par fonction et par nom : les versions x86 brutes de user.rs
+    // partagent une même fonction 64 bits (GetMessage et PeekMessage).
+    static CACHE: Mutex<Vec<(usize, String, usize)>> = Mutex::new(Vec::new());
+    if let Some((_, _, t)) = CACHE
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(a, l, _)| *a == target && *l == label)
+    {
+        return *t;
     }
+    let key = label.clone();
     let info = Box::into_raw(Box::new(Traced { label })) as u64;
     let mut c: Vec<u8> = Vec::with_capacity(128);
     // push rcx; push rdx; push r8; push r9; sub rsp, 0x68
@@ -400,6 +434,118 @@ pub fn api_trace(dll: &str, func: &str, target: usize) -> usize {
     c.extend_from_slice(&[0x48, 0xB8]);
     c.extend_from_slice(&(target as u64).to_le_bytes());
     c.extend_from_slice(&[0xFF, 0xE0]);
+    let t = alloc_code(&c);
+    CACHE.lock().unwrap().push((target, key, t));
+    t
+}
+
+/// Adresse à donner au programme 64 bits pour l'exportation `dll!func`
+/// d'une DLL intégrée : la trace éventuelle ([`api_trace`]), sous le pont
+/// qui tolère une pile désalignée ([`stack_align`]).
+pub fn api_export(dll: &str, func: &str, target: usize) -> usize {
+    let traced = api_trace(dll, func, target);
+    stack_align(func, traced)
+}
+
+/// Arguments sur la pile recopiés par le pont de réalignement (5e à 20e).
+const STACK_ALIGN_ARGS: u32 = 16;
+
+/// Corps partagé du réalignement, appelé par saut quand la pile arrive
+/// désalignée (rsp multiple de 16 à l'entrée), avec la cible dans r11 :
+/// un cadre de 0xA0 octets remet rsp sur 16 octets, les arguments 5 à 20
+/// y sont recopiés, puis la cible est appelée et rend la main à
+/// l'appelant. rax et xmm0 rendus intacts. Le cadre a sa table de
+/// déroulement : une exception levée sous la cible le traverse.
+fn stack_align_slow() -> usize {
+    static STUB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *STUB.get_or_init(|| {
+        let frame: u32 = 0x20 + 8 * STACK_ALIGN_ARGS;
+        let mut c: Vec<u8> = Vec::with_capacity(300);
+        // sub rsp, frame
+        c.extend_from_slice(&[0x48, 0x81, 0xEC]);
+        c.extend_from_slice(&frame.to_le_bytes());
+        for i in 0..STACK_ALIGN_ARGS {
+            // mov rax, [rsp+frame+0x28+8i]; mov [rsp+0x20+8i], rax
+            c.extend_from_slice(&[0x48, 0x8B, 0x84, 0x24]);
+            c.extend_from_slice(&(frame + 0x28 + 8 * i).to_le_bytes());
+            c.extend_from_slice(&[0x48, 0x89, 0x84, 0x24]);
+            c.extend_from_slice(&(0x20 + 8 * i).to_le_bytes());
+        }
+        // call r11; add rsp, frame; ret
+        c.extend_from_slice(&[0x41, 0xFF, 0xD3, 0x48, 0x81, 0xC4]);
+        c.extend_from_slice(&frame.to_le_bytes());
+        c.push(0xC3);
+        // UNWIND_INFO : version 1, prologue de 7 octets, UWOP_ALLOC_LARGE
+        // (taille / 8 sur le mot suivant) à la fin du prologue.
+        let slots = (frame / 8) as u16;
+        let unwind = [
+            0x01,
+            0x07,
+            0x02,
+            0x00,
+            0x07,
+            0x01,
+            slots as u8,
+            (slots >> 8) as u8,
+        ];
+        crate::dlls::seh::code_stub(&c, &unwind)
+    })
+}
+
+/// Le pont de réalignement est-il actif ? `WINLUX_STACK_ALIGN=0` le retire.
+fn stack_align_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("WINLUX_STACK_ALIGN").map_or(true, |v| v != "0"))
+}
+
+/// Pont devant une exportation de DLL intégrée qui tolère un appel sur une
+/// pile désalignée (#420). L'ABI x64 veut rsp aligné sur 16 octets avant
+/// le `call`, mais le chargeur que UPX ajoute aux programmes compressés
+/// (UPX, Rufus) appelle ses importations sans cet alignement, et les API
+/// de Windows l'acceptent. Les fonctions de Winlux, elles, rangent xmm6 à
+/// xmm15 par `movaps` dans leur prologue, qui fait une faute de protection
+/// générale sur une pile désalignée.
+///
+/// Pile alignée (cas courant) : saut direct vers la cible, deux
+/// instructions de plus. Pile désalignée : saut vers [`stack_align_slow`].
+/// Les fonctions de [`STACK_ALIGN_EXCLUDED`] (`__chkstk` reçoit sa taille
+/// dans rax, setjmp revient deux fois…) et les exportations de données ne
+/// sont jamais enveloppées. Les fonctions de sortie (`_exit`, ExitProcess)
+/// le sont : le programme compressé par UPX les appelle aussi sur une pile
+/// désalignée.
+pub fn stack_align(func: &str, target: usize) -> usize {
+    if !stack_align_enabled() {
+        return target;
+    }
+    let lower = func.to_ascii_lowercase();
+    if STACK_ALIGN_EXCLUDED.iter().any(|x| lower.contains(x)) || !is_executable(target) {
+        return target;
+    }
+    stack_align_thunk(target)
+}
+
+fn stack_align_thunk(target: usize) -> usize {
+    static CACHE: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+    if let Some(&(_, t)) = CACHE.lock().unwrap().iter().find(|(a, _)| *a == target) {
+        return t;
+    }
+    let slow = stack_align_slow();
+    if slow == 0 {
+        return target;
+    }
+    let mut c: Vec<u8> = Vec::with_capacity(48);
+    // test spl, 8 ; jnz aligne (rsp ≡ 8 mod 16 à l'entrée : pile correcte)
+    c.extend_from_slice(&[0x40, 0xF6, 0xC4, 0x08, 0x75, 0x16]);
+    // mov r11, target ; mov rax, slow ; jmp rax
+    c.extend_from_slice(&[0x49, 0xBB]);
+    c.extend_from_slice(&(target as u64).to_le_bytes());
+    c.extend_from_slice(&[0x48, 0xB8]);
+    c.extend_from_slice(&(slow as u64).to_le_bytes());
+    c.extend_from_slice(&[0xFF, 0xE0]);
+    // aligne : mov r11, target ; jmp r11
+    c.extend_from_slice(&[0x49, 0xBB]);
+    c.extend_from_slice(&(target as u64).to_le_bytes());
+    c.extend_from_slice(&[0x41, 0xFF, 0xE3]);
     let t = alloc_code(&c);
     CACHE.lock().unwrap().push((target, t));
     t
@@ -443,6 +589,30 @@ const STACK_SCRUB_EXCLUDED: &[&str] = &[
     "terminateprocess",
     "_exit",
     "abort",
+];
+
+/// Fonctions que le pont de réalignement n'enveloppe pas : celles qui
+/// lisent ou changent le cadre de leur appelant ou sa pile, ou qui ont une
+/// convention d'appel à part. Les fonctions de sortie de
+/// [`STACK_SCRUB_EXCLUDED`] n'y sont pas : le pont ne fait qu'un appel
+/// ordinaire, et ne pas revenir ne lui pose aucun problème.
+const STACK_ALIGN_EXCLUDED: &[&str] = &[
+    "setjmp",
+    "longjmp",
+    "raiseexception",
+    "cxxthrowexception",
+    "rtlunwind",
+    "restorecontext",
+    "ntcontinue",
+    "capturecontext",
+    "capturestackbacktrace",
+    "virtualunwind",
+    "chkstk",
+    "alloca_probe",
+    "specific_handler",
+    "framehandler",
+    "gshandler",
+    "fiber",
 ];
 
 fn stack_scrub_filter() -> Option<&'static [String]> {
@@ -634,8 +804,12 @@ struct RetTraced {
 #[cfg(test)]
 static RET_LAST: Mutex<String> = Mutex::new(String::new());
 
-/// Ligne `winlux[ret]` au retour d'une fonction tracée : fil, nom, quatre
+/// Ligne `winlux[ret]` au retour d'une fonction tracée : fil, nom, six
 /// premiers arguments, rax, dernière erreur du fil et appelant (#2167).
+/// Les cinquième et sixième sont relus dans la pile de l'appelant, que
+/// la fonction appelée ne modifie pas (hauteur et repeinte de MoveWindow,
+/// cx et cy de SetWindowPos, #617) ; pour une fonction qui en a moins,
+/// ce sont des valeurs sans signification.
 extern "win64" fn ret_traced(
     info: *const RetTraced,
     ret: usize,
@@ -644,11 +818,14 @@ extern "win64" fn ret_traced(
 ) {
     let label = unsafe { &(*info).label };
     let a = unsafe { std::slice::from_raw_parts(args, 4) };
+    // `args` est à rbp-0x40 dans le pont ; les arguments 5 et 6 de
+    // l'appelant sont à rbp+0x30 et rbp+0x38 (voir call_then_log_thunk).
+    let (a5, a6) = unsafe { (*args.add(14), *args.add(15)) };
     let err = crate::process::last_error();
     let tid = unsafe { libc::syscall(libc::SYS_gettid) };
     let site = describe_site(caller);
     let line = format!(
-        "winlux[ret] {tid} {label}({:#x}, {:#x}, {:#x}, {:#x}) = {ret:#x} (eax {:#010x}) erreur {err} <- {site} @{:.6}",
+        "winlux[ret] {tid} {label}({:#x}, {:#x}, {:#x}, {:#x}, {a5:#x}, {a6:#x}) = {ret:#x} (eax {:#010x}) erreur {err} <- {site} @{:.6}",
         a[0],
         a[1],
         a[2],
@@ -902,6 +1079,35 @@ pub fn api_trace_missing(dll: &str, func: &str) {
     }
 }
 
+/// Journalise le nom demandé à GetProcAddress (DLL du programme ou DLL
+/// intégrée trouvée), quand le traçage d'API vise GetProcAddress.
+pub fn api_trace_lookup(module: &str, func: &str, found: bool) {
+    let wanted = api_trace_filter()
+        .is_some_and(|f| f.is_empty() || f.iter().any(|x| "getprocaddress".contains(x.as_str())));
+    if wanted {
+        let line = format!(
+            "winlux[api] GetProcAddress {module}!{func} : {}",
+            if found { "trouvée" } else { "absent" }
+        );
+        if !found {
+            eprintln!("{line}");
+        }
+        api_log(&line);
+    }
+}
+
+/// Journalise le nom passé à LoadLibraryExW et le module rendu, quand le
+/// traçage d'API vise LoadLibrary.
+pub fn api_trace_load(name: &str, flags: u32, module: usize) {
+    let wanted = api_trace_filter()
+        .is_some_and(|f| f.is_empty() || f.iter().any(|x| "loadlibraryexw".contains(x.as_str())));
+    if wanted {
+        api_log(&format!(
+            "winlux[api] LoadLibraryExW({name}, {flags:#x}) = {module:#x}"
+        ));
+    }
+}
+
 /// Copie du code machine dans une zone exécutable.
 pub fn alloc_code(code: &[u8]) -> usize {
     let mut p = POOL.lock().unwrap();
@@ -1083,6 +1289,65 @@ mod tests {
         assert_eq!(lu, STACK_SCRUB_PATTERN);
     }
 
+    /// Cible qui exige une pile alignée comme les fonctions de Winlux
+    /// (`movaps` dans l'espace réservé) et lit ses 5e et 6e arguments.
+    #[unsafe(naked)]
+    extern "win64" fn exige_pile_alignee() {
+        core::arch::naked_asm!(
+            "movaps [rsp+8], xmm0",
+            "mov rax, [rsp+0x28]",
+            "add rax, [rsp+0x30]",
+            "add rax, rcx",
+            "ret",
+        );
+    }
+
+    /// Appelle `f(1, 0, 0, 0, 10, 100)` avec rsp décalé de `decalage`
+    /// octets par rapport à l'alignement voulu par l'ABI.
+    fn appel_decale(f: usize, decalage: usize) -> u64 {
+        let rendu: u64;
+        unsafe {
+            std::arch::asm!(
+                "mov r12, rsp",
+                "and rsp, -16",
+                "sub rsp, r13",
+                "sub rsp, 0x30",
+                "mov qword ptr [rsp+0x20], 10",
+                "mov qword ptr [rsp+0x28], 100",
+                "mov rcx, 1",
+                "call r14",
+                "mov rsp, r12",
+                in("r13") decalage,
+                in("r14") f,
+                out("rax") rendu,
+                out("r12") _,
+                clobber_abi("win64"),
+            );
+        }
+        rendu
+    }
+
+    /// #420 : un appel sur une pile désalignée (chargeur de UPX) passe par
+    /// le pont ; un appel aligné va droit à la cible ; les deux rendent
+    /// la même valeur.
+    #[test]
+    fn pile_desalignee_toleree_par_le_pont() {
+        let cible = exige_pile_alignee as *const () as usize;
+        let t = stack_align_thunk(cible);
+        assert_ne!(t, cible);
+        assert_eq!(stack_align_thunk(cible), t, "un seul pont par cible");
+        assert_eq!(appel_decale(t, 0), 111);
+        assert_eq!(appel_decale(t, 8), 111);
+        // __chkstk et les données ne sont jamais enveloppés.
+        assert_eq!(stack_align("__chkstk", cible), cible);
+        // _exit et ExitProcess le sont : UPX les appelle désalignés.
+        assert_eq!(stack_align("_exit", cible), t);
+        assert_eq!(stack_align("ExitProcess", cible), t);
+        static DONNEE: u64 = 0;
+        let d = &DONNEE as *const u64 as usize;
+        assert_eq!(stack_align("_fmode", d), d);
+    }
+
     #[test]
     fn trace_des_retours_sans_variable_ne_change_rien() {
         // Sans WINLUX_APITRACE_RET (jamais posée par les tests), la cible
@@ -1112,7 +1377,7 @@ mod tests {
         assert_eq!(g(1, 2, 3, 4, 5, 6), 91);
         let l = RET_LAST.lock().unwrap().clone();
         assert!(
-            l.contains("kernel32!SommeSix(0x1, 0x2, 0x3, 0x4) = 0x5b"),
+            l.contains("kernel32!SommeSix(0x1, 0x2, 0x3, 0x4, 0x5, 0x6) = 0x5b"),
             "{l}"
         );
         assert!(l.contains(" erreur "), "{l}");

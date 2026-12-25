@@ -1734,9 +1734,13 @@ pub unsafe extern "win64" fn change_service_config2_w(
     if let Err(e) = service_record(service, |_| ()) {
         return fail(e);
     }
+    // Niveaux de Learn : 1 à 9 (dont SERVICE_CONFIG_SERVICE_SID_INFO,
+    // REQUIRED_PRIVILEGES_INFO, PRESHUTDOWN_INFO, TRIGGER_INFO) et 12
+    // (LAUNCH_PROTECTED). OneDriveSetup.exe en pose deux à la création de
+    // son service et annule l'installation sur ERROR_INVALID_LEVEL (#3471).
     match level {
-        1..=3 if info != 0 => 1,
-        1..=3 => fail(ERROR_INVALID_PARAMETER as u32),
+        1..=9 | 12 if info != 0 => 1,
+        1..=9 | 12 => fail(ERROR_INVALID_PARAMETER as u32),
         _ => fail(ERROR_INVALID_LEVEL),
     }
 }
@@ -1762,6 +1766,7 @@ unsafe fn enum_services(
     resume: *mut u32,
     entry: usize,
     process: bool,
+    ansi: bool,
 ) -> i32 {
     if !matches!(handle(manager), Some(ScmHandle::Manager)) {
         return fail(ERROR_INVALID_HANDLE as u32);
@@ -1779,9 +1784,21 @@ unsafe fn enum_services(
         .filter(|r| state_wanted(r.3, filter))
         .skip(start)
         .collect();
-    let cost = |r: &(String, String, u32, u32, u32, u32)| {
-        entry + (r.0.encode_utf16().count() + r.1.encode_utf16().count() + 2) * 2
+    // Variante A : noms dans la page de code ANSI (CurrPorts, #1069).
+    let text = |s: &str| -> Vec<u8> {
+        if ansi {
+            let mut a = crate::dlls::encode_ansi(s);
+            a.push(0);
+            a
+        } else {
+            s.encode_utf16()
+                .chain([0])
+                .flat_map(|c| c.to_le_bytes())
+                .collect()
+        }
     };
+    let cost =
+        |r: &(String, String, u32, u32, u32, u32)| entry + text(&r.0).len() + text(&r.1).len();
     let total: usize = list.iter().map(cost).sum();
     let mut fit = 0;
     let mut used = 0;
@@ -1800,10 +1817,10 @@ unsafe fn enum_services(
             let e = buf.add(i * entry);
             std::ptr::write_bytes(e, 0, entry);
             for (k, s) in [&r.0, &r.1].iter().enumerate() {
-                let w: Vec<u16> = s.encode_utf16().chain([0]).collect();
-                std::ptr::copy_nonoverlapping(w.as_ptr() as *const u8, tail, w.len() * 2);
+                let w = text(s);
+                std::ptr::copy_nonoverlapping(w.as_ptr(), tail, w.len());
                 std::ptr::write_unaligned(e.add(k * 8) as *mut usize, tail as usize);
-                tail = tail.add(w.len() * 2);
+                tail = tail.add(w.len());
             }
             let st = e.add(16);
             std::ptr::write_unaligned(st as *mut u32, r.2);
@@ -1839,7 +1856,7 @@ pub unsafe extern "win64" fn enum_services_status_w(
 ) -> i32 {
     // ENUM_SERVICE_STATUSW : deux pointeurs + SERVICE_STATUS = 48 octets.
     enum_services(
-        manager, state, buf, size, needed, returned, resume, 48, false,
+        manager, state, buf, size, needed, returned, resume, 48, false, false,
     )
 }
 
@@ -1861,7 +1878,29 @@ pub unsafe extern "win64" fn enum_services_status_ex_w(
     }
     // ENUM_SERVICE_STATUS_PROCESSW : deux pointeurs + 36 octets = 56.
     enum_services(
-        manager, state, buf, size, needed, returned, resume, 56, true,
+        manager, state, buf, size, needed, returned, resume, 56, true, false,
+    )
+}
+
+/// EnumServicesStatusExA : comme la variante W, noms en ANSI (CurrPorts, #1069).
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "win64" fn enum_services_status_ex_a(
+    manager: usize,
+    level: u32,
+    _kind: u32,
+    state: u32,
+    buf: *mut u8,
+    size: u32,
+    needed: *mut u32,
+    returned: *mut u32,
+    resume: *mut u32,
+    _group: *const u8,
+) -> i32 {
+    if level != 0 {
+        return fail(ERROR_INVALID_LEVEL);
+    }
+    enum_services(
+        manager, state, buf, size, needed, returned, resume, 56, true, true,
     )
 }
 
@@ -2108,6 +2147,7 @@ pub fn releve_exports() -> crate::dlls::Exports {
         "ControlServiceExW" => fn control_service_ex_w,
         "EnumServicesStatusW" => fn enum_services_status_w,
         "EnumServicesStatusExW" => fn enum_services_status_ex_w,
+        "EnumServicesStatusExA" => fn enum_services_status_ex_a,
         "EnumDependentServicesW" => fn enum_dependent_services_w,
         "GetServiceDisplayNameW" => fn get_service_display_name_w,
         "GetServiceKeyNameW" => fn get_service_key_name_w,
@@ -2293,6 +2333,71 @@ pub fn exports() -> crate::dlls::Exports {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn enum_services_status_ex_a_donne_les_memes_noms_en_ansi() {
+        unsafe {
+            let m = open_sc_manager_w(std::ptr::null(), std::ptr::null(), 4);
+            assert_ne!(m, 0);
+            let (mut wb, mut ab) = (vec![0u64; 8192], vec![0u64; 8192]);
+            let (mut wn, mut wr, mut an, mut ar) = (0u32, 0u32, 0u32, 0u32);
+            let w = enum_services_status_ex_w(
+                m,
+                0,
+                0x30,
+                3,
+                wb.as_mut_ptr() as *mut u8,
+                65536,
+                &mut wn,
+                &mut wr,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            let a = enum_services_status_ex_a(
+                m,
+                0,
+                0x30,
+                3,
+                ab.as_mut_ptr() as *mut u8,
+                65536,
+                &mut an,
+                &mut ar,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert_eq!((w, a, wr), (1, 1, ar));
+            for i in 0..ar as usize {
+                let we = (wb.as_ptr() as *const u8).add(i * 56);
+                let ae = (ab.as_ptr() as *const u8).add(i * 56);
+                for k in 0..2 {
+                    let wp = std::ptr::read_unaligned(we.add(k * 8) as *const usize);
+                    let ap = std::ptr::read_unaligned(ae.add(k * 8) as *const usize);
+                    assert_eq!(
+                        crate::dlls::wstr(wp as *const u16),
+                        crate::dlls::cstr(ap as *const u8)
+                    );
+                }
+            }
+            // Niveau inconnu refusé comme en W.
+            assert_eq!(
+                enum_services_status_ex_a(
+                    m,
+                    1,
+                    0x30,
+                    3,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut an,
+                    &mut ar,
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                ),
+                0
+            );
+        }
+    }
+
     #[test]
     fn argv_x86_du_service_en_cases_de_4_octets() {
         unsafe {
@@ -2400,6 +2505,21 @@ mod tests {
                 assert_eq!(
                     u32::from_le_bytes(status[4..8].try_into().unwrap()),
                     SERVICE_RUNNING
+                );
+                // #3471 : niveaux de ChangeServiceConfig2W documentés (ici
+                // SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, 6) acceptés.
+                let info = [0u8; 8];
+                assert_eq!(
+                    change_service_config2_w(service, 6, info.as_ptr() as usize),
+                    1
+                );
+                assert_eq!(
+                    change_service_config2_w(service, 12, info.as_ptr() as usize),
+                    1
+                );
+                assert_eq!(
+                    change_service_config2_w(service, 10, info.as_ptr() as usize),
+                    0
                 );
                 // Jamais supprimé, ni recréé par un installeur.
                 assert_eq!(delete_service(service), 0);
