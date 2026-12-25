@@ -48,6 +48,8 @@ def winlux_path(relative):
             or relative == "usr/share/thumbnailers/winlux-windows.thumbnailer"
             or relative == "usr/share/dbus-1/services/org.freedesktop.Notifications.service"
             or relative == "usr/share/dbus-1/services/org.freedesktop.ScreenSaver.service"
+            # Sans Thunar, l'Explorateur Winlux sert seul FileManager1 (#799).
+            or relative == "usr/share/dbus-1/services/org.freedesktop.FileManager1.service"
             or relative == "usr/lib/NetworkManager/conf.d/90-winlux.conf"
             or relative == "usr/bin/systemctl"
             or relative in DIVERTED

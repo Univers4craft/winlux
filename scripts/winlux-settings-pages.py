@@ -1631,14 +1631,21 @@ def screen_height():
 
 
 def desktop_wallpaper():
-    """Fond affiché par le bureau (xfdesktop, premier écran) : celui d'un
-    compte neuf, que appearance.json ne nomme pas tant qu'on n'a pas choisi
-    de fond ; la page annonçait alors « Couleur unie » (#101)."""
-    listing = run(["xfconf-query", "-c", "xfce4-desktop", "-l"], timeout=2) if have("xfconf-query") else None
-    for prop in sorted(listing.stdout.split() if listing else []):
-        if prop.startswith("/backdrop/") and prop.endswith("/last-image"):
-            value = xfconf_get("xfce4-desktop", prop)
-            if value and Path(value).is_file(): return value
+    """Fond affiché par le bureau de Winlux : celui de wallpaper.json (commun,
+    puis premier écran), que le bureau lit (#799). Un compte neuf n'en a pas :
+    appearance.json ne nomme pas non plus le fond tant qu'on n'en a pas
+    choisi, et la page annonçait alors « Couleur unie » (#101) ; c'est alors
+    le fond par défaut du bureau."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "winlux/wallpaper.json"
+    try: stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError): stored = {}
+    outputs = stored.get("outputs") if isinstance(stored, dict) and isinstance(stored.get("outputs"), dict) else {}
+    candidates = [stored.get("default") if isinstance(stored, dict) else None] + [outputs[k] for k in sorted(outputs)]
+    for value in candidates:
+        if isinstance(value, str) and Path(value).is_file(): return value
+    share = Path(os.environ.get("WINLUX_SHARE", "/usr/share/winlux"))
+    for candidate in (share / "wallpapers/winlux-prisme-aurore.png", share / "wallpapers/winlux-prisme-nuit.png"):
+        if candidate.is_file(): return str(candidate)
     return ""
 
 
