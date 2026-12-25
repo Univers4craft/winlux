@@ -430,9 +430,9 @@ fn spawn(
 ) -> Result<Option<std::process::Child>, ()> {
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null());
-    // Le nom de service n'appartient qu'au processus lancé par le
-    // gestionnaire de services, pas à ce qu'il lance (comme CreateProcess).
-    cmd.env_remove("WINLUX_SERVICE_NAME");
+    // Comme CreateProcess : ni le nom de service (#3385) ni le mode de
+    // l'application intégrée (#89) ne passent au programme lancé.
+    crate::dlls::kernel32::forget_parent_identity(&mut cmd);
     if hidden {
         // SW_HIDE, SEE_MASK_NO_CONSOLE ou appelant sans bureau (service) :
         // un programme console ne reçoit pas de terminal visible (#1923).
