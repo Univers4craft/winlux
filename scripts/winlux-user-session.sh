@@ -24,6 +24,12 @@ control_demand="/run/winlux/control-$uid/demande"
 if test "$uid" = 0; then control_demand=/run/winlux-control-demande; fi
 WINLUX_CONTROL_DEMAND=$control_demand
 export WINLUX_CONTROL_DEMAND
+# Relevé d'état du compte (#74) pour les programmes PE lancés sans
+# winlux-shell-app (visionneuse, lecteur ouverts depuis un fichier).
+if test "$uid" != 0; then
+    WINLUX_CONTROL_STATUS_PE="Z:\\run\\winlux\\control-$uid\\control.txt"
+    export WINLUX_CONTROL_STATUS_PE
+fi
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$uid}
 if ! mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || ! test -w "$XDG_RUNTIME_DIR"; then
     XDG_RUNTIME_DIR=$(mktemp -d "/tmp/winlux-runtime-$uid.XXXXXX")
@@ -40,6 +46,31 @@ export WINLUX_NATIVE_SHELL=1
 if test -z "${LANG:-}"; then
     if test -d /usr/lib/locale/fr_FR.utf8; then export LANG=fr_FR.UTF-8; else export LANG=C.UTF-8; fi
 fi
+# Langue choisie dans Paramètres (#479) : enregistrée dans
+# /etc/winlux/locale.conf (fr, en, es, de), elle vaut pour tout le bureau
+# (xfdesktop, Thunar, applications), pas seulement pour les outils Winlux.
+# Une langue système de la même langue (fr_BE, en_GB…) est gardée.
+saved_lang=$(sed -n 's/^LANG=//p' /etc/winlux/locale.conf 2>/dev/null | head -n 1)
+case "$saved_lang" in
+    fr) wanted_locale=fr_FR ;;
+    en) wanted_locale=en_US ;;
+    es) wanted_locale=es_ES ;;
+    de) wanted_locale=de_DE ;;
+    *) wanted_locale= ;;
+esac
+if test -n "$wanted_locale"; then
+    case "${LANG:-}" in
+        "$saved_lang"_*) ;;
+        *)
+            if locale -a 2>/dev/null | grep -qix "$wanted_locale.utf-\{0,1\}8"; then
+                export LANG="$wanted_locale.UTF-8"
+            fi ;;
+    esac
+    # LANGUAGE choisit la langue des textes même si la locale manque ;
+    # LC_ALL passerait avant tout le reste.
+    export LANGUAGE="$saved_lang"
+    unset LC_ALL
+fi
 primary=${WINLUX_PRIMARY_SESSION:-0}
 logs=${WINLUX_SESSION_LOGS:-"$XDG_RUNTIME_DIR/winlux"}
 # Démons Python résidents lancés depuis leur bytecode en cache (#3107) : sans
@@ -47,6 +78,11 @@ logs=${WINLUX_SESSION_LOGS:-"$XDG_RUNTIME_DIR/winlux"}
 py=
 if test -x /usr/lib/winlux/winlux-python; then py=/usr/lib/winlux/winlux-python; fi
 mkdir -p "$logs"
+# Dossier d'état partagé par nos outils (#3082) : privé au compte, créé ici
+# en 0700 avant qu'un outil ne le crée en 0755 pour tous les autres.
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/winlux
+(umask 077 && mkdir -p "$state_dir") 2>/dev/null
+chmod 700 "$state_dir" 2>/dev/null || true
 cd "$HOME" 2>/dev/null || true
 
 pids=
@@ -111,11 +147,16 @@ if test -x /usr/bin/winlux-wm-reveil; then (/usr/bin/winlux-wm-reveil "$wm_pid" 
 # Son (#115) : PipeWire du compte, un flux par programme (volume par appli).
 if test -x /usr/bin/pipewire && test -x /usr/bin/wireplumber && ! pgrep -u "$uid" -x pipewire >/dev/null 2>&1; then
     start pipewire.log /usr/bin/pipewire
+    # Socket de PipeWire attendu avant WirePlumber, sinon il s'arrête et le
+    # compte n'a plus aucune carte son (Forgejo #191). 5 s au plus.
+    waited=0
+    while ! test -S "$XDG_RUNTIME_DIR/pipewire-0" && test "$waited" -lt 50; do sleep 0.1; waited=$((waited + 1)); done
     start wireplumber.log /usr/bin/wireplumber
     if test -x /usr/bin/pipewire-pulse; then start pipewire-pulse.log /usr/bin/pipewire-pulse; fi
 fi
 # Service de fichiers du bureau (ouverture des fichiers depuis le bureau).
-if test -x /usr/bin/Thunar; then
+# Le bureau de Winlux (#799) ouvre lui-même ses fichiers : plus de Thunar.
+if ! test -x /usr/bin/winlux-desktop-shell && test -x /usr/bin/Thunar; then
     /usr/bin/Thunar --daemon >"$logs/file-manager.log" 2>&1 &
     thunar_pid=$!
     pids="$pids $thunar_pid"
@@ -138,14 +179,22 @@ fi
 # Raccourcis du Bureau approuvés en arrière-plan : seule leur ouverture en
 # dépend, pas l'affichage du bureau.
 if test -x /usr/bin/winlux-trust-shortcuts; then (/usr/bin/winlux-trust-shortcuts </dev/null >"$logs/trust-shortcuts.log" 2>&1 &); fi
-if test -x /usr/bin/xfsettingsd; then /usr/bin/xfsettingsd --daemon >"$logs/xfsettings.log" 2>&1 || true; fi
+# Réglages XSETTINGS (thème, icônes, polices, échelle) du compte, servis
+# par xsettingsd ; répétition des touches et touches d'accessibilité.
+if test -x /usr/bin/winlux-xsettings; then
+    /usr/bin/winlux-xsettings apply >/dev/null 2>&1 || true
+    /usr/bin/winlux-xsettings keys >/dev/null 2>&1 || true
+    if test -x /usr/bin/xsettingsd; then
+        start xsettings.log /usr/bin/xsettingsd -c "${XDG_CONFIG_HOME:-$HOME/.config}/winlux/xsettingsd.conf"
+    fi
+fi
 # Thème d'icônes Winlux par défaut, sans écraser un choix de l'utilisateur :
 # Winlux-Sombre en mode sombre (le défaut), Winlux en mode clair. Un compte
 # resté sur l'un des deux suit le mode de Personnalisation, sinon celui du
 # système (THEME= de /etc/winlux/preferences.conf).
 # Le défaut XFCE (elementary-xfce-dark) n'est pas livré : un thème configuré
 # mais absent laissait les silhouettes noires d'Adwaita.
-icon_theme=$(/usr/bin/xfconf-query -c xsettings -p /Net/IconThemeName 2>/dev/null || true)
+icon_theme=$(/usr/bin/winlux-xsettings get /Net/IconThemeName 2>/dev/null || true)
 icon_wanted=Winlux-Sombre
 if test -f "$HOME/.config/winlux/appearance.json"; then
     if grep -q '"theme": *"light"' "$HOME/.config/winlux/appearance.json" 2>/dev/null; then icon_wanted=Winlux; fi
@@ -154,13 +203,13 @@ elif grep -qx 'THEME=light' /etc/winlux/preferences.conf 2>/dev/null; then
 fi
 test -d "/usr/share/icons/$icon_wanted" || icon_wanted=Winlux
 case "$icon_theme" in Winlux|Winlux-Sombre|'') icon_reset=1 ;; *) icon_reset=0; test -d "/usr/share/icons/$icon_theme" || icon_reset=1 ;; esac
-if test -d "/usr/share/icons/$icon_wanted" && test -x /usr/bin/xfconf-query && test "$icon_reset" = 1 && test "$icon_theme" != "$icon_wanted"; then
-    /usr/bin/xfconf-query -c xsettings -p /Net/IconThemeName -n -t string -s "$icon_wanted" || true
+if test -d "/usr/share/icons/$icon_wanted" && test -x /usr/bin/winlux-xsettings && test "$icon_reset" = 1 && test "$icon_theme" != "$icon_wanted"; then
+    /usr/bin/winlux-xsettings set /Net/IconThemeName string "$icon_wanted" || true
 fi
 # Thème GTK : le défaut d'XFCE (Greybird) n'est pas livré et GTK retombait
 # sur Adwaita clair, même en thème sombre (Boutique, Jeux, éditeur…). Un thème
 # absent est remplacé par Adwaita.
-gtk_theme=$(/usr/bin/xfconf-query -c xsettings -p /Net/ThemeName 2>/dev/null || true)
+gtk_theme=$(/usr/bin/winlux-xsettings get /Net/ThemeName 2>/dev/null || true)
 # Thème absent (défaut XFCE Greybird, « Adwaita-dark » d'anciennes versions) :
 # le thème Winlux du compte est créé d'après Personnalisation (clair ou
 # sombre), sinon Adwaita. Une installation neuve restait claire en mode sombre.
@@ -170,7 +219,7 @@ case "$gtk_theme" in Adwaita|HighContrast|HighContrastInverse) ;; *)
         mode=dark
         if grep -qx 'THEME=light' /etc/winlux/preferences.conf 2>/dev/null; then mode=light; fi
         if ! { test -x /usr/bin/winlux-personalize && WINLUX_PERSONALIZE_NO_SYSTEM=1 /usr/bin/winlux-personalize theme "$mode" >/dev/null 2>&1; }; then
-            /usr/bin/xfconf-query -c xsettings -p /Net/ThemeName -n -t string -s Adwaita 2>/dev/null || true
+            /usr/bin/winlux-xsettings set /Net/ThemeName string Adwaita 2>/dev/null || true
         fi
     fi ;;
 esac
@@ -270,7 +319,8 @@ if test -x /usr/bin/winlux-osk; then WINLUX_OSK_NO_RESTART=1 /usr/bin/winlux-osk
 # Tablettes et convertibles : l'écran suit l'accéléromètre (s'arrête aussitôt
 # sans accéléromètre ou sur un PC qui n'est pas une tablette).
 if test -x /usr/bin/winlux-rotation; then start rotation.log /usr/bin/winlux-rotation watch; fi
-# Barre des tâches relancée si elle s'arrête (#244) : manque de mémoire,
+# xfce4-panel, sur une image qui n'a pas encore la barre de Winlux :
+# relancé s'il s'arrête (#244) : manque de mémoire,
 # greffon planté. « xfce4-panel -r » (winlux-control) remplace le panneau par
 # un autre qui n'est pas notre enfant : tant qu'il vit, on le surveille au
 # lieu d'en lancer un second. Un arrêt normal sans autre panneau (quitter)
@@ -300,7 +350,11 @@ taskbar() {
         sleep 2
     done
 }
-if test -x /usr/bin/xfce4-panel; then
+# Barre des tâches de Winlux (#799), relancée si elle s'arrête ; xfce4-panel
+# seulement sur une image qui n'a pas encore la barre maison.
+if test -x /usr/bin/winlux-taskbar; then
+    start panel.log /usr/bin/winlux-taskbar --keep
+elif test -x /usr/bin/xfce4-panel; then
     start panel.log taskbar
 fi
 # Menu Démarrer construit caché quelques secondes après la barre, comme dans
@@ -354,16 +408,16 @@ if test "$primary" = 1 && test ! -f "$HOME/.config/winlux/welcome-complete" && t
     # fenêtre restait parfois noire (cadre vide au centre de l'écran).
     (
         for attempt in $(seq 1 100); do
-            /usr/bin/xdotool search --onlyvisible --classname xfdesktop >/dev/null 2>&1 && break
+            /usr/bin/xdotool search --onlyvisible --classname '^(xfdesktop|winlux-desktop)$' >/dev/null 2>&1 && break
             sleep 0.2
         done
         exec /usr/bin/winlux-welcome
     ) </dev/null >"$logs/welcome.log" 2>&1 &
 fi
-# Bureau visible : xdotool trouve la fenêtre de xfdesktop (20 s au plus).
+# Bureau visible : xdotool trouve la fenêtre du bureau (20 s au plus).
 wait_desktop() {
     for attempt in $(seq 1 100); do
-        /usr/bin/xdotool search --onlyvisible --classname xfdesktop >/dev/null 2>&1 && return 0
+        /usr/bin/xdotool search --onlyvisible --classname '^(xfdesktop|winlux-desktop)$' >/dev/null 2>&1 && return 0
         sleep 0.2
     done
     return 0
@@ -466,27 +520,30 @@ wait_desktop() {
         done
     ) </dev/null >/dev/null 2>&1 &
     pids="$pids $!"
-    if test "$primary" = 1; then
-        # État publié pour les Paramètres (#3126) : un relevé à l'ouverture
-        # de session, puis seulement quand une fenêtre qui le lit le demande
-        # en touchant $WINLUX_CONTROL_DEMAND (Paramètres ouverts, bureau PE).
-        # Bureau immobile : aucun programme lancé hormis le sleep, et plus de
-        # « xrandr --query » qui resondait les écrans toutes les 3 s. Les
-        # actions de winlux-control refont leur propre relevé complet.
-        (
-            served="$control_demand-servie"
+    # État publié pour les Paramètres (#3126) : un relevé à l'ouverture
+    # de session, puis seulement quand une fenêtre qui le lit le demande
+    # en touchant $WINLUX_CONTROL_DEMAND (Paramètres ouverts, bureau PE).
+    # Bureau immobile : aucun programme lancé hormis le sleep, et plus de
+    # « xrandr --query » qui resondait les écrans toutes les 3 s. Les
+    # actions de winlux-control refont leur propre relevé complet.
+    # Chaque session publie le sien (#74), celle d'un compte ouvert par
+    # « Changer d'utilisateur » comprise : seul le premier compte en
+    # publiait un, que les fenêtres du second lisaient.
+    (
+        served="$control_demand-servie"
+        WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status >/dev/null 2>&1 || true
+        # Dossier du compte (créé par winlux-control) : jamais celui d'un autre.
+        if test "$uid" = 0 || test -O "${control_demand%/*}"; then : >"$served" 2>/dev/null || true; fi
+        while :; do
+            sleep 3
+            test "$control_demand" -nt "$served" || continue
+            test "$uid" = 0 || test -O "${control_demand%/*}" || continue
+            : >"$served" 2>/dev/null || true
             WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status >/dev/null 2>&1 || true
-            # Dossier du compte (créé par winlux-control) : jamais celui d'un autre.
-            if test "$uid" = 0 || test -O "${control_demand%/*}"; then : >"$served" 2>/dev/null || true; fi
-            while :; do
-                sleep 3
-                test "$control_demand" -nt "$served" || continue
-                test "$uid" = 0 || test -O "${control_demand%/*}" || continue
-                : >"$served" 2>/dev/null || true
-                WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status >/dev/null 2>&1 || true
-            done
-        ) </dev/null >/dev/null 2>&1 &
-        pids="$pids $!"
+        done
+    ) </dev/null >/dev/null 2>&1 &
+    pids="$pids $!"
+    if test "$primary" = 1; then
         # Écrans : branchement à chaud, capot et taille de la fenêtre VM.
         if test -x /usr/bin/winlux-display; then
             (
@@ -507,12 +564,12 @@ pids="$pids $!"
 # (200 % en 4K), le reste par la densité des polices (150 % → 144 ppp).
 # Un réglage fait à la main dans xsettings est gardé.
 gtk_scale() {
-    test -x /usr/bin/xfconf-query || return 0
+    test -x /usr/bin/winlux-xsettings || return 0
     marker="$HOME/.local/share/winlux/gtk-scale"
     case "$1" in 1|1.25|1.5|1.75|2|2.5|3) ;; *) return 0 ;; esac
     factor=$(awk -v s="$1" 'BEGIN { print (s >= 2) ? 2 : 1 }')
     dpi=$(awk -v s="$1" -v f="$factor" 'BEGIN { printf "%d", 96 * s / f + 0.5 }')
-    current=$(/usr/bin/xfconf-query -c xsettings -p /Xft/DPI 2>/dev/null || true)
+    current=$(/usr/bin/winlux-xsettings get /Xft/DPI 2>/dev/null || true)
     previous=$(cat "$marker" 2>/dev/null || true)
     # Réglage manuel : une valeur différente de celle que nous avons posée.
     # Sans marqueur, 96 est la valeur par défaut de xsettings, pas un choix (#3437).
@@ -520,8 +577,7 @@ gtk_scale() {
         { test -n "$previous" || test "$current" != 96; }; then return 0; fi
     test "$previous" = "$factor:$dpi" && test "$current" = "$dpi" && return 0
     for setting in "/Gdk/WindowScalingFactor:$factor" "/Xft/DPI:$dpi"; do
-        /usr/bin/xfconf-query -c xsettings -p "${setting%:*}" -s "${setting##*:}" 2>/dev/null ||
-            /usr/bin/xfconf-query -c xsettings -p "${setting%:*}" -n -t int -s "${setting##*:}" || true
+        /usr/bin/winlux-xsettings set "${setting%:*}" int "${setting##*:}" || true
     done
     mkdir -p "${marker%/*}" && printf '%s:%s\n' "$factor" "$dpi" >"$marker"
 }
@@ -532,7 +588,7 @@ while kill -0 "$wm_pid" 2>/dev/null; do
         keyboard_layout=$(sed -n 's/^XKB_LAYOUT=//p' /etc/winlux/input.conf 2>/dev/null || true)
         # Clavier et pavé tactile appliqués pendant que le bureau se dessine.
         (
-            case "$keyboard_layout" in fr|us|de|es|gb|it|pt|be) /usr/bin/setxkbmap "$keyboard_layout" 2>/dev/null || true ;; esac
+            case "$keyboard_layout" in fr|us|de|es|gb|it|pt|be|br|ch|ca) /usr/bin/setxkbmap "$keyboard_layout" 2>/dev/null || true ;; esac
             if test -x /usr/bin/winlux-touchpad; then /usr/bin/winlux-touchpad apply 2>/dev/null || true; fi
             # Souris : précision, défilement, gaucher, double-clic, couleur, traînée.
             if test -x /usr/bin/winlux-mouse; then /usr/bin/winlux-mouse apply 2>/dev/null || true; fi
@@ -543,16 +599,20 @@ while kill -0 "$wm_pid" 2>/dev/null; do
         export WINLUX_UI_SCALE="$ui_scale" WINLUX_THEME
         gtk_scale "$ui_scale"
     fi
-    if test -x /usr/bin/xfdesktop; then
-        /usr/bin/xfdesktop --disable-wm-check >>"$logs/desktop.log" 2>&1 &
+    # Bureau de Winlux (#799) ; xfdesktop sur une image qui ne l'a pas.
+    desktop=
+    if test -x /usr/bin/winlux-desktop-shell; then desktop=/usr/bin/winlux-desktop-shell
+    elif test -x /usr/bin/xfdesktop; then desktop="/usr/bin/xfdesktop --disable-wm-check"; fi
+    if test -n "$desktop"; then
+        $desktop >>"$logs/desktop.log" 2>&1 &
         desktop_pid=$!
         echo "WINLUX_DESKTOP_READY pid=$desktop_pid user=$(id -un)"
         # picom garde des fenêtres noires quand le fond du bureau change sous
-        # lui : remise à zéro (SIGUSR1) une fois la fenêtre de xfdesktop là.
+        # lui : remise à zéro (SIGUSR1) une fois la fenêtre du bureau là.
         if test -n "${compositor_pid:-}" && test -x /usr/bin/wmctrl; then
             (
                 for attempt in $(seq 1 240); do
-                    /usr/bin/wmctrl -l -x 2>/dev/null | grep -q ' xfdesktop\.Xfdesktop ' && break
+                    /usr/bin/wmctrl -l -x 2>/dev/null | grep -Eq ' (xfdesktop\.Xfdesktop|winlux-desktop\.Winlux-desktop) ' && break
                     kill -0 "$desktop_pid" 2>/dev/null || exit 0
                     sleep 0.5
                 done
@@ -568,7 +628,10 @@ while kill -0 "$wm_pid" 2>/dev/null; do
         # bureau ou le gestionnaire de fenêtres (POSIX, wait : un signal piégé
         # interrompt l'attente). Un enfant qui finirait entre le test et le
         # wait est rattrapé par un réveil toutes les 10 s (un sleep, pas dix).
-        trap : CHLD
+        # Un enfant qui finit tue le réveil : le wait du réveil rend la main
+        # aussitôt, même si le signal arrive juste avant le wait (#1009).
+        ticker=
+        trap 'kill "$ticker" 2>/dev/null || true' CHLD
         # Enfant parti hors du wait : le shell ne l'a pas encore récolté, il
         # reste zombie et kill -0 réussit ; le wait suivant le récoltait sans
         # rendre la main, jusqu'au réveil de 10 s (#484). L'état est lu dans
@@ -579,12 +642,17 @@ while kill -0 "$wm_pid" 2>/dev/null; do
             etat=${etat##*") "}
             case ${etat%% *} in Z|X) return 1 ;; esac
         }
-        ticker=
         while vivant "$desktop_pid" && vivant "$wm_pid"; do
-            vivant "$ticker" || { sleep 10 & ticker=$!; }
+            if ! vivant "$ticker"; then
+                sleep 10 &
+                ticker=$!
+                # Fin arrivée entre le lancement du réveil et ticker=$! : le
+                # piège a visé l'ancien réveil, on revérifie (#1009).
+                vivant "$desktop_pid" && vivant "$wm_pid" || kill "$ticker" 2>/dev/null || true
+            fi
             # Interrompu par SIGCHLD, wait rend 128+17 : sous set -e, la
             # session entière s'arrêtait dès qu'un de ses enfants finissait (#864).
-            wait "$desktop_pid" 2>/dev/null || true
+            wait "$ticker" 2>/dev/null || true
         done
         trap - CHLD
         kill "$ticker" 2>/dev/null || true

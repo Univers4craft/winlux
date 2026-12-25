@@ -33,3 +33,5 @@ cp "$root/integration/winlux-terminal-shell" "$stage/usr/lib/winlux/winlux-termi
 chmod 755 "$stage/usr/lib/winlux/winlux-terminal-shell"
 ln -sf winlux-terminal "$stage/usr/bin/x-terminal-emulator"
 cp "$root/integration/winlux-terminal.desktop" "$stage/usr/share/applications/"
+mkdir -p "$stage/usr/share/winlux/icons"
+cp "$root/integration/winlux-terminal.xpm" "$stage/usr/share/winlux/icons/winlux-terminal.xpm"
