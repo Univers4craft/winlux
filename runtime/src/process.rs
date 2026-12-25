@@ -1132,6 +1132,14 @@ pub fn initialize_dynamic_module(m: &Module) -> bool {
             }
         }
     }
+    // LdrRegisterDllNotification (Forgejo #41) : avis avant l'initialisation.
+    crate::dlls::ntdll_notification::notify(
+        crate::dlls::ntdll_notification::REASON_LOADED,
+        &crate::paths::to_windows(&m.path),
+        &m.name,
+        m.base,
+        m.size,
+    );
     run_tls_callbacks(m, DLL_PROCESS_ATTACH);
     if let Some(entry) = m.entry() {
         trace!("DllMain de {} (chargement dynamique)", m.name);
