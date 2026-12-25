@@ -193,6 +193,9 @@ _TR = {
     'Ajouter un autre utilisateur à ce PC': ('Add someone else to this PC', 'Agregar otro usuario a este equipo', 'Andere Person zu diesem PC hinzufügen'),
     'Changer le mot de passe': ('Change password', 'Cambiar la contraseña', 'Kennwort ändern'),
     'Changer le type de compte': ('Change account type', 'Cambiar el tipo de cuenta', 'Kontotyp ändern'),
+    'Type de compte': ('Account type', 'Tipo de cuenta', 'Kontotyp'),
+    'Utilisateur standard': ('Standard User', 'Usuario estándar', 'Standardbenutzer'),
+    'OK': ('OK', 'Aceptar', 'OK'),
     'Nom du compte': ('User name', 'Nombre de usuario', 'Benutzername'),
     'Nom complet (facultatif)': ('Full name (optional)', 'Nombre completo (opcional)', 'Vollständiger Name (optional)'),
     'Confirmer le mot de passe': ('Confirm password', 'Confirmar la contraseña', 'Kennwort bestätigen'),
@@ -202,6 +205,11 @@ _TR = {
     'Lettres minuscules, chiffres, - et _ (32 au plus), en commençant par une lettre.': ('Lowercase letters, digits, - and _ (32 at most), starting with a letter.', 'Letras minúsculas, cifras, - y _ (32 como máximo), empezando por una letra.', 'Kleinbuchstaben, Ziffern, - und _ (höchstens 32), beginnend mit einem Buchstaben.'),
     'Les deux mots de passe sont différents.': ('The two passwords don’t match.', 'Las dos contraseñas no coinciden.', 'Die beiden Kennwörter stimmen nicht überein.'),
     'Ce nom de compte existe déjà.': ('This user name already exists.', 'Este nombre de usuario ya existe.', 'Dieser Benutzername existiert bereits.'),
+    'Nom du compte : entrez un nom.': ('Account name: enter a name.', 'Nombre de la cuenta: escriba un nombre.', 'Kontoname: Geben Sie einen Namen ein.'),
+    'Nom du compte : pas de majuscules (« {suggestion} » convient).': ('Account name: no capital letters (“{suggestion}” works).', 'Nombre de la cuenta: sin mayúsculas («{suggestion}» sirve).', 'Kontoname: keine Großbuchstaben („{suggestion}“ geht).'),
+    'Nom du compte : seulement des lettres minuscules, des chiffres, - et _ (32 au plus), en commençant par une lettre.': ('Account name: only lowercase letters, digits, - and _ (32 at most), starting with a letter.', 'Nombre de la cuenta: solo letras minúsculas, cifras, - y _ (32 como máximo), empezando por una letra.', 'Kontoname: nur Kleinbuchstaben, Ziffern, - und _ (höchstens 32), beginnend mit einem Buchstaben.'),
+    'Nom du compte : « {name} » existe déjà sur ce PC.': ('Account name: “{name}” already exists on this PC.', 'Nombre de la cuenta: «{name}» ya existe en este equipo.', 'Kontoname: „{name}“ gibt es auf diesem PC schon.'),
+    'Confirmer le mot de passe : les deux mots de passe sont différents.': ('Confirm password: the two passwords don’t match.', 'Confirmar la contraseña: las dos contraseñas no coinciden.', 'Kennwort bestätigen: Die beiden Kennwörter stimmen nicht überein.'),
     'Supprimer le compte {name} ?': ('Remove the account {name}?', '¿Quitar la cuenta {name}?', 'Konto {name} entfernen?'),
     'Effacer aussi ses fichiers (Bureau, Documents, Images…)': ('Also delete their files (Desktop, Documents, Pictures…)', 'Borrar también sus archivos (Escritorio, Documentos, Imágenes…)', 'Auch die Dateien löschen (Desktop, Dokumente, Bilder…)'),
     'Il faut garder au moins un compte administrateur.': ('At least one administrator account must remain.', 'Debe quedar al menos una cuenta de administrador.', 'Mindestens ein Administratorkonto muss bleiben.'),
@@ -429,6 +437,7 @@ _TR = {
     # Bluetooth et appareils
     "Bluetooth": ("Bluetooth", "Bluetooth", "Bluetooth"),
     "Recherche d’appareils en cours…": ("Searching for devices…", "Buscando dispositivos…", "Geräte werden gesucht…"),
+    "Activé, nom du PC : « {name} »": ("On, this PC's name: “{name}”", "Activado, nombre del PC: «{name}»", "Ein, Name des PCs: „{name}“"),
     "Visible pour les appareils à proximité": ("Visible to nearby devices", "Visible para dispositivos cercanos", "Für Geräte in der Nähe sichtbar"),
     "Ajouter un appareil": ("Add a device", "Agregar un dispositivo", "Gerät hinzufügen"),
     "Mettez l’appareil en mode appairage, puis lancez la recherche.": ("Put the device in pairing mode, then start the search.", "Ponga el dispositivo en modo de emparejamiento y luego inicie la búsqueda.", "Versetzen Sie das Gerät in den Kopplungsmodus und starten Sie dann die Suche."),
@@ -447,6 +456,10 @@ _TR = {
     "Ordinateur": ("Computer", "Equipo", "Computer"),
     "Appareil": ("Device", "Dispositivo", "Gerät"),
     "Options Bluetooth avancées": ("More Bluetooth options", "Más opciones de Bluetooth", "Weitere Bluetooth-Optionen"),
+    "Bluetooth n’est pas disponible sur ce PC : aucun adaptateur Bluetooth n’a été trouvé.": (
+        "Bluetooth isn’t available on this PC: no Bluetooth adapter was found.",
+        "Bluetooth no está disponible en este equipo: no se encontró ningún adaptador Bluetooth.",
+        "Bluetooth ist auf diesem PC nicht verfügbar: Es wurde kein Bluetooth-Adapter gefunden."),
     "Appareils connectés à ce PC": ("Devices connected to this PC", "Dispositivos conectados a este equipo", "Mit diesem PC verbundene Geräte"),
     "Manettes de jeu": ("Game controllers", "Mandos de juego", "Gamecontroller"),
     "Webcams": ("Webcams", "Cámaras web", "Webcams"),
@@ -920,7 +933,11 @@ def run_file(name):
     (/run/winlux/control-<uid>, /run/winlux étant collant), sinon le partagé."""
     mine = RUN / f"control-{os.getuid()}" / name
     return mine if mine.exists() else RUN / name
-CONTROL = RUN / "control.txt"
+def status_file():
+    """Relevé d'état de winlux-control (#74) : celui du compte ; root
+    (session live) garde le fichier unique."""
+    uid = os.getuid()
+    return RUN / f"control-{uid}" / "control.txt" if uid else RUN / "control.txt"
 A11Y_FILE = HOME / ".local/share/winlux/accessibility.ini"
 APPEARANCE = HOME / ".config/winlux/appearance.json"
 WALLPAPERS = Path(os.environ.get("WINLUX_WALLPAPERS", "/usr/share/winlux"))
@@ -1622,6 +1639,18 @@ def screen_height():
         return 1080
 
 
+def desktop_wallpaper():
+    """Fond affiché par le bureau (xfdesktop, premier écran) : celui d'un
+    compte neuf, que appearance.json ne nomme pas tant qu'on n'a pas choisi
+    de fond ; la page annonçait alors « Couleur unie » (#101)."""
+    listing = run(["xfconf-query", "-c", "xfce4-desktop", "-l"], timeout=2) if have("xfconf-query") else None
+    for prop in sorted(listing.stdout.split() if listing else []):
+        if prop.startswith("/backdrop/") and prop.endswith("/last-image"):
+            value = xfconf_get("xfce4-desktop", prop)
+            if value and Path(value).is_file(): return value
+    return ""
+
+
 def wallpaper_variant(path, height=None):
     """Fond « Aurore » (#596) : définition 1440p ou 4K quand l'écran la vaut
     et qu'elle est installée, sinon le 1080p au nom court."""
@@ -1674,7 +1703,7 @@ def wallpapers():
 # ── Disponibilité : une page sans contenu possible n’apparaît pas ───────────
 
 def page_available(page, status=None):
-    status = keyvals(read(CONTROL)) if status is None else status
+    status = keyvals(read(status_file())) if status is None else status
     if page == PAGE_SOUND:
         # Serveur son en marche : la page s'affiche, même sans carte reconnue,
         # pour le dire clairement au lieu d'une « Sortie factice ».
@@ -1874,6 +1903,25 @@ def signin_module():
 
 
 ACCOUNT_NAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+
+
+def account_form_problem(values, existing, name_field=True):
+    """(champ, message) du premier défaut de « Ajouter un compte » /
+    « Changer le mot de passe », ou None (#866) : le message nomme le champ
+    et dit ce qui ne va pas, au lieu de répéter l’aide sous le nom."""
+    if name_field:
+        name = values.get("name", "")
+        if not name:
+            return "name", _t("Nom du compte : entrez un nom.")
+        if not ACCOUNT_NAME.match(name):
+            if name != name.lower() and ACCOUNT_NAME.match(name.lower()) and name.lower() not in existing:
+                return "name", _t("Nom du compte : pas de majuscules (« {suggestion} » convient).").format(suggestion=name.lower())
+            return "name", _t("Nom du compte : seulement des lettres minuscules, des chiffres, - et _ (32 au plus), en commençant par une lettre.")
+        if name in existing:
+            return "name", _t("Nom du compte : « {name} » existe déjà sur ce PC.").format(name=name)
+    if values.get("password", "") != values.get("confirm", ""):
+        return "confirm", _t("Confirmer le mot de passe : les deux mots de passe sont différents.")
+    return None
 
 
 _ASSISTANT = []
@@ -2122,7 +2170,7 @@ class ExtraPages:
         """Construit la page ; False si elle n’est pas gérée ici."""
         name = self.EXTRA_PAGES.get(page)
         if not name: return False
-        self.status = keyvals(read(CONTROL))
+        self.status = keyvals(read(status_file()))
         getattr(self, name)()
         return True
 
@@ -2323,7 +2371,11 @@ class ExtraPages:
             box = self.card()
             powered = info.get("powered") == "1"
             state = _t("Recherche d’appareils en cours…") if info.get("discovering") == "1" else (
-                _t("Visible pour les appareils à proximité") if powered else _t("Désactivé"))
+                # « Visible » seulement si l'adaptateur l'est vraiment ; sinon
+                # le nom sous lequel le PC apparaît (Forgejo #169).
+                (_t("Visible pour les appareils à proximité") if info.get("discoverable") == "1" else
+                 _t("Activé, nom du PC : « {name} »").format(name=info["adapter"]) if info.get("adapter") else _t("Activé"))
+                if powered else _t("Désactivé"))
             self.switch(box, _t("Bluetooth"), powered,
                         lambda on: self.execute("bluetooth-on" if on else "bluetooth-off"), state)
             self.actions(box, [(_t("Ajouter un appareil"), lambda: self.execute("bluetooth-scan"), powered)])
@@ -2345,6 +2397,10 @@ class ExtraPages:
                 box.pack_start(line, False, False, 0)
             if have("blueman-manager"):
                 self.actions(box, [(_t("Options Bluetooth avancées"), lambda: self.spawn(["blueman-manager"]))])
+        else:
+            # Pas d’adaptateur : la page le dit, comme Windows (#815).
+            box = self.card()
+            self.row(box, _t("Bluetooth"), None, _t("Bluetooth n’est pas disponible sur ce PC : aucun adaptateur Bluetooth n’a été trouvé."))
         self.section(_t("Appareils connectés à ce PC"), _t("Les programmes Windows (.exe) utilisent ces appareils directement."))
         box = self.card()
         status = self.status
@@ -2404,11 +2460,15 @@ class ExtraPages:
                 self.tool(tool + ["set", key, value], refresh=False, after=lambda: self.tool(args))
             else:
                 self.tool(args)
-        current = prefs.get("wallpaper", "")
+        current = prefs.get("wallpaper") or desktop_wallpaper()
         accent = prefs.get("accent", "#6a3df0")
         dark = prefs.get("theme", "dark") != "light"
         # Aperçu en tête de page (#898) : fond, mode et accentuation d'un coup d'œil.
-        named = dict((str(path), title) for path, title in wallpapers())
+        named = {}
+        for path, title in wallpapers():
+            named[str(path)] = title
+            # Le bureau peut tenir le fond au nom court même sur un écran 1440p ou 4K.
+            named[str(path.with_name(re.sub(r"-(3840x2160|2560x1440)$", "", path.stem) + path.suffix))] = title
         preview = Gtk.Box(spacing=20)
         preview.get_style_context().add_class("card")
         preview.get_style_context().add_class("hero")
@@ -3400,21 +3460,25 @@ class ExtraPages:
             area.pack_start(check, False, False, 0)
             self.hint(_t("Un administrateur installe des logiciels et change les réglages du système ; un compte standard en a besoin pour ces actions."), area)
             fields["admin"] = check
-        error = Gtk.Label(xalign=0, wrap=True)
+        # Place réservée pour deux lignes de message, comme les boîtes du
+        # code PIN (#1501) : Valider ne bouge pas quand l’erreur s’affiche.
+        error = Gtk.Label(xalign=0, yalign=0, wrap=True, width_chars=44, max_width_chars=60)
+        error.set_name("winlux-account-error")
+        error.set_size_request(-1, error.create_pango_layout("\n").get_pixel_size()[1])
         area.pack_start(error, False, False, 0)
         dialog.show_all()
         existing = {account["name"] for account in accounts_module().accounts()}
         while dialog.run() == Gtk.ResponseType.OK:
             values = {key: (w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_text()) for key, w in fields.items()}
-            if name_field and not ACCOUNT_NAME.match(values["name"]):
-                error.set_text(_t("Lettres minuscules, chiffres, - et _ (32 au plus), en commençant par une lettre."))
-            elif name_field and values["name"] in existing:
-                error.set_text(_t("Ce nom de compte existe déjà."))
-            elif values["password"] != values["confirm"]:
-                error.set_text(_t("Les deux mots de passe sont différents."))
-            else:
+            for widget in fields.values(): widget.get_style_context().remove_class("error")
+            problem = account_form_problem(values, existing, name_field)
+            if problem is None:
                 dialog.destroy()
                 return values
+            field, message = problem
+            error.set_markup('<span foreground="#e5484d" weight="bold">' + GLib.markup_escape_text(message) + "</span>")
+            fields[field].get_style_context().add_class("error")
+            fields[field].grab_focus()
         dialog.destroy()
         return None
 
@@ -3434,7 +3498,39 @@ class ExtraPages:
         if account["admin"] and not others:
             self.show_error(_t("L’opération a échoué"), _t("Il faut garder au moins un compte administrateur."))
             return
-        self.account_action(["account-role", account["name"], "user" if account["admin"] else "admin"])
+        role = self.account_type_dialog(account)
+        # Type inchangé ou boîte annulée : rien à faire, pas d'UAC (#785).
+        if role is None or role == ("admin" if account["admin"] else "user"): return
+        self.account_action(["account-role", account["name"], role])
+
+    def account_type_dialog(self, account, answer=None):
+        """Boîte « Changer le type de compte » de Windows 11 : le type
+        actuel est coché, rien ne change avant OK (#785). Rend "admin",
+        "user" ou None (annulé). `answer` sert aux tests."""
+        dialog = Gtk.Dialog(title=_t("Changer le type de compte"), transient_for=self, modal=True)
+        # Assez large pour le titre entier (« Chan…mpte » sinon).
+        dialog.set_default_size(440, -1)
+        dialog.add_button(_t("OK"), Gtk.ResponseType.OK)
+        dialog.add_button(_t("Annuler"), Gtk.ResponseType.CANCEL)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        area = dialog.get_content_area()
+        area.set_spacing(8)
+        area.set_border_width(16)
+        name = account["fullname"] if account.get("fullname") and account["fullname"] != account["name"] else account["name"]
+        heading = Gtk.Label(label=name, xalign=0)
+        heading.get_style_context().add_class("section")
+        area.pack_start(heading, False, False, 0)
+        area.pack_start(Gtk.Label(label=_t("Type de compte"), xalign=0), False, False, 0)
+        admin = Gtk.RadioButton.new_with_label(None, _t("Administrateur"))
+        user = Gtk.RadioButton.new_with_label_from_widget(admin, _t("Utilisateur standard"))
+        (admin if account["admin"] else user).set_active(True)
+        area.pack_start(admin, False, False, 0)
+        area.pack_start(user, False, False, 0)
+        dialog.show_all()
+        response = answer(dialog, admin, user) if answer else dialog.run()
+        role = ("admin" if admin.get_active() else "user") if response == Gtk.ResponseType.OK else None
+        dialog.destroy()
+        return role
 
     def remove_account(self, account):
         dialog = Gtk.MessageDialog(transient_for=self, modal=True, buttons=Gtk.ButtonsType.OK_CANCEL,

@@ -191,10 +191,10 @@ def check():
             real_bus = namespace["Gio"].bus_get_sync
             namespace["Gio"].bus_get_sync = lambda *_: FakeBus()
             try:
-                namespace["read"] = lambda path: "update_busy=1\n" if path == "/run/winlux/control.txt" else original_read(path)
+                namespace["read"] = lambda path: "update_busy=1\n" if path == namespace["status_file"]() else original_read(path)
                 window.poll(); window.poll()
                 assert [call[0] for call in calls] == ["Inhibit"] and window.screen_cookie == 7, calls
-                namespace["read"] = lambda path: "update_busy=0\n" if path == "/run/winlux/control.txt" else original_read(path)
+                namespace["read"] = lambda path: "update_busy=0\n" if path == namespace["status_file"]() else original_read(path)
                 window.poll()
                 assert calls[-1] == ("UnInhibit", (7,)) and window.screen_cookie is None, calls
             finally:

@@ -32,6 +32,7 @@ CallbackMayRunLong
 CancelIo
 CancelIoEx
 CancelSynchronousIo
+CancelThreadpoolIo
 CancelTimerQueueTimer
 CancelWaitableTimer
 ChangeTimerQueueTimer
@@ -45,6 +46,7 @@ ClosePseudoConsole
 CloseThreadpool
 CloseThreadpoolCleanupGroup
 CloseThreadpoolCleanupGroupMembers
+CloseThreadpoolIo
 CloseThreadpoolTimer
 CloseThreadpoolWait
 CloseThreadpoolWork
@@ -61,6 +63,7 @@ ConvertThreadToFiberEx
 CopyContext
 CopyFile2
 CopyFileA
+CopyFileExA
 CopyFileExW
 CopyFileTransactedW
 CopyFileW
@@ -114,6 +117,7 @@ CreateSymbolicLinkW
 CreateThread
 CreateThreadpool
 CreateThreadpoolCleanupGroup
+CreateThreadpoolIo
 CreateThreadpoolTimer
 CreateThreadpoolWait
 CreateThreadpoolWork
@@ -153,6 +157,7 @@ EncodePointer
 EndUpdateResourceA
 EndUpdateResourceW
 EnterCriticalSection
+EnumCalendarInfoA
 EnumCalendarInfoExEx
 EnumCalendarInfoExW
 EnumCalendarInfoW
@@ -251,6 +256,7 @@ GetApplicationRestartSettings
 GetApplicationUserModelId
 GetAtomNameA
 GetAtomNameW
+GetBinaryTypeA
 GetBinaryTypeW
 GetCPInfo
 GetCPInfoExA
@@ -780,6 +786,7 @@ RemoveDirectoryW
 RemoveDllDirectory
 RemoveVectoredContinueHandler
 RemoveVectoredExceptionHandler
+ReplaceFileA
 ReplaceFileW
 ResetEvent
 ResetWriteWatch
@@ -905,6 +912,7 @@ Sleep
 SleepConditionVariableCS
 SleepConditionVariableSRW
 SleepEx
+StartThreadpoolIo
 SubmitThreadpoolWork
 SuspendThread
 SwitchToFiber
@@ -962,6 +970,7 @@ WaitForMultipleObjects
 WaitForMultipleObjectsEx
 WaitForSingleObject
 WaitForSingleObjectEx
+WaitForThreadpoolIoCallbacks
 WaitForThreadpoolTimerCallbacks
 WaitForThreadpoolWaitCallbacks
 WaitForThreadpoolWorkCallbacks

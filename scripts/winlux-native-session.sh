@@ -62,6 +62,11 @@ early_services() {
     # .exe its own stream (per-app volume). ALSA alone stays the fallback.
     if test -x /usr/bin/pipewire && test -x /usr/bin/wireplumber; then
         /usr/bin/pipewire >/run/winlux/pipewire.log 2>&1 &
+        # WirePlumber lancé avant que PipeWire écoute s'arrête aussitôt
+        # (« Failed to connect to PipeWire ») : plus aucune carte son, rien
+        # que « Dummy Output » (Forgejo #191). Attente du socket, 5 s au plus.
+        waited=0
+        while ! test -S "$XDG_RUNTIME_DIR/pipewire-0" && test "$waited" -lt 50; do sleep 0.1; waited=$((waited + 1)); done
         /usr/bin/wireplumber >/run/winlux/wireplumber.log 2>&1 &
         if test -x /usr/bin/pipewire-pulse; then /usr/bin/pipewire-pulse >/run/winlux/pipewire-pulse.log 2>&1 & fi
     fi

@@ -707,6 +707,33 @@ def refresh_desktop_caches_later(version, marker, log=RUN / "desktop-caches.log"
         print(f"Caches du bureau non relancés : {error}", file=sys.stderr)
         return False
 
+def only_triggers_pending():
+    """Vrai si dpkg n'attend que des déclencheurs (MIME, applications…).
+
+    L'emplacement B est installé avec --no-triggers puis ses caches refaits
+    (winlux-ab) : au premier démarrage, dpkg --configure -a ne faisait plus
+    que rejouer shared-mime-info et desktop-file-utils, 40 à 60 s logo seul à
+    l'écran (#240). Un paquet à moitié installé, lui, reste traité tout de suite."""
+    report = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Status}\n"],
+                            capture_output=True, text=True)
+    states = {line.strip() for line in report.stdout.splitlines() if line.strip()}
+    pending = states - {"installed", "not-installed", "config-files"}
+    return report.returncode == 0 and bool(pending) and pending <= {"triggers-pending", "triggers-awaited"}
+
+def triggers_later(log=RUN / "dpkg-triggers.log"):
+    """Déclencheurs dpkg en arrière-plan, priorité basse, après le bureau."""
+    command = ["dpkg", "--triggers-only", "--pending"]
+    if shutil.which("ionice"): command = ["ionice", "-c", "3"] + command
+    if shutil.which("nice"): command = ["nice", "-n", "19"] + command
+    try:
+        with open(log, "ab") as output:
+            subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                             start_new_session=True)
+        return True
+    except OSError as error:
+        print(f"Déclencheurs dpkg non relancés : {error}", file=sys.stderr)
+        return False
+
 def timed(label, started):
     """Durée de chaque étape dans boot-update.log (temps de démarrage)."""
     print(f"{label} : {time.monotonic() - started:.1f} s", file=sys.stderr, flush=True)
@@ -894,6 +921,8 @@ def main():
             # dpkg --audit sort en erreur dès qu'il a quelque chose à signaler :
             # une installation inachevée se termine ici, sans bloquer le démarrage.
             audit = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True).stdout.strip()
+            if audit and only_triggers_pending() and triggers_later():
+                audit = ""
             if audit:
                 subprocess.run(["dpkg", "--configure", "-a"])
                 audit = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True).stdout.strip()
