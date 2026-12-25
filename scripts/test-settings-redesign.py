@@ -42,6 +42,31 @@ for glyph in ("ethernet", "wifi", "offline", "vpn", "hotspot", "drive", "share",
     icon = pages["svg_pixbuf"](pages["line_svg"](glyph, "#6a3df0"), 24)
     check(tile.get_width() == 64 and icon.get_width() == 24, f"pictogramme {glyph}")
 
+# Compte neuf (#101) : appearance.json ne nomme pas le fond, la page lit celui du bureau.
+with tempfile.TemporaryDirectory() as tmp:
+    image = Path(tmp) / "fond.png"
+    image.write_bytes(b"png")
+    props = {"/backdrop/screen0/monitorVirtual-1/workspace0/last-image": str(image),
+             "/backdrop/screen0/monitorVirtual-1/workspace0/image-style": "5"}
+
+    class Done:
+        def __init__(self, out): self.stdout = out
+
+    def fake_run(args, timeout=None):
+        if args[-1] == "-l": return Done("\n".join(props) + "\n")
+        return Done(props.get(args[-1], "") + "\n")
+    globals_ = pages["desktop_wallpaper"].__globals__
+    saved = globals_["run"], globals_["have"]
+    globals_["run"], globals_["have"] = fake_run, lambda name: True
+    try:
+        check(pages["desktop_wallpaper"]() == str(image), "#101 : fond du bureau lu dans xfconf")
+        props["/backdrop/screen0/monitorVirtual-1/workspace0/last-image"] = str(Path(tmp) / "absent.png")
+        check(pages["desktop_wallpaper"]() == "", "#101 : fond absent ignoré")
+    finally:
+        globals_["run"], globals_["have"] = saved
+source = (HERE / "winlux-settings-pages.py").read_text()
+check('current = prefs.get("wallpaper") or desktop_wallpaper()' in source, "#101 : la page Fond d'écran retombe sur le fond du bureau")
+
 # Aperçu du bureau : barre des tâches et première icône aux couleurs choisies.
 preview = pages["desktop_preview"](None, True, "#6a3df0")
 check((preview.get_width(), preview.get_height()) == (240, 135), "aperçu 240×135")

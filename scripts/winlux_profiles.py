@@ -78,7 +78,8 @@ PROFILES = {
         "governor": ["schedutil", "powersave"],
         "io": {"nvme": "none", "ssd": "bfq", "hdd": "bfq"},
         "gpu_level": "auto",
-        "apps": ["libreoffice", "evince", "gnome-calculator", "simple-scan"],
+        # Pas de gnome-calculator : l'image fournit déjà la Calculatrice (#44, #102).
+        "apps": ["libreoffice", "evince", "simple-scan"],
     },
     "dev": {
         "name": "Développement",

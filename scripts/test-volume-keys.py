@@ -139,7 +139,18 @@ if os.environ.get("DISPLAY") and shutil.which("openbox") and shutil.which("xdoto
     use("wpctl")
     reset(50)
     (tmp / "home").mkdir()
-    shown = dict(env, PATH=f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}", HOME=str(tmp / "home"))
+    # Le mixeur factice d'abord, puis des gardes qui échouent pour les autres
+    # mixeurs : jamais le pactl, le wpctl ou l'amixer de la machine qui lance
+    # le test, qui régleraient son vrai son. Le reste du PATH est gardé : sans
+    # lui, l'indicateur ne s'affichait pas sur les machines de GitHub (#1026).
+    guards = tmp / "guards"
+    guards.mkdir()
+    for name in ("pactl", "wpctl", "amixer"):
+        (guards / name).write_text("#!/bin/sh\nexit 1\n")
+        (guards / name).chmod(0o755)
+    (tmp / "runtime").mkdir(mode=0o700)
+    shown = dict(env, PATH=f"{bin_dir}:{guards}:{os.environ.get('PATH', '/usr/bin:/bin')}", HOME=str(tmp / "home"),
+                 XDG_RUNTIME_DIR=str(tmp / "runtime"), PULSE_SERVER="unix:/nonexistent", PIPEWIRE_REMOTE="/nonexistent")
     shown.pop("WINLUX_VOLUME_NO_OSD")
     wm = subprocess.Popen(["openbox", "--config-file", str(ROOT / "integration/native/config/openbox/rc.xml")], env=shown,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

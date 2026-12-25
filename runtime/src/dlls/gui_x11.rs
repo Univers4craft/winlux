@@ -1006,6 +1006,8 @@ pub struct X11Backend {
     /// Le gestionnaire n'a pas répondu à _NET_REQUEST_FRAME_EXTENTS : on ne
     /// le lui redemande plus (pas d'attente à chaque affichage).
     extents_unanswered: bool,
+    /// _NET_REQUEST_FRAME_EXTENTS figure dans _NET_SUPPORTED (lu une fois).
+    extents_declared: Option<bool>,
     /// Cadre mesuré par genre de fenêtre (gui::FRAME_*), physique, pour
     /// AdjustWindowRectEx avant toute fenêtre de ce genre (#3016).
     kind_extents: HashMap<u8, [i32; 4]>,
@@ -1345,6 +1347,7 @@ impl X11Backend {
             extents: HashMap::new(),
             popups: std::collections::HashSet::new(),
             extents_unanswered: false,
+            extents_declared: None,
             kind_extents: HashMap::new(),
             content: HashMap::new(),
             fonts: HashMap::new(),
@@ -2482,44 +2485,87 @@ impl X11Backend {
             });
         let mut image = vec![0u8; image_len];
         let mut color_pixels = HashMap::new();
+        // Tables des trois canaux du visuel TrueColor : une conversion par
+        // pixel coûtait trois divisions 64 bits, et Notepad++ recopie à chaque
+        // agrandissement des images de 800 000 pixels (WM_PAINT de 50 ms à
+        // 1 s en VM).
+        let channels = visual.map(|v| {
+            let mut t = [[0u32; 256]; 3];
+            for i in 0..256u32 {
+                t[0][i as usize] = truecolor_pixel(i, v.red_mask, 0, 0);
+                t[1][i as usize] = truecolor_pixel(i << 8, 0, v.green_mask, 0);
+                t[2][i as usize] = truecolor_pixel(i << 16, 0, 0, v.blue_mask);
+            }
+            t
+        });
+        // Copie à l'échelle 1 (BitBlt d'un DC mémoire) : le pixel source se
+        // lit directement, sans interpolation.
+        let same_size = source_width == destination_width && source_height == destination_height;
+        let lsb = setup.image_byte_order == x11rb::protocol::xproto::ImageOrder::LSB_FIRST;
+        let (sw, sh) = (source_width as usize, source_height as usize);
+        // Cas courant (copie 1:1, TrueColor 32 bits, petit-boutiste) : une
+        // ligne source donne directement une ligne d'image.
+        let fast = same_size
+            && lsb
+            && bytes_per_pixel == 4
+            && dst.x as i32 >= destination.left
+            && dst.y as i32 >= destination.top
+            && (dst.x as i32 - destination.left) as usize + dst.width as usize <= sw
+            && (dst.y as i32 - destination.top) as usize + dst.height as usize <= sh;
+        if let (true, Some(t)) = (fast, &channels) {
+            let sx = (dst.x as i32 - destination.left) as usize;
+            let sy0 = (dst.y as i32 - destination.top) as usize;
+            for y in 0..dst.height as usize {
+                let src = &pixels[(sy0 + y) * sw + sx..(sy0 + y) * sw + sx + dst.width as usize];
+                let out = &mut image[y * row_bytes..y * row_bytes + dst.width as usize * 4];
+                for (o, &c) in out.as_chunks_mut::<4>().0.iter_mut().zip(src) {
+                    let pixel = t[0][(c & 255) as usize]
+                        | t[1][((c >> 8) & 255) as usize]
+                        | t[2][((c >> 16) & 255) as usize];
+                    o.copy_from_slice(&pixel.to_le_bytes());
+                }
+            }
+        }
         for y in 0..dst.height as usize {
+            if fast && channels.is_some() {
+                break;
+            }
+            let destination_y = dst.y as i32 + y as i32 - destination.top;
+            let source_y = (destination_y as f32 + 0.5) * source_height as f32
+                / destination_height as f32
+                - 0.5;
+            let row_start = y * row_bytes;
             for x in 0..dst.width as usize {
                 let destination_x = dst.x as i32 + x as i32 - destination.left;
-                let destination_y = dst.y as i32 + y as i32 - destination.top;
-                let source_x = (destination_x as f32 + 0.5) * source_width as f32
-                    / destination_width as f32
-                    - 0.5;
-                let source_y = (destination_y as f32 + 0.5) * source_height as f32
-                    / destination_height as f32
-                    - 0.5;
-                let colorref = bilinear_colorref(
-                    pixels,
-                    source_width as usize,
-                    source_height as usize,
-                    source_x,
-                    source_y,
-                );
+                let colorref = if same_size {
+                    let sx = destination_x.clamp(0, source_width - 1) as usize;
+                    let sy = destination_y.clamp(0, source_height - 1) as usize;
+                    pixels[sy * sw + sx] & 0x00FF_FFFF
+                } else {
+                    let source_x = (destination_x as f32 + 0.5) * source_width as f32
+                        / destination_width as f32
+                        - 0.5;
+                    bilinear_colorref(pixels, sw, sh, source_x, source_y)
+                };
                 // TrueColor pixels are encoded using the visual masks. Asking
                 // the server to allocate every photo colour stalls the UI.
-                let pixel = if let Some(v) = visual {
-                    truecolor_pixel(colorref, v.red_mask, v.green_mask, v.blue_mask)
+                let pixel = if let Some(t) = &channels {
+                    t[0][(colorref & 255) as usize]
+                        | t[1][((colorref >> 8) & 255) as usize]
+                        | t[2][((colorref >> 16) & 255) as usize]
                 } else {
                     *color_pixels
                         .entry(colorref)
                         .or_insert_with(|| self.alloc_color(colorref))
                 };
-                let pixel_bytes = match setup.image_byte_order {
-                    x11rb::protocol::xproto::ImageOrder::LSB_FIRST => pixel.to_le_bytes(),
-                    _ => pixel.to_be_bytes(),
-                };
-                let offset = y * row_bytes + x * bytes_per_pixel;
-                let bytes =
-                    if setup.image_byte_order == x11rb::protocol::xproto::ImageOrder::LSB_FIRST {
-                        &pixel_bytes[..bytes_per_pixel]
-                    } else {
-                        &pixel_bytes[4 - bytes_per_pixel..]
-                    };
-                image[offset..offset + bytes_per_pixel].copy_from_slice(bytes);
+                let offset = row_start + x * bytes_per_pixel;
+                if lsb {
+                    image[offset..offset + bytes_per_pixel]
+                        .copy_from_slice(&pixel.to_le_bytes()[..bytes_per_pixel]);
+                } else {
+                    image[offset..offset + bytes_per_pixel]
+                        .copy_from_slice(&pixel.to_be_bytes()[4 - bytes_per_pixel..]);
+                }
             }
         }
         let _ = self
@@ -2617,7 +2663,22 @@ impl X11Backend {
     }
 
     fn paint_cmds(&mut self, w: &XWin, cmds: &[DrawCmd]) {
+        let seuil = crate::dlls::user32::msg_timing();
         for cmd in cmds {
+            let tc = crate::dlls::user32::monotonic_secs();
+            self.paint_cmd(w, cmd);
+            if let Some(seuil) = seuil {
+                let ms = (crate::dlls::user32::monotonic_secs() - tc) * 1e3;
+                if ms >= seuil {
+                    let nom = gui::draw_cmd_kind(cmd);
+                    eprintln!("winlux[temps]   commande {nom} {ms:.1} ms");
+                }
+            }
+        }
+    }
+
+    fn paint_cmd(&mut self, w: &XWin, cmd: &DrawCmd) {
+        {
             if !matches!(
                 cmd,
                 DrawCmd::Text { .. }
@@ -3148,6 +3209,7 @@ impl X11Backend {
                             key_levels_to_vk(base.unwrap_or(0), s.get(1).copied().unwrap_or(0))
                         })
                     })
+                    .or_else(|| layout_vk(e.detail))
                     .unwrap_or(e.detail as usize);
                 let alt = e.state.contains(x11rb::protocol::xproto::KeyButMask::MOD1);
                 if self.overlay.hotkey(vk, ctrl, shift, alt) {
@@ -3232,6 +3294,7 @@ impl X11Backend {
                             )
                         })
                     })
+                    .or_else(|| layout_vk(e.detail))
                     .unwrap_or(e.detail as usize);
                 gui::update_async_key_state(vk, false);
                 let alt = e.state.contains(x11rb::protocol::xproto::KeyButMask::MOD1);
@@ -3612,11 +3675,55 @@ impl X11Backend {
             return *e;
         }
         let found = self.probe_kind_extents_uncached(kind);
-        // Sans réponse (gestionnaire absent ou muet) : pas de cadre, et on
-        // ne redemande pas à chaque appel.
+        // Sans réponse d'un gestionnaire qui gère la demande, il était
+        // seulement occupé (démarrage chargé) : rien n'est retenu, la mesure
+        // sera refaite. Retenir « pas de cadre » rendait AdjustWindowRectEx
+        // faux pour tout le processus, alors que les fenêtres affichées
+        // reçoivent bien leur cadre : la mise en page de WinForms ne
+        // convergeait plus (boîte « Enregistrement en cours » de Paint.NET).
+        if found.is_none() && !self.extents_unanswered {
+            return [0; 4];
+        }
         let e = found.unwrap_or([0; 4]);
         self.kind_extents.insert(kind, e);
         e
+    }
+
+    /// Le gestionnaire déclare gérer _NET_REQUEST_FRAME_EXTENTS (EWMH,
+    /// _NET_SUPPORTED sur la racine). Lu une fois.
+    fn extents_declared(&mut self) -> bool {
+        if let Some(d) = self.extents_declared {
+            return d;
+        }
+        let root = self.conn.setup().roots[self.screen].root;
+        let atom = |conn: &RustConnection, name: &[u8]| {
+            conn.intern_atom(false, name)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|r| r.atom)
+        };
+        let declared = match (
+            atom(&self.conn, b"_NET_SUPPORTED"),
+            atom(&self.conn, b"_NET_REQUEST_FRAME_EXTENTS"),
+        ) {
+            (Some(supported), Some(request)) => self
+                .conn
+                .get_property(false, root, supported, AtomEnum::ATOM, 0, 4096)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .and_then(|r| r.value32().map(|mut v| v.any(|a| a == request)))
+                .unwrap_or(false),
+            _ => false,
+        };
+        self.extents_declared = Some(declared);
+        declared
+    }
+
+    /// Une demande de cadre est restée sans réponse : on n'y renonce pour de
+    /// bon que si le gestionnaire ne déclare pas la gérer.
+    fn extents_timed_out(&mut self) {
+        let declared = self.extents_declared();
+        self.extents_unanswered = give_up_extents(declared);
     }
 
     fn probe_kind_extents_uncached(&mut self, kind: u8) -> Option<[i32; 4]> {
@@ -3658,7 +3765,7 @@ impl X11Backend {
                 );
             }
         }
-        if kind == gui::FRAME_FIXED {
+        if kind == gui::FRAME_FIXED || kind == gui::FRAME_TOOL_FIXED {
             // Les indications que write_mwm_hints pose sur une fenêtre fixe
             // sans Réduire ni Agrandir : fonctions sans RESIZE, cadre
             // complet sans ces deux boutons.
@@ -3678,7 +3785,7 @@ impl X11Backend {
                 );
             }
         }
-        if kind == gui::FRAME_TOOL {
+        if kind == gui::FRAME_TOOL || kind == gui::FRAME_TOOL_FIXED {
             if let (Some(t), Some(v)) = (
                 atom(&self.conn, b"_NET_WM_WINDOW_TYPE"),
                 atom(&self.conn, b"_NET_WM_WINDOW_TYPE_TOOLBAR"),
@@ -3706,7 +3813,7 @@ impl X11Backend {
                 found = self.read_extents(probe);
             }
             if found.is_none() {
-                self.extents_unanswered = true;
+                self.extents_timed_out();
             }
         }
         let _ = self.conn.destroy_window(probe);
@@ -3752,7 +3859,7 @@ impl X11Backend {
                     found = self.read_extents(top);
                 }
                 if found.is_none() {
-                    self.extents_unanswered = true;
+                    self.extents_timed_out();
                 }
             }
         }
@@ -3922,6 +4029,14 @@ impl X11Backend {
         }
         let moved = x != old_x || y != old_y;
         let resized = e.width != old_w || e.height != old_h;
+        if resized && crate::dlls::user32::msg_timing().is_some() {
+            eprintln!(
+                "winlux[temps] {hwnd:#x} ConfigureNotify {old_w}x{old_h} -> {}x{} @{:.6}",
+                e.width,
+                e.height,
+                crate::dlls::user32::monotonic_secs()
+            );
+        }
         if resized {
             let logical_width = self.logical(e.width as i32).clamp(1, u16::MAX as i32);
             let logical_height = self.logical(e.height as i32).clamp(1, u16::MAX as i32);
@@ -4192,6 +4307,25 @@ fn effective_keysym(syms: &[u32], shift: bool, caps: bool, level3: bool) -> Opti
         .or(Some(base))
 }
 
+/// VK d'une touche dont le symbole X n'en donne pas (², ù, ç… en AZERTY) :
+/// celui de sa position dans la disposition, comme MapVirtualKey le rend au
+/// programme. Sans cela, le code de touche X (49 pour ²) partait comme VK
+/// (0x31, VK_1) : Ctrl+² arrivait en Ctrl+1 (#651).
+fn layout_vk(keycode: u8) -> Option<usize> {
+    let (scan, e0) = (keycode as u16)
+        .checked_sub(8)
+        .and_then(crate::dlls::rawinput::scancode)?;
+    if e0 {
+        return None;
+    }
+    let klid = crate::intl::keymap::current_klid();
+    // MAPVK_VSC_TO_VK
+    match crate::intl::keymap::map_virtual_key(klid, scan as u32, 1) {
+        0 => None,
+        vk => Some(vk as usize),
+    }
+}
+
 pub(crate) fn key_levels_to_vk(base: u32, shifted: u32) -> Option<usize> {
     // Sur AZERTY le chiffre est au niveau Maj (&/1, é/2…), mais le VK reste
     // VK_1/VK_2 ; les lettres suivent la disposition choisie sur le serveur.
@@ -4316,8 +4450,25 @@ pub(crate) fn winlux_window_icon() -> &'static [u32] {
     })
 }
 
+/// Après une demande de cadre sans réponse en 50 ms : y renoncer pour tout
+/// le processus seulement si le gestionnaire ne déclare pas la gérer. Un
+/// gestionnaire qui la déclare était occupé, il sera redemandé.
+fn give_up_extents(declared: bool) -> bool {
+    !declared
+}
+
 #[cfg(test)]
 mod tests {
+    use super::give_up_extents;
+
+    #[test]
+    fn cadre_sans_reponse_redemande_si_le_gestionnaire_le_gere() {
+        // Gestionnaire occupé (déclare la demande) : on la refera.
+        assert!(!give_up_extents(true));
+        // Gestionnaire qui ne la gère pas : plus d'attente à chaque fenêtre.
+        assert!(give_up_extents(false));
+    }
+
     /// #3054 : Alt tenu, la touche Alt et F10 sont des frappes système ;
     /// avec Ctrl (Ctrl+Alt, AltGr) la frappe reste ordinaire.
     #[test]
@@ -4614,6 +4765,11 @@ mod tests {
         assert_eq!(keysym_to_vk(0xFF8D), Some(gui::VK_RETURN));
         assert_eq!(key_levels_to_vk(0xFF9C, 0xFFB1), Some(0x23));
         assert_eq!(key_levels_to_vk(b'a' as u32, b'A' as u32), Some(0x41));
+        // ² (keysym twosuperior) n'a pas de VK par son symbole : celui de sa
+        // position (code X 49, balayage 0x29) est VK_OEM_3, jamais VK_1 (#651).
+        assert_eq!(keysym_to_vk(0xB2), None);
+        assert_eq!(layout_vk(49), Some(0xC0));
+        assert_ne!(layout_vk(49), Some(0x31));
         let french_e = [b'e' as u32, b'E' as u32, 0x20AC, 0x0100_00A2];
         assert_eq!(
             effective_keysym(&french_e, false, false, true),
@@ -5866,11 +6022,25 @@ impl gui::GuiBackend for X11Backend {
                 window: pixmap,
                 ..w
             };
+            let t0 = crate::dlls::user32::monotonic_secs();
             self.paint_theme(hwnd, &target);
+            let t1 = crate::dlls::user32::monotonic_secs();
             self.paint_cmds(&target, cmds);
+            let t2 = crate::dlls::user32::monotonic_secs();
             self.overlay.frame(hwnd);
             self.paint_overlay(&target, hwnd);
+            let t3 = crate::dlls::user32::monotonic_secs();
             self.present(&w, pixmap, 0, 0, w.width, w.height);
+            let t4 = crate::dlls::user32::monotonic_secs();
+            if let Some(seuil) = crate::dlls::user32::msg_timing() {
+                if (t4 - t0) * 1000.0 >= seuil {
+                    eprintln!(
+                        "winlux[temps] {hwnd:#x} dessin {}x{} {} commandes : theme {:.1} cmds {:.1} overlay {:.1} present {:.1} ms @{t0:.6}",
+                        w.width, w.height, cmds.len(),
+                        (t1 - t0) * 1e3, (t2 - t1) * 1e3, (t3 - t2) * 1e3, (t4 - t3) * 1e3
+                    );
+                }
+            }
         } else {
             self.paint_theme(hwnd, &w);
             self.paint_cmds(&w, cmds);
@@ -5912,7 +6082,9 @@ impl gui::GuiBackend for X11Backend {
         // partiel : au-delà d'un plafond, on garde les plus récents.
         const CONTENT_MAX: usize = 50_000;
         if let Some(content) = self.content.get_mut(&hwnd) {
+            let start = content.len();
             content.extend_from_slice(cmds);
+            gui::prune_covered(content, start);
             if content.len() > CONTENT_MAX {
                 let excess = content.len() - CONTENT_MAX;
                 content.drain(..excess);
@@ -6118,6 +6290,10 @@ impl gui::GuiBackend for X11Backend {
             .conn
             .reparent_window(win, parent_win, x as i16, y as i16);
         let _ = self.conn.flush();
+    }
+
+    fn is_unmanaged(&self, hwnd: usize) -> bool {
+        self.popups.contains(&hwnd)
     }
 
     fn set_popup(&mut self, hwnd: usize) {

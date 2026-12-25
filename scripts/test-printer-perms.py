@@ -98,10 +98,10 @@ check("winlux-accounts sync-printing" in services, "winlux-system-services ne la
 check(services.index("sync-printing") < services.index("/usr/sbin/cupsd -f"), "sync-printing doit passer avant cupsd")
 
 pages = (HERE / "winlux-settings-pages.py").read_text()
-search = pages[pages.index("def find_printers"):pages.index("def add_printer")]
+search = pages[pages.index("def printer_devices"):pages.index("def add_printer")]
 check("found.returncode" in search and "Le service d’impression a refusé la recherche :" in search,
       "Paramètres masque encore le refus de CUPS derrière « Aucune imprimante trouvée »")
-check("subprocess.run([\"lpinfo\", \"-v\"]" in search, "la recherche ne lit plus la sortie d'erreur de lpinfo")
+check("subprocess.run([\"lpinfo\", \"-l\", \"-v\"]" in search, "la recherche ne lit plus la sortie d'erreur de lpinfo")
 for lang, expected in (("en", "The print service refused the search:"), ("es", "El servicio de impresión rechazó la búsqueda:"),
                        ("de", "Der Druckdienst hat die Suche abgelehnt:")):
     out = subprocess.run([sys.executable, "-c", "import runpy,sys;m=runpy.run_path(sys.argv[1],run_name='t');"

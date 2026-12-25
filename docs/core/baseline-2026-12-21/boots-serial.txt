@@ -1,0 +1,12 @@
+boot1 WINLUX_SYSTEM_VERSION=v0.2.22
+boot1 WINLUX_ROOT_MODE=ext4
+boot1 WINLUX_BOOT_MS=4260
+boot1 WINLUX_BOOT_PHASES=init:1500,recovery:430,drivers:710,hardware:80,services:50,xorg:1390,session:40,desktop:60
+boot2 WINLUX_SYSTEM_VERSION=v0.2.22
+boot2 WINLUX_ROOT_MODE=ext4
+boot2 WINLUX_BOOT_MS=4110
+boot2 WINLUX_BOOT_PHASES=init:1300,recovery:400,drivers:870,hardware:100,services:50,xorg:1280,session:50,desktop:60
+boot3 WINLUX_SYSTEM_VERSION=v0.2.22
+boot3 WINLUX_ROOT_MODE=ext4
+boot3 WINLUX_BOOT_MS=3960
+boot3 WINLUX_BOOT_PHASES=init:930,recovery:380,drivers:680,hardware:80,services:40,xorg:1740,session:50,desktop:60

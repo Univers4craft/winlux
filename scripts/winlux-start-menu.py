@@ -154,7 +154,7 @@ _TR = {
     'Jeux bibliothèque temps de jeu': ('Games library play time', 'Juegos biblioteca tiempo de juego', 'Spiele Bibliothek Spielzeit'),
     'Développement': ('Development', 'Desarrollo', 'Entwicklung'),
     'Système': ('System', 'Sistema', 'System'),
-    'Accessoires': ('Accessories', 'Accesorios', 'Zubehör'),
+    'Outils': ('Tools', 'Herramientas', 'Werkzeuge'),
     'Autres applications': ('Other apps', 'Otras aplicaciones', 'Weitere Apps'),
     'Démarrer Winlux': ('Winlux Start', 'Inicio de Winlux', 'Winlux-Start'),
     'Applications, fichiers et paramètres': ('Apps, files and settings', 'Aplicaciones, archivos y configuración', 'Apps, Dateien und Einstellungen'),
@@ -188,6 +188,7 @@ _TR = {
     'Se déconnecter': ('Sign out', 'Cerrar sesión', 'Abmelden'),
     'Changer d’utilisateur': ('Switch user', 'Cambiar de usuario', 'Benutzer wechseln'),
     'Mettre en veille': ('Sleep', 'Suspender', 'Energie sparen'),
+    'Modifier les paramètres du compte': ('Change account settings', 'Cambiar la configuración de la cuenta', 'Kontoeinstellungen ändern'),
     'Arrêter': ('Shut down', 'Apagar', 'Herunterfahren'),
     # Menu à deux volets et volet « Pour vous » (#685).
     'Pour vous': ('For you', 'Para ti', 'Für Sie'),
@@ -239,7 +240,22 @@ def _t(text):
 
 
 STATE = Path.home() / ".config/winlux/start.json"
-DEFAULTS = ["winlux-explorer.desktop", "winlux-browser.desktop", "winlux-store.desktop", "org.xfce.mousepad.desktop",
+
+def write_private_text(path, text):
+    """Fichier né en 0600 (#3082), jamais lisible par un autre compte, puis
+    substitué d'un bloc."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out: out.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try: tmp.unlink()
+        except OSError: pass
+        raise
+
+DEFAULTS = ["winlux-explorer.desktop", "winlux-browser.desktop", "winlux-store.desktop", "winlux-notepad.desktop",
             "winlux-settings.desktop", "winlux-terminal.desktop", "winlux-updates.desktop"]
 # Pages des Paramètres trouvées par la recherche (#461) : titre de la page et
 # mots-clés dans les quatre langues, quelle que soit la langue du bureau
@@ -307,8 +323,12 @@ def category(app):
     for key, label in [("Settings", _t("Paramètres")), ("Network", "Internet"),
                        ("Office", _t("Bureautique")), ("Graphics", _t("Graphisme")),
                        ("AudioVideo", _t("Audio et vidéo")), ("Game", _t("Jeux")),
-                       ("Development", _t("Développement")), ("System", _t("Système")),
-                       ("Utility", _t("Accessoires"))]:
+                       ("Development", _t("Développement")),
+                       # Catégorie « Outils » comme « Utilitaires et outils » de
+                       # Windows 11 (#3048) : le terminal y est rangé avant que
+                       # « System » ne l'envoie dans Système.
+                       ("TerminalEmulator", _t("Outils")), ("System", _t("Système")),
+                       ("Utility", _t("Outils"))]:
         if key in categories: return label
     return _t("Autres applications")
 
@@ -346,7 +366,9 @@ MENU_CSS = Template("""
   #winlux-start .heading { font-weight: bold; font-size: 12pt; }
   #winlux-start .footer { background: $footer; padding: 12px 25px; border-top: 1px solid $border; }
   #winlux-start .app-name { font-size: 9pt; }
+  #winlux-start button.tile { padding: 7px 2px; }
   #winlux-start label.dim { color: $dim; font-size: 8.5pt; }
+  #winlux-start label.search-hint { color: $dim; }
   #winlux-start label.accent { color: $accent; font-weight: bold; }
   #winlux-start button.pin-target { background: $chip; box-shadow: inset 0 0 0 2px $accent; border-radius: 8px; }
   #winlux-start button.pin-dragged { opacity: 0.4; }
@@ -359,6 +381,7 @@ MENU_CSS = Template("""
   #winlux-start .card, #winlux-start box.side .card { background: $card; border: 1px solid $border; border-radius: 8px; }
   #winlux-start button.card:hover, #winlux-start button.card:focus { background: $card_hover; }
   #winlux-start box.avatar { background: $selected; border-radius: 17px; }
+  #winlux-start button.account { padding: 2px 10px 2px 2px; border-radius: 8px; }
   #winlux-start box.avatar label { color: $on_selected; font-weight: bold; }
   #winlux-start box.views { background: $field; border: 1px solid $border; border-radius: 8px; padding: 2px; }
   #winlux-start box.views button { padding: 4px 10px; }
@@ -479,10 +502,9 @@ class Start(Gtk.Application):
         self.state["pins"] = migrate_pins(self.state.get("pins", DEFAULTS))
 
     def save(self):
+        # Programmes récents : privés au compte (#3082).
         STATE.parent.mkdir(parents=True, exist_ok=True)
-        temporary = STATE.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self.state, ensure_ascii=False))
-        temporary.replace(STATE)
+        write_private_text(STATE, json.dumps(self.state, ensure_ascii=False))
 
     def do_activate(self):
         if self.preloading:
@@ -527,6 +549,8 @@ class Start(Gtk.Application):
         # milieu. Deviner d'après le pointeur ramenait le menu au centre dès
         # que le clic tombait dans la zone de travail (#732).
         self.menu_left = taskbar_on_left()
+        self.menu_side = taskbar_side()
+        self.opened_at = time.monotonic()
         self.place(keyboard_shown)
         self.window.show_all()
         # Volet « Pour vous » : dessiné tout de suite avec ce qui est connu,
@@ -623,8 +647,18 @@ class Start(Gtk.Application):
         self.window.set_default_size(width, height)
         self.window.set_size_request(width, height)
         self.window.resize(width, height)
-        x = area.x + 12 if getattr(self, "menu_left", False) else area.x + (area.width - width) // 2
-        self.window.move(x, area.y + area.height - height - 10)
+        side = getattr(self, "menu_side", "bottom")
+        if side in ("left", "right"):
+            # Barre verticale (#110) : le menu se pose contre elle (la zone de
+            # travail commence ou s'arrête à son bord), en haut si Démarrer y
+            # est, au milieu de la hauteur si la barre est centrée.
+            x = area.x + 12 if side == "left" else area.x + area.width - width - 12
+            y = area.y + 12 if getattr(self, "menu_left", False) else area.y + (area.height - height) // 2
+            self.window.move(x, y)
+        else:
+            x = area.x + 12 if getattr(self, "menu_left", False) else area.x + (area.width - width) // 2
+            # Barre en haut : le menu descend juste sous elle.
+            self.window.move(x, area.y + 10 if side == "top" else area.y + area.height - height - 10)
         self.render()
 
     # ── Clavier tactile intégré (tablette sans clavier) ──
@@ -695,7 +729,9 @@ class Start(Gtk.Application):
         # Deux volets (#685) : le menu à gauche, « Pour vous » à droite.
         panes = Gtk.Box(spacing=0)
         outer.pack_start(panes, True, True, 0)
-        self.left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        # Largeur fixe comme « Pour vous » : le menu ne bouge plus quand on
+        # passe d'Épinglé à Catégories ou à la Liste A-Z (#771).
+        self.left = FixedWidthBox(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         panes.pack_start(self.left, True, True, 0)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_start=26, margin_end=26)
         self.body = body
@@ -704,7 +740,20 @@ class Start(Gtk.Application):
         self.search_changed = self.search.connect("search-changed", lambda *_: self.render())
         self.search.connect("activate", self.first_result)
         search_row = Gtk.Box(spacing=8)
-        search_row.pack_start(self.search, True, True, 0)
+        # GTK 3 cache le texte indicatif dès que le champ a le clavier, donc
+        # toujours dans Épinglé, qui ouvre la recherche prête à taper (#771).
+        # Une étiquette posée par-dessus le garde affiché tant que le champ est vide.
+        self.search.set_placeholder_text("")
+        overlay = Gtk.Overlay()
+        overlay.add(self.search)
+        self.search_hint = Gtk.Label(label=_t("Applications, fichiers et paramètres"), xalign=0)
+        self.search_hint.get_style_context().add_class("search-hint")
+        self.search_hint.set_halign(Gtk.Align.START)
+        self.search_hint.set_margin_start(36)
+        overlay.add_overlay(self.search_hint)
+        overlay.set_overlay_pass_through(self.search_hint, True)
+        self.search.connect("changed", lambda entry: self.search_hint.set_visible(not entry.get_text()))
+        search_row.pack_start(overlay, True, True, 0)
         body.pack_start(search_row, False, False, 0)
         self.osk = osk_module()
         self.osk_widget, self.osk_height = None, 0
@@ -752,8 +801,11 @@ class Start(Gtk.Application):
         # Visible seulement dans « Toutes les applications » (render()) :
         # no_show_all, ses boutons sont donc montrés ci-dessus.
         self.views.set_no_show_all(True)
-        header.pack_end(self.views, False, False, 0)
         body.pack_start(header, False, False, 0)
+        # Sur sa propre ligne : à côté du titre, il le coupait en
+        # « Toutes les appli… » dans la largeur fixe du menu (#771).
+        self.views.set_halign(Gtk.Align.START)
+        body.pack_start(self.views, False, False, 0)
         scroll = self.scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -761,13 +813,25 @@ class Start(Gtk.Application):
         body.pack_start(scroll, True, True, 0)
         footer = Gtk.Box(spacing=8)
         footer.get_style_context().add_class("footer")
+        # Avatar et nom : un bouton qui ouvre le menu du compte (Paramètres du
+        # compte, Verrouiller, Se déconnecter, Changer d'utilisateur), comme
+        # Windows 11 (#829). Avant, un simple libellé qui ne faisait rien.
+        account = Gtk.Button()
+        account.get_style_context().add_class("account")
+        account.set_relief(Gtk.ReliefStyle.NONE)
+        account.set_tooltip_text(account_name())
+        identity = Gtk.Box(spacing=8)
         avatar = Gtk.Box()
         avatar.get_style_context().add_class("avatar")
         avatar.set_size_request(34, 34)
         initial = Gtk.Label(label=(account_name()[:1] or "W").upper())
         avatar.set_center_widget(initial)
-        footer.pack_start(avatar, False, False, 0)
-        footer.pack_start(Gtk.Label(label=account_name(), xalign=0, margin_start=4), True, True, 0)
+        identity.pack_start(avatar, False, False, 0)
+        identity.pack_start(Gtk.Label(label=account_name(), xalign=0, margin_start=4), False, False, 0)
+        account.add(identity)
+        on_click(account, lambda: self.account(account))
+        footer.pack_start(account, False, False, 0)
+        footer.pack_start(Gtk.Box(), True, True, 0)
         # Raccourcis du bas comme Windows 11 : Explorateur, Paramètres, alimentation.
         for icon, tip, action in (("folder-symbolic", "Explorateur", lambda: self.run_tool(["winlux-shell-app", "explorer"])),
                                   ("emblem-system-symbolic", "Paramètres", lambda: self.run_tool(["winlux-shell-app", "settings"]))):
@@ -840,7 +904,12 @@ class Start(Gtk.Application):
         return False
 
     def blur(self, *_):
+        # Une perte de focus plus ancienne que la dernière ouverture ne ferme
+        # rien : fermer le menu provoque elle-même une perte de focus, et un
+        # menu rouvert dans les 150 ms se refermait aussitôt (#1062).
+        lost = time.monotonic()
         def later():
+            if getattr(self, "opened_at", 0) > lost: return False
             if not self.window.is_active() and not self.context and not self.settling(): self.hide()
             return False
         GLib.timeout_add(150, later)
@@ -891,6 +960,9 @@ class Start(Gtk.Application):
     def app_button(self, app, grid=False, badge=False, pinned=False):
         button = Gtk.Button()
         if grid: button.set_size_request(80, 82)  # six colonnes tiennent dans 560 px (1366x768)
+        # Tuile : marges latérales réduites, pour que « Paramètres » ou
+        # « Explorateur » tiennent sur une ligne au lieu de « Paramètre-/s » (Forgejo #768).
+        if grid: button.get_style_context().add_class("tile")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if grid else Gtk.Orientation.HORIZONTAL, spacing=6)
         icon = app.get_icon() or Gio.ThemedIcon.new("application-x-executable")
         image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.DIALOG if grid else Gtk.IconSize.LARGE_TOOLBAR)
@@ -1437,7 +1509,7 @@ class Start(Gtk.Application):
             self.file_results = matches
             self.render()
 
-    def menu(self, widget, event, actions):
+    def menu(self, widget, event, actions, widget_anchor=Gdk.Gravity.NORTH_EAST, menu_anchor=Gdk.Gravity.SOUTH_EAST):
         if self.window.has_grab():self.window.grab_remove()
         self.window.get_display().get_default_seat().ungrab()
         menu = Gtk.Menu()
@@ -1472,7 +1544,7 @@ class Start(Gtk.Application):
         menu.connect("deactivate", deactivate)
         menu.show_all()
         if event: menu.popup_at_pointer(event)
-        else: menu.popup_at_widget(widget, Gdk.Gravity.NORTH_EAST, Gdk.Gravity.SOUTH_EAST, None)
+        else: menu.popup_at_widget(widget, widget_anchor, menu_anchor, None)
 
     def move_pin(self, identifier, target):
         """Nouvel ordre des épingles enregistré dans start.json et affiché (#925)."""
@@ -1556,11 +1628,11 @@ class Start(Gtk.Application):
         self.menu(widget, event, entries + [(_t("Créer un raccourci sur le bureau"), shortcut)])
         return True
 
-    def power(self, widget):
-        # Confirmation, fermeture des applications et arrêt réel : winlux-power
-        # (l'ancien chemin appelait le poweroff de systemd, absent, et rien ne
-        # s'éteignait).
+    def session_actions(self):
+        """Actions de session partagées par le menu du compte et l'alimentation."""
         def action(name):
+            # Confirmation, fermeture des applications et arrêt réel : winlux-power
+            # (l'ancien chemin appelait le poweroff de systemd, absent).
             self.hide()
             subprocess.Popen(["/usr/bin/winlux-power", "ask", name], start_new_session=True)
         def lock(how="now"):
@@ -1578,22 +1650,38 @@ class Start(Gtk.Application):
             self.hide()
             subprocess.Popen(["winlux-control", "session-logoff", current_account()], start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        # Ordre de Windows 11 : Verrouiller, Se déconnecter, Changer
-        # d'utilisateur, Mettre en veille, Redémarrer, Arrêter.
-        entries = [(_t("Verrouiller"), lock, "system-lock-screen-symbolic")]
+        return action, lock, sleep, logoff
+
+    def account(self, widget):
+        """Menu du compte, ordre de Windows 11 : Modifier les paramètres du
+        compte, Verrouiller, Se déconnecter, Changer d'utilisateur (#829)."""
+        _action, lock, _sleep, logoff = self.session_actions()
+        entries = [(_t("Modifier les paramètres du compte"), lambda: self.run_tool(["winlux-shell-app", "settings", "33"]),
+                    "avatar-default-symbolic"),
+                   (_t("Verrouiller"), lock, "system-lock-screen-symbolic")]
         if power_menu_has_logoff():
             entries.append((_t("Se déconnecter"), logoff, "system-log-out-symbolic"))
         if power_menu_has_switch():
             entries.append((_t("Changer d’utilisateur"), lambda: lock("switch"), "system-switch-user-symbolic"))
+        self.menu(widget, None, entries, Gdk.Gravity.NORTH_WEST, Gdk.Gravity.SOUTH_WEST)
+
+    def power(self, widget):
+        """Menu d'alimentation : Mettre en veille, Redémarrer, Arrêter. Le
+        verrouillage et la fin de session sont dans le menu du compte (#829)."""
+        action, _lock, sleep, _logoff = self.session_actions()
+        entries = []
         if power_menu_has_sleep():
             entries.append((_t("Mettre en veille"), sleep, "weather-clear-night-symbolic"))
         self.menu(widget, None, entries + [(_t("Redémarrer"), lambda: action("reboot"), "view-refresh-symbolic"),
                                            (_t("Arrêter"), lambda: action("shutdown"), "system-shutdown-symbolic")])
 
-
 # Anciennes épingles par défaut remplacées : l'épingle Edge des premières
 # versions devient le « Navigateur » générique (aucune marque imposée).
-RENAMED_PINS = {"winlux-browser-edge.desktop": "winlux-browser.desktop"}
+# Mousepad et Ristretto retirés (#799) : leurs épingles vont au Bloc-notes et à
+# la Visionneuse d'images de Winlux.
+RENAMED_PINS = {"winlux-browser-edge.desktop": "winlux-browser.desktop",
+                "org.xfce.mousepad.desktop": "winlux-notepad.desktop",
+                "org.xfce.ristretto.desktop": "winlux-photos.desktop"}
 
 # Durée d'une tranche du parcours des fichiers sur la boucle principale (ms).
 FILE_SLICE_MS = 3
@@ -1873,21 +1961,34 @@ INSTALLER_WORDS = ("setup", "install", "installer", "installeur", "instalador", 
 
 
 def taskbar_on_left():
-    """Barre alignée à gauche (préférence système) et pas en capsule flottante (#732)."""
+    """Barre alignée à gauche (#732), classique ou en capsule flottante : elle
+    commence alors en bas à gauche et le menu s'ouvre au-dessus (#54).
+    L'alignement du compte (ALIGN de taskbar.conf, #32) passe avant celui du
+    système."""
     align = "left"
     try:
         for line in Path(os.environ.get("WINLUX_PREFERENCES", "/etc/winlux/preferences.conf")).read_text(encoding="utf-8").splitlines():
             if line.startswith("TASKBAR_ALIGN="): align = line.split("=", 1)[1].strip()
     except (OSError, UnicodeDecodeError):
         pass
-    style = "classic"
     try:
         conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
         for line in conf.read_text(encoding="utf-8").splitlines():
-            if line.startswith("STYLE="): style = line.split("=", 1)[1].strip()
+            if line.startswith("ALIGN=") and line[6:].strip() in ("left", "center"): align = line[6:].strip()
     except (OSError, UnicodeDecodeError):
         pass
-    return align == "left" and style != "floating"
+    return align == "left"
+
+
+def taskbar_side():
+    """Position de la barre du compte : bottom, top, left ou right (#110)."""
+    try:
+        conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
+        for line in conf.read_text(encoding="utf-8").splitlines():
+            if line.startswith("POSITION=") and line[9:].strip() in ("top", "left", "right"): return line[9:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
+    return "bottom"
 
 
 def for_you_enabled(state):
@@ -2149,7 +2250,7 @@ def todo_items(downloads, opened, dismissed, now, update=None, limit=3, done=fro
 VIEWS = (("categories", "Catégories"), ("grid", "Grille"), ("list", "Liste A–Z"))
 # Ordre des cartes de « Toutes les applications » ; les autres catégories suivent.
 CATEGORY_ORDER = ("Bureautique", "Internet", "Programmes Windows", "Audio et vidéo", "Graphisme", "Jeux",
-                  "Accessoires", "Développement", "Système", "Paramètres", "Autres applications")
+                  "Outils", "Développement", "Système", "Paramètres", "Autres applications")
 NEW_APP_DAYS = 7
 
 

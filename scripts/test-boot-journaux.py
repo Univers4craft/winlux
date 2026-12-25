@@ -114,15 +114,25 @@ print("A7 : org.freedesktop.ScreenSaver.Inhibit tenu par Winlux (demandes, progr
 # dans le paquet APT (dpkg-divert), par un assistant qui attend XScreenSaver.
 assert '"$project/scripts/winlux-xscreensaver-systemd.sh" "$stage/usr/libexec/xscreensaver/xscreensaver-systemd"' in stage
 assert "usr/libexec/xscreensaver/xscreensaver-systemd" in apt["DIVERTED"] and apt["winlux_path"]("usr/libexec/xscreensaver/xscreensaver-systemd")
+# systemctl de Winlux détourné : une mise à jour de systemd ne le remplace plus,
+# et reboot/poweroff (liens vers systemctl) restent les nôtres (Forgejo #183).
+assert "usr/bin/systemctl" in apt["DIVERTED"] and apt["winlux_path"]("usr/bin/systemctl")
 stub = ROOT / "scripts/winlux-xscreensaver-systemd.sh"
 assert os.access(stub, os.X_OK)
 started = time.time()
 # Le parent (XScreenSaver) part au bout d'une seconde : l'assistant s'arrête sans erreur.
 helper = subprocess.run(["sh", "-c", f'sh "{stub}" >/dev/null 2>&1 & child=$!; sleep 1; echo $child'], capture_output=True, text=True, timeout=10, env=dict(os.environ, WINLUX_XSS_SYSTEMD_INTERVAL="1"))
 child = int(helper.stdout.strip())
+def vivant(pid):
+    # Sans init qui récolte les orphelins (conteneur de CI), l'assistant
+    # terminé reste zombie : kill(pid, 0) réussit encore, l'état est « Z ».
+    try:
+        etat = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return False
+    return etat not in ("Z", "X")
 for _ in range(80):
-    try: os.kill(child, 0)
-    except OSError: break
+    if not vivant(child): break
     time.sleep(0.5)
 else:
     raise AssertionError("l'assistant xscreensaver-systemd survit à XScreenSaver")

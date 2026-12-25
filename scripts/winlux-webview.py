@@ -258,6 +258,7 @@ def engine_available():
     try:
         import gi
         gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
         gi.require_version("WebKit2", "4.1")
         from gi.repository import WebKit2  # noqa: F401
         return True
@@ -318,6 +319,7 @@ def offer_install():
     try:
         import gi
         gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
         from gi.repository import Gtk, GLib
     except (ImportError, ValueError):
         return False

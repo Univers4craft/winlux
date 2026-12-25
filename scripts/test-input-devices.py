@@ -142,6 +142,9 @@ else:
 json.dump(data, open({str(store)!r}, "w"))
 """)
 (panel_bin / "pgrep").write_text("#!/bin/sh\nexit 0\n")
+# Barre présente sur le bus de session (winlux-osk.py attend org.xfce.Panel
+# avant « xfce4-panel -r », Forgejo #42, #52) : la CI n'a pas de bus.
+(panel_bin / "gdbus").write_text("#!/bin/sh\necho '(true,)'\n")
 (panel_bin / "xfce4-panel").write_text(f"#!/bin/sh\necho \"$*\" >>{restarts}\n")
 for tool in panel_bin.iterdir():
     tool.chmod(0o755)
