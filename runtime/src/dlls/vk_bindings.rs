@@ -1102,7 +1102,11 @@ pub(crate) fn instance_version() -> u32 {
         }
         let f: unsafe extern "C" fn(*mut u32) -> VkResult = std::mem::transmute(p);
         let mut v = 0;
-        if f(&mut v) == VK_SUCCESS {
+        let ok = {
+            let _verrou = loader_lock();
+            f(&mut v) == VK_SUCCESS
+        };
+        if ok {
             v
         } else {
             VK_API_VERSION_1_0
@@ -1110,11 +1114,21 @@ pub(crate) fn instance_version() -> u32 {
     }
 }
 
+/// Verrou des commandes globales du chargeur Vulkan (création et
+/// destruction d'instance, énumération des extensions). Le chargeur 1.3.275
+/// et la couche implicite de NVIDIA plantent (appel d'un pointeur nul)
+/// quand deux fils les appellent en même temps (Forgejo #728).
+pub(crate) fn loader_lock() -> std::sync::MutexGuard<'static, ()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    L.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Liste des extensions d'instance proposées par le chargeur.
 pub(crate) fn instance_extensions() -> Vec<String> {
     let Some(g) = global_fns() else {
         return Vec::new();
     };
+    let _verrou = loader_lock();
     unsafe {
         let mut n = 0u32;
         if (g.enumerate_instance_extension_properties)(

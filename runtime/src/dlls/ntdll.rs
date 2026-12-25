@@ -13,6 +13,7 @@ const STATUS_SUCCESS: i32 = 0;
 const STATUS_NOT_IMPLEMENTED: i32 = 0xC000_0002u32 as i32;
 const STATUS_INVALID_PARAMETER: i32 = 0xC000_000Du32 as i32;
 const STATUS_INVALID_HANDLE: i32 = 0xC000_0008u32 as i32;
+const STATUS_PENDING: u32 = 0x103;
 const STATUS_OBJECT_NAME_INVALID: i32 = 0xC000_0033u32 as i32;
 const STATUS_TIMEOUT: i32 = 0x0000_0102u32 as i32;
 const STATUS_BUFFER_TOO_SMALL: i32 = 0xC000_0023u32 as i32;
@@ -42,15 +43,42 @@ pub extern "win64" fn rtl_set_last_win32_error(code: u32) {
     crate::process::set_last_error(code);
 }
 
+/// RtlGetVersion : Learn documente une seule valeur de retour,
+/// STATUS_SUCCESS. Contrairement à GetVersionExW, la taille annoncée dans
+/// `dwOSVersionInfoSize` n'est pas un motif de refus : Avalonia déclare
+/// `szCSDVersion` en chaîne ANSI de 128 octets (structure de 148 octets) et
+/// lève « RtlGetVersion failed! » au moindre code d'échec, ce qui empêchait
+/// ShareX 22.5 de démarrer. On remplit les champs qui tiennent dans la taille
+/// annoncée, sans jamais écrire au-delà ; RTL_OSVERSIONINFOEXW (284 octets)
+/// reçoit en plus ses champs étendus (poste de travail, sans service pack).
 pub unsafe extern "win64" fn rtl_get_version(info: *mut u16) -> i32 {
     if info.is_null() {
         return STATUS_INVALID_PARAMETER;
     }
-    if crate::dlls::kernel32::get_version_ex_w(info) == 0 {
-        STATUS_INVALID_PARAMETER
-    } else {
-        STATUS_SUCCESS
+    let bytes = info as *mut u8;
+    let size = std::ptr::read_unaligned(bytes as *const u32) as usize;
+    // dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformId : les
+    // mêmes valeurs que GetVersionExW.
+    for (i, v) in [10u32, 0, 19045, 2].into_iter().enumerate() {
+        let off = 4 + 4 * i;
+        if off + 4 <= size {
+            std::ptr::write_unaligned(bytes.add(off) as *mut u32, v);
+        }
     }
+    // szCSDVersion[128] (WCHAR) : vide, effacé dans la limite de la taille.
+    if size > 20 {
+        std::ptr::write_bytes(bytes.add(20), 0, (size - 20).min(256));
+    }
+    // Champs de RTL_OSVERSIONINFOEXW : wServicePackMajor/Minor, wSuiteMask,
+    // wProductType (VER_NT_WORKSTATION), wReserved.
+    if size >= 284 {
+        std::ptr::write_unaligned(bytes.add(276) as *mut u16, 0);
+        std::ptr::write_unaligned(bytes.add(278) as *mut u16, 0);
+        std::ptr::write_unaligned(bytes.add(280) as *mut u16, 0x0100); // VER_SUITE_SINGLEUSERTS
+        *bytes.add(282) = 1; // VER_NT_WORKSTATION
+        *bytes.add(283) = 0;
+    }
+    STATUS_SUCCESS
 }
 
 /// Famille d'appareil rendue par RtlConvertDeviceFamilyInfoToString (#2222) :
@@ -1482,6 +1510,90 @@ pub unsafe extern "win64" fn nt_enumerate_value_key(
     }
 }
 
+/// NtNotifyChangeKey / NtNotifyChangeMultipleKeys : abonnement aux
+/// changements d'une clé. Avec un événement, il passe par l'abonnement de
+/// RegNotifyChangeKeyValue (l'événement est signalé au prochain changement).
+/// Sans événement, l'appelant attend une APC (GIO de GIMP, #8 suite) : la
+/// demande reste en attente sans jamais être livrée, faute de file d'APC
+/// pour ces E/S ; le programme continue, sans être prévenu des changements.
+/// Une seule clé surveillée : `subkey_count` > 1 est refusé.
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "win64" fn nt_notify_change_multiple_keys(
+    key: usize,
+    subkey_count: u32,
+    _subkeys: usize,
+    event: usize,
+    _apc_routine: usize,
+    _apc_context: usize,
+    io_status: *mut usize,
+    filter: u32,
+    watch_tree: u8,
+    _buffer: usize,
+    _buffer_size: u32,
+    asynchronous: u8,
+) -> i32 {
+    const REG_LEGAL_CHANGE_FILTER: u32 = 0x1000_000F;
+    if subkey_count > 1 || filter & !REG_LEGAL_CHANGE_FILTER != 0 || filter == 0 {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if !crate::dlls::advapi32::key_handle_valid(key) {
+        return STATUS_INVALID_HANDLE;
+    }
+    if asynchronous == 0 || event != 0 {
+        let r = crate::dlls::advapi32::reg_notify_change_key_value(
+            key,
+            watch_tree as i32,
+            filter,
+            event,
+            (asynchronous != 0) as i32,
+        );
+        if r != 0 {
+            return STATUS_INVALID_PARAMETER;
+        }
+    }
+    if asynchronous == 0 {
+        if !io_status.is_null() {
+            *io_status = 0;
+            *io_status.add(1) = 0;
+        }
+        return 0;
+    }
+    if !io_status.is_null() {
+        *io_status = STATUS_PENDING as usize;
+        *io_status.add(1) = 0;
+    }
+    STATUS_PENDING as i32
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "win64" fn nt_notify_change_key(
+    key: usize,
+    event: usize,
+    apc_routine: usize,
+    apc_context: usize,
+    io_status: *mut usize,
+    filter: u32,
+    watch_tree: u8,
+    buffer: usize,
+    buffer_size: u32,
+    asynchronous: u8,
+) -> i32 {
+    nt_notify_change_multiple_keys(
+        key,
+        0,
+        0,
+        event,
+        apc_routine,
+        apc_context,
+        io_status,
+        filter,
+        watch_tree,
+        buffer,
+        buffer_size,
+        asynchronous,
+    )
+}
+
 pub unsafe extern "win64" fn nt_query_key(
     handle: usize,
     info_class: u32,
@@ -2103,6 +2215,46 @@ unsafe fn process_id_information(info: *mut c_void, length: u32, return_length: 
 #[cfg(test)]
 mod memory_tests {
     use super::*;
+
+    /// GIO (GIMP) surveille une clé par NtNotifyChangeMultipleKeys avec
+    /// une APC et sans événement : la demande part en attente.
+    #[test]
+    fn nt_notify_change_multiple_keys_attend() {
+        let hkcu = crate::registry::HKEY_CURRENT_USER;
+        let mut io = [7usize; 2];
+        unsafe {
+            assert_eq!(
+                nt_notify_change_multiple_keys(hkcu, 0, 0, 0, 1, 0, io.as_mut_ptr(), 4, 1, 0, 0, 1),
+                STATUS_PENDING as i32
+            );
+            assert_eq!(io, [STATUS_PENDING as usize, 0]);
+            assert_eq!(
+                nt_notify_change_multiple_keys(
+                    0x1234,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    io.as_mut_ptr(),
+                    4,
+                    1,
+                    0,
+                    0,
+                    1
+                ),
+                STATUS_INVALID_HANDLE
+            );
+            assert_eq!(
+                nt_notify_change_key(hkcu, 0, 1, 0, io.as_mut_ptr(), 0, 1, 0, 0, 1),
+                STATUS_INVALID_PARAMETER
+            );
+            assert_eq!(
+                nt_notify_change_multiple_keys(hkcu, 2, 0, 0, 1, 0, io.as_mut_ptr(), 4, 1, 0, 0, 1),
+                STATUS_INVALID_PARAMETER
+            );
+        }
+    }
 
     #[test]
     fn nt_memory_queries_and_protection_use_real_pages_and_validate_handles() {
@@ -3189,6 +3341,10 @@ pub fn exports() -> crate::dlls::Exports {
         "NtEnumerateValueKey" => fn nt_enumerate_value_key,
         "ZwEnumerateValueKey" => fn nt_enumerate_value_key,
         "NtQueryKey" => fn nt_query_key,
+        "NtNotifyChangeKey" => fn nt_notify_change_key,
+        "ZwNotifyChangeKey" => fn nt_notify_change_key,
+        "NtNotifyChangeMultipleKeys" => fn nt_notify_change_multiple_keys,
+        "ZwNotifyChangeMultipleKeys" => fn nt_notify_change_multiple_keys,
         "ZwQueryKey" => fn nt_query_key,
         "NtCreateFile" => fn nt_create_file,
         "NtOpenFile" => fn nt_open_file,
@@ -3242,6 +3398,53 @@ pub fn exports() -> crate::dlls::Exports {
         "NtCreateMutant" => fn nt_create_mutant,
         "NtRaiseHardError" => fn nt_raise_hard_error,
         "NtImpersonateAnonymousToken" => fn nt_impersonate_anonymous_token,
+    }
+}
+
+#[cfg(test)]
+mod rtl_get_version_tests {
+    use super::*;
+
+    fn dword(b: &[u8], off: usize) -> u32 {
+        u32::from_le_bytes(b[off..off + 4].try_into().unwrap())
+    }
+
+    /// Structure d'Avalonia (148 octets, szCSDVersion en ANSI) : succès,
+    /// version remplie, rien d'écrit après la taille annoncée.
+    #[test]
+    fn structure_courte_acceptee_sans_debordement() {
+        let mut buf = vec![0xAAu8; 300];
+        buf[0..4].copy_from_slice(&148u32.to_le_bytes());
+        let status = unsafe { rtl_get_version(buf.as_mut_ptr().cast()) };
+        assert_eq!(status, STATUS_SUCCESS);
+        assert_eq!(dword(&buf, 4), 10);
+        assert_eq!(dword(&buf, 8), 0);
+        assert_eq!(dword(&buf, 12), 19045);
+        assert_eq!(dword(&buf, 16), 2);
+        assert!(buf[20..148].iter().all(|&b| b == 0));
+        assert!(buf[148..].iter().all(|&b| b == 0xAA));
+    }
+
+    /// RTL_OSVERSIONINFOEXW : champs étendus d'un poste de travail.
+    #[test]
+    fn structure_etendue() {
+        let mut buf = vec![0xAAu8; 284];
+        buf[0..4].copy_from_slice(&284u32.to_le_bytes());
+        assert_eq!(
+            unsafe { rtl_get_version(buf.as_mut_ptr().cast()) },
+            STATUS_SUCCESS
+        );
+        assert_eq!(dword(&buf, 4), 10);
+        assert_eq!(buf[282], 1);
+        assert_eq!(u16::from_le_bytes([buf[276], buf[277]]), 0);
+    }
+
+    #[test]
+    fn pointeur_nul_refuse() {
+        assert_eq!(
+            unsafe { rtl_get_version(std::ptr::null_mut()) },
+            STATUS_INVALID_PARAMETER
+        );
     }
 }
 

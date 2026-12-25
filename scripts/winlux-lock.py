@@ -891,15 +891,29 @@ def run_lock(start="clock"):
             """Autres comptes en bas à gauche : un clic change de compte."""
             self.accounts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, halign=Gtk.Align.START,
                                     valign=Gtk.Align.END, margin_start=28, margin_bottom=28)
-            self.account_names = [self.owner] + other_accounts(self.owner)
-            if len(self.account_names) > 1:
-                for name in self.account_names:
+            self.account_names = []
+            self.fill_accounts()
+            return self.accounts
+
+        def fill_accounts(self):
+            """Boutons des comptes, relus à chaque réveil de l'écran : un écran
+            verrouillé depuis longtemps oubliait un compte créé entre-temps, et
+            offrait encore un compte supprimé (#886)."""
+            names = [self.owner] + other_accounts(self.owner)
+            if names == self.account_names:
+                return
+            self.account_names = names
+            for child in self.accounts.get_children():
+                self.accounts.remove(child)
+            if len(names) > 1:
+                for name in names:
                     button = Gtk.Button(label=display_name(name))
                     button.get_style_context().add_class("lock-signin")
                     button.get_accessible().set_name(_t("Autre compte : {name}").format(name=display_name(name)))
                     button.connect("clicked", lambda _b, n=name: self.select_account(n))
                     self.accounts.pack_start(button, False, False, 0)
-            return self.accounts
+            if getattr(self, "user", self.owner) not in names:
+                self.select_account(self.owner)
 
         def select_account(self, name):
             """Compte affiché au centre : celui de la session ou un autre."""
@@ -1262,6 +1276,7 @@ def run_lock(start="clock"):
                 return
             self.view = "signin"
             self.last_typing = time.monotonic()
+            self.fill_accounts()
             self.clock.hide()
             self.signin.show()
             self.password_row.set_visible(self.password)

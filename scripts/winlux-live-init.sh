@@ -8,6 +8,15 @@ B=/bin/busybox
 fail() {
     echo "Winlux boot: $*" >&2
     if "$B" grep -qw 'winlux.debug=1' /proc/cmdline 2>/dev/null; then exec "$B" sh; fi
+    # Nouveau noyau à l'essai (#182) : GRUB ne le tente qu'une fois. Ici il
+    # ne trouve pas le disque, ou ne peut pas le monter : redémarrer revient
+    # tout seul sur le noyau de référence, au lieu d'attendre sans fin.
+    if "$B" grep -qw 'winlux.kernel_try=1' /proc/cmdline 2>/dev/null; then
+        echo 'Le nouveau noyau ne démarre pas : retour sur le noyau précédent dans 10 secondes.' >&2
+        "$B" sleep 10
+        "$B" sync
+        "$B" reboot -f
+    fi
     echo 'Winlux ne peut pas démarrer. Redémarrez ; si cela revient, utilisez la clé de secours Winlux.' >&2
     while :; do "$B" sleep 3600; done
 }

@@ -1409,6 +1409,20 @@ unsafe extern "win64" fn path_is_network_path_w(path: *const u16) -> i32 {
     (p.len() >= 2 && p[0] == b'\\' as u16 && p[1] == b'\\' as u16) as i32
 }
 
+/// PathIsExe (shell32 #43, Acrobat) : vrai si l'extension du nom désigne
+/// un programme (.exe, .com, .bat, .cmd, .pif).
+unsafe extern "win64" fn path_is_exe(path: *const u16) -> i32 {
+    if path.is_null() {
+        return 0;
+    }
+    let p = String::from_utf16_lossy(&read_w(path)).to_ascii_lowercase();
+    let name = p.rsplit(['\\', '/']).next().unwrap_or("");
+    match name.rsplit_once('.') {
+        Some((_, ext)) => matches!(ext, "exe" | "com" | "bat" | "cmd" | "pif") as i32,
+        None => 0,
+    }
+}
+
 /// SHStripMneumonicW (shlwapi #225, Spotify) : retire le marqueur « & »
 /// d'un libellé de menu, en place, et renvoie la lettre qu'il désignait
 /// (0 s'il n'y en a pas). « && » est un « & » littéral. Un marqueur entre
@@ -1668,6 +1682,17 @@ pub const ORDINALS: &[(&str, u16, &str)] = &[
     ("d3d12", 101, "D3D12CreateDevice"),
     ("d3d12", 102, "D3D12GetDebugInterface"),
     ("d2d1", 1, "D2D1CreateFactory"),
+    // RNSVG.dll de OneDrive (#46) : numéros lus dans c/um/x64/d2d1.lib du
+    // paquet NuGet Microsoft.Windows.SDK.CPP.x64 10.0.26100.4654.
+    ("d2d1", 2, "D2D1MakeRotateMatrix"),
+    ("d2d1", 3, "D2D1MakeSkewMatrix"),
+    ("d2d1", 4, "D2D1IsMatrixInvertible"),
+    ("d2d1", 5, "D2D1InvertMatrix"),
+    ("d2d1", 7, "D2D1CreateDevice"),
+    ("d2d1", 8, "D2D1CreateDeviceContext"),
+    ("d2d1", 9, "D2D1SinCos"),
+    ("d2d1", 10, "D2D1Tan"),
+    ("d2d1", 11, "D2D1Vec3Length"),
     ("mmdevapi", 17, "ActivateAudioInterfaceAsync"),
     ("comctl32", 16, "CreateUpDownControl"),
     ("comctl32", 17, "InitCommonControls"),
@@ -1680,6 +1705,9 @@ pub const ORDINALS: &[(&str, u16, &str)] = &[
     ("comctl32", 412, "RemoveWindowSubclass"),
     ("comctl32", 413, "DefSubclassProc"),
     ("shell32", 165, "SHCreateDirectory"),
+    // CurrPorts, WinLister (#1073) : numéro lu dans ComCtl32.Lib (c/um/x64)
+    // du paquet NuGet Microsoft.Windows.SDK.CPP.x64 10.0.28000.3231.
+    ("comctl32", 6, "CreateStatusWindowA"),
     // Everything (#441) : numéro lu dans shell32.lib (c/um/x64) du paquet
     // NuGet Microsoft.Windows.SDK.CPP.x64 10.0.28000.3231.
     ("shell32", 16, "ILFindLastID"),
@@ -1720,6 +1748,11 @@ pub const ORDINALS: &[(&str, u16, &str)] = &[
     ("shell32", 192, "SHUpdateImageW"),
     ("shell32", 232, "SHSetFolderPathW"),
     ("shell32", 256, "SHCreateShellFolderView"),
+    // Acrobat (#368) : numéro lu, avec notre script (en-têtes d'importation
+    // courts seulement), dans c/um/x64/shell32.lib (sha256 c6a7ee4c…d2fe8e)
+    // du paquet NuGet Microsoft.Windows.SDK.CPP.x64 10.0.26100.9457
+    // (sha256 52bd17c6…c095d132).
+    ("shell32", 43, "PathIsExe"),
     // Spotify (#369) : numéro lu, avec notre script (en-têtes d'importation
     // courts seulement), dans c/um/x64/ShLwApi.Lib (sha256 d2c39baa…d8598d3)
     // du paquet NuGet Microsoft.Windows.SDK.CPP.x64 10.0.26100.9457
@@ -1817,6 +1850,7 @@ pub fn all() -> Vec<(&'static str, Exports)> {
             "shell32",
             crate::exports! {
                 "SHCreateItemFromParsingName" => fn super::filedialog_com::sh_create_item_from_parsing_name,
+                "PathIsExe" => fn path_is_exe,
             },
         ),
         (
@@ -1854,6 +1888,28 @@ mod tests {
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
+    }
+
+    /// #368 : shell32 #43 et PathIsExe (Acrobat).
+    #[test]
+    fn path_is_exe_par_extension_et_par_numero() {
+        let z = |s: &str| {
+            let mut v = w(s);
+            v.push(0);
+            v
+        };
+        unsafe {
+            assert_eq!(path_is_exe(z("C:\\Prog\\Acrobat.EXE").as_ptr()), 1);
+            assert_eq!(path_is_exe(z("lance.cmd").as_ptr()), 1);
+            assert_eq!(path_is_exe(z("C:\\a.exe\\doc.pdf").as_ptr()), 0);
+            assert_eq!(path_is_exe(z("exe").as_ptr()), 0);
+            assert_eq!(path_is_exe(std::ptr::null()), 0);
+        }
+        assert_eq!(
+            crate::dlls::lookup("shell32", "#43"),
+            crate::dlls::lookup("shell32", "PathIsExe")
+        );
+        assert!(crate::dlls::lookup("shell32", "#43").is_some());
     }
 
     /// #369 : shlwapi #225 et SHStripMneumonicW (Spotify).
@@ -2033,6 +2089,7 @@ mod tests {
     fn ordinaux_publies() {
         assert!(crate::dlls::lookup("comctl32", "#410").is_some());
         assert!(crate::dlls::lookup("comctl32", "#381").is_some());
+        assert!(crate::dlls::lookup("comctl32", "#6").is_some()); // #1073
         assert!(crate::dlls::lookup("shell32", "#16").is_some()); // #441
         assert!(crate::dlls::lookup("msimg32", "AlphaBlend").is_some());
         assert!(crate::dlls::lookup("oleacc", "LresultFromObject").is_some());
