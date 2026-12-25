@@ -13,6 +13,7 @@ AddVectoredExceptionHandler
 AllocConsole
 AllocateUserPhysicalPages
 AppPolicyGetThreadInitializationType
+AppPolicyGetWindowingModel
 AreFileApisANSI
 AssignProcessToJobObject
 AttachConsole
@@ -84,6 +85,7 @@ CreateFiberEx
 CreateFile2
 CreateFileA
 CreateFileMappingA
+CreateFileMappingFromApp
 CreateFileMappingW
 CreateFileTransactedW
 CreateFileW
@@ -134,6 +136,7 @@ DebugBreak
 DecodePointer
 DefineDosDeviceA
 DefineDosDeviceW
+DelayLoadFailureHook
 DeleteAtom
 DeleteBoundaryDescriptor
 DeleteCriticalSection
@@ -580,6 +583,7 @@ IsDBCSLeadByte
 IsDBCSLeadByteEx
 IsDebuggerPresent
 IsNLSDefinedString
+IsNormalizedString
 IsProcessInJob
 IsProcessorFeaturePresent
 IsSystemResumeAutomatic
@@ -642,6 +646,7 @@ LockResource
 MapUserPhysicalPages
 MapViewOfFile
 MapViewOfFileEx
+MapViewOfFileFromApp
 Module32First
 Module32FirstW
 Module32Next
@@ -655,6 +660,7 @@ MoveFileWithProgressW
 MulDiv
 MultiByteToWideChar
 NeedCurrentDirectoryForExePathW
+NormalizeString
 OOBEComplete
 OpenEventA
 OpenEventW
@@ -791,6 +797,7 @@ ReplaceFileW
 ResetEvent
 ResetWriteWatch
 ResizePseudoConsole
+ResolveDelayLoadedAPI
 ResolveLocaleName
 ResumeThread
 RtlAddFunctionTable

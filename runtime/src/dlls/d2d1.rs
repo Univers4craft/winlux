@@ -3456,7 +3456,30 @@ pub fn exports() -> crate::dlls::Exports {
         "D2D1MakeSkewMatrix" => fn make_skew_matrix,
         "D2D1IsMatrixInvertible" => fn is_matrix_invertible,
         "D2D1InvertMatrix" => fn invert_matrix,
+        "D2D1SinCos" => fn sin_cos,
+        "D2D1Tan" => fn tan,
+        "D2D1Vec3Length" => fn vec3_length,
     }
+}
+
+/// D2D1SinCos(angle en radians, sinus, cosinus).
+unsafe extern "win64" fn sin_cos(angle: f32, s: *mut f32, c: *mut f32) {
+    if !s.is_null() {
+        *s = angle.sin();
+    }
+    if !c.is_null() {
+        *c = angle.cos();
+    }
+}
+
+/// D2D1Tan(angle en radians).
+extern "win64" fn tan(angle: f32) -> f32 {
+    angle.tan()
+}
+
+/// D2D1Vec3Length(x, y, z) : longueur du vecteur.
+extern "win64" fn vec3_length(x: f32, y: f32, z: f32) -> f32 {
+    (x * x + y * y + z * z).sqrt()
 }
 
 #[cfg(test)]

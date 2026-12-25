@@ -565,6 +565,73 @@ pub unsafe extern "win64" fn sh_get_folder_path_w(
     }
 }
 
+/// Chemin de SHGetFolderPathAndSubDir : le dossier du CSIDL suivi du
+/// sous-dossier. Learn : avec CSIDL_FLAG_CREATE, le dossier et le
+/// sous-dossier sont créés s'ils n'existent pas. Un sous-dossier absolu ou
+/// qui remonte (`..`) est refusé (E_INVALIDARG) (#3464).
+fn folder_and_sub_dir(csidl: i32, sub: Option<&str>) -> Result<String, i32> {
+    let base = csidl_path(csidl).ok_or(E_INVALIDARG)?;
+    let sub = sub.map(|s| s.trim_matches(['\\', '/'])).unwrap_or("");
+    if sub.is_empty() {
+        return Ok(base);
+    }
+    if sub.contains(':') || sub.split(['\\', '/']).any(|c| c == "..") {
+        return Err(E_INVALIDARG);
+    }
+    let path = format!(
+        "{}\\{}",
+        base.trim_end_matches('\\'),
+        sub.replace('/', "\\")
+    );
+    if csidl & CSIDL_FLAG_CREATE != 0 {
+        let linux = crate::paths::to_linux(&path);
+        if let Err(e) = std::fs::create_dir_all(&linux) {
+            let code = match e.kind() {
+                std::io::ErrorKind::PermissionDenied => 5, // ERROR_ACCESS_DENIED
+                _ => 3,                                    // ERROR_PATH_NOT_FOUND
+            };
+            return Err((0x8007_0000u32 | code) as i32);
+        }
+    }
+    Ok(path)
+}
+
+pub unsafe extern "win64" fn sh_get_folder_path_and_sub_dir_a(
+    _owner: usize,
+    csidl: i32,
+    _token: usize,
+    _flags: u32,
+    sub: *const u8,
+    path: *mut u8,
+) -> i32 {
+    let sub = (!sub.is_null()).then(|| crate::dlls::cstr(sub));
+    let r = folder_and_sub_dir(csidl, sub.as_deref());
+    crate::trace!("SHGetFolderPathAndSubDirA(csidl {csidl:#x}, {sub:?}) -> {r:?}");
+    match r {
+        Ok(p) if write_ansi(&p, path, MAX_PATH) => S_OK,
+        Ok(_) => E_INVALIDARG,
+        Err(hr) => hr,
+    }
+}
+
+pub unsafe extern "win64" fn sh_get_folder_path_and_sub_dir_w(
+    _owner: usize,
+    csidl: i32,
+    _token: usize,
+    _flags: u32,
+    sub: *const u16,
+    path: *mut u16,
+) -> i32 {
+    let sub = (!sub.is_null()).then(|| crate::dlls::wstr(sub));
+    let r = folder_and_sub_dir(csidl, sub.as_deref());
+    crate::trace!("SHGetFolderPathAndSubDirW(csidl {csidl:#x}, {sub:?}) -> {r:?}");
+    match r {
+        Ok(p) if write_wide(&p, path, MAX_PATH) => S_OK,
+        Ok(_) => E_INVALIDARG,
+        Err(hr) => hr,
+    }
+}
+
 pub unsafe extern "win64" fn sh_get_special_folder_path_a(
     _owner: usize,
     path: *mut u8,
@@ -709,6 +776,8 @@ pub fn shell32_exports() -> crate::dlls::Exports {
     crate::exports! {
         "SHGetFolderPathA" => fn sh_get_folder_path_a,
         "SHGetFolderPathW" => fn sh_get_folder_path_w,
+        "SHGetFolderPathAndSubDirA" => fn sh_get_folder_path_and_sub_dir_a,
+        "SHGetFolderPathAndSubDirW" => fn sh_get_folder_path_and_sub_dir_w,
         "SHGetSpecialFolderPathA" => fn sh_get_special_folder_path_a,
         "SHGetSpecialFolderPathW" => fn sh_get_special_folder_path_w,
         "SHGetKnownFolderPath" => fn sh_get_known_folder_path,
@@ -860,6 +929,50 @@ mod tests {
             "pas créé sans CSIDL_FLAG_CREATE"
         );
         assert!(csidl_path(0x7f).is_none());
+
+        // #3464 : SHGetFolderPathAndSubDirW, créé seulement avec
+        // CSIDL_FLAG_CREATE ; un sous-dossier qui remonte est refusé.
+        let sub: Vec<u16> = "Microsoft\\OneDrive\\setup"
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut buf = [0u16; MAX_PATH];
+        let hr = unsafe {
+            sh_get_folder_path_and_sub_dir_w(0, 0x1c, 0, 0, sub.as_ptr(), buf.as_mut_ptr())
+        };
+        assert_eq!(hr, S_OK);
+        let text = unsafe { crate::dlls::wstr(buf.as_ptr()) };
+        assert_eq!(
+            text,
+            format!("{profile}\\AppData\\Local\\Microsoft\\OneDrive\\setup")
+        );
+        assert!(!root.join("AppData/Local/Microsoft/OneDrive").exists());
+        let hr = unsafe {
+            sh_get_folder_path_and_sub_dir_w(
+                0,
+                0x1c | CSIDL_FLAG_CREATE,
+                0,
+                0,
+                sub.as_ptr(),
+                buf.as_mut_ptr(),
+            )
+        };
+        assert_eq!(hr, S_OK);
+        assert!(root.join("AppData/Local/Microsoft/OneDrive/setup").is_dir());
+        let hr = unsafe {
+            sh_get_folder_path_and_sub_dir_w(0, 0x1c, 0, 0, std::ptr::null(), buf.as_mut_ptr())
+        };
+        assert_eq!(hr, S_OK);
+        assert_eq!(
+            unsafe { crate::dlls::wstr(buf.as_ptr()) },
+            format!("{profile}\\AppData\\Local")
+        );
+        let up: Vec<u16> = "..\\x".encode_utf16().chain([0]).collect();
+        let hr = unsafe {
+            sh_get_folder_path_and_sub_dir_w(0, 0x1c, 0, 0, up.as_ptr(), buf.as_mut_ptr())
+        };
+        assert_eq!(hr, E_INVALIDARG);
+        assert!(crate::dlls::lookup("shell32", "SHGetFolderPathAndSubDirW").is_some());
 
         // FOLDERID_Downloads en mémoire, comme le passe une appli.
         let guid: [u8; 16] = [
