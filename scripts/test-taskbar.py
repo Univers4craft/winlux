@@ -60,6 +60,9 @@ bar = importlib.util.module_from_spec(spec)
 loader.exec_module(bar)
 
 
+ok(bar.FLOAT_RADIUS == 6, "capsules flottantes : coins de 6 px, pas 10 (#1053)")
+
+
 def write_conf(**values):
     (config / "winlux/taskbar.conf").write_text("".join(f"{key}={value}\n" for key, value in values.items()))
 
