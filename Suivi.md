@@ -272,6 +272,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Installateurs NSIS : les écritures du registre sont groupées et appliquées avant toute lecture du registre ou tout programme, greffon ou DLL lancé, puis à la fin ; banc de 1 500 WriteRegStr 11,5 → 1,1 s (VLC mettait 4 min à s'installer, Forgejo #157).
 - [x] Installateurs NSIS : greffon UAC (UAC_RunElevated) répondu « droits déjà suffisants », plus de boîte « Could not elevate process » à l'installation de FileZilla (Forgejo #158).
 - [x] **avifil32 (#563)**: built-in Video for Windows AVI file DLL with no file handler (opening fails with AVIERR_UNSUPPORTED, the rest report a bad handle). Old ffmpeg builds that import it, such as Hedgewars 1.0.0's avformat-54, now load.
+- [x] Image ouverte depuis l'Explorateur : la visionneuse n'hérite plus du mode de l'Explorateur (`WINLUX_SHELL_APP`), qui lui donnait sa classe de fenêtre `winlux-explorer`, son icône de dossier et son nom dans le Gestionnaire des tâches (Forgejo #89). `forget_parent_identity` dans CreateProcess et ShellExecute ; la visionneuse (rangée dans /opt/winlux/tests) reçoit l'icône image-x-generic de winlux-applications. Tests : `enfant_sans_mode_d_application_integree`, `test-app-icons.py` ; vérifié dans une VM installée.
 - [x] CI Hygiène: master passes clippy 1.101 (GitHub) and 1.99 (local, 302) again: no closure around extern fns, a range pattern, a zip instead of an indexed loop (#1408)
 - [x] MFPlay.dll, oledlg.dll et httpapi.dll intégrées (réponses « pas encore servi ») : LibreOffice 26.8 (mergedlo.dll) dépasse le chargement de ses DLL (#314, Forgejo).
 - [x] comctl32 n° 6 = CreateStatusWindowA, lu dans ComCtl32.Lib du SDK public (CurrPorts, WinLister ; Forgejo #1073).
@@ -821,6 +822,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Supprimer un compte : boîte titrée, icône d’avertissement, « Nom complet (identifiant) », bouton « Supprimer » (#867).
 - [x] Bienvenue s’ouvre aussi pour un compte ouvert par « Changer d’utilisateur » (#875).
 - [x] Comptes : « Session ouverte » et « Supprimer » suivent les sessions des autres comptes, page ouverte (#874).
+- [x] Écran verrouillé : la liste des comptes est relue à chaque réveil ; un compte créé pendant que l’écran attendait y manquait, un compte supprimé y restait (#886).
 - [x] Ajouter le choix de langue et clavier à l'installateur (install.sh).
 - [x] Lire locale.conf au démarrage de session (xsession-winlux, export WINLUX_LANG).
 - [x] Presse-papiers Win32 réel partagé entre tous les programmes (fichier de session, `GetClipboardSequenceNumber`, CF_TEXT/CF_UNICODETEXT synthétisés, CF_DIB, CF_HDROP, formats enregistrés stables) et historique Win+V du bureau : texte, images et fichiers, recherche, épingles persistantes, « Tout effacer », limite 10/25/50/100, recoller d'un clic dans la fenêtre active. Ctrl+C/X/V du Bloc-notes et copie de fichiers de l'Explorateur passent par le presse-papiers système.
