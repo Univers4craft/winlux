@@ -378,6 +378,8 @@ jobs:
 
       - name: Vérifier les plantages des applications Linux (winlux-core, #57)
         run: python3 -B scripts/test-core-linux.py
+      - name: Stack of a crashed Linux application
+        run: python3 -B scripts/test-core-stack.py
 
       - name: Vérifier l'écran de verrouillage (mot de passe, inactivité, réveil)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-lock|')
@@ -631,6 +633,7 @@ jobs:
           sh scripts/test-sysupdate-hors-ligne.sh
           python3 -B scripts/test-control-status-cost.py
           python3 -B scripts/test-second-session-taskbar.py
+          python3 -B scripts/test-releve-par-compte.py
           python3 -B scripts/test-tray-serve.py
           python3 -B scripts/test-panel-tooltips.py
           python3 -B scripts/test-quick-menu-position.py
