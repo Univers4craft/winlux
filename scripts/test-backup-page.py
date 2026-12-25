@@ -154,6 +154,12 @@ check(not missing, f"textes non traduits : {missing}")
 root_tool = runpy.run_path(str(HERE / "winlux-root.py"), run_name="backup_root_test")
 for action in ("backup-set", "backup-add", "backup-remove", "backup-share", "backup-restore", "backup-run"):
     check(root_tool["control_level"]([action, "alice", "x"]) == "user", f"relais : {action}")
+# Récupération n'a pas de liste de points de restauration : la page ne
+# doit pas y renvoyer (#784) ; « Revenir en arrière » existe bien là-bas.
+check("points de restauration du système (Récupération)" not in source
+      and "« Revenir en arrière » apparaît alors dans Système › Récupération" in source
+      and '_t("Revenir en arrière")' in (HERE / "winlux-reset-page.py").read_text(),
+      "Sauvegarde : renvoi exact vers Récupération (#784)")
 control = (HERE / "winlux-control.sh").read_text()
 check("backup-set|backup-add|backup-remove|backup-share" in control and "backup-restore)" in control, "winlux-control : actions de la page")
 

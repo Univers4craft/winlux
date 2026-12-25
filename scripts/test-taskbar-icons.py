@@ -207,9 +207,13 @@ def check_balance(problems):
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$XFCONF_LOG\"\n"
             "case \" $* \" in *' -s '*) exit 0 ;; *plugin-ids*) printf '3\\n1\\n2\\n8\\n10\\n4\\n5\\n6\\n9\\n7\\n' ;; esac\nexit 0\n")
         (temp / "bin/xfconf-query").chmod(0o755)
+        # Une vraie xfce4-panel -r, sans barre à relancer, restait au premier
+        # plan et bloquait la tâche « Captures d'écran » de la CI (Forgejo #186).
+        (temp / "bin/xfce4-panel").write_text("#!/bin/sh\nexit 0\n")
+        (temp / "bin/xfce4-panel").chmod(0o755)
         env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", XFCONF_LOG=str(log),
                    WINLUX_CONTROL_ROOT=str(temp / "root"), WINLUX_CONTROL_NO_STATUS="1", WINLUX_CONTROL_TEST_LOG=str(temp / "commands"))
-        subprocess.run(["sh", str(directory / "winlux-control.sh"), "align-center"], env=env, capture_output=True)
+        subprocess.run(["sh", str(directory / "winlux-control.sh"), "align-center"], env=env, capture_output=True, timeout=120)
         order = [line for line in log.read_text().splitlines() if "plugin-ids -a" in line]
         ids = re.findall(r"-s (\d+)", order[-1]) if order else []
         if ids[:3] != ["3", "13", "1"]:

@@ -66,8 +66,8 @@ assert keys["W-C-Right"] == [("GoToDesktop", None)] and keys["W-S-Right"] == [("
 source = (HERE / "winlux-native-config.py").read_text(encoding="utf-8")
 namespace_globals = {"ET": ET, "sys": sys, "_t": lambda text: text}
 for node in ast.parse(source).body:
-    if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("ADDED_KEYS", "REPLACED_KEYS", "OLD_SNAP_ACTIONS") for t in node.targets)) \
-            or (isinstance(node, ast.FunctionDef) and node.name == "migrate_openbox"):
+    if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("ADDED_KEYS", "REPLACED_KEYS", "OLD_SNAP_ACTIONS", "XFCE_SHORTCUTS", "PREVIOUS_SHORTCUTS") for t in node.targets)) \
+            or (isinstance(node, ast.FunctionDef) and node.name in ("migrate_openbox", "personal_xfce_shortcuts", "openbox_key")):
         exec(compile(ast.Module([node], []), "winlux-native-config", "exec"), namespace_globals)
 old = """<?xml version="1.0"?><openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard>
 <keybind key="W-Left"><action name="UnmaximizeFull"/><action name="MoveResizeTo"><x>0</x></action></keybind>
@@ -123,6 +123,30 @@ desktop_file = (HERE.parent / "integration/native/applications/winlux-taskview.d
 for language in ("en", "es", "de"):
     assert f"Name[{language}]=" in desktop_file and f"Comment[{language}]=" in desktop_file, language
 assert "Exec=/usr/bin/winlux-taskview\n" in desktop_file and (HERE.parent / "integration/native/taskview.svg").is_file()
+# Icône lisible sur la barre sombre comme sur la claire (#34) : chaque trait
+# opaque garde au moins 3:1 face aux deux fonds de winlux-personalize.
+
+
+def _luminance(color):
+    channels = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    channels = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def _contrast(a, b):
+    a, b = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (a + 0.05) / (b + 0.05)
+
+
+icon = ET.parse(HERE.parent / "integration/native/taskview.svg").getroot()
+strokes = [node.get("stroke") for node in icon.iter() if node.get("stroke", "none") != "none"]
+assert strokes, "taskview.svg sans trait"
+for color in strokes:
+    for bar in ("#1c1a26", "#f3f0f9"):
+        assert _contrast(color, bar) >= 3, (color, bar, round(_contrast(color, bar), 2))
+for node in icon.iter():
+    if node.get("fill", "none") not in ("none",):
+        assert float(node.get("fill-opacity", "1")) <= 0.25, ("fond opaque", node.get("fill"))
 migration = {"ET": ET}
 for node in ast.parse(source).body:
     if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "TASKBAR_BUTTONS" for t in node.targets)) \

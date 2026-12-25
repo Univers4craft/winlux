@@ -547,8 +547,21 @@ unsafe fn relayout(st: &Shared) {
     let mut wr = Rect::default();
     let mut cr = Rect::default();
     if user32::get_window_rect(dlg, &mut wr) != 0 && user32::get_client_rect(dlg, &mut cr) != 0 {
-        let fw = (wr.right - wr.left) - (cr.right - cr.left);
-        let fh = (wr.bottom - wr.top) - (cr.bottom - cr.top);
+        let mut fw = (wr.right - wr.left) - (cr.right - cr.left);
+        let mut fh = (wr.bottom - wr.top) - (cr.bottom - cr.top);
+        // Avant le premier affichage, le cadre du gestionnaire n'est pas
+        // encore appris (#2984) : les deux rectangles sont égaux. Il est
+        // alors celui qu'annonce AdjustWindowRectEx, sinon la fenêtre reçoit
+        // la taille de la zone client, et le cadre posé ensuite mange le bas
+        // de la boîte et sa rangée de boutons (Forgejo #53).
+        if fw == 0 && fh == 0 {
+            if let (Some(style), Some(ex)) = (gui::window_style(dlg), gui::window_ex_style(dlg)) {
+                let mut outer = Rect::from_size(0, 0, width, height);
+                user32::adjust_window_rect_ex(&mut outer, style, 0, ex);
+                fw = outer.width() - width;
+                fh = outer.height() - height;
+            }
+        }
         user32::set_window_pos(
             dlg,
             0,

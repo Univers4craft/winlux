@@ -63,6 +63,15 @@ with tempfile.TemporaryDirectory(prefix="update-guard.") as temporary:
     with redirect_stdout(report): updater.listing()
     assert "Version écartée (le bureau n’a pas démarré) : v0.3.0" in report.getvalue()
     assert "Version restaurée automatiquement : v0.2.9" in report.getvalue()
+    # A rollback the person asked for is not reported as a desktop failure.
+    saved = updater.read(updater.ROLLED_BACK)
+    updater.write_fields(updater.ROLLED_BACK, {"failed": "v0.3.0", "restored": "v0.2.9", "reason": "manual"})
+    report = io.StringIO()
+    with redirect_stdout(report): updater.listing()
+    assert "Version retirée à votre demande : v0.3.0" in report.getvalue()
+    assert "Version remise en place : v0.2.9" in report.getvalue()
+    assert "le bureau n’a pas démarré" not in report.getvalue()
+    updater.ROLLED_BACK.write_text(saved + "\n")
 
     # 3. A desktop that opens confirms the version: nothing is rolled back later.
     reboots.clear(); install_new("v0.3.1", "v0.2.9")
@@ -111,5 +120,16 @@ with tempfile.TemporaryDirectory(prefix="update-guard.") as temporary:
     assert names == ["Avant Winlux v0.4.1", "Avant Winlux v0.4.2", "Avant Winlux v0.4.3", "Mon point"], names
     assert updater.fields(updater.read(updater.RESTORE_POINT))["id"].startswith("rp-")
     assert updater.fields(updater.read(run / "update-progress"))["phase"] == "restore-point"
+
+    # "Previous version kept" names what a rollback would bring back: the A/B
+    # reserve when there is one, never the installed version itself.
+    version_file.write_text("v0.2.22\n")
+    (cache / "previous.deb").write_text("v0.2.22\n")
+    updater.ab_state = lambda: {"state": "confirmed", "previous_version": "v0.2.21", "reserve": "yes"}
+    assert updater.kept_previous() == "0.2.21", "A/B reserve, not previous.deb"
+    updater.ab_state = lambda: {"state": "rolled-back", "reserve": "no"}
+    assert updater.kept_previous() == "", "previous.deb holding the installed version is not a previous version"
+    (cache / "previous.deb").write_text("v0.2.20\n")
+    assert updater.kept_previous() == "0.2.20"
 
 print("OK: restore point, file verification, trial boots and automatic return to the previous version")

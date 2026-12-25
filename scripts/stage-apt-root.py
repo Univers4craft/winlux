@@ -26,8 +26,12 @@ def owned_paths(root):
 
 # Fichiers de la distribution remplacés par Winlux (dpkg-divert dans preinst) :
 # xscreensaver-gfx (écrans de veille) et xscreensaver-systemd, qui plante sans
-# systemd ni logind (#634).
-DIVERTED = ("usr/libexec/xscreensaver/xscreensaver-gfx", "usr/libexec/xscreensaver/xscreensaver-systemd")
+# systemd ni logind (#634), et systemctl (#183) : sans détournement, le shim de
+# Winlux (#2273) était écarté comme fichier du paquet systemd, si bien que
+# reboot, poweroff, shutdown et halt lançaient le vrai systemctl, qui échoue
+# sans systemd, sur l'image comme sur les systèmes installés.
+DIVERTED = ("usr/libexec/xscreensaver/xscreensaver-gfx", "usr/libexec/xscreensaver/xscreensaver-systemd",
+            "usr/bin/systemctl")
 
 def winlux_path(relative):
     if relative == "usr/share/winlux/kernel-version": return False
@@ -137,7 +141,9 @@ def build(stage, base, output):
         hooks = package / "etc/apt/apt.conf.d"; hooks.mkdir(parents=True)
         (hooks / "90winlux-desktop").write_text(
             'DPkg::Post-Invoke { "if test -x /usr/bin/winlux-applications; then /usr/bin/winlux-applications refresh; fi"; };\n'
-            'DPkg::Post-Invoke { "if test -x /usr/share/winlux/apt-service-hook; then /usr/share/winlux/apt-service-hook; fi"; };\n')
+            'DPkg::Post-Invoke { "if test -x /usr/share/winlux/apt-service-hook; then /usr/share/winlux/apt-service-hook; fi"; };\n'
+            # Mise à jour préparée : refaite si un logiciel est installé avant le redémarrage (#1347).
+            'DPkg::Post-Invoke { "if test -x /usr/bin/winlux-ab; then /usr/bin/winlux-ab refresh-later || true; fi"; };\n')
         # Fiches AppStream (DEP-11) des dépôts, lues par la Boutique : icônes et
         # liste complète (#2185). Dans le paquet, pour arriver aussi par mise à jour.
         shutil.copy2(Path(__file__).resolve().parent.parent / "integration/apt/50winlux-appstream",
