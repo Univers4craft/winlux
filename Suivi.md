@@ -248,6 +248,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Native session test waits for the Xvfb socket before starting the session; openbox no longer misses the display on a loaded runner (#1420).
 - [x] cmd.exe tests run one at a time under the test environment lock: set, setlocal/endlocal and prompt change the process environment (Forgejo #1419)
 - [x] A/B updates: installing an app (Store or APT) between preparing an update and restarting no longer throws the update away; an APT hook prepares it again from the cached package, and a dropped update is recorded in the history (#1347)
 - [x] Updater: partial downloads of other versions (truncated, wrong size) are removed before the free-space check instead of piling up in /var/cache/winlux (#1337)

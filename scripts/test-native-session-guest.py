@@ -87,8 +87,13 @@ if Path("/usr/share/winlux/update-backend").exists():
     print(run("python3", "/opt/winlux/scripts/test-apt-native-guest.py", timeout=300), flush=True)
 log = Path("/var/lib/winlux/native-programs.log").open("w")
 server = subprocess.Popen(["Xvfb", ":99", "-ac", "-screen", "0", "1920x1080x24", "-nolisten", "tcp"], stdout=log, stderr=log)
-time.sleep(1)
-assert server.poll() is None
+# Wait for the X socket, not a fixed second: on a loaded runner Xvfb was not
+# listening yet and openbox gave up ("cannot open display", #1420).
+deadline = time.monotonic() + 30
+while not Path("/tmp/.X11-unix/X99").exists() and server.poll() is None and time.monotonic() < deadline:
+    time.sleep(0.1)
+time.sleep(0.2)
+assert server.poll() is None and Path("/tmp/.X11-unix/X99").exists()
 def start_session(timeout=240):
     # Trace the session script into its own log and wait for the script
     # itself, not for EOF on a pipe that background services could inherit.
