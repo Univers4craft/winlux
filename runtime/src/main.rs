@@ -45,6 +45,8 @@ mod proxy;
 pub mod quality;
 mod registry;
 mod regsvr32;
+#[cfg(test)]
+mod robustesse;
 mod sandbox_fallback;
 mod search;
 mod setup;
@@ -254,6 +256,12 @@ fn main() {
     // cmd.exe est fourni par Winlux (module cmd, #428).
     if exe.as_os_str() == "--cmd" || (cmd::is_cmd(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(cmd::main(&rest));
+    }
+    // find, findstr, sort, where… fournis par Winlux (module cmd, #690).
+    if let Some(tool) = cmd::tools::tool_name(&exe)
+        .filter(|_| !is_real_pe(&exe) && (!exe.is_file() || paths::is_program_stub(&exe)))
+    {
+        dlls::kernel32::exit_with(cmd::tools::main(tool, &rest));
     }
     // Fichier de commandes lancé par son nom : `cmd.exe /c ""fichier" args"`
     // (#684).

@@ -240,6 +240,10 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-ab-update|')
         run: python3 -B scripts/test-ab-update.py
 
+      - name: Vérifier les jeux de démarrage (nouveau noyau tenté une fois, #182)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-kernel-sets|')
+        run: python3 -B scripts/test-kernel-sets.py
+
       - name: Vérifier les noms des pages Mise à jour OS et Mise à jour application (4 langues)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-update-page-names|')
         run: python3 -B scripts/test-update-page-names.py
@@ -1221,6 +1225,9 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-snap-assist|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-snap-assist.py
 
+      - name: Winlux menu (GTK, #824)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-winlux-menu|')
+        run: /usr/bin/python3 -B scripts/test-winlux-menu.py
       - name: Terminal Winlux, son icône et sa classe (pas le « X » d'xterm)
         run: /usr/bin/python3 -B scripts/test-terminal-icone.py
 

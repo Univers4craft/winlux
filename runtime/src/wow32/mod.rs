@@ -693,11 +693,15 @@ const REEXEC_VAR: &str = "WINLUX_WOW32_EXEC";
 /// au-dessus ; il passe alors par mmap, en dessous. Faite plus tard, le tas
 /// déjà ouvert resterait en haut. Les autres lancements (installateurs
 /// déroulés par Winlux, programmes 64 bits) gardent tout l'espace.
+// Miri n'appelle pas les constructeurs d'.init_array avec argc, argv et
+// envp : sous Miri, ce constructeur (inutile aux tests des analyseurs) est retiré.
+#[cfg(not(miri))]
 #[used]
 #[link_section = ".init_array"]
 static EARLY: extern "C" fn(i32, *const *const libc::c_char, *const *const libc::c_char) =
     early_init;
 
+#[cfg_attr(miri, allow(dead_code))]
 extern "C" fn early_init(
     argc: i32,
     argv: *const *const libc::c_char,

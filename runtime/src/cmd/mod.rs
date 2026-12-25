@@ -25,6 +25,7 @@ pub mod batch;
 pub mod builtins;
 pub mod parse;
 pub mod prompt;
+pub mod tools;
 pub mod vars;
 
 /// Code rendu quand la commande n'est ni interne ni un programme trouvé.
@@ -305,7 +306,7 @@ pub enum Launch {
     Pe(PathBuf),
     /// Programme Linux (ELF ou script), lancé tel quel.
     Linux(PathBuf),
-    /// Fichier de commandes : pas encore pris en charge (partie 5).
+    /// Fichier de commandes, exécuté par cet interpréteur (partie 5).
     Batch(PathBuf),
 }
 
@@ -326,10 +327,28 @@ pub fn resolve(program: &str) -> Option<Launch> {
         "reg" => Some("reg.exe"),
         "regedit" | "regedt32" => Some("regedit.exe"),
         "msiexec" => Some("msiexec.exe"),
+        "find" => Some("find.exe"),
+        "findstr" => Some("findstr.exe"),
+        "sort" => Some("sort.exe"),
+        "more" => Some("more.com"),
+        "where" => Some("where.exe"),
+        "timeout" => Some("timeout.exe"),
+        "choice" => Some("choice.exe"),
+        "hostname" => Some("hostname.exe"),
+        "whoami" => Some("whoami.exe"),
+        "chcp" => Some("chcp.com"),
         _ => None,
     };
     let found = find_with_pathext(name);
     match (found, builtin) {
+        // Un outil Linux du même nom (find, sort, more…) n'a pas les mêmes
+        // options : l'outil de Winlux passe avant (#690).
+        (Some(p), Some(b))
+            if crate::launch::is_linux_program(&p) && !name.contains(['/', '\\']) =>
+        {
+            let _ = p;
+            Some(Launch::Builtin(b))
+        }
         (Some(p), _) if crate::launch::is_linux_program(&p) => Some(Launch::Linux(p)),
         (Some(p), Some(b)) if !is_pe_file(&p) => Some(Launch::Builtin(b)),
         (Some(p), _) => {
@@ -1553,16 +1572,17 @@ fn start_program(program: &str, args: &str, io: &Io) -> Running {
             c
         }
         Launch::Batch(p) => {
-            write_to(
-                io,
-                2,
-                &mut std::io::sink(),
-                &format!(
-                    "{} : les fichiers de commandes ne sont pas encore pris en charge par cmd.exe de Winlux.\n",
-                    crate::paths::to_windows(p)
-                ),
-            );
-            return Running::Done(1);
+            // Dans un tube ou par `start` : un cmd.exe à part l'exécute.
+            let win = crate::paths::to_windows(p);
+            let tail = if args.trim().is_empty() {
+                format!("/c \"\"{win}\"\"")
+            } else {
+                format!("/c \"\"{win}\" {}\"", args.trim())
+            };
+            let mut c = Command::new(runtime());
+            c.arg("cmd.exe");
+            c.env("WINLUX_COMMAND_LINE", format!("cmd.exe {tail}"));
+            c
         }
     };
     for (i, s) in io.streams.iter().enumerate() {
