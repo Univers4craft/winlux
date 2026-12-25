@@ -7716,12 +7716,7 @@ unsafe fn create_process_common(
     cmd.env_remove(crate::dlls::inherit::ENV);
     cmd.env_remove(crate::process::SUSPENDED_ENV);
     cmd.env_remove(crate::loader::SAME_BASE_ENV);
-    // Seul le processus créé par le gestionnaire de services est le service :
-    // ce qu'il lance est un processus ordinaire, qui pose ses propres
-    // questions d'autorisation et que service_process ne doit pas prendre
-    // pour le service (#3385). Avec un bloc d'environnement,
-    // linux_plumbing_env l'écartait déjà ; sans bloc, l'enfant en héritait.
-    cmd.env_remove("WINLUX_SERVICE_NAME");
+    forget_parent_identity(&mut cmd);
     if let Some(b) = same_base.as_ref() {
         cmd.env(crate::loader::SAME_BASE_ENV, b);
     }
@@ -7865,6 +7860,20 @@ unsafe fn create_process_common(
     );
     1
 }
+/// Ce qui désigne le processus lui-même et ne passe pas à ses enfants :
+/// - WINLUX_SERVICE_NAME : seul le processus créé par le gestionnaire de
+///   services est le service ; ce qu'il lance pose ses propres questions
+///   d'autorisation et service_process ne doit pas le prendre pour le
+///   service (#3385) ;
+/// - WINLUX_SHELL_APP : le mode de l'application intégrée (Explorateur,
+///   Store…) ; une image ouverte depuis l'Explorateur portait sinon sa
+///   classe de fenêtre, son icône et son nom dans le Gestionnaire des
+///   tâches (#89). winlux-shell-app le pose lui-même pour chaque mode.
+pub(crate) fn forget_parent_identity(cmd: &mut Command) {
+    cmd.env_remove("WINLUX_SERVICE_NAME");
+    cmd.env_remove("WINLUX_SHELL_APP");
+}
+
 pub unsafe extern "win64" fn create_process_a(
     application: *const u8,
     command_line: *const u8,
@@ -10431,6 +10440,23 @@ mod tests_code_enfant {
         assert_eq!(linux_exit_status(3010) & 0xFF, 194);
         assert_eq!(linux_exit_status(0xC000_0005) & 0xFF, 5);
         assert_eq!(linux_exit_status(0xFFFF_FFFF) & 0xFF, 255);
+    }
+
+    /// #89 : l'image ouverte depuis l'Explorateur n'hérite pas de son mode
+    /// (WINLUX_SHELL_APP), même passé dans un bloc d'environnement explicite.
+    #[test]
+    fn enfant_sans_mode_d_application_integree() {
+        let mut cmd = Command::new("/bin/true");
+        cmd.env("WINLUX_SHELL_APP", "explorer")
+            .env("WINLUX_SHELL_PATH", "C:\\");
+        forget_parent_identity(&mut cmd);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert!(envs.contains(&(std::ffi::OsStr::new("WINLUX_SHELL_APP"), None)));
+        assert!(envs.contains(&(std::ffi::OsStr::new("WINLUX_SERVICE_NAME"), None)));
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("WINLUX_SHELL_PATH"),
+            Some(std::ffi::OsStr::new("C:\\"))
+        )));
     }
 
     const ENFANT_SERVICE: &str = "WINLUX_TEST_ENFANT_SERVICE_3385";
