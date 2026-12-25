@@ -240,7 +240,9 @@ pub struct Obj {
     inner_tear: Tear,
     /// Morceaux des interfaces COM hors table (interopérabilité,
     /// IWeakReferenceSource), dérivées d'IUnknown seul : servies par
-    /// `classes::native_call`. Un par IID, à adresse fixe.
+    /// `classes::native_call`. Un par IID, à adresse fixe : la boîte garde
+    /// l'adresse quand le vecteur grandit.
+    #[allow(clippy::vec_box)]
     natives: Mutex<Vec<Box<NativeTear>>>,
     /// Cible des références faibles de l'objet, créée à la première
     /// demande.

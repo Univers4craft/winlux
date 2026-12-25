@@ -138,10 +138,8 @@ pub unsafe fn island_message(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
         // WM_CHAR : le caractère va au champ de saisie qui a le focus ;
         // Retour arrière efface le dernier (Forgejo #505).
         0x0102 => {
-            let Some(p) = super::storage::focused() else {
-                return None;
-            };
-            let Some(o) = engine_obj(p) else { return None };
+            let p = super::storage::focused()?;
+            let o = engine_obj(p)?;
             let password = o.class.ends_with("PasswordBox");
             if !password && !o.class.ends_with("TextBox") {
                 return None;

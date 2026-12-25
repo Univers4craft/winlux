@@ -129,8 +129,7 @@ fn uri_text(uri: usize) -> String {
         if f(uri, &mut h) < 0 {
             return String::new();
         }
-        let s = Val::Str(h).text();
-        s
+        Val::Str(h).text()
     }
 }
 

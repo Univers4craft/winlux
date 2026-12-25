@@ -83,7 +83,7 @@ pub struct Fault {
 }
 
 /// Réglages de lecture.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
     /// XmlReaderProperty_DtdProcessing : DtdProcessing_Parse (1) accepte
     /// une déclaration de type, Prohibit (0, par défaut) la refuse.
@@ -93,22 +93,15 @@ pub struct Options {
     pub fragment: bool,
 }
 
-impl Default for Options {
-    fn default() -> Self {
-        Options {
-            dtd: false,
-            fragment: false,
-        }
-    }
-}
-
 /// Décode les octets d'un document : marque d'ordre des octets, UTF-16
 /// sans marque (`<` suivi d'un zéro), sinon UTF-8, sinon Latin-1.
 /// `utf16` force l'UTF-16 petit-boutiste (code page 1200 demandée).
 pub fn decode(bytes: &[u8], utf16: bool) -> String {
     let wide = |b: &[u8], le: bool| {
         let u: Vec<u16> = b
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| {
                 if le {
                     u16::from_le_bytes([c[0], c[1]])
@@ -213,12 +206,10 @@ impl Parser<'_> {
     }
 
     fn starts(&self, lit: &str) -> bool {
-        let mut k = self.i;
-        for c in lit.chars() {
+        for (k, c) in (self.i..).zip(lit.chars()) {
             if self.s.get(k) != Some(&c) {
                 return false;
             }
-            k += 1;
         }
         true
     }

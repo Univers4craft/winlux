@@ -64,7 +64,7 @@ const IID_CORE_WINDOW_INTEROP: Guid = crate::dlls::comobj::guid(
 /// « inconnu », le tas était aussitôt abîmé sans aucun appel par la
 /// vtable. Elle sert donc à atteindre les données internes de l'objet, que
 /// Winlux ne peut pas imiter (Forgejo #109) : elle reste refusée.
-
+//
 /// Interfaces hors table qu'un objet accepte.
 pub fn extra_iface(obj: &Obj, iid: &Guid) -> Option<usize> {
     let source = obj.class == "Windows.UI.Xaml.Hosting.DesktopWindowXamlSource"
