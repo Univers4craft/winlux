@@ -98,7 +98,7 @@ jobs:
     name: Construire et tester le site
     needs: boutique
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -134,6 +134,9 @@ jobs:
       - name: Conserver les captures du rendu
         if: always() && github.event_name != 'workflow_run'
         uses: actions/upload-artifact@v4
+        # Forgejo ne gère pas upload-artifact@v4 (GHESNotSupportedError) : la
+        # conservation des fichiers est facultative (expression refusée par Forgejo ici).
+        continue-on-error: true
         with:
           name: site-captures
           path: build/site-captures
@@ -219,7 +222,7 @@ jobs:
     name: Publier sur GitHub Pages
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     needs: tester
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       pages: write

@@ -11,7 +11,7 @@
 //!
 //! Ne sont jamais lancés : les programmes Linux (un `timeout` ou un `net` du
 //! `PATH` n'est pas l'outil Windows du même nom), les outils système Windows
-//! que Winlux ne fournit pas (`cmd`, `powershell`, `netsh`, `sc`,
+//! que Winlux ne fournit pas (`powershell`, `netsh`, `sc`,
 //! `schtasks`…), les documents et adresses web ouverts « pour voir » à la
 //! fin de l'installation. Ils restent notés dans le journal, et le script
 //! continue comme si la commande avait réussi.
@@ -32,7 +32,8 @@ const MAX_DEPTH: u32 = 3;
 pub enum Target {
     /// Programme Windows sur le disque, exécuté par Winlux.
     Pe(PathBuf),
-    /// Programme intégré au runtime (`msiexec.exe`, `reg.exe`, `regedit.exe`).
+    /// Programme intégré au runtime (`msiexec.exe`, `reg.exe`, `regedit.exe`,
+    /// `regsvr32.exe`).
     Builtin(&'static str),
 }
 
@@ -65,7 +66,6 @@ const SYSTEM_TOOLS: &[&str] = &[
     "bcdedit",
     "cacls",
     "certutil",
-    "cmd",
     "cscript",
     "dism",
     "explorer",
@@ -76,7 +76,6 @@ const SYSTEM_TOOLS: &[&str] = &[
     "ngen",
     "powershell",
     "pwsh",
-    "regsvr32",
     "rundll32",
     "sc",
     "schtasks",
@@ -187,6 +186,12 @@ pub fn resolve(program: &str, workdir: &str) -> Result<Target, String> {
     }
     if base == "reg" {
         return Ok(Target::Builtin("reg.exe"));
+    }
+    if base == "cmd" {
+        return Ok(Target::Builtin("cmd.exe"));
+    }
+    if base == "regsvr32" {
+        return Ok(Target::Builtin("regsvr32.exe"));
     }
     if base == "regedit" || base == "regedt32" {
         return Ok(Target::Builtin("regedit.exe"));
@@ -462,8 +467,8 @@ mod tests {
             Ok(Target::Builtin("msiexec.exe"))
         );
         assert_eq!(resolve("REG", ""), Ok(Target::Builtin("reg.exe")));
+        assert_eq!(resolve("cmd.exe", ""), Ok(Target::Builtin("cmd.exe")));
         for tool in [
-            "cmd.exe",
             "C:\\Windows\\System32\\taskkill.exe",
             "timeout",
             "net",

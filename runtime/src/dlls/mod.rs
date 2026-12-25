@@ -108,6 +108,7 @@ pub mod dwrite_glyphs;
 pub(crate) mod dx11_x86;
 pub mod dxbc;
 pub mod dxgi;
+pub(crate) mod dxgi_output;
 pub(crate) mod dxgi_private;
 pub mod dxva2;
 pub mod electron_win32;
@@ -171,6 +172,7 @@ pub mod kernel32_node;
 pub mod kernel32_path;
 pub mod kernel32_releve;
 pub mod knownfolders;
+pub mod kuser;
 pub mod legacy_com;
 pub mod legacy_dlls;
 pub mod libgcc;
@@ -255,6 +257,7 @@ pub mod msvcp140_2;
 pub mod msvcp140_eptr;
 pub mod msvcp140_flux;
 pub mod msvcp140_ppl;
+pub mod oleaut32_ordinals;
 pub mod remote_vm;
 pub mod resource;
 pub mod rpcrt4;
@@ -926,6 +929,29 @@ fn builtins() -> &'static Vec<Builtin> {
                 exports: mfplat::exports(),
                 handle: 0,
             },
+            // Lecteur multimédia simple (MFPlay) : complété par lot_f_divers.
+            Builtin {
+                name: "mfplay",
+                exports: Exports::new(),
+                handle: 0,
+            },
+            // Boîtes OLE et HTTP Server API (LibreOffice) : lot_f_divers.
+            Builtin {
+                name: "oledlg",
+                exports: Exports::new(),
+                handle: 0,
+            },
+            Builtin {
+                name: "httpapi",
+                exports: Exports::new(),
+                handle: 0,
+            },
+            // XmlLite (GIMP, libarchive) : lot_f_divers.
+            Builtin {
+                name: "xmllite",
+                exports: Exports::new(),
+                handle: 0,
+            },
             Builtin {
                 name: "mf",
                 exports: mfplat::exports(),
@@ -1111,6 +1137,11 @@ fn builtins() -> &'static Vec<Builtin> {
             Builtin {
                 name: "avicap32",
                 exports: sysdlls::avicap32_exports(),
+                handle: 0,
+            },
+            Builtin {
+                name: "avifil32",
+                exports: sysdlls::avifil32_exports(),
                 handle: 0,
             },
             Builtin {
@@ -1725,6 +1756,15 @@ fn add_basics(all: &mut [Builtin]) {
             }
         }
     }
+    // OLEAUT32 importée par numéro d'ordre (Firefox, Thunderbird, LibreOffice).
+    if let Some(b) = all.iter_mut().find(|b| b.name == "oleaut32") {
+        for &(ord, name) in oleaut32_ordinals::ORDINALS {
+            if let Some(&a) = b.exports.get(name) {
+                let key: &'static str = Box::leak(format!("#{ord}").into_boxed_str());
+                b.exports.entry(key).or_insert(a);
+            }
+        }
+    }
     // Winsock importé par numéro d'ordre.
     if let Some(b) = all.iter_mut().find(|b| b.name == "ws2_32") {
         for &(ord, name) in apps_win32::WS2_32_ORDINALS {
@@ -2032,6 +2072,12 @@ pub fn normalize(dll: &str) -> String {
 pub fn prefers_real_file(normalized: &str) -> bool {
     // msvcp140_2 : la vraie DLL du redistribuable passe avant (#2187).
     if normalized == "msvcp140_2" {
+        return true;
+    }
+    // ICU : notre icuuc ne sert que l'API C de Qt6Core (#1792) ; un
+    // programme qui livre la sienne (Cyberpunk 2077, ICU 65) en importe les
+    // symboles C++ versionnés (#1388).
+    if normalized == "icuuc" {
         return true;
     }
     // Runtime MinGW (libstdc++, libgcc, winpthread) : la copie maison ne

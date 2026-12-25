@@ -1270,6 +1270,7 @@ extern "C" {
     ) -> i32;
     pub fn SetStretchBltMode(hdc: Handle, mode: i32) -> i32;
     pub fn TextOutA(hdc: Handle, x: i32, y: i32, text: *const c_char, count: i32) -> i32;
+    pub fn TextOutW(hdc: Handle, x: i32, y: i32, text: *const u16, count: i32) -> i32;
     pub fn GetTextExtentPoint32A(
         hdc: Handle,
         text: *const c_char,
@@ -1661,6 +1662,20 @@ fn lang_index(code: &[u8]) -> Option<u8> {
         Some(b"de") | Some(b"DE") => Some(3),
         _ => None,
     }
+}
+
+/// Relevé d'état de winlux-control propre au compte (#74) : chemin
+/// `Z:\run\winlux\control-<uid>\control.txt` donné par la session dans
+/// `WINLUX_CONTROL_STATUS_PE`, sinon le relevé unique de root (session live).
+/// Le relevé unique appartenait au premier compte connecté : les fenêtres
+/// d'un second compte affichaient son thème et ses réglages.
+pub fn control_status_path(buf: &mut [u8; 160]) -> &core::ffi::CStr {
+    let n = unsafe { GetEnvironmentVariableA(c"WINLUX_CONTROL_STATUS_PE".as_ptr(), buf.as_mut_ptr().cast(), 159) };
+    if n == 0 || n >= 159 {
+        return c"Z:\\run\\winlux\\control.txt";
+    }
+    buf[n as usize] = 0;
+    core::ffi::CStr::from_bytes_until_nul(&buf[..]).unwrap_or(c"Z:\\run\\winlux\\control.txt")
 }
 
 /// Variable `WINLUX_LANG` (fr, en, es, de) : la langue de Winlux, lue avant
