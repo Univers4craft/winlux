@@ -83,6 +83,8 @@ with tempfile.TemporaryDirectory(prefix="recovery-auth.") as temporary:
 # The initramfs around the menu: no way out to a root shell without winlux.debug=1.
 menu = (ROOT / "scripts/winlux-recovery.sh").read_text(encoding="utf-8")
 assert "trap '' INT QUIT TSTP" in menu, "Ctrl+C does not leave the menu"
+assert "5) power_now reboot ;;" in menu and "6) power_now poweroff ;;" in menu, "restart from the chroot"
+assert 'busybox "$1" -f' in menu and "/proc/sysrq-trigger" in menu
 live = (ROOT / "scripts/winlux-live-init.sh").read_text(encoding="utf-8")
 fail = live[live.index("fail() {"):live.index("\n}\n", live.index("fail() {"))]
 assert "winlux.debug=1" in fail and fail.index("winlux.debug=1") < fail.index('exec "$B" sh')

@@ -191,6 +191,19 @@ reset_pc() {
     fi
 }
 
+# Redémarrer / Éteindre (#236) : le menu tourne dans un chroot de l'initramfs,
+# où reboot et poweroff de systemd répondent « Running in chroot, ignoring
+# request » et ne font rien. BusyBox appelle reboot(2) directement ; SysRq en
+# dernier recours.
+power_now() {
+    sync
+    if command -v busybox >/dev/null 2>&1; then busybox "$1" -f; fi
+    "$1" -f 2>/dev/null
+    sleep 2
+    if test "$1" = poweroff; then echo o >/proc/sysrq-trigger; else echo b >/proc/sysrq-trigger; fi 2>/dev/null
+    sleep 5
+}
+
 # Ctrl+C ne quitte pas le menu (#235) : derrière lui, l'initramfs ou l'init
 # reprend la main et il ne doit pas en sortir une console root.
 trap '' INT QUIT TSTP
@@ -219,8 +232,8 @@ while :; do
         3) rescue_terminal ;;
         4) check_filesystem ;;
         7) admin_ok && reset_pc ;;
-        5) sync; reboot -f ;;
-        6) sync; poweroff -f ;;
+        5) power_now reboot ;;
+        6) power_now poweroff ;;
         *) warn "$(t invalid)" ;;
     esac
 done

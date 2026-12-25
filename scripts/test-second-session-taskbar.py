@@ -40,7 +40,7 @@ block = block[:block.index("\nfi\n")]
 ok('winlux-control "align-$alignment"' in block and "TASKBAR_ALIGN" in block,
    "2e session : l'alignement de la barre est appliqué")
 ok(session.index('if test "$primary" != 1 && test -x /usr/bin/winlux-control') >
-   session.index("start panel.log /usr/bin/xfce4-panel"),
+   session.index("start panel.log taskbar"),
    "alignement après le lancement de la barre (xfconf la met à jour en direct)")
 
 # ── 2. État de camille corrigé par winlux-control ───────────────────────────
