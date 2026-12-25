@@ -179,6 +179,16 @@ pub fn teb() -> usize {
     }
 }
 
+/// Fil d'aide de Winlux qui n'exécute pas de code Windows : sous Linux il
+/// hérite de la base GS, donc du TEB, du fil qui l'a créé ; il l'oublie
+/// pour ne pas écrire dans un TEB qui n'est pas le sien, ou déjà libéré
+/// (#611).
+pub fn drop_inherited_teb() {
+    if teb() != 0 {
+        set_gs_base(0);
+    }
+}
+
 pub fn set_last_error(code: u32) {
     let t = teb();
     if t != 0 {
