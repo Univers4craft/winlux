@@ -284,7 +284,7 @@ pub extern "C" fn mainCRTStartup() -> ! {
         //    terminé par « \ » et poignée ouverte, dès le lancement puis
         //    après SetCurrentDirectoryW (runtime msys2 de Git pour Windows).
         let (dos, handle) = peb_curdir();
-        let colon = dos.len > 3 && dos.buf[1] == b':' as u16 && dos.buf[2] == b'\\' as u16;
+        let colon = dos.len >= 3 && dos.buf[1] == b':' as u16 && dos.buf[2] == b'\\' as u16;
         check!(
             colon && dos.slice() == cwd_slash().slice() && handle != 0,
             "PEB : dossier courant au lancement"
