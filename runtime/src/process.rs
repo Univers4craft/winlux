@@ -129,6 +129,33 @@ fn read_gs_base() -> usize {
     base
 }
 
+/// Base de GS lue au noyau pour un fil qui ne l'a pas posée lui-même.
+/// Linux recopie la base de GS du fil parent dans un fil créé par
+/// `std::thread` : ce TEB est celui du parent, pas le sien. Le fil de
+/// travail asynchrone de WinHTTP lançait alors le rappel d'OpenTTD sur le
+/// TEB du fil appelant, puis le libérait en finissant : le fil d'OpenTTD
+/// retrouvait un tableau TLS nul et plantait. Un TEB dont l'identifiant de
+/// fil n'est pas le nôtre est donc ignoré, et GS remis à zéro.
+fn own_inherited_base(base: usize) -> usize {
+    if base == 0 {
+        return 0;
+    }
+    let tid = unsafe { libc::gettid() } as usize;
+    // Seul un TEB encore vivant est lu : celui d'un parent déjà fini est
+    // démappé. Verrou pris ailleurs (signal pendant une mise à jour de la
+    // liste) : la base est rendue telle quelle, comme avant.
+    let Some(threads) = THREAD_TEBS.get().and_then(|m| m.try_lock().ok()) else {
+        return base;
+    };
+    let mine = threads.contains(&base) && unsafe { *((base + TEB_TID) as *const usize) } == tid;
+    drop(threads);
+    if mine {
+        return base;
+    }
+    set_gs_base(0);
+    0
+}
+
 /// Adresse du TEB du thread courant (base de GS, comme la verrait un programme Windows).
 #[inline]
 pub fn teb() -> usize {
@@ -140,7 +167,7 @@ pub fn teb() -> usize {
     // GetLastError, GetCurrentThreadId…).
     match GS_BASE.try_with(|c| c.get()) {
         Ok(usize::MAX) => {
-            let base = read_gs_base();
+            let base = own_inherited_base(read_gs_base());
             let _ = GS_BASE.try_with(|c| c.set(base));
             base
         }
@@ -169,7 +196,7 @@ pub fn last_error() -> u32 {
 #[cfg(test)]
 pub struct TestTeb {
     previous: usize,
-    _bytes: Box<[u8; 4096]>,
+    _bytes: Box<[u8]>,
 }
 #[cfg(test)]
 impl Drop for TestTeb {
@@ -180,7 +207,9 @@ impl Drop for TestTeb {
 #[cfg(test)]
 pub fn test_teb() -> TestTeb {
     let previous = teb();
-    let mut bytes = Box::new([0u8; 4096]);
+    // Taille d'un vrai TEB : les emplacements TLS sont en 0x1480 et le
+    // pointeur d'expansion en 0x1780, au-delà des 4 premiers Kio (#456).
+    let mut bytes = vec![0u8; TEB_SIZE].into_boxed_slice();
     let base = bytes.as_mut_ptr() as usize;
     unsafe {
         *((base + 0x30) as *mut usize) = base;
@@ -732,6 +761,40 @@ fn teb_in_dir(read: impl Fn(usize, &mut [u8]) -> bool, tid: i32) -> Option<usize
 }
 
 #[cfg(test)]
+mod tests_teb_herite {
+    use super::*;
+
+    /// Un fil `std::thread` créé depuis un fil Windows hérite de la base de
+    /// GS de son parent : il ne doit ni voir ce TEB comme le sien, ni le
+    /// libérer en finissant (WinHTTP asynchrone et OpenTTD 15.3).
+    #[test]
+    fn fil_enfant_sans_le_teb_du_parent() {
+        std::thread::spawn(|| {
+            let parent = init_thread();
+            let tls = unsafe { *((parent + TEB_TLS_POINTER) as *const usize) };
+            assert_ne!(tls, 0);
+            let vu = std::thread::spawn(|| {
+                let vu = teb();
+                free_current_teb();
+                vu
+            })
+            .join()
+            .unwrap();
+            assert_eq!(vu, 0, "le fil enfant a pris le TEB du parent");
+            assert_eq!(teb(), parent);
+            assert_eq!(
+                unsafe { *((parent + TEB_TLS_POINTER) as *const usize) },
+                tls
+            );
+            free_current_teb();
+            assert_eq!(teb(), 0);
+        })
+        .join()
+        .unwrap();
+    }
+}
+
+#[cfg(test)]
 mod tests_annuaire_teb {
     use super::*;
 
@@ -777,6 +840,11 @@ mod tests_annuaire_teb {
 pub fn free_current_teb() {
     let t = teb();
     if t == 0 {
+        return;
+    }
+    // Jamais le TEB d'un autre fil : seul son propriétaire le libère.
+    if unsafe { *((t + TEB_TID) as *const usize) } != unsafe { libc::gettid() } as usize {
+        set_gs_base(0);
         return;
     }
     {
@@ -1186,6 +1254,16 @@ fn start(exe: Module) -> u32 {
 /// module principal ; ses dépendances puis elle-même sont initialisées
 /// (rappels TLS, DllMain), puis `UINT Entree(MSIHANDLE)` est appelée.
 pub fn run_dll_export(dll: Module, export: usize, arg: u32) -> ! {
+    let code = call_dll_export(dll, export, &[u64::from(arg)]).unwrap_or(1603);
+    crate::msi::session::save(code);
+    crate::dlls::kernel32::flush_and_exit(code as i32)
+}
+
+/// Initialise les modules chargés (TLS, DllMain) puis appelle `export` avec
+/// `args` (0 à 4 entiers ou pointeurs) sur un thread Windows, et rend sa valeur.
+/// `None` si un DllMain refuse le chargement.
+pub fn call_dll_export(dll: Module, export: usize, args: &[u64]) -> Option<u32> {
+    let args = args.to_vec();
     let h = std::thread::Builder::new()
         .name("win-main".into())
         .stack_size(8 << 20)
@@ -1202,21 +1280,24 @@ pub fn run_dll_export(dll: Module, export: usize, arg: u32) -> ! {
                 if let Some(e) = m.entry() {
                     if call_dllmain(e, m.base, DLL_PROCESS_ATTACH, 0) == 0 {
                         eprintln!("winlux: l'initialisation de {} a échoué", m.name);
-                        return 1603;
+                        return None;
                     }
                 }
             }
             let _ = &dll;
             if crate::wow32::active() {
-                return crate::wow32::call32(export, &[arg]) as u32;
+                let args32: Vec<u32> = args.iter().map(|&a| a as u32).collect();
+                return Some(crate::wow32::call32(export, &args32) as u32);
             }
-            let f: extern "win64" fn(u32) -> u32 = unsafe { std::mem::transmute(export) };
-            f(arg)
+            let a = |i: usize| args.get(i).copied().unwrap_or(0);
+            // Convention x64 : les quatre premiers paramètres en registres,
+            // ceux qu'une fonction ne déclare pas sont ignorés.
+            let f: extern "win64" fn(u64, u64, u64, u64) -> u32 =
+                unsafe { std::mem::transmute(export) };
+            Some(f(a(0), a(1), a(2), a(3)))
         })
         .expect("création du thread principal");
-    let code = h.join().unwrap_or(1603);
-    crate::msi::session::save(code);
-    crate::dlls::kernel32::flush_and_exit(code as i32)
+    h.join().ok().flatten()
 }
 
 /// DllMain d'un module réel, x86 (wow32) ou x64.
