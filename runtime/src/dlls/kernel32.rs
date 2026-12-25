@@ -7496,8 +7496,30 @@ unsafe fn create_process_common(
             args = argv;
         }
     }
+    // Fichier de commandes (.bat, .cmd) : exécuté par le cmd.exe intégré,
+    // avec la ligne `cmd.exe /c ""fichier" arguments"` (#684).
+    let line = if host_path.is_file()
+        && host_path.extension().is_some_and(|e| {
+            let e = e.to_string_lossy().to_ascii_lowercase();
+            e == "bat" || e == "cmd"
+        }) {
+        let win = crate::paths::to_windows(&host_path);
+        // Arguments tels que l'appelant les a écrits, guillemets compris.
+        let (_, raw) = crate::cmd::split_program_word(&line);
+        let raw = raw.trim();
+        let tail = if raw.is_empty() {
+            format!("\"\"{win}\"\"")
+        } else {
+            format!("\"\"{win}\" {raw}\"")
+        };
+        host_path = std::path::PathBuf::from("cmd.exe");
+        args = vec!["/c".to_string(), tail.clone()];
+        format!("C:\\Windows\\system32\\cmd.exe /c {tail}")
+    } else {
+        line
+    };
     // msiexec.exe, reg.exe et regedit.exe intégrés : pas de fichier sur disque.
-    let mut builtin_tool = false;
+    let mut builtin_tool = host_path.as_os_str() == "cmd.exe";
     if !host_path.exists() && crate::msi::is_msiexec(&host_path) {
         // msiexec.exe est intégré au runtime : `winlux msiexec.exe …`.
         host_path = std::path::PathBuf::from("msiexec.exe");

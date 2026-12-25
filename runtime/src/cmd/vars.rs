@@ -490,3 +490,89 @@ fn binary(op: &str, a: i32, b: i32) -> Result<i32, ArithError> {
         _ => return Err(Arith::missing()),
     })
 }
+
+/// Expansion `%…%` d'une ligne de fichier de commandes : `%%` donne `%`,
+/// `%0`…`%9`, `%*` et `%~…N` les paramètres, une variable inconnue devient
+/// vide et un `%` seul disparaît.
+pub fn expand_batch(
+    line: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    param: &dyn Fn(usize, &str) -> String,
+    star: &str,
+) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c != '%' {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        match chars.get(i + 1) {
+            Some('%') => {
+                out.push('%');
+                i += 2;
+            }
+            Some('*') => {
+                out.push_str(star);
+                i += 2;
+            }
+            Some(d) if d.is_ascii_digit() => {
+                out.push_str(&param(*d as usize - '0' as usize, ""));
+                i += 2;
+            }
+            Some('~') => {
+                // `%~dp0` : lettres de modificateurs puis un chiffre.
+                let mut j = i + 2;
+                while j < chars.len() && "fdpnxsatz".contains(chars[j]) {
+                    j += 1;
+                }
+                match chars.get(j) {
+                    Some(d) if d.is_ascii_digit() => {
+                        let mods: String = chars[i + 2..j].iter().collect();
+                        out.push_str(&param(
+                            *d as usize - '0' as usize,
+                            &if mods.is_empty() { "~".into() } else { mods },
+                        ));
+                        i = j + 1;
+                    }
+                    _ => {
+                        // Variable de boucle `%~nx` : gardée pour `for`.
+                        out.push('%');
+                        i += 1;
+                    }
+                }
+            }
+            _ => {
+                let rest: String = chars[i + 1..].iter().collect();
+                match rest.find('%') {
+                    Some(end) if end > 0 => {
+                        let inner = &rest[..end];
+                        let value = match inner.split_once(':') {
+                            Some((name, m)) => lookup(name).and_then(|v| apply_modifier(&v, m)),
+                            None => lookup(inner),
+                        };
+                        out.push_str(&value.unwrap_or_default());
+                        i += 1 + inner.chars().count() + 1;
+                    }
+                    _ => i += 1,
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 32 bits aléatoires (noms de fichiers temporaires).
+pub fn random_u32() -> u32 {
+    let mut b = [0u8; 4];
+    // SAFETY: tampon local de 4 octets.
+    let n = unsafe { libc::getrandom(b.as_mut_ptr().cast(), 4, 0) };
+    if n == 4 {
+        u32::from_le_bytes(b)
+    } else {
+        std::process::id().rotate_left(16) ^ random_15()
+    }
+}
