@@ -32,6 +32,7 @@ CallbackMayRunLong
 CancelIo
 CancelIoEx
 CancelSynchronousIo
+CancelThreadpoolIo
 CancelTimerQueueTimer
 CancelWaitableTimer
 ChangeTimerQueueTimer
@@ -45,6 +46,7 @@ ClosePseudoConsole
 CloseThreadpool
 CloseThreadpoolCleanupGroup
 CloseThreadpoolCleanupGroupMembers
+CloseThreadpoolIo
 CloseThreadpoolTimer
 CloseThreadpoolWait
 CloseThreadpoolWork
@@ -115,6 +117,7 @@ CreateSymbolicLinkW
 CreateThread
 CreateThreadpool
 CreateThreadpoolCleanupGroup
+CreateThreadpoolIo
 CreateThreadpoolTimer
 CreateThreadpoolWait
 CreateThreadpoolWork
@@ -909,6 +912,7 @@ Sleep
 SleepConditionVariableCS
 SleepConditionVariableSRW
 SleepEx
+StartThreadpoolIo
 SubmitThreadpoolWork
 SuspendThread
 SwitchToFiber
@@ -966,6 +970,7 @@ WaitForMultipleObjects
 WaitForMultipleObjectsEx
 WaitForSingleObject
 WaitForSingleObjectEx
+WaitForThreadpoolIoCallbacks
 WaitForThreadpoolTimerCallbacks
 WaitForThreadpoolWaitCallbacks
 WaitForThreadpoolWorkCallbacks
