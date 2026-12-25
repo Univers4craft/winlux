@@ -850,3 +850,190 @@ mod partie6_688 {
         assert!(out.ends_with(">@echo off\nx\n"), "{out}");
     }
 }
+
+/// Partie 7 (#690) : autres commandes.
+mod partie7_690 {
+    use super::super::tools::*;
+    use super::super::*;
+
+    fn outil(name: &str, tail: &str, input: &str) -> (i32, String) {
+        let argv = crate::dlls::kernel32::split_windows_command_line(tail);
+        let mut inp = std::io::Cursor::new(input.as_bytes().to_vec());
+        let mut out = Vec::new();
+        let code = run(name, tail, &argv, &mut inp, &mut out);
+        (code, String::from_utf8_lossy(&out).into_owned())
+    }
+
+    #[test]
+    fn find_sur_l_entree() {
+        let text = "Winlux un\r\nautre\r\nWINLUX deux\r\n";
+        assert_eq!(outil("find", "\"Winlux\"", text), (0, "Winlux un\n".into()));
+        assert_eq!(outil("find", "/i /c \"winlux\"", text), (0, "2\n".into()));
+        assert_eq!(
+            outil("find", "/v /n \"Winlux\"", text),
+            (0, "[2]autre\n[3]WINLUX deux\n".into())
+        );
+        assert_eq!(outil("find", "\"absent\"", text).0, 1);
+        assert_eq!(outil("find", "sans-guillemets", text).0, 2);
+    }
+
+    #[test]
+    fn find_et_findstr_sur_des_fichiers() {
+        let d = std::env::temp_dir().join(format!("winlux-690-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("s")).unwrap();
+        std::fs::write(d.join("a.txt"), "abc\nxyz\naz\n").unwrap();
+        std::fs::write(d.join("s/b.txt"), "zz\nabz\n").unwrap();
+        let a = d.join("a.txt").to_string_lossy().into_owned();
+        let (code, out) = outil("find", &format!("/c \"a\" {a}"), "");
+        assert_eq!(code, 0);
+        assert_eq!(out, format!("\n---------- {}: 2\n", a.to_uppercase()));
+        assert_eq!(outil("find", "\"a\" /nulle/part.txt", "").0, 2);
+        assert_eq!(
+            outil("findstr", &format!("/n /r \"^a.*z$\" {a}"), ""),
+            (0, "3:az\n".into())
+        );
+        let (code, out) = outil("findstr", &format!("/s /m abz {}/*.txt", d.display()), "");
+        assert_eq!(code, 0);
+        assert!(
+            out.trim_end().ends_with("b.txt") && out.lines().count() == 1,
+            "{out}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn expressions_de_findstr() {
+        let m = |p: &str, l: &str| Pattern::regex(p).is_match(l, false, false, false);
+        assert!(m("a.c", "xabcx"));
+        assert!(m("^ab*c$", "ac") && m("^ab*c$", "abbbc") && !m("^ab*c$", "abd"));
+        assert!(m("[0-9][0-9]*", "v12") && !m("[0-9]", "abc"));
+        assert!(m("[^a-z]", "abC") && !m("^[^a-z]*$", "abC"));
+        assert!(m("\\<mot\\>", "un mot ici") && !m("\\<mot\\>", "motif"));
+        assert!(m("a\\.b", "a.b") && !m("a\\.b", "axb"));
+        assert!(Pattern::regex("abc").is_match("xABCx", true, false, false));
+        assert_eq!(
+            outil("findstr", "\"un deux\"", "trois\ndeux\n"),
+            (0, "deux\n".into())
+        );
+        assert_eq!(
+            outil("findstr", "/c:\"un deux\"", "un deux\ndeux\n"),
+            (0, "un deux\n".into())
+        );
+        assert_eq!(
+            outil("findstr", "/x /l abc", "abc\nabcd\n"),
+            (0, "abc\n".into())
+        );
+        assert_eq!(outil("findstr", "/v /b a", "ab\nba\n"), (0, "ba\n".into()));
+    }
+
+    #[test]
+    fn sort_more_et_divers() {
+        assert_eq!(outil("sort", "", "b\nA\nc\n"), (0, "A\nb\nc\n".into()));
+        assert_eq!(outil("sort", "/r", "b\nA\nc\n"), (0, "c\nb\nA\n".into()));
+        assert_eq!(outil("sort", "/+2", "zb\nya\n"), (0, "ya\nzb\n".into()));
+        assert_eq!(outil("more", "", "1\n2\n"), (0, "1\n2\n".into()));
+        assert_eq!(
+            outil("chcp", "65001", ""),
+            (0, "Page de codes active : 65001\n".into())
+        );
+        assert_eq!(outil("chcp", "abc", "").0, 1);
+        let (code, out) = outil("whoami", "", "");
+        assert!(code == 0 && out.contains('\\'), "{out}");
+        assert_eq!(outil("choice", "/c abc /n", "c"), (3, "C\n".into()));
+        assert_eq!(
+            outil("choice", "/m Continuer", "x\nn"),
+            (2, "Continuer [Y,N]?N\n".into())
+        );
+        assert_eq!(outil("choice", "/c ab /t 0 /d b", "").0, 2);
+        assert_eq!(outil("choice", "/t 3", "").0, 255);
+        assert_eq!(outil("timeout", "/t 100000", "").0, 1);
+        assert_eq!(
+            tool_name(std::path::Path::new("C:\\Windows\\System32\\MORE.COM")),
+            Some("more")
+        );
+        assert_eq!(
+            tool_name(std::path::Path::new("findstr.exe")),
+            Some("findstr")
+        );
+        assert_eq!(tool_name(std::path::Path::new("cmd.exe")), None);
+    }
+
+    #[test]
+    fn where_et_resolution() {
+        let (code, out) = outil("where", "sh", "");
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.lines().any(|l| l.to_lowercase().ends_with("\\sh")),
+            "{out}"
+        );
+        assert_eq!(outil("where", "/q pas-un-programme-690", "").0, 1);
+        // find et sort de Linux ne passent pas avant ceux de Winlux.
+        assert!(matches!(resolve("find"), Some(Launch::Builtin("find.exe"))));
+        assert!(matches!(
+            resolve("SORT.EXE"),
+            Some(Launch::Builtin("sort.exe"))
+        ));
+        assert!(matches!(resolve("more"), Some(Launch::Builtin("more.com"))));
+    }
+
+    #[test]
+    fn commandes_internes_de_la_partie_7() {
+        let d = std::env::temp_dir().join(format!("winlux-690-int-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("cible.txt"), "c").unwrap();
+        let _serie = crate::cmd::tests::serie();
+        let mut sh = Shell::new(true);
+        let run = |sh: &mut Shell, line: &str| -> (i32, String) {
+            let mut out = Vec::new();
+            let _ = sh.run_line(line, &mut out);
+            (sh.errorlevel, String::from_utf8_lossy(&out).into_owned())
+        };
+        let (code, out) = run(
+            &mut sh,
+            &format!("mklink {0}/lien.txt cible.txt", d.display()),
+        );
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(std::fs::read_to_string(d.join("lien.txt")).unwrap(), "c");
+        assert_eq!(
+            run(
+                &mut sh,
+                &format!("mklink {0}/lien.txt cible.txt", d.display())
+            )
+            .0,
+            1
+        );
+        assert_eq!(
+            run(
+                &mut sh,
+                &format!("mklink /h {0}/dur.txt {0}/cible.txt", d.display())
+            )
+            .0,
+            0
+        );
+        let (code, out) = run(&mut sh, "time /t");
+        assert!(
+            code == 0 && out.trim().len() == 5 && out.contains(':'),
+            "{out}"
+        );
+        assert_eq!(run(&mut sh, "date /t").0, 0);
+        assert_eq!(run(&mut sh, "date 01/01/2000").0, 1);
+        assert_eq!(run(&mut sh, "color 0a").0, 0);
+        assert_eq!(run(&mut sh, "color 00").0, 1);
+        assert_eq!(run(&mut sh, "verify on").0, 0);
+        assert_eq!(run(&mut sh, "start /wait /b sh -c \"exit 4\"").0, 4);
+        assert_eq!(
+            run(
+                &mut sh,
+                &format!(
+                    "start \"titre\" /d {} /wait sh -c \"test -f cible.txt\"",
+                    d.display()
+                )
+            )
+            .0,
+            0
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

@@ -7535,15 +7535,18 @@ unsafe fn create_process_common(
     };
     // msiexec.exe, reg.exe et regedit.exe intégrés : pas de fichier sur disque.
     let mut builtin_tool = host_path.as_os_str() == "cmd.exe";
-    if !host_path.exists() && crate::msi::is_msiexec(&host_path) {
+    if (!host_path.exists() || crate::paths::is_program_stub(&host_path))
+        && crate::msi::is_msiexec(&host_path)
+    {
         // msiexec.exe est intégré au runtime : `winlux msiexec.exe …`.
         host_path = std::path::PathBuf::from("msiexec.exe");
         builtin_tool = true;
     }
-    if !host_path.exists()
+    if (!host_path.exists() || crate::paths::is_program_stub(&host_path))
         && (crate::registry::cli::is_reg(&host_path)
             || crate::registry::cli::is_regedit(&host_path)
-            || crate::cmd::is_cmd(&host_path))
+            || crate::cmd::is_cmd(&host_path)
+            || crate::cmd::tools::tool_name(&host_path).is_some())
     {
         // reg.exe, regedit.exe et cmd.exe sont intégrés au runtime eux aussi.
         let name = host_path
