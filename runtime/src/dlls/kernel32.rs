@@ -106,7 +106,13 @@ impl PageMap {
 /// PE mappings belong to the loader, but must be visible to the Windows VM APIs.
 pub(crate) fn register_image(base: usize, protection: Vec<u32>) {
     let pages = protection.len();
-    allocs().insert(
+    let mut maps = allocs();
+    // Une image déchargée sans être retirée laisserait une entrée qui
+    // recouvre celle-ci : VirtualQuery et VirtualProtect la trouveraient
+    // d'abord (GIMP, relocations MinGW refusées).
+    let end = base + pages * 4096;
+    maps.retain(|&b, r| b + r.size <= base || b >= end);
+    maps.insert(
         base,
         VmRegion {
             size: pages * 4096,
@@ -116,6 +122,16 @@ pub(crate) fn register_image(base: usize, protection: Vec<u32>) {
         },
     );
 }
+/// Image déchargée (FreeLibrary, liaison ratée) : ses pages ne sont plus
+/// visibles de VirtualQuery et VirtualProtect. Ne touche qu'une entrée
+/// d'image, jamais une réservation de VirtualAlloc.
+pub(crate) fn unregister_image(base: usize) {
+    let mut maps = allocs();
+    if maps.get(&base).is_some_and(|r| r.kind == 0x1000000) {
+        maps.remove(&base);
+    }
+}
+
 static ALLOCS: OnceLock<Mutex<HashMap<usize, VmRegion>>> = OnceLock::new();
 
 /// Table des réservations VirtualAlloc, verrouillée : le thread qui la
@@ -4542,6 +4558,23 @@ unsafe fn lfh_free(p: *mut c_void, size: usize) {
 #[cfg(test)]
 mod tests_diagnostic_tas {
 
+    /// Une image déchargée ne laisse pas d'entrée périmée : GIMP chargeait
+    /// une DLL dans la place d'une autre, et VirtualProtect suivait
+    /// l'ancienne taille jusque dans un trou (ENOMEM).
+    #[test]
+    fn image_dechargee_retiree_de_la_table() {
+        let a = 0x7e10_0000_0000usize;
+        super::register_image(a, vec![0x20; 0x1c4]);
+        super::register_image(a + 0xe0000, vec![0x02; 4]);
+        {
+            let maps = super::allocs();
+            assert!(!maps.contains_key(&a), "entrée recouverte retirée");
+            assert_eq!(maps.get(&(a + 0xe0000)).map(|r| r.size), Some(0x4000));
+        }
+        super::unregister_image(a + 0xe0000);
+        assert!(!super::allocs().contains_key(&(a + 0xe0000)));
+    }
+
     /// VirtualProtect(PAGE_EXECUTE_READWRITE) sur un bloc du tas, comme le
     /// pont UNO de LibreOffice pour ses trampolines : le code devient
     /// exécutable ; ôter l'écriture d'une page du tas reste refusé.
@@ -4946,6 +4979,7 @@ pub unsafe extern "win64" fn virtual_alloc(
     const MEM_WRITE_WATCH: u32 = 0x20_0000;
     const PAGE: usize = 4096;
     const GRANULARITY: usize = 65536;
+    let prot = sans_drapeau_cfg(prot);
     // MEM_WRITE_WATCH : seulement avec MEM_RESERVE, comme Windows (#965).
     let watch = _kind & MEM_WRITE_WATCH != 0;
     if watch && _kind & MEM_RESERVE == 0 {
@@ -5211,6 +5245,14 @@ pub unsafe extern "win64" fn virtual_free(addr: *mut c_void, size: usize, kind: 
 /// de base ; PAGE_GUARD ne s'applique pas à PAGE_NOACCESS.
 const PAGE_GUARD: u32 = 0x100;
 const PAGE_MODIFIERS: u32 = 0x100 | 0x200 | 0x400;
+/// PAGE_TARGETS_INVALID (VirtualAlloc) et PAGE_TARGETS_NO_UPDATE
+/// (VirtualProtect), même valeur : modificateurs de Control Flow Guard que
+/// V8 pose sur son espace de code (#421). Windows les accepte ; Winlux
+/// n'émule pas CFG, le drapeau est donc retiré avant tout le reste.
+const PAGE_TARGETS: u32 = 0x4000_0000;
+fn sans_drapeau_cfg(p: u32) -> u32 {
+    p & !PAGE_TARGETS
+}
 fn valid_win_prot(p: u32) -> bool {
     p & !(0xFF | PAGE_MODIFIERS) == 0
         && matches!(
@@ -5242,6 +5284,7 @@ pub unsafe extern "win64" fn virtual_protect(
     old: *mut u32,
 ) -> i32 {
     const PAGE: usize = 4096;
+    let prot = sans_drapeau_cfg(prot);
     if addr.is_null() || size == 0 || old.is_null() || !valid_win_prot(prot) {
         crate::process::set_last_error(87);
         return 0;
@@ -7343,9 +7386,10 @@ unsafe fn create_process_common(
     }
     if !host_path.exists()
         && (crate::registry::cli::is_reg(&host_path)
-            || crate::registry::cli::is_regedit(&host_path))
+            || crate::registry::cli::is_regedit(&host_path)
+            || crate::cmd::is_cmd(&host_path))
     {
-        // reg.exe et regedit.exe sont intégrés au runtime eux aussi.
+        // reg.exe, regedit.exe et cmd.exe sont intégrés au runtime eux aussi.
         let name = host_path
             .file_name()
             .map(|n| n.to_string_lossy().to_lowercase())
@@ -15363,6 +15407,31 @@ mod audit_tests {
         );
         assert_eq!(none, 0);
         assert_eq!(crate::process::last_error(), 6);
+    }
+
+    /// Engagement et protection avec le modificateur CFG 0x40000000, comme
+    /// V8 sur son espace de code (#421) : accepté, et la protection gardée
+    /// est celle de base.
+    #[test]
+    fn drapeau_cfg_accepte_par_virtual_alloc_et_virtual_protect() {
+        init();
+        crate::process::init_thread();
+        unsafe {
+            let base = virtual_alloc(std::ptr::null_mut(), 0x40000, 0x2000, 0x01);
+            assert!(!base.is_null());
+            let p = (base as usize + 0x3000) as *mut c_void;
+            let r = virtual_alloc(p, 0x3c000 - 0x3000, 0x1000, 0x4000_0040);
+            assert_eq!(r, p, "erreur {}", crate::process::last_error());
+            let mut ancien = 0u32;
+            assert_ne!(virtual_protect(p, 0x1000, 0x4000_0020, &mut ancien), 0);
+            assert_eq!(ancien, 0x40);
+            assert_ne!(virtual_protect(p, 0x1000, 0x04, &mut ancien), 0);
+            assert_eq!(ancien, 0x20);
+            // Un drapeau inconnu reste refusé.
+            assert!(virtual_alloc(p, 0x1000, 0x1000, 0x1000_0004).is_null());
+            assert_eq!(crate::process::last_error(), 87);
+            assert_ne!(virtual_free(base, 0, 0x8000), 0);
+        }
     }
 
     /// Mémoire résidente du processus, en kio (VmRSS).
