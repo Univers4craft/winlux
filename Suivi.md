@@ -66,6 +66,7 @@
 - [ ] **Centre de réglages rapides plus complet** (#12) : réseau, volume, batterie, luminosité et « Ethernet virtuel » livrés ; reste un vrai panneau (tuiles et curseurs, Windows+A) à la place de la liste de boutons.
 
 
+- [x] Restore points survive a power cut (#223): `winlux-restore create` builds the point in a hidden folder and renames it after `sync`; `list`/`status` skip incomplete points and `restore` refuses them, and any point with an empty account file. Found in the VM stress run: power cut right after an update started left a listed point with empty `/etc/passwd` and `/etc/shadow`. Test: `scripts/test-restore-point.py`.
 - [x] `/root` is private again (#228): the image created it 0755 with `mkdir -p`, so every account could list root's files. The build sets 0700 and `BASE_MODES` (version 4) fixes installed systems at the next boot after the update. Found in the VM stress run (security part). Test: `scripts/test-su-sudo.py`.
 - [x] Own wording for the administrator permission window (#226): `winlux-uac` no longer reuses the sentences and the feature name of the Windows prompt (AGENTS.md, clean room, "Texts"); new French source and en/es/de translations, buttons "Autoriser"/"Refuser". Test: `scripts/test-uac.py`.
 - [x] A rollback the person asked for is no longer reported as a desktop failure (#231): after `winlux-update --rollback`, the listing and the Update page said the version was removed because "the desktop did not start". The rollback reason (`manual`) now picks its own wording, in four languages. Test: `scripts/test-update-guard.py`.
