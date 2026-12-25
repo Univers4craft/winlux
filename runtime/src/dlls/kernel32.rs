@@ -106,7 +106,13 @@ impl PageMap {
 /// PE mappings belong to the loader, but must be visible to the Windows VM APIs.
 pub(crate) fn register_image(base: usize, protection: Vec<u32>) {
     let pages = protection.len();
-    allocs().insert(
+    let mut maps = allocs();
+    // Une image déchargée sans être retirée laisserait une entrée qui
+    // recouvre celle-ci : VirtualQuery et VirtualProtect la trouveraient
+    // d'abord (GIMP, relocations MinGW refusées).
+    let end = base + pages * 4096;
+    maps.retain(|&b, r| b + r.size <= base || b >= end);
+    maps.insert(
         base,
         VmRegion {
             size: pages * 4096,
@@ -116,6 +122,16 @@ pub(crate) fn register_image(base: usize, protection: Vec<u32>) {
         },
     );
 }
+/// Image déchargée (FreeLibrary, liaison ratée) : ses pages ne sont plus
+/// visibles de VirtualQuery et VirtualProtect. Ne touche qu'une entrée
+/// d'image, jamais une réservation de VirtualAlloc.
+pub(crate) fn unregister_image(base: usize) {
+    let mut maps = allocs();
+    if maps.get(&base).is_some_and(|r| r.kind == 0x1000000) {
+        maps.remove(&base);
+    }
+}
+
 static ALLOCS: OnceLock<Mutex<HashMap<usize, VmRegion>>> = OnceLock::new();
 
 /// Table des réservations VirtualAlloc, verrouillée : le thread qui la
@@ -511,6 +527,10 @@ pub(crate) struct ThreadObject {
     /// Fil d'un autre processus ouvert par OpenThread (#2024) : PID Linux
     /// de ce processus, 0 pour un fil d'ici.
     pub(crate) foreign_pid: AtomicI32,
+    /// Fil d'un autre processus : son starttime (champ 22 de
+    /// /proc/<pid>/task/<tid>/stat) lu à l'ouverture, revérifié à chaque
+    /// appel pour qu'un tid réattribué ne soit jamais visé (#3320).
+    pub(crate) foreign_start: std::sync::atomic::AtomicU64,
 }
 
 impl ThreadObject {
@@ -531,6 +551,7 @@ impl ThreadObject {
             slot: super::thread_ctl::SuspendSlot::new(),
             rust_id: OnceLock::new(),
             foreign_pid: AtomicI32::new(0),
+            foreign_start: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -1503,6 +1524,9 @@ pub(crate) struct PendingIo {
     h: usize,
     overlapped: usize,
     op: Arc<IoOperation>,
+    /// Port lié à `h` au début de l'opération : son paquet y arrive même si
+    /// le handle est fermé entre-temps, comme sous Windows.
+    completion: Option<(Arc<CompletionPort>, usize)>,
 }
 
 /// Début d'une E/S asynchrone sur `h` : `Internal` = STATUS_PENDING et
@@ -1538,7 +1562,15 @@ pub(crate) unsafe fn begin_overlapped(h: usize, overlapped: usize) -> Option<Pen
     if event != 0 {
         let _ = reset_event(event);
     }
-    Some(PendingIo { h, overlapped, op })
+    let completion = lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+        .get(&h)
+        .cloned();
+    Some(PendingIo {
+        h,
+        overlapped,
+        op,
+        completion,
+    })
 }
 
 impl PendingIo {
@@ -1560,7 +1592,14 @@ impl PendingIo {
             );
         }
         self.op.note_result(bytes, error);
-        signal_overlapped(self.h, self.overlapped, bytes, error, Some(&self.op));
+        signal_overlapped_to(
+            self.h,
+            self.overlapped,
+            bytes,
+            error,
+            Some(&self.op),
+            self.completion,
+        );
     }
     /// Le fil n'a pas pu partir : l'opération est oubliée.
     pub(crate) fn abandon(self) {
@@ -1595,6 +1634,19 @@ fn signal_overlapped(
     error: u32,
     op: Option<&IoOperation>,
 ) {
+    signal_overlapped_to(h, overlapped, bytes, error, op, None)
+}
+
+/// Comme `signal_overlapped`, le port pouvant être celui relevé au début de
+/// l'opération (`completion`) plutôt que celui lié à `h` maintenant.
+fn signal_overlapped_to(
+    h: usize,
+    overlapped: usize,
+    bytes: u32,
+    error: u32,
+    op: Option<&IoOperation>,
+    completion: Option<(Arc<CompletionPort>, usize)>,
+) {
     unsafe {
         let raw = ov_event(overlapped);
         if raw & !1 != 0 {
@@ -1609,9 +1661,11 @@ fn signal_overlapped(
             return;
         }
     }
-    let completion = lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
-        .get(&h)
-        .cloned();
+    let completion = completion.or_else(|| {
+        lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+            .get(&h)
+            .cloned()
+    });
     if let Some((port, key)) = completion {
         post_iocp(
             &port,
@@ -1622,6 +1676,16 @@ fn signal_overlapped(
                 error,
             },
         );
+    }
+}
+
+/// Marque annulées les E/S avec OVERLAPPED encore en cours sur `h`.
+fn cancel_pending_io_of(h: usize) {
+    let ops = lock(IO_OPERATIONS.get_or_init(|| Mutex::new(HashMap::new())));
+    for op in ops.values() {
+        if op.file_handle == h && !lock(&op.state).done {
+            op.cancelled.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -3811,6 +3875,7 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
         if by_ordinal {
             let symbol = format!("#{}", name as usize);
             if let Some(a) = crate::dlls::lookup(dll, &symbol) {
+                crate::thunks::api_trace_lookup(dll, &symbol, true);
                 return crate::thunks::api_export(dll, &symbol, a);
             }
             crate::thunks::api_trace_missing(dll, &symbol);
@@ -3826,7 +3891,10 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
             crate::dlls::lookup(dll, &symbol)
         };
         return match found {
-            Some(a) => crate::thunks::api_export(dll, &symbol, a),
+            Some(a) => {
+                crate::thunks::api_trace_lookup(dll, &symbol, true);
+                crate::thunks::api_export(dll, &symbol, a)
+            }
             None => {
                 crate::trace!("GetProcAddress: {dll}!{symbol} non disponible");
                 crate::thunks::api_trace_missing(dll, &symbol);
@@ -3842,11 +3910,20 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
         crate::process::set_last_error(6);
         return 0;
     };
+    let symbol = if by_ordinal {
+        format!("#{}", name as usize)
+    } else {
+        crate::dlls::cstr(name)
+    };
     let found = if by_ordinal {
         crate::loader::export_by_ordinal(&m, name as usize as u32)
     } else {
-        crate::loader::export_by_name(&m, &crate::dlls::cstr(name))
+        crate::loader::export_by_name(&m, &symbol)
     };
+    // Avec WINLUX_APITRACE : le nom demandé à une DLL du programme (pas
+    // seulement aux DLL intégrées), pour savoir ce qu'un module attend
+    // d'une autre (#653 : conpty.node et le conpty.dll de VSCodium).
+    crate::thunks::api_trace_lookup(&m.name, &symbol, found.is_some());
     found.unwrap_or_else(|| {
         crate::process::set_last_error(127);
         0
@@ -4199,7 +4276,9 @@ pub unsafe extern "win64" fn load_library_ex_w(name: *const u16, file: usize, fl
             return 0;
         }
     };
-    load_library_ex_a(name.as_ptr().cast(), file, flags)
+    let h = load_library_ex_a(name.as_ptr().cast(), file, flags);
+    crate::thunks::api_trace_load(&name.to_string_lossy(), flags, h);
+    h
 }
 pub extern "win64" fn free_library(module: usize) -> i32 {
     if module & crate::loader::DATA_HANDLE_BITS != 0 {
@@ -4503,6 +4582,23 @@ unsafe fn lfh_free(p: *mut c_void, size: usize) {
 }
 #[cfg(test)]
 mod tests_diagnostic_tas {
+
+    /// Une image déchargée ne laisse pas d'entrée périmée : GIMP chargeait
+    /// une DLL dans la place d'une autre, et VirtualProtect suivait
+    /// l'ancienne taille jusque dans un trou (ENOMEM).
+    #[test]
+    fn image_dechargee_retiree_de_la_table() {
+        let a = 0x7e10_0000_0000usize;
+        super::register_image(a, vec![0x20; 0x1c4]);
+        super::register_image(a + 0xe0000, vec![0x02; 4]);
+        {
+            let maps = super::allocs();
+            assert!(!maps.contains_key(&a), "entrée recouverte retirée");
+            assert_eq!(maps.get(&(a + 0xe0000)).map(|r| r.size), Some(0x4000));
+        }
+        super::unregister_image(a + 0xe0000);
+        assert!(!super::allocs().contains_key(&(a + 0xe0000)));
+    }
 
     /// VirtualProtect(PAGE_EXECUTE_READWRITE) sur un bloc du tas, comme le
     /// pont UNO de LibreOffice pour ses trampolines : le code devient
@@ -4908,6 +5004,7 @@ pub unsafe extern "win64" fn virtual_alloc(
     const MEM_WRITE_WATCH: u32 = 0x20_0000;
     const PAGE: usize = 4096;
     const GRANULARITY: usize = 65536;
+    let prot = sans_drapeau_cfg(prot);
     // MEM_WRITE_WATCH : seulement avec MEM_RESERVE, comme Windows (#965).
     let watch = _kind & MEM_WRITE_WATCH != 0;
     if watch && _kind & MEM_RESERVE == 0 {
@@ -5173,6 +5270,14 @@ pub unsafe extern "win64" fn virtual_free(addr: *mut c_void, size: usize, kind: 
 /// de base ; PAGE_GUARD ne s'applique pas à PAGE_NOACCESS.
 const PAGE_GUARD: u32 = 0x100;
 const PAGE_MODIFIERS: u32 = 0x100 | 0x200 | 0x400;
+/// PAGE_TARGETS_INVALID (VirtualAlloc) et PAGE_TARGETS_NO_UPDATE
+/// (VirtualProtect), même valeur : modificateurs de Control Flow Guard que
+/// V8 pose sur son espace de code (#421). Windows les accepte ; Winlux
+/// n'émule pas CFG, le drapeau est donc retiré avant tout le reste.
+const PAGE_TARGETS: u32 = 0x4000_0000;
+fn sans_drapeau_cfg(p: u32) -> u32 {
+    p & !PAGE_TARGETS
+}
 fn valid_win_prot(p: u32) -> bool {
     p & !(0xFF | PAGE_MODIFIERS) == 0
         && matches!(
@@ -5204,6 +5309,7 @@ pub unsafe extern "win64" fn virtual_protect(
     old: *mut u32,
 ) -> i32 {
     const PAGE: usize = 4096;
+    let prot = sans_drapeau_cfg(prot);
     if addr.is_null() || size == 0 || old.is_null() || !valid_win_prot(prot) {
         crate::process::set_last_error(87);
         return 0;
@@ -6689,9 +6795,10 @@ pub extern "win64" fn suspend_thread(h: usize) -> u32 {
         return u32::MAX;
     };
     if t.is_foreign() {
-        // Fil d'un autre processus (#2024) : refus net, jamais un faux succès.
-        crate::process::set_last_error(5);
-        return u32::MAX;
+        // Fil d'un autre processus (#2024, #3320) : accepté sans rien faire
+        // seulement si son processus est déjà arrêté (NtSuspendProcess,
+        // comme crashpad avant son instantané) ; sinon refus net.
+        return foreign_suspend_count(&t);
     }
     {
         let mut s = lock(&t.state);
@@ -6733,9 +6840,9 @@ pub unsafe extern "win64" fn get_thread_context(h: usize, ctx: *mut u8) -> i32 {
         return 0;
     };
     if t.is_foreign() {
-        // Registres d'un fil d'un autre processus : pas lus d'ici (#2024).
-        crate::process::set_last_error(5);
-        return 0;
+        // Fil d'un autre processus (#3320) : Rip et Rsp seulement, lus dans
+        // /proc par le processus appelant, sous le contrôle ptrace du noyau.
+        return foreign_get_context(&t, ctx);
     }
     if is_current(&t) {
         super::thread_ctl::get_own_context(ctx);
@@ -6816,9 +6923,12 @@ pub extern "win64" fn open_thread(_access: u32, inherit: i32, tid: u32) -> usize
 /// absent de /proc/<pid>/task).
 fn open_foreign_thread(tid: i32) -> Option<Arc<ThreadObject>> {
     let pid = foreign_thread_pid(tid)?;
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat")).ok()?;
+    let (_, start) = thread_stat_state_start(&stat)?;
     let t = ThreadObject::new(false);
     t.os_tid.store(tid, Ordering::Release);
     t.foreign_pid.store(pid, Ordering::Release);
+    t.foreign_start.store(start, Ordering::Release);
     lock(&t.state).win_tid = tid as u32;
     Some(Arc::new(t))
 }
@@ -6856,6 +6966,116 @@ fn foreign_thread_owner(status: &str, my_uid: u32, my_pid: i32) -> Option<i32> {
     let pid = field("Tgid:")? as i32;
     let uid = field("Uid:")?;
     (uid == my_uid && pid != my_pid).then_some(pid)
+}
+
+/// État (champ 3) et starttime (champ 22) d'une ligne de
+/// /proc/<pid>/task/<tid>/stat ; le nom (champ 2) peut contenir espaces et
+/// parenthèses, d'où la lecture après la dernière « ) » (proc(5)).
+fn thread_stat_state_start(stat: &str) -> Option<(char, u64)> {
+    let rest = &stat[stat.rfind(')')? + 1..];
+    let mut fields = rest.split_whitespace();
+    let state = fields.next()?.chars().next()?;
+    // Après l'état (champ 3), le starttime est le 19e champ suivant.
+    let start = fields.nth(18)?.parse().ok()?;
+    Some((state, start))
+}
+
+/// Pointeur de pile et d'instruction d'un fil, d'après
+/// /proc/<pid>/task/<tid>/syscall (proc(5)) : « nr a1 … a6 sp pc » dans un
+/// appel système, « -1 sp pc » bloqué hors appel, « running » s'il tourne
+/// (rien alors).
+fn syscall_sp_pc(text: &str) -> Option<(u64, u64)> {
+    let fields: Vec<&str> = text.split_whitespace().collect();
+    if fields.len() < 3 {
+        return None;
+    }
+    let hex = |f: &str| u64::from_str_radix(f.strip_prefix("0x")?, 16).ok();
+    Some((
+        hex(fields[fields.len() - 2])?,
+        hex(fields[fields.len() - 1])?,
+    ))
+}
+
+/// Garde-fou de #3320, refait à chaque appel : l'état du fil si son status
+/// et sa ligne stat disent toujours le même compte réel (`my_uid`), le même
+/// processus (`pid`, jamais le courant) et le même starttime qu'à
+/// l'ouverture. Un tid réattribué à un autre processus est refusé.
+fn foreign_thread_still_same(
+    status: &str,
+    stat: &str,
+    my_uid: u32,
+    my_pid: i32,
+    pid: i32,
+    start: u64,
+) -> Option<char> {
+    let owner = foreign_thread_owner(status, my_uid, my_pid)?;
+    let (state, now_start) = thread_stat_state_start(stat)?;
+    (owner == pid && now_start == start).then_some(state)
+}
+
+impl ThreadObject {
+    /// État actuel d'un fil d'un autre processus, s'il est toujours celui
+    /// ouvert par OpenThread (#3320). Lu par le processus appelant, avec
+    /// ses propres droits.
+    fn foreign_state(&self) -> Option<char> {
+        let pid = self.foreign_pid.load(Ordering::Acquire);
+        let tid = self.os_tid.load(Ordering::Acquire);
+        if pid == 0 || tid <= 0 {
+            return None;
+        }
+        let status = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/status")).ok()?;
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat")).ok()?;
+        foreign_thread_still_same(
+            &status,
+            &stat,
+            unsafe { libc::getuid() },
+            std::process::id() as i32,
+            pid,
+            self.foreign_start.load(Ordering::Acquire),
+        )
+    }
+}
+
+/// SuspendThread et ResumeThread sur un fil d'un autre processus (#3320) :
+/// 1 (« suspendu par la suspension du processus ») et rien d'autre, ni
+/// signal ni compteur, seulement si ce fil est arrêté (état T) ; sinon
+/// ERROR_ACCESS_DENIED. Crashpad suspend le processus planté avant de
+/// lire ses fils et écarte tout fil dont SuspendThread échoue.
+fn foreign_suspend_count(t: &ThreadObject) -> u32 {
+    if t.foreign_state() == Some('T') {
+        1
+    } else {
+        crate::process::set_last_error(5);
+        u32::MAX
+    }
+}
+
+/// GetThreadContext sur un fil d'un autre processus (#3320) : Rip et Rsp
+/// de /proc/<pid>/task/<tid>/syscall, que le noyau ne laisse lire qu'à un
+/// appelant autorisé à s'y attacher (ptrace, Yama). ContextFlags ne vaut
+/// que CONTEXT_AMD64 : SegCs, SegSs et EFlags ne sont pas connus, donc
+/// CONTEXT_CONTROL n'est pas annoncé ; le reste du CONTEXT est laissé tel
+/// que l'appelant l'a passé.
+unsafe fn foreign_get_context(t: &ThreadObject, ctx: *mut u8) -> i32 {
+    const CONTEXT_AMD64: u32 = 0x0010_0000;
+    let pid = t.foreign_pid.load(Ordering::Acquire);
+    let tid = t.os_tid.load(Ordering::Acquire);
+    let read = || {
+        t.foreign_state()?;
+        let text = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/syscall")).ok()?;
+        let regs = syscall_sp_pc(&text)?;
+        // Revérifié après la lecture : le fil lu est toujours celui ouvert.
+        t.foreign_state()?;
+        Some(regs)
+    };
+    let Some((sp, pc)) = read() else {
+        crate::process::set_last_error(5);
+        return 0;
+    };
+    (ctx.add(0x30) as *mut u32).write_unaligned(CONTEXT_AMD64);
+    (ctx.add(0x98) as *mut u64).write_unaligned(sp);
+    (ctx.add(0xF8) as *mut u64).write_unaligned(pc);
+    1
 }
 
 impl ThreadObject {
@@ -7296,18 +7516,44 @@ unsafe fn create_process_common(
             args = argv;
         }
     }
+    // Fichier de commandes (.bat, .cmd) : exécuté par le cmd.exe intégré,
+    // avec la ligne `cmd.exe /c ""fichier" arguments"` (#684).
+    let line = if host_path.is_file()
+        && host_path.extension().is_some_and(|e| {
+            let e = e.to_string_lossy().to_ascii_lowercase();
+            e == "bat" || e == "cmd"
+        }) {
+        let win = crate::paths::to_windows(&host_path);
+        // Arguments tels que l'appelant les a écrits, guillemets compris.
+        let (_, raw) = crate::cmd::split_program_word(&line);
+        let raw = raw.trim();
+        let tail = if raw.is_empty() {
+            format!("\"\"{win}\"\"")
+        } else {
+            format!("\"\"{win}\" {raw}\"")
+        };
+        host_path = std::path::PathBuf::from("cmd.exe");
+        args = vec!["/c".to_string(), tail.clone()];
+        format!("C:\\Windows\\system32\\cmd.exe /c {tail}")
+    } else {
+        line
+    };
     // msiexec.exe, reg.exe et regedit.exe intégrés : pas de fichier sur disque.
-    let mut builtin_tool = false;
-    if !host_path.exists() && crate::msi::is_msiexec(&host_path) {
+    let mut builtin_tool = host_path.as_os_str() == "cmd.exe";
+    if (!host_path.exists() || crate::paths::is_program_stub(&host_path))
+        && crate::msi::is_msiexec(&host_path)
+    {
         // msiexec.exe est intégré au runtime : `winlux msiexec.exe …`.
         host_path = std::path::PathBuf::from("msiexec.exe");
         builtin_tool = true;
     }
-    if !host_path.exists()
+    if (!host_path.exists() || crate::paths::is_program_stub(&host_path))
         && (crate::registry::cli::is_reg(&host_path)
-            || crate::registry::cli::is_regedit(&host_path))
+            || crate::registry::cli::is_regedit(&host_path)
+            || crate::cmd::is_cmd(&host_path)
+            || crate::cmd::tools::tool_name(&host_path).is_some())
     {
-        // reg.exe et regedit.exe sont intégrés au runtime eux aussi.
+        // reg.exe, regedit.exe et cmd.exe sont intégrés au runtime eux aussi.
         let name = host_path
             .file_name()
             .map(|n| n.to_string_lossy().to_lowercase())
@@ -7493,12 +7739,7 @@ unsafe fn create_process_common(
     cmd.env_remove(crate::dlls::inherit::ENV);
     cmd.env_remove(crate::process::SUSPENDED_ENV);
     cmd.env_remove(crate::loader::SAME_BASE_ENV);
-    // Seul le processus créé par le gestionnaire de services est le service :
-    // ce qu'il lance est un processus ordinaire, qui pose ses propres
-    // questions d'autorisation et que service_process ne doit pas prendre
-    // pour le service (#3385). Avec un bloc d'environnement,
-    // linux_plumbing_env l'écartait déjà ; sans bloc, l'enfant en héritait.
-    cmd.env_remove("WINLUX_SERVICE_NAME");
+    forget_parent_identity(&mut cmd);
     if let Some(b) = same_base.as_ref() {
         cmd.env(crate::loader::SAME_BASE_ENV, b);
     }
@@ -7642,6 +7883,20 @@ unsafe fn create_process_common(
     );
     1
 }
+/// Ce qui désigne le processus lui-même et ne passe pas à ses enfants :
+/// - WINLUX_SERVICE_NAME : seul le processus créé par le gestionnaire de
+///   services est le service ; ce qu'il lance pose ses propres questions
+///   d'autorisation et service_process ne doit pas le prendre pour le
+///   service (#3385) ;
+/// - WINLUX_SHELL_APP : le mode de l'application intégrée (Explorateur,
+///   Store…) ; une image ouverte depuis l'Explorateur portait sinon sa
+///   classe de fenêtre, son icône et son nom dans le Gestionnaire des
+///   tâches (#89). winlux-shell-app le pose lui-même pour chaque mode.
+pub(crate) fn forget_parent_identity(cmd: &mut Command) {
+    cmd.env_remove("WINLUX_SERVICE_NAME");
+    cmd.env_remove("WINLUX_SHELL_APP");
+}
+
 pub unsafe extern "win64" fn create_process_a(
     application: *const u8,
     command_line: *const u8,
@@ -7953,10 +8208,7 @@ pub extern "win64" fn resume_thread(handle: usize) -> u32 {
         return u32::MAX;
     };
     match obj {
-        SyncHandle::Thread(t) if t.is_foreign() => {
-            crate::process::set_last_error(5);
-            u32::MAX
-        }
+        SyncHandle::Thread(t) if t.is_foreign() => foreign_suspend_count(&t),
         SyncHandle::Thread(t) => {
             let _gate = sync_gate();
             let mut s = lock(&t.state);
@@ -8071,6 +8323,10 @@ pub extern "win64" fn close_handle(handle: usize) -> i32 {
         .remove(&handle)
         .is_some()
     {
+        // Fermer un handle annule ses E/S en attente : elles finissent sur
+        // ERROR_OPERATION_ABORTED, avec leur paquet au port. libuv ferme un
+        // tube puis attend cette fin avant de lâcher sa boucle (#430).
+        cancel_pending_io_of(handle);
         lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new()))).remove(&handle);
         lock(overlapped_handles()).remove(&handle);
         set_pipe_nowait(handle, false);
@@ -9202,7 +9458,10 @@ pub unsafe extern "win64" fn set_current_directory_a(path: *const u8) -> i32 {
 unsafe fn set_current_directory_str(path: &str) -> i32 {
     let p = crate::paths::to_linux(path);
     match std::env::set_current_dir(&p) {
-        Ok(()) => 1,
+        Ok(()) => {
+            crate::process::publish_current_directory();
+            1
+        }
         Err(e) => {
             crate::process::set_last_error(path_error_code(&e, &p));
             0
@@ -10210,6 +10469,23 @@ mod tests_code_enfant {
         assert_eq!(linux_exit_status(3010) & 0xFF, 194);
         assert_eq!(linux_exit_status(0xC000_0005) & 0xFF, 5);
         assert_eq!(linux_exit_status(0xFFFF_FFFF) & 0xFF, 255);
+    }
+
+    /// #89 : l'image ouverte depuis l'Explorateur n'hérite pas de son mode
+    /// (WINLUX_SHELL_APP), même passé dans un bloc d'environnement explicite.
+    #[test]
+    fn enfant_sans_mode_d_application_integree() {
+        let mut cmd = Command::new("/bin/true");
+        cmd.env("WINLUX_SHELL_APP", "explorer")
+            .env("WINLUX_SHELL_PATH", "C:\\");
+        forget_parent_identity(&mut cmd);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert!(envs.contains(&(std::ffi::OsStr::new("WINLUX_SHELL_APP"), None)));
+        assert!(envs.contains(&(std::ffi::OsStr::new("WINLUX_SERVICE_NAME"), None)));
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("WINLUX_SHELL_PATH"),
+            Some(std::ffi::OsStr::new("C:\\"))
+        )));
     }
 
     const ENFANT_SERVICE: &str = "WINLUX_TEST_ENFANT_SERVICE_3385";
@@ -14272,6 +14548,64 @@ mod tests {
         close_handle(h);
     }
 
+    static TP_IO_RESULT: Mutex<Option<(usize, u32, usize, usize)>> = Mutex::new(None);
+
+    unsafe extern "win64" fn tp_io_callback(
+        _inst: *mut crate::dlls::threadpool::Instance,
+        ctx: usize,
+        ov: usize,
+        result: u32,
+        bytes: usize,
+        _io: *const crate::dlls::threadpool::Io,
+    ) {
+        *lock(&TP_IO_RESULT) = Some((ctx, result, bytes, ov));
+    }
+
+    /// CreateThreadpoolIo (runtime .NET d'ImageGlass 10) : une lecture avec
+    /// chevauchement achevée part au rappel du pool avec ses octets.
+    #[test]
+    fn threadpool_io_rappelle_a_l_achevement() {
+        use crate::dlls::threadpool as tp;
+        init();
+        let mut fds = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let h = next_handle();
+        lock(HANDLES.get_or_init(|| Mutex::new(HashMap::new()))).insert(
+            h,
+            FileHandle::File(Arc::new(Mutex::new(unsafe {
+                <std::fs::File as std::os::unix::io::FromRawFd>::from_raw_fd(fds[0])
+            }))),
+        );
+        lock(overlapped_handles()).insert(h);
+        let io = unsafe { tp::create_threadpool_io(h, Some(tp_io_callback), 0x55, 0) };
+        assert!(!io.is_null());
+        let mut ov: Box<Overlapped> = Box::new(unsafe { std::mem::zeroed() });
+        let ov_addr = &mut *ov as *mut Overlapped as usize;
+        let mut buf = Box::new([0u8; 4]);
+        unsafe { tp::start_threadpool_io(io) };
+        let r = unsafe { read_file(h, buf.as_mut_ptr(), 4, std::ptr::null_mut(), ov_addr) };
+        assert_eq!(r, 0, "E/S en attente");
+        assert_eq!(
+            unsafe { libc::write(fds[1], b"wxyz".as_ptr().cast(), 4) },
+            4
+        );
+        let debut = std::time::Instant::now();
+        while lock(&TP_IO_RESULT).is_none() && debut.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(*lock(&TP_IO_RESULT), Some((0x55, 0, 4, ov_addr)));
+        assert_eq!(&*buf, b"wxyz");
+        unsafe {
+            tp::wait_for_threadpool_io_callbacks(io, 0);
+            // Une E/S annoncée puis annulée ne laisse rien en suspens.
+            tp::start_threadpool_io(io);
+            tp::cancel_threadpool_io(io);
+            tp::close_threadpool_io(io);
+            libc::close(fds[1]);
+        }
+        close_handle(h);
+    }
+
     extern "win64" fn iocp_one_packet_worker(port: usize) -> u32 {
         let (mut bytes, mut key) = (0u32, 0usize);
         let mut ov = std::ptr::null_mut();
@@ -14626,12 +14960,44 @@ mod tests {
         let q = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
         assert_eq!(q(0) as u32, 0x103, "STATUS_PENDING tant qu'il tourne");
         assert_eq!((q(16), q(24)), (pid as u64, pid as u64), "ClientId");
-        // Ni suspension ni registres d'ici : refus net (ERROR_ACCESS_DENIED).
+        // Processus qui tourne : ni suspension ni reprise (#2024, #3320).
         assert_eq!(suspend_thread(h), u32::MAX);
         assert_eq!(resume_thread(h), u32::MAX);
         let mut ctx = vec![0u8; 1232];
-        assert_eq!(unsafe { get_thread_context(h, ctx.as_mut_ptr()) }, 0);
         assert_eq!(unsafe { set_thread_context(h, ctx.as_ptr()) }, 0);
+        // Processus arrêté (comme par NtSuspendProcess) : Suspend et Resume
+        // rendent 1 sans rien faire, le contexte rend Rip et Rsp seulement,
+        // SetThreadContext reste refusé (#3320).
+        unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
+        let stopped = (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|s| thread_stat_state_start(&s))
+                .is_some_and(|(c, _)| c == 'T')
+        });
+        assert!(stopped, "enfant arrêté");
+        assert_eq!(suspend_thread(h), 1);
+        assert_eq!(resume_thread(h), 1);
+        let st = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        assert_eq!(
+            thread_stat_state_start(&st).unwrap().0,
+            'T',
+            "toujours arrêté"
+        );
+        ctx.fill(0xAA);
+        assert_eq!(unsafe { get_thread_context(h, ctx.as_mut_ptr()) }, 1);
+        let flags = u32::from_le_bytes(ctx[0x30..0x34].try_into().unwrap());
+        assert_eq!(
+            flags, 0x0010_0000,
+            "CONTEXT_AMD64 seul, sans CONTEXT_CONTROL"
+        );
+        let rsp = u64::from_le_bytes(ctx[0x98..0xA0].try_into().unwrap());
+        let rip = u64::from_le_bytes(ctx[0xF8..0x100].try_into().unwrap());
+        assert!(rsp != 0 && rip != 0, "Rsp {rsp:#x} et Rip {rip:#x}");
+        assert_eq!(ctx[0x78], 0xAA, "Rax non touché");
+        assert_eq!(unsafe { set_thread_context(h, ctx.as_ptr()) }, 0);
+        unsafe { libc::kill(pid as i32, libc::SIGCONT) };
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(wait_for_single_object(h, 5_000), 0, "fin du fil vue");
@@ -14641,6 +15007,88 @@ mod tests {
         close_handle(h);
         // Fil inexistant : refus, comme avant.
         assert_eq!(open_thread(0x1F03FF, 0, i32::MAX as u32 - 7), 0);
+    }
+
+    /// #3320 : lectures de /proc et garde-fou refait à chaque appel.
+    #[test]
+    fn fil_etranger_etat_starttime_et_registres_3320() {
+        // Nom avec espaces et parenthèses : lu après la dernière « ) ».
+        let stat =
+            "4243 (a) b (c) T 1 4242 4242 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 987654 1000 10";
+        assert_eq!(thread_stat_state_start(stat), Some(('T', 987654)));
+        assert_eq!(thread_stat_state_start("4243 (x) S"), None, "tronquée");
+        // Les trois formes de syscall.
+        assert_eq!(
+            syscall_sp_pc("230 0x1 0x0 0x7ffd10 0x0 0x0 0x0 0x7ffd1000 0x7f00aa\n"),
+            Some((0x7ffd1000, 0x7f00aa)),
+            "dans un appel système"
+        );
+        assert_eq!(
+            syscall_sp_pc("-1 0x7ffd2000 0x401000\n"),
+            Some((0x7ffd2000, 0x401000))
+        );
+        assert_eq!(syscall_sp_pc("running\n"), None, "il tourne");
+        assert_eq!(syscall_sp_pc(""), None, "illisible");
+        assert_eq!(syscall_sp_pc("-1 zz 0x1"), None, "malformé");
+        // Même compte, même processus, même starttime : l'état ; sinon rien.
+        let status = |uid: u32, tgid: i32| {
+            format!("Name:\tx\nTgid:\t{tgid}\nPid:\t4243\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
+        };
+        let ok = foreign_thread_still_same(&status(1000, 4242), stat, 1000, 1, 4242, 987654);
+        assert_eq!(ok, Some('T'));
+        assert_eq!(
+            foreign_thread_still_same(&status(1000, 4242), stat, 1000, 1, 4242, 987653),
+            None,
+            "tid réattribué : autre starttime"
+        );
+        assert_eq!(
+            foreign_thread_still_same(&status(1001, 4242), stat, 1000, 1, 4242, 987654),
+            None,
+            "autre compte"
+        );
+        assert_eq!(
+            foreign_thread_still_same(&status(1000, 5000), stat, 1000, 1, 4242, 987654),
+            None,
+            "autre processus"
+        );
+        // Handle d'un fil mort, puis tid absent : refus (condition A).
+        init();
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let h = open_thread(0x1F03FF, 0, pid);
+        assert_ne!(h, 0);
+        unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(suspend_thread(h), u32::MAX, "fil disparu");
+        let mut ctx = vec![0u8; 1232];
+        assert_eq!(unsafe { get_thread_context(h, ctx.as_mut_ptr()) }, 0);
+        close_handle(h);
+        // En root : un processus arrêté d'un autre compte (uid 65534) ne
+        // s'ouvre toujours pas, donc aucune lecture n'est faite (condition B).
+        if unsafe { libc::getuid() } == 0 {
+            use std::os::unix::process::CommandExt;
+            let mut other = std::process::Command::new("sleep")
+                .arg("30")
+                .uid(65534)
+                .gid(65534)
+                .spawn()
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            unsafe { libc::kill(other.id() as i32, libc::SIGSTOP) };
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert_eq!(
+                open_thread(0x1F03FF, 0, other.id()),
+                0,
+                "autre compte, arrêté"
+            );
+            other.kill().unwrap();
+            other.wait().unwrap();
+        }
     }
 
     /// Garde-fou de sécurité de #2024 : le fil d'un processus d'un autre
@@ -15269,6 +15717,31 @@ mod audit_tests {
         );
         assert_eq!(none, 0);
         assert_eq!(crate::process::last_error(), 6);
+    }
+
+    /// Engagement et protection avec le modificateur CFG 0x40000000, comme
+    /// V8 sur son espace de code (#421) : accepté, et la protection gardée
+    /// est celle de base.
+    #[test]
+    fn drapeau_cfg_accepte_par_virtual_alloc_et_virtual_protect() {
+        init();
+        crate::process::init_thread();
+        unsafe {
+            let base = virtual_alloc(std::ptr::null_mut(), 0x40000, 0x2000, 0x01);
+            assert!(!base.is_null());
+            let p = (base as usize + 0x3000) as *mut c_void;
+            let r = virtual_alloc(p, 0x3c000 - 0x3000, 0x1000, 0x4000_0040);
+            assert_eq!(r, p, "erreur {}", crate::process::last_error());
+            let mut ancien = 0u32;
+            assert_ne!(virtual_protect(p, 0x1000, 0x4000_0020, &mut ancien), 0);
+            assert_eq!(ancien, 0x40);
+            assert_ne!(virtual_protect(p, 0x1000, 0x04, &mut ancien), 0);
+            assert_eq!(ancien, 0x20);
+            // Un drapeau inconnu reste refusé.
+            assert!(virtual_alloc(p, 0x1000, 0x1000, 0x1000_0004).is_null());
+            assert_eq!(crate::process::last_error(), 87);
+            assert_ne!(virtual_free(base, 0, 0x8000), 0);
+        }
     }
 
     /// Mémoire résidente du processus, en kio (VmRSS).
@@ -16164,45 +16637,73 @@ mod tests_internal_avant_fin_2629 {
 }
 
 #[cfg(test)]
-mod tests_fin_overlapped_611 {
-    /// #611 : la fin d'une E/S dont l'événement est déjà fermé ne touche pas
-    /// à la dernière erreur du fil qui la signale.
-    #[test]
-    fn fin_d_es_sur_evenement_ferme_sans_derniere_erreur() {
-        std::thread::spawn(|| {
-            let _teb = crate::process::test_teb();
-            let mut ov = [0usize; 4];
-            ov[3] = 0x7ff0_1234; // hEvent : pas un handle ouvert
-            crate::process::set_last_error(5);
-            super::complete_overlapped(0, ov.as_mut_ptr() as usize, 3, 0);
-            assert_eq!(crate::process::last_error(), 5);
-            assert_eq!(ov[1], 3);
-            assert_eq!(super::set_event(0x7ff0_1234), 0);
-            assert_eq!(crate::process::last_error(), 6);
-        })
-        .join()
-        .unwrap();
+mod tests_fermeture_annule {
+    use super::*;
+
+    /// Attend un paquet sur `port` pendant 2 s : (erreur, OVERLAPPED).
+    fn packet(port: usize) -> Option<(u32, usize)> {
+        let (mut n, mut key, mut ov) = (0u32, 0usize, std::ptr::null_mut());
+        let ok = unsafe { get_queued_completion_status(port, &mut n, &mut key, &mut ov, 2000) };
+        if ov.is_null() {
+            return None;
+        }
+        Some((
+            if ok != 0 {
+                0
+            } else {
+                crate::process::last_error()
+            },
+            ov as usize,
+        ))
     }
 
-    /// Un fil d'aide oublie le TEB hérité de son créateur.
+    /// Fermer un handle annule ses E/S en attente : la lecture d'un tube dont
+    /// l'autre bout reste ouvert finit sur ERROR_OPERATION_ABORTED, et son
+    /// paquet arrive au port auquel le handle était lié.
     #[test]
-    fn fil_d_aide_oublie_le_teb_herite() {
-        std::thread::spawn(|| {
-            let _teb = crate::process::test_teb();
-            let createur = crate::process::teb();
-            crate::process::set_last_error(5);
-            std::thread::spawn(move || {
-                assert_eq!(crate::process::teb(), createur, "base GS héritée");
-                crate::process::drop_inherited_teb();
-                assert_eq!(crate::process::teb(), 0);
-                crate::process::set_last_error(6);
-            })
-            .join()
-            .unwrap();
-            assert_eq!(crate::process::last_error(), 5);
-        })
-        .join()
-        .unwrap();
+    fn fermer_annule_la_lecture_en_attente() {
+        let _teb = crate::process::test_teb();
+        let (mut r, mut w) = (0usize, 0usize);
+        assert_eq!(
+            unsafe { create_pipe(&mut r, &mut w, std::ptr::null(), 0) },
+            1
+        );
+        mark_overlapped_handle(r);
+        let port = create_io_completion_port(r, 0, 5, 1);
+        assert_ne!(port, 0);
+        let mut ov: Overlapped = unsafe { std::mem::zeroed() };
+        let at = &mut ov as *mut Overlapped as usize;
+        let mut buf = [0u8; 16];
+        let rc = unsafe { read_file(r, buf.as_mut_ptr(), 16, std::ptr::null_mut(), at) };
+        assert_eq!((rc, crate::process::last_error()), (0, 997));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        close_handle(r);
+        assert_eq!(packet(port), Some((995, at)));
+        close_handle(w);
+        close_handle(port);
+    }
+
+    /// Un ConnectNamedPipe en attente, puis la fermeture du tube : le paquet
+    /// d'abandon arrive au port, même si la fermeture a délié le handle.
+    #[test]
+    fn fermer_un_tube_nomme_poste_la_fin_de_la_connexion() {
+        let _teb = crate::process::test_teb();
+        let name: Vec<u16> = format!("\\\\.\\pipe\\winlux-test-ferme-{}", std::process::id())
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let h = unsafe { create_named_pipe_w(name.as_ptr(), 3 | 0x4000_0000, 0, 1, 0, 0, 0, 0) };
+        assert_ne!(h, usize::MAX);
+        let port = create_io_completion_port(h, 0, 9, 1);
+        assert_ne!(port, 0);
+        let mut ov: Overlapped = unsafe { std::mem::zeroed() };
+        let at = &mut ov as *mut Overlapped as usize;
+        assert_eq!(connect_named_pipe(h, at), 0);
+        assert_eq!(crate::process::last_error(), 997);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        close_handle(h);
+        assert_eq!(packet(port), Some((995, at)));
+        close_handle(port);
     }
 }
 
@@ -16276,5 +16777,48 @@ mod tests_create_new_existant {
         assert_eq!(h, usize::MAX);
         assert_eq!(crate::process::last_error(), 32);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests_fin_overlapped_611 {
+    /// #611 : la fin d'une E/S dont l'événement est déjà fermé ne touche pas
+    /// à la dernière erreur du fil qui la signale.
+    #[test]
+    fn fin_d_es_sur_evenement_ferme_sans_derniere_erreur() {
+        std::thread::spawn(|| {
+            let _teb = crate::process::test_teb();
+            let mut ov = [0usize; 4];
+            ov[3] = 0x7ff0_1234; // hEvent : pas un handle ouvert
+            crate::process::set_last_error(5);
+            super::complete_overlapped(0, ov.as_mut_ptr() as usize, 3, 0);
+            assert_eq!(crate::process::last_error(), 5);
+            assert_eq!(ov[1], 3);
+            assert_eq!(super::set_event(0x7ff0_1234), 0);
+            assert_eq!(crate::process::last_error(), 6);
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// Un fil d'aide oublie le TEB hérité de son créateur.
+    #[test]
+    fn fil_d_aide_oublie_le_teb_herite() {
+        std::thread::spawn(|| {
+            let _teb = crate::process::test_teb();
+            let createur = crate::process::teb();
+            crate::process::set_last_error(5);
+            std::thread::spawn(move || {
+                assert_eq!(crate::process::teb(), createur, "base GS héritée");
+                crate::process::drop_inherited_teb();
+                assert_eq!(crate::process::teb(), 0);
+                crate::process::set_last_error(6);
+            })
+            .join()
+            .unwrap();
+            assert_eq!(crate::process::last_error(), 5);
+        })
+        .join()
+        .unwrap();
     }
 }

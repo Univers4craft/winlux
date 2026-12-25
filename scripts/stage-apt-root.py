@@ -99,9 +99,15 @@ def build(stage, base, output):
             if source.is_dir(): shutil.copytree(source, target, symlinks=True)
             else: shutil.copy2(source, target)
         release = (stage / "usr/share/winlux/kernel-version").read_text().strip()
-        subprocess.run(["dpkg", "--validate-version", release], check=True)
+        # Le noyau voyage aussi sous /usr/lib/modules/<release>/vmlinuz : c'est là
+        # que winlux-ab le prend pour une mise à jour (#182), /boot n'étant jamais
+        # écrit par dpkg dans l'emplacement B. La version suit celle de Winlux,
+        # pour qu'un même noyau avec un autre initramfs monte aussi.
+        shutil.copy2(stage / "boot/vmlinuz", kernel / f"usr/lib/modules/{release}/vmlinuz")
+        package_version = f"{release}+{version}"
+        subprocess.run(["dpkg", "--validate-version", package_version], check=True)
         (kernel / "DEBIAN/control").write_text(
-            f"Package: winlux-kernel\nVersion: {release}\nArchitecture: amd64\n"
+            f"Package: winlux-kernel\nVersion: {package_version}\nArchitecture: amd64\n"
             "Maintainer: Winlux <winlux@localhost>\nEssential: yes\nProtected: yes\n"
             # Le pilote NVIDIA signé d'Ubuntu dépend de « linux-image-<version> » :
             # c'est ce noyau-ci. Sans cela, APT installerait le paquet Ubuntu, dont
@@ -141,7 +147,9 @@ def build(stage, base, output):
         hooks = package / "etc/apt/apt.conf.d"; hooks.mkdir(parents=True)
         (hooks / "90winlux-desktop").write_text(
             'DPkg::Post-Invoke { "if test -x /usr/bin/winlux-applications; then /usr/bin/winlux-applications refresh; fi"; };\n'
-            'DPkg::Post-Invoke { "if test -x /usr/share/winlux/apt-service-hook; then /usr/share/winlux/apt-service-hook; fi"; };\n')
+            'DPkg::Post-Invoke { "if test -x /usr/share/winlux/apt-service-hook; then /usr/share/winlux/apt-service-hook; fi"; };\n'
+            # Mise à jour préparée : refaite si un logiciel est installé avant le redémarrage (#1347).
+            'DPkg::Post-Invoke { "if test -x /usr/bin/winlux-ab; then /usr/bin/winlux-ab refresh-later || true; fi"; };\n')
         # Fiches AppStream (DEP-11) des dépôts, lues par la Boutique : icônes et
         # liste complète (#2185). Dans le paquet, pour arriver aussi par mise à jour.
         shutil.copy2(Path(__file__).resolve().parent.parent / "integration/apt/50winlux-appstream",

@@ -13,6 +13,7 @@ AddVectoredExceptionHandler
 AllocConsole
 AllocateUserPhysicalPages
 AppPolicyGetThreadInitializationType
+AppPolicyGetWindowingModel
 AreFileApisANSI
 AssignProcessToJobObject
 AttachConsole
@@ -32,6 +33,7 @@ CallbackMayRunLong
 CancelIo
 CancelIoEx
 CancelSynchronousIo
+CancelThreadpoolIo
 CancelTimerQueueTimer
 CancelWaitableTimer
 ChangeTimerQueueTimer
@@ -45,6 +47,7 @@ ClosePseudoConsole
 CloseThreadpool
 CloseThreadpoolCleanupGroup
 CloseThreadpoolCleanupGroupMembers
+CloseThreadpoolIo
 CloseThreadpoolTimer
 CloseThreadpoolWait
 CloseThreadpoolWork
@@ -61,6 +64,7 @@ ConvertThreadToFiberEx
 CopyContext
 CopyFile2
 CopyFileA
+CopyFileExA
 CopyFileExW
 CopyFileTransactedW
 CopyFileW
@@ -81,6 +85,7 @@ CreateFiberEx
 CreateFile2
 CreateFileA
 CreateFileMappingA
+CreateFileMappingFromApp
 CreateFileMappingW
 CreateFileTransactedW
 CreateFileW
@@ -114,6 +119,7 @@ CreateSymbolicLinkW
 CreateThread
 CreateThreadpool
 CreateThreadpoolCleanupGroup
+CreateThreadpoolIo
 CreateThreadpoolTimer
 CreateThreadpoolWait
 CreateThreadpoolWork
@@ -130,6 +136,7 @@ DebugBreak
 DecodePointer
 DefineDosDeviceA
 DefineDosDeviceW
+DelayLoadFailureHook
 DeleteAtom
 DeleteBoundaryDescriptor
 DeleteCriticalSection
@@ -153,6 +160,7 @@ EncodePointer
 EndUpdateResourceA
 EndUpdateResourceW
 EnterCriticalSection
+EnumCalendarInfoA
 EnumCalendarInfoExEx
 EnumCalendarInfoExW
 EnumCalendarInfoW
@@ -251,6 +259,7 @@ GetApplicationRestartSettings
 GetApplicationUserModelId
 GetAtomNameA
 GetAtomNameW
+GetBinaryTypeA
 GetBinaryTypeW
 GetCPInfo
 GetCPInfoExA
@@ -574,6 +583,7 @@ IsDBCSLeadByte
 IsDBCSLeadByteEx
 IsDebuggerPresent
 IsNLSDefinedString
+IsNormalizedString
 IsProcessInJob
 IsProcessorFeaturePresent
 IsSystemResumeAutomatic
@@ -636,6 +646,7 @@ LockResource
 MapUserPhysicalPages
 MapViewOfFile
 MapViewOfFileEx
+MapViewOfFileFromApp
 Module32First
 Module32FirstW
 Module32Next
@@ -649,6 +660,7 @@ MoveFileWithProgressW
 MulDiv
 MultiByteToWideChar
 NeedCurrentDirectoryForExePathW
+NormalizeString
 OOBEComplete
 OpenEventA
 OpenEventW
@@ -780,10 +792,12 @@ RemoveDirectoryW
 RemoveDllDirectory
 RemoveVectoredContinueHandler
 RemoveVectoredExceptionHandler
+ReplaceFileA
 ReplaceFileW
 ResetEvent
 ResetWriteWatch
 ResizePseudoConsole
+ResolveDelayLoadedAPI
 ResolveLocaleName
 ResumeThread
 RtlAddFunctionTable
@@ -905,6 +919,7 @@ Sleep
 SleepConditionVariableCS
 SleepConditionVariableSRW
 SleepEx
+StartThreadpoolIo
 SubmitThreadpoolWork
 SuspendThread
 SwitchToFiber
@@ -962,6 +977,7 @@ WaitForMultipleObjects
 WaitForMultipleObjectsEx
 WaitForSingleObject
 WaitForSingleObjectEx
+WaitForThreadpoolIoCallbacks
 WaitForThreadpoolTimerCallbacks
 WaitForThreadpoolWaitCallbacks
 WaitForThreadpoolWorkCallbacks
