@@ -296,10 +296,10 @@ def _settled_balance(ids, right_ids, left_ids, parent=None):
     return width
 
 
-# Icônes cachées derrière la flèche de la zone de notification : le greffon
-# systray d'XFCE retient chaque icône vue (known-legacy-items pour XEmbed,
-# known-items pour StatusNotifier) et masque celles de hidden-*. Écrit en
-# direct dans xfconf, appliqué sans relancer la barre.
+# Icônes cachées derrière la flèche de la zone de notification : la barre
+# retient chaque icône vue (known-legacy-items pour XEmbed, known-items pour
+# StatusNotifier) et masque celles de hidden-*, dans tray-overflow.json,
+# appliqué sans relancer la barre.
 #   winlux-tray overflow list            → JSON [{name, hidden, kind}]
 #   winlux-tray overflow hide|show NOM
 OVERFLOW_KINDS = (("legacy", "known-legacy-items", "hidden-legacy-items"), ("sni", "known-items", "hidden-items"))
@@ -308,17 +308,42 @@ OVERFLOW_KINDS = (("legacy", "known-legacy-items", "hidden-legacy-items"), ("sni
 OVERFLOW_SKIP = {"nm-applet", "winlux-notify-icon.py", "winlux-notify-icon"}
 
 
-def _overflow_values(prop):
+def overflow_store():
+    """Liste des icônes vues et cachées de la barre de Winlux (#799)."""
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/tray-overflow.json"
+
+
+def _overflow_file():
     try:
-        result = subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", f"/plugins/plugin-10/{prop}"],
-                                capture_output=True, text=True, timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        return []
-    if result.returncode:
-        return []
-    lines = result.stdout.splitlines()
-    # « Value is an array with N items: » puis une ligne vide, traduits.
-    return [line.strip() for line in lines[2:] if line.strip()] if lines and ":" in lines[0] else [line.strip() for line in lines if line.strip()]
+        data = json.loads(overflow_store().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _overflow_write(prop, values):
+    data = _overflow_file()
+    data[prop] = list(values)
+    path = overflow_store()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + f".{os.getpid()}")
+        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(path)
+    except OSError:
+        pass
+
+
+def _overflow_values(prop):
+    return [value for value in _overflow_file().get(prop, []) if isinstance(value, str)]
+
+
+def overflow_seen(name, kind="legacy"):
+    """Icône vue par winlux-taskbar : proposée ensuite dans Personnalisation."""
+    known = dict((entry[0], entry[1]) for entry in OVERFLOW_KINDS)[kind]
+    values = [value for value in _overflow_file().get(known, []) if isinstance(value, str)]
+    if name and name not in values:
+        _overflow_write(known, values + [name])
 
 
 def overflow_list():
@@ -337,14 +362,7 @@ def overflow_set(name, hide):
         if name not in _overflow_values(known):
             continue
         values = [value for value in _overflow_values(hidden) if value != name] + ([name] if hide else [])
-        args = ["xfconf-query", "-c", "xfce4-panel", "-p", f"/plugins/plugin-10/{hidden}"]
-        if values:
-            command = args + ["-n", "-a"] + [part for value in values for part in ("-t", "string", "-s", value)]
-            if subprocess.run(command, capture_output=True, timeout=3).returncode:
-                subprocess.run(args + ["-a"] + [part for value in values for part in ("-t", "string", "-s", value)],
-                               capture_output=True, timeout=3)
-        else:
-            subprocess.run(args + ["-r"], capture_output=True, timeout=3)
+        _overflow_write(hidden, values)
         changed = True
     return changed
 
@@ -374,9 +392,10 @@ directory = tray_directory()
 
 
 def taskbar_preferences():
-    """Réglages de la barre du compte (Personnalisation) : STYLE et SEARCH."""
+    """Réglages de la barre du compte (Personnalisation) : STYLE (classic,
+    floating ou statusbar), SEARCH et POSITION (bottom, top, left ou right, #110)."""
     path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
-    values = {"STYLE": "classic", "SEARCH": "box"}
+    values = {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom"}
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
             key, _, value = line.partition("=")
@@ -388,7 +407,15 @@ def taskbar_preferences():
 
 
 def taskbar_alignment():
-    """Alignement choisi (TASKBAR_ALIGN), à défaut l'étirement du séparateur 3."""
+    """Alignement choisi : celui du compte (ALIGN de taskbar.conf, #32), puis
+    celui du système (TASKBAR_ALIGN), à défaut au milieu."""
+    own = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
+    try:
+        for line in own.read_text(encoding="utf-8").splitlines():
+            if line.startswith("ALIGN=") and line[6:].strip() in ("left", "center"):
+                return line[6:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
     path = Path(os.environ.get("WINLUX_CONTROL_ROOT", "") + "/etc/winlux/preferences.conf")
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -396,12 +423,7 @@ def taskbar_alignment():
                 return line[14:].strip()
     except (OSError, UnicodeDecodeError):
         pass
-    try:
-        expand = subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", "/plugins/plugin-3/expand"],
-                                capture_output=True, text=True, timeout=2).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        expand = ""
-    return "left" if expand == "false" else "center"
+    return "center"
 
 
 def panel_dark():
@@ -675,7 +697,9 @@ def render(kind, parent=None):
         accent = "#b69cff" if DARK else "#6a3df0"
         glass = (f'<circle cx="10" cy="10" r="5.6" fill="none" stroke="{color}" stroke-width="1.7"/>'
                  f'<path d="M14.2 14.2 19 19" stroke="{accent}" stroke-width="2" stroke-linecap="round"/>')
-        if taskbar_preferences()["SEARCH"] == "icon" or screen_width() < 1500:
+        # Barre verticale (#110) : la zone ne tient pas dans sa largeur, loupe seule.
+        taskbar = taskbar_preferences()
+        if taskbar["SEARCH"] == "icon" or taskbar["POSITION"] in ("left", "right") or screen_width() < 1500:
             icon = svg_file("search-icon", 24, 24, glass)
         else:
             fill, stroke, text = ("#ffffff14", "#ffffff1f", "#c9c2da") if DARK else ("#ffffffd9", "#0000001a", "#5d566c")
@@ -697,11 +721,15 @@ def render(kind, parent=None):
         except (OSError, subprocess.SubprocessError):
             ids = []
         # Barre flottante : la barre se centre d'elle-même, pas de contrepoids.
-        floating = taskbar_preferences()["STYLE"] == "floating"
+        floating = taskbar_preferences()["STYLE"] in ("floating", "statusbar")
         # Barre à gauche : contrepoids d'un pixel, à la même place qu'au centre
         # (#920). winlux-control enregistre l'alignement avant de rafraîchir ce
         # greffon, puis seulement étire ou non le séparateur 3.
         if taskbar_alignment() == "left":
+            floating = True
+        # Barre verticale (#110) : le calcul compte en largeur, il n'a pas de
+        # sens en hauteur ; un pixel, comme à gauche.
+        if taskbar_preferences()["POSITION"] in ("left", "right"):
             floating = True
         sides = None if floating else balance_sides(ids)
         if sides:
@@ -771,7 +799,51 @@ def output_directory():
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "winlux/tray-out"
 
 
-def _panel_pid():
+_PANEL_SEEN = []  # (pid, instant du dernier parcours complet de /proc)
+PANEL_RESCAN = 15  # secondes entre deux parcours complets quand la barre vit
+
+
+# Options d'un « xfce4-panel » qui ne fait que transmettre une commande à la
+# barre en place puis quitte (--plugin-event, -r…) : ce n'est pas la barre.
+PANEL_REMOTE = ("--plugin-event", "-r", "--restart", "-q", "--quit", "-p", "--preferences",
+                "-a", "--add-items", "--add", "-V", "--version", "-h", "--help")
+
+
+def _is_panel(pid, proc=Path("/proc")):
+    """Vrai si pid est la barre elle-même, pas un client « xfce4-panel
+    --plugin-event=… » lancé pour lui parler (#381 : le service en lance)."""
+    try:
+        if (proc / str(pid) / "comm").read_text().strip() != "xfce4-panel":
+            return False
+        args = (proc / str(pid) / "cmdline").read_bytes().split(b"\0")[1:]
+    except OSError:
+        return False
+    return not any(a.decode(errors="replace").split("=", 1)[0] in PANEL_REMOTE for a in args)
+
+
+def _panel_alive(pid):
+    return _is_panel(pid)
+
+
+def _panel_pid(clock=time.monotonic):
+    """xfce4-panel le plus récent du compte, gardé d'un tour à l'autre.
+
+    Le service le demande chaque seconde : relire le nom de tous les
+    processus à chaque tour coûtait l'essentiel de son temps au repos (#381).
+    La barre trouvée est seulement vérifiée ; /proc n'est reparcouru que si
+    elle a disparu ou toutes les PANEL_RESCAN secondes (barre relancée
+    pendant que l'ancienne vit encore)."""
+    now = clock()
+    if _PANEL_SEEN:
+        pid, scanned = _PANEL_SEEN[0]
+        if now - scanned < PANEL_RESCAN and _panel_alive(pid):
+            return pid
+    pid = _scan_panel_pid()
+    _PANEL_SEEN[:] = [(pid, now)] if pid is not None else []
+    return pid
+
+
+def _scan_panel_pid():
     """xfce4-panel le plus récent du compte (son âge remplace celui du greffon).
 
     Le plus récent : une barre relancée, ou une ancienne pas encore éteinte,
@@ -782,7 +854,7 @@ def _panel_pid():
         if not entry.name.isdigit():
             continue
         try:
-            if (entry / "comm").read_text().strip() != "xfce4-panel" or entry.stat().st_uid != os.getuid():
+            if not _is_panel(entry.name) or entry.stat().st_uid != os.getuid():
                 continue
             age = _seconds_since_start(int(entry.name))
         except (OSError, ValueError):
@@ -793,14 +865,107 @@ def _panel_pid():
 
 
 def _write_if_changed(path, text):
+    """Écrit le fichier s'il change ; vrai s'il a été écrit."""
     try:
         if path.read_text(encoding="utf-8") == text:
-            return
+            return False
     except OSError:
         pass
     temporary = path.with_name(path.name + f".{os.getpid()}")
     temporary.write_text(text, encoding="utf-8")
     temporary.replace(path)
+    return True
+
+
+# ── Greffons rafraîchis sur changement (#381) ────────────────────────────────
+# genmon relit sa commande à chaque période et redécode alors son image,
+# même identique : sous Ubuntu 26.04 chaque décodage passe par glycin (un
+# chargeur SVG isolé). Avec des périodes de 2 à 3 s, la barre immobile
+# coûtait environ 9 % d'un cœur dans une VM (greffons et chargeurs). Les
+# greffons servis ont maintenant une période longue (GENMON_PERIOD, posée
+# par winlux-native-config) et le service leur demande un rafraîchissement
+# seulement quand sa sortie change.
+
+GENMON_PERIOD = 60000  # ms : filet de sûreté si le service n'est pas là
+_GENMON_IDS = {}       # {"mtime": …, "ids": {kind: [n, …]}}
+
+
+def _config_home():
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+
+
+def genmon_ids():
+    """{greffon servi: [numéros genmon]} d'après la configuration de la barre."""
+    config = _config_home()
+    panel_xml = config / "xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
+    rc_folder = config / "xfce4/panel"
+    try:
+        stamp = (panel_xml.stat().st_mtime_ns if panel_xml.exists() else 0,
+                 rc_folder.stat().st_mtime_ns if rc_folder.exists() else 0)
+    except OSError:
+        stamp = None
+    if stamp is not None and _GENMON_IDS.get("mtime") == stamp:
+        return _GENMON_IDS["ids"]
+    commands = {}
+    try:
+        import xml.etree.ElementTree as ET
+        root = ET.parse(panel_xml).getroot()
+        plugins = next((item for item in root if item.get("name") == "plugins"), None)
+        for plugin in list(plugins) if plugins is not None else []:
+            name = plugin.get("name") or ""
+            if plugin.get("value") == "genmon" and name[7:].isdigit():
+                command = next((child.get("value") for child in plugin if child.get("name") == "command"), None)
+                if command:
+                    commands[int(name[7:])] = command
+    except Exception:  # configuration absente ou illisible : les fichiers rc suffisent
+        pass
+    try:
+        for rc in rc_folder.glob("genmon-*.rc"):
+            number = rc.stem[7:]
+            if not number.isdigit() or int(number) in commands:
+                continue
+            for line in rc.read_text(encoding="utf-8").splitlines():
+                if line.startswith("Command="):
+                    commands[int(number)] = line[8:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
+    ids = {}
+    for number, command in sorted(commands.items()):
+        words = command.split()
+        if len(words) == 2 and words[0].endswith("/winlux-tray") and words[1] in SERVED:
+            ids.setdefault(words[1], []).append(number)
+    if stamp is not None:
+        _GENMON_IDS.update(mtime=stamp, ids=ids)
+    return ids
+
+
+_REFRESHING = {}
+
+
+def refresh_genmon(kinds, run=subprocess.Popen):
+    """Demande à la barre de relire les greffons dont la sortie a changé.
+
+    Appel D-Bus direct (gdbus) plutôt que « xfce4-panel --plugin-event » :
+    ce client charge GTK, ouvre une connexion X et s'arrête sur SIGABRT
+    quand la barre ne répond pas (barre relancée), chaque arrêt ouvrant
+    une fenêtre « s'est fermé de façon inattendue » (#381, mesuré en VM).
+    Un seul appel en cours par greffon."""
+    for number, process in list(_REFRESHING.items()):
+        if process.poll() is not None:
+            del _REFRESHING[number]
+    ids = genmon_ids()
+    for kind in kinds:
+        for number in ids.get(kind, []):
+            if number in _REFRESHING:
+                continue
+            try:
+                _REFRESHING[number] = run(
+                    ["gdbus", "call", "--session", "--timeout", "5", "--dest", "org.xfce.Panel",
+                     "--object-path", "/org/xfce/Panel", "--method", "org.xfce.Panel.PluginEvent",
+                     f"genmon-{number}", "refresh", "<true>"],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
 
 
 # ── Recalcul sur changement (#3129) ──────────────────────────────────────────
@@ -1140,6 +1305,7 @@ def serve(clock=time.monotonic, sleep=time.sleep, rounds=None, watch_changes=Tru
             refresh_settings()
             changes.poll()
             panel_age = _seconds_since_start(panel)
+            changed = []
             for kind, period in SERVED.items():
                 if now < due[kind]:
                     continue
@@ -1155,10 +1321,15 @@ def serve(clock=time.monotonic, sleep=time.sleep, rounds=None, watch_changes=Tru
                 if line:
                     if kind == "balance":
                         _balance_log(f"service : {line}")
-                    _write_if_changed(folder / f"out-{kind}", line + "\n")
+                    if _write_if_changed(folder / f"out-{kind}", line + "\n"):
+                        changed.append(kind)
             # Barre pour laquelle ces sorties valent : le lecteur vérifie
-            # qu'elle tourne encore avant de les servir.
-            _write_if_changed(folder / "serve.panel", f"{panel}\n")
+            # qu'elle tourne encore avant de les servir. Barre nouvelle (ou
+            # relancée) : tous les greffons servis sont relus une fois.
+            if _write_if_changed(folder / "serve.panel", f"{panel}\n"):
+                changed = list(SERVED)
+            if changed:
+                refresh_genmon(changed)
         sleep(1)
     changes.close()
     try:

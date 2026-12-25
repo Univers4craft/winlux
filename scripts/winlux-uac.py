@@ -1,7 +1,10 @@
 #!/usr/bin/python3
 """Contrôle de compte d'utilisateur Winlux.
 
-Usage : winlux-uac [--elevate] --app NOM [--path CHEMIN_WINDOWS] [--publisher ÉDITEUR]
+Usage : winlux-uac [--elevate] (--app NOM | --command COMMANDE) [--path CHEMIN_WINDOWS] [--publisher ÉDITEUR]
+
+--command : commande hors Winlux (terminal, script) qui demande les droits ;
+elle est affichée telle quelle, sans « Éditeur reconnu : Winlux » (#790).
 
 --publisher : éditeur dont le runtime a vérifié la signature Authenticode
 (sinon « Éditeur : inconnu »).
@@ -44,43 +47,46 @@ _COL = {"en": 0, "es": 1, "de": 2}
 
 _TR = {
     "Clavier tactile": ("Touch keyboard", "Teclado táctil", "Bildschirmtastatur"),
-    "Contrôle de compte d'utilisateur": (
-        "User Account Control", "Control de cuentas de usuario", "Benutzerkontensteuerung"),
-    "Voulez-vous autoriser cette application à apporter des modifications à votre appareil ?": (
-        "Do you want to allow this app to make changes to your device?",
-        "¿Quieres permitir que esta aplicación haga cambios en el dispositivo?",
-        "Möchten Sie zulassen, dass durch diese App Änderungen an Ihrem Gerät vorgenommen werden?"),
-    "Éditeur : inconnu": ("Publisher: Unknown", "Editor: desconocido", "Herausgeber: Unbekannt"),
-    "Éditeur vérifié : Winlux": ("Verified publisher: Winlux", "Editor comprobado: Winlux", "Verifizierter Herausgeber: Winlux"),
-    "Éditeur vérifié : {name}": (
-        "Verified publisher: {name}", "Editor comprobado: {name}", "Verifizierter Herausgeber: {name}"),
-    "Origine du fichier : disque dur de cet ordinateur": (
-        "File origin: Hard drive on this computer",
-        "Origen del archivo: unidad de disco duro de este equipo",
-        "Dateiursprung: Festplatte auf diesem Computer"),
-    "Pour continuer, entrez le mot de passe de {name}.": (
-        "To continue, enter the password for {name}.",
-        "Para continuar, escribe la contraseña de {name}.",
-        "Geben Sie zum Fortfahren das Kennwort für {name} ein."),
-    "Pour continuer, choisissez un administrateur et entrez son mot de passe.": (
-        "To continue, choose an administrator and enter their password.",
-        "Para continuar, elige un administrador y escribe su contraseña.",
-        "Wählen Sie zum Fortfahren einen Administrator aus, und geben Sie sein Kennwort ein."),
-    "Pour continuer, entrez le mot de passe d'un administrateur.": (
-        "To continue, enter an admin password.",
-        "Para continuar, escribe la contraseña de un administrador.",
-        "Geben Sie zum Fortfahren ein Administratorkennwort ein."),
-    "Mot de passe": ("Password", "Contraseña", "Kennwort"),
-    "Le mot de passe est incorrect. Réessayez.": (
-        "The password is incorrect. Try again.",
-        "La contraseña no es correcta. Inténtelo de nuevo.",
-        "Das Kennwort ist falsch. Versuchen Sie es erneut."),
-    "Aucun compte administrateur n'existe sur cet appareil.": (
-        "There is no administrator account on this device.",
-        "No hay ninguna cuenta de administrador en este dispositivo.",
-        "Auf diesem Gerät ist kein Administratorkonto vorhanden."),
-    "Oui": ("Yes", "Sí", "Ja"),
-    "Non": ("No", "No", "Nein"),
+    # Libellés rédigés pour Winlux (salle blanche, AGENTS.md « Textes ») :
+    # aucune phrase ni nom de fonction repris de la fenêtre de Windows.
+    "Autorisation administrateur": (
+        "Administrator permission", "Permiso de administrador", "Administratorfreigabe"),
+    "Cette application demande à modifier le système. L'autoriser ?": (
+        "This app is asking to change the system. Allow it?",
+        "Esta aplicación pide modificar el sistema. ¿Lo permites?",
+        "Diese App möchte das System ändern. Erlauben?"),
+    "Commande : {command}": ("Command: {command}", "Comando: {command}", "Befehl: {command}"),
+    "Éditeur : non identifié": ("Publisher: not identified", "Editor: sin identificar", "Herausgeber: nicht ermittelt"),
+    "Éditeur reconnu : Winlux": ("Recognised publisher: Winlux", "Editor reconocido: Winlux", "Bekannter Herausgeber: Winlux"),
+    "Éditeur reconnu : {name}": (
+        "Recognised publisher: {name}", "Editor reconocido: {name}", "Bekannter Herausgeber: {name}"),
+    "Provenance : programme déjà présent sur cet ordinateur": (
+        "Source: a program already on this computer",
+        "Procedencia: un programa ya presente en este equipo",
+        "Herkunft: ein Programm, das schon auf diesem Computer liegt"),
+    "Mot de passe de {name} pour confirmer :": (
+        "Password of {name} to confirm:",
+        "Contraseña de {name} para confirmar:",
+        "Passwort von {name} zur Bestätigung:"),
+    "Choisissez un administrateur, puis tapez son mot de passe pour confirmer.": (
+        "Pick an administrator, then type their password to confirm.",
+        "Elige un administrador y escribe su contraseña para confirmar.",
+        "Wählen Sie einen Administrator und geben Sie zur Bestätigung sein Passwort ein."),
+    "Tapez le mot de passe d'un administrateur pour confirmer.": (
+        "Type an administrator's password to confirm.",
+        "Escribe la contraseña de un administrador para confirmar.",
+        "Geben Sie zur Bestätigung das Passwort eines Administrators ein."),
+    "Mot de passe": ("Password", "Contraseña", "Passwort"),
+    "Mot de passe refusé. Vérifiez-le et recommencez.": (
+        "Password not accepted. Check it and try once more.",
+        "Contraseña no aceptada. Revísala y vuelve a intentarlo.",
+        "Passwort nicht angenommen. Prüfen Sie es und versuchen Sie es noch einmal."),
+    "Cet ordinateur n'a aucun compte administrateur.": (
+        "This computer has no administrator account.",
+        "Este equipo no tiene ninguna cuenta de administrador.",
+        "Dieser Computer hat kein Administratorkonto."),
+    "Autoriser": ("Allow", "Permitir", "Erlauben"),
+    "Refuser": ("Refuse", "Rechazar", "Ablehnen"),
 }
 
 
@@ -237,7 +243,7 @@ def verify(user, password):
     return False
 
 
-def run_dialog(app, win_path, elevate=False, publisher=""):
+def run_dialog(app, win_path, elevate=False, publisher="", command=""):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
@@ -272,7 +278,7 @@ def run_dialog(app, win_path, elevate=False, publisher=""):
     provider.load_from_data(css)
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, 900)
 
-    window = Gtk.Window(title=_t("Contrôle de compte d'utilisateur"))
+    window = Gtk.Window(title=_t("Autorisation administrateur"))
     window.set_icon_name("security-high")
     window.get_style_context().add_class("uac")
     window.set_keep_above(True)
@@ -286,13 +292,13 @@ def run_dialog(app, win_path, elevate=False, publisher=""):
 
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     window.add(box)
-    band = Gtk.Label(label=_t("Contrôle de compte d'utilisateur"), xalign=0)
+    band = Gtk.Label(label=_t("Autorisation administrateur"), xalign=0)
     band.get_style_context().add_class("uac-band")
     box.pack_start(band, False, False, 0)
 
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=22)
     box.pack_start(body, True, True, 0)
-    question = Gtk.Label(label=_t("Voulez-vous autoriser cette application à apporter des modifications à votre appareil ?"),
+    question = Gtk.Label(label=_t("Cette application demande à modifier le système. L'autoriser ?"),
                          xalign=0, wrap=True, max_width_chars=40)
     question.get_style_context().add_class("uac-question")
     body.pack_start(question, False, False, 0)
@@ -303,13 +309,15 @@ def run_dialog(app, win_path, elevate=False, publisher=""):
     # relais root ; comme Windows pour ses composants, l'éditeur est connu.
     # Sinon, l'éditeur est celui dont le runtime a vérifié la signature
     # Authenticode (#1382) ; un binaire non signé ou mal signé reste inconnu.
-    if elevate:
-        shown = _t("Éditeur vérifié : Winlux")
+    if command:
+        shown = _t("Commande : {command}", command=command)
+    elif elevate:
+        shown = _t("Éditeur reconnu : Winlux")
     elif publisher:
-        shown = _t("Éditeur vérifié : {name}", name=publisher)
+        shown = _t("Éditeur reconnu : {name}", name=publisher)
     else:
-        shown = _t("Éditeur : inconnu")
-    for line in (shown, _t("Origine du fichier : disque dur de cet ordinateur"), win_path):
+        shown = _t("Éditeur : non identifié")
+    for line in (shown, _t("Provenance : programme déjà présent sur cet ordinateur"), win_path):
         if line:
             label = Gtk.Label(label=line, xalign=0, wrap=True)
             label.get_style_context().add_class("uac-info")
@@ -319,15 +327,15 @@ def run_dialog(app, win_path, elevate=False, publisher=""):
     error = Gtk.Label(xalign=0)
     error.get_style_context().add_class("uac-error")
     if user is None:
-        error.set_text(_t("Aucun compte administrateur n'existe sur cet appareil."))
+        error.set_text(_t("Cet ordinateur n'a aucun compte administrateur."))
         body.pack_start(error, False, False, 6)
     elif ask_password:
         if len(choices) > 1:
-            prompt = _t("Pour continuer, choisissez un administrateur et entrez son mot de passe.")
+            prompt = _t("Choisissez un administrateur, puis tapez son mot de passe pour confirmer.")
         elif user != "root":
-            prompt = _t("Pour continuer, entrez le mot de passe de {name}.", name=user)
+            prompt = _t("Mot de passe de {name} pour confirmer :", name=user)
         else:
-            prompt = _t("Pour continuer, entrez le mot de passe d'un administrateur.")
+            prompt = _t("Tapez le mot de passe d'un administrateur pour confirmer.")
         body.pack_start(Gtk.Label(label=prompt, xalign=0, wrap=True, margin_top=10), False, False, 0)
         if len(choices) > 1:
             picker = Gtk.ComboBoxText()
@@ -355,9 +363,9 @@ def run_dialog(app, win_path, elevate=False, publisher=""):
         body.pack_start(error, False, False, 0)
 
     buttons = Gtk.Box(spacing=8, halign=Gtk.Align.FILL, homogeneous=True, margin_top=14)
-    yes = Gtk.Button(label=_t("Oui"), can_default=True)
+    yes = Gtk.Button(label=_t("Autoriser"), can_default=True)
     yes.get_style_context().add_class("uac-yes")
-    no = Gtk.Button(label=_t("Non"))
+    no = Gtk.Button(label=_t("Refuser"))
     no.get_style_context().add_class("uac-no")
     buttons.pack_start(yes, True, True, 0)
     buttons.pack_start(no, True, True, 0)
@@ -370,7 +378,7 @@ def run_dialog(app, win_path, elevate=False, publisher=""):
                    else verify(chosen, entry.get_text()) if ask_password else True)
         if not checked:
             entry.set_text("")
-            error.set_text(_t("Le mot de passe est incorrect. Réessayez."))
+            error.set_text(_t("Mot de passe refusé. Vérifiez-le et recommencez."))
             entry.grab_focus()
             return
         result["ok"] = True
@@ -419,7 +427,7 @@ def osk_run(command, verb):
 
 
 def main(argv):
-    app, win_path, elevate, publisher = "", "", False, ""
+    app, win_path, elevate, publisher, command = "", "", False, "", ""
     args = list(argv[1:])
     while args:
         flag = args.pop(0)
@@ -431,10 +439,15 @@ def main(argv):
             win_path = args.pop(0)
         elif flag == "--publisher" and args:
             publisher = args.pop(0)
+        elif flag == "--command" and args:
+            command = args.pop(0)
         else:
             print(__doc__.strip(), file=sys.stderr)
             return 2
-    return 0 if run_dialog(app or "?", win_path, elevate, publisher) else 1
+    # Le programme lancé sert de nom, la ligne complète est montrée dessous.
+    if command and not app:
+        app = os.path.basename(command.split()[0]) if command.split() else ""
+    return 0 if run_dialog(app or "?", win_path, elevate, publisher, command) else 1
 
 
 if __name__ == "__main__":

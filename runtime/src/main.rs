@@ -9,6 +9,7 @@ mod bootsplash;
 mod boottime;
 mod clipbridge;
 mod clr;
+mod cmd;
 mod cpu;
 mod crash;
 mod diskimage;
@@ -43,6 +44,9 @@ mod profiles;
 mod proxy;
 pub mod quality;
 mod registry;
+mod regsvr32;
+#[cfg(test)]
+mod robustesse;
 mod sandbox_fallback;
 mod search;
 mod setup;
@@ -249,9 +253,40 @@ fn main() {
     if exe.as_os_str() == "--msiexec" || (msi::is_msiexec(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(msi::cli(&rest));
     }
+    // cmd.exe est fourni par Winlux (module cmd, #428).
+    if exe.as_os_str() == "--cmd" || (cmd::is_cmd(&exe) && !is_real_pe(&exe)) {
+        dlls::kernel32::exit_with(cmd::main(&rest));
+    }
+    // find, findstr, sort, where… fournis par Winlux (module cmd, #690).
+    if let Some(tool) = cmd::tools::tool_name(&exe)
+        .filter(|_| !is_real_pe(&exe) && (!exe.is_file() || paths::is_program_stub(&exe)))
+    {
+        dlls::kernel32::exit_with(cmd::tools::main(tool, &rest));
+    }
+    // Fichier de commandes lancé par son nom : `cmd.exe /c ""fichier" args"`
+    // (#684).
+    if exe.is_file()
+        && exe.extension().is_some_and(|e| {
+            let e = e.to_string_lossy().to_ascii_lowercase();
+            e == "bat" || e == "cmd"
+        })
+    {
+        let win = paths::to_windows(&exe);
+        let tail = cmd::linux_args_tail(&rest);
+        let line = if tail.is_empty() {
+            format!("\"\"{win}\"\"")
+        } else {
+            format!("\"\"{win}\" {tail}\"")
+        };
+        dlls::kernel32::exit_with(cmd::main(&["/c".to_string(), line]));
+    }
     // reg.exe et regedit.exe sont fournis par Winlux (module registry).
     if exe.as_os_str() == "--reg" || (registry::cli::is_reg(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(registry::cli::reg_main(&rest));
+    }
+    // regsvr32.exe aussi (#913) : inscription des DLL COM des installateurs.
+    if exe.as_os_str() == "--regsvr32" || (regsvr32::is_regsvr32(&exe) && !is_real_pe(&exe)) {
+        regsvr32::main(&rest);
     }
     if exe.as_os_str() == "--regedit" || (registry::cli::is_regedit(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(registry::cli::regedit_main(&rest));

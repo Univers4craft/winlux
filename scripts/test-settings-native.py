@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Exercise settings navigation without launching system actions."""
+import json
 import runpy
 from pathlib import Path
 
@@ -54,17 +55,17 @@ with tempfile.TemporaryDirectory() as folder:
     pages["openbox_set"].__globals__["have"] = lambda command: False
     assert pages["openbox_set"]("resize", "drawContents", "no") and pages["openbox_get"]("resize", "drawContents") == "no"
     assert pages["openbox_set"]("theme", "animateIconify", "no") and pages["openbox_get"]("theme", "animateIconify") == "no"
-# Icônes du bureau (#30) : Corbeille seule par défaut, choix xfconf respecté.
-shown = pages["desktop_icon_shown"]
-stored = {}
-shown.__globals__["xfconf_get"] = lambda channel, prop: stored.get(prop)
-assert shown("trash") and not shown("filesystem") and not shown("home") and not shown("removable")
-stored["/desktop-icons/file-icons/show-home"] = "true"
-stored["/desktop-icons/file-icons/show-trash"] = "false"
-assert shown("home") and not shown("trash")
-for script in ("winlux-native-session.sh", "winlux-user-session.sh"):
-    text = Path(__file__).with_name(script).read_text()
-    assert "for icon in trash:true filesystem:false home:false removable:false" in text, script
+# Icônes du bureau (#30) : Corbeille seule par défaut, choix gardé dans
+# desktop.json, lu par le bureau de Winlux (#799).
+shown, setter = pages["desktop_icon_shown"], pages["desktop_icon_set"]
+with tempfile.TemporaryDirectory() as folder:
+    shown.__globals__["DESKTOP_STORE"] = Path(folder) / "winlux/desktop.json"
+    assert shown("trash") and not shown("filesystem") and not shown("home") and not shown("removable")
+    assert setter("home", True) and setter("trash", False)
+    assert shown("home") and not shown("trash")
+    assert json.loads((Path(folder) / "winlux/desktop.json").read_text()) == {"icons": {"home": True, "trash": False}}
+desktop_shell = Path(__file__).with_name("winlux-desktop-shell.py").read_text()
+assert '"icons"' in desktop_shell and "desktop.json" in desktop_shell
 window = module["Settings"]()
 failures = []
 
@@ -190,10 +191,10 @@ def check():
             real_bus = namespace["Gio"].bus_get_sync
             namespace["Gio"].bus_get_sync = lambda *_: FakeBus()
             try:
-                namespace["read"] = lambda path: "update_busy=1\n" if path == "/run/winlux/control.txt" else original_read(path)
+                namespace["read"] = lambda path: "update_busy=1\n" if path == namespace["status_file"]() else original_read(path)
                 window.poll(); window.poll()
                 assert [call[0] for call in calls] == ["Inhibit"] and window.screen_cookie == 7, calls
-                namespace["read"] = lambda path: "update_busy=0\n" if path == "/run/winlux/control.txt" else original_read(path)
+                namespace["read"] = lambda path: "update_busy=0\n" if path == namespace["status_file"]() else original_read(path)
                 window.poll()
                 assert calls[-1] == ("UnInhibit", (7,)) and window.screen_cookie is None, calls
             finally:
