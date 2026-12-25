@@ -18,7 +18,7 @@ case "${1:-}" in
             fi
             n=$((n + 1)); test "$n" -lt 1000 || exit 1
         done
-        if test "$1" = text; then exec /usr/bin/mousepad "$target"; fi
+        if test "$1" = text; then exec /usr/bin/winlux-shell-app notepad "$target"; fi
         exec /usr/bin/winlux-shell-app explorer "$directory" ;;
     # #3454 : « mode: off » n'affiche plus d'économiseur sur inactivité ;
     # -select 1 lance quand même les tuyaux 3D quand on le demande.

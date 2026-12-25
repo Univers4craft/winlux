@@ -31,6 +31,31 @@ const S_PRIVACY: usize = 7;
 const S_APPS: usize = 8;
 const S_STYLE: usize = 9;
 
+// Session native : ses Paramètres n'ont pas de rubrique « Apparence », la
+// barre s'y règle dans Personnalisation (#69).
+const START_TIP_NATIVE: Tr4 = [
+    b"Param\xE8tres > Personnalisation centre la barre ou l'aligne \xE0 gauche.",
+    b"Settings > Personalization centers the taskbar or aligns it to the left.",
+    b"Configuraci\xF3n > Personalizaci\xF3n centra la barra o la alinea a la izquierda.",
+    b"Einstellungen > Personalisierung zentriert die Leiste oder richtet sie links aus.",
+];
+const STYLE_TEXT_NATIVE: Tr4 = [
+    b"Clair ou sombre ? Barre centr\xE9e ou \xE0 gauche ? Votre choix s'applique tout de suite et reste modifiable dans Param\xE8tres > Personnalisation.",
+    b"Light or dark? Centered or left taskbar? Your choice applies right away and can be changed in Settings > Personalization.",
+    b"\xBFClaro u oscuro? \xBFBarra centrada o a la izquierda? Su elecci\xF3n se aplica al momento y se puede cambiar en Configuraci\xF3n > Personalizaci\xF3n.",
+    b"Hell oder dunkel? Leiste zentriert oder links? Ihre Wahl gilt sofort und l\xE4sst sich unter Einstellungen > Personalisierung \xE4ndern.",
+];
+
+/// Texte d'une étape, adapté aux Paramètres de la session native.
+unsafe fn step_text(index: usize) -> &'static Tr4 {
+    if index == S_STYLE && crate::wm::native_session() { &STYLE_TEXT_NATIVE } else { &STEPS[index].text }
+}
+
+/// Astuce d'une étape, adaptée aux Paramètres de la session native.
+unsafe fn step_tip(index: usize, tip: usize) -> &'static Tr4 {
+    if index == S_START && tip == 2 && crate::wm::native_session() { &START_TIP_NATIVE } else { &STEPS[index].tips[tip] }
+}
+
 const STEPS: [Step; 10] = [
     Step {
         title: [b"Bienvenue dans Winlux", b"Welcome to Winlux", b"Bienvenido a Winlux", b"Willkommen bei Winlux"],
@@ -781,7 +806,7 @@ pub unsafe fn draw(g: &mut Gfx, f: &Frame) {
     let label = step_label(STEP);
     text(g.hdc, g.f.small, p.accent, x, c.top + 36, label.get());
     text(g.hdc, g.f.display, p.text, x, c.top + 56, tr4(&step.title));
-    paragraph(g, g.f.body, 13, p.text2, x, c.top + 108, w, tr4(&step.text));
+    paragraph(g, g.f.body, 13, p.text2, x, c.top + 108, w, tr4(step_text(STEP)));
     let top = tips_top(f);
     match STEP {
         S_SHORTCUTS => {
@@ -817,10 +842,10 @@ pub unsafe fn draw(g: &mut Gfx, f: &Frame) {
             pill(g, &button_rect(f, BTN_LEFT), tr4(&[b"\xC0 gauche", b"Left", b"A la izquierda", b"Links"]), false, HOVER == BTN_LEFT, left);
         }
         _ => {
-            for (i, tip) in step.tips.iter().enumerate() {
+            for i in 0..step.tips.len() {
                 let y = top + i as i32 * 30;
                 ellipse(g.hdc, g.b, x, y + 4, x + 8, y + 12, p.accent);
-                text_fit(g.hdc, g.f.body, 13, p.text, x + 20, y, tr4(tip), w - 20);
+                text_fit(g.hdc, g.f.body, 13, p.text, x + 20, y, tr4(step_tip(STEP, i)), w - 20);
             }
             if visible(BTN_ACTION) {
                 pill(g, &button_rect(f, BTN_ACTION), tr4(&step.action), false, HOVER == BTN_ACTION, false);

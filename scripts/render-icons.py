@@ -54,6 +54,10 @@ APPS = {
     # nom freedesktop : (couleur, pictogramme, titre)
     "preferences-desktop-theme": ("violet", '<circle cx="32" cy="32" r="14"/><path d="M32 18v28" /><path d="M32 18a14 14 0 0 1 0 28" fill="#fff"/>', "Personnalisation"),
     "system-software-install": ("cyan", '<path d="M32 17v20M24 30l8 8 8-8"/><path d="M18 42v5h28v-5"/>', "Applications"),
+    # Mise à jour OS : flèches en cercle, distinct de l'engrenage de Paramètres (#773).
+    "system-software-update": ("vert", '<path d="M44 26a13 13 0 1 0 1 10"/><path d="M45 18v8h-8"/><path d="M27 32l4 4 7-7"/>', "Mise à jour"),
+    # Catalogues ajoutés (Flathub…) : un colis, distinct de la flèche du Store (#773).
+    "winlux-store-catalog": ("orange", '<path d="M32 16l14 7v17l-14 7-14-7V23z"/><path d="M18 23l14 7 14-7M32 30v17"/>', "Catalogue de logiciels"),
     "web-browser": ("cyan", '<circle cx="32" cy="32" r="14"/><path d="M18 32h28M32 18c-6 8-6 20 0 28M32 18c6 8 6 20 0 28"/>', "Navigateur"),
     "system-file-manager": ("orange", '<path d="M17 22h11l3 4h16v18H17z"/>', "Fichiers"),
     "security-high": ("vert", '<path d="M32 16l13 5v10c0 9-6 15-13 18-7-3-13-9-13-18V21z"/><path d="M26 32l4 4 8-8"/>', "Pare-feu"),

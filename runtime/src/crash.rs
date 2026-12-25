@@ -151,6 +151,9 @@ unsafe fn collect_frames(
     rbp: usize,
     frames: &mut [(usize, bool); MAX_FRAMES],
 ) -> usize {
+    if in_x86_module(rip) {
+        return collect_frames_x86(rip, rsp, rbp, frames);
+    }
     let mut count = 0;
     frames[count] = (rip, true);
     count += 1;
@@ -190,6 +193,72 @@ unsafe fn collect_frames(
                 count += 1;
             }
             at += 8;
+        }
+    }
+    count
+}
+
+/// Mot de 32 bits lu sans risque (dans le mot de 8 octets aligné qui le
+/// contient).
+unsafe fn safe_read32(addr: usize) -> Option<u32> {
+    let w = safe_read(addr & !7)?;
+    Some((w >> ((addr & 4) * 8)) as u32)
+}
+
+/// Faute dans le code d'une image x86 (programme 32 bits sous wow32).
+unsafe fn in_x86_module(rip: usize) -> bool {
+    rip <= u32::MAX as usize
+        && crate::loader::MODULES
+            .try_lock()
+            .ok()
+            .is_some_and(|m| m.iter().any(|m| m.contains(rip) && m.pe.x86))
+}
+
+/// Pile d'appels d'un fil x86 : la chaîne des EBP est faite de mots de 4
+/// octets ([ebp] = EBP précédent, [ebp+4] = retour). Lue en mots de 8
+/// octets, elle s'arrêtait au premier cadre, et le balayage de secours ne
+/// voyait que les adresses de retour qu'un mot nul suivait par hasard : le
+/// rapport d'un NOTREACHED de Chromium 32 bits citait des chaînes de
+/// caractères comme cadres. Balayage de secours au pas de 4 octets.
+unsafe fn collect_frames_x86(
+    rip: usize,
+    rsp: usize,
+    rbp: usize,
+    frames: &mut [(usize, bool); MAX_FRAMES],
+) -> usize {
+    let mut count = 1;
+    frames[0] = (rip, true);
+    let rsp = rsp & 0xffff_ffff;
+    let mut fp = rbp & 0xffff_ffff;
+    while count < MAX_FRAMES && fp >= rsp && fp - rsp < 8 * 1024 * 1024 {
+        let (Some(next), Some(ret)) = (safe_read32(fp), safe_read32(fp + 4)) else {
+            break;
+        };
+        let mut tmp = [0u8; 96];
+        if ret == 0 || locate(ret as usize, &mut tmp) == 0 {
+            break;
+        }
+        frames[count] = (ret as usize, true);
+        count += 1;
+        if next as usize <= fp {
+            break;
+        }
+        fp = next as usize;
+    }
+    if count < 3 {
+        let mut at = rsp & !3;
+        let limit = at + 4096 * 4;
+        while count < MAX_FRAMES && at < limit {
+            let Some(word) = safe_read32(at) else {
+                break;
+            };
+            let word = word as usize;
+            let mut tmp = [0u8; 96];
+            if word != frames[count - 1].0 && likely_code(word) && locate(word, &mut tmp) != 0 {
+                frames[count] = (word, false);
+                count += 1;
+            }
+            at += 4;
         }
     }
     count
@@ -1173,9 +1242,14 @@ mod tests {
     /// puis une page lisible portant une adresse de retour dans notre code.
     /// Aucun vrai débordement : le résultat ne dépend ni du compilateur ni
     /// de la pile de signal.
-    #[test]
-    fn appelants_releves_au_dessus_de_la_garde() {
-        unsafe {
+    /// Tube de sondage commun aux tests, ouvert une seule fois et tenu par
+    /// un seul test à la fois : deux tests en parallèle remplaçaient PROBE
+    /// ou lisaient le mot l'un de l'autre (#1264).
+    fn probe_for_test() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        static OPEN: std::sync::Once = std::sync::Once::new();
+        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        OPEN.call_once(|| unsafe {
             if PROBE[0] < 0 {
                 let mut fds = [-1i32; 2];
                 assert_eq!(
@@ -1184,6 +1258,14 @@ mod tests {
                 );
                 PROBE = fds;
             }
+        });
+        guard
+    }
+
+    #[test]
+    fn appelants_releves_au_dessus_de_la_garde() {
+        unsafe {
+            let _probe = probe_for_test();
             let base = libc::mmap(
                 std::ptr::null_mut(),
                 3 * 4096,
@@ -1203,6 +1285,21 @@ mod tests {
             libc::munmap(base as *mut _, 3 * 4096);
             assert!(n >= 2, "{:?}", &frames[..n]);
             assert_eq!(frames[1], (retour, false));
+        }
+    }
+
+    #[test]
+    fn mots_de_pile_x86_lus_par_moitie() {
+        unsafe {
+            let _probe = probe_for_test();
+            // Cadre x86 : [ebp] = EBP précédent, [ebp+4] = retour.
+            let pile: [u32; 4] = [0x7f68_64ac, 0x6296_b2af, 0, 0];
+            let at = pile.as_ptr() as usize;
+            assert_eq!(safe_read32(at), Some(0x7f68_64ac));
+            assert_eq!(safe_read32(at + 4), Some(0x6296_b2af));
+            assert_eq!(safe_read32(0), None);
+            // Hors image x86 : la marche 64 bits reste celle d'avant.
+            assert!(!in_x86_module(locate as *const () as usize));
         }
     }
 

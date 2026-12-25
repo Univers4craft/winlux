@@ -21,7 +21,7 @@ for tool, bit in (("/usr/bin/su.util-linux", stat.S_ISUID), ("/usr/bin/passwd", 
     assert stat.S_IMODE(Path(tool).stat().st_mode) & bit, f"Base Ubuntu modes were not restored: {tool}"
 import grp
 assert Path("/etc/shadow").stat().st_gid == grp.getgrnam("shadow").gr_gid, "/etc/shadow must belong to group shadow"
-assert Path("/var/lib/winlux/apt-base-permissions-restored").read_text().strip() == "3"
+assert Path("/var/lib/winlux/apt-base-permissions-restored").read_text().strip() == "4"
 # Dossiers personnels après le démarrage (#1722) : jamais inscriptibles par
 # le groupe ni par les autres (l'init remet en 0700 un dossier resté ouvert).
 import pwd

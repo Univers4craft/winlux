@@ -23,11 +23,20 @@ done
 unset DISPLAY WAYLAND_DISPLAY
 logs=$(mktemp -d "${TMPDIR:-/tmp}/winlux-tests.XXXXXX")
 passed=0 failed=0 skipped=0
+# Commandes déjà lancées : une même commande, venue de ci.yml et de
+# test-all.d, ne tourne qu'une fois (#945).
+deja=
 failures= skips=
 
 step() {
     name=$1; shift
     case "$name $*" in *"$filter"*) ;; *) return 0 ;; esac
+    cle=$(printf '%s' "$*" | sed -e 's#^sh -c ##' -e 's#/usr/bin/##g' -e "s/[\"']//g")
+    if printf '%s\n' "$deja" | grep -qxF -- "$cle"; then
+        skip "$name" "même commande déjà lancée plus haut"; return 0
+    fi
+    deja="$deja
+$cle"
     log="$logs/$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_').log"
     printf '%-60s' "$name"
     start=$(date +%s)

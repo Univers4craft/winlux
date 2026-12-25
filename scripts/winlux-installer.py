@@ -293,6 +293,10 @@ window.installer-window {
     color: #2ecc71;
     font-size: 64px;
 }
+.error-icon {
+    color: @danger;
+    font-size: 64px;
+}
 /* Licence non acceptee : la case est entouree de l accent et une phrase dit pourquoi
    Suivant n avance pas (#B69CFF, lisible sur le fond sombre de l installateur). */
 .license-accept-box {
@@ -600,6 +604,7 @@ TRANSLATIONS = {
         "btn_reboot": "Redémarrer maintenant",
         "btn_close": "Fermer l'installateur",
         "error_title": "Erreur d'installation",
+        "error_subtitle": "Winlux n'a pas pu être installé. Le disque ne démarrera pas tel quel : fermez l'installateur, puis relancez l'installation.",
         "summary_lang": "Langue",
         "summary_keyboard": "Clavier",
         "summary_type": "Type",
@@ -639,7 +644,7 @@ TRANSLATIONS = {
         "progress_extracting": "Extraction de l'ISO...",
         "progress_copying": "Copie du système (peut prendre plusieurs minutes)...",
         "progress_kernel": "Installation du noyau et initramfs...",
-        "progress_grub": "Configuration du bootloader GRUB...",
+        "progress_grub": "Configuration du chargeur de démarrage GRUB...",
         "progress_account": "Configuration du compte utilisateur...",
         "progress_firstboot": "Configuration du premier démarrage...",
         "progress_sync": "Synchronisation et démontage...",
@@ -794,6 +799,7 @@ TRANSLATIONS = {
         "btn_reboot": "Reboot now",
         "btn_close": "Close installer",
         "error_title": "Installation error",
+        "error_subtitle": "Winlux could not be installed. The disk will not start as it is: close the installer, then run the installation again.",
         "summary_lang": "Language",
         "summary_keyboard": "Keyboard",
         "summary_type": "Type",
@@ -988,6 +994,7 @@ TRANSLATIONS = {
         "btn_reboot": "Jetzt neu starten",
         "btn_close": "Installer schließen",
         "error_title": "Installationsfehler",
+        "error_subtitle": "Winlux konnte nicht installiert werden. Der Datenträger startet so nicht: Schließen Sie das Installationsprogramm und starten Sie die Installation erneut.",
         "summary_lang": "Sprache",
         "summary_keyboard": "Tastatur",
         "summary_type": "Typ",
@@ -1182,6 +1189,7 @@ TRANSLATIONS = {
         "btn_reboot": "Reiniciar ahora",
         "btn_close": "Cerrar instalador",
         "error_title": "Error de instalación",
+        "error_subtitle": "No se pudo instalar Winlux. El disco no arrancará así: cierre el instalador y vuelva a iniciar la instalación.",
         "summary_lang": "Idioma",
         "summary_keyboard": "Teclado",
         "summary_type": "Tipo",
@@ -1376,6 +1384,7 @@ TRANSLATIONS = {
         "btn_reboot": "Riavvia ora",
         "btn_close": "Chiudi installer",
         "error_title": "Errore di installazione",
+        "error_subtitle": "Impossibile installare Winlux. Il disco così non si avvia: chiudi il programma di installazione e riavvia l'installazione.",
         "summary_lang": "Lingua",
         "summary_keyboard": "Tastiera",
         "summary_type": "Tipo",
@@ -1570,6 +1579,7 @@ TRANSLATIONS = {
         "btn_reboot": "Reiniciar agora",
         "btn_close": "Fechar instalador",
         "error_title": "Erro de instalação",
+        "error_subtitle": "Não foi possível instalar o Winlux. O disco não vai iniciar assim: feche o instalador e inicie a instalação novamente.",
         "summary_lang": "Idioma",
         "summary_keyboard": "Teclado",
         "summary_type": "Tipo",
@@ -2614,8 +2624,7 @@ def reread_partitions(device):
 
 
 def blkid_value(path, tag):
-    return subprocess.check_output(["blkid", "-s", tag, "-o", "value", path],
-                                   text=True, timeout=10).strip()
+    return winlux_partitioner.blkid_tag(path, tag)
 
 
 def iter_cpio_names(path):
@@ -3200,6 +3209,28 @@ TIMEZONE_BY_LOCALE = {
 TIMEZONE_BY_LANGUAGE = {"fr": "Europe/Paris", "de": "Europe/Berlin", "es": "Europe/Madrid",
                         "en": "Europe/London", "it": "Europe/Rome", "pt": "Europe/Lisbon"}
 ZONEINFO = "/usr/share/zoneinfo"
+
+
+def apply_live_timezone(zone, live_root="/run/winlux/live/lower", etc="/etc",
+                        zoneinfo="/usr/share/zoneinfo"):
+    """Live session: the clock follows the time zone picked in the installer (#1220)."""
+    path = os.path.join(zoneinfo, zone or "")
+    if not zone or not os.path.isdir(live_root) or not os.path.isfile(path):
+        return False
+    try:
+        tmp = os.path.join(etc, ".localtime.winlux")
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        os.symlink(path, tmp)
+        os.replace(tmp, os.path.join(etc, "localtime"))
+        with open(os.path.join(etc, "timezone"), "w") as f:
+            f.write(zone + "\n")
+    except OSError as error:
+        print("Fuseau de la session live non appliqué :", error, file=sys.stderr)
+        return False
+    os.environ["TZ"] = zone
+    time.tzset()
+    return True
 
 
 def default_timezone(language):
@@ -4288,6 +4319,7 @@ class InstallerApp(Gtk.Application):
     def apply_time_choice(self):
         """En quittant la page Réseau : fuseau retenu, heure saisie appliquée."""
         self.config["timezone"] = self.tz_combo.get_active_id() or default_timezone(self.config.get("language"))
+        apply_live_timezone(self.config["timezone"])
         if self.time_manual.get_active():
             values = {key: int(button.get_value()) for key, button in self.time_spins.items()}
             try:
@@ -5571,6 +5603,7 @@ class InstallerApp(Gtk.Application):
         box.set_halign(Gtk.Align.CENTER)
         icon = Gtk.Label(label="✓")
         icon.get_style_context().add_class("success-icon")
+        self.done_icon = icon
         box.pack_start(icon, False, False, 0)
         self.done_title = Gtk.Label(label=tr("done_title"))
         self.done_title.get_style_context().add_class("page-title")
@@ -5592,6 +5625,7 @@ class InstallerApp(Gtk.Application):
         reboot_btn = Gtk.Button(label=tr("btn_reboot"))
         reboot_btn.get_style_context().add_class("btn-primary")
         reboot_btn.connect("clicked", self.on_reboot)
+        self.done_reboot_btn = reboot_btn
         btn_box.pack_start(reboot_btn, False, False, 0)
         close_btn = Gtk.Button(label=tr("btn_close"))
         close_btn.get_style_context().add_class("btn-secondary")
@@ -5959,10 +5993,14 @@ class InstallerApp(Gtk.Application):
                 "bios": False, "own_esp": False}
 
     def format_layout(self, layout):
+        # No discard while formatting: on an SD card, some eMMC and USB disks,
+        # erasing every block first takes far longer than mkfs's own limit
+        # (QEMU SD card: 0 of 8 million blocks after 5 minutes). The installed
+        # system does not trim either for now (no fstrim timer, #1219).
         if layout["format_esp"]:
             subprocess.run(["mkfs.fat", "-F32", "-n", "EFI", layout["esp"]], check=True, timeout=60)
         if layout["boot"]:
-            subprocess.run(["mkfs.ext4", "-F", "-L", "WINLUX_BOOT", layout["boot"]], check=True, timeout=120)
+            subprocess.run(["mkfs.ext4", "-F", "-E", "nodiscard", "-L", "WINLUX_BOOT", layout["boot"]], check=True, timeout=120)
         layout["root_fs"] = layout["root"]
         if self.config["luks_enabled"]:
             self.set_progress(0.14, tr("progress_luks_setup"))
@@ -5981,7 +6019,7 @@ class InstallerApp(Gtk.Application):
                 os.unlink(keyfile)
             self._luks_open = True
             layout["root_fs"] = f"/dev/mapper/{LUKS_NAME}"
-        subprocess.run(["mkfs.ext4", "-F", "-L", "WINLUX_ROOT", layout["root_fs"]], check=True, timeout=600)
+        subprocess.run(["mkfs.ext4", "-F", "-E", "nodiscard", "-L", "WINLUX_ROOT", layout["root_fs"]], check=True, timeout=600)
 
     def mount_target(self, layout, target):
         subprocess.run(["mount", layout["root_fs"], target], check=True, timeout=30)
@@ -6043,11 +6081,19 @@ class InstallerApp(Gtk.Application):
     def unmount_verified(self, mountpoint):
         """Vrai quand le système de fichiers est démonté, ou au moins figé sur
         le disque (lecture seule, ou fsfreeze qui écrit tout le journal)."""
+        # Un premier échec « la cible est active » est attendu (programme
+        # lancé dans le chroot) et réparé ci-dessous : ne l'écrire dans le
+        # journal que si toutes les tentatives échouent (#823).
+        errors = []
         for attempt in range(3):
-            if subprocess.run(["umount", mountpoint], timeout=120).returncode == 0:
+            result = subprocess.run(["umount", mountpoint], capture_output=True, text=True, timeout=120)
+            if result.returncode == 0:
                 return True
+            errors.append((result.stderr or "").strip())
             self.stop_processes_under(mountpoint)
             subprocess.run(["sync"], timeout=300)
+        for line in filter(None, errors):
+            print(line, file=sys.stderr)
         if subprocess.run(["mount", "-o", "remount,ro", mountpoint], timeout=120).returncode == 0:
             subprocess.run(["umount", "-l", mountpoint], timeout=60)
             return True
@@ -6132,6 +6178,9 @@ class InstallerApp(Gtk.Application):
 set winlux_efi_args=
 if [ "${{grub_platform}}-${{grub_cpu}}" = "efi-i386" ]; then
     set winlux_efi_args=no5lvl
+    # nokaslr : noyau à adresse fixe sous 4 Gio. Placé au hasard au-delà, le mode
+    # mixte revient du micrologiciel 32 bits à une adresse tronquée : panique (#673).
+    set winlux_efi_args="$winlux_efi_args nokaslr"
     # Pilote vidéo GRUB obligatoire même en menu texte : sans lui, « no suitable
     # video mode found / Booting in blind mode » et le noyau n’a aucun écran (#1852).
     insmod efi_gop
@@ -6782,10 +6831,21 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
     def install_error(self, message):
         self.cleanup_windows_import()
 
+        # Une installation ratée ne doit ni ressembler à une réussite, ni
+        # proposer de redémarrer sur un disque sans chargeur (#760). La raison
+        # va aussi dans la sortie : une installation silencieuse en garde trace.
+        print(f"ERREUR : {message}", file=sys.stderr, flush=True)
+
         def do():
             self.keep_awake(False)
+            self.done_icon.set_text("✕")
+            style = self.done_icon.get_style_context()
+            style.remove_class("success-icon")
+            style.add_class("error-icon")
+            self.done_reboot_btn.set_no_show_all(True)
+            self.done_reboot_btn.hide()
             self.done_title.set_text(tr("error_title"))
-            self.done_sub.set_text(message)
+            self.done_sub.set_text(f"{tr('error_subtitle')}\n\n{message}")
             self.current_step = step_index("done")
             self.update_step()
         GLib.idle_add(do)

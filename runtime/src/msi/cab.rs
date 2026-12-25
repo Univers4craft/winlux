@@ -33,6 +33,9 @@ struct Folder {
     start: usize,
     blocks: usize,
     compression: u16,
+    /// LZX déjà rassemblé en place par `extract_owned` : début, longueur
+    /// des données compressées mises bout à bout, taille décompressée.
+    compacted: Option<(usize, usize, usize)>,
 }
 
 pub struct Cabinet<'a> {
@@ -74,6 +77,7 @@ impl<'a> Cabinet<'a> {
                 start: u32_at(data, at).ok_or_else(bad)? as usize,
                 blocks: u16_at(data, at + 4).ok_or_else(bad)? as usize,
                 compression: u16_at(data, at + 6).ok_or_else(bad)?,
+                compacted: None,
             });
             at += 8 + folder_reserve;
         }
@@ -114,11 +118,17 @@ impl<'a> Cabinet<'a> {
         })
     }
 
-    /// Décompresse un dossier entier du cabinet.
-    fn folder(&self, index: usize, needed: usize) -> Result<Vec<u8>, String> {
+    /// Décompresse un dossier du cabinet jusqu'à `needed` octets et passe
+    /// les données à `sink` au fil des blocs, sans garder le dossier entier :
+    /// seul l'historique utile reste en mémoire (#178).
+    fn folder_with(
+        &self,
+        index: usize,
+        needed: usize,
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
         let f = self.folders.get(index).ok_or("dossier de cabinet absent")?;
         let bad = || "bloc de cabinet endommagé".to_string();
-        let mut out: Vec<u8> = Vec::new();
         let mut at = f.start;
         let kind = f.compression & 0x0F;
         if kind == 2 {
@@ -127,10 +137,18 @@ impl<'a> Cabinet<'a> {
         if kind > 3 {
             return Err("compression de cabinet inconnue".into());
         }
+        if let (3, Some((start, len, plain))) = (kind, f.compacted) {
+            let lzx = super::lzx::Lzx::new(((f.compression >> 8) & 0x1F) as u32)?;
+            let packed = self.data.get(start..start + len).ok_or_else(bad)?;
+            return lzx.decompress_with(packed, plain, sink);
+        }
+        // MSZIP : chaque bloc peut renvoyer aux 32 derniers Kio du précédent.
+        let mut history: Vec<u8> = Vec::new();
+        let mut produced = 0usize;
         let mut packed_all = Vec::new();
         let mut plain_total = 0usize;
         for _ in 0..f.blocks {
-            if out.len() >= needed || plain_total >= needed {
+            if produced >= needed || plain_total >= needed {
                 break;
             }
             let packed = u16_at(self.data, at + 4).ok_or_else(bad)? as usize;
@@ -144,58 +162,135 @@ impl<'a> Cabinet<'a> {
             let block = self.data.get(start..start + packed).ok_or_else(bad)?;
             at = start + packed;
             match kind {
-                0 => out.extend_from_slice(block),
+                0 => {
+                    sink(block)?;
+                    produced += block.len();
+                }
                 1 => {
                     if block.get(..2) != Some(b"CK") {
                         return Err(bad());
                     }
-                    let history_from = out.len().saturating_sub(32 * 1024);
-                    let mut inf = Inflater::with_history(&block[2..], &out[history_from..]);
+                    let mut inf = Inflater::with_history(&block[2..], &history);
                     let mut chunk = Vec::with_capacity(plain);
                     inf.read_to_end(&mut chunk).map_err(|e| e.to_string())?;
                     if chunk.len() != plain {
                         return Err(bad());
                     }
-                    out.extend_from_slice(&chunk);
+                    sink(&chunk)?;
+                    produced += chunk.len();
+                    history.extend_from_slice(&chunk);
+                    let keep = history.len().saturating_sub(32 * 1024);
+                    history.drain(..keep);
                 }
                 _ => {
                     packed_all.extend_from_slice(block);
                     plain_total += plain;
                 }
             }
-            if out.len() > MAX_FOLDER || plain_total > MAX_FOLDER {
+            if produced > MAX_FOLDER || plain_total > MAX_FOLDER {
                 return Err("cabinet trop volumineux".into());
             }
         }
         if kind == 3 {
             let lzx = super::lzx::Lzx::new(((f.compression >> 8) & 0x1F) as u32)?;
-            out = lzx.decompress(&packed_all, plain_total)?;
+            lzx.decompress_with(&packed_all, plain_total, sink)?;
         }
-        Ok(out)
+        Ok(())
     }
 
-    /// Extrait chaque fichier et appelle `f(nom, contenu)`.
+    /// Comme `extract`, pour un cabinet dont on cède les octets : les blocs
+    /// LZX de chaque dossier sont rassemblés en place, sans la copie de
+    /// plusieurs centaines de Mo que demande `extract` (#178).
+    pub fn extract_owned(
+        mut data: Vec<u8>,
+        f: &mut dyn FnMut(&str, &[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let bad = || "bloc de cabinet endommagé".to_string();
+        let (mut folders, files, data_reserve) = {
+            let c = Cabinet::parse(&data)?;
+            (c.folders, c.files, c.data_reserve)
+        };
+        for folder in folders.iter_mut().filter(|d| d.compression & 0x0F == 3) {
+            // Chaque bloc est recopié vers l'avant, à une position jamais
+            // au-delà de son en-tête déjà lu : rien n'est écrasé avant usage.
+            let (mut at, mut to, mut plain_total) = (folder.start, folder.start, 0usize);
+            for _ in 0..folder.blocks {
+                let packed = u16_at(&data, at + 4).ok_or_else(bad)? as usize;
+                let plain = u16_at(&data, at + 6).ok_or_else(bad)? as usize;
+                if plain > 0x8000 {
+                    return Err(bad());
+                }
+                let src = at + 8 + data_reserve;
+                if src + packed > data.len() {
+                    return Err(bad());
+                }
+                data.copy_within(src..src + packed, to);
+                to += packed;
+                plain_total += plain;
+                at = src + packed;
+            }
+            if plain_total > MAX_FOLDER {
+                return Err("cabinet trop volumineux".into());
+            }
+            folder.compacted = Some((folder.start, to - folder.start, plain_total));
+        }
+        Cabinet {
+            data: &data,
+            folders,
+            files,
+            data_reserve,
+        }
+        .extract(f)
+    }
+
+    /// Extrait chaque fichier et appelle `f(nom, contenu)`. Les fichiers
+    /// d'un dossier sont rendus dans l'ordre de leur position, dès que leurs
+    /// octets sont décompressés.
     pub fn extract(
         &self,
         f: &mut dyn FnMut(&str, &[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
         for index in 0..self.folders.len() {
-            let needed = self
-                .files
-                .iter()
-                .filter(|c| c.folder == index)
-                .map(|c| c.offset + c.size)
-                .max()
-                .unwrap_or(0);
+            let mut files: Vec<&CabFile> =
+                self.files.iter().filter(|c| c.folder == index).collect();
+            files.sort_by_key(|c| c.offset);
+            let needed = files.iter().map(|c| c.offset + c.size).max().unwrap_or(0);
             if needed == 0 {
+                // Dossier vide ou fait de fichiers vides.
+                for c in &files {
+                    f(&c.name, &[])?;
+                }
                 continue;
             }
-            let data = self.folder(index, needed)?;
-            for c in self.files.iter().filter(|c| c.folder == index) {
-                let bytes = data
-                    .get(c.offset..c.offset + c.size)
-                    .ok_or("fichier de cabinet tronqué")?;
-                f(&c.name, bytes)?;
+            // `buf` tient les octets du dossier à partir de la position `base`.
+            let mut buf: Vec<u8> = Vec::new();
+            let mut base = 0usize;
+            let mut next = 0usize;
+            self.folder_with(index, needed, &mut |chunk| {
+                buf.extend_from_slice(chunk);
+                while let Some(c) = files.get(next) {
+                    let end = c.offset + c.size;
+                    if end > base + buf.len() {
+                        break;
+                    }
+                    let from = c
+                        .offset
+                        .checked_sub(base)
+                        .ok_or("fichier de cabinet tronqué")?;
+                    f(&c.name, &buf[from..end - base])?;
+                    next += 1;
+                }
+                // Les octets avant le prochain fichier ne servent plus.
+                let keep = files.get(next).map_or(base + buf.len(), |c| c.offset);
+                if keep > base {
+                    let cut = (keep - base).min(buf.len());
+                    buf.drain(..cut);
+                    base += cut;
+                }
+                Ok(())
+            })?;
+            if next < files.len() {
+                return Err("fichier de cabinet tronqué".into());
             }
         }
         Ok(())
@@ -275,5 +370,13 @@ pub mod tests {
             .unwrap();
         assert_eq!(got[0], ("a.txt".into(), b"bonjour".to_vec()));
         assert_eq!(got[1].1, big);
+        // Même résultat quand on cède les octets du cabinet.
+        let mut owned = Vec::new();
+        Cabinet::extract_owned(cab, &mut |n, d| {
+            owned.push((n.to_string(), d.to_vec()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(owned, got);
     }
 }

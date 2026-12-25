@@ -553,6 +553,22 @@ unsafe fn create_window_inner(
             }
         }
     });
+    // Cadre prévu dès la création : celui qu'AdjustWindowRectEx annonce.
+    // Une fenêtre encore cachée a ainsi la zone client qu'elle aura une
+    // fois affichée, comme sous Windows. Sans lui, GetClientRect rendait le
+    // rectangle entier jusqu'au premier affichage : l'installateur de
+    // SumatraPDF, qui place ses boutons avant de se montrer, les posait sous
+    // le bas de la fenêtre. Le cadre réel du gestionnaire le remplace à
+    // l'affichage (sync_frame).
+    if !child && !message_only {
+        if let Some(kind) = frame_kind(style, ex_style) {
+            let mut frame = None;
+            with_backend(|b| frame = b.frame_for_kind(kind));
+            if let Some(frame) = frame.filter(|f| *f != [0; 4]) {
+                gui::set_frame_keep_outer(hwnd, frame);
+            }
+        }
+    }
     // Visible des autres processus du compte (#1228) : le processus GPU de
     // Chromium reçoit ce HWND et ANGLE le vérifie par IsWindow.
     publish_shared(hwnd);
@@ -853,6 +869,7 @@ unsafe fn click_activate(m: &Msg) {
 
 unsafe fn get_message_inner(out: *mut Msg, hwnd: usize, min: u32, max: u32) -> i32 {
     loop {
+        note_pump();
         gui::deliver_sent();
         gui::pump_backend();
         super::chromium_win32::deliver_win_events();
@@ -944,7 +961,64 @@ pub unsafe extern "win64" fn peek_message_a(
     r
 }
 
+/// Fichier dont la date dit que le programme relève encore ses messages :
+/// `$XDG_RUNTIME_DIR/winlux/pump-<pid>`, lu par winlux-close-watch (#513).
+/// Seulement sous le dossier privé de la session : jamais de repli dans un
+/// /tmp partagé.
+pub fn pump_path(pid: u32) -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty())?;
+    Some(
+        std::path::PathBuf::from(base)
+            .join("winlux")
+            .join(format!("pump-{pid}")),
+    )
+}
+
+/// Comme Windows, qui juge une fenêtre « sans réponse » quand son fil n'a
+/// relevé aucun message depuis 5 s : chaque GetMessage ou PeekMessage
+/// rafraîchit la date du fichier, au plus une fois par seconde. Une
+/// question posée dans la fenêtre même (OpenTTD : « Quitter ? ») ne passe
+/// ainsi plus pour un blocage après un clic sur la croix (#513).
+fn note_pump() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if LAST.swap(now, Ordering::Relaxed) == now {
+        return;
+    }
+    let mut file = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    if file.is_none() {
+        let Some(path) = pump_path(std::process::id()) else {
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            use std::os::unix::fs::DirBuilderExt;
+            let _ = std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir);
+        }
+        // Seule la date compte : pas de troncature, et jamais à travers un
+        // lien symbolique.
+        use std::os::unix::fs::OpenOptionsExt;
+        *file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+            .ok();
+    }
+    if let Some(f) = file.as_ref() {
+        let _ = f.set_modified(std::time::SystemTime::now());
+    }
+}
+
 unsafe fn peek_message_inner(out: *mut Msg, hwnd: usize, min: u32, max: u32, remove: u32) -> i32 {
+    note_pump();
     gui::deliver_sent();
     gui::pump_backend();
     super::chromium_win32::deliver_win_events();
@@ -1522,6 +1596,10 @@ pub unsafe extern "win64" fn update_window(hwnd: usize) -> i32 {
 }
 
 pub unsafe extern "win64" fn destroy_window(hwnd: usize) -> i32 {
+    if hwnd == 0 {
+        crate::process::set_last_error(1400); // ERROR_INVALID_WINDOW_HANDLE
+        return 0;
+    }
     lock(message_only_windows()).remove(&hwnd);
     pending_frame().retain(|(h, _, _)| *h != hwnd);
     OWN_FRAME
@@ -1706,13 +1784,23 @@ pub unsafe extern "win64" fn set_focus(hwnd: usize) -> usize {
     old
 }
 
+/// Rectangle de la fenêtre du Bureau : l'écran principal.
+fn desktop_rect() -> Rect {
+    crate::dlls::monitors::list()[0].rect
+}
+
 pub unsafe extern "win64" fn get_window_rect(hwnd: usize, out: *mut Rect) -> i32 {
     if out.is_null() {
         crate::process::set_last_error(87);
         return 0;
     }
-    // Fenêtre d'un autre processus : lue sur le serveur X (#2046).
-    match gui::screen_rect(hwnd).or_else(|| gui::foreign_screen_rect(hwnd)) {
+    // Fenêtre d'un autre processus : lue sur le serveur X (#2046). La
+    // fenêtre du Bureau couvre l'écran principal (Rufus, #608).
+    let desktop = (hwnd == gui::DESKTOP_HWND).then(desktop_rect);
+    match desktop
+        .or_else(|| gui::screen_rect(hwnd))
+        .or_else(|| gui::foreign_screen_rect(hwnd))
+    {
         Some(r) => {
             std::ptr::write_unaligned(out, r);
             1
@@ -1726,7 +1814,19 @@ pub unsafe extern "win64" fn get_client_rect(hwnd: usize, out: *mut Rect) -> i32
         crate::process::set_last_error(87);
         return 0;
     }
-    match gui::window_client_rect(hwnd).or_else(|| gui::foreign_client_rect(hwnd)) {
+    let desktop = (hwnd == gui::DESKTOP_HWND).then(|| {
+        let r = desktop_rect();
+        Rect {
+            left: 0,
+            top: 0,
+            right: r.right - r.left,
+            bottom: r.bottom - r.top,
+        }
+    });
+    match desktop
+        .or_else(|| gui::window_client_rect(hwnd))
+        .or_else(|| gui::foreign_client_rect(hwnd))
+    {
         Some(r) => {
             std::ptr::write_unaligned(out, r);
             1
@@ -2034,6 +2134,78 @@ const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 
 /// Fenêtres dont le cadre du gestionnaire a été retiré par `frame_changed`.
 static OWN_FRAME: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+const WM_GETMINMAXINFO: u32 = 0x0024;
+
+/// MINMAXINFO (Microsoft Learn) : cinq POINT, même disposition en 32 et en
+/// 64 bits.
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct MinMaxInfo {
+    reserved: (i32, i32),
+    max_size: (i32, i32),
+    max_position: (i32, i32),
+    min_track: (i32, i32),
+    max_track: (i32, i32),
+}
+
+/// WM_WINDOWPOSCHANGING laissé à DefWindowProc : pour une fenêtre de
+/// premier niveau à barre de titre ou à bord redimensionnable, Windows
+/// demande ses bornes par WM_GETMINMAXINFO et y ramène la taille demandée
+/// (Microsoft Learn, WM_WINDOWPOSCHANGING). WinDirStat restaure ainsi une
+/// taille vide pour sa fenêtre de choix des disques, que sa borne minimale
+/// ramène à la taille du modèle ; sans elle, la fenêtre faisait 1 pixel
+/// (#1093). Seules les bornes que la fenêtre a changées sont appliquées :
+/// les valeurs par défaut ne rétrécissent ni n'agrandissent rien de plus
+/// qu'avant.
+pub(crate) unsafe fn window_pos_changing_default(hwnd: usize, lparam: isize) {
+    const WS_CAPTION: u32 = 0x00C0_0000;
+    const WS_THICKFRAME: u32 = 0x0004_0000;
+    if lparam == 0 {
+        return;
+    }
+    let Some(style) = gui::window_style(hwnd) else {
+        return;
+    };
+    if style & WS_CHILD != 0 || style & (WS_CAPTION | WS_THICKFRAME) == 0 {
+        return;
+    }
+    let pos = &mut *(lparam as *mut WindowPos);
+    if pos.flags & SWP_NOSIZE != 0 {
+        return;
+    }
+    let screen = crate::dlls::monitors::virtual_rect();
+    let defaults = MinMaxInfo {
+        reserved: (0, 0),
+        max_size: (screen.width(), screen.height()),
+        max_position: (0, 0),
+        min_track: (get_system_metrics(34), get_system_metrics(35)),
+        max_track: (get_system_metrics(59), get_system_metrics(60)),
+    };
+    let mut info = defaults;
+    send_message_w(hwnd, WM_GETMINMAXINFO, 0, &mut info as *mut _ as isize);
+    let (mut cx, mut cy) = (pos.cx, pos.cy);
+    if info.max_track.0 != defaults.max_track.0 && info.max_track.0 > 0 {
+        cx = cx.min(info.max_track.0);
+    }
+    if info.max_track.1 != defaults.max_track.1 && info.max_track.1 > 0 {
+        cy = cy.min(info.max_track.1);
+    }
+    if info.min_track.0 != defaults.min_track.0 {
+        cx = cx.max(info.min_track.0);
+    }
+    if info.min_track.1 != defaults.min_track.1 {
+        cy = cy.max(info.min_track.1);
+    }
+    if (cx, cy) != (pos.cx, pos.cy) {
+        crate::thunks::api_note(&format!(
+            "WM_GETMINMAXINFO {hwnd:#x} : taille {}x{} ramenée à {cx}x{cy} (#1093)",
+            pos.cx, pos.cy
+        ));
+        pos.cx = cx;
+        pos.cy = cy;
+    }
+}
 
 #[repr(C)]
 struct WindowPos {
@@ -2474,6 +2646,13 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         // cocher et boutons radio à 96 ppp. wxWidgets l'ajoute à la largeur
         // du libellé ; à 0, ses libellés finissaient en « … » (#842).
         71 | 72 => 15,
+        // SM_CYMENU : hauteur de notre barre de menus. SM_CXMENUSIZE et
+        // SM_CYMENUSIZE : taille des boutons de la barre, 19 à 96 ppp
+        // (Learn, GetSystemMetrics). La LCL donne à ses séparateurs de menu
+        // la moitié de SM_CYMENUSIZE : à 0, Double Commander les mesurait
+        // nuls et ils prenaient la hauteur d'un élément entier (#631).
+        15 => crate::dlls::menus::BAR_HEIGHT,
+        54 | 55 => 19,
         // SM_CONVERTIBLESLATEMODE : 0 en mode tablette, non nul sinon
         // (Learn, GetSystemMetrics). Un PC sans interrupteur mode tablette
         // n'est jamais en mode tablette (#1933).
@@ -3007,12 +3186,11 @@ pub unsafe extern "win64" fn adjust_window_rect_ex(
         }
         return 1;
     }
-    let border = if style & 0x0080_0000 != 0 { 8 } else { 0 }; // WS_BORDER
-    let caption = if style & 0x00C0_0000 != 0 { 31 } else { 0 }; // WS_CAPTION
-    (*rect).left -= border;
-    (*rect).top -= border + caption;
-    (*rect).right += border;
-    (*rect).bottom += border;
+    // Fenêtre enfant : Winlux dessine sa bordure à l'intérieur, et
+    // GetClientRect en rend toute la surface. Le rectangle ne change donc
+    // pas : un programme qui recompose la taille par GetClientRect +
+    // AdjustWindowRectEx (ResizeMoveCtrl de Rufus) garde la même taille,
+    // au lieu de grandir de 16 × 47 pixels à chaque déplacement (#621).
     1
 }
 
@@ -4282,7 +4460,7 @@ pub unsafe extern "win64" fn map_window_points(
 /// Police système des métriques de SystemParametersInfo (Segoe UI 9 pt à
 /// 96 ppp, comme Windows 10/11). Écrite en LOGFONTW (92 octets) ou LOGFONTA
 /// (60 octets) à `out`.
-unsafe fn write_system_logfont(out: *mut u8, wide: bool, weight: i32) {
+pub(crate) unsafe fn write_system_logfont(out: *mut u8, wide: bool, weight: i32) {
     let face = "Segoe UI";
     if wide {
         let mut f = [0u16; 32];
@@ -5839,6 +6017,9 @@ pub fn exports() -> crate::dlls::Exports {
         "SetCapture"=>fn set_capture, "ReleaseCapture"=>fn release_capture, "DragDetect"=>fn drag_detect,
         "GetCapture"=>fn get_capture,
         "GetCursorPos"=>fn get_cursor_pos, "SetCursorPos"=>fn set_cursor_pos,
+        // Coordonnées physiques : Winlux ne virtualise pas les PPP, ce sont
+        // celles que GetCursorPos rend déjà (PhotoCraft 0.24).
+        "GetPhysicalCursorPos"=>fn get_cursor_pos, "SetPhysicalCursorPos"=>fn set_cursor_pos,
         "LoadCursorA"=>fn load_cursor_a, "LoadCursorW"=>fn load_cursor_w,
         "SetCursor"=>fn set_cursor, "ShowCursor"=>fn show_cursor,
         "GetDoubleClickTime"=>fn get_double_click_time,
@@ -6067,6 +6248,19 @@ fn caption_buttons(style: u32) -> Option<(bool, bool)> {
 #[cfg(test)]
 mod tests {
 
+    /// PhotoCraft 0.24 importe les variantes « physiques » du curseur et de
+    /// WindowFromPoint : elles mènent aux mêmes fonctions.
+    #[test]
+    fn variantes_physiques_du_curseur() {
+        let get = crate::dlls::lookup("user32", "GetPhysicalCursorPos");
+        assert!(get.is_some());
+        assert_eq!(get, crate::dlls::lookup("user32", "GetCursorPos"));
+        assert!(crate::dlls::lookup("user32", "SetPhysicalCursorPos").is_some());
+        let from = crate::dlls::lookup("user32", "WindowFromPhysicalPoint");
+        assert!(from.is_some());
+        assert_eq!(from, crate::dlls::lookup("user32", "WindowFromPoint"));
+    }
+
     /// #3064 : Réduire et Agrandir suivent WS_MINIMIZEBOX et WS_MAXIMIZEBOX,
     /// chacun avec WS_SYSMENU ; une fenêtre sans barre de titre ou un enfant
     /// ne sont pas concernés.
@@ -6084,6 +6278,22 @@ mod tests {
         // Sans barre de titre, enfant à barre de titre.
         assert_eq!(caption_buttons(0x8000_0000), None);
         assert_eq!(caption_buttons(0x40CF_0000), None);
+    }
+
+    /// La relève des messages laisse une trace datée pour winlux-close-watch.
+    #[test]
+    fn releve_des_messages_datee() {
+        let Some(path) = pump_path(std::process::id()) else {
+            return; // pas de session : rien n'est écrit
+        };
+        note_pump();
+        let age = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .expect("fichier de relève absent");
+        assert!(age.as_secs() < 3, "{age:?}");
+        let _ = std::fs::remove_file(&path);
     }
 
     /// #3011 : une boîte de message ou un dialogue fixe n'est pas
@@ -6179,6 +6389,35 @@ mod tests {
         }
     }
     use super::*;
+
+    /// #608 : le Bureau a pour rectangle l'écran principal.
+    #[test]
+    fn rectangle_du_bureau() {
+        let mut r = Rect {
+            left: -1,
+            top: -1,
+            right: -1,
+            bottom: -1,
+        };
+        unsafe {
+            assert_eq!(get_window_rect(get_desktop_window(), &mut r), 1);
+        }
+        assert_eq!(r.right - r.left, get_system_metrics(0));
+        assert_eq!(r.bottom - r.top, get_system_metrics(1));
+        let mut c = Rect {
+            left: -1,
+            top: -1,
+            right: -1,
+            bottom: -1,
+        };
+        unsafe {
+            assert_eq!(get_client_rect(get_desktop_window(), &mut c), 1);
+        }
+        assert_eq!(
+            (c.left, c.top, c.right, c.bottom),
+            (0, 0, get_system_metrics(0), get_system_metrics(1))
+        );
+    }
 
     /// GetWindowPlacement : 44 octets, showCmd selon l'état, rectangle courant.
     #[test]
@@ -6301,6 +6540,9 @@ mod tests {
     #[test]
     fn taille_des_cases_a_cocher() {
         assert_eq!(get_system_metrics(71), 15);
+        // #631 : mesures des menus non nulles.
+        assert_eq!(get_system_metrics(15), crate::dlls::menus::BAR_HEIGHT);
+        assert_eq!((get_system_metrics(54), get_system_metrics(55)), (19, 19));
         assert_eq!(get_system_metrics(72), 15);
     }
 
@@ -6377,9 +6619,13 @@ mod tests {
         assert_eq!(r, Rect::from_size(0, 0, 884, 513));
         unsafe { adjust_window_rect_ex(&mut r, 0x00CF_0000, 1, 0) };
         assert_eq!(r.top, -crate::dlls::menus::BAR_HEIGHT);
-        let mut c = Rect::from_size(0, 0, 10, 10);
-        unsafe { adjust_window_rect_ex(&mut c, 0x4080_0000, 0, 0) }; // enfant WS_BORDER
-        assert!(c.left < 0);
+        // #621 : enfant à bordure ou à barre de titre, rectangle inchangé,
+        // comme l'écart entre ses GetWindowRect et GetClientRect.
+        for style in [0x4080_0000, 0x40C0_0000, 0x5000_0000] {
+            let mut c = Rect::from_size(0, 0, 10, 10);
+            unsafe { adjust_window_rect_ex(&mut c, style, 0, 0x200) };
+            assert_eq!(c, Rect::from_size(0, 0, 10, 10), "{style:#x}");
+        }
     }
 
     #[test]
@@ -6882,6 +7128,79 @@ mod tests {
                 (seen[2].0, seen[2].1, seen[2].2, seen[2].3),
                 (280, 87, 300, 23)
             );
+            destroy_window(h);
+        }
+    }
+
+    unsafe extern "win64" fn proc_bornes_1093(h: usize, msg: u32, w: usize, l: isize) -> isize {
+        if msg == WM_GETMINMAXINFO {
+            let info = &mut *(l as *mut MinMaxInfo);
+            info.min_track = (300, 200);
+            return 0;
+        }
+        gui::def_window_proc(h, msg, w, l)
+    }
+
+    /// Une taille vide restaurée par le programme est ramenée à la borne
+    /// minimale qu'il donne dans WM_GETMINMAXINFO (WinDirStat, #1093) ; une
+    /// fenêtre fille n'est pas concernée.
+    #[test]
+    fn borne_minimale_de_getminmaxinfo() {
+        let name: Vec<u16> = "Winlux1093Bornes".encode_utf16().chain([0]).collect();
+        unsafe {
+            let wc = gui::WndClassA {
+                style: 0,
+                wnd_proc: proc_bornes_1093 as *const () as usize,
+                cls_extra: 0,
+                wnd_extra: 0,
+                instance: 0,
+                icon: 0,
+                cursor: 0,
+                background: 0,
+                menu_name: std::ptr::null(),
+                class_name: name.as_ptr().cast(),
+            };
+            assert_ne!(register_class_w(&wc), 0);
+            // WS_POPUP | WS_CAPTION | WS_THICKFRAME, comme le dialogue.
+            let h = create_window_ex_w(
+                0,
+                name.as_ptr(),
+                name.as_ptr(),
+                0x80C4_0000,
+                10,
+                10,
+                400,
+                300,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(h, 0);
+            assert_eq!(set_window_pos(h, 0, 0, 0, 0, 0, 0x14), 1);
+            let r = gui::window_rect(h).unwrap();
+            assert_eq!((r.width(), r.height()), (300, 200));
+            assert_eq!(set_window_pos(h, 0, 0, 0, 500, 400, 0x14), 1);
+            let r = gui::window_rect(h).unwrap();
+            assert_eq!((r.width(), r.height()), (500, 400));
+            let child = create_window_ex_w(
+                0,
+                name.as_ptr(),
+                name.as_ptr(),
+                WS_CHILD | 0x00C4_0000,
+                0,
+                0,
+                50,
+                50,
+                h,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(child, 0);
+            assert_eq!(set_window_pos(child, 0, 0, 0, 20, 20, 0x14), 1);
+            let r = gui::window_rect(child).unwrap();
+            assert_eq!((r.width(), r.height()), (20, 20));
             destroy_window(h);
         }
     }
@@ -8143,6 +8462,49 @@ mod tests_messages {
     unsafe extern "win64" fn crochet_suivant(_code: i32, w: usize, _l: isize) -> isize {
         VUS.with(|v| v.borrow_mut().push((w, 0xFFFF)));
         0
+    }
+
+    /// Une fenêtre de premier niveau encore cachée a déjà la zone client
+    /// qu'AdjustWindowRectEx promet : l'installateur de SumatraPDF fixe sa
+    /// taille par ce calcul, place ses boutons d'après GetClientRect, puis
+    /// seulement se montre. La zone client valait le rectangle entier et
+    /// les boutons tombaient sous le bas de la fenêtre.
+    #[test]
+    fn zone_client_juste_avant_l_affichage() {
+        unsafe {
+            let frame = [2, 2, 39, 2];
+            gui::TEST_FRAME.with(|f| f.set(Some(frame)));
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            // WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN, cachée.
+            let style = 0x02C8_0000;
+            let hwnd = create_window_ex_w(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                style,
+                0,
+                0,
+                420,
+                340,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(hwnd, 0);
+            let mut want = Rect::from_size(0, 0, 420, 340);
+            assert_eq!(adjust_window_rect_ex(&mut want, style, 0, 0), 1);
+            assert_eq!(
+                set_window_pos(hwnd, 0, 0, 0, want.width(), want.height(), 0x216),
+                1
+            );
+            let mut client = Rect::default();
+            assert_eq!(get_client_rect(hwnd, &mut client), 1);
+            gui::TEST_FRAME.with(|f| f.set(None));
+            assert_eq!((client.width(), client.height()), (420, 340));
+            assert!(!gui::is_window_visible(hwnd));
+            gui::destroy_window(hwnd);
+        }
     }
 
     /// Une boîte possédée reste au-dessus de la fenêtre principale qui

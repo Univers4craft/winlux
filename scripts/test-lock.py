@@ -106,6 +106,24 @@ source = Path(__file__).with_name("winlux-lock.py").read_text()
 assert "self.name_label.set_text(display_name(name))" in source and "Gtk.Label(label=display_name(self.user))" in source
 assert "Gtk.Button(label=display_name(name))" in source
 
+# « Changer d'utilisateur » vers une session ouverte (#762) : le relais root
+# libère le verrou de ce compte ; un fichier qui n'est pas de root, au nom
+# d'un autre compte, antérieur au verrouillage ou en lien ne libère rien.
+(tmp / "run/winlux/lock").mkdir(parents=True, exist_ok=True)
+release = tmp / "run/winlux/lock/release"
+assert lock["release_file"]() == release
+assert not lock["switch_released"]("alice", 0)
+release.write_text("alice\n")
+mine = os.geteuid() == 0
+assert lock["switch_released"]("alice", time.time() - 60) is mine
+assert not lock["switch_released"]("bob", time.time() - 60)
+assert not lock["switch_released"]("alice", time.time() + 60)
+release.unlink()
+(tmp / "ailleurs").write_text("alice\n")
+release.symlink_to(tmp / "ailleurs")
+assert not lock["switch_released"]("alice", 0)
+release.unlink()
+
 # Date longue dans les quatre langues.
 day = time.struct_time((2026, 10, 31, 16, 0, 0, 5, 304, 0))
 assert lock["long_date"](day, "fr") == "samedi 31 octobre"

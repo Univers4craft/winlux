@@ -1019,6 +1019,17 @@ unsafe fn toolbar_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<is
             let (first, list, size) = with(hwnd, |s| {
                 let first = s.images;
                 s.images += wp as i32;
+                // Taille d'image annoncée pour toute la bande : les outils
+                // NirSoft passent à CreateToolbarEx dxBitmap = 160 pour dix
+                // images de 16 px. La case est alors la largeur de la bande
+                // divisée par le nombre d'images (#1078).
+                if let (0, Some(img)) = (s.image_list, strip.as_ref()) {
+                    let n = wp as i32;
+                    let w = img.w as i32;
+                    if n > 1 && s.bitmap.0 * n > w && w % n == 0 {
+                        s.bitmap = (w / n, s.bitmap.1.min(img.h as i32).max(1));
+                    }
+                }
                 if s.image_list == 0 && strip.is_some() {
                     let (w, h) = s.bitmap;
                     s.image_list = crate::dlls::icons::create_list(w as usize, h as usize, 0x21);

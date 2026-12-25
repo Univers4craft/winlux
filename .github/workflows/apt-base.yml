@@ -34,10 +34,13 @@ jobs:
 
       - name: Autoriser KVM
         run: |
+          # In a job container (302 runners) there is no udevd: the reload
+          # fails or does nothing, so the device is also opened up directly
+          # when the rule did not make it writable (#951).
           if test -e /dev/kvm; then
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-            sudo udevadm control --reload-rules
-            sudo udevadm trigger --name-match=kvm
+            sudo udevadm control --reload-rules 2>/dev/null && sudo udevadm trigger --name-match=kvm 2>/dev/null || true
+            test -w /dev/kvm || sudo chmod 0666 /dev/kvm
           fi
           ls -l /dev/kvm || true
 

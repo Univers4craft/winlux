@@ -39,7 +39,8 @@ with tempfile.TemporaryDirectory() as directory:
     env = dict(os.environ, PATH=f"{stub}:/usr/bin:/bin")
 
     def run(case):
-        script = ("/bin/sleep 30 & wm_pid=$!\n/bin/sleep 30 & desktop_pid=$!\n"
+        # Sous set -eu, comme la session (#864).
+        script = ("set -eu\n/bin/sleep 30 & wm_pid=$!\n/bin/sleep 30 & desktop_pid=$!\n"
                   f"( {case} ) &\n" + loop + 'echo "fin $(date +%s.%N)"\nkill $wm_pid $desktop_pid 2>/dev/null\n')
         t0 = time.time()
         result = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True, timeout=120)

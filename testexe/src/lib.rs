@@ -1270,6 +1270,7 @@ extern "C" {
     ) -> i32;
     pub fn SetStretchBltMode(hdc: Handle, mode: i32) -> i32;
     pub fn TextOutA(hdc: Handle, x: i32, y: i32, text: *const c_char, count: i32) -> i32;
+    pub fn TextOutW(hdc: Handle, x: i32, y: i32, text: *const u16, count: i32) -> i32;
     pub fn GetTextExtentPoint32A(
         hdc: Handle,
         text: *const c_char,

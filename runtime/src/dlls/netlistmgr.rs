@@ -9,7 +9,15 @@
 //! L'état servi est celui de Linux : une route par défaut IPv4 ou IPv6 vaut
 //! « Internet », une autre route hors boucle locale vaut « réseau local ».
 //! Aucun événement n'est émis ; les abonnés sont gardés puis libérés.
-//! L'énumération des réseaux et des connexions est vide.
+//! L'énumération des réseaux est vide ; celle des connexions rend une
+//! connexion par interface active (#595).
+//!
+//! Le moniteur par connexion de Qt 5.15 s'abonne en plus à
+//! INetworkConnectionEvents et demande, par GetNetworkConnection, la
+//! connexion de l'adaptateur qu'il surveille. Sans elles, DB Browser for
+//! SQLite affichait une boîte d'erreur modale au démarrage et sa fenêtre
+//! principale restait désactivée (#591, #429). Toute connexion demandée
+//! est servie : elle porte l'état de Linux et l'identifiant demandé.
 //!
 //! Méthodes, ordre et constantes : documentation Microsoft Learn
 //! d'INetworkListManager, IConnectionPointContainer, IConnectionPoint,
@@ -42,6 +50,9 @@ const fn nlm(d1: u32) -> Guid {
 pub const CLSID_NETWORK_LIST_MANAGER: Guid = nlm(0xDCB0_0C01);
 pub(crate) const IID_INETWORK_LIST_MANAGER: Guid = nlm(0xDCB0_0000);
 const IID_INETWORK_LIST_MANAGER_EVENTS: Guid = nlm(0xDCB0_0001);
+const IID_INETWORK_EVENTS: Guid = nlm(0xDCB0_0004);
+const IID_INETWORK_CONNECTION: Guid = nlm(0xDCB0_0005);
+const IID_INETWORK_CONNECTION_EVENTS: Guid = nlm(0xDCB0_0007);
 pub(crate) const IID_IENUM_NETWORKS: Guid = nlm(0xDCB0_0003);
 pub(crate) const IID_IENUM_NETWORK_CONNECTIONS: Guid = nlm(0xDCB0_0006);
 const IID_IUNKNOWN: Guid = guid(0, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
@@ -240,7 +251,25 @@ unsafe extern "win64" fn get_networks(_this: usize, _flags: u32, out: *mut usize
     *out = new_enum();
     S_OK
 }
-/// GetNetwork / GetNetworkConnection(GUID, pp) : aucun réseau connu.
+/// GetNetworkConnection(GUID, pp) : une connexion à l'état de Linux, qui
+/// rend l'identifiant demandé.
+unsafe extern "win64" fn get_network_connection(
+    _this: usize,
+    id: *const u8,
+    out: *mut usize,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 0;
+    let Some(id) = read_guid(id) else {
+        return E_INVALIDARG;
+    };
+    *out = new_connection(id);
+    S_OK
+}
+
+/// GetNetwork(GUID, pp) : aucun réseau connu.
 unsafe extern "win64" fn get_by_id(_this: usize, _id: *const u8, out: *mut usize) -> i32 {
     if out.is_null() {
         return E_POINTER;
@@ -248,13 +277,26 @@ unsafe extern "win64" fn get_by_id(_this: usize, _id: *const u8, out: *mut usize
     *out = 0;
     E_INVALIDARG
 }
-/// GetNetworkConnections(ppEnum) : liste vide.
+/// GetNetworkConnections(ppEnum) : une connexion par interface active hors
+/// boucle locale, d'identifiant d'adaptateur égal au GUID que rend
+/// ConvertInterfaceLuidToGuid. Qt 5.15 y cherche l'adaptateur qu'il
+/// surveille ; une liste vide faisait afficher une boîte d'erreur à DB
+/// Browser for SQLite (#595).
 unsafe extern "win64" fn get_connections(_this: usize, out: *mut usize) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
-    *out = new_enum();
+    *out = new_enum_of(active_adapter_ids());
     S_OK
+}
+
+fn active_adapter_ids() -> Vec<Guid> {
+    super::iphlpapi::adapters()
+        .iter()
+        .filter(|a| a.up && !a.loopback)
+        .filter_map(|a| super::icue_win32::parse_guid(&super::iphlpapi::adapter_guid(a)))
+        .filter_map(|g| unsafe { read_guid(g.as_ptr()) })
+        .collect()
 }
 unsafe extern "win64" fn is_connected_to_internet(_this: usize, out: *mut i16) -> i32 {
     if out.is_null() {
@@ -301,7 +343,7 @@ static MANAGER_VTBL: VTable<16> = VTable([
     get_networks as *const (),
     get_by_id as *const (), // GetNetwork
     get_connections as *const (),
-    get_by_id as *const (), // GetNetworkConnection
+    get_network_connection as *const (),
     is_connected_to_internet as *const (),
     is_connected as *const (),
     get_connectivity as *const (),
@@ -327,7 +369,8 @@ unsafe extern "win64" fn enum_connection_points(_this: usize, out: *mut usize) -
     *out = 0;
     E_NOTIMPL
 }
-/// FindConnectionPoint(riid, ppCP) : seul INetworkListManagerEvents.
+/// FindConnectionPoint(riid, ppCP) : les trois interfaces d'événements du
+/// gestionnaire (liste, réseaux, connexions) ; aucun n'est émis.
 unsafe extern "win64" fn find_connection_point(
     this: usize,
     riid: *const u8,
@@ -337,7 +380,12 @@ unsafe extern "win64" fn find_connection_point(
         return E_POINTER;
     }
     *out = 0;
-    if read_guid(riid) != Some(IID_INETWORK_LIST_MANAGER_EVENTS) {
+    let events = [
+        IID_INETWORK_LIST_MANAGER_EVENTS,
+        IID_INETWORK_EVENTS,
+        IID_INETWORK_CONNECTION_EVENTS,
+    ];
+    if !read_guid(riid).is_some_and(|g| events.contains(&g)) {
         // CONNECT_E_NOCONNECTION : interface d'événements non proposée.
         return CONNECT_E_NOCONNECTION;
     }
@@ -447,21 +495,34 @@ static POINT_VTBL: VTable<8> = VTable([
 ]);
 
 // ---------------------------------------------------------------------
-// Énumérateur vide (IEnumNetworks et IEnumNetworkConnections ont la même
-// forme : IDispatch, get__NewEnum, Next, Skip, Reset, Clone).
+// Énumérateur (IEnumNetworks et IEnumNetworkConnections ont la même
+// forme : IDispatch, get__NewEnum, Next, Skip, Reset, Clone) : vide pour
+// GetNetworks, des connexions pour GetNetworkConnections.
 // ---------------------------------------------------------------------
 
 #[repr(C)]
 struct Enum {
     vt: *const (),
     refs: AtomicU32,
+    items: Vec<Guid>,
+    pos: Mutex<usize>,
 }
 
 fn new_enum() -> usize {
+    new_enum_of(Vec::new())
+}
+
+fn new_enum_of(items: Vec<Guid>) -> usize {
     Box::into_raw(Box::new(Enum {
         vt: ENUM_VTBL.0.as_ptr() as *const (),
         refs: AtomicU32::new(1),
+        items,
+        pos: Mutex::new(0),
     })) as usize
+}
+
+unsafe fn enum_ref<'a>(this: usize) -> &'a Enum {
+    &*(this as *const Enum)
 }
 
 unsafe extern "win64" fn e_qi(this: usize, riid: *const u8, out: *mut *mut c_void) -> i32 {
@@ -506,32 +567,49 @@ unsafe extern "win64" fn e_new_enum(_this: usize, out: *mut usize) -> i32 {
     *out = 0;
     E_NOTIMPL
 }
-/// Next(celt, rgelt, pceltFetched) : rien à rendre.
-unsafe extern "win64" fn e_next(_this: usize, count: u32, _items: usize, fetched: *mut u32) -> i32 {
+/// Next(celt, rgelt, pceltFetched) : jusqu'à celt connexions nouvelles.
+unsafe extern "win64" fn e_next(this: usize, count: u32, items: usize, fetched: *mut u32) -> i32 {
+    let e = enum_ref(this);
+    let mut pos = e.pos.lock().unwrap_or_else(|p| p.into_inner());
+    let mut n = 0u32;
+    while items != 0 && n < count && *pos < e.items.len() {
+        *(items as *mut usize).add(n as usize) = new_connection(e.items[*pos]);
+        *pos += 1;
+        n += 1;
+    }
     if !fetched.is_null() {
-        *fetched = 0;
+        *fetched = n;
     }
-    if count == 0 {
+    if n == count {
         S_OK
     } else {
         S_FALSE
     }
 }
-unsafe extern "win64" fn e_skip(_this: usize, count: u32) -> i32 {
-    if count == 0 {
+unsafe extern "win64" fn e_skip(this: usize, count: u32) -> i32 {
+    let e = enum_ref(this);
+    let mut pos = e.pos.lock().unwrap_or_else(|p| p.into_inner());
+    let left = e.items.len() - *pos;
+    *pos += (count as usize).min(left);
+    if count as usize <= left {
         S_OK
     } else {
         S_FALSE
     }
 }
-unsafe extern "win64" fn e_reset(_this: usize) -> i32 {
+unsafe extern "win64" fn e_reset(this: usize) -> i32 {
+    *enum_ref(this).pos.lock().unwrap_or_else(|p| p.into_inner()) = 0;
     S_OK
 }
-unsafe extern "win64" fn e_clone(_this: usize, out: *mut usize) -> i32 {
+unsafe extern "win64" fn e_clone(this: usize, out: *mut usize) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
-    *out = new_enum();
+    let e = enum_ref(this);
+    let c = new_enum_of(e.items.clone());
+    *enum_ref(c).pos.lock().unwrap_or_else(|p| p.into_inner()) =
+        *e.pos.lock().unwrap_or_else(|p| p.into_inner());
+    *out = c;
     S_OK
 }
 
@@ -548,6 +626,103 @@ static ENUM_VTBL: VTable<12> = VTable([
     e_skip as *const (),
     e_reset as *const (),
     e_clone as *const (),
+]);
+
+// ---------------------------------------------------------------------
+// INetworkConnection (IDispatch) : GetNetwork, get_IsConnectedToInternet,
+// get_IsConnected, GetConnectivity, GetConnectionId, GetAdapterId,
+// GetDomainType.
+// ---------------------------------------------------------------------
+
+#[repr(C)]
+struct Connection {
+    vt: *const (),
+    refs: AtomicU32,
+    id: Guid,
+}
+
+fn new_connection(id: Guid) -> usize {
+    Box::into_raw(Box::new(Connection {
+        vt: CONNECTION_VTBL.0.as_ptr() as *const (),
+        refs: AtomicU32::new(1),
+        id,
+    })) as usize
+}
+
+unsafe extern "win64" fn k_qi(this: usize, riid: *const u8, out: *mut *mut c_void) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    match read_guid(riid) {
+        Some(g) if g == IID_IUNKNOWN || g == IID_IDISPATCH || g == IID_INETWORK_CONNECTION => {
+            k_addref(this);
+            *out = this as *mut c_void;
+            S_OK
+        }
+        _ => {
+            *out = std::ptr::null_mut();
+            log_no_interface("NetworkListManager (connexion)", riid);
+            E_NOINTERFACE
+        }
+    }
+}
+unsafe extern "win64" fn k_addref(this: usize) -> u32 {
+    (*(this as *const Connection))
+        .refs
+        .fetch_add(1, Ordering::Relaxed)
+        + 1
+}
+unsafe extern "win64" fn k_release(this: usize) -> u32 {
+    let n = (*(this as *const Connection))
+        .refs
+        .fetch_sub(1, Ordering::AcqRel)
+        - 1;
+    if n == 0 {
+        drop(Box::from_raw(this as *mut Connection));
+    }
+    n
+}
+/// GetNetwork : pas d'objet réseau.
+unsafe extern "win64" fn k_get_network(_this: usize, out: *mut usize) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 0;
+    E_NOTIMPL
+}
+/// GetConnectionId / GetAdapterId : l'identifiant demandé.
+unsafe extern "win64" fn k_get_id(this: usize, out: *mut u8) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let id = &(*(this as *const Connection)).id;
+    std::ptr::copy_nonoverlapping(id.as_ptr(), out, 16);
+    S_OK
+}
+/// GetDomainType : NLM_DOMAIN_TYPE_NON_DOMAIN_NETWORK (0).
+unsafe extern "win64" fn k_get_domain_type(_this: usize, out: *mut u32) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 0;
+    S_OK
+}
+
+static CONNECTION_VTBL: VTable<14> = VTable([
+    k_qi as *const (),
+    k_addref as *const (),
+    k_release as *const (),
+    get_type_info_count as *const (),
+    not_impl_3 as *const (),
+    not_impl_5 as *const (),
+    not_impl_8 as *const (),
+    k_get_network as *const (),
+    is_connected_to_internet as *const (),
+    is_connected as *const (),
+    get_connectivity as *const (),
+    k_get_id as *const (), // GetConnectionId
+    k_get_id as *const (), // GetAdapterId
+    k_get_domain_type as *const (),
 ]);
 
 /// Classe servie par CoCreateInstance.
@@ -619,10 +794,10 @@ mod tests {
             let f: unsafe extern "win64" fn(usize, *mut u32) -> i32 = call(p, 13);
             assert_eq!(f(p, &mut c), S_OK);
             assert_eq!(c, connectivity());
-            // GetNetworkConnections (n° 9) : énumération vide.
+            // GetNetworks (n° 7) : énumération vide.
             let mut e = 0usize;
-            let g: unsafe extern "win64" fn(usize, *mut usize) -> i32 = call(p, 9);
-            assert_eq!(g(p, &mut e), S_OK);
+            let g: unsafe extern "win64" fn(usize, u32, *mut usize) -> i32 = call(p, 7);
+            assert_eq!(g(p, 3, &mut e), S_OK);
             let next: unsafe extern "win64" fn(usize, u32, usize, *mut u32) -> i32 = call(e, 8);
             let mut got = 7u32;
             let mut item = 0usize;
@@ -660,12 +835,88 @@ mod tests {
             assert_eq!(unadv(cp, cookie), S_OK);
             assert_eq!(unadv(cp, cookie), CONNECT_E_NOCONNECTION);
             assert_eq!((*(sink as *const Enum)).refs.load(Ordering::Relaxed), 1);
+            // #591 : INetworkConnectionEvents et INetworkEvents aussi.
+            let mut cp2 = 0usize;
+            for iid in [IID_INETWORK_CONNECTION_EVENTS, IID_INETWORK_EVENTS] {
+                assert_eq!(find(cpc, iid.as_ptr(), &mut cp2), S_OK);
+                assert_eq!(p_release(cp2), 3);
+            }
             // Un abonné resté inscrit est libéré avec l'objet.
             assert_eq!(adv(cp, sink, &mut cookie), S_OK);
             assert_eq!(p_release(cp), 2);
             assert_eq!(c_release(cpc), 1);
             assert_eq!(m_release(p), 0);
             assert_eq!(e_release(sink), 0);
+        }
+    }
+
+    /// #595 : l'énumération de connexions rend une connexion par
+    /// identifiant, d'adaptateur égal à cet identifiant, puis S_FALSE.
+    #[test]
+    fn enumeration_des_connexions() {
+        unsafe {
+            let ids = vec![nlm(1), nlm(2)];
+            let e = new_enum_of(ids.clone());
+            let next: unsafe extern "win64" fn(usize, u32, usize, *mut u32) -> i32 = call(e, 8);
+            let mut got = 0u32;
+            let mut items = [0usize; 3];
+            assert_eq!(next(e, 3, items.as_mut_ptr() as usize, &mut got), S_FALSE);
+            assert_eq!(got, 2);
+            for (k, id) in items[..2].iter().zip(&ids) {
+                let mut out = [0u8; 16];
+                let adapter: unsafe extern "win64" fn(usize, *mut u8) -> i32 = call(*k, 12);
+                assert_eq!(adapter(*k, out.as_mut_ptr()), S_OK);
+                assert_eq!(out, id.as_ptr().cast::<[u8; 16]>().read());
+                assert_eq!(k_release(*k), 0);
+            }
+            assert_eq!(e_reset(e), S_OK);
+            assert_eq!(e_skip(e, 1), S_OK);
+            assert_eq!(next(e, 1, items.as_mut_ptr() as usize, &mut got), S_OK);
+            assert_eq!(k_release(items[0]), 0);
+            assert_eq!(e_release(e), 0);
+            // Les identifiants actifs sont ceux de ConvertInterfaceLuidToGuid.
+            let actifs = active_adapter_ids();
+            for a in super::super::iphlpapi::adapters()
+                .iter()
+                .filter(|a| a.up && !a.loopback)
+            {
+                let g =
+                    super::super::icue_win32::parse_guid(&super::super::iphlpapi::adapter_guid(a))
+                        .unwrap();
+                assert!(actifs
+                    .iter()
+                    .any(|x| x.as_ptr().cast::<[u8; 16]>().read() == g));
+            }
+        }
+    }
+
+    /// #591 : GetNetworkConnection (n° 10) rend une connexion qui porte
+    /// l'identifiant demandé et l'état de Linux.
+    #[test]
+    fn connexion_d_un_adaptateur() {
+        unsafe {
+            let m = new_manager();
+            let id = nlm(0x1234_5678);
+            let get: unsafe extern "win64" fn(usize, *const u8, *mut usize) -> i32 = call(m, 10);
+            let mut k = 0usize;
+            assert_eq!(get(m, id.as_ptr(), &mut k), S_OK);
+            assert_ne!(k, 0);
+            let mut c = u32::MAX;
+            let conn: unsafe extern "win64" fn(usize, *mut u32) -> i32 = call(k, 10);
+            assert_eq!(conn(k, &mut c), S_OK);
+            assert_eq!(c, connectivity());
+            let mut out = [0u8; 16];
+            for n in [11, 12] {
+                let f: unsafe extern "win64" fn(usize, *mut u8) -> i32 = call(k, n);
+                assert_eq!(f(k, out.as_mut_ptr()), S_OK);
+                assert_eq!(out, id.as_ptr().cast::<[u8; 16]>().read());
+            }
+            let mut q: *mut c_void = std::ptr::null_mut();
+            assert_eq!(k_qi(k, IID_INETWORK_CONNECTION.as_ptr(), &mut q), S_OK);
+            assert_eq!(k_release(k), 1);
+            assert_eq!(k_release(k), 0);
+            assert_eq!(get(m, std::ptr::null(), &mut k), E_INVALIDARG);
+            assert_eq!(release(m), 0);
         }
     }
 }

@@ -1259,8 +1259,11 @@ def _panel_restart():
 def panel_add():
     """Ajoute le bouton de l'assistant juste à gauche des icônes de la barre (un seul,
     quel que soit le nombre d'assistants activés)."""
+    # Barre de Winlux (winlux-taskbar, #799) : elle lit ce drapeau et suit le
+    # fichier, sans greffon ni redémarrage.
+    write_config(panel_button=1)
     if not shutil.which("xfconf-query"):
-        return False
+        return True
     ids = _panel_ids()
     if ids is None:
         return False
@@ -1288,8 +1291,9 @@ def panel_add():
 
 def panel_remove():
     number = read_config().get("panel_plugin", "")
+    write_config(panel_button=None)
     if not number.isdigit() or not shutil.which("xfconf-query"):
-        return False
+        return True
     ids = _panel_ids()
     shown = ids is not None and int(number) in ids
     if shown:
@@ -1919,6 +1923,7 @@ textview, textview text { background: #14131b; color: #d6d9e6; font-family: mono
 def _gtk():
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk
     provider = Gtk.CssProvider()
     provider.load_from_data(CSS)
@@ -1927,7 +1932,7 @@ def _gtk():
 
 
 def open_url(url):
-    for opener in ("xdg-open", "exo-open"):
+    for opener in ("xdg-open",):
         path = shutil.which(opener)
         if path:
             try:

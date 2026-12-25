@@ -180,8 +180,8 @@ for forged, label in ((dict(good, title="Achetez maintenant"), "titre libre"),
                       ("texte", "pas un rapport")):
     ok(r["send_item"](forged) == 65, f"rapport fabriqué refusé : {label}")
 clean = r["check_item"](dict(good, labels=good["labels"] + ["admin", "wontfix"],
-                             body=good["body"] + f" @damien {TOKEN} password=secret1"), TOKEN)
-ok("admin" not in clean["labels"] and "@\u200bdamien" in clean["body"], "étiquettes inconnues retirées, mentions neutralisées")
+                             body=good["body"] + f" @mainteneur-test {TOKEN} password=secret1"), TOKEN)
+ok("admin" not in clean["labels"] and "@\u200bmainteneur-test" in clean["body"], "étiquettes inconnues retirées, mentions neutralisées")
 ok(TOKEN not in clean["body"] and "secret1" not in clean["body"], "jeton et mots de passe retirés par root")
 
 # Budget root : au plus 10 envois par démarrage, quel que soit le demandeur.

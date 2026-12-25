@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Seed native desktop defaults once; retain personal configuration afterwards."""
 from pathlib import Path
+import json
 import os
 import re
 import shutil
@@ -9,6 +10,9 @@ import pwd
 import grp
 import sys
 import xml.etree.ElementTree as ET
+# Période des greffons genmon servis par winlux-tray serve, en ms (#381) : le
+# service les fait relire sur changement, la période est un filet de sûreté.
+SERVED_PERIOD = 60000
 
 
 # ── Langue de l'interface (Paramètres > Langue) : fr, en, es ou de ──────────
@@ -377,6 +381,26 @@ if panel_css_source.is_file() and panel_css.is_file():
                 temporary.replace(panel_css)
     except (OSError, UnicodeDecodeError, ValueError):
         pass
+# Barre « Petite » (#58) : le bloc compact de winlux-personalize (boutons sans
+# marge verticale) suit la taille enregistrée, avant le lancement de la barre.
+if panel_css.is_file():
+    try:
+        size = str(json.loads((home / ".config/winlux/appearance.json").read_text(encoding="utf-8")).get("panel-size", ""))
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError):
+        size = ""
+    try:
+        start, end = "/* Winlux compact panel */", "/* End Winlux compact panel */"
+        current = panel_css.read_text(encoding="utf-8")
+        updated = re.sub(r"\n?" + re.escape(start) + r".*?" + re.escape(end) + r"\n?", "\n", current, flags=re.S).rstrip("\n")
+        if size == "32":
+            updated += "\n" + start + "\n.xfce4-panel button { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; } .xfce4-panel label { font-size: 8pt; }\n" + end
+        updated += "\n"
+        if updated != current:
+            temporary = panel_css.with_suffix(".css.tmp")
+            temporary.write_text(updated, encoding="utf-8")
+            temporary.replace(panel_css)
+    except (OSError, UnicodeDecodeError):
+        pass
 # xfce4-genmon-plugin 4.2+ (Ubuntu 26.04) lit sa configuration dans xfconf
 # (/plugins/plugin-N/command...) et ignore les anciens genmon-N.rc : sans ces
 # propriétés, les icônes réseau, son, batterie et notifications de la barre
@@ -409,6 +433,54 @@ if panel_config.is_file():
             tree.write(panel_config, encoding="UTF-8", xml_declaration=True)
     except (ET.ParseError, OSError, ValueError, TypeError):
         pass
+# Greffons servis par winlux-tray serve (#381) : il les fait relire dès que
+# leur sortie change, la période de genmon n'est plus qu'un filet de sûreté.
+# Avec 2 à 5 s, genmon redécodait leur image (glycin) sans arrêt : environ
+# 9 % d'un cœur pour une barre immobile. Les barres déjà configurées passent
+# à la période longue ; une période déjà plus longue est gardée.
+SERVED_KINDS = ("balance", "status", "search", "notifications", "osk")
+
+
+def served_periods(panel_config, rc_folder):
+    """Période longue pour les greffons servis ; vrai si quelque chose a changé."""
+    if not panel_config.is_file():
+        return False
+    changed = False
+    try:
+        tree = ET.parse(panel_config)
+        plugins = next((item for item in tree.getroot() if item.get("name") == "plugins"), None)
+        for plugin in list(plugins) if plugins is not None else []:
+            name = plugin.get("name") or ""
+            if plugin.get("value") != "genmon" or not name[7:].isdigit():
+                continue
+            command = next((child.get("value") for child in plugin if child.get("name") == "command"), "") or ""
+            words = command.split()
+            if len(words) != 2 or not words[0].endswith("/winlux-tray") or words[1] not in SERVED_KINDS:
+                continue
+            period = next((child for child in plugin if child.get("name") == "update-period"), None)
+            if period is None:
+                ET.SubElement(plugin, "property", {"name": "update-period", "type": "int", "value": str(SERVED_PERIOD)})
+                changed = True
+            elif int(period.get("value") or 0) < SERVED_PERIOD:
+                period.set("value", str(SERVED_PERIOD))
+                changed = True
+            rc = rc_folder / f"genmon-{name[7:]}.rc"
+            if rc.is_file():
+                text = rc.read_text(encoding="utf-8")
+                updated = re.sub(r"^UpdatePeriod=(\d*)$",
+                                 lambda match: match.group(0) if int(match.group(1) or 0) >= SERVED_PERIOD
+                                 else f"UpdatePeriod={SERVED_PERIOD}", text, flags=re.M)
+                if updated != text:
+                    rc.write_text(updated, encoding="utf-8")
+                    changed = True
+        if changed:
+            tree.write(panel_config, encoding="UTF-8", xml_declaration=True)
+    except (ET.ParseError, OSError, ValueError, TypeError, UnicodeDecodeError):
+        pass
+    return changed
+
+
+served_periods(panel_config, home / ".config/xfce4/panel")
 # Barre des tâches : un bouton par fenêtre. Regroupées, deux fenêtres de
 # l'Explorateur ne se rouvraient plus d'un clic (menu de choix à la place).
 # Migration unique du réglage livré auparavant.
@@ -552,7 +624,7 @@ def redesign_taskbar(panel_config, marker_folder, rc_folder):
             if plugin.get("value") == "genmon":
                 command = _plugin_command(plugin, rc_folder)
                 if command.endswith("winlux-tray network"):
-                    _set_genmon(plugin, rc_folder, "/usr/bin/winlux-tray status", 3000)
+                    _set_genmon(plugin, rc_folder, "/usr/bin/winlux-tray status", SERVED_PERIOD)
                     changed = True
                 elif command.endswith("winlux-tray audio") or command.endswith("winlux-tray battery"):
                     plugins.remove(plugin)
@@ -569,7 +641,7 @@ def redesign_taskbar(panel_config, marker_folder, rc_folder):
             elif plugin.get("value") == "launcher":
                 items = [entry.get("value") or "" for child in plugin if child.get("name") == "items" for entry in child]
                 if any(item.endswith("winlux-search.desktop") for item in items):
-                    _set_genmon(plugin, rc_folder, "/usr/bin/winlux-tray search", 3000)
+                    _set_genmon(plugin, rc_folder, "/usr/bin/winlux-tray search", SERVED_PERIOD)
                     changed = True
         for value in list(ids):
             if value.get("value") in removed:
@@ -696,7 +768,39 @@ def refresh_account_theme(home, personalize):
         return False
 
 
+def refresh_openbox_theme(home, personalize, source=Path(os.environ.get("WINLUX_OPENBOX_THEME", "/usr/share/themes/Winlux/openbox-3/themerc"))):
+    """Réécrit le thème openbox Winlux-user du compte avec les règles à jour
+    (poignée basse aux couleurs du mode, #881). Rien si le compte n'en a pas."""
+    import json
+    import runpy
+    target = home / ".local/share/themes/Winlux-user/openbox-3/themerc"
+    if not target.is_file() or not source.is_file() or not personalize.is_file():
+        return False
+    try:
+        appearance = json.loads((home / ".config/winlux/appearance.json").read_text())
+    except (OSError, ValueError):
+        appearance = {}
+    if not isinstance(appearance, dict):
+        appearance = {}
+    current = target.read_text(encoding="utf-8", errors="replace")
+    dark = appearance.get("theme", "dark" if "#242a38" in current.split("window.active.title.bg.color:", 1)[-1][:12]
+                          else "light") != "light"
+    accent = appearance.get("accent", "#6a3df0")
+    try:
+        module = runpy.run_path(str(personalize), run_name="winlux_personalize")
+        updated = module["openbox_themerc"](source.read_text(encoding="utf-8"), dark, accent)
+    except (OSError, UnicodeDecodeError, KeyError, SyntaxError, ValueError):
+        return False
+    if updated == current:
+        return False
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(updated, encoding="utf-8")
+    temporary.replace(target)
+    return True
+
+
 drop_legacy_panel_css(home / ".config/gtk-3.0/gtk.css")
+refresh_openbox_theme(home, Path(os.environ.get("WINLUX_PERSONALIZE", "/usr/bin/winlux-personalize")))
 refresh_account_theme(home, Path(os.environ.get("WINLUX_PERSONALIZE", "/usr/bin/winlux-personalize")))
 # Migrer uniquement le raccourci livré par Winlux, sans toucher aux raccourcis
 # personnalisés. Super_L seul absorbe W-Left/W-Right dans Openbox : la touche
@@ -706,12 +810,56 @@ openbox_config = home / ".config/openbox/rc.xml"
 ADDED_KEYS = ("W-C-Left", "W-C-Right", "W-S-Left", "W-S-Right", "W-l", "C-A-t",
               "W-period", "W-semicolon", "W-v", "W-z", "W-Tab", "W-C-d", "W-C-F4", "W-w", "W-c",
               "W-C-t", "W-S-c", "W-S-t", "W-h", "W-C-l", "W-C-S-Left", "W-C-S-Right", "W-i", "W-s", "W-r", "W-x", "W-p",
-              "XF86AudioRaiseVolume", "XF86AudioLowerVolume", "XF86AudioMute", "XF86AudioMicMute")
+              "XF86AudioRaiseVolume", "XF86AudioLowerVolume", "XF86AudioMute", "XF86AudioMicMute",
+              # Tenus par xfsettingsd jusqu'à son retrait de la session (#839).
+              "C-A-l", "C-A-Delete", "C-A-f", "XF86Display", "XF86WWW", "XF86HomePage", "XF86Mail",
+              "A-F1", "A-F2", "A-F3", "C-A-Escape")
 # Raccourcis livrés autrefois en actions openbox simples (moitiés et quarts
 # fixes) : remplacés par l'ancrage et les bureaux virtuels façon Windows 11.
 # Un raccourci personnel (une commande Execute) n'est pas touché.
 REPLACED_KEYS = ("W-Up", "W-Down", "W-Left", "W-Right", "W-C-Left", "W-C-Right", "W-S-Left", "W-S-Right")
 OLD_SNAP_ACTIONS = {"Maximize", "UnmaximizeFull", "MoveResizeTo"}
+XFCE_MODIFIERS = {"Primary": "C", "Control": "C", "Ctrl": "C", "Alt": "A", "Super": "W", "Shift": "S", "Meta": "M", "Hyper": "H",
+                  "Mod4": "W", "Mod1": "A"}
+
+
+def openbox_key(accelerator):
+    """« <Primary><Alt>x » (GTK, canal d'XFCE) → « C-A-x » (openbox) ; None si illisible."""
+    modifiers = re.findall(r"<([^>]+)>", accelerator)
+    key = re.sub(r"<[^>]+>", "", accelerator).strip()
+    if not key or any(name not in XFCE_MODIFIERS for name in modifiers):
+        return None
+    order = "CAWSMH"
+    letters = sorted({XFCE_MODIFIERS[name] for name in modifiers}, key=order.index)
+    return "-".join(letters + [key])
+
+
+def personal_xfce_shortcuts(channel):
+    """Raccourcis personnels du canal xfce4-keyboard-shortcuts (ajoutés par
+    l'utilisateur, pas ceux d'XFCE ni de Winlux), en clés openbox."""
+    try:
+        root = ET.parse(channel).getroot()
+    except (ET.ParseError, OSError):
+        return {}
+    stock = {"xfdesktop --menu", "xkill", "exo-open --launch WebBrowser", "exo-open --launch MailReader"}
+    for key, (old, new) in XFCE_SHORTCUTS.items():
+        stock.update(value for value in (old, new) if value)
+    stock.update(PREVIOUS_SHORTCUTS.values())
+    found = {}
+    for commands in root.iter("property"):
+        if commands.get("name") != "commands":
+            continue
+        for group in commands:
+            if group.get("name") != "custom":
+                continue
+            for item in group:
+                command = (item.get("value") or "").strip()
+                key = openbox_key(item.get("name") or "")
+                if item.get("type") == "string" and command and key and command not in stock:
+                    found[key] = command
+    return found
+
+
 def migrate_openbox(openbox_config, default_rc):
     """Raccourcis et clics livrés par Winlux mis à jour dans un rc.xml existant."""
     if openbox_config.is_file():
@@ -792,6 +940,23 @@ def migrate_openbox(openbox_config, default_rc):
                     if binding.get("key") == "Super_L" and len(commands) == 1 and commands[0].text == "winlux-start-menu":
                         keyboard.remove(binding)
                         changed = True
+                # Raccourcis personnels gardés par xfsettingsd, qui ne fait plus
+                # partie de la session (#839) : repris une fois dans ce rc.xml,
+                # sans remplacer une touche déjà prise.
+                carried = openbox_config.with_name("winlux-raccourcis-xfce-repris")
+                if not carried.exists():
+                    channel = openbox_config.parent.parent / "xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml"
+                    keys = {binding.get("key") for binding in keyboard}
+                    for key, command in sorted(personal_xfce_shortcuts(channel).items()):
+                        if key in keys:
+                            continue
+                        binding = ET.SubElement(keyboard, f"{{{namespace}}}keybind", key=key)
+                        action = ET.SubElement(binding, f"{{{namespace}}}action", name="Execute")
+                        ET.SubElement(action, f"{{{namespace}}}command").text = command
+                        keys.add(key)
+                        changed = True
+                    try: carried.write_text("1\n")
+                    except OSError: pass
             # Le clic droit sur le bureau ouvrait toujours le menu d'Openbox, même sur
             # un fichier (ni Renommer ni Supprimer) et le bureau n'avait jamais le
             # clavier : remplacer la liaison livrée par celle d'aujourd'hui.
@@ -1021,7 +1186,7 @@ for line in user_dirs.read_text(encoding="utf-8").splitlines():
 # Defaults for file opening, not a rewrite of the user's selected associations.
 mimeapps = home / ".config/mimeapps.list"
 if not mimeapps.exists():
-    mimeapps.write_text("[Default Applications]\ntext/plain=org.xfce.mousepad.desktop;\ntext/x-python=org.xfce.mousepad.desktop;\ntext/x-shellscript=org.xfce.mousepad.desktop;\ninode/directory=winlux-explorer.desktop;\napplication/x-ms-dos-executable=winlux.desktop;\napplication/x-msdownload=winlux.desktop;\napplication/vnd.microsoft.portable-executable=winlux.desktop;\napplication/x-ms-shortcut=winlux.desktop;\ntext/x-ms-regedit=winlux-regedit.desktop;\nx-scheme-handler/http=winlux-browser.desktop;\nx-scheme-handler/https=winlux-browser.desktop;\n")
+    mimeapps.write_text("[Default Applications]\ntext/plain=winlux-notepad.desktop;\ntext/x-python=winlux-notepad.desktop;\ntext/x-shellscript=winlux-notepad.desktop;\ninode/directory=winlux-explorer.desktop;\napplication/x-ms-dos-executable=winlux.desktop;\napplication/x-msdownload=winlux.desktop;\napplication/vnd.microsoft.portable-executable=winlux.desktop;\napplication/x-ms-shortcut=winlux.desktop;\ntext/x-ms-regedit=winlux-regedit.desktop;\nx-scheme-handler/http=winlux-browser.desktop;\nx-scheme-handler/https=winlux-browser.desktop;\n")
 
 
 def folder_handler(text):
@@ -1044,9 +1209,32 @@ def folder_handler(text):
     return "\n".join(lines) + "\n"
 
 
+# Mousepad et Ristretto retirés (#799) : une association vers eux passe au
+# Bloc-notes et à la Visionneuse d'images de Winlux ; les autres choix restent.
+REPLACED_HANDLERS = {"org.xfce.mousepad.desktop": "winlux-notepad.desktop",
+                     "org.xfce.ristretto.desktop": "winlux-photos.desktop"}
+
+
+def replaced_handlers(text):
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        key, sep, value = line.partition("=")
+        if not sep or key.startswith(("[", "#")):
+            continue
+        handlers = []
+        for handler in value.split(";"):
+            handler = REPLACED_HANDLERS.get(handler.strip(), handler.strip())
+            if handler and handler not in handlers:
+                handlers.append(handler)
+        fixed = key + "=" + "".join(item + ";" for item in handlers)
+        if fixed != line and any(old in value for old in REPLACED_HANDLERS):
+            lines[index] = fixed
+    return "\n".join(lines) + ("\n" if text.endswith("\n") or lines else "")
+
+
 try:
     current = mimeapps.read_text(encoding="utf-8")
-    fixed = folder_handler(current)
+    fixed = replaced_handlers(folder_handler(current))
     if fixed != current:
         mimeapps.write_text(fixed, encoding="utf-8")
 except (OSError, UnicodeDecodeError):

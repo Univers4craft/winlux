@@ -169,7 +169,7 @@ pub fn last_error() -> u32 {
 #[cfg(test)]
 pub struct TestTeb {
     previous: usize,
-    _bytes: Box<[u8; 4096]>,
+    _bytes: Box<[u8]>,
 }
 #[cfg(test)]
 impl Drop for TestTeb {
@@ -180,7 +180,9 @@ impl Drop for TestTeb {
 #[cfg(test)]
 pub fn test_teb() -> TestTeb {
     let previous = teb();
-    let mut bytes = Box::new([0u8; 4096]);
+    // Taille d'un vrai TEB : les emplacements TLS sont en 0x1480 et le
+    // pointeur d'expansion en 0x1780, au-delà des 4 premiers Kio (#456).
+    let mut bytes = vec![0u8; TEB_SIZE].into_boxed_slice();
     let base = bytes.as_mut_ptr() as usize;
     unsafe {
         *((base + 0x30) as *mut usize) = base;
@@ -1186,6 +1188,16 @@ fn start(exe: Module) -> u32 {
 /// module principal ; ses dépendances puis elle-même sont initialisées
 /// (rappels TLS, DllMain), puis `UINT Entree(MSIHANDLE)` est appelée.
 pub fn run_dll_export(dll: Module, export: usize, arg: u32) -> ! {
+    let code = call_dll_export(dll, export, &[u64::from(arg)]).unwrap_or(1603);
+    crate::msi::session::save(code);
+    crate::dlls::kernel32::flush_and_exit(code as i32)
+}
+
+/// Initialise les modules chargés (TLS, DllMain) puis appelle `export` avec
+/// `args` (0 à 4 entiers ou pointeurs) sur un thread Windows, et rend sa valeur.
+/// `None` si un DllMain refuse le chargement.
+pub fn call_dll_export(dll: Module, export: usize, args: &[u64]) -> Option<u32> {
+    let args = args.to_vec();
     let h = std::thread::Builder::new()
         .name("win-main".into())
         .stack_size(8 << 20)
@@ -1202,21 +1214,24 @@ pub fn run_dll_export(dll: Module, export: usize, arg: u32) -> ! {
                 if let Some(e) = m.entry() {
                     if call_dllmain(e, m.base, DLL_PROCESS_ATTACH, 0) == 0 {
                         eprintln!("winlux: l'initialisation de {} a échoué", m.name);
-                        return 1603;
+                        return None;
                     }
                 }
             }
             let _ = &dll;
             if crate::wow32::active() {
-                return crate::wow32::call32(export, &[arg]) as u32;
+                let args32: Vec<u32> = args.iter().map(|&a| a as u32).collect();
+                return Some(crate::wow32::call32(export, &args32) as u32);
             }
-            let f: extern "win64" fn(u32) -> u32 = unsafe { std::mem::transmute(export) };
-            f(arg)
+            let a = |i: usize| args.get(i).copied().unwrap_or(0);
+            // Convention x64 : les quatre premiers paramètres en registres,
+            // ceux qu'une fonction ne déclare pas sont ignorés.
+            let f: extern "win64" fn(u64, u64, u64, u64) -> u32 =
+                unsafe { std::mem::transmute(export) };
+            Some(f(a(0), a(1), a(2), a(3)))
         })
         .expect("création du thread principal");
-    let code = h.join().unwrap_or(1603);
-    crate::msi::session::save(code);
-    crate::dlls::kernel32::flush_and_exit(code as i32)
+    h.join().ok().flatten()
 }
 
 /// DllMain d'un module réel, x86 (wow32) ou x64.

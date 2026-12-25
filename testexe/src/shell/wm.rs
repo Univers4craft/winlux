@@ -114,14 +114,36 @@ pub unsafe fn native_init() {
         }
     } else if NATIVE_APP == APP_NOTEPAD {
         notepad::open_new();
-        let mut path = [0u8; 1024];
-        let n = GetEnvironmentVariableA(
-            c"WINLUX_SHELL_PATH".as_ptr(),
-            path.as_mut_ptr().cast(),
-            path.len() as u32,
-        );
-        if n > 0 && (n as usize) < path.len() {
-            notepad::load_file_into_active(&path[..n as usize]);
+        // Lu en UTF-16 puis gardé en UTF-8 : un nom accentué (« réunion
+        // d’équipe.txt ») s'ouvre (#838).
+        let name: [u16; 18] = [
+            b'W' as u16,
+            b'I' as u16,
+            b'N' as u16,
+            b'L' as u16,
+            b'U' as u16,
+            b'X' as u16,
+            b'_' as u16,
+            b'S' as u16,
+            b'H' as u16,
+            b'E' as u16,
+            b'L' as u16,
+            b'L' as u16,
+            b'_' as u16,
+            b'P' as u16,
+            b'A' as u16,
+            b'T' as u16,
+            b'H' as u16,
+            0,
+        ];
+        let mut wide = [0u16; 1024];
+        let n = GetEnvironmentVariableW(name.as_ptr(), wide.as_mut_ptr(), wide.len() as u32);
+        if n > 0 && (n as usize) < wide.len() {
+            let mut path = [0u8; 1024];
+            let k = notepad::from_utf16(&wide[..n as usize], &mut path);
+            if k > 0 && k < path.len() {
+                notepad::load_file_into_active(&path[..k]);
+            }
         }
     } else if NATIVE_APP == APP_STORE {
         crate::store::open();

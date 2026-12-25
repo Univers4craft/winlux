@@ -8,7 +8,7 @@ use crate::process::set_last_error;
 const ERROR_INVALID_PARAMETER: u32 = 87;
 
 /// Lit `/proc/meminfo` : (MemTotal, MemAvailable, SwapTotal, SwapFree) en octets.
-fn meminfo() -> (u64, u64, u64, u64) {
+pub(crate) fn meminfo() -> (u64, u64, u64, u64) {
     let text = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let field = |name: &str| {
         text.lines()

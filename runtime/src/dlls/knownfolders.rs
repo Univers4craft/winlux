@@ -433,6 +433,30 @@ fn ensure(place: &Place, path: &str, create: bool) {
 }
 
 /// Chemin Windows d'un CSIDL (`None` si inconnu).
+/// Dossier virtuel des lecteurs (CSIDL_DRIVES, FOLDERID_ComputerFolder) :
+/// pas de chemin sur disque, son nom d'analyse est celui de sa classe.
+pub const CSIDL_DRIVES: i32 = 0x11;
+pub const DRIVES_FOLDER: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+
+/// Nom affiché d'un dossier virtuel, écrit par Winlux.
+pub fn virtual_display_name(path: &str) -> Option<&'static str> {
+    if !path.eq_ignore_ascii_case(DRIVES_FOLDER) {
+        return None;
+    }
+    let fr = crate::intl::locale::ui_locale().lang.iso639 == "fr";
+    Some(if fr { "Lecteurs" } else { "Drives" })
+}
+
+/// Chemin porté par l'identifiant d'un dossier pour SHGetFolderLocation et
+/// SHGetSpecialFolderLocation : celui du dossier connu, ou le nom d'analyse
+/// du dossier virtuel des lecteurs (Double Commander, #597).
+pub fn csidl_location(csidl: i32) -> Option<String> {
+    if csidl & 0xff == CSIDL_DRIVES {
+        return Some(DRIVES_FOLDER.to_string());
+    }
+    csidl_path(csidl)
+}
+
 pub fn csidl_path(csidl: i32) -> Option<String> {
     let place = csidl_place(csidl)?;
     let path = place_path(&place);
@@ -654,6 +678,33 @@ pub unsafe extern "win64" fn GetProfilesDirectoryA(buf: *mut u8, size: *mut u32)
     profile_out(b"C:\\Users".to_vec(), 0u8, buf, size)
 }
 
+/// SHGetKnownFolderItem (Microsoft Learn) : l'élément du Shell
+/// (IShellItem ou une interface qu'il donne) d'un dossier connu. Le chemin
+/// est celui de SHGetKnownFolderPath, l'élément celui de
+/// SHCreateItemFromParsingName ; un dossier virtuel, sans chemin, rend
+/// E_FAIL comme SHGetKnownFolderPath. WinDirStat s'en sert au début d'une
+/// analyse (#1095).
+pub unsafe extern "win64" fn sh_get_known_folder_item(
+    id: *const u8,
+    flags: u32,
+    token: usize,
+    riid: *const crate::dlls::ole32::Guid,
+    out: *mut *mut std::ffi::c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_INVALIDARG;
+    }
+    *out = std::ptr::null_mut();
+    let mut path: *mut u16 = std::ptr::null_mut();
+    let hr = sh_get_known_folder_path(id, flags, token, &mut path);
+    if hr < 0 {
+        return hr;
+    }
+    let hr = super::filedialog_com::sh_create_item_from_parsing_name(path, 0, riid, out);
+    crate::dlls::ole32::co_task_mem_free(path.cast());
+    hr
+}
+
 pub fn shell32_exports() -> crate::dlls::Exports {
     crate::exports! {
         "SHGetFolderPathA" => fn sh_get_folder_path_a,
@@ -661,6 +712,7 @@ pub fn shell32_exports() -> crate::dlls::Exports {
         "SHGetSpecialFolderPathA" => fn sh_get_special_folder_path_a,
         "SHGetSpecialFolderPathW" => fn sh_get_special_folder_path_w,
         "SHGetKnownFolderPath" => fn sh_get_known_folder_path,
+        "SHGetKnownFolderItem" => fn sh_get_known_folder_item,
     }
 }
 
@@ -701,6 +753,46 @@ pub fn userenv_exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1095 : un IShellItem pour FOLDERID_Downloads ; sortie NULL refusée.
+    #[test]
+    fn element_d_un_dossier_connu() {
+        let _teb = crate::process::test_teb();
+        let _g = crate::mounts::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let downloads: [u8; 16] = [
+            0x90, 0xE2, 0x4D, 0x37, 0x3F, 0x12, 0x65, 0x45, 0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E,
+            0x46, 0x7B,
+        ];
+        // IID_IShellItem {43826D1E-E718-42EE-BC55-A1E261C37BFE}.
+        let iid: [u8; 16] = [
+            0x1E, 0x6D, 0x82, 0x43, 0x18, 0xE7, 0xEE, 0x42, 0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3,
+            0x7B, 0xFE,
+        ];
+        let mut item: *mut std::ffi::c_void = std::ptr::null_mut();
+        let hr = unsafe {
+            sh_get_known_folder_item(downloads.as_ptr(), 0, 0, iid.as_ptr().cast(), &mut item)
+        };
+        assert_eq!(hr, S_OK);
+        assert!(!item.is_null());
+        unsafe {
+            let vtbl = *(item as *const *const usize);
+            let release: unsafe extern "win64" fn(*mut std::ffi::c_void) -> u32 =
+                std::mem::transmute(*vtbl.add(2));
+            release(item);
+        }
+        let hr = unsafe {
+            sh_get_known_folder_item(
+                downloads.as_ptr(),
+                0,
+                0,
+                iid.as_ptr().cast(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(hr, E_INVALIDARG);
+    }
 
     #[test]
     fn dossier_d_un_conteneur_est_local_app_data() {

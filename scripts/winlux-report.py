@@ -2840,9 +2840,10 @@ def gui(report, conf):
     win.set_position(Gtk.WindowPosition.CENTER)
     win.set_keep_above(True)
     win.connect("destroy", Gtk.main_quit)
+    # viewport : le contenu défilant (#51) prenait le fond clair du compte (#107).
     css = Gtk.CssProvider()
     css.load_from_data(b"""
-      window { background: #1f2230; color: #eceef6; }
+      window, viewport { background: #1f2230; color: #eceef6; }
       textview, textview text, entry { background: #161924; color: #eceef6; }
       #cause { background: #2a2f42; border-radius: 6px; padding: 10px; }
       #diag { padding: 6px 10px; }
@@ -2859,8 +2860,22 @@ def gui(report, conf):
     # Above the user gtk.css (USER priority): this window always keeps its dark colors.
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
 
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=18)
-    win.add(box)
+    # Le contenu défile, les boutons restent en bas de la fenêtre (#51) :
+    # vérifications dépliées et aperçu ouvert, la fenêtre d'un plantage
+    # mesurait 1 224 px de haut, « Envoyer » et « Annuler » sous le bord
+    # d'un écran 1080p.
+    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=18)
+    win.add(outer)
+    content = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+    content.set_name("report-content")
+    outer.pack_start(content, True, True, 0)
+    # Pas de marge sur l'enfant direct du viewport : il ne peint pas ce qui
+    # dépasse de son enfant quand la page défile (bande noire). L'écart avec
+    # la barre de défilement est porté par la boîte intérieure.
+    pad = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    content.add(pad)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_end=8)
+    pad.pack_start(box, True, True, 0)
     headline = Gtk.Label(label=report.headline(), xalign=0, wrap=True)
     headline.set_name("headline")
     box.pack_start(headline, False, False, 0)
@@ -2934,12 +2949,12 @@ def gui(report, conf):
     else:
         via_text = tr("via_" + kind, L) + ("\n" + tr("acct_hint", L) if kind == "browser" else "")
     via = Gtk.Label(label=via_text, xalign=0, wrap=True)
-    box.pack_start(via, False, False, 0)
+    outer.pack_start(via, False, False, 0)
     notice = Gtk.Label(label="", xalign=0, wrap=True, selectable=True)
-    box.pack_start(notice, False, False, 0)
+    outer.pack_start(notice, False, False, 0)
     link = Gtk.LinkButton(uri="https://github.com", label=tr("view", L))
     link.set_no_show_all(True)
-    box.pack_start(link, False, False, 0)
+    outer.pack_start(link, False, False, 0)
 
     buttons = Gtk.Box(spacing=8)
     cancel = Gtk.Button(label=tr("cancel", L))
@@ -2949,7 +2964,7 @@ def gui(report, conf):
     buttons.pack_end(send, False, False, 0)
     buttons.pack_end(save, False, False, 0)
     buttons.pack_start(cancel, False, False, 0)
-    box.pack_end(buttons, False, False, 0)
+    outer.pack_end(buttons, False, False, 0)
 
     state = {"edited": False, "updating": False}
 

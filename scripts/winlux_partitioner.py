@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 
@@ -26,10 +27,11 @@ SHRINKABLE_FS = {"ext2", "ext3", "ext4", "ntfs"}
 GROWABLE_FS = {"ext2", "ext3", "ext4", "ntfs"}
 PARTED_FS_HINT = {"ext4": "ext4", "xfs": "xfs", "btrfs": "btrfs", "vfat": "fat32",
                   "swap": "linux-swap", "ntfs": "ntfs"}
+# No discard at format time: slow on SD cards and some eMMC/USB disks (#1218).
 MKFS = {
-    "ext4": lambda p, label: ["mkfs.ext4", "-F"] + (["-L", label] if label else []) + [p],
-    "xfs": lambda p, label: ["mkfs.xfs", "-f"] + (["-L", label] if label else []) + [p],
-    "btrfs": lambda p, label: ["mkfs.btrfs", "-f"] + (["-L", label] if label else []) + [p],
+    "ext4": lambda p, label: ["mkfs.ext4", "-F", "-E", "nodiscard"] + (["-L", label] if label else []) + [p],
+    "xfs": lambda p, label: ["mkfs.xfs", "-f", "-K"] + (["-L", label] if label else []) + [p],
+    "btrfs": lambda p, label: ["mkfs.btrfs", "-f", "--nodiscard"] + (["-L", label] if label else []) + [p],
     "vfat": lambda p, label: ["mkfs.fat", "-F32"] + (["-n", label[:11].upper()] if label else []) + [p],
     "swap": lambda p, label: ["mkswap"] + (["-L", label] if label else []) + [p],
     "ntfs": lambda p, label: ["mkfs.ntfs", "-Q", "-F"] + (["-L", label] if label else []) + [p],
@@ -527,10 +529,53 @@ def read_disk(device, disk_bytes):
     return parse_disk(device, disk_bytes, sf, lb)
 
 
+_UDEV_LINKS = {"UUID": "/dev/disk/by-uuid", "PARTUUID": "/dev/disk/by-partuuid"}
+
+
+def udev_tag(path, tag, links=None):
+    """UUID ou PARTUUID d'après les liens de udev : aucune lecture du disque."""
+    directory = (links or _UDEV_LINKS).get(tag)
+    if not directory or not os.path.isdir(directory):
+        return ""
+    target = os.path.realpath(path)
+    for name in sorted(os.listdir(directory)):
+        if os.path.realpath(os.path.join(directory, name)) == target:
+            return name
+    return ""
+
+
+def blkid_tag(path, tag, timeout=120, links=None):
+    """Lit UUID/PARTUUID d'une partition (#759).
+
+    Juste après la copie du système, le disque écrit encore son cache : lire le
+    périphérique avec blkid peut prendre bien plus de 10 s sur une clé USB, un
+    vieux disque ou une VM chargée. On lit d'abord les liens de udev (sans
+    entrée-sortie), puis blkid avec un délai large et un second essai."""
+    value = udev_tag(path, tag, links)
+    if value:
+        return value
+    last = None
+    for attempt in range(2):
+        if attempt and shutil.which("udevadm"):
+            subprocess.run(["udevadm", "settle"], timeout=60, check=False)
+            value = udev_tag(path, tag, links)
+            if value:
+                return value
+        try:
+            value = subprocess.check_output(["blkid", "-s", tag, "-o", "value", path],
+                                            text=True, timeout=timeout).strip()
+            if value:
+                return value
+        except subprocess.SubprocessError as e:
+            last = e
+    if last:
+        raise last
+    raise subprocess.CalledProcessError(2, ["blkid", "-s", tag, "-o", "value", path])
+
+
 def blkid_uuid(path):
     try:
-        return subprocess.check_output(["blkid", "-s", "UUID", "-o", "value", path],
-                                       text=True, timeout=10).strip()
+        return blkid_tag(path, "UUID")
     except (OSError, subprocess.SubprocessError):
         return ""
 

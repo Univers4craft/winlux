@@ -59,6 +59,12 @@ const STRRET_WSTR: u32 = 0;
 const CSIDL_DESKTOPDIRECTORY: i32 = 0x10;
 
 pub const IID_ISHELL_FOLDER: Guid = guid(0x0002_14E6, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
+pub const IID_ISHELL_FOLDER2: Guid = guid(
+    0x93F2_F68C,
+    0x1D1B,
+    0x11D3,
+    [0xA3, 0x0E, 0x00, 0xC0, 0x4F, 0x79, 0xAB, 0xD1],
+);
 pub const IID_IENUM_ID_LIST: Guid = guid(0x0002_14F2, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
 const IID_IUNKNOWN: Guid = guid(0, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
 
@@ -80,7 +86,7 @@ struct Enum {
     pos: AtomicUsize,
 }
 
-static FOLDER_VT: VTable<16> = VTable([
+static FOLDER_VT: VTable<20> = VTable([
     folder_qi as *const (),
     folder_add_ref as *const (),
     folder_release as *const (),
@@ -94,11 +100,21 @@ static FOLDER_VT: VTable<16> = VTable([
     get_ui_object_of as *const (),
     get_display_name_of as *const (),
     set_name_of as *const (),
-    // Réserve : un IShellFolder n'a que 13 méthodes.
-    std::ptr::null(),
-    std::ptr::null(),
-    std::ptr::null(),
+    // IShellFolder2 : GetDefaultSearchGUID, EnumSearches, GetDefaultColumn,
+    // GetDefaultColumnState, GetDetailsEx, GetDetailsOf, MapColumnToSCID.
+    // Les colonnes ne sont pas fournies (#597).
+    folder2_not_impl as *const (),
+    folder2_not_impl as *const (),
+    folder2_not_impl as *const (),
+    folder2_not_impl as *const (),
+    folder2_not_impl as *const (),
+    folder2_not_impl as *const (),
+    folder2_not_impl as *const (),
 ]);
+
+unsafe extern "win64" fn folder2_not_impl() -> i32 {
+    E_NOTIMPL
+}
 
 static ENUM_VT: VTable<7> = VTable([
     enum_qi as *const (),
@@ -177,13 +193,24 @@ unsafe fn item_path(f: &Folder, pidl: *const u8) -> Option<String> {
     super::apps_win32::path_from_pidl(pidl)
 }
 
+/// Dossier virtuel des lecteurs : ses éléments sont les racines « C:\ ».
+fn is_drives(path: &str) -> bool {
+    path.eq_ignore_ascii_case(super::knownfolders::DRIVES_FOLDER)
+}
+
 fn is_dir(path: &str) -> bool {
+    if is_drives(path) {
+        return true;
+    }
     std::fs::metadata(crate::paths::to_linux(path)).is_ok_and(|m| m.is_dir())
         || (path.len() <= 3 && path.ends_with(":\\"))
 }
 
 /// Attributs Shell d'un fichier ou d'un dossier existant.
 fn attributes(path: &str) -> Option<u32> {
+    if is_drives(path) {
+        return Some(SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR);
+    }
     let linux = crate::paths::to_linux(path);
     let meta = std::fs::metadata(&linux).ok();
     let dir = match &meta {
@@ -217,6 +244,16 @@ fn attributes(path: &str) -> Option<u32> {
 /// Éléments d'un dossier, triés (dossiers d'abord, puis par nom sans
 /// tenir compte de la casse), filtrés par les drapeaux SHCONTF.
 fn list(dir: &str, flags: u32) -> Vec<String> {
+    if is_drives(dir) {
+        if flags & SHCONTF_FOLDERS == 0 {
+            return Vec::new();
+        }
+        let mask = super::kernel32::get_logical_drives();
+        return (0..26u8)
+            .filter(|i| mask & (1 << i) != 0)
+            .map(|i| format!("{}:\\", (b'A' + i) as char))
+            .collect();
+    }
     let Ok(rd) = std::fs::read_dir(crate::paths::to_linux(dir)) else {
         return Vec::new();
     };
@@ -273,7 +310,7 @@ unsafe extern "win64" fn folder_qi(
         return E_INVALIDARG;
     }
     let iid = std::ptr::read_unaligned(iid);
-    if iid != IID_IUNKNOWN && iid != IID_ISHELL_FOLDER {
+    if iid != IID_IUNKNOWN && iid != IID_ISHELL_FOLDER && iid != IID_ISHELL_FOLDER2 {
         return E_NOINTERFACE;
     }
     folder_add_ref(this);
@@ -477,6 +514,8 @@ unsafe extern "win64" fn get_display_name_of(
     };
     let text = if flags & SHGDN_FORPARSING != 0 && flags & SHGDN_INFOLDER == 0 {
         path
+    } else if let Some(name) = super::knownfolders::virtual_display_name(&path) {
+        name.to_string()
     } else {
         base_name(&path)
     };
@@ -611,6 +650,86 @@ mod tests {
     unsafe fn method(obj: usize, idx: usize) -> *const () {
         let vt = *(obj as *const *const *const ());
         *vt.add(idx)
+    }
+
+    /// #597 : SHGetFolderLocation(CSIDL_DRIVES) rend un identifiant que
+    /// GetDisplayNameOf du Bureau sait nommer ; il n'a pas de chemin de
+    /// fichier.
+    #[test]
+    fn dossier_virtuel_des_lecteurs() {
+        let _teb = crate::process::test_teb();
+        unsafe {
+            let shell = crate::dlls::shell32_releve::exports();
+            let loc: unsafe extern "win64" fn(usize, i32, usize, u32, *mut usize) -> i32 =
+                std::mem::transmute(*shell.get("SHGetFolderLocation").unwrap());
+            let mut pidl = 0usize;
+            assert_eq!(loc(0, 0x11, 0, 0, &mut pidl), 0);
+            assert_ne!(pidl, 0);
+            let mut root = 0usize;
+            assert_eq!(desktop(&mut root), 0);
+            let name_of: unsafe extern "win64" fn(usize, *const u8, u32, *mut u8) -> i32 =
+                std::mem::transmute(method(root, 11));
+            let mut ret = [0u8; 272];
+            for (flags, attendu) in [
+                (
+                    SHGDN_INFOLDER,
+                    super::super::knownfolders::virtual_display_name(
+                        super::super::knownfolders::DRIVES_FOLDER,
+                    )
+                    .unwrap(),
+                ),
+                (SHGDN_FORPARSING, super::super::knownfolders::DRIVES_FOLDER),
+            ] {
+                assert_eq!(name_of(root, pidl as *const u8, flags, ret.as_mut_ptr()), 0);
+                let p = std::ptr::read_unaligned(ret.as_ptr().add(8) as *const *const u16);
+                assert_eq!(crate::dlls::wstr(p), attendu);
+                crate::dlls::ole32::co_task_mem_free(p as *mut c_void);
+            }
+            // Lié en IShellFolder2, il énumère les racines des lecteurs.
+            let bind: unsafe extern "win64" fn(
+                usize,
+                *const u8,
+                usize,
+                *const Guid,
+                *mut usize,
+            ) -> i32 = std::mem::transmute(method(root, 5));
+            let mut drives = 0usize;
+            assert_eq!(
+                bind(root, pidl as *const u8, 0, &IID_ISHELL_FOLDER2, &mut drives),
+                0
+            );
+            let enum_objects: unsafe extern "win64" fn(usize, usize, u32, *mut usize) -> i32 =
+                std::mem::transmute(method(drives, 4));
+            let mut en = 0usize;
+            assert_eq!(enum_objects(drives, 0, SHCONTF_FOLDERS | 0x800, &mut en), 0);
+            let next: unsafe extern "win64" fn(usize, u32, *mut usize, *mut u32) -> i32 =
+                std::mem::transmute(method(en, 3));
+            let (mut item, mut got) = (0usize, 0u32);
+            assert_eq!(next(en, 1, &mut item, &mut got), 0);
+            let attrs_of: unsafe extern "win64" fn(usize, u32, *const usize, *mut u32) -> i32 =
+                std::mem::transmute(method(drives, 9));
+            let mut a = SFGAO_FILESYSTEM | SFGAO_FOLDER;
+            assert_eq!(attrs_of(drives, 1, &item, &mut a), 0);
+            assert_eq!(a, SFGAO_FILESYSTEM | SFGAO_FOLDER);
+            assert!(crate::dlls::apps_win32::path_from_pidl(item as *const u8)
+                .unwrap()
+                .ends_with(":\\"));
+            crate::dlls::ole32::co_task_mem_free(item as *mut c_void);
+            let release: unsafe extern "win64" fn(usize) -> u32 =
+                std::mem::transmute(method(en, 2));
+            release(en);
+            let release_folder: unsafe extern "win64" fn(usize) -> u32 =
+                std::mem::transmute(method(drives, 2));
+            release_folder(drives);
+
+            let mut buf = [1u16; 260];
+            let apps = crate::dlls::apps_win32::shell32_overrides();
+            let path_of: unsafe extern "win64" fn(*const u8, *mut u16) -> i32 =
+                std::mem::transmute(*apps.get("SHGetPathFromIDListW").unwrap());
+            assert_eq!(path_of(pidl as *const u8, buf.as_mut_ptr()), 0);
+            assert_eq!(buf[0], 0);
+            crate::dlls::ole32::co_task_mem_free(pidl as *mut c_void);
+        }
     }
 
     #[test]
