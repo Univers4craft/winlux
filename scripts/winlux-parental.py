@@ -108,11 +108,11 @@ LOCAL_IPV4 = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "1
 LOCAL_IPV6 = ("::1", "fe80::/10", "fc00::/7", "ff00::/8")
 
 # Programmes du bureau lui-même : jamais bloqués, jamais comptés comme application.
-PROTECTED = {"xorg", "openbox", "picom", "xfce4-panel", "xfdesktop", "xfconfd", "xfsettingsd", "xsettingsd", "dbus-daemon",
+PROTECTED = {"xorg", "openbox", "picom", "winlux-taskbar", "winlux-desktop-shell", "winlux-desktop-", "xsettingsd", "dbus-daemon",
              "dbus-run-session", "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio", "python3", "python",
              "sh", "bash", "dash", "busybox", "env", "setpriv", "prlimit", "xscreensaver", "at-spi-bus-launcher",
              "at-spi2-registryd", "gvfsd", "polkit-agent-helper-1", "xdg-desktop-portal", "ibus-daemon",
-             "notify-send", "thunar"}
+             "notify-send"}
 # Applications PE du bureau Winlux (Explorateur, Boutique, Gestionnaire des
 # tâches, Bloc-notes PE…) : toutes tournent comme ce seul programme, lancé par
 # winlux-shell-app. Le bloquer fermait le bureau entier du compte (#2293).

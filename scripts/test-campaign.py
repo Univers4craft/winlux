@@ -54,39 +54,6 @@ def fake_tool(directory, name, body):
     return tool
 
 
-# ── Raccourcis Windows (Windows+E ouvrait Thunar en root sur « / ») ─────────
-with tempfile.TemporaryDirectory() as directory:
-    home = Path(directory)
-    native_config(home)
-    keys = shortcuts(home)
-    ok(keys.get("<Super>e") == "winlux-shell-app explorer", "profil neuf : Windows+E ouvre l'Explorateur Winlux")
-    ok(keys.get("<Super>r") == "winlux-run", "profil neuf : Windows+R ouvre la boîte Exécuter")
-    ok(keys.get("<Super>p") == "winlux-shell-app settings 8", "profil neuf : Windows+P ouvre Paramètres > Écran")
-    ok(keys.get("<Primary><Alt>l") == "winlux-lock now", "profil neuf : Ctrl+Alt+L verrouille")
-    ok(keys.get("<Primary><Shift>Escape") == "winlux-system-tools tasks", "profil neuf : Ctrl+Maj+Échap ouvre le Gestionnaire des tâches")
-    ok(keys.get("override") == "true", "profil neuf : xfsettingsd ne recopie pas les défauts d'XFCE")
-    ok("<Alt><Super>s" not in keys and "Print" not in keys, "profil neuf : aucun raccourci vers un programme absent (orca, screenshooter)")
-    ok("<Primary><Alt>t" not in keys, "Ctrl+Alt+T laissé à openbox (actif dès l'apparition du bureau)")
-
-with tempfile.TemporaryDirectory() as directory:
-    home = Path(directory)
-    channel = home / ".config/xfce4/xfconf/xfce-perchannel-xml"
-    channel.mkdir(parents=True)
-    (channel / "xfce4-keyboard-shortcuts.xml").write_text(
-        '<?xml version="1.0" encoding="UTF-8"?>\n<channel name="xfce4-keyboard-shortcuts" version="1.0">'
-        '<property name="commands" type="empty"><property name="custom" type="empty">'
-        '<property name="&lt;Super&gt;e" type="string" value="thunar"/>'
-        '<property name="&lt;Super&gt;r" type="string" value="xfce4-appfinder -c"><property name="startup-notify" type="bool" value="true"/></property>'
-        '<property name="&lt;Super&gt;p" type="string" value="mon-outil"/>'
-        '<property name="Print" type="string" value="xfce4-screenshooter"/>'
-        '<property name="override" type="bool" value="true"/></property></property></channel>\n')
-    native_config(home)
-    keys = shortcuts(home)
-    ok(keys.get("<Super>e") == "winlux-shell-app explorer", "profil existant : Windows+E migré vers l'Explorateur")
-    ok(keys.get("<Super>r") == "winlux-run", "profil existant : Windows+R migré vers Exécuter (option startup-notify retirée)")
-    ok(keys.get("<Super>p") == "mon-outil", "profil existant : un raccourci personnalisé est conservé")
-    ok("Print" not in keys, "profil existant : Impr écran vers un programme absent retiré")
-
 # ── Raccourcis de xfsettingsd repris par openbox (#839) ───────────────────
 with tempfile.TemporaryDirectory() as directory:
     home = Path(directory)
@@ -137,9 +104,6 @@ with tempfile.TemporaryDirectory() as directory:
        "menu du bureau traduit (GTK) sur la racine (#787, #824)")
     keys = {bind.get("key"): bind.findtext(f"{OB}action/{OB}command") for bind in rc.find(f"{OB}keyboard")}
     ok(keys.get("C-A-t") == "winlux-terminal", "Ctrl+Alt+T ouvre le terminal Winlux par openbox")
-    uca = (home / ".config/Thunar/uca.xml").read_text()
-    ok("Ouvrir dans le terminal" in uca and "Open Terminal Here</name>\n" not in uca.split("xml:lang")[0],
-       "menu du bureau : « Ouvrir dans le terminal » en français")
     ok((home / ".local/share/Trash/files").is_dir() and (home / ".local/share/Trash/info").is_dir(),
        "Corbeille prête sur un profil neuf (pas « dossier introuvable »)")
 
@@ -152,8 +116,6 @@ with tempfile.TemporaryDirectory() as directory:
     old = old.replace('<action name="Execute"><command>winlux-run show-menu desktop</command></action>', '<action name="ShowMenu"><menu>root-menu</menu></action>')
     old = old.replace('<action name="Execute"><command>winlux-run show-menu quick</command></action>', '<action name="ShowMenu"><menu>winlux-quick-link</menu><position><x>0</x><y>-40</y></position></action>')
     (home / ".config/openbox/rc.xml").write_text(old)
-    (home / ".config/Thunar").mkdir(parents=True)
-    (home / ".config/Thunar/uca.xml").write_text("<actions>\n<action>\n\t<name>Open Terminal Here</name>\n</action>\n</actions>\n")
     native_config(home)
     rc = ET.parse(home / ".config/openbox/rc.xml").getroot()
     contexts = {item.get("name"): item for item in rc.find(f"{OB}mouse")}
@@ -166,21 +128,12 @@ with tempfile.TemporaryDirectory() as directory:
     ok(keys.get("W-x") == "winlux-run show-menu quick" and "<menu>winlux-quick-link" not in (home / ".config/openbox/rc.xml").read_text(),
        "profil existant : Windows + X passe au menu GTK (#824)")
     ok(all(line.startswith(("Name=Explorateur de fichiers", "Name[en]=File Explorer", "Name[de]=Datei-Explorer", "Name[es]=Explorador de archivos"))
-           for d in ("applications", "helpers") for line in (NATIVE / d / "winlux-explorer.desktop").read_text(encoding="utf-8").splitlines() if line.startswith("Name")),
+           for d in ("applications",) for line in (NATIVE / d / "winlux-explorer.desktop").read_text(encoding="utf-8").splitlines() if line.startswith("Name")),
        "Démarrer nomme l’Explorateur comme sa fenêtre (#769)")
     for lang, word in (("en", "Open File Explorer"), ("es", "Abrir el Explorador de archivos"), ("de", "Datei-Explorer öffnen"), ("fr", "Ouvrir l’Explorateur de fichiers")):
         menu = subprocess.run([sys.executable, str(SCRIPTS / "winlux-run.py"), "desktop-menu"], capture_output=True, text=True,
                               env={**os.environ, "WINLUX_LANG": lang}).stdout
         ok(word in menu and "<openbox_pipe_menu>" in menu, f"menu du bureau en {lang} (#787)")
-    ok("Ouvrir dans le terminal" in (home / ".config/Thunar/uca.xml").read_text(), "profil existant : action Thunar traduite")
-
-# ── Barre des tâches : icône nm-applet en double ───────────────────────────
-with tempfile.TemporaryDirectory() as directory:
-    home = Path(directory)
-    native_config(home)
-    native_config(home)
-    panel = (home / ".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml").read_text()
-    ok(panel.count('value="nm-applet"') == 1, "icône nm-applet masquée une seule fois (relances idempotentes)")
 
 # ── Lanceurs de confiance (« Lanceur d'application non fiable ») ───────────
 source = (SCRIPTS / "winlux-trust-shortcuts.py").read_text()
@@ -562,21 +515,17 @@ for query, page in (("wifi", 35), ("comptes", 33), ("imprimante", 26), ("telepho
 with tempfile.TemporaryDirectory() as directory:
     home = Path(directory)
     native_config(home)
-    panel = ET.parse(home / ".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml").getroot()
-    order = [value.get("value") for value in panel.find(".//property[@name='plugin-ids']")]
-    def button(number):
-        """Lanceur (fichier .desktop) ou genmon (commande) d'un greffon."""
-        item = panel.find(f".//property[@name='plugin-{number}']/property[@name='items']/value")
-        command = panel.find(f".//property[@name='plugin-{number}']/property[@name='command']")
-        return item.get("value").rsplit("/", 1)[-1] if item is not None else command.get("value") if command is not None else None
-    ok([button(number) for number in order[order.index('1') + 1:order.index('1') + 3]] == ["/usr/bin/winlux-tray search", "winlux-taskview.desktop"],
-       "profil neuf : zone Rechercher (#703) et Vue des tâches juste après Démarrer")
-    # Barre redessinée (#703) : réseau, son et batterie en un bouton, l'heure avant la cloche.
-    ok([button(number) for number in order[order.index('10') + 1:order.index('10') + 4]]
-       == ["/usr/bin/winlux-tray status", "/usr/bin/winlux-clock", "/usr/bin/winlux-tray notifications"],
-       "profil neuf : état groupé, heure puis cloche (#703)")
-    ok(panel.find(".//property[@name='all-workspaces']").get("value") == "false",
-       "profil neuf : la barre ne montre que les fenêtres du bureau en cours")
+    # Barre de Winlux (#799) : Démarrer, Rechercher (#703), Vue des tâches,
+    # fenêtres ; état groupé, heure puis cloche ; fenêtres du bureau en cours.
+    taskbar = (SCRIPTS / "winlux-taskbar.py").read_text()
+    main_box = taskbar[taskbar.index("def main_group():"):taskbar.index("def status_group(")]
+    ok(main_box.index('Launcher("start"') < main_box.index('Served("search"') < main_box.index('Launcher("taskview"')
+       < main_box.index("Tasks("), "barre : zone Rechercher (#703) et Vue des tâches juste après Démarrer")
+    status_box = taskbar[taskbar.index("def status_group("):taskbar.index("Item.fit_width", taskbar.index("def status_group("))]
+    ok(status_box.index('Served("status"') < status_box.index("Clock()") < status_box.index("Notifications()"),
+       "barre : état groupé, heure puis cloche (#703)")
+    ok("window.get_workspace() not in (None, workspace)" in taskbar,
+       "barre : seulement les fenêtres du bureau en cours")
     rc = ET.parse(home / ".config/openbox/rc.xml").getroot()
     ok(rc.find(f".//{OB}keybind[@key='W-C-S-Right']") is not None,
        "Windows+Ctrl+Maj+→ emmène la fenêtre sur le bureau voisin")
@@ -651,14 +600,12 @@ ok("def refresh_reports" in report_tool and '"--mine"' in (SCRIPTS / "winlux-set
    and "def send_queue_gui" in report_tool,
    "compte GitHub : « Mes signalements » et envoi des plantages en attente avec son compte")
 
-# ── Barre centrée : Démarrer immobile au démarrage (#602) ─────────────────
-tray_source = (SCRIPTS / "winlux-tray.py").read_text()
-ok("def _settled_balance" in tray_source and "taskbar-balance" in tray_source
-   and "test-taskbar-boot-centering.py" in (ROOT / ".github/workflows/ci.yml").read_text(),
-   "barre centrée : contrepoids mesuré une fois les icônes de droite en place, valeur précédente reprise")
-ok("test-taskbar-live-align.py" in (ROOT / ".github/workflows/ci.yml").read_text()
-   and "*' 13 '*) ;;" not in (SCRIPTS / "winlux-control.sh").read_text(),
-   "barre : changement d'alignement en direct suivi d'une relance de la barre (#651)")
+# ── Barre de Winlux (#799) : centrée sans contrepoids, alignement en direct
+# (#602, #651, #920 étaient propres à xfce4-panel) ─────────────────────────
+taskbar_source = (SCRIPTS / "winlux-taskbar.py").read_text()
+ci_source = (ROOT / ".github/workflows/ci.yml").read_text()
+ok("scripts/test-taskbar.py" in ci_source and "taskbar.conf" in taskbar_source,
+   "barre de Winlux : positions, styles et alignement relus en direct, vérifiés sous Xvfb par test-taskbar")
 ok("def scroll_top" in (SCRIPTS / "winlux-start-menu.py").read_text()
    and "test-start-menu-reset.py" in (ROOT / ".github/workflows/ci.yml").read_text(),
    "menu Démarrer : chaque ouverture repart en haut de la vue Épinglé (#673)")
@@ -942,13 +889,6 @@ ok("def stop_confirmed" in assistant_source and '"delete-event"' in assistant_so
 # #1002 : « Où est mon fichier » va à l'agent fichiers ; pas de page sans rapport.
 ok("FILE_WORDS = re.compile" in assistant_source and "def page_relevant" in assistant_source,
    "IA locale : demande de fichier reconnue, aucune page des Paramètres hors sujet (#1002)")
-# ── Barre : Vue des tâches recopiée, contrepoids sans attente (#885, #887) ──
-ok("launcher-$number" in (SCRIPTS / "winlux-control.sh").read_text()
-   and "X-XFCE-Source" in (SCRIPTS / "winlux-control.sh").read_text(),
-   "barre centrée : Vue des tâches et Rechercher reconnus à leur lanceur recopié (#885)")
-ok("def _genmon_blank" in (SCRIPTS / "winlux-tray.py").read_text()
-   and "Vue des tâches (15) reconnus" in (SCRIPTS / "test-second-session-taskbar.py").read_text(),
-   "barre : genmon vide hors du bloc attendu, contrepoids du cache sans attente (#887)")
 # #914 : infobulle réseau au nom du Wi-Fi, pas de la carte (« wlo1 »).
 ok("def wifi_name" in (SCRIPTS / "winlux-tray.py").read_text()
    and (SCRIPTS / "test-tray-wifi-name.py").exists()
@@ -1058,17 +998,10 @@ ok("pub unsafe fn focus_regression_checks()" in _wm and "crate::gfx::focus_key(a
    "Tab entre les contrôles : cadre d'accent, boîtes modales, champs, quinze fenêtres du shell (#28)")
 
 # ── Barre flottante en deux capsules, maquette 5-B (#889) ──────────────────
-ok('status_ids="40 42 ${tray:+10 }' in (SCRIPTS / "winlux-control.sh").read_text()
-   and "/panels/panel-2/plugin-ids" in (SCRIPTS / "winlux-control.sh").read_text()
+ok('return [("main", "capsule"), ("status", "capsule")]' in taskbar_source
    and "FLOAT_MARGIN" in (SCRIPTS / "winlux-personalize.py").read_text()
-   and "deux capsules" in (SCRIPTS / "test-second-session-taskbar.py").read_text(),
-   "barre flottante : capsule centrale et capsule d'état en bas à droite, marge transparente, retour au classique sans perte (#889)")
-
-# ── Bascule gauche ↔ centre sans relancer la barre (#920) ──────────────────
-ok("genmon-13:refresh:bool:true" in (SCRIPTS / "winlux-control.sh").read_text()
-   and "def taskbar_alignment" in (SCRIPTS / "winlux-tray.py").read_text()
-   and "barre relancée (#920)" in (SCRIPTS / "test-taskbar-live-align.py").read_text(),
-   "barre : même ordre à gauche et au centre, contrepoids rafraîchi en direct, pas de relance (#920)")
+   and "capsule d'état à droite" in (SCRIPTS / "test-taskbar.py").read_text(),
+   "barre flottante : capsule centrale et capsule d'état, marge transparente (#889)")
 # #923 : Paramètres > Navigateurs, éditeur, version et source avant l'installation.
 ok("def browser_confirmation" in (SCRIPTS / "winlux-settings.py").read_text()
    and '"--info"' in (SCRIPTS / "prepare-browser-packages.py").read_text()

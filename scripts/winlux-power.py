@@ -429,7 +429,7 @@ def open_windows():
         if len(fields) < 5 or fields[1] == "-1":
             continue
         window_class = fields[3].casefold()
-        if any(name in window_class for name in ("xfce4-panel", "xfdesktop", "winlux-start", "winlux-power")):
+        if any(name in window_class for name in ("winlux-taskbar", "winlux-desktop", "winlux-start", "winlux-power")):
             continue
         title = fields[5] if len(fields) > 5 else fields[3].split(".")[-1]
         found[fields[0]] = (fields[3], title, fields[2])
