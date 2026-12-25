@@ -82,7 +82,7 @@ pub fn logical_line(lines: &[String], start: usize) -> (String, usize) {
 }
 
 /// Parenthèses ouvertes restant à fermer (hors guillemets, `^` et `rem`).
-fn paren_depth(text: &str) -> i32 {
+pub fn paren_depth(text: &str) -> i32 {
     let mut depth = 0;
     let mut quoted = false;
     let mut chars = text.chars().peekable();
