@@ -310,3 +310,141 @@ mod partie2_672 {
         let _ = std::fs::remove_dir_all(&d);
     }
 }
+
+mod partie3_675 {
+    use super::super::vars::*;
+    use super::super::*;
+    use std::collections::HashMap;
+
+    struct Map(HashMap<String, String>);
+    impl ArithVars for Map {
+        fn get(&self, name: &str) -> Option<String> {
+            self.0.get(&name.to_ascii_lowercase()).cloned()
+        }
+        fn set(&mut self, name: &str, value: i32) {
+            self.0.insert(name.to_ascii_lowercase(), value.to_string());
+        }
+    }
+
+    fn calc(expr: &str, m: &mut Map) -> Result<i32, i32> {
+        evaluate(expr, m).map_err(|e| e.code)
+    }
+
+    #[test]
+    fn arithmetique() {
+        let mut m = Map(HashMap::new());
+        assert_eq!(calc("7*(2+4)", &mut m), Ok(42));
+        assert_eq!(calc("1+2*3-4/2", &mut m), Ok(5));
+        assert_eq!(calc("0x10 << 2", &mut m), Ok(64));
+        assert_eq!(calc("010 + 1", &mut m), Ok(9));
+        assert_eq!(calc("-7 / 2", &mut m), Ok(-3));
+        assert_eq!(calc("-7 % 3", &mut m), Ok(-1));
+        assert_eq!(calc("!0 + ~0", &mut m), Ok(0));
+        assert_eq!(calc("6 & 3 | 8 ^ 1", &mut m), Ok(11));
+        assert_eq!(calc("x=5, y=x*2, x+=y", &mut m), Ok(15));
+        assert_eq!(m.get("x").as_deref(), Some("15"));
+        assert_eq!(calc("y <<= 1", &mut m), Ok(20));
+        assert_eq!(calc("inconnue + 1", &mut m), Ok(1));
+        assert_eq!(calc("\"3+4\"", &mut m), Ok(7));
+        assert_eq!(calc("2147483647 + 1", &mut m), Ok(i32::MIN));
+        assert_eq!(calc("1/0", &mut m), Err(ERR_DIV_ZERO));
+        assert_eq!(calc("(1+2", &mut m), Err(ERR_UNBALANCED));
+        assert_eq!(calc("1 +", &mut m), Err(ERR_MISSING_OPERAND));
+        assert_eq!(calc("09", &mut m), Err(ERR_INVALID_NUMBER));
+    }
+
+    #[test]
+    fn modificateurs() {
+        assert_eq!(apply_modifier("abcdef", "~1,3").as_deref(), Some("bcd"));
+        assert_eq!(apply_modifier("abcdef", "~-2").as_deref(), Some("ef"));
+        assert_eq!(apply_modifier("abcdef", "~0,-2").as_deref(), Some("abcd"));
+        assert_eq!(apply_modifier("abcdef", "~10").as_deref(), Some(""));
+        assert_eq!(
+            apply_modifier("Hello World", "o=0").as_deref(),
+            Some("Hell0 W0rld")
+        );
+        assert_eq!(
+            apply_modifier("Hello World", "WORLD=you").as_deref(),
+            Some("Hello you")
+        );
+        assert_eq!(apply_modifier("a.b.c", "*.=").as_deref(), Some("b.c"));
+        assert_eq!(apply_modifier("abc", "=x"), None);
+        let look = |n: &str| (n.eq_ignore_ascii_case("v")).then(|| "abcdef".to_string());
+        assert_eq!(
+            expand_percent("[%v:~2,2%] [%v:cd=X%] [%w:~1%]", &look),
+            "[cd] [abXef] [%w:~1%]"
+        );
+        assert_eq!(expand_delayed("!v:~-1! !w! ^!", &look), "f  !");
+    }
+
+    #[test]
+    fn variables_dynamiques() {
+        assert_eq!(dynamic("cmdextversion", 0).as_deref(), Some("2"));
+        assert_eq!(dynamic("ERRORLEVEL", 7).as_deref(), Some("7"));
+        let r: u32 = dynamic("RANDOM", 0).unwrap().parse().unwrap();
+        assert!(r <= 32767);
+        assert!(dynamic("DATE", 0).unwrap().contains('/'));
+        assert!(dynamic("TIME", 0).unwrap().contains(':'));
+    }
+
+    #[test]
+    fn set_setlocal_et_retarde() {
+        let mut sh = Shell::new(true);
+        let mut out = Vec::new();
+        let name = format!("WLXT675_{}", std::process::id());
+        sh.run_line(&format!("set {name}=un deux"), &mut out).ok();
+        assert_eq!(std::env::var(&name).as_deref(), Ok("un deux"));
+        sh.run_line(
+            &format!("set \"{}=trois\" ignoré", name.to_lowercase()),
+            &mut out,
+        )
+        .ok();
+        assert_eq!(std::env::var(&name).as_deref(), Ok("trois"));
+        sh.run_line(&format!("set {name}"), &mut out).ok();
+        sh.run_line(&format!("set /a {name}+=1 >nul & echo %{name}%"), &mut out)
+            .ok();
+        // `%…%` est développé à la lecture de la ligne : encore « trois ».
+        sh.run_line(&format!("echo %{name}%"), &mut out).ok();
+        sh.delayed = true;
+        sh.run_line(&format!("set {name}=a& echo !{name}!"), &mut out)
+            .ok();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("{name}=trois\ntrois\n1\na\n")
+        );
+        // setlocal / endlocal dans un fichier de commandes.
+        sh.in_batch = true;
+        sh.run_line("setlocal disabledelayedexpansion", &mut Vec::new())
+            .ok();
+        assert!(!sh.delayed);
+        sh.run_line(&format!("set {name}=local"), &mut Vec::new())
+            .ok();
+        sh.run_line("endlocal", &mut Vec::new()).ok();
+        assert!(sh.delayed);
+        assert_eq!(std::env::var(&name).as_deref(), Ok("a"));
+        sh.run_line(&format!("set {name}="), &mut Vec::new()).ok();
+        assert!(std::env::var(&name).is_err());
+        assert!(sh.run_line(&format!("set {name}"), &mut Vec::new()).is_ok());
+        assert_eq!(sh.errorlevel, 1);
+        assert!(parse_options("/v:on /c echo").delayed);
+    }
+
+    #[test]
+    fn set_p_lit_une_ligne() {
+        let d = std::env::temp_dir().join(format!("winlux-675-{}", std::process::id()));
+        std::fs::write(&d, "réponse\nsuite\n").unwrap();
+        let name = format!("WLXP675_{}", std::process::id());
+        let mut sh = Shell::new(true);
+        let mut out = Vec::new();
+        sh.run_line(
+            &format!("set /p {name}=Question : < {}", d.display()),
+            &mut out,
+        )
+        .ok();
+        assert_eq!(sh.errorlevel, 0);
+        assert_eq!(std::env::var(&name).as_deref(), Ok("réponse"));
+        assert_eq!(String::from_utf8(out).unwrap(), "Question : ");
+        std::env::remove_var(&name);
+        let _ = std::fs::remove_file(&d);
+    }
+}
