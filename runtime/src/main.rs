@@ -257,6 +257,12 @@ fn main() {
     if exe.as_os_str() == "--cmd" || (cmd::is_cmd(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(cmd::main(&rest));
     }
+    // find, findstr, sort, where… fournis par Winlux (module cmd, #690).
+    if let Some(tool) = cmd::tools::tool_name(&exe)
+        .filter(|_| !is_real_pe(&exe) && (!exe.is_file() || paths::is_program_stub(&exe)))
+    {
+        dlls::kernel32::exit_with(cmd::tools::main(tool, &rest));
+    }
     // Fichier de commandes lancé par son nom : `cmd.exe /c ""fichier" args"`
     // (#684).
     if exe.is_file()

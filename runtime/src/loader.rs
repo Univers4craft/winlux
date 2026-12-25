@@ -884,13 +884,24 @@ fn load_unlocked(path: &Path, force_reloc: bool) -> Result<Module, String> {
     let delta = base.wrapping_sub(m.pe.image_base as usize);
     if delta != 0 {
         apply_relocations(&m, delta)?;
-        // ImageBase dans l'en-tête en mémoire reflète la vraie adresse, comme sous Windows.
-        unsafe {
-            let pe_off = *((base + 0x3c) as *const u32) as usize;
-            if m.pe.x86 {
-                *((base + pe_off + 24 + 28) as *mut u32) = base as u32;
-            } else {
-                *((base + pe_off + 24 + 24) as *mut u64) = base as u64;
+        // ImageBase dans l'en-tête en mémoire reflète la vraie adresse, comme
+        // sous Windows. e_lfanew vient du fichier : s'il désigne un point
+        // hors des en-têtes projetés (au-delà de SizeOfImage), l'écriture
+        // tomberait dans une autre projection ou une page absente.
+        let pe_off = unsafe { ((base + 0x3c) as *const u32).read_unaligned() } as usize;
+        let (champ, largeur) = if m.pe.x86 {
+            (pe_off + 24 + 28, 4)
+        } else {
+            (pe_off + 24 + 24, 8)
+        };
+        let entetes = (m.pe.size_of_headers as usize).min(size);
+        if champ.checked_add(largeur).is_some_and(|fin| fin <= entetes) {
+            unsafe {
+                if m.pe.x86 {
+                    ((base + champ) as *mut u32).write_unaligned(base as u32);
+                } else {
+                    ((base + champ) as *mut u64).write_unaligned(base as u64);
+                }
             }
         }
     }
@@ -2074,6 +2085,49 @@ mod tests {
             !crate::image_lock::in_use(&reloge),
             "fichier resté verrouillé"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Image relogée dont l'en-tête PE est placé au-delà de SizeOfImage
+    /// (e_lfanew = 0x2000 pour une image de 0x1000 octets) : la mise à jour
+    /// d'ImageBase en mémoire n'écrit pas hors de la projection.
+    #[test]
+    fn image_relogee_avec_en_tete_pe_hors_de_l_image() {
+        let mut f = vec![0u8; 0x2200];
+        f[0..2].copy_from_slice(b"MZ");
+        let nt = 0x2000;
+        put32(&mut f, 0x3c, nt as u32);
+        f[nt..nt + 4].copy_from_slice(b"PE\0\0");
+        let coff = nt + 4;
+        f[coff..coff + 2].copy_from_slice(&0x8664u16.to_le_bytes());
+        f[coff + 16..coff + 18].copy_from_slice(&0xf0u16.to_le_bytes());
+        f[coff + 18..coff + 20].copy_from_slice(&0x0022u16.to_le_bytes());
+        let opt = coff + 20;
+        f[opt..opt + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+        // ImageBase non alignée : l'image est forcément relogée.
+        f[opt + 24..opt + 32].copy_from_slice(&0x1_0001u64.to_le_bytes());
+        put32(&mut f, opt + 32, 0x1000);
+        put32(&mut f, opt + 36, 0x200);
+        put32(&mut f, opt + 56, 0x1000);
+        put32(&mut f, opt + 60, 0x200);
+        f[opt + 68..opt + 70].copy_from_slice(&3u16.to_le_bytes());
+        put32(&mut f, opt + 108, 16);
+        // Relocations : un bloc vide, dans les en-têtes projetés.
+        put32(&mut f, 0x100, 0);
+        put32(&mut f, 0x104, 8);
+        put32(&mut f, opt + 112 + DIR_BASERELOC * 8, 0x100);
+        put32(&mut f, opt + 116 + DIR_BASERELOC * 8, 8);
+        let dir = std::env::temp_dir().join(format!("winlux-nt-loin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("loin.dll");
+        std::fs::write(&path, &f).unwrap();
+        // Sans la vérification, l'écriture en base + 0x2030 tombait hors
+        // de la projection de 0x1000 octets : SIGSEGV ou corruption.
+        let m = load(&path, false).unwrap();
+        assert_ne!(m.base, 0x1_0001);
+        assert_eq!(unsafe { ((m.base + 0x3c) as *const u32).read() }, 0x2000);
+        remove_module(m.base);
+        libc_munmap(m.base, m.size);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
