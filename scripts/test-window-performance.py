@@ -125,6 +125,9 @@ try: Gtk.main()
 finally:
     wake.kill(); wake.wait()
     manager.terminate()
-    _, diagnostics = manager.communicate(timeout=5)
+    try: _, diagnostics = manager.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        # openbox may ignore SIGTERM for a while on a busy runner (#855).
+        manager.kill(); _, diagnostics = manager.communicate()
     if failures and diagnostics: print(diagnostics)
 if failures: raise failures[0]

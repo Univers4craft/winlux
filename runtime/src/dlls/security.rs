@@ -915,6 +915,28 @@ pub(crate) fn self_relative_sd(parts: &[Option<Vec<u8>>; 4], control: u16) -> Ve
     sd
 }
 
+const SE_FILE_OBJECT: u32 = 1;
+const SE_REGISTRY_KEY: u32 = 4;
+const SE_REGISTRY_WOW64_32KEY: u32 = 12;
+const SE_REGISTRY_WOW64_64KEY: u32 = 13;
+
+/// Nom d'objet SE_REGISTRY_KEY (Learn, SE_OBJECT_TYPE) : la racine s'écrit
+/// CLASSES_ROOT, CURRENT_USER, MACHINE ou USERS, suivie du chemin de la
+/// clé. `None` pour une racine inconnue, sinon l'existence de la clé.
+fn registry_object_exists(name: &str) -> Option<bool> {
+    let name = name.trim_start_matches('\\');
+    let (root, rest) = name.split_once('\\').unwrap_or((name, ""));
+    let root = match root.to_ascii_uppercase().as_str() {
+        "CLASSES_ROOT" => "HKCR",
+        "CURRENT_USER" => "HKCU",
+        "MACHINE" => "HKLM",
+        "USERS" => "HKU",
+        _ => return None,
+    };
+    let path = crate::registry::canonical(&format!("{root}\\{rest}"))?;
+    crate::registry::read(|d| Ok(d.key(&path).is_some())).ok()
+}
+
 unsafe fn named_security_info(
     name: &str,
     kind: u32,
@@ -925,10 +947,21 @@ unsafe fn named_security_info(
     sacl: *mut *mut u8,
     sd: *mut *mut u8,
 ) -> u32 {
-    if kind != 1 {
-        return ERROR_INVALID_PARAMETER; // seul SE_FILE_OBJECT est géré
-    }
-    let d = match file_descriptor(&crate::paths::to_linux(name), info) {
+    let linux = match kind {
+        SE_FILE_OBJECT => crate::paths::to_linux(name),
+        SE_REGISTRY_KEY | SE_REGISTRY_WOW64_32KEY | SE_REGISTRY_WOW64_64KEY => {
+            match registry_object_exists(name) {
+                Some(true) => {}
+                Some(false) => return 2, // ERROR_FILE_NOT_FOUND
+                None => return ERROR_INVALID_PARAMETER,
+            }
+            // Clé du registre Winlux : décrite comme un objet du noyau, au
+            // compte qui fait tourner le programme (#3471).
+            std::path::PathBuf::from("/proc/self")
+        }
+        _ => return ERROR_INVALID_PARAMETER,
+    };
+    let d = match file_descriptor(&linux, info) {
         Ok(d) => d,
         Err(e) => return crate::dlls::kernel32::io_error_code(&e),
     };
@@ -1882,6 +1915,16 @@ pub unsafe extern "win64" fn CreateWellKnownSid(
     1
 }
 
+/// IsWellKnownSid (Learn) : vrai si `sid` est le SID bien connu de ce type.
+/// Seuls les types de la table de CreateWellKnownSid sont reconnus ; un
+/// type relatif à un domaine rend faux (#3465).
+pub unsafe extern "win64" fn IsWellKnownSid(sid: *const u8, kind: u32) -> i32 {
+    match (sid_at(sid), well_known_sid(kind).and_then(sid_bytes)) {
+        (Some(s), Some(w)) => (s == w.as_slice()) as i32,
+        _ => 0,
+    }
+}
+
 const SACL_SECURITY_INFORMATION: u32 = 0x8;
 const LABEL_SECURITY_INFORMATION: u32 = 0x10;
 
@@ -2738,6 +2781,7 @@ pub fn advapi32_exports() -> crate::dlls::Exports {
         "SetThreadToken" => fn SetThreadToken,
         "IsTokenRestricted" => fn IsTokenRestricted,
         "CreateWellKnownSid" => fn CreateWellKnownSid,
+        "IsWellKnownSid" => fn IsWellKnownSid,
         "GetKernelObjectSecurity" => fn GetKernelObjectSecurity,
         "SetKernelObjectSecurity" => fn SetKernelObjectSecurity,
         "SetNamedSecurityInfoW" => fn SetNamedSecurityInfo,

@@ -1,7 +1,17 @@
 use super::*;
 
+/// Les commandes de cmd lisent et changent l'environnement du processus
+/// (set, setlocal/endlocal, prompt) : les tests passent un à un, sinon
+/// l'endlocal de l'un efface le %PROMPT% de l'autre.
+pub(crate) fn serie() -> std::sync::MutexGuard<'static, ()> {
+    crate::mounts::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[test]
 fn options_c_et_k() {
+    let _serie = crate::cmd::tests::serie();
     let o = parse_options("/c exit 3");
     assert_eq!(o.mode, Mode::RunAndExit);
     assert_eq!(o.command, "exit 3");
@@ -19,6 +29,7 @@ fn options_c_et_k() {
 /// cas d'un seul nom d'exécutable entre guillemets (avec un espace).
 #[test]
 fn guillemets_exterieurs() {
+    let _serie = crate::cmd::tests::serie();
     assert_eq!(
         outer_quotes("\"echo a\" & \"echo b\"", false),
         "echo a\" & \"echo b"
@@ -34,6 +45,7 @@ fn guillemets_exterieurs() {
 
 #[test]
 fn variables() {
+    let _serie = crate::cmd::tests::serie();
     let look = |n: &str| match n.to_ascii_uppercase().as_str() {
         "A" => Some("1".to_string()),
         "PATH" => Some("C:\\x".to_string()),
@@ -49,6 +61,7 @@ fn variables() {
 
 #[test]
 fn commandes_internes() {
+    let _serie = crate::cmd::tests::serie();
     assert_eq!(
         classify("echo hello world"),
         Action::Echo("hello world".into())
@@ -104,6 +117,7 @@ fn commandes_internes() {
 
 #[test]
 fn outils_integres() {
+    let _serie = crate::cmd::tests::serie();
     assert_eq!(resolve("cmd"), Some(Launch::Builtin("cmd.exe")));
     assert_eq!(resolve("REG.EXE"), Some(Launch::Builtin("reg.exe")));
     assert_eq!(
@@ -115,6 +129,7 @@ fn outils_integres() {
 
 #[test]
 fn nom_de_cmd() {
+    let _serie = crate::cmd::tests::serie();
     assert!(is_cmd(Path::new("cmd.exe")));
     assert!(is_cmd(Path::new("C:\\Windows\\System32\\CMD.EXE")));
     assert!(!is_cmd(Path::new("cmdx.exe")));
@@ -122,7 +137,7 @@ fn nom_de_cmd() {
 
 #[test]
 fn shell_echo_et_exit() {
-    let _verrou = crate::cmd::tests::verrou();
+    let _serie = crate::cmd::tests::serie();
     let mut sh = Shell::new(true);
     let mut out = Vec::new();
     assert!(sh.run_line("echo bonjour", &mut out).is_ok());
@@ -142,6 +157,7 @@ fn shell_echo_et_exit() {
 
 #[test]
 fn ligne_rebatie_depuis_linux() {
+    let _serie = crate::cmd::tests::serie();
     let a = |v: &[&str]| linux_args_tail(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
     assert_eq!(a(&["/c", "exit 3"]), "/c \"exit 3\"");
     assert_eq!(
@@ -164,6 +180,7 @@ mod partie2_672 {
 
     #[test]
     fn priorites_des_operateurs() {
+        let _serie = crate::cmd::tests::serie();
         // `&` le plus faible, puis `&&`/`||`, puis `|`.
         let n = parse("a & b && c | d").unwrap();
         assert_eq!(
@@ -188,6 +205,7 @@ mod partie2_672 {
 
     #[test]
     fn guillemets_echappement_et_blocs() {
+        let _serie = crate::cmd::tests::serie();
         assert_eq!(parse("echo \"a & b\"").unwrap(), simple("echo \"a & b\""));
         assert_eq!(parse("echo a ^& b ^> c").unwrap(), simple("echo a & b > c"));
         assert_eq!(
@@ -210,6 +228,7 @@ mod partie2_672 {
 
     #[test]
     fn redirections() {
+        let _serie = crate::cmd::tests::serie();
         let n = parse("prog arg 2>nul >>\"C:\\a b.log\" <in.txt 2>&1").unwrap();
         assert_eq!(
             n,
@@ -258,7 +277,7 @@ mod partie2_672 {
 
     #[test]
     fn enchainements_et_codes() {
-        let _verrou = crate::cmd::tests::verrou();
+        let _serie = crate::cmd::tests::serie();
         let mut sh = Shell::new(true);
         let mut out = Vec::new();
         assert!(sh.run_line("echo a& echo b", &mut out).is_ok());
@@ -280,10 +299,10 @@ mod partie2_672 {
 
     #[test]
     fn redirections_et_tubes_de_bout_en_bout() {
+        let _serie = crate::cmd::tests::serie();
         let d = scratch("e2e");
         let f = d.join("sortie.txt");
         let path = f.to_string_lossy().into_owned();
-        let _verrou = crate::cmd::tests::verrou();
         let mut sh = Shell::new(true);
         let mut out = Vec::new();
         assert!(sh.run_line(&format!("echo un>{path}"), &mut out).is_ok());
@@ -335,6 +354,7 @@ mod partie3_675 {
 
     #[test]
     fn arithmetique() {
+        let _serie = crate::cmd::tests::serie();
         let mut m = Map(HashMap::new());
         assert_eq!(calc("7*(2+4)", &mut m), Ok(42));
         assert_eq!(calc("1+2*3-4/2", &mut m), Ok(5));
@@ -358,6 +378,7 @@ mod partie3_675 {
 
     #[test]
     fn modificateurs() {
+        let _serie = crate::cmd::tests::serie();
         assert_eq!(apply_modifier("abcdef", "~1,3").as_deref(), Some("bcd"));
         assert_eq!(apply_modifier("abcdef", "~-2").as_deref(), Some("ef"));
         assert_eq!(apply_modifier("abcdef", "~0,-2").as_deref(), Some("abcd"));
@@ -382,6 +403,7 @@ mod partie3_675 {
 
     #[test]
     fn variables_dynamiques() {
+        let _serie = crate::cmd::tests::serie();
         assert_eq!(dynamic("cmdextversion", 0).as_deref(), Some("2"));
         assert_eq!(dynamic("ERRORLEVEL", 7).as_deref(), Some("7"));
         let r: u32 = dynamic("RANDOM", 0).unwrap().parse().unwrap();
@@ -392,7 +414,7 @@ mod partie3_675 {
 
     #[test]
     fn set_setlocal_et_retarde() {
-        let _verrou = crate::cmd::tests::verrou();
+        let _serie = crate::cmd::tests::serie();
         let mut sh = Shell::new(true);
         let mut out = Vec::new();
         let name = format!("WLXT675_{}", std::process::id());
@@ -435,10 +457,10 @@ mod partie3_675 {
 
     #[test]
     fn set_p_lit_une_ligne() {
+        let _serie = crate::cmd::tests::serie();
         let d = std::env::temp_dir().join(format!("winlux-675-{}", std::process::id()));
         std::fs::write(&d, "réponse\nsuite\n").unwrap();
         let name = format!("WLXP675_{}", std::process::id());
-        let _verrou = crate::cmd::tests::verrou();
         let mut sh = Shell::new(true);
         let mut out = Vec::new();
         sh.run_line(
@@ -460,6 +482,7 @@ mod partie4_679 {
 
     #[test]
     fn jokers_et_renommage() {
+        let _serie = crate::cmd::tests::serie();
         assert!(wildcard_match("*.TXT", "notes.txt"));
         assert!(wildcard_match("a?c*", "abcdef"));
         assert!(wildcard_match("*.*", "sans_point"));
@@ -473,6 +496,7 @@ mod partie4_679 {
 
     #[test]
     fn noms_des_commandes() {
+        let _serie = crate::cmd::tests::serie();
         assert_eq!(split("cd.."), Some(("cd".into(), "..")));
         assert_eq!(split("DIR /b"), Some(("dir".into(), " /b")));
         assert_eq!(split("md\\a"), Some(("md".into(), "\\a")));
@@ -484,11 +508,11 @@ mod partie4_679 {
     /// (le dossier courant du processus de test n'est pas changé).
     #[test]
     fn fichiers_et_dossiers() {
+        let _serie = crate::cmd::tests::serie();
         let d = std::env::temp_dir().join(format!("winlux-679-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let p = |s: &str| format!("{}/{s}", d.display());
-        let _verrou = crate::cmd::tests::verrou();
         let mut sh = Shell::new(true);
         let run = |sh: &mut Shell, line: &str| -> (i32, String) {
             let mut out = Vec::new();
@@ -568,7 +592,6 @@ mod partie5_684 {
         let d = dossier(tag);
         let f = d.join("t.bat");
         std::fs::write(&f, script.replace('\n', "\r\n")).unwrap();
-        let _verrou = crate::cmd::tests::verrou();
         let mut sh = Shell::new(true);
         let mut out = Vec::new();
         let code = match sh.run_batch(&f, &f.to_string_lossy(), args, &Io::inherit(), &mut out) {
@@ -581,9 +604,12 @@ mod partie5_684 {
 
     #[test]
     fn analyse_if_for_et_blocs() {
+        let _serie = crate::cmd::tests::serie();
         match parse("if /i \"%x%\"==\"A\" (echo oui) else echo non").unwrap() {
             Node::If {
-                cond: Cond::Compare { op, ignore_case, .. },
+                cond: Cond::Compare {
+                    op, ignore_case, ..
+                },
                 not,
                 otherwise,
                 ..
@@ -594,7 +620,11 @@ mod partie5_684 {
             n => panic!("{n:?}"),
         }
         match parse("if not errorlevel 2 echo petit").unwrap() {
-            Node::If { cond: Cond::ErrorLevel(2), not: true, .. } => {}
+            Node::If {
+                cond: Cond::ErrorLevel(2),
+                not: true,
+                ..
+            } => {}
             n => panic!("{n:?}"),
         }
         match parse("for /f \"tokens=1,2 delims=,\" %a in ('dir /b') do echo %a %b").unwrap() {
@@ -614,12 +644,24 @@ mod partie5_684 {
 
     #[test]
     fn lignes_logiques_et_etiquettes() {
-        let l: Vec<String> = ["echo a^", "b", "if 1==1 (", "  echo x", ")", ":fin x", "::rem"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let _serie = crate::cmd::tests::serie();
+        let l: Vec<String> = [
+            "echo a^",
+            "b",
+            "if 1==1 (",
+            "  echo x",
+            ")",
+            ":fin x",
+            "::rem",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         assert_eq!(logical_line(&l, 0), ("echo ab".to_string(), 2));
-        assert_eq!(logical_line(&l, 2), ("if 1==1 (\n  echo x\n)".to_string(), 5));
+        assert_eq!(
+            logical_line(&l, 2),
+            ("if 1==1 (\n  echo x\n)".to_string(), 5)
+        );
         assert_eq!(label_of(":Fin x"), Some("fin".into()));
         assert_eq!(label_of("::rem"), None);
         assert_eq!(find_label(&l, ":FIN", 6), Some(6));
@@ -628,22 +670,44 @@ mod partie5_684 {
 
     #[test]
     fn modificateurs_de_parametres() {
-        assert_eq!(modify("\"C:\\Program Files\\a.txt\"", ""), "C:\\Program Files\\a.txt");
+        let _serie = crate::cmd::tests::serie();
+        assert_eq!(
+            modify("\"C:\\Program Files\\a.txt\"", ""),
+            "C:\\Program Files\\a.txt"
+        );
         assert_eq!(modify("C:\\dir\\sous\\nom.tar.gz", "d"), "C:");
         assert_eq!(modify("C:\\dir\\sous\\nom.tar.gz", "p"), "\\dir\\sous\\");
         assert_eq!(modify("C:\\dir\\sous\\nom.tar.gz", "nx"), "nom.tar.gz");
-        assert_eq!(modify("C:\\dir\\sous\\nom.tar.gz", "dpn"), "C:\\dir\\sous\\nom.tar");
+        assert_eq!(
+            modify("C:\\dir\\sous\\nom.tar.gz", "dpn"),
+            "C:\\dir\\sous\\nom.tar"
+        );
         assert_eq!(full_windows_path("C:\\a\\..\\b\\.\\c"), "C:\\b\\c");
         let vars = [('f', "C:\\x\\y.txt".to_string()), ('i', "3".to_string())];
-        assert_eq!(substitute("%i %~nf %~nxf %f %%", &vars), "3 y y.txt C:\\x\\y.txt %%");
+        assert_eq!(
+            substitute("%i %~nf %~nxf %f %%", &vars),
+            "3 y y.txt C:\\x\\y.txt %%"
+        );
     }
 
     #[test]
     fn options_for_f() {
+        let _serie = crate::cmd::tests::serie();
         let o = parse_f_options("tokens=2,4* delims=;, skip=1 eol=#").unwrap();
-        assert_eq!((o.tokens.clone(), o.rest, o.skip, o.eol), (vec![2, 4], true, 1, Some('#')));
-        let v = f_tokens("a;b,c;d;e f", &parse_f_options("tokens=2,4* delims=;,").unwrap(), 'a').unwrap();
-        assert_eq!(v, [('a', "b".into()), ('b', "d".into()), ('c', "e f".into())]);
+        assert_eq!(
+            (o.tokens.clone(), o.rest, o.skip, o.eol),
+            (vec![2, 4], true, 1, Some('#'))
+        );
+        let v = f_tokens(
+            "a;b,c;d;e f",
+            &parse_f_options("tokens=2,4* delims=;,").unwrap(),
+            'a',
+        )
+        .unwrap();
+        assert_eq!(
+            v,
+            [('a', "b".into()), ('b', "d".into()), ('c', "e f".into())]
+        );
         let o = parse_f_options("delims=").unwrap();
         assert!(o.delims.is_empty());
         assert!(parse_f_options("pas=1").is_err());
@@ -651,6 +715,7 @@ mod partie5_684 {
 
     #[test]
     fn fichier_de_commandes_complet() {
+        let _serie = crate::cmd::tests::serie();
         let (code, out) = lancer(
             "complet",
             "@echo off\n\
@@ -690,8 +755,13 @@ mod partie5_684 {
 
     #[test]
     fn echo_actif_affiche_les_commandes_et_setlocal_se_ferme() {
+        let _serie = crate::cmd::tests::serie();
         std::env::remove_var("WINLUX_684_VAR");
-        let (code, out) = lancer("echo", "set WINLUX_684_VAR=1\nsetlocal\nset WINLUX_684_VAR=2\n@echo fin\n", "");
+        let (code, out) = lancer(
+            "echo",
+            "set WINLUX_684_VAR=1\nsetlocal\nset WINLUX_684_VAR=2\n@echo fin\n",
+            "",
+        );
         assert_eq!(code, 0);
         assert!(out.contains(">set WINLUX_684_VAR=1\n"), "{out}");
         assert!(out.ends_with("fin\n") && !out.contains(">@echo"), "{out}");
@@ -702,6 +772,7 @@ mod partie5_684 {
 
     #[test]
     fn for_f_sur_la_sortie_d_une_commande() {
+        let _serie = crate::cmd::tests::serie();
         let (code, out) = lancer(
             "forf",
             "@echo off\nfor /f \"tokens=1,*\" %%a in ('echo un deux trois') do echo a=%%a b=%%b\n",
@@ -712,6 +783,7 @@ mod partie5_684 {
 
     #[test]
     fn etiquette_absente_et_goto_eof() {
+        let _serie = crate::cmd::tests::serie();
         let (code, out) = lancer("eof", "@echo off\ngoto :eof\necho non\n", "");
         assert_eq!((code, out.as_str()), (0, ""));
         let (code, out) = lancer("absente", "@echo off\ngoto nulle_part\necho non\n", "");
@@ -726,8 +798,12 @@ mod partie6_688 {
 
     #[test]
     fn codes_de_l_invite() {
+        let _serie = crate::cmd::tests::serie();
         assert_eq!(render("$P$G", "C:\\Users\\a", 0), "C:\\Users\\a>");
-        assert_eq!(render("$n$q$s$l$b$a$c$f$$x$_y", "D:\\x", 0), "D= <|&()$x\ny");
+        assert_eq!(
+            render("$n$q$s$l$b$a$c$f$$x$_y", "D:\\x", 0),
+            "D= <|&()$x\ny"
+        );
         assert_eq!(render("[$+]$p$Gab$H", "C:\\", 2), "[++]C:\\>a");
         assert_eq!(render("$V", "", 0), "Winlux cmd.exe [Version 10.0.19045]");
         assert_eq!(render("fin$", "", 0), "fin");
@@ -735,6 +811,7 @@ mod partie6_688 {
 
     #[test]
     fn suite_de_ligne() {
+        let _serie = crate::cmd::tests::serie();
         assert_eq!(needs_more("echo a^\r\n"), Some("echo a".into()));
         assert_eq!(needs_more("echo a^^\n"), None);
         assert_eq!(needs_more("if 1==1 (\n"), Some("if 1==1 (\n".into()));
@@ -743,7 +820,6 @@ mod partie6_688 {
     }
 
     fn session(input: &str) -> (i32, String) {
-        let _verrou = crate::cmd::tests::verrou();
         let mut sh = Shell::new(true);
         let mut out = Vec::new();
         let mut inp = std::io::Cursor::new(input.as_bytes().to_vec());
@@ -753,23 +829,22 @@ mod partie6_688 {
 
     #[test]
     fn session_redirigee() {
-        // Le dossier courant et l'invite par défaut : %PROMPT% est global au
-        // processus et d'autres tests le changent (setlocal/endlocal).
-        let (code, out) = session("echo un\r\n(\r\necho deux\r\n)\r\necho a^\r\nb\r\nexit 3\r\necho jamais\r\n");
+        let _serie = crate::cmd::tests::serie();
+        let (code, out) = session("prompt 688$G\r\necho un\r\n(\r\necho deux\r\n)\r\necho a^\r\nb\r\nexit 3\r\necho jamais\r\n");
+        std::env::remove_var("PROMPT");
         assert_eq!(code, 3);
-        let p = format!("{}>", crate::paths::to_windows(&std::env::current_dir().unwrap()));
-        if std::env::var_os("PROMPT").is_none() {
-            assert_eq!(
-                out,
-                format!(
-                    "{BANNER}\n{p}echo un\nun\n\n{p}(\nMore? echo deux\nMore? )\ndeux\n\n{p}echo a^\nMore? b\nab\n\n{p}exit 3\n"
-                )
-            );
-        }
+        let cwd = crate::paths::to_windows(&std::env::current_dir().unwrap());
+        assert_eq!(
+            out,
+            format!(
+                "{BANNER}\n{cwd}>prompt 688$G\n\n688>echo un\nun\n\n688>(\nMore? echo deux\nMore? )\ndeux\n\n688>echo a^\nMore? b\nab\n\n688>exit 3\n"
+            )
+        );
     }
 
     #[test]
     fn echo_off_masque_l_invite() {
+        let _serie = crate::cmd::tests::serie();
         let (code, out) = session("@echo off\necho x\n");
         assert_eq!(code, 0);
         assert!(out.ends_with(">@echo off\nx\n"), "{out}");
@@ -794,7 +869,10 @@ mod partie7_690 {
         let text = "Winlux un\r\nautre\r\nWINLUX deux\r\n";
         assert_eq!(outil("find", "\"Winlux\"", text), (0, "Winlux un\n".into()));
         assert_eq!(outil("find", "/i /c \"winlux\"", text), (0, "2\n".into()));
-        assert_eq!(outil("find", "/v /n \"Winlux\"", text), (0, "[2]autre\n[3]WINLUX deux\n".into()));
+        assert_eq!(
+            outil("find", "/v /n \"Winlux\"", text),
+            (0, "[2]autre\n[3]WINLUX deux\n".into())
+        );
         assert_eq!(outil("find", "\"absent\"", text).0, 1);
         assert_eq!(outil("find", "sans-guillemets", text).0, 2);
     }
@@ -811,10 +889,16 @@ mod partie7_690 {
         assert_eq!(code, 0);
         assert_eq!(out, format!("\n---------- {}: 2\n", a.to_uppercase()));
         assert_eq!(outil("find", "\"a\" /nulle/part.txt", "").0, 2);
-        assert_eq!(outil("findstr", &format!("/n /r \"^a.*z$\" {a}"), ""), (0, "3:az\n".into()));
+        assert_eq!(
+            outil("findstr", &format!("/n /r \"^a.*z$\" {a}"), ""),
+            (0, "3:az\n".into())
+        );
         let (code, out) = outil("findstr", &format!("/s /m abz {}/*.txt", d.display()), "");
         assert_eq!(code, 0);
-        assert!(out.trim_end().ends_with("b.txt") && out.lines().count() == 1, "{out}");
+        assert!(
+            out.trim_end().ends_with("b.txt") && out.lines().count() == 1,
+            "{out}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -828,9 +912,18 @@ mod partie7_690 {
         assert!(m("\\<mot\\>", "un mot ici") && !m("\\<mot\\>", "motif"));
         assert!(m("a\\.b", "a.b") && !m("a\\.b", "axb"));
         assert!(Pattern::regex("abc").is_match("xABCx", true, false, false));
-        assert_eq!(outil("findstr", "\"un deux\"", "trois\ndeux\n"), (0, "deux\n".into()));
-        assert_eq!(outil("findstr", "/c:\"un deux\"", "un deux\ndeux\n"), (0, "un deux\n".into()));
-        assert_eq!(outil("findstr", "/x /l abc", "abc\nabcd\n"), (0, "abc\n".into()));
+        assert_eq!(
+            outil("findstr", "\"un deux\"", "trois\ndeux\n"),
+            (0, "deux\n".into())
+        );
+        assert_eq!(
+            outil("findstr", "/c:\"un deux\"", "un deux\ndeux\n"),
+            (0, "un deux\n".into())
+        );
+        assert_eq!(
+            outil("findstr", "/x /l abc", "abc\nabcd\n"),
+            (0, "abc\n".into())
+        );
         assert_eq!(outil("findstr", "/v /b a", "ab\nba\n"), (0, "ba\n".into()));
     }
 
@@ -840,17 +933,29 @@ mod partie7_690 {
         assert_eq!(outil("sort", "/r", "b\nA\nc\n"), (0, "c\nb\nA\n".into()));
         assert_eq!(outil("sort", "/+2", "zb\nya\n"), (0, "ya\nzb\n".into()));
         assert_eq!(outil("more", "", "1\n2\n"), (0, "1\n2\n".into()));
-        assert_eq!(outil("chcp", "65001", ""), (0, "Page de codes active : 65001\n".into()));
+        assert_eq!(
+            outil("chcp", "65001", ""),
+            (0, "Page de codes active : 65001\n".into())
+        );
         assert_eq!(outil("chcp", "abc", "").0, 1);
         let (code, out) = outil("whoami", "", "");
         assert!(code == 0 && out.contains('\\'), "{out}");
         assert_eq!(outil("choice", "/c abc /n", "c"), (3, "C\n".into()));
-        assert_eq!(outil("choice", "/m Continuer", "x\nn"), (2, "Continuer [Y,N]?N\n".into()));
+        assert_eq!(
+            outil("choice", "/m Continuer", "x\nn"),
+            (2, "Continuer [Y,N]?N\n".into())
+        );
         assert_eq!(outil("choice", "/c ab /t 0 /d b", "").0, 2);
         assert_eq!(outil("choice", "/t 3", "").0, 255);
         assert_eq!(outil("timeout", "/t 100000", "").0, 1);
-        assert_eq!(tool_name(std::path::Path::new("C:\\Windows\\System32\\MORE.COM")), Some("more"));
-        assert_eq!(tool_name(std::path::Path::new("findstr.exe")), Some("findstr"));
+        assert_eq!(
+            tool_name(std::path::Path::new("C:\\Windows\\System32\\MORE.COM")),
+            Some("more")
+        );
+        assert_eq!(
+            tool_name(std::path::Path::new("findstr.exe")),
+            Some("findstr")
+        );
         assert_eq!(tool_name(std::path::Path::new("cmd.exe")), None);
     }
 
@@ -858,11 +963,17 @@ mod partie7_690 {
     fn where_et_resolution() {
         let (code, out) = outil("where", "sh", "");
         assert_eq!(code, 0, "{out}");
-        assert!(out.lines().any(|l| l.to_lowercase().ends_with("\\sh")), "{out}");
+        assert!(
+            out.lines().any(|l| l.to_lowercase().ends_with("\\sh")),
+            "{out}"
+        );
         assert_eq!(outil("where", "/q pas-un-programme-690", "").0, 1);
         // find et sort de Linux ne passent pas avant ceux de Winlux.
         assert!(matches!(resolve("find"), Some(Launch::Builtin("find.exe"))));
-        assert!(matches!(resolve("SORT.EXE"), Some(Launch::Builtin("sort.exe"))));
+        assert!(matches!(
+            resolve("SORT.EXE"),
+            Some(Launch::Builtin("sort.exe"))
+        ));
         assert!(matches!(resolve("more"), Some(Launch::Builtin("more.com"))));
     }
 
@@ -872,34 +983,57 @@ mod partie7_690 {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("cible.txt"), "c").unwrap();
-        let _verrou = crate::cmd::tests::verrou();
+        let _serie = crate::cmd::tests::serie();
         let mut sh = Shell::new(true);
         let run = |sh: &mut Shell, line: &str| -> (i32, String) {
             let mut out = Vec::new();
             let _ = sh.run_line(line, &mut out);
             (sh.errorlevel, String::from_utf8_lossy(&out).into_owned())
         };
-        let (code, out) = run(&mut sh, &format!("mklink {0}/lien.txt cible.txt", d.display()));
+        let (code, out) = run(
+            &mut sh,
+            &format!("mklink {0}/lien.txt cible.txt", d.display()),
+        );
         assert_eq!(code, 0, "{out}");
         assert_eq!(std::fs::read_to_string(d.join("lien.txt")).unwrap(), "c");
-        assert_eq!(run(&mut sh, &format!("mklink {0}/lien.txt cible.txt", d.display())).0, 1);
-        assert_eq!(run(&mut sh, &format!("mklink /h {0}/dur.txt {0}/cible.txt", d.display())).0, 0);
+        assert_eq!(
+            run(
+                &mut sh,
+                &format!("mklink {0}/lien.txt cible.txt", d.display())
+            )
+            .0,
+            1
+        );
+        assert_eq!(
+            run(
+                &mut sh,
+                &format!("mklink /h {0}/dur.txt {0}/cible.txt", d.display())
+            )
+            .0,
+            0
+        );
         let (code, out) = run(&mut sh, "time /t");
-        assert!(code == 0 && out.trim().len() == 5 && out.contains(':'), "{out}");
+        assert!(
+            code == 0 && out.trim().len() == 5 && out.contains(':'),
+            "{out}"
+        );
         assert_eq!(run(&mut sh, "date /t").0, 0);
         assert_eq!(run(&mut sh, "date 01/01/2000").0, 1);
         assert_eq!(run(&mut sh, "color 0a").0, 0);
         assert_eq!(run(&mut sh, "color 00").0, 1);
         assert_eq!(run(&mut sh, "verify on").0, 0);
         assert_eq!(run(&mut sh, "start /wait /b sh -c \"exit 4\"").0, 4);
-        assert_eq!(run(&mut sh, &format!("start \"titre\" /d {} /wait sh -c \"test -f cible.txt\"", d.display())).0, 0);
+        assert_eq!(
+            run(
+                &mut sh,
+                &format!(
+                    "start \"titre\" /d {} /wait sh -c \"test -f cible.txt\"",
+                    d.display()
+                )
+            )
+            .0,
+            0
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
-}
-
-/// Les tests qui font tourner l'interpréteur partagent l'environnement du
-/// processus (`set`, `endlocal` qui le restaure) : un à la fois.
-pub(crate) fn verrou() -> std::sync::MutexGuard<'static, ()> {
-    static VERROU: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    VERROU.lock().unwrap_or_else(|e| e.into_inner())
 }

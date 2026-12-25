@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 /// Noms des commandes internes de cette partie.
 pub const NAMES: &[&str] = &[
     "cd", "chdir", "dir", "copy", "move", "del", "erase", "ren", "rename", "md", "mkdir", "rd",
-    "rmdir", "type", "cls", "ver", "vol", "path", "title", "pushd", "popd", "pause",
-    "prompt", "start", "date", "time", "color", "mklink", "verify", "break", "assoc", "ftype",
+    "rmdir", "type", "cls", "ver", "vol", "path", "title", "pushd", "popd", "pause", "prompt",
+    "start", "date", "time", "color", "mklink", "verify", "break", "assoc", "ftype",
 ];
 
 /// Nom de commande interne au début d'une ligne (`cd..` et `cd\` compris) ;
@@ -267,7 +267,11 @@ pub fn run(sh: &mut Shell, name: &str, rest: &str, io: &Io, out: &mut dyn Write)
             let value = super::vars::dynamic(&name.to_ascii_uppercase(), 0).unwrap_or_default();
             if args.has("t") {
                 // `/t` : sans les secondes pour l'heure.
-                let shown = if name == "time" { value.get(..5).unwrap_or(&value).to_string() } else { value };
+                let shown = if name == "time" {
+                    value.get(..5).unwrap_or(&value).to_string()
+                } else {
+                    value
+                };
                 print(io, out, &format!("{shown}\n"));
                 0
             } else if args.words.is_empty() {
@@ -275,14 +279,24 @@ pub fn run(sh: &mut Shell, name: &str, rest: &str, io: &Io, out: &mut dyn Write)
                 print(io, out, &format!("{label} actuelle : {value}\n"));
                 0
             } else {
-                write_to(io, 2, out, &format!("{name} : l'horloge du système ne se règle pas depuis Winlux.\n"));
+                write_to(
+                    io,
+                    2,
+                    out,
+                    &format!("{name} : l'horloge du système ne se règle pas depuis Winlux.\n"),
+                );
                 1
             }
         }
         "color" => color(rest, io, out),
         "mklink" => mklink(&args, io, out),
         "verify" | "break" => {
-            match args.words.first().map(|w| w.to_ascii_lowercase()).as_deref() {
+            match args
+                .words
+                .first()
+                .map(|w| w.to_ascii_lowercase())
+                .as_deref()
+            {
                 None if name == "verify" => print(io, out, "VERIFY est désactivé.\n"),
                 None | Some("on") | Some("off") => {}
                 Some(_) => {
@@ -297,7 +311,12 @@ pub fn run(sh: &mut Shell, name: &str, rest: &str, io: &Io, out: &mut dyn Write)
             // Linux : rien à lister ni à changer ici.
             if let Some(w) = args.words.first() {
                 if !rest.contains('=') {
-                    write_to(io, 2, out, &format!("{name} : aucune association pour {w}.\n"));
+                    write_to(
+                        io,
+                        2,
+                        out,
+                        &format!("{name} : aucune association pour {w}.\n"),
+                    );
                     return 1;
                 }
             }
@@ -998,7 +1017,12 @@ fn color(rest: &str, io: &Io, out: &mut dyn Write) -> i32 {
         (1, 1) => (0, digits[0]),
         (2, 2) => (digits[0], digits[1]),
         _ => {
-            write_to(io, 2, out, "color : un ou deux chiffres hexadécimaux attendus (fond puis texte).\n");
+            write_to(
+                io,
+                2,
+                out,
+                "color : un ou deux chiffres hexadécimaux attendus (fond puis texte).\n",
+            );
             return 1;
         }
     };
@@ -1010,7 +1034,11 @@ fn color(rest: &str, io: &Io, out: &mut dyn Write) -> i32 {
     const ANSI: [u32; 8] = [0, 4, 2, 6, 1, 5, 3, 7];
     let code = |c: u32, base: u32| ANSI[(c & 7) as usize] + if c >= 8 { base + 60 } else { base };
     if tty {
-        print(io, out, &format!("\x1b[{};{}m\x1b[2J\x1b[H", code(fg, 30), code(bg, 40)));
+        print(
+            io,
+            out,
+            &format!("\x1b[{};{}m\x1b[2J\x1b[H", code(fg, 30), code(bg, 40)),
+        );
     }
     0
 }
@@ -1080,9 +1108,11 @@ fn start(rest: &str, io: &Io, out: &mut dyn Write) -> i32 {
                 }
                 r = after.trim_start();
             }
-            s if s.starts_with('d') && s.len() > 1 => dir = Some(token[1..].trim_matches('"').to_string()),
-            "b" | "i" | "min" | "max" | "separate" | "shared" | "low" | "normal" | "high" | "realtime"
-            | "abovenormal" | "belownormal" | "machine" => {}
+            s if s.starts_with('d') && s.len() > 1 => {
+                dir = Some(token[1..].trim_matches('"').to_string())
+            }
+            "b" | "i" | "min" | "max" | "separate" | "shared" | "low" | "normal" | "high"
+            | "realtime" | "abovenormal" | "belownormal" | "machine" => {}
             _ => {
                 write_to(io, 2, out, &format!("start : option inconnue : /{sw}\n"));
                 return 1;
@@ -1130,7 +1160,12 @@ fn start_target(line: &str, wait: bool, io: &Io, out: &mut dyn Write) -> i32 {
             }
         },
         Err(_) => {
-            write_to(io, 2, out, &format!("start : rien ne sait ouvrir {file}.\n"));
+            write_to(
+                io,
+                2,
+                out,
+                &format!("start : rien ne sait ouvrir {file}.\n"),
+            );
             9009
         }
     }

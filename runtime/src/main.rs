@@ -44,6 +44,7 @@ mod profiles;
 mod proxy;
 pub mod quality;
 mod registry;
+mod regsvr32;
 mod sandbox_fallback;
 mod search;
 mod setup;
@@ -255,7 +256,9 @@ fn main() {
         dlls::kernel32::exit_with(cmd::main(&rest));
     }
     // find, findstr, sort, where… fournis par Winlux (module cmd, #690).
-    if let Some(tool) = cmd::tools::tool_name(&exe).filter(|_| !is_real_pe(&exe) && (!exe.is_file() || paths::is_program_stub(&exe))) {
+    if let Some(tool) = cmd::tools::tool_name(&exe)
+        .filter(|_| !is_real_pe(&exe) && (!exe.is_file() || paths::is_program_stub(&exe)))
+    {
         dlls::kernel32::exit_with(cmd::tools::main(tool, &rest));
     }
     // Fichier de commandes lancé par son nom : `cmd.exe /c ""fichier" args"`
@@ -278,6 +281,10 @@ fn main() {
     // reg.exe et regedit.exe sont fournis par Winlux (module registry).
     if exe.as_os_str() == "--reg" || (registry::cli::is_reg(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(registry::cli::reg_main(&rest));
+    }
+    // regsvr32.exe aussi (#913) : inscription des DLL COM des installateurs.
+    if exe.as_os_str() == "--regsvr32" || (regsvr32::is_regsvr32(&exe) && !is_real_pe(&exe)) {
+        regsvr32::main(&rest);
     }
     if exe.as_os_str() == "--regedit" || (registry::cli::is_regedit(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(registry::cli::regedit_main(&rest));
