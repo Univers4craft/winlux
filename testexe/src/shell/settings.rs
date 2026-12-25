@@ -531,7 +531,8 @@ pub unsafe fn system_tick() -> bool {
     }
     LAST_POLL = now;
     demand_status(now);
-    let mut changed = read(c"Z:\\run\\winlux\\control.txt", &mut STATUS);
+    let mut status_path = [0u8; 160];
+    let mut changed = read(control_status_path(&mut status_path), &mut STATUS);
     // Demande propre au compte (#2243) : son chemin vient de winlux-shell-app.
     let mut chooser = [0u8; 96];
     let n = GetEnvironmentVariableA(c"WINLUX_BROWSER_CHOOSER".as_ptr(), chooser.as_mut_ptr().cast(), 95) as usize;

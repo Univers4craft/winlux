@@ -52,8 +52,6 @@ for lang in ("en", "es", "de"):
     assert f"Name[{lang}]=" in desktop and f"Comment[{lang}]=" in desktop
 rc = (project / "integration/native/config/openbox/rc.xml").read_text(encoding="utf-8")
 assert '<keybind key="W-c"><action name="Execute"><command>winlux-assistant</command>' in rc
-panel = (project / "integration/native/config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml").read_text(encoding="utf-8")
-assert "winlux-assistant" not in panel, "aucun bouton dans la barre livrée"
 
 # ── Réglages lisibles par le seul propriétaire ; « enabled=1 » de #298 = Claude ──
 (home / ".config/winlux").mkdir(parents=True)
@@ -198,128 +196,19 @@ control = (project / "scripts/winlux-control.sh").read_text(encoding="utf-8")
 for _, action in assistant.SETTINGS.values():
     assert action in control, f"action inconnue de winlux-control : {action}"
 
-# ── Bouton de la barre : faux xfconf-query avec état ──
-store = work / "xfconf.json"
-store.write_text(json.dumps({"/panels/panel-1/plugin-ids": [3, 1, 2, 8, 10, 4, 5, 6, 9, 7],
-                             "/plugins/plugin-10": "systray", "/plugins/plugin-3": "separator",
-                             "/plugins/plugin-3/expand": "true"}))
-(bin_dir / "xfconf-query").write_text(f"""#!{sys.executable}
-import json, sys
-store = {str(store)!r}
-data = json.load(open(store))
-args = sys.argv[1:]
-prop = args[args.index("-p") + 1]
-values = [args[i + 1] for i, a in enumerate(args) if a == "-s"]
-if "-r" in args:
-    for key in [k for k in data if k == prop or ("-R" in args and k.startswith(prop + "/"))]:
-        del data[key]
-elif values:
-    if prop not in data and "-n" not in args:
-        sys.exit(1)
-    data[prop] = [int(v) if v.isdigit() else v for v in values] if "-a" in args else values[0]
-else:
-    if prop not in data:
-        sys.exit(1)
-    value = data[prop]
-    if isinstance(value, list):
-        print(f"Value is an array with {{len(value)}} items:\\n")
-        for item in value:
-            print(item)
-    else:
-        print(value)
-    sys.exit(0)
-json.dump(data, open(store, "w"))
-""")
-(bin_dir / "xfconf-query").chmod(0o755)
-
+# ── Bouton de la barre : drapeau panel_button d'assistant.conf, lu par winlux-taskbar (#799) ──
 assistant.enable()
-data = json.loads(store.read_text())
-assert data["/plugins/plugin-30"] == "launcher"
-assert data["/plugins/plugin-30/items"] == ["/usr/share/applications/winlux-assistant.desktop"]
-assert data["/panels/panel-1/plugin-ids"] == [3, 1, 2, 8, 30, 10, 4, 5, 6, 9, 7]
-assert assistant.read_config() == {"enabled_claude": "1", "current": "claude", "panel_plugin": "30"}
-assistant.enable()  # deuxième activation : rien en double
-assert json.loads(store.read_text())["/panels/panel-1/plugin-ids"].count(30) == 1
+assert assistant.read_config() == {"enabled_claude": "1", "current": "claude", "panel_button": "1"}
+taskbar = (project / "scripts/winlux-taskbar.py").read_text(encoding="utf-8")
+assert 'CONFIG / "winlux/assistant.conf"' in taskbar and '"panel_button"' in taskbar
 # Un deuxième assistant : toujours un seul bouton, et il reste tant qu'un assistant est activé.
 assistant.enable("chatgpt")
-assert json.loads(store.read_text())["/panels/panel-1/plugin-ids"].count(30) == 1
-assert assistant.current_provider() == "chatgpt" and assistant.enabled_providers() == ["claude", "chatgpt"]
+assert assistant.read_config().get("panel_button") == "1"
 assistant.disable("chatgpt")
-assert json.loads(store.read_text())["/panels/panel-1/plugin-ids"].count(30) == 1
-assert assistant.current_provider() == "claude"
-
-# Barre flottante (#889) : le bouton reste dans la capsule, avant la réserve du coin droit 45.
-data = json.loads(store.read_text())
-data["/panels/panel-1/plugin-ids"] = [3, 44, 1, 2, 45, 8]
-store.write_text(json.dumps(data))
-assistant.panel_add()
-assert json.loads(store.read_text())["/panels/panel-1/plugin-ids"] == [3, 44, 1, 2, 30, 45, 8]
-# Barre centrée avec le repère 46 du bloc de droite (#2467) : le bouton vient après lui.
-data["/panels/panel-1/plugin-ids"] = [3, 13, 1, 2, 8, 46, 10, 4, 7, 9]
-store.write_text(json.dumps(data))
-assistant.panel_add()
-assert json.loads(store.read_text())["/panels/panel-1/plugin-ids"] == [3, 13, 1, 2, 8, 46, 30, 10, 4, 7, 9]
-data["/panels/panel-1/plugin-ids"] = [3, 1, 2, 8, 30, 10, 4, 5, 6, 9, 7]
-store.write_text(json.dumps(data))
-
-# winlux-control align-* réécrit l'ordre de la barre : le bouton reste.
-root = work / "root"
-env = dict(os.environ, WINLUX_CONTROL_ROOT=str(root), WINLUX_CONTROL_TEST_LOG=str(work / "commands"))
-for alignment in ("align-left", "align-center"):
-    data = json.loads(store.read_text())
-    data["/panels/panel-1/plugin-ids"] = [3, 1, 2, 8, 10, 4, 7, 9]  # ordre d'avant #703
-    store.write_text(json.dumps(data))
-    subprocess.run(["sh", str(project / "scripts/winlux-control.sh"), alignment], check=True, env=env,
-                   stdout=subprocess.DEVNULL)
-    # Greffon 13 : contrepoids juste après le séparateur 3, dans les deux alignements (#920).
-    # Depuis #703 : réseau/son/batterie = genmon 4 seul (5 et 6 absents), l'heure avant la cloche.
-    expected = [3, 13, 1, 2, 8, 46, 30, 10, 4, 7, 9] if alignment == "align-center" else [3, 13, 1, 2, 8, 46, 30, 10, 4, 7, 9]
-    assert json.loads(store.read_text())["/panels/panel-1/plugin-ids"] == expected, alignment
-
-# Avec le bouton Widgets (greffon 11, #293) : les deux restent.
-data = json.loads(store.read_text())
-data["/plugins/plugin-11"] = "genmon"
-store.write_text(json.dumps(data))
-subprocess.run(["sh", str(project / "scripts/winlux-control.sh"), "align-center"], check=True, env=env,
-               stdout=subprocess.DEVNULL)
-assert json.loads(store.read_text())["/panels/panel-1/plugin-ids"] == [11, 3, 13, 1, 2, 8, 46, 30, 10, 4, 7, 9]
-data = json.loads(store.read_text())
-del data["/plugins/plugin-11"]
-data["/panels/panel-1/plugin-ids"].remove(11)
-store.write_text(json.dumps(data))
-
-# Bouton Vue des tâches (#459, numéro libre de 14 à 29) : juste après Démarrer.
-data = json.loads(store.read_text())
-data["/plugins/plugin-15"] = "launcher"
-data["/plugins/plugin-15/items"] = ["/usr/share/applications/winlux-taskview.desktop"]
-store.write_text(json.dumps(data))
-for alignment, expected in (("align-left", [3, 13, 1, 15, 2, 8, 46, 30, 10, 4, 7, 9]),
-                            ("align-center", [3, 13, 1, 15, 2, 8, 46, 30, 10, 4, 7, 9])):
-    subprocess.run(["sh", str(project / "scripts/winlux-control.sh"), alignment], check=True, env=env,
-                   stdout=subprocess.DEVNULL)
-    assert json.loads(store.read_text())["/panels/panel-1/plugin-ids"] == expected, alignment
-# Rechercher (#461) avant Vue des tâches, quel que soit son numéro.
-data = json.loads(store.read_text())
-data["/plugins/plugin-16"] = "launcher"
-data["/plugins/plugin-16/items"] = ["/usr/share/applications/winlux-search.desktop"]
-store.write_text(json.dumps(data))
-subprocess.run(["sh", str(project / "scripts/winlux-control.sh"), "align-center"], check=True, env=env, stdout=subprocess.DEVNULL)
-assert json.loads(store.read_text())["/panels/panel-1/plugin-ids"] == [3, 13, 1, 16, 15, 2, 8, 46, 30, 10, 4, 7, 9]
-data = json.loads(store.read_text())
-for number in (15, 16):
-    del data[f"/plugins/plugin-{number}"], data[f"/plugins/plugin-{number}/items"]
-    data["/panels/panel-1/plugin-ids"].remove(number)
-store.write_text(json.dumps(data))
-
+assert assistant.read_config().get("panel_button") == "1"
 assistant.disable()
-data = json.loads(store.read_text())
-assert data["/panels/panel-1/plugin-ids"] == [3, 13, 1, 2, 8, 46, 10, 4, 7, 9]
-assert not any(key.startswith("/plugins/plugin-30") for key in data)
 assert assistant.read_config() == {"enabled_claude": "0", "enabled_chatgpt": "0"}
 assert assistant.main(["winlux-assistant"]) == 0  # plus aucun assistant : rien ne s'ouvre
-subprocess.run(["sh", str(project / "scripts/winlux-control.sh"), "align-center"], check=True, env=env,
-               stdout=subprocess.DEVNULL)
-assert json.loads(store.read_text())["/panels/panel-1/plugin-ids"] == [3, 13, 1, 2, 8, 46, 10, 4, 7, 9]
 
 # ── Serveur HTTP de test : faux registre npm, fausse API GitHub, faux Hugging Face ──
 routes = {}

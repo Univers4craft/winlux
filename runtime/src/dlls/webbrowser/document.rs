@@ -82,6 +82,11 @@ pub(super) unsafe fn document_of(b: &Browser) -> usize {
 unsafe fn show(d: &Document) {
     let html = d.html.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let b = from(d.browser, SLOT_BROWSER);
+    // Moteur web disponible : le document est rendu tel quel (#625) ;
+    // sinon, montré en texte.
+    if show_html(b, &html) {
+        return;
+    }
     state(b).text = Some(texte::html_to_text(&html));
     show_text(b);
 }

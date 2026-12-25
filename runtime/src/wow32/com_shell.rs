@@ -160,6 +160,61 @@ pub(super) static ITASKBARLIST4: Iface = Iface {
     ],
 };
 
+/// IShellLinkW {000214F9-0000-0000-C000-000000000046} et IShellLinkA
+/// {000214EE-…} (shobjidl_core.h, #1161) : raccourcis des installeurs x86
+/// (NSIS CreateShortcut, Inno Setup). Objet de `dlls/shell_link.rs`, tables de
+/// 21 entrées. Les tampons de chaînes, WIN32_FIND_DATA (sans pointeur), WORD*
+/// et int* sont `I` ; la PIDL rendue par GetIDList est `OutPtr`.
+const SHELL_LINK_METHODS: &[Option<&[super::com::A]>] = &[
+    Some(&[I, I, I, I]), // GetPath(pszFile, cch, pfd, fFlags)
+    Some(&[OutPtr]),     // GetIDList(ppidl)
+    Some(&[I]),          // SetIDList(pidl)
+    Some(&[I, I]),       // GetDescription(psz, cch)
+    Some(&[I]),          // SetDescription(psz)
+    Some(&[I, I]),       // GetWorkingDirectory(psz, cch)
+    Some(&[I]),          // SetWorkingDirectory(psz)
+    Some(&[I, I]),       // GetArguments(psz, cch)
+    Some(&[I]),          // SetArguments(psz)
+    Some(&[I]),          // GetHotkey(WORD*)
+    Some(&[I]),          // SetHotkey(WORD)
+    Some(&[I]),          // GetShowCmd(int*)
+    Some(&[I]),          // SetShowCmd(int)
+    Some(&[I, I, I]),    // GetIconLocation(psz, cch, piIcon)
+    Some(&[I, I]),       // SetIconLocation(psz, iIcon)
+    Some(&[I, I]),       // SetRelativePath(psz, dwReserved)
+    Some(&[I, I]),       // Resolve(hwnd, fFlags)
+    Some(&[I]),          // SetPath(psz)
+];
+
+pub(super) static ISHELLLINKW: Iface = Iface {
+    name: "IShellLinkW",
+    iid: iid(0x0002_14F9, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]),
+    parent: Some(&IUNKNOWN),
+    methods: SHELL_LINK_METHODS,
+};
+
+pub(super) static ISHELLLINKA: Iface = Iface {
+    name: "IShellLinkA",
+    iid: iid(0x0002_14EE, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]),
+    parent: Some(&IUNKNOWN),
+    methods: SHELL_LINK_METHODS,
+};
+
+/// IPersistFile {0000010B-0000-0000-C000-000000000046} (objidl.h) : Save
+/// écrit le raccourci. Chemins LPCOLESTR `I`, GetCurFile rend un LPOLESTR.
+pub(super) static IPERSISTFILE: Iface = Iface {
+    name: "IPersistFile",
+    iid: iid(0x0000_010B, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]),
+    parent: Some(&super::com::IPERSIST),
+    methods: &[
+        Some(&[]),       // IsDirty
+        Some(&[I, I]),   // Load(pszFileName, dwMode)
+        Some(&[I, I]),   // Save(pszFileName, fRemember)
+        Some(&[I]),      // SaveCompleted(pszFileName)
+        Some(&[OutPtr]), // GetCurFile(LPOLESTR*)
+    ],
+};
+
 pub(super) static ALL: &[&Iface] = &[
     &ISHELLITEM,
     &ISHELLITEMARRAY,
@@ -169,6 +224,9 @@ pub(super) static ALL: &[&Iface] = &[
     &ITASKBARLIST2,
     &ITASKBARLIST3,
     &ITASKBARLIST4,
+    &ISHELLLINKW,
+    &ISHELLLINKA,
+    &IPERSISTFILE,
 ];
 
 #[cfg(test)]
@@ -309,6 +367,70 @@ mod tests {
             );
             assert_eq!(r, 0);
             assert_eq!(tb::progress(0x2973_0001).map(|p| p.permille), Some(250));
+            libc::munmap(pile, 4096);
+        }
+    }
+
+    /// #1161 : le raccourci d'un installeur x86. Tables décrites à la
+    /// longueur de celles du runtime (21 et 9 entrées), et SetPath puis
+    /// GetPath appelés depuis une pile x86.
+    #[test]
+    fn raccourci_pour_le_code_x86_1161() {
+        use super::super::com::{by_iid, from32};
+        use crate::dlls::shell_link as sl;
+        assert_eq!(ISHELLLINKW.count(), 21);
+        assert_eq!(ISHELLLINKA.count(), 21);
+        assert_eq!(IPERSISTFILE.count(), 9);
+        for f in [&ISHELLLINKW, &ISHELLLINKA, &IPERSISTFILE] {
+            assert!(
+                by_iid(&f.iid).is_some_and(|g| std::ptr::eq(g, f)),
+                "{}",
+                f.name
+            );
+        }
+        unsafe {
+            let mut obj: *mut std::ffi::c_void = std::ptr::null_mut();
+            let clsid = &sl::CLSID_SHELL_LINK;
+            let iid = &*(&ISHELLLINKW.iid as *const Guid as *const crate::dlls::ole32::Guid);
+            assert_eq!(sl::create_builtin(clsid, iid, &mut obj), Some(0));
+            let vt = *(obj as *const *const usize);
+            let pile = libc::mmap(
+                std::ptr::null_mut(),
+                4096,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_32BIT,
+                -1,
+                0,
+            );
+            assert_ne!(pile, libc::MAP_FAILED);
+            let base = pile as usize;
+            let chemin: Vec<u16> = "C:\\Jeux\\jeu.exe\0".encode_utf16().collect();
+            let texte = (base + 1024) as *mut u16;
+            std::ptr::copy_nonoverlapping(chemin.as_ptr(), texte, chemin.len());
+            let a = pile as *mut u32;
+            // SetPath (entrée 20) : un seul argument.
+            *a = texte as u32;
+            let r = from32(
+                *vt.add(20),
+                Some(obj as u64),
+                base as u32,
+                ISHELLLINKW.method(20).unwrap(),
+            );
+            assert_eq!(r, 0);
+            // GetPath (entrée 3) : tampon de 260 caractères, sans WIN32_FIND_DATA.
+            let tampon = base + 2048;
+            for (i, v) in [tampon as u32, 260, 0, 0].iter().enumerate() {
+                *a.add(i) = *v;
+            }
+            let r = from32(
+                *vt.add(3),
+                Some(obj as u64),
+                base as u32,
+                ISHELLLINKW.method(3).unwrap(),
+            );
+            assert_eq!(r, 0);
+            let lu = std::slice::from_raw_parts(tampon as *const u16, chemin.len() - 1);
+            assert_eq!(String::from_utf16_lossy(lu), "C:\\Jeux\\jeu.exe");
             libc::munmap(pile, 4096);
         }
     }
