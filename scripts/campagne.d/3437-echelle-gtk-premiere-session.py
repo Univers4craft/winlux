@@ -2,7 +2,7 @@
 # sans marqueur, 96 est la valeur par défaut, pas un réglage fait à la main.
 # Une autre valeur sans marqueur, ou une valeur différente de celle du
 # marqueur, reste gardée (#3437). La fonction des deux sessions est exécutée
-# avec un faux xfconf-query.
+# avec un faux winlux-xsettings.
 _cas_3437 = {
     # nom : (marqueur, DPI en place, échelle, DPI attendu après, marqueur attendu)
     "premiere-session-96": (None, "96", "1.25", "120", "1:120"),
@@ -21,17 +21,17 @@ for _script in ("winlux-user-session.sh", "winlux-native-session.sh"):
             _d = Path(_d)
             _etat = _d / "dpi"
             _etat.write_text(_dpi)
-            _faux = _d / "xfconf-query"
+            _faux = _d / "winlux-xsettings"
             _faux.write_text(
                 '#!/bin/sh\n'
                 'for a; do last=$a; done\n'
-                'case "$*" in *"-p /Xft/DPI"*" -s "*) printf %s "$last" >"$ETAT" ;;\n'
-                '  *"-p /Xft/DPI"*) test -s "$ETAT" && cat "$ETAT" || exit 1 ;; esac\n')
+                'case "$*" in "set /Xft/DPI int "*) printf %s "$last" >"$ETAT" ;;\n'
+                '  "get /Xft/DPI") test -s "$ETAT" && cat "$ETAT" || exit 1 ;; esac\n')
             _faux.chmod(0o755)
             if _marq:
                 (_d / ".local/share/winlux").mkdir(parents=True)
                 (_d / ".local/share/winlux/gtk-scale").write_text(_marq + "\n")
-            _code = _fn.replace("/usr/bin/xfconf-query", str(_faux)) + 'gtk_scale "$1"\n'
+            _code = _fn.replace("/usr/bin/winlux-xsettings", str(_faux)) + 'gtk_scale "$1"\n'
             subprocess.run(["sh", "-c", _code, "sh", _echelle],
                            env={"HOME": str(_d), "ETAT": str(_etat), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                                 "LC_ALL": "C"}, timeout=20)

@@ -75,13 +75,6 @@ def parent_case():
             # gtk.css livré : la forme de la barre, sans couleur.
             css = (shipped / "gtk-3.0/gtk.css").read_text(encoding="utf-8")
             (config / "gtk-3.0/gtk.css").write_text(css, encoding="utf-8")
-            # Barre des tâches réelle : horloge et icônes pointées vers le dépôt.
-            shutil.copytree(shipped / "xfce4", config / "xfce4")
-            for path in list((config / "xfce4").rglob("*.rc")) + list((config / "xfce4").rglob("*.xml")):
-                text = path.read_text(encoding="utf-8")
-                text = text.replace("/usr/bin/winlux-clock", f"/bin/sh {directory}/winlux-clock.sh")
-                text = re.sub(r"/usr/bin/winlux-tray \w+", "true", text)
-                path.write_text(text, encoding="utf-8")
             state = temp / case / "state/winlux"
             state.mkdir(parents=True)
             (state / "notifications.json").write_text(

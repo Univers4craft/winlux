@@ -77,10 +77,20 @@ with tempfile.TemporaryDirectory() as directory:
     update_stub.write_text(f'#!/bin/sh\ntest "$1" = --busy && test -e "{busy}"\n')
     update_stub.chmod(0o755)
 
+    # run_request de l'init (propriétaire du fichier vérifié), avec le compte
+    # du test comme compte du bureau.
+    start = init.index("run_request() {")
+    helper = init[start:init.index("\n}\n", start) + 3]
+
     def prepare(pid_var):
-        body = (loop_of(pid_var).replace("/bin/busybox", str(fake))
-                .replace("/run/winlux/", f"{run}/").replace("/usr/bin/winlux-update", str(update_stub)))
-        return (f"{pid_var}=$1\nlock_at_start=0\nlogged_off=0\n{body}\n"
+        body = ((helper + loop_of(pid_var)).replace("/bin/busybox", str(fake))
+                .replace("/run/winlux/", f"{run}/")
+                .replace("/usr/bin/winlux-update", str(update_stub))
+                # Les demandes du test sont écrites par son compte, pas par root :
+                # le bureau root les accepte ici comme celui du compte.
+                .replace("run_request session-action)", 'run_request session-action "$user_uid")')
+                .replace("run_request update-action)", 'run_request update-action "$user_uid")'))
+        return (f"user_uid={os.getuid()}\n{pid_var}=$1\nlock_at_start=0\nlogged_off=0\n{body}\n"
                 'echo "fin logged_off=$logged_off lock_at_start=$lock_at_start"\n')
 
     def tours():

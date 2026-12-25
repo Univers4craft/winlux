@@ -11,6 +11,7 @@ import sys
 import time
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf
 
 
@@ -263,6 +264,7 @@ _TR.update({
     'Winlux (par défaut)': ('Winlux (default)', 'Winlux (predeterminado)', 'Winlux (Standard)'),
     '{free} libres sur {size}': ('{free} free of {size}', '{free} libres de {size}', '{free} frei von {size}'),
     'Éclairage nocturne': ('Night light', 'Luz nocturna', 'Nachtmodus'),
+    'Vous pouvez retirer « {name} » en toute sécurité.': ('You can safely remove “{name}”.', 'Puede retirar «{name}» con seguridad.', '„{name}“ kann jetzt sicher entfernt werden.'),
     'Éjecter': ('Eject', 'Expulsar', 'Auswerfen'),
     'Éléments, comportement et position de la barre.': ('Items, behavior and position of the taskbar.', 'Elementos, comportamiento y posición de la barra.', 'Elemente, Verhalten und Position der Taskleiste.'),
     '{n} o': ('{n} B', '{n} B', '{n} B'),
@@ -577,6 +579,17 @@ class Tools(Gtk.Window):
         self.notice.get_style_context().add_class("notice")
         self.box.pack_end(self.notice, False, False, 0)
         getattr(self, page)()
+        # Fichiers et périphériques : la liste des lecteurs suit les clés et
+        # disques branchés, retirés ou éjectés pendant que la fenêtre est
+        # ouverte (Forgejo #185).
+        self.drive_refresh = 0
+        if page == "files":
+            try:
+                self.volumes = Gio.VolumeMonitor.get()
+                for signal_name in ("mount-added", "mount-removed", "drive-connected", "drive-disconnected"):
+                    self.volumes.connect(signal_name, lambda *_: self.refresh_drives())
+            except Exception:
+                self.volumes = None
         GLib.timeout_add(1000, self.poll)
         self.show_all()
 
@@ -713,12 +726,22 @@ class Tools(Gtk.Window):
                 self.process.stdout.close()
                 self.process = None
                 if self.page == "appearance": GLib.timeout_add(300, self.reload_appearance)
+                if self.page == "files": self.refresh_drives()
         if self.page == "tasks": self.refresh_tasks()
         if self.page == "notifications":
             stamp = read(DATA / "notifications.json")
             if stamp != self.notification_snapshot:
                 self.rebuild(self.notifications)
         return True
+
+    def refresh_drives(self):
+        """Reconstruit la page Fichiers une fois les montages stabilisés."""
+        if self.drive_refresh: GLib.source_remove(self.drive_refresh)
+        def run():
+            self.drive_refresh = 0
+            if self.page == "files" and self.process is None: self.rebuild(self.files)
+            return False
+        self.drive_refresh = GLib.timeout_add(700, run)
 
     def rebuild(self, builder):
         for widget in self.content.get_children(): widget.destroy()
@@ -1192,18 +1215,12 @@ class Tools(Gtk.Window):
     # ── Personnalisation ─────────────────────────────────────────────────
 
     def current_wallpaper(self):
-        """Fond actuel : xfconf (bureau), sinon la préférence, sinon Aurore."""
-        if shutil.which("xfconf-query"):
-            try:
-                props = subprocess.run(["xfconf-query", "-c", "xfce4-desktop", "-l"], capture_output=True,
-                                       text=True, timeout=3).stdout.split()
-                for prop in props:
-                    if prop.endswith("/last-image"):
-                        value = subprocess.run(["xfconf-query", "-c", "xfce4-desktop", "-p", prop], capture_output=True,
-                                               text=True, timeout=3).stdout.strip()
-                        if value and Path(value).is_file(): return Path(value)
-            except (OSError, subprocess.SubprocessError):
-                pass
+        """Fond actuel : wallpaper.json (bureau), sinon la préférence, sinon Aurore."""
+        try:
+            value = json.loads((HOME / ".config/winlux/wallpaper.json").read_text(encoding="utf-8")).get("default")
+            if isinstance(value, str) and Path(value).is_file(): return Path(value)
+        except (OSError, ValueError, AttributeError):
+            pass
         for candidate in (appearance_state().get("wallpaper"), WALLPAPER,
                           Path(__file__).resolve().parent.parent / "assets/wallpapers/winlux-prisme-aurore.png"):
             if candidate and Path(candidate).is_file(): return Path(candidate)
@@ -1342,10 +1359,6 @@ class Tools(Gtk.Window):
         sizes.connect("changed", lambda widget: self.command(["winlux-personalize", "panel-size", widget.get_active_id()]))
         self.row(rows, "view-continuous-symbolic", _t("Taille de la barre des tâches"),
                  _t("Hauteur de la barre et de ses icônes."), sizes)
-        if shutil.which("xfce4-panel"):
-            self.row(rows, "preferences-other-symbolic", _t("Options avancées de la barre des tâches"),
-                     _t("Éléments, comportement et position de la barre."),
-                     activate=lambda: self.command(["xfce4-panel", "--preferences"]))
         self.row(rows, ("preferences-desktop-appearance-symbolic", "emblem-system-symbolic"), _t("Plus de personnalisation"),
                  _t("Effets visuels, écran de veille, transparence…"), activate=lambda: self.open_settings("21"))
         reset = self.card()
@@ -1388,8 +1401,6 @@ class Tools(Gtk.Window):
         """Dossier ouvert dans l'Explorateur Winlux (le seul des deux sessions)."""
         if shutil.which("winlux-shell-app"):
             self.launch(["winlux-shell-app", "explorer", str(target)])
-        elif shutil.which("Thunar"):
-            self.launch(["Thunar", str(target)])
         else:
             self.notice.set_text(_t("Explorateur introuvable."))
 
@@ -1460,8 +1471,9 @@ class Tools(Gtk.Window):
             subtitle = _t("{free} libres sur {size}").format(free=size_text(drive["free"]), size=size_text(drive["size"]))
             end = [bar, self.action(_t("Ouvrir"), lambda target=drive["mount"]: self.explorer(target))]
             if drive["removable"] and shutil.which("udisksctl") and drive["path"]:
-                end.append(self.action(_t("Éjecter"), lambda device=drive["path"]: self.command(
-                    ["sh", "-c", 'udisksctl unmount -b "$1" && udisksctl power-off -b "$1" 2>/dev/null; true', "sh", device])))
+                end.append(self.action(_t("Éjecter"), lambda device=drive["path"], name=title: self.command(
+                    ["sh", "-c", 'udisksctl unmount -b "$1" >/dev/null && { udisksctl power-off -b "$1" 2>/dev/null; printf "%s\\n" "$2"; }', "sh", device,
+                     _t("Vous pouvez retirer « {name} » en toute sécurité.").format(name=title)])))
             self.row(drives, "drive-removable-media-symbolic" if drive["removable"] else "drive-harddisk-symbolic",
                      title, subtitle, end)
         if not found:
