@@ -54,13 +54,20 @@ fn nom_signal(s: i32) -> &'static str {
 }
 
 /// Exécute `cas` dans un processus fils et rend son issue. Un blocage est
-/// rejoué une fois : le fork a pu copier un verrou tenu à cet instant par un
-/// autre test, et ce faux blocage ne se reproduit pas.
+/// rejoué jusqu'à trois fois, après une courte pause : le fork a pu copier
+/// un verrou tenu à cet instant par un autre test (chargeur, tas), et ce
+/// faux blocage ne se reproduit pas. Sur une machine d'intégration chargée,
+/// une seule reprise ne suffisait pas (RtlGetVersion bloqué deux fois).
 pub fn isole(delai: u32, cas: impl Fn() -> (u64, u64)) -> Issue {
-    match une_fois(delai, &cas) {
-        Issue::Delai => une_fois(delai, &cas),
-        issue => issue,
+    let mut issue = une_fois(delai, &cas);
+    for essai in 1..=3u64 {
+        if issue != Issue::Delai {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100 * essai));
+        issue = une_fois(delai, &cas);
     }
+    issue
 }
 
 fn une_fois(delai: u32, cas: &dyn Fn() -> (u64, u64)) -> Issue {
