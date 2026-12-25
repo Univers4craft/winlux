@@ -631,6 +631,7 @@ jobs:
           sh scripts/test-sysupdate-hors-ligne.sh
           python3 -B scripts/test-control-status-cost.py
           python3 -B scripts/test-second-session-taskbar.py
+          python3 -B scripts/test-releve-par-compte.py
           python3 -B scripts/test-tray-serve.py
           python3 -B scripts/test-panel-tooltips.py
           python3 -B scripts/test-quick-menu-position.py
