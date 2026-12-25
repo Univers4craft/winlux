@@ -126,12 +126,14 @@ exec_command() {
 # Exécute une ligne Exec* dans un shell enfant (guillemets respectés, pas
 # d'eval dans ce script), sous l'utilisateur de l'unité le cas échéant.
 run_exec() {
+    # run_exec_mode=exec : le shell courant devient la commande (service en
+    # arrière-plan, voir do_start).
     if test -n "${run_as:-}"; then
         # shellcheck disable=SC2086 # env_prefix et run_as sont des listes de mots
-        env $env_prefix $run_as "exec $1"
+        ${run_exec_mode:-} env $env_prefix $run_as "exec $1"
     else
         # shellcheck disable=SC2086
-        env $env_prefix /bin/sh -c "exec $1"
+        ${run_exec_mode:-} env $env_prefix /bin/sh -c "exec $1"
     fi
 }
 
@@ -164,19 +166,38 @@ do_start() {
     logfile="$LOG_DIR/service-${name%.service}.log"
     case "$_type" in
         oneshot)
-            run_exec "$cmd" >>"$logfile" 2>&1
+            # Comme plus bas : rien de l'appelant ne reste aux processus
+            # que la commande laisse derrière elle.
+            (
+                exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
+                run_exec_mode=exec run_exec "$cmd"
+            ) </dev/null >>"$logfile" 2>&1
             if test "$_remain_after" = yes; then
                 echo "0" > "$pidfile"
             fi
             ;;
         forking)
-            run_exec "$cmd" >>"$logfile" 2>&1
+            (
+                exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
+                run_exec_mode=exec run_exec "$cmd"
+            ) </dev/null >>"$logfile" 2>&1
             if test -n "$_pidfile" && test -f "$_pidfile"; then
                 cp "$_pidfile" "$pidfile"
             fi
             ;;
         simple|notify|dbus|idle|exec|*)
-            run_exec "$cmd" >>"$logfile" 2>&1 &
+            # Le service remplace le sous-shell ($! est bien son pid) et ne
+            # garde aucun descripteur de l'appelant (#183). Avant, la
+            # redirection posée sur l'appel de fonction faisait sauvegarder
+            # par dash la sortie d'origine en fd 10, hors de portée d'un
+            # « exec 10>&- » ; le démon la gardait et quiconque lisait la
+            # sortie de « systemctl start » (apt et son Post-Invoke, la
+            # Boutique) attendait l'arrêt du service. Redirigé sur le
+            # sous-shell, rien n'est sauvegardé ; 3 à 9 sont fermés.
+            (
+                exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
+                run_exec_mode=exec run_exec "$cmd"
+            ) </dev/null >>"$logfile" 2>&1 &
             echo "$!" > "$pidfile"
             ;;
     esac
