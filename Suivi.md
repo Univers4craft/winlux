@@ -252,6 +252,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Loader: a 64-bit image whose ImageBase lies above the 128 TB user address space is relocated below it, as on Windows (#1422).
 - [x] Release update test: a previous release that still depends on XFCE is installed with its XFCE dependencies unmet, then replaced by the update (#1421).
 - [x] Native session test waits for the Xvfb socket before starting the session; openbox no longer misses the display on a loaded runner (#1420).
 - [x] Installateurs NSIS : System::Int64Op calculé (opérandes retirés, résultat sur la pile) ; ses opérandes restés sur la pile faisaient parcourir tout le disque à l'installeur de Thunderbird (#311, Forgejo).
