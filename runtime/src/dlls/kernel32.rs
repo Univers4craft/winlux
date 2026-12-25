@@ -2078,7 +2078,7 @@ fn running_threads(active: &HashMap<ThreadId, i32>) -> usize {
 /// pas le port.
 const IOCP_CONCURRENCY_RECHECK_MS: u32 = 10;
 fn dequeue_iocp(
-    port: &CompletionPort,
+    port: &Arc<CompletionPort>,
     max_packets: usize,
     timeout: u32,
 ) -> Result<Vec<CompletionPacket>, u32> {
@@ -2089,6 +2089,7 @@ fn dequeue_iocp(
         port.changed.notify_all();
     }
     let mut noted = false;
+    let mut told = false;
     loop {
         let room = |state: &CompletionPortState| {
             state.active.len() < port.max_concurrency
@@ -2130,17 +2131,83 @@ fn dequeue_iocp(
             }
             timeout - elapsed
         };
+        // Trace des fils : une attente sans délai sur un port vide qui dure
+        // 5 s est notée une fois, avec ce qui pourrait encore y poster (#430).
+        let long = crate::dlls::fil_trace::LONG_WAIT;
+        let watch = left == u32::MAX && !gated && !told && crate::dlls::fil_trace::active();
         let wait = if gated {
             left.min(IOCP_CONCURRENCY_RECHECK_MS)
+        } else if watch {
+            long.saturating_sub(start.elapsed()).as_millis().max(1) as u32
         } else {
             left
         };
         let (next, timed) = wait_condvar(&port.changed, state, wait);
         state = next;
+        if watch && timed && state.queue.is_empty() && start.elapsed() >= long {
+            told = true;
+            let what = format!(
+                "GetQueuedCompletionStatus, port 0x{:x} vide : {}",
+                Arc::as_ptr(port) as usize,
+                iocp_pending_sources(Some(port))
+            );
+            drop(state);
+            crate::dlls::fil_trace::note_long_wait(&what);
+            state = lock(&port.state);
+            continue;
+        }
         if timed && wait == left && (state.queue.is_empty() || !room(&state)) {
             return Err(258);
         }
     }
+}
+
+/// Ce qui peut encore poster un paquet de fin : E/S avec OVERLAPPED non
+/// terminées et attentes inscrites (RegisterWaitForSingleObject), avec la
+/// nature de chaque handle. Pour la trace des longues attentes (#430).
+fn iocp_pending_sources(port: Option<&Arc<CompletionPort>>) -> String {
+    // E/S des seuls handles liés à ce port (CreateIoCompletionPort).
+    let bound: Option<std::collections::HashSet<usize>> = port.map(|port| {
+        lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+            .iter()
+            .filter(|(_, (p, _))| Arc::ptr_eq(p, port))
+            .map(|(h, _)| *h)
+            .collect()
+    });
+    let mut ops: Vec<(usize, usize, bool)> =
+        lock(IO_OPERATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+            .iter()
+            .filter(|(_, op)| !lock(&op.state).done)
+            .filter(|(_, op)| bound.as_ref().is_none_or(|b| b.contains(&op.file_handle)))
+            .map(|(ov, op)| (op.file_handle, *ov, op.cancelled.load(Ordering::Acquire)))
+            .collect();
+    ops.sort_unstable();
+    let ops: Vec<String> = ops
+        .iter()
+        .map(|&(h, ov, cancelled)| {
+            format!(
+                "0x{h:x} ({}) ov 0x{ov:x}{}",
+                describe_handle(h),
+                if cancelled { " annulée" } else { "" }
+            )
+        })
+        .collect();
+    let waits: Vec<String> = crate::dlls::kernel32_node::registered_wait_objects()
+        .iter()
+        .map(|&(id, obj)| format!("0x{id:x} sur 0x{obj:x} ({})", describe_handle(obj)))
+        .collect();
+    format!(
+        "{} E/S en cours{} [{}] ; {} attentes inscrites dans le processus [{}]",
+        ops.len(),
+        if bound.is_some() {
+            " liées à ce port"
+        } else {
+            ""
+        },
+        ops.join(", "),
+        waits.len(),
+        waits.join(", ")
+    )
 }
 pub extern "win64" fn create_io_completion_port(
     file: usize,
@@ -2212,6 +2279,11 @@ pub unsafe extern "win64" fn post_queued_completion_status(
         crate::process::set_last_error(6);
         return 0;
     };
+    crate::dlls::fil_trace::note_iocp(format_args!(
+        "PostQueuedCompletionStatus(port 0x{:x}, clé 0x{key:x}, ov 0x{:x}, {bytes} octets)",
+        Arc::as_ptr(&p) as usize,
+        overlapped as usize
+    ));
     post_iocp(
         &p,
         CompletionPacket {
@@ -2222,6 +2294,19 @@ pub unsafe extern "win64" fn post_queued_completion_status(
         },
     );
     1
+}
+/// Trace des fils : paquets retirés d'un port (#430).
+fn note_dequeued(port: &Arc<CompletionPort>, packets: &[CompletionPacket]) {
+    for p in packets {
+        crate::dlls::fil_trace::note_iocp(format_args!(
+            "GetQueuedCompletionStatus(port 0x{:x}) -> clé 0x{:x}, ov 0x{:x}, {} octets, erreur {}",
+            Arc::as_ptr(port) as usize,
+            p.key,
+            p.overlapped,
+            p.bytes,
+            p.error
+        ));
+    }
 }
 pub unsafe extern "win64" fn get_queued_completion_status(
     port: usize,
@@ -2239,7 +2324,10 @@ pub unsafe extern "win64" fn get_queued_completion_status(
         return 0;
     };
     let packet = match dequeue_iocp(&p, 1, timeout) {
-        Ok(mut packets) => packets.remove(0),
+        Ok(mut packets) => {
+            note_dequeued(&p, &packets);
+            packets.remove(0)
+        }
         Err(e) => {
             *bytes = 0;
             *key = 0;
@@ -2279,7 +2367,10 @@ pub unsafe extern "win64" fn get_queued_completion_status_ex(
         return 0;
     };
     let packets = match dequeue_iocp(&p, count as usize, timeout) {
-        Ok(p) => p,
+        Ok(packets) => {
+            note_dequeued(&p, &packets);
+            packets
+        }
         Err(e) => {
             *removed = 0;
             crate::process::set_last_error(e);
@@ -6120,6 +6211,35 @@ fn named_event(name: *const u8) -> Option<String> {
         }
     }
 }
+/// Attente sans délai sur `cv`. Avec la trace des fils, une attente qui
+/// dure [`fil_trace::LONG_WAIT`] depuis `start` est notée une fois (`told`),
+/// avec ce que décrit `what` (#430). L'appelant reboucle sur sa condition.
+fn wait_noting<'a, T>(
+    cv: &Condvar,
+    guard: std::sync::MutexGuard<'a, T>,
+    start: std::time::Instant,
+    told: &mut bool,
+    what: impl FnOnce(&T) -> String,
+) -> std::sync::MutexGuard<'a, T> {
+    use crate::dlls::fil_trace;
+    if *told || !fil_trace::active() {
+        return cv
+            .wait(guard)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    let left = fil_trace::LONG_WAIT.saturating_sub(start.elapsed());
+    if left.is_zero() {
+        *told = true;
+        fil_trace::note_long_wait(&what(&guard));
+        return cv
+            .wait(guard)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    cv.wait_timeout(guard, left)
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .0
+}
+
 fn wait_condvar<'a, T>(
     cv: &Condvar,
     guard: std::sync::MutexGuard<'a, T>,
@@ -6222,6 +6342,8 @@ fn time_left(start: std::time::Instant, timeout: u32) -> Option<u32> {
 fn wait_mutex(m: &MutexObject, timeout: u32) -> u32 {
     let me = std::thread::current().id();
     let start = std::time::Instant::now();
+    let mut told_flag = false;
+    let long_told = &mut told_flag;
     if let Some(w) = m.shared.get() {
         loop {
             if let Some(abandoned) = MutexObject::shared_try(w) {
@@ -6253,6 +6375,12 @@ fn wait_mutex(m: &MutexObject, timeout: u32) -> u32 {
             s.owner = Some(me);
             s.owner_os = os_thread_id();
             s.recursion = 1;
+            if *long_told {
+                crate::dlls::fil_trace::note_long_wait_end(
+                    "section critique ou mutex",
+                    start.elapsed(),
+                );
+            }
             return 0;
         }
         if timeout == 0 {
@@ -6269,7 +6397,16 @@ fn wait_mutex(m: &MutexObject, timeout: u32) -> u32 {
         };
         drop(gate);
         s.waiters += 1;
-        let (mut next, _) = wait_condvar(&m.changed, s, left);
+        let mut next = if left == u32::MAX {
+            let mut told = *long_told;
+            let next = wait_noting(&m.changed, s, start, &mut told, |s| {
+                format!("section critique ou mutex tenu par le fil {}", s.owner_os)
+            });
+            *long_told = told;
+            next
+        } else {
+            wait_condvar(&m.changed, s, left).0
+        };
         next.waiters -= 1;
         drop(next);
     }
@@ -10977,6 +11114,8 @@ pub extern "win64" fn find_close(handle: usize) -> i32 {
 struct SrwInner {
     /// Un écrivain détient le verrou.
     exclusive: bool,
+    /// Fil Linux du dernier écrivain entré (trace des longues attentes).
+    writer_os: u32,
     /// Nombre de lecteurs qui le détiennent.
     shared: u32,
     /// Écrivains en attente : les nouveaux lecteurs patientent pour ne pas
@@ -10996,6 +11135,7 @@ pub(crate) fn get_srw(p: usize) -> Arc<SrwLockState> {
             Arc::new(SrwLockState {
                 inner: Mutex::new(SrwInner {
                     exclusive: false,
+                    writer_os: 0,
                     shared: 0,
                     writers_waiting: 0,
                 }),
@@ -11016,14 +11156,35 @@ pub extern "win64" fn acquire_srw_lock_exclusive(p: usize) {
     let srw = get_srw(p);
     let mut s = lock(&srw.inner);
     s.writers_waiting += 1;
+    let (start, mut told) = (std::time::Instant::now(), false);
     while s.exclusive || s.shared != 0 {
-        s = srw
-            .changed
-            .wait(s)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        s = wait_noting(&srw.changed, s, start, &mut told, |s| {
+            srw_described(p, "exclusif", s)
+        });
     }
     s.writers_waiting -= 1;
     s.exclusive = true;
+    s.writer_os = os_thread_id();
+    if told {
+        crate::dlls::fil_trace::note_long_wait_end(
+            &format!("SRW 0x{p:x} exclusif"),
+            start.elapsed(),
+        );
+    }
+}
+
+/// État d'un SRW pour la trace des longues attentes.
+fn srw_described(p: usize, mode: &str, s: &SrwInner) -> String {
+    format!(
+        "SRW 0x{p:x} {mode} (tenu {}, lecteurs {}, écrivains en attente {})",
+        if s.exclusive {
+            format!("en exclusif par le fil {}", s.writer_os)
+        } else {
+            "sans exclusif".into()
+        },
+        s.shared,
+        s.writers_waiting
+    )
 }
 pub extern "win64" fn release_srw_lock_exclusive(p: usize) {
     let srw = get_srw(p);
@@ -11034,13 +11195,19 @@ pub extern "win64" fn release_srw_lock_exclusive(p: usize) {
 pub extern "win64" fn acquire_srw_lock_shared(p: usize) {
     let srw = get_srw(p);
     let mut s = lock(&srw.inner);
+    let (start, mut told) = (std::time::Instant::now(), false);
     while s.exclusive || s.writers_waiting != 0 {
-        s = srw
-            .changed
-            .wait(s)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        s = wait_noting(&srw.changed, s, start, &mut told, |s| {
+            srw_described(p, "partagé", s)
+        });
     }
     s.shared += 1;
+    if told {
+        crate::dlls::fil_trace::note_long_wait_end(
+            &format!("SRW 0x{p:x} partagé"),
+            start.elapsed(),
+        );
+    }
 }
 pub extern "win64" fn release_srw_lock_shared(p: usize) {
     let srw = get_srw(p);
@@ -11105,11 +11272,32 @@ pub(crate) fn condvar_sleep(
     let guard = cond.mu.lock().unwrap_or_else(|e| e.into_inner());
     release();
     let timed_out = if ms == u32::MAX {
-        drop(
-            cond.cv
-                .wait(guard)
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
+        let (start, mut told) = (std::time::Instant::now(), false);
+        let g = wait_noting(&cond.cv, guard, start, &mut told, |_| {
+            format!("variable de condition 0x{cv:x}")
+        });
+        // Un réveil sans signal est permis : la notation faite, on attend
+        // le vrai signal sans délai.
+        if !told
+            && crate::dlls::fil_trace::active()
+            && start.elapsed() >= crate::dlls::fil_trace::LONG_WAIT
+        {
+            crate::dlls::fil_trace::note_long_wait(&format!("variable de condition 0x{cv:x}"));
+            drop(
+                cond.cv
+                    .wait(g)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            told = true;
+        } else {
+            drop(g);
+        }
+        if told {
+            crate::dlls::fil_trace::note_long_wait_end(
+                &format!("variable de condition 0x{cv:x}"),
+                start.elapsed(),
+            );
+        }
         false
     } else {
         let (g, result) = cond
@@ -16838,6 +17026,7 @@ mod tests_fermeture_annule {
 }
 
 #[cfg(test)]
+
 mod tests_section_rendue_639 {
     use super::*;
     use std::sync::atomic::AtomicBool;
@@ -16965,5 +17154,64 @@ mod tests_annule_lecture_644 {
         crate::process::init_thread();
         let r = unsafe { crate::dlls::kernel32_node::CancelSynchronousIo(usize::MAX - 1) };
         assert_eq!((r, crate::process::last_error()), (0, 1168));
+    }
+}
+
+#[cfg(test)]
+mod tests_sources_du_port_430 {
+    use super::*;
+
+    /// La note d'un port vide nomme les E/S encore en cours, avec la nature
+    /// de leur handle, et oublie celles qui sont finies.
+    #[test]
+    fn e_s_en_cours_nommees_puis_oubliees() {
+        let (mut r, mut w) = (0usize, 0usize);
+        assert_eq!(
+            unsafe { create_pipe(&mut r, &mut w, std::ptr::null(), 0) },
+            1
+        );
+        let mut ov: Overlapped = unsafe { std::mem::zeroed() };
+        let at = &mut ov as *mut Overlapped as usize;
+        let pending = unsafe { begin_overlapped(r, at) }.expect("inscrite");
+        let text = iocp_pending_sources(None);
+        let mark = format!("0x{r:x} ({}) ov 0x{at:x}", describe_handle(r));
+        assert!(text.contains(&mark), "{text}");
+        pending.finish(0, 0);
+        assert!(!iocp_pending_sources(None).contains(&mark));
+        close_handle(r);
+        close_handle(w);
+    }
+
+    /// Pour un port donné, seules les E/S des handles liés à ce port sont
+    /// listées.
+    #[test]
+    fn seules_les_e_s_du_port_sont_listees() {
+        let (mut r1, mut w1, mut r2, mut w2) = (0usize, 0usize, 0usize, 0usize);
+        unsafe {
+            assert_eq!(create_pipe(&mut r1, &mut w1, std::ptr::null(), 0), 1);
+            assert_eq!(create_pipe(&mut r2, &mut w2, std::ptr::null(), 0), 1);
+        }
+        let port_h = create_io_completion_port(r1, 0, 7, 1);
+        assert_ne!(port_h, 0);
+        let Some(SyncHandle::CompletionPort(port)) = lookup_sync(port_h) else {
+            panic!("port");
+        };
+        let mut ov1: Overlapped = unsafe { std::mem::zeroed() };
+        let mut ov2: Overlapped = unsafe { std::mem::zeroed() };
+        let (a1, a2) = (
+            &mut ov1 as *mut Overlapped as usize,
+            &mut ov2 as *mut Overlapped as usize,
+        );
+        let p1 = unsafe { begin_overlapped(r1, a1) }.unwrap();
+        let p2 = unsafe { begin_overlapped(r2, a2) }.unwrap();
+        let text = iocp_pending_sources(Some(&port));
+        assert!(text.contains(&format!("ov 0x{a1:x}")), "{text}");
+        assert!(!text.contains(&format!("ov 0x{a2:x}")), "{text}");
+        assert!(text.contains("liées à ce port"), "{text}");
+        p1.abandon();
+        p2.abandon();
+        for h in [r1, w1, r2, w2, port_h] {
+            close_handle(h);
+        }
     }
 }

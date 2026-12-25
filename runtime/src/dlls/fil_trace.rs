@@ -7,9 +7,10 @@
 //! signaux (SetEvent, ResetEvent, ReleaseMutex, ReleaseSemaphore), une ligne
 //! `winlux[fil]` donne le fil appelant, le handle, ce qu'il désigne et la
 //! valeur rendue. Les attentes sont notées à l'entrée et au retour, pour
-//! lire l'ordre des fils. Limite connue : sections critiques, SRW,
-//! variables de condition, WaitOnAddress et pool de fils ne sont pas tracés
-//! (une ligne par appel noierait le relevé). Sans variable, chaque fonction
+//! lire l'ordre des fils. Sections critiques, SRW, variables de condition et
+//! WaitOnAddress ne sont pas tracés à chaque appel (une ligne par appel
+//! noierait le relevé) : seule une attente sans délai qui dure 5 s l'est,
+//! avec l'adresse attendue (#430). Le pool de fils ne l'est pas. Sans variable, chaque fonction
 //! appelle directement celle de kernel32.
 
 use crate::dlls::kernel32 as k;
@@ -51,6 +52,42 @@ fn note(line: std::fmt::Arguments) {
         crate::thunks::api_clock()
     ));
 }
+
+/// Attente sans délai qui dure depuis [`LONG_WAIT`] sur une primitive que
+/// la trace ne note pas à chaque appel (SRW, variable de condition, section
+/// critique, WaitOnAddress) : une ligne, avec l'adresse attendue, son état
+/// et les appelants du programme (#430).
+pub fn note_long_wait(what: &str) {
+    if active() {
+        let calls = crate::dlls::seh::caller_stack(12);
+        note(format_args!(
+            "attend depuis {} s : {what} ; appelants {}",
+            LONG_WAIT.as_secs(),
+            calls.join(" ")
+        ));
+    }
+}
+
+/// Paquet posté ou retiré d'un port de complétion (#430) : une ligne par
+/// paquet, avec la trace des fils seulement (WINLUX_THREAD_TRACE).
+pub fn note_iocp(line: std::fmt::Arguments) {
+    if thread_trace_on() {
+        note(line);
+    }
+}
+
+/// Fin d'une attente notée par [`note_long_wait`].
+pub fn note_long_wait_end(what: &str, waited: std::time::Duration) {
+    if active() {
+        note(format_args!(
+            "fin d'attente après {:.1} s : {what}",
+            waited.as_secs_f64()
+        ));
+    }
+}
+
+/// Durée au-delà de laquelle une attente sans délai est notée.
+pub const LONG_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Fil créé par la CRT (`_beginthreadex`, `_beginthread`) : même ligne que
 /// CreateThread, que la CRT appelle sans passer par l'export (#2405).

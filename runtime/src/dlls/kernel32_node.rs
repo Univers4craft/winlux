@@ -94,6 +94,41 @@ pub unsafe extern "win64" fn WaitOnAddress(
     if !same_value(addr, compare, size) {
         return 1;
     }
+    // Trace des fils : une attente sans délai sur WaitOnAddress est d'abord
+    // bornée à 5 s, notée si elle dure, puis reprise sans délai (#430). Un
+    // réveil sans changement est permis à l'appelant, qui revérifie.
+    if ms == u32::MAX && crate::dlls::fil_trace::active() {
+        let limit = crate::dlls::fil_trace::LONG_WAIT;
+        let ts = libc::timespec {
+            tv_sec: limit.as_secs() as libc::time_t,
+            tv_nsec: 0,
+        };
+        let start = std::time::Instant::now();
+        let rc = libc::syscall(
+            libc::SYS_futex,
+            word as *const u32,
+            libc::FUTEX_WAIT | libc::FUTEX_PRIVATE_FLAG,
+            current,
+            &ts as *const libc::timespec,
+        );
+        if !(rc != 0 && *libc::__errno_location() == libc::ETIMEDOUT) {
+            return 1;
+        }
+        let what = format!("WaitOnAddress 0x{addr:x} ({size} octets)");
+        crate::dlls::fil_trace::note_long_wait(&what);
+        let current = (*(word as *const AtomicU32)).load(Ordering::SeqCst);
+        if same_value(addr, compare, size) {
+            libc::syscall(
+                libc::SYS_futex,
+                word as *const u32,
+                libc::FUTEX_WAIT | libc::FUTEX_PRIVATE_FLAG,
+                current,
+                std::ptr::null::<libc::timespec>(),
+            );
+        }
+        crate::dlls::fil_trace::note_long_wait_end(&what, start.elapsed());
+        return 1;
+    }
     let ts;
     let tsp = if ms == u32::MAX {
         std::ptr::null()
@@ -560,6 +595,24 @@ struct WaitState {
     /// Un rappel est en cours sur le thread d'attente.
     running: bool,
     thread: Option<std::thread::ThreadId>,
+    /// Objet attendu (trace des longues attentes, #430).
+    object: usize,
+}
+
+/// Attentes inscrites par RegisterWaitForSingleObject encore actives :
+/// (identifiant, objet attendu). Pour la trace des longues attentes (#430).
+pub(crate) fn registered_wait_objects() -> Vec<(usize, usize)> {
+    let waits = crate::dlls::lock(&WAITS);
+    let mut out: Vec<(usize, usize)> = waits
+        .iter()
+        .flat_map(|m| m.iter())
+        .filter_map(|(id, w)| {
+            let s = crate::dlls::lock(&w.state);
+            (!s.cancelled).then_some((*id, s.object))
+        })
+        .collect();
+    out.sort_unstable();
+    out
 }
 
 #[derive(Default)]
@@ -625,6 +678,7 @@ pub unsafe extern "win64" fn RegisterWaitForSingleObject(
     }
     let id = NEXT_WAIT.fetch_add(4, Ordering::Relaxed);
     let w = std::sync::Arc::new(RegisteredWait::default());
+    crate::dlls::lock(&w.state).object = object;
     crate::dlls::lock(&WAITS)
         .get_or_insert_with(std::collections::HashMap::new)
         .insert(id, w.clone());
@@ -655,6 +709,9 @@ pub unsafe extern "win64" fn RegisterWaitForSingleObject(
             };
             let Some(r) = result else { break };
             if r == u32::MAX {
+                crate::dlls::fil_trace::note_iocp(format_args!(
+                    "attente inscrite 0x{id:x} sur 0x{object:x} : attente en échec, rappel jamais appelé"
+                ));
                 break;
             }
             {
@@ -664,6 +721,11 @@ pub unsafe extern "win64" fn RegisterWaitForSingleObject(
                 }
                 s.running = true;
             }
+            crate::dlls::fil_trace::note_iocp(format_args!(
+                "attente inscrite 0x{id:x} sur 0x{object:x} ({}) : rappel{}",
+                crate::dlls::kernel32::describe_handle(object),
+                if r == 0x102 { " (délai écoulé)" } else { "" }
+            ));
             cb(context, (r == 0x102) as u8);
             let cancelled = {
                 let mut s = crate::dlls::lock(&w.state);
@@ -1688,5 +1750,26 @@ mod pid_client_tube_tests {
         assert_eq!(pid, std::process::id());
         let _ = listener.as_raw_fd();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tests_attentes_inscrites_430 {
+    unsafe extern "win64" fn rien(_: usize, _: u8) {}
+
+    /// Une attente inscrite apparaît avec son objet, puis disparaît une fois
+    /// retirée.
+    #[test]
+    fn attente_inscrite_listee_avec_son_objet() {
+        let ev = unsafe { crate::dlls::kernel32::create_event_w(0, 1, 0, std::ptr::null()) };
+        let mut id = 0usize;
+        let ok = unsafe {
+            super::RegisterWaitForSingleObject(&mut id, ev, rien as usize, 0, u32::MAX, 8)
+        };
+        assert_eq!(ok, 1);
+        assert!(super::registered_wait_objects().contains(&(id, ev)));
+        assert_eq!(unsafe { super::UnregisterWaitEx(id, usize::MAX) }, 1);
+        assert!(!super::registered_wait_objects().contains(&(id, ev)));
+        crate::dlls::kernel32::close_handle(ev);
     }
 }
