@@ -134,6 +134,9 @@ int main(int argc, char **argv) {
         struct { DWORD_PTR p, s; DWORD garde; } m = { 0, 0, 0xA5A5A5A5u };
         CHECK(30, GetProcessAffinityMask(GetCurrentProcess(), &m.p, &m.s) && m.p && m.garde == 0xA5A5A5A5u);
         CHECK(31, SetProcessAffinityMask(GetCurrentProcess(), m.p));
+        if (fails == 31)
+            printf("  masques : processus %#lx, système %#lx, erreur %lu\n",
+                   (unsigned long)m.p, (unsigned long)m.s, (unsigned long)GetLastError());
         wchar_t v[64] = L"";
         CHECK(32, SetEnvironmentVariableW(L"=C:", L"C:\\Steam")
                   && GetEnvironmentVariableW(L"=C:", v, 64) == 8 && !wcscmp(v, L"C:\\Steam"));

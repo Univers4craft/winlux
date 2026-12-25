@@ -1089,5 +1089,7 @@ mod tests {
         assert!(crate::dlls::is_builtin("icuuc"));
         assert!(!crate::dlls::is_builtin("icu"));
         assert!(!crate::dlls::is_builtin("icuin"));
+        // #1388 : la copie livrée par le programme passe avant.
+        assert!(crate::dlls::prefers_real_file("icuuc"));
     }
 }

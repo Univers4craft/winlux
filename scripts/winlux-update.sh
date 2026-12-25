@@ -11,10 +11,25 @@ if test -f "$target_root/usr/share/winlux/update-backend" && grep -qx apt "$targ
     # Démarrage ordinaire : rien à vérifier ni à finir, inutile de lancer
     # Python (aucune version à l'essai, permissions et caches déjà faits,
     # aucune opération dpkg interrompue). Sinon le moteur APT fait tout.
-    if test "$*" = --boot && ! test -e /var/lib/winlux/update-trial &&
-        test "$(cat /var/lib/winlux/apt-base-permissions-restored 2>/dev/null)" = 3 &&
+    # A/B (#1265) : un retour à la réserve pas encore noté (version écartée,
+    # historique) passe toujours par le moteur APT.
+    ab_quiet=1
+    if test -f /.winlux-ab/state; then
+        ab_state=$(sed -n 's/^state=//p' /.winlux-ab/state 2>/dev/null | head -n 1)
+        case "$ab_state" in
+            ''|confirmed|prepared|trial) ;;
+            rolled-back)
+                test "$(cat /var/lib/winlux/ab-recorded 2>/dev/null)" = "$(sed -n 's/^version=//p' /.winlux-ab/state | head -n 1)" || ab_quiet=0 ;;
+            stale)
+                test "$(cat /var/lib/winlux/ab-recorded 2>/dev/null)" = "stale:$(sed -n 's/^version=//p' /.winlux-ab/state | head -n 1)" || ab_quiet=0 ;;
+            *) ab_quiet=0 ;;
+        esac
+    fi
+    if test "$*" = --boot && test "$ab_quiet" = 1 && ! test -e /var/lib/winlux/update-trial &&
+        test "$(cat /var/lib/winlux/apt-base-permissions-restored 2>/dev/null)" = 4 &&
         test "$(cat /var/lib/winlux/apt-desktop-cache-version 2>/dev/null)" = "$(cat /usr/share/winlux/version 2>/dev/null)" &&
         test -z "$(ls -A /var/lib/dpkg/updates 2>/dev/null)" &&
+        { ! test -e /var/cache/winlux/installed-kernel.deb || test "${ab_state:-}" = prepared; } &&
         ! grep -Eq '^Status: [a-z]+ [a-z]+ (half-installed|half-configured|unpacked|triggers-awaited|triggers-pending)$' /var/lib/dpkg/status; then
         rm -f /run/winlux/update-action
         exit 0
