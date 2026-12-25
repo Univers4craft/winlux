@@ -1627,7 +1627,8 @@ Journal : /run/winlux/xorg-secours" ;;
                 fi
                 # Changement de terminal (autre compte, Ctrl+Alt+Fn) : le siège
                 # suit la session au premier plan.
-                active_vt=$(/bin/busybox cat /sys/class/tty/tty0/active 2>/dev/null)
+                # Lu par read, commande interne : pas de cat à chaque tour (#3312).
+                active_vt=; read -r active_vt </sys/class/tty/tty0/active 2>/dev/null || :
                 if test "$active_vt" != "$seat_vt"; then
                     seat_vt=$active_vt
                     DISPLAY=:0 /usr/bin/winlux-sessions list >/dev/null 2>&1 || true
