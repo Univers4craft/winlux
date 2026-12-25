@@ -1089,6 +1089,8 @@ pub fn windows_env() -> Vec<(String, String)> {
             "CommonProgramFiles(x86)".into(),
             "C:\\Program Files (x86)\\Common Files".into(),
         ),
+        // cmd.exe intégré au runtime (#428).
+        ("ComSpec".into(), "C:\\Windows\\system32\\cmd.exe".into()),
         ("COMPUTERNAME".into(), host.clone()),
         ("HOMEDRIVE".into(), "C:".into()),
         ("HOMEPATH".into(), profile[2..].to_string()),
@@ -1153,6 +1155,10 @@ pub(crate) const SYSTEM_FOLDERS: &[&str] = &[
     "Program Files (x86)",
     "ProgramData",
     "ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
+    // Dossier temporaire du système (%SystemRoot%\TEMP), celui que donnent
+    // TMP et TEMP de HKLM\…\Session Manager\Environment : un installeur
+    // « tous utilisateurs » (OneDriveSetup.exe) y crée sa charge utile (#2986).
+    "Windows\\Temp",
 ];
 
 pub fn ensure_system_folders() {

@@ -649,8 +649,20 @@ def ab_rolled_back():
     failed = state.get("version", "")
     BLOCKED.write_text(failed + "\n")
     write_fields(ROLLED_BACK, {"failed": failed, "restored": installed_version(), "reason": state.get("reason", "boot")})
-    record("rolled-back" if state.get("reason") != "manual" else "restored", installed_version(), failed)
+    # Mêmes résultats que le retour APT, connus de la page Historique (#1265) :
+    # « rolled-back » s'y affichait tel quel.
+    reason = state.get("reason", "boot")
+    record("restored" if reason == "manual" else "auto-restored", installed_version(), failed,
+           "" if reason == "manual" else reason)
     (STATE / "ab-recorded").write_text(failed + "\n")
+
+def ab_stale():
+    """Mise à jour préparée abandonnée au démarrage (paquets changés et pas
+    de nouvelle préparation, #1347) : notée une fois dans l'historique."""
+    state = ab_state()
+    if state.get("state") != "stale" or read(STATE / "ab-recorded") == "stale:" + state.get("version", ""): return
+    record("stale", state.get("version", ""), installed_version())
+    (STATE / "ab-recorded").write_text("stale:" + state.get("version", "") + "\n")
 
 def confirm_boot():
     """Le bureau a tenu : la version à l'essai devient la version de référence."""
@@ -705,6 +717,33 @@ def refresh_desktop_caches_later(version, marker, log=RUN / "desktop-caches.log"
         return True
     except OSError as error:
         print(f"Caches du bureau non relancés : {error}", file=sys.stderr)
+        return False
+
+def only_triggers_pending():
+    """Vrai si dpkg n'attend que des déclencheurs (MIME, applications…).
+
+    L'emplacement B est installé avec --no-triggers puis ses caches refaits
+    (winlux-ab) : au premier démarrage, dpkg --configure -a ne faisait plus
+    que rejouer shared-mime-info et desktop-file-utils, 40 à 60 s logo seul à
+    l'écran (#240). Un paquet à moitié installé, lui, reste traité tout de suite."""
+    report = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Status}\n"],
+                            capture_output=True, text=True)
+    states = {line.strip() for line in report.stdout.splitlines() if line.strip()}
+    pending = states - {"installed", "not-installed", "config-files"}
+    return report.returncode == 0 and bool(pending) and pending <= {"triggers-pending", "triggers-awaited"}
+
+def triggers_later(log=RUN / "dpkg-triggers.log"):
+    """Déclencheurs dpkg en arrière-plan, priorité basse, après le bureau."""
+    command = ["dpkg", "--triggers-only", "--pending"]
+    if shutil.which("ionice"): command = ["ionice", "-c", "3"] + command
+    if shutil.which("nice"): command = ["nice", "-n", "19"] + command
+    try:
+        with open(log, "ab") as output:
+            subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                             start_new_session=True)
+        return True
+    except OSError as error:
+        print(f"Déclencheurs dpkg non relancés : {error}", file=sys.stderr)
         return False
 
 def timed(label, started):
@@ -864,6 +903,7 @@ def main():
         if args == ["--boot"]:
             step = time.monotonic()
             ab_rolled_back()
+            ab_stale()
             boot_guard()
             step = timed("Version à l'essai", step)
             restored = STATE / "apt-base-permissions-restored"
@@ -894,6 +934,8 @@ def main():
             # dpkg --audit sort en erreur dès qu'il a quelque chose à signaler :
             # une installation inachevée se termine ici, sans bloquer le démarrage.
             audit = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True).stdout.strip()
+            if audit and only_triggers_pending() and triggers_later():
+                audit = ""
             if audit:
                 subprocess.run(["dpkg", "--configure", "-a"])
                 audit = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True).stdout.strip()
@@ -947,6 +989,13 @@ def main():
                         print("Version " + data["version"] + " écartée après un échec : installation manuelle seulement")
                         phase("idle", 100, "Recherche terminée")
                         return 0
+                    # Téléchargements d'autres versions (ratés, tronqués,
+                    # empreinte fausse) : jamais repris, ils restaient pour
+                    # toujours dans le cache (#1337). Retirés avant le calcul
+                    # de la place libre.
+                    for stale in cache.glob("download-*.part"):
+                        if stale.name != f"download-{data['sha256']}.part" and stale.is_file() and not stale.is_symlink():
+                            stale.unlink(missing_ok=True)
                     required = int(data["download_bytes"]) * 2 + int(data["unpacked_kib"]) * 2048 + 256 * 1024 * 1024
                     for location in (STATE, cache, Path("/")):
                         available = shutil.disk_usage(location).free
