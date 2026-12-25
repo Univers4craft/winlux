@@ -383,7 +383,24 @@ pub unsafe extern "win64" fn SetFileCompletionNotificationModes(h: usize, flags:
     0
 }
 
-pub unsafe extern "win64" fn CancelSynchronousIo(_thread: usize) -> i32 {
+/// CancelSynchronousIo : interrompt la lecture synchrone de tube en attente
+/// dans le fil désigné, qui échoue avec ERROR_OPERATION_ABORTED ; sans
+/// lecture en attente, ERROR_NOT_FOUND (#644).
+pub unsafe extern "win64" fn CancelSynchronousIo(thread: usize) -> i32 {
+    let tid = if thread == usize::MAX - 1 {
+        crate::dlls::kernel32::get_current_thread_id()
+    } else {
+        match crate::dlls::kernel32::thread_id_of_handle(thread) {
+            Some(t) => t,
+            None => {
+                crate::process::set_last_error(6);
+                return 0;
+            }
+        }
+    };
+    if crate::dlls::kernel32::cancel_sync_pipe_wait(tid) {
+        return 1;
+    }
     crate::process::set_last_error(1168); // ERROR_NOT_FOUND
     0
 }

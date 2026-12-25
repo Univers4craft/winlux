@@ -34,12 +34,24 @@ def ok(condition, label):
 
 # ── 1. Modèle livré ─────────────────────────────────────────────────────────
 shipped = (ROOT / "integration/native/config/openbox/rc.xml").read_text()
-ok('<keybind key="W-x"><action name="ShowMenu"><menu>winlux-quick-link</menu>'
-   '<position><x>0</x><y>-40</y></position></action></keybind>' in shipped,
-   "rc.xml livré : menu au-dessus du bouton Démarrer (à gauche, barre de 40 px)")
+ok('<keybind key="W-x"><action name="Execute"><command>winlux-run show-menu quick</command></action></keybind>' in shipped,
+   "rc.xml livré : Windows + X ouvre le menu GTK de Winlux (#824)")
 
-# ── 2. Réécriture dans le rc.xml du compte ──────────────────────────────────
+# ── 2. Menu GTK : ancré au-dessus du bouton Démarrer ──────────────────────
 run = runpy.run_path(str(ROOT / "scripts/winlux-run.py"), run_name="quick_menu_test")
+calls = []
+run["show_menu"].__globals__["subprocess"] = type("S", (), {"run": staticmethod(lambda command, **kw: calls.append(command) or subprocess.CompletedProcess(command, 0))})
+for alignment, expected in (("left", ["--anchor", "bottom-left"]), ("center", ["--anchor", "bottom-center"])):
+    run["show_menu"].__globals__["_alignment"] = lambda alignment=alignment: alignment
+    run["show_menu"].__globals__["_panel_size"] = lambda: "40"
+    calls.clear()
+    run["show_menu"]("quick")
+    command = calls[0] if calls else []
+    ok(command[-2:] == expected and "--at" in command and command[command.index("--at") + 1].endswith(",%d" % (int(command[command.index("--at") + 1].split(",")[1]))),
+       f"Windows + X ({alignment}) : menu ancré {expected[1]} au-dessus de la barre")
+run["show_menu"].__globals__["subprocess"] = subprocess
+
+# ── 2 bis. Ancien rc.xml (menu d'openbox) : position réécrite ────────────────
 old = ('<?xml version="1.0"?>\n<openbox_config xmlns="http://openbox.org/3.4/rc">\n<keyboard>\n'
        '    <keybind key="W-r"><action name="Execute"><command>winlux-run</command></action></keybind>\n'
        '    <keybind key="W-x"><action name="ShowMenu"><menu>winlux-quick-link</menu></action></keybind>\n'
