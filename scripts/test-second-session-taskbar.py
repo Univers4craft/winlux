@@ -127,8 +127,9 @@ with tempfile.TemporaryDirectory() as directory:
 control = (ROOT / "scripts/winlux-control.sh").read_text()
 ok('mine="$run/control-$uid"' in control and 'log="$mine/action.log"' in control
    and 'mkdir "$mine/control.lock"' in control, "winlux-control : message, journal et verrou par compte")
-ok('control_tmp=$(fresh "$run/control.txt")' in control and 'publish "$control_tmp" "$run/control.txt"' in control,
-   "relevé partagé : un compte qui ne peut pas le remplacer n'échoue pas")
+ok('control_tmp=$(fresh "$status_file")' in control and 'publish "$control_tmp" "$status_file"' in control
+   and 'status_file="$mine/control.txt"' in control,
+   "relevé d'état propre au compte (#74), publié sans faire échouer l'action")
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     for sub in ("bin", "root/etc/winlux", "home"):

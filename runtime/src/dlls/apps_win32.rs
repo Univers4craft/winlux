@@ -699,7 +699,9 @@ fn parse_menu_ex(r: &mut Reader, menu: usize, depth: u32) -> Option<()> {
             let _help = r.u32()?;
             let sub = crate::dlls::menus::create();
             parse_menu_ex(r, sub, depth + 1)?;
-            crate::dlls::menus::append(menu, flags | MF_POPUP, sub, Some(text));
+            // L'identifiant du sous-menu reste lisible par MIIM_ID (0 s'il
+            // n'est pas donné dans le modèle).
+            crate::dlls::menus::append_popup(menu, flags, sub, text, id as u32);
         } else if ty & MF_SEPARATOR != 0 {
             crate::dlls::menus::append(menu, MF_SEPARATOR, 0, None);
         } else {
@@ -738,6 +740,22 @@ pub fn menu_from_template(data: &[u8]) -> Option<usize> {
 /// LoadMenuW : ressource RT_MENU du module.
 unsafe extern "win64" fn load_menu_w(inst: usize, name: *const u16) -> usize {
     let h = crate::dlls::resource::find_resource_w(inst, name, 4 as *const u16);
+    if h == 0 {
+        set_last_error(ERROR_RESOURCE_TYPE_NOT_FOUND);
+        return 0;
+    }
+    let p = crate::dlls::resource::load_resource(inst, h) as *const u8;
+    let n = crate::dlls::resource::sizeof_resource(inst, h) as usize;
+    if p.is_null() || n < 4 {
+        return 0;
+    }
+    menu_from_template(std::slice::from_raw_parts(p, n)).unwrap_or(0)
+}
+
+/// LoadMenuA : même modèle que LoadMenuW, seul le nom de la ressource est
+/// en ANSI (CurrPorts, #1069).
+unsafe extern "win64" fn load_menu_a(inst: usize, name: *const u8) -> usize {
+    let h = crate::dlls::resource::find_resource_a(inst, name, 4 as *const u8);
     if h == 0 {
         set_last_error(ERROR_RESOURCE_TYPE_NOT_FOUND);
         return 0;
@@ -1012,6 +1030,45 @@ unsafe extern "win64" fn il_free(pidl: usize) {
     if pidl != 0 {
         api!("ole32", "CoTaskMemFree", fn(usize) -> (), pidl);
     }
+}
+
+/// Taille d'une ITEMIDLIST sans ses deux octets de fin (suite de SHITEMID
+/// dont le premier mot est la taille, terminée par un mot nul).
+unsafe fn pidl_len(pidl: *const u8) -> usize {
+    let mut n = 0usize;
+    loop {
+        let cb = std::ptr::read_unaligned(pidl.add(n) as *const u16) as usize;
+        if cb == 0 || n > 0x10_0000 {
+            return n;
+        }
+        n += cb;
+    }
+}
+
+/// ILClone : copie allouée par CoTaskMemAlloc (Double Commander, #593).
+unsafe extern "win64" fn il_clone(pidl: *const u8) -> usize {
+    il_combine(pidl, std::ptr::null())
+}
+
+/// ILCombine : les deux listes bout à bout, dans une nouvelle allocation.
+unsafe extern "win64" fn il_combine(a: *const u8, b: *const u8) -> usize {
+    if a.is_null() && b.is_null() {
+        return 0;
+    }
+    let la = if a.is_null() { 0 } else { pidl_len(a) };
+    let lb = if b.is_null() { 0 } else { pidl_len(b) };
+    let p = crate::dlls::ole32::co_task_mem_alloc(la + lb + 2) as *mut u8;
+    if p.is_null() {
+        return 0;
+    }
+    if la > 0 {
+        std::ptr::copy_nonoverlapping(a, p, la);
+    }
+    if lb > 0 {
+        std::ptr::copy_nonoverlapping(b, p.add(la), lb);
+    }
+    std::ptr::write_unaligned(p.add(la + lb) as *mut u16, 0);
+    p as usize
 }
 
 /// SHGetDesktopFolder : le dossier racine de l'espace de noms
@@ -2172,6 +2229,9 @@ pub fn user32_exports() -> Exports {
         "LoadBitmapW" => fn load_bitmap_w,
         "LoadMenuW" => fn load_menu_w,
         "LoadMenuIndirectW" => fn load_menu_indirect_w,
+        "LoadMenuA" => fn load_menu_a,
+        // Le modèle de menu est le même en A et en W (chaînes Unicode).
+        "LoadMenuIndirectA" => fn load_menu_indirect_w,
     }
 }
 
@@ -2329,6 +2389,8 @@ pub fn shell32_exports() -> Exports {
         "SHGetSpecialFolderLocation" => fn sh_get_special_folder_location,
         "SHGetFileInfoW" => fn sh_get_file_info_w,
         "SHGetFileInfoA" => fn sh_get_file_info_a,
+        // Ancien nom sans suffixe, importé par de vieux programmes (#584).
+        "SHGetFileInfo" => fn sh_get_file_info_a,
         "ExtractIconExW" => fn extract_icon_ex_w,
         "SHFileOperationW" => fn sh_file_operation_w,
         "SHChangeNotify" => fn sh_change_notify,
@@ -2337,6 +2399,8 @@ pub fn shell32_exports() -> Exports {
         "SHBrowseForFolderA" => fn sh_browse_for_folder_a,
         "SHGetKnownFolderIDList" => fn sh_get_known_folder_id_list,
         "ILFree" => fn il_free,
+        "ILClone" => fn il_clone,
+        "ILCombine" => fn il_combine,
         "SHOpenFolderAndSelectItems" => fn sh_open_folder_and_select_items,
         "FindExecutableW" => fn find_executable_w,
         "SHAppBarMessage" => fn sh_app_bar_message,
@@ -2463,8 +2527,36 @@ pub fn crt_exports() -> Exports {
 mod tests {
     use super::*;
 
+    /// #593 : ILClone copie une liste, ILCombine en met deux bout à bout.
+    #[test]
+    fn il_clone_et_il_combine() {
+        let a: [u8; 7] = [5, 0, b'a', b'b', b'c', 0, 0];
+        let b: [u8; 6] = [4, 0, b'x', b'y', 0, 0];
+        unsafe {
+            let c = il_clone(a.as_ptr()) as *const u8;
+            assert_eq!(std::slice::from_raw_parts(c, 7), a);
+            let d = il_combine(a.as_ptr(), b.as_ptr()) as *const u8;
+            assert_eq!(
+                std::slice::from_raw_parts(d, 11),
+                [5, 0, b'a', b'b', b'c', 4, 0, b'x', b'y', 0, 0]
+            );
+            il_free(c as usize);
+            il_free(d as usize);
+            assert_eq!(il_clone(std::ptr::null()), 0);
+        }
+        let ex = shell32_exports();
+        assert!(ex.contains_key("ILClone") && ex.contains_key("ILCombine"));
+    }
+
     /// #1202 : tailles de SHFILEINFOA/W en x86 et en x64 (shellapi.h), et
     /// SHGetFileInfoA qui écrit le nom de type en ANSI à sa place.
+    /// #584 : l'ancien nom SHGetFileInfo sert la version ANSI.
+    #[test]
+    fn sh_get_file_info_ancien_nom_584() {
+        let ex = shell32_exports();
+        assert!(ex.contains_key("SHGetFileInfoA") && ex.contains_key("SHGetFileInfo"));
+    }
+
     #[test]
     fn sh_get_file_info_a_et_dispositions_1202() {
         let l = |icon_size, char_size| FileInfoLayout {
@@ -2600,6 +2692,40 @@ mod tests {
         let sub = crate::dlls::menus::items(top[0].submenu).unwrap();
         assert_eq!(sub.len(), 1);
         assert_eq!(sub[0].id, 300);
+        // Sans identifiant dans le modèle, le sous-menu se lit avec wID = 0.
+        assert_eq!(top[0].id, 0);
+    }
+
+    /// 7-Zip traduit ses menus de premier niveau d'après leur identifiant
+    /// MENUEX (IDM_FILE…) lu par GetMenuItemInfoW : sans lui, la barre
+    /// restait en anglais.
+    #[test]
+    fn menu_etendu_garde_l_identifiant_des_sous_menus() {
+        let mut t = vec![1, 0, 4, 0, 0, 0, 0, 0];
+        let item = |t: &mut Vec<u8>, id: u32, res: u16, text: &str| {
+            while !t.len().is_multiple_of(4) {
+                t.push(0);
+            }
+            t.extend(0u32.to_le_bytes());
+            t.extend(0u32.to_le_bytes());
+            t.extend(id.to_le_bytes());
+            t.extend(res.to_le_bytes());
+            t.extend(w(text));
+            while !t.len().is_multiple_of(4) {
+                t.push(0);
+            }
+        };
+        item(&mut t, 500, 0x81, "&File");
+        t.extend(0u32.to_le_bytes());
+        item(&mut t, 501, 0x80, "&Open");
+        let m = menu_from_template(&t).unwrap();
+        let top = crate::dlls::menus::items(m).unwrap();
+        assert_eq!(top[0].id, 500);
+        assert_ne!(top[0].submenu, 0);
+        assert_eq!(
+            crate::dlls::menus::items(top[0].submenu).unwrap()[0].id,
+            501
+        );
     }
 
     #[test]
@@ -2818,7 +2944,18 @@ mod tests {
         unsafe extern "win64" fn once(_id: u32, _m: u32, _u: usize, _a: usize, _b: usize) {
             HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
-        let fils = || std::fs::read_dir("/proc/self/task").map_or(0, |d| d.count());
+        // Seuls les fils du minuteur comptent : les autres tests lancent les
+        // leurs en même temps (#1410). Le nom est tronqué à 15 octets.
+        let fils = || {
+            std::fs::read_dir("/proc/self/task").map_or(0, |d| {
+                d.filter_map(Result::ok)
+                    .filter(|t| {
+                        std::fs::read_to_string(t.path().join("comm"))
+                            .is_ok_and(|c| c.trim_end() == "winlux-mm-timer")
+                    })
+                    .count()
+            })
+        };
         let cb: TimeCallback = once;
         // Premier minuteur : démarre le fil partagé.
         unsafe { assert_ne!(time_set_event(1, 1, cb as usize, 0, 0), 0) };
@@ -2827,7 +2964,7 @@ mod tests {
         let mut ids = Vec::new();
         for _ in 0..200 {
             ids.push(unsafe { time_set_event(1, 1, cb as usize, 0, 0) });
-            assert!(fils() <= avant + 2, "un fil par minuteur");
+            assert!(fils() <= avant.max(1), "un fil par minuteur");
         }
         let t0 = std::time::Instant::now();
         while HITS.load(std::sync::atomic::Ordering::SeqCst) < 201 {

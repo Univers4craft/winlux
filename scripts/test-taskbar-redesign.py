@@ -134,20 +134,30 @@ floating = personalize["panel_css"](True, "#6a3df0", True)
 ok("#XfcePanelWindow.xfce4-panel" in floating and "border-radius:10px;" in floating and " / " not in floating.split("#XfcePanelWindow.xfce4-panel", 1)[1].split("}", 1)[0]
    and "background-clip:padding-box" in floating and "border-color:transparent" in floating,
    "style flottant : capsule à coins arrondis détachée des bords par une marge transparente (#889)")
+ok('panel_css(dark,accent,floating,taskbar["POSITION"])' in (HERE / "winlux-personalize.py").read_text(), "le thème GTK du compte inclut la barre")
+top = personalize["panel_css"](True, "#6a3df0", True, "top")
+ok("border-width:6px 8px 3px 8px;" in top and "margin-top:6px; margin-bottom:3px;" in top
+   and "border-bottom:1px solid" in top and "border-top:1px solid" not in top,
+   "capsule en haut : grand vide et filet côté bureau, sous la barre (#110)")
+ok("border-right:1px solid" in personalize["panel_css"](True, "#6a3df0", False, "left"),
+   "barre à gauche : filet sur son bord droit, côté bureau (#110)")
 wrapper = re.search(r"#XfcePanelWindowWrapper\.xfce4-panel \{([^}]*)\}", floating)
 ok(wrapper is not None and "border:none" in wrapper.group(1) and "inset 0 -1px 0" in wrapper.group(1)
    and "transparent" not in wrapper.group(1),
    "style flottant : greffons externes peints jusqu'en bas, bas de capsule continu (#70)")
-ok("panel_css(dark,accent,floating)" in (HERE / "winlux-personalize.py").read_text(), "le thème GTK du compte inclut la barre")
 taskbar = Path(os.environ["HOME"]) / ".config/winlux/taskbar.conf"
 taskbar.parent.mkdir(parents=True)
 taskbar.write_text("STYLE=floating\nSEARCH=hidden\n")
 ok("#XfcePanelWindow.xfce4-panel" in personalize["appearance_css"](True, "#6a3df0"), "taskbar.conf : style flottant appliqué au thème")
-ok(personalize["taskbar_preferences"]() == {"STYLE": "floating", "SEARCH": "hidden"}, "taskbar.conf relu")
+ok(personalize["taskbar_preferences"]() == {"STYLE": "floating", "SEARCH": "hidden", "POSITION": "bottom", "AUTOHIDE": "off", "LABELS": "off"}, "taskbar.conf relu")
+taskbar.write_text("STYLE=floating\nSEARCH=box\nPOSITION=left\n")
+ok(personalize["taskbar_preferences"]()["POSITION"] == "left" and "#XfcePanelWindow.xfce4-panel" not in personalize["appearance_css"](True, "#6a3df0"),
+   "barre à gauche : position relue, pas de capsule flottante dans le thème (#110)")
 taskbar.write_text("STYLE=nimporte\nSEARCH=\n")
-ok(personalize["taskbar_preferences"]() == {"STYLE": "classic", "SEARCH": "box"}, "valeurs inconnues ignorées")
+ok(personalize["taskbar_preferences"]() == {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom", "AUTOHIDE": "off", "LABELS": "off"}, "valeurs inconnues ignorées")
 source = (HERE / "winlux-personalize.py").read_text()
-ok('kind in ("taskbar-style","search")' in source and '("taskbar-style", "classic"), ("search", "box")' in source,
+ok('elif kind in TASKBAR_KINDS:' in source and '"taskbar-autohide":"AUTOHIDE","taskbar-labels":"LABELS"' in source
+   and '("taskbar-autohide", "off"), ("taskbar-labels", "off"), ("taskbar-position", "bottom"), ("taskbar-style", "classic"), ("search", "box")' in source,
    "winlux-personalize taskbar-style / search, remis d'origine par « Rétablir »")
 shipped_css = (ROOT / "integration/native/config/gtk-3.0/gtk.css").read_text()
 block = shipped_css[shipped_css.index("/* Winlux panel */"):shipped_css.index("/* End Winlux panel */")]
@@ -298,6 +308,63 @@ ok(after == "3 13 1 15 14 2 8 46 10 12 4 7 9" and data["/plugins/plugin-8/expand
 xfconf_from([*"3 13 1 15 14 2 8 10 12 4 5 6 9 7".split()], {"/plugins/plugin-5": "genmon", "/plugins/plugin-6": "genmon"})
 result, after, data = align("center")
 ok(after == "3 13 1 15 14 2 8 46 10 12 4 5 6 7 9", f"compte pas encore migré : son et batterie gardés ({after})")
+
+# Barre verticale (#110) : à gauche ou à droite, toujours classique, largeur
+# fixe de 76 px, la taille choisie allant aux icônes ; retour en bas avec la
+# taille choisie.
+(work / "home-align/.config/winlux").mkdir(parents=True, exist_ok=True)
+(work / "home-align/.config/winlux/appearance.json").write_text('{"panel-size": "48"}')
+xfconf_from(ids, {"/panels/panel-1/size": "48"})
+result, after, data = align("center", "STYLE=floating\nSEARCH=box\nPOSITION=left\n")
+ok(result.returncode == 0 and data.get("/panels/panel-1/position") == "p=5;x=0;y=0" and data.get("/panels/panel-1/mode") == "2"
+   and data.get("/panels/panel-1/size") == "76" and data.get("/panels/panel-1/icon-size") == "32"
+   and data.get("/panels/panel-1/length") == "100" and data["/plugins/plugin-8/expand"] == "true"
+   and data["/plugins/plugin-3/expand"] == "true" and after == "3 13 1 15 14 2 8 46 10 12 4 7 9",
+   f"barre à gauche : verticale, classique malgré le style flottant, 76 px, icônes de 32 px (#110) {result.stderr.strip()[:200]}")
+result, after, data = align("left", "STYLE=classic\nSEARCH=box\nPOSITION=right\n")
+ok(data.get("/panels/panel-1/position") == "p=1;x=0;y=0" and data["/plugins/plugin-3/expand"] == "false",
+   "barre à droite : ancrée à droite, Démarrer en haut avec l'alignement à gauche (#110)")
+result, after, data = align("center", "STYLE=classic\nSEARCH=box\nPOSITION=bottom\n")
+ok(data.get("/panels/panel-1/position") == "p=10;x=0;y=0" and data.get("/panels/panel-1/mode") == "0"
+   and data.get("/panels/panel-1/size") == "48" and data.get("/panels/panel-1/icon-size") == "0",
+   "retour en bas : barre horizontale, taille choisie (48 px) et icônes à la taille de la barre (#110)")
+# En haut (#110) : horizontale ; capsule au centre (p=9) avec la zone de
+# notification en haut à droite (p=2), ou barre classique sur toute la largeur.
+result, after, data = align("center", "STYLE=floating\nSEARCH=box\nPOSITION=top\n")
+ok(result.returncode == 0 and data.get("/panels/panel-1/position") == "p=9;x=0;y=0" and data.get("/panels/panel-1/mode") == "0"
+   and data.get("/panels/panel-1/size") == "48" and data.get("/panels-2/position", data.get("/panels/panel-2/position")) == "p=2;x=0;y=0",
+   f"barre en haut, flottante : capsule centrée en haut, zone de notification en haut à droite (#110) {result.stderr.strip()[:200]}")
+result, after, data = align("left", "STYLE=classic\nSEARCH=box\nPOSITION=top\n")
+ok(data.get("/panels/panel-1/position") == "p=6;x=0;y=0" and data.get("/panels/panel-1/length") == "100"
+   and data.get("/panels/panel-1/mode") == "0",
+   "barre en haut, classique : sur toute la largeur en haut (#110)")
+align("center", "STYLE=floating\nSEARCH=box\nPOSITION=top\n")
+result, after, data = align("center", "STYLE=floating\nSEARCH=box\nPOSITION=bottom\n")
+ok(data.get("/panels/panel-1/position") == "p=10;x=0;y=0" and data.get("/panels/panel-2/position") == "p=4;x=0;y=0",
+   "flottante, d'en haut à en bas : la zone de notification redescend en bas à droite (#110)")
+# Autres formats (damien, 20/12/2026) : barre d'état en haut et dock en bas,
+# barre masquée, noms des fenêtres ; par défaut rien ne change.
+data = json.loads(store.read_text()); data["/plugins/plugin-2"] = "tasklist"; store.write_text(json.dumps(data))
+result, after, data = align("center", "STYLE=statusbar\nSEARCH=box\nPOSITION=bottom\n")
+ok(result.returncode == 0 and data.get("/panels/panel-1/position") == "p=10;x=0;y=0" and data.get("/panels/panel-1/length") == "1"
+   and data.get("/panels/panel-2/position") == "p=6;x=0;y=0" and data.get("/panels/panel-2/length") == "100"
+   and data.get("/panels/panel-2/length-adjust") == "false" and data.get("/panels/panel-2/size") == "40"
+   and data.get("/plugins/plugin-40/expand") == "true",
+   f"barre d'état en haut sur toute la largeur, dock flottant en bas {result.stderr.strip()[:200]}")
+ok(data.get("/panels/panel-1/autohide-behavior", "0") == "0" and data.get("/plugins/plugin-2/show-labels", "false") == "false",
+   "par défaut : barre toujours visible, fenêtres sans nom")
+result, after, data = align("center", "STYLE=statusbar\nSEARCH=box\nPOSITION=bottom\nAUTOHIDE=on\nLABELS=on\n")
+ok(data.get("/panels/panel-1/autohide-behavior") == "2" and data.get("/panels/panel-2/autohide-behavior", "0") == "0"
+   and data.get("/plugins/plugin-2/show-labels") == "true",
+   "barre d'état : seul le dock se masque ; noms des fenêtres affichés")
+result, after, data = align("center", "STYLE=floating\nSEARCH=box\nPOSITION=bottom\nAUTOHIDE=on\n")
+ok(data.get("/panels/panel-2/position") == "p=4;x=0;y=0" and data.get("/panels/panel-2/length") == "1"
+   and data.get("/plugins/plugin-40/expand") == "false" and data.get("/panels/panel-2/autohide-behavior") == "2"
+   and data.get("/panels/panel-1/autohide-behavior") == "2" and data.get("/plugins/plugin-2/show-labels") == "false",
+   "retour à la barre flottante : zone de notification en capsule en bas à droite, les deux capsules masquées")
+result, after, data = align("center", "STYLE=classic\nSEARCH=box\nPOSITION=bottom\n")
+ok(data.get("/panels/panel-1/autohide-behavior") == "0", "barre masquée coupée : la barre reste affichée")
+(work / "home-align/.config/winlux/appearance.json").unlink()
 
 # Anciennes couleurs de ~/.config/gtk-3.0/gtk.css retirées, thème du compte réécrit.
 style = account / "gtk.css"
