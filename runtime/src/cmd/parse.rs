@@ -240,7 +240,9 @@ impl Parser {
                             super::parse_number(&arg)
                                 .ok_or_else(|| SyntaxError(format!("{arg} : nombre attendu")))?,
                         ),
-                        "cmdextversion" => Cond::CmdExtVersion(super::parse_number(&arg).unwrap_or(0)),
+                        "cmdextversion" => {
+                            Cond::CmdExtVersion(super::parse_number(&arg).unwrap_or(0))
+                        }
                         "exist" => Cond::Exist(arg),
                         _ => Cond::Defined(arg),
                     };
@@ -458,7 +460,12 @@ impl Parser {
         if self.keyword("for") {
             return self.parse_for();
         }
-        if self.keyword("rem") || self.chars[self.pos..].iter().collect::<String>().eq_ignore_ascii_case("rem") {
+        if self.keyword("rem")
+            || self.chars[self.pos..]
+                .iter()
+                .collect::<String>()
+                .eq_ignore_ascii_case("rem")
+        {
             // Commentaire : jusqu'à la fin de la ligne, opérateurs compris.
             while self.peek().is_some_and(|c| c != '\n') {
                 self.pos += 1;

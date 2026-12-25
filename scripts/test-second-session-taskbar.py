@@ -40,7 +40,7 @@ block = block[:block.index("\nfi\n")]
 ok('winlux-control "align-$alignment"' in block and "TASKBAR_ALIGN" in block,
    "2e session : l'alignement de la barre est appliqué")
 ok(session.index('if test "$primary" != 1 && test -x /usr/bin/winlux-control') >
-   session.index("start panel.log /usr/bin/xfce4-panel"),
+   session.index("start panel.log taskbar"),
    "alignement après le lancement de la barre (xfconf la met à jour en direct)")
 
 # ── 2. État de camille corrigé par winlux-control ───────────────────────────
@@ -127,8 +127,9 @@ with tempfile.TemporaryDirectory() as directory:
 control = (ROOT / "scripts/winlux-control.sh").read_text()
 ok('mine="$run/control-$uid"' in control and 'log="$mine/action.log"' in control
    and 'mkdir "$mine/control.lock"' in control, "winlux-control : message, journal et verrou par compte")
-ok('control_tmp=$(fresh "$run/control.txt")' in control and 'publish "$control_tmp" "$run/control.txt"' in control,
-   "relevé partagé : un compte qui ne peut pas le remplacer n'échoue pas")
+ok('control_tmp=$(fresh "$status_file")' in control and 'publish "$control_tmp" "$status_file"' in control
+   and 'status_file="$mine/control.txt"' in control,
+   "relevé d'état propre au compte (#74), publié sans faire échouer l'action")
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     for sub in ("bin", "root/etc/winlux", "home"):

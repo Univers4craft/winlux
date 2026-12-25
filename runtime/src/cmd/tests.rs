@@ -576,7 +576,9 @@ mod partie5_684 {
     fn analyse_if_for_et_blocs() {
         match parse("if /i \"%x%\"==\"A\" (echo oui) else echo non").unwrap() {
             Node::If {
-                cond: Cond::Compare { op, ignore_case, .. },
+                cond: Cond::Compare {
+                    op, ignore_case, ..
+                },
                 not,
                 otherwise,
                 ..
@@ -587,7 +589,11 @@ mod partie5_684 {
             n => panic!("{n:?}"),
         }
         match parse("if not errorlevel 2 echo petit").unwrap() {
-            Node::If { cond: Cond::ErrorLevel(2), not: true, .. } => {}
+            Node::If {
+                cond: Cond::ErrorLevel(2),
+                not: true,
+                ..
+            } => {}
             n => panic!("{n:?}"),
         }
         match parse("for /f \"tokens=1,2 delims=,\" %a in ('dir /b') do echo %a %b").unwrap() {
@@ -607,12 +613,23 @@ mod partie5_684 {
 
     #[test]
     fn lignes_logiques_et_etiquettes() {
-        let l: Vec<String> = ["echo a^", "b", "if 1==1 (", "  echo x", ")", ":fin x", "::rem"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let l: Vec<String> = [
+            "echo a^",
+            "b",
+            "if 1==1 (",
+            "  echo x",
+            ")",
+            ":fin x",
+            "::rem",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         assert_eq!(logical_line(&l, 0), ("echo ab".to_string(), 2));
-        assert_eq!(logical_line(&l, 2), ("if 1==1 (\n  echo x\n)".to_string(), 5));
+        assert_eq!(
+            logical_line(&l, 2),
+            ("if 1==1 (\n  echo x\n)".to_string(), 5)
+        );
         assert_eq!(label_of(":Fin x"), Some("fin".into()));
         assert_eq!(label_of("::rem"), None);
         assert_eq!(find_label(&l, ":FIN", 6), Some(6));
@@ -621,22 +638,42 @@ mod partie5_684 {
 
     #[test]
     fn modificateurs_de_parametres() {
-        assert_eq!(modify("\"C:\\Program Files\\a.txt\"", ""), "C:\\Program Files\\a.txt");
+        assert_eq!(
+            modify("\"C:\\Program Files\\a.txt\"", ""),
+            "C:\\Program Files\\a.txt"
+        );
         assert_eq!(modify("C:\\dir\\sous\\nom.tar.gz", "d"), "C:");
         assert_eq!(modify("C:\\dir\\sous\\nom.tar.gz", "p"), "\\dir\\sous\\");
         assert_eq!(modify("C:\\dir\\sous\\nom.tar.gz", "nx"), "nom.tar.gz");
-        assert_eq!(modify("C:\\dir\\sous\\nom.tar.gz", "dpn"), "C:\\dir\\sous\\nom.tar");
+        assert_eq!(
+            modify("C:\\dir\\sous\\nom.tar.gz", "dpn"),
+            "C:\\dir\\sous\\nom.tar"
+        );
         assert_eq!(full_windows_path("C:\\a\\..\\b\\.\\c"), "C:\\b\\c");
         let vars = [('f', "C:\\x\\y.txt".to_string()), ('i', "3".to_string())];
-        assert_eq!(substitute("%i %~nf %~nxf %f %%", &vars), "3 y y.txt C:\\x\\y.txt %%");
+        assert_eq!(
+            substitute("%i %~nf %~nxf %f %%", &vars),
+            "3 y y.txt C:\\x\\y.txt %%"
+        );
     }
 
     #[test]
     fn options_for_f() {
         let o = parse_f_options("tokens=2,4* delims=;, skip=1 eol=#").unwrap();
-        assert_eq!((o.tokens.clone(), o.rest, o.skip, o.eol), (vec![2, 4], true, 1, Some('#')));
-        let v = f_tokens("a;b,c;d;e f", &parse_f_options("tokens=2,4* delims=;,").unwrap(), 'a').unwrap();
-        assert_eq!(v, [('a', "b".into()), ('b', "d".into()), ('c', "e f".into())]);
+        assert_eq!(
+            (o.tokens.clone(), o.rest, o.skip, o.eol),
+            (vec![2, 4], true, 1, Some('#'))
+        );
+        let v = f_tokens(
+            "a;b,c;d;e f",
+            &parse_f_options("tokens=2,4* delims=;,").unwrap(),
+            'a',
+        )
+        .unwrap();
+        assert_eq!(
+            v,
+            [('a', "b".into()), ('b', "d".into()), ('c', "e f".into())]
+        );
         let o = parse_f_options("delims=").unwrap();
         assert!(o.delims.is_empty());
         assert!(parse_f_options("pas=1").is_err());
@@ -684,7 +721,11 @@ mod partie5_684 {
     #[test]
     fn echo_actif_affiche_les_commandes_et_setlocal_se_ferme() {
         std::env::remove_var("WINLUX_684_VAR");
-        let (code, out) = lancer("echo", "set WINLUX_684_VAR=1\nsetlocal\nset WINLUX_684_VAR=2\n@echo fin\n", "");
+        let (code, out) = lancer(
+            "echo",
+            "set WINLUX_684_VAR=1\nsetlocal\nset WINLUX_684_VAR=2\n@echo fin\n",
+            "",
+        );
         assert_eq!(code, 0);
         assert!(out.contains(">set WINLUX_684_VAR=1\n"), "{out}");
         assert!(out.ends_with("fin\n") && !out.contains(">@echo"), "{out}");

@@ -421,7 +421,12 @@ pub fn publish_shared(hwnd: usize) {
     if top_level {
         flags |= FLAG_TOP_LEVEL;
     }
-    let tid = window_thread_id(hwnd).unwrap_or_else(|| super::kernel32::get_current_thread_id());
+    // Sans fermeture : clippy 1.101 la juge inutile, mais Rust 1.99 refuse
+    // d'y passer directement une fonction extern "win64" (#1408).
+    let tid = match window_thread_id(hwnd) {
+        Some(tid) => tid,
+        None => super::kernel32::get_current_thread_id(),
+    };
     super::gui_shared::publish(
         hwnd,
         Foreign {
@@ -1714,6 +1719,42 @@ fn cmd_bounds(cmd: &DrawCmd) -> Option<Rect> {
             Rect::from_size(*x, *y, w.max(1), h.max(1))
         }
     })
+}
+
+/// Retire de `content` les commandes antérieures à `new_start` qu'une
+/// commande opaque ajoutée depuis (image copiée, rectangle plein) recouvre
+/// entièrement : rejouées, elles seraient aussitôt repeintes. Qt (OBS
+/// Studio) recopie sa zone modifiée à chaque image par GetDC + BitBlt ;
+/// sans ce tri, la liste gardait chaque image des vumètres et la mémoire
+/// grossissait d'environ 4 Mo par seconde (#912).
+pub fn prune_covered(content: &mut Vec<DrawCmd>, new_start: usize) {
+    let new_start = new_start.min(content.len());
+    let covers: Vec<Rect> = content[new_start..]
+        .iter()
+        .filter_map(|c| match c {
+            DrawCmd::Bitmap {
+                rect,
+                rop: RasterOp::Copy,
+                ..
+            }
+            | DrawCmd::FillRect { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .filter(|r| r.right > r.left && r.bottom > r.top)
+        .collect();
+    if covers.is_empty() || new_start == 0 {
+        return;
+    }
+    let inside = |b: &Rect, r: &Rect| {
+        b.left >= r.left && b.top >= r.top && b.right <= r.right && b.bottom <= r.bottom
+    };
+    let mut index = 0;
+    content.retain(|c| {
+        let keep = index >= new_start
+            || !cmd_bounds(c).is_some_and(|b| covers.iter().any(|r| inside(&b, r)));
+        index += 1;
+        keep
+    });
 }
 
 /// Applique une zone de découpage à une commande : les remplissages et
@@ -3617,6 +3658,12 @@ pub trait GuiBackend: Send {
     /// Marque une fenêtre X où une chaîne d'échange Direct3D présente (#1374).
     fn mark_direct3d(&mut self, _xid: u64) {}
     fn show_window(&mut self, _hwnd: usize, _show: bool) {}
+    /// Fenêtre de premier niveau posée hors du gestionnaire de fenêtres
+    /// (menu, bulle : override-redirect) : il ne la réduit pas avec sa
+    /// propriétaire, c'est à nous de la cacher (#3438).
+    fn is_unmanaged(&self, _hwnd: usize) -> bool {
+        false
+    }
     fn set_title(&mut self, _hwnd: usize, _title: &str) {}
     /// Icône de la fenêtre au format _NET_WM_ICON (largeur, hauteur, pixels
     /// ARGB, une ou plusieurs tailles) ; vide : rien à publier (#2836).
@@ -3681,7 +3728,7 @@ pub trait GuiBackend: Send {
         None
     }
     /// Cadre que le gestionnaire poserait sur une fenêtre de premier niveau
-    /// du genre `kind` (FRAME_BORDER, FRAME_NORMAL, FRAME_TOOL, FRAME_FIXED), en pixels
+    /// du genre `kind` (FRAME_BORDER, FRAME_NORMAL, FRAME_TOOL, FRAME_FIXED, FRAME_TOOL_FIXED), en pixels
     /// logiques : AdjustWindowRectEx en a besoin avant que la fenêtre
     /// existe (#3016). None : pas de gestionnaire, donc pas de cadre.
     fn frame_for_kind(&mut self, _kind: u8) -> Option<[i32; 4]> {
@@ -3820,6 +3867,15 @@ fn build_backend() -> Box<dyn GuiBackend> {
     let force_headless = std::env::var("WINLUX_GUI")
         .map(|v| v == "headless")
         .unwrap_or(false);
+    // Tests unitaires : toujours sans affichage, comme en CI, même lancés
+    // depuis une session graphique. Avec le vrai gestionnaire, le cadre
+    // simulé (TEST_FRAME) était ignoré et les mesures dépendaient du bureau
+    // (#3145 : 350 au lieu de 354) ; des fenêtres s'ouvraient aussi à l'écran.
+    // WINLUX_TEST_X11=1 garde le backend X11 pour un essai à la main.
+    #[cfg(test)]
+    if std::env::var_os("WINLUX_TEST_X11").is_none() {
+        return Box::new(HeadlessBackend);
+    }
     if !force_headless && std::env::var_os("DISPLAY").is_some() {
         if let Some(b) = crate::dlls::gui_x11::X11Backend::connect() {
             crate::trace!("backend graphique : X11");
@@ -4310,7 +4366,8 @@ pub fn pump_backend() {
             }
         })
         .collect();
-    for (e, promoted) in events {
+    for (mut e, promoted) in events {
+        through_transparent_control(&mut e);
         if e.message == WM_HOTKEY && e.hwnd == 0 {
             hotkey_pressed(e.lparam as u32, e.wparam as u32);
             continue;
@@ -4417,6 +4474,38 @@ pub fn pump_backend() {
 
 const SIZE_MINIMIZED: usize = 1;
 
+/// Message souris de la zone client (coordonnées clientes) : de WM_MOUSEMOVE
+/// à WM_XBUTTONDBLCLK, sans les molettes qui sont en coordonnées écran.
+fn is_client_mouse_message(message: u32) -> bool {
+    (0x0200..=0x020D).contains(&message) && message != 0x020A
+}
+
+/// Un message souris posé sur un contrôle que la souris traverse (statique
+/// sans SS_NOTIFY, cadre de groupe) va au parent, en coordonnées du parent,
+/// comme sous Windows (HTTRANSPARENT, #1049). La fenêtre qui a la capture
+/// garde ses messages.
+fn through_transparent_control(e: &mut PendingEvent) {
+    if !is_client_mouse_message(e.message) || e.hwnd == get_capture() {
+        return;
+    }
+    let mut hops = 0;
+    while hops < 8 && super::controls::passes_mouse_to_parent(e.hwnd) {
+        let parent = window_parent(e.hwnd).unwrap_or(0);
+        if parent == 0 {
+            return;
+        }
+        let (Some((cx, cy)), Some((px, py))) = (content_origin(e.hwnd), content_origin(parent))
+        else {
+            return;
+        };
+        let x = e.lparam as u32 as u16 as i16 as i32 + cx - px;
+        let y = (e.lparam as u32 >> 16) as u16 as i16 as i32 + cy - py;
+        e.lparam = ((y as u16 as isize) << 16) | (x as u16 as isize);
+        e.hwnd = parent;
+        hops += 1;
+    }
+}
+
 /// Événements SetWinEventHook d'un changement de géométrie venu du
 /// gestionnaire de fenêtres (fenêtres de premier niveau) : déplacement ou
 /// taille (EVENT_OBJECT_LOCATIONCHANGE), début et fin de réduction
@@ -4435,17 +4524,91 @@ fn geometry_win_events(hwnd: usize, size_kind: Option<usize>) {
             minimized.push(hwnd);
             drop(minimized);
             w::notify_win_event(w::EVENT_SYSTEM_MINIMIZESTART, hwnd);
+            hide_owned_with_owner(hwnd);
             return;
         }
         if was && !now {
             minimized.retain(|&h| h != hwnd);
             drop(minimized);
             w::notify_win_event(w::EVENT_SYSTEM_MINIMIZEEND, hwnd);
+            show_owned_with_owner(hwnd);
             // Restaurée : tout est à redessiner, comme sous Windows.
             request_paint(hwnd);
         }
     }
     w::notify_win_event(w::EVENT_OBJECT_LOCATIONCHANGE, hwnd);
+}
+
+/// Fenêtres possédées cachées avec leur propriétaire réduite : (propriétaire,
+/// possédée), pour les rendre à la restauration (#3438).
+static HIDDEN_WITH_OWNER: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+
+/// Fenêtres de premier niveau visibles possédées par `owner` et posées hors
+/// du gestionnaire de fenêtres (`unmanaged`).
+fn owned_unmanaged(owner: usize, unmanaged: &dyn Fn(usize) -> bool) -> Vec<usize> {
+    const WS_CHILD: u32 = 0x4000_0000;
+    let candidates: Vec<usize> = lock(windows())
+        .iter()
+        .filter(|(&h, w)| h != owner && w.parent == owner && w.visible && w.style & WS_CHILD == 0)
+        .map(|(&h, _)| h)
+        .collect();
+    candidates.into_iter().filter(|&h| unmanaged(h)).collect()
+}
+
+/// Learn, Window Features › Owned Windows : « When an owner window is
+/// minimized, the system automatically hides the associated owned windows
+/// [...] the system sends the WM_SHOWWINDOW message to the owned windows
+/// before hiding or showing them. » Le gestionnaire réduit lui-même les
+/// fenêtres possédées qu'il gère (WM_TRANSIENT_FOR) ; restent celles posées
+/// hors gestionnaire, comme la bulle « Restaurer les pages ? » de Chromium,
+/// qui restait seule sur le bureau (#3438). Leur WS_VISIBLE est gardé : le
+/// programme les retrouve telles qu'il les a laissées.
+fn hide_owned_with_owner(owner: usize) {
+    let mut owned = Vec::new();
+    {
+        let candidates = owned_unmanaged(owner, &|_| true);
+        with_backend(|b| {
+            owned = candidates
+                .into_iter()
+                .filter(|&h| b.is_unmanaged(h))
+                .collect()
+        });
+    }
+    hide_owned_list(owner, &owned);
+}
+
+fn hide_owned_list(owner: usize, owned: &[usize]) {
+    const SW_PARENTCLOSING: isize = 1;
+    for &h in owned {
+        unsafe { crate::dlls::user32::send_message_w(h, WM_SHOWWINDOW, 0, SW_PARENTCLOSING) };
+        with_backend(|b| b.show_window(h, false));
+        lock(&HIDDEN_WITH_OWNER).push((owner, h));
+    }
+}
+
+/// Restaurée : les fenêtres cachées avec elle reviennent, si le programme
+/// ne les a ni détruites ni cachées entre-temps.
+fn show_owned_with_owner(owner: usize) -> Vec<usize> {
+    const SW_PARENTOPENING: isize = 3;
+    let mut back = Vec::new();
+    lock(&HIDDEN_WITH_OWNER).retain(|&(o, h)| {
+        if o == owner {
+            back.push(h);
+            false
+        } else {
+            true
+        }
+    });
+    back.retain(|&h| {
+        lock(windows())
+            .get(&h)
+            .is_some_and(|w| w.visible && w.parent == owner)
+    });
+    for &h in &back {
+        with_backend(|b| b.show_window(h, true));
+        unsafe { crate::dlls::user32::send_message_w(h, WM_SHOWWINDOW, 1, SW_PARENTOPENING) };
+    }
+    back
 }
 
 // ---------- Raccourcis globaux (RegisterHotKey) ----------
@@ -4695,8 +4858,10 @@ pub const FRAME_TOOL: u8 = 3;
 /// (barre de titre sans WS_THICKFRAME ni WS_MAXIMIZEBOX, #3011) : le
 /// gestionnaire ne lui pose pas de poignée, son bas est plus fin (#3222).
 pub const FRAME_FIXED: u8 = 4;
-/// Palette (fenêtre outil) sans WS_THICKFRAME : barre de titre d'outil et,
-/// comme FRAME_FIXED, pas de poignée en bas.
+/// Fenêtre outil que l'utilisateur ne peut pas redimensionner (palette
+/// WS_CAPTION | WS_SYSMENU sans WS_THICKFRAME) : barre de titre d'outil et,
+/// comme FRAME_FIXED, pas de poignée en bas. Mesurée comme FRAME_TOOL, elle
+/// recevait 4 pixels de trop (#2984).
 pub const FRAME_TOOL_FIXED: u8 = 5;
 
 /// Fenêtres en cours de destruction : encore dans la table (IsWindow,
@@ -4708,6 +4873,13 @@ fn destroying() -> &'static Mutex<HashSet<usize>> {
 }
 
 pub fn destroy_window(hwnd: usize) -> bool {
+    // HWND nulle : aucune fenêtre, échec comme sous Windows. Les fenêtres de
+    // premier niveau ont 0 pour parent : sans ce garde, toutes étaient
+    // détruites comme ses « enfants » (assistant NSIS de X-Moto et 0 A.D.
+    // fermé avant d'apparaître, #1155).
+    if hwnd == 0 {
+        return false;
+    }
     // La fenêtre reste dans la table pendant WM_DESTROY et WM_NCDESTROY :
     // WinForms y compare le fil de la fenêtre au fil appelant (#1079).
     let (wnd_proc, owner) = {
@@ -5401,6 +5573,41 @@ pub fn flush_paint_over(hwnd: usize) {
 
 // ---------- File : prise / dépôt ----------
 
+/// Contrôles frères peints dans l'ordre de création, comme Windows : un
+/// contrôle qui en recouvre un autre créé avant lui reste visible (fond
+/// blanc, icône puis texte des boîtes de Rufus, #613). Si un frère créé
+/// avant `m.hwnd` a aussi un WM_PAINT en file, c'est lui qui sort, et `m`
+/// prend sa place dans la file. Les deux verrous ne sont jamais tenus
+/// ensemble.
+fn earliest_sibling_paint(q: &Queue, m: Msg) -> Msg {
+    let earlier: Vec<usize> = {
+        let map = lock(windows());
+        let Some(parent) = map.get(&m.hwnd).filter(|w| is_child(w)).map(|w| w.parent) else {
+            return m;
+        };
+        map.iter()
+            .filter(|(h, w)| **h < m.hwnd && is_child(w) && w.parent == parent)
+            .map(|(h, _)| *h)
+            .collect()
+    };
+    if earlier.is_empty() {
+        return m;
+    }
+    let mut items = lock(&q.items);
+    let first = items
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| {
+            o.message == WM_PAINT && o.l_private == SYSTEM_PAINT && earlier.contains(&o.hwnd)
+        })
+        .min_by_key(|(_, o)| o.hwnd)
+        .map(|(i, _)| i);
+    match first {
+        Some(i) => std::mem::replace(&mut items[i], m),
+        None => m,
+    }
+}
+
 /// Retire et renvoie le premier message correspondant au filtre.
 pub fn take_message(q: &Queue, hwnd: usize, min: u32, max: u32) -> Option<Msg> {
     let taken = loop {
@@ -5408,6 +5615,11 @@ pub fn take_message(q: &Queue, hwnd: usize, min: u32, max: u32) -> Option<Msg> {
             let mut items = lock(&q.items);
             let idx = next_index(&items, hwnd, min, max)?;
             items.remove(idx)?
+        };
+        let m = if m.message == WM_PAINT && m.l_private == SYSTEM_PAINT && hwnd == 0 {
+            earliest_sibling_paint(q, m)
+        } else {
+            m
         };
         // Un WM_PAINT dont la fenêtre a déjà été peinte entre-temps (BeginPaint
         // via UpdateWindow, ValidateRect) n'existe plus sous Windows : le
@@ -5453,12 +5665,25 @@ pub fn pending_paint(hwnd: usize, min: u32, max: u32) -> Option<Msg> {
     let tid = std::thread::current().id();
     let map = lock(windows());
     let order = lock(z_order());
-    let candidates = order.iter().copied().chain(map.keys().copied());
-    let target = candidates.filter(|h| hwnd == 0 || *h == hwnd).find(|h| {
-        map.get(h).is_some_and(|w| {
-            w.owner == tid && w.visible && w.needs_paint && !w.paint_queued && !w.client_is_empty()
-        })
-    })?;
+    let due = |h: &usize| {
+        (hwnd == 0 || *h == hwnd)
+            && map.get(h).is_some_and(|w| {
+                w.owner == tid
+                    && w.visible
+                    && w.needs_paint
+                    && !w.paint_queued
+                    && !w.client_is_empty()
+            })
+    };
+    // Fenêtres de premier niveau dans l'ordre Z, puis les autres dans
+    // l'ordre de création, comme Windows peint les contrôles frères : un
+    // contrôle qui en recouvre un autre créé avant lui reste visible
+    // (fond blanc, icône puis texte des boîtes de Rufus, #613).
+    let target = order
+        .iter()
+        .copied()
+        .find(|h| due(h))
+        .or_else(|| map.keys().copied().filter(|h| due(h)).min())?;
     Some(Msg::new(target, WM_PAINT, 0, 0))
 }
 
@@ -5582,6 +5807,12 @@ fn top_level_window(hwnd: usize) -> usize {
 pub fn def_window_proc(hwnd: usize, message: u32, wparam: usize, lparam: isize) -> isize {
     crate::dlls::pointer::on_default(message);
     match message {
+        // WM_WINDOWPOSCHANGING : la taille demandée est soumise aux bornes
+        // que la fenêtre donne dans WM_GETMINMAXINFO (#1093).
+        0x0046 => {
+            unsafe { crate::dlls::user32::window_pos_changing_default(hwnd, lparam) };
+            0
+        }
         // WM_WINDOWPOSCHANGED : WM_MOVE et WM_SIZE du SetWindowPos en cours
         // (#2044).
         0x0047 => {
@@ -7481,6 +7712,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn detruire_la_hwnd_nulle_ne_touche_a_rien() {
+        let hwnd = fenetre_de_test();
+        assert!(!destroy_window(0));
+        assert!(is_window(hwnd), "une fenêtre de premier niveau survit");
+        assert!(destroy_window(hwnd));
+    }
+
+    #[test]
     fn detruire_une_fenetre_libere_capture_et_messages() {
         let hwnd = fenetre_de_test();
         let q = current_queue();
@@ -7569,6 +7808,33 @@ pub(crate) mod tests {
         destroy_window(hwnd);
     }
 
+    /// #613 : des contrôles frères sont peints dans l'ordre de création,
+    /// quel que soit l'ordre de leurs invalidations.
+    #[test]
+    fn freres_peints_dans_l_ordre_de_creation() {
+        let parent = fenetre_de_test();
+        let enfants: Vec<usize> = (0..6).map(|_| fenetre_de_test()).collect();
+        for &e in &enfants {
+            set_window_parent(e, parent);
+            set_window_style(e, 0x5000_0000); // WS_CHILD | WS_VISIBLE
+        }
+        let q = current_queue();
+        for &e in enfants.iter().rev() {
+            request_paint(e);
+        }
+        let mut vus = Vec::new();
+        while let Some(m) = take_message(&q, 0, WM_PAINT, WM_PAINT) {
+            if enfants.contains(&m.hwnd) {
+                vus.push(m.hwnd);
+            }
+            validate_window(m.hwnd);
+        }
+        assert_eq!(vus, enfants);
+        for h in enfants.into_iter().chain([parent]) {
+            destroy_window(h);
+        }
+    }
+
     #[test]
     fn pas_de_wm_paint_pour_une_zone_client_vide() {
         let hwnd = fenetre_de_test();
@@ -7603,6 +7869,43 @@ pub(crate) mod tests {
             destroy_window(h);
         }
         activate_top_for_focus(0);
+    }
+
+    /// #3438 : réduite, la propriétaire emporte ses fenêtres possédées hors
+    /// gestionnaire ; restaurée, elle les rend, sauf celle que le programme a
+    /// cachée entre-temps. Une fenêtre gérée, un enfant ou une fenêtre d'une
+    /// autre propriétaire ne bougent pas.
+    #[test]
+    fn possedees_hors_gestionnaire_cachees_avec_leur_proprietaire_3438() {
+        let principale = fenetre_de_test();
+        let bulle = fenetre_de_test();
+        let bulle2 = fenetre_de_test();
+        let geree = fenetre_de_test();
+        let enfant = fenetre_de_test();
+        let autre = fenetre_de_test();
+        for h in [bulle, bulle2, geree, enfant] {
+            set_window_parent(h, principale);
+        }
+        set_window_style(enfant, 0x4000_0000); // WS_CHILD
+        set_window_parent(autre, geree);
+        let hors = [bulle, bulle2, autre];
+        let unmanaged = |h: usize| hors.contains(&h);
+        let mut cachees = owned_unmanaged(principale, &unmanaged);
+        cachees.sort();
+        let mut attendu = vec![bulle, bulle2];
+        attendu.sort();
+        assert_eq!(cachees, attendu);
+        hide_owned_list(principale, &cachees);
+        assert!(is_window_visible(bulle), "WS_VISIBLE gardé");
+        lock(windows()).get_mut(&bulle2).unwrap().visible = false; // cachée par le programme
+        assert_eq!(show_owned_with_owner(principale), vec![bulle]);
+        assert!(
+            show_owned_with_owner(principale).is_empty(),
+            "rendues une seule fois"
+        );
+        for h in [autre, enfant, geree, bulle2, bulle, principale] {
+            destroy_window(h);
+        }
     }
 
     #[test]
@@ -8171,5 +8474,70 @@ mod tests_survol {
         }];
         assert!(hover_tick(&mut list, (0, 0), t0 + Duration::from_secs(1), over).is_empty());
         assert!(list.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod prune_covered_tests {
+    use super::*;
+
+    fn image(l: i32, t: i32, r: i32, b: i32) -> DrawCmd {
+        DrawCmd::Bitmap {
+            rect: Rect {
+                left: l,
+                top: t,
+                right: r,
+                bottom: b,
+            },
+            pixels: vec![0; ((r - l) * (b - t)) as usize],
+            rop: RasterOp::Copy,
+        }
+    }
+
+    #[test]
+    fn a_repainted_area_keeps_only_its_last_image() {
+        let mut content = vec![image(0, 0, 100, 100)];
+        for _ in 0..1000 {
+            let start = content.len();
+            content.push(image(10, 10, 40, 40));
+            prune_covered(&mut content, start);
+        }
+        // Le fond entier, puis la dernière image de la zone repeinte.
+        assert_eq!(content.len(), 2);
+    }
+
+    #[test]
+    fn partly_covered_and_non_opaque_commands_stay() {
+        let mut content = vec![
+            image(0, 0, 50, 50),
+            DrawCmd::Bitmap {
+                rect: Rect {
+                    left: 5,
+                    top: 5,
+                    right: 10,
+                    bottom: 10,
+                },
+                pixels: vec![0; 25],
+                rop: RasterOp::Xor,
+            },
+        ];
+        let start = content.len();
+        content.push(image(0, 0, 30, 30));
+        prune_covered(&mut content, start);
+        // Le XOR (5..10) est sous l'image : retiré ; le fond 50×50 déborde : gardé.
+        assert_eq!(content.len(), 2);
+        let start = content.len();
+        content.push(DrawCmd::Bitmap {
+            rect: Rect {
+                left: 0,
+                top: 0,
+                right: 60,
+                bottom: 60,
+            },
+            pixels: vec![0; 3600],
+            rop: RasterOp::Xor,
+        });
+        prune_covered(&mut content, start);
+        assert_eq!(content.len(), 3);
     }
 }
