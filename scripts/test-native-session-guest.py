@@ -684,8 +684,21 @@ def update_from_previous_release():
     if not bench.is_dir(): return False
     manifest = dict(line.split("=", 1) for line in (bench / "winlux-update-manifest.txt").read_text().splitlines())
     previous = run("dpkg-deb", "-f", str(bench / "previous.deb"), "Version").strip()
-    run("apt-get", "--no-remove", "-y", "--allow-downgrades", "-o", "Dpkg::Options::=--force-confold",
-        "install", str(bench / "previous.deb"), timeout=600)
+    try:
+        run("apt-get", "--no-remove", "-y", "--allow-downgrades", "-o", "Dpkg::Options::=--force-confold",
+            "install", str(bench / "previous.deb"), timeout=600)
+    except subprocess.CalledProcessError as error:
+        # A release published before the XFCE exit (#799) still depends on
+        # xfdesktop4, xfce4-panel and the like, which this image no longer
+        # ships and the offline bench cannot fetch (#1421). Install it with
+        # those dependencies unmet: the update below replaces it with the new
+        # package, which no longer needs them, and APT must then be consistent.
+        output = error.output or ""
+        print(output[-3000:], flush=True)
+        depends = run("dpkg-deb", "-f", str(bench / "previous.deb"), "Depends")
+        if "xfdesktop4" not in depends: raise
+        print(f"v{previous} depends on XFCE packages this image no longer has: installed with dpkg --force-depends", flush=True)
+        run("dpkg", "--force-depends", "--force-confold", "-i", str(bench / "previous.deb"), timeout=600)
     assert run("dpkg-query", "-W", "-f=${Version}", "winlux-desktop").strip() == previous
     assert Path("/usr/share/winlux/version").read_text().strip() == "v" + previous
     # Les adresses GitHub que lit l'outil publié pointent vers les fichiers
