@@ -976,6 +976,13 @@ def main():
                         print("Version " + data["version"] + " écartée après un échec : installation manuelle seulement")
                         phase("idle", 100, "Recherche terminée")
                         return 0
+                    # Téléchargements d'autres versions (ratés, tronqués,
+                    # empreinte fausse) : jamais repris, ils restaient pour
+                    # toujours dans le cache (#1337). Retirés avant le calcul
+                    # de la place libre.
+                    for stale in cache.glob("download-*.part"):
+                        if stale.name != f"download-{data['sha256']}.part" and stale.is_file() and not stale.is_symlink():
+                            stale.unlink(missing_ok=True)
                     required = int(data["download_bytes"]) * 2 + int(data["unpacked_kib"]) * 2048 + 256 * 1024 * 1024
                     for location in (STATE, cache, Path("/")):
                         available = shutil.disk_usage(location).free
