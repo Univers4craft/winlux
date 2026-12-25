@@ -2066,8 +2066,17 @@ mod tests {
 
         // Adresse préférée fixe et inhabituelle : l'image y est projetée,
         // puis la section, annoncée au-delà de la fin du fichier, est refusée.
-        let base = 0x7e5a_0000_0000usize;
-        assert!(adresse_libre(base));
+        // Sous AddressSanitizer, son allocateur occupe déjà le haut de
+        // l'espace : on prend la première adresse candidate encore libre.
+        let base = [
+            0x7e5a_0000_0000usize,
+            0x5e5a_0000_0000,
+            0x3e5a_0000_0000,
+            0x2e5a_0000_0000,
+        ]
+        .into_iter()
+        .find(|&b| adresse_libre(b))
+        .expect("aucune adresse candidate libre");
         let mut f = pe_de_test(base as u64, &[]);
         let sec = 0x44 + 20 + 0xf0;
         put32(&mut f, sec + 20, 0x10_0000);
