@@ -64,7 +64,11 @@ pub fn logical_line(lines: &[String], start: usize) -> (String, usize) {
         i += 1;
         let trailing = line.len() - line.trim_end_matches('^').len();
         let continued = trailing % 2 == 1;
-        let piece = if continued { &line[..line.len() - 1] } else { line.as_str() };
+        let piece = if continued {
+            &line[..line.len() - 1]
+        } else {
+            line.as_str()
+        };
         out.push_str(piece);
         if continued {
             continue;
@@ -121,7 +125,9 @@ pub fn label_of(line: &str) -> Option<String> {
         return None;
     }
     let end = name
-        .find(|c: char| c.is_whitespace() || matches!(c, '+' | ':' | ',' | ';' | '=' | '&' | '|' | '<' | '>'))
+        .find(|c: char| {
+            c.is_whitespace() || matches!(c, '+' | ':' | ',' | ';' | '=' | '&' | '|' | '<' | '>')
+        })
         .unwrap_or(name.len());
     Some(name[..end].to_ascii_lowercase())
 }
@@ -188,7 +194,12 @@ pub fn modify(value: &str, mods: &str) -> String {
         parts.push(meta.as_ref().map(time_of).unwrap_or_default());
     }
     if mods.contains('z') {
-        parts.push(meta.as_ref().filter(|m| m.is_file()).map(|m| m.len().to_string()).unwrap_or_default());
+        parts.push(
+            meta.as_ref()
+                .filter(|m| m.is_file())
+                .map(|m| m.len().to_string())
+                .unwrap_or_default(),
+        );
     }
     if wants_path {
         let only_f = mods.contains('f') && !mods.chars().any(|c| "dpnx".contains(c));
@@ -254,7 +265,8 @@ fn time_of(meta: &std::fs::Metadata) -> String {
 /// Chemin Windows complet d'un nom (relatif au dossier courant).
 pub fn full_windows_path(value: &str) -> String {
     let v = value.replace('/', "\\");
-    let absolute = v.starts_with("\\\\") || (v.len() >= 3 && v.as_bytes()[1] == b':' && v.as_bytes()[2] == b'\\');
+    let absolute = v.starts_with("\\\\")
+        || (v.len() >= 3 && v.as_bytes()[1] == b':' && v.as_bytes()[2] == b'\\');
     let joined = if absolute {
         v
     } else if value.starts_with('/') {
@@ -375,7 +387,11 @@ fn matching(dir: &Path, pattern: &str, want_dirs: bool) -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.file_type().map(|t| t.is_dir() == want_dirs).unwrap_or(false))
+        .filter(|e| {
+            e.file_type()
+                .map(|t| t.is_dir() == want_dirs)
+                .unwrap_or(false)
+        })
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| !n.starts_with('.') && wildcard_match(pattern, n))
         .collect();
@@ -390,7 +406,11 @@ fn glob_word(word: &str, want_dirs: bool) -> Vec<String> {
         Some(i) => (&w[..=i], &w[i + 1..]),
         None => ("", w),
     };
-    let dir: PathBuf = if prefix.is_empty() { PathBuf::from(".") } else { host(prefix) };
+    let dir: PathBuf = if prefix.is_empty() {
+        PathBuf::from(".")
+    } else {
+        host(prefix)
+    };
     matching(&dir, pattern, want_dirs)
         .into_iter()
         .map(|n| format!("{prefix}{n}"))
@@ -430,7 +450,9 @@ pub fn parse_f_options(opts: &str) -> Result<FOptions, String> {
             rest = chars.as_str().trim_start();
         } else if lower.starts_with("skip=") {
             let digits: String = rest[5..].chars().take_while(char::is_ascii_digit).collect();
-            o.skip = digits.parse().map_err(|_| "skip= : nombre attendu".to_string())?;
+            o.skip = digits
+                .parse()
+                .map_err(|_| "skip= : nombre attendu".to_string())?;
             rest = rest[5 + digits.len()..].trim_start();
         } else if lower.starts_with("delims=") {
             // `delims=` va jusqu'à la fin, sauf une autre option après un
@@ -445,7 +467,10 @@ pub fn parse_f_options(opts: &str) -> Result<FOptions, String> {
             o.delims = after[..end].chars().collect();
             rest = after[end..].trim_start();
         } else if lower.starts_with("tokens=") {
-            let spec: String = rest[7..].chars().take_while(|c| !c.is_whitespace()).collect();
+            let spec: String = rest[7..]
+                .chars()
+                .take_while(|c| !c.is_whitespace())
+                .collect();
             rest = rest[7 + spec.len()..].trim_start();
             let mut list = Vec::new();
             let mut star = false;
@@ -461,7 +486,10 @@ pub fn parse_f_options(opts: &str) -> Result<FOptions, String> {
                 }
                 match part.split_once('-') {
                     Some((a, b)) => {
-                        let (a, b): (usize, usize) = (a.parse().map_err(|_| "tokens=".to_string())?, b.parse().map_err(|_| "tokens=".to_string())?);
+                        let (a, b): (usize, usize) = (
+                            a.parse().map_err(|_| "tokens=".to_string())?,
+                            b.parse().map_err(|_| "tokens=".to_string())?,
+                        );
                         list.extend(a..=b);
                     }
                     None => list.push(part.parse().map_err(|_| "tokens=".to_string())?),
@@ -541,7 +569,12 @@ pub fn f_source(set: &str, usebackq: bool) -> FSource {
     if t.len() >= 2 && t.starts_with(cmd) && t.ends_with(cmd) {
         return FSource::Command(t[1..t.len() - 1].to_string());
     }
-    FSource::Files(set_words(t).into_iter().map(|w| w.trim_matches('"').to_string()).collect())
+    FSource::Files(
+        set_words(t)
+            .into_iter()
+            .map(|w| w.trim_matches('"').to_string())
+            .collect(),
+    )
 }
 
 /// Assignations de chaque tour d'une boucle `for` sans `/f`.
@@ -552,12 +585,24 @@ pub fn simple_items(f: &ForLoop) -> Result<Vec<Vec<(char, String)>>, String> {
     Ok(match f.kind.as_str() {
         "" => words
             .iter()
-            .flat_map(|w| if has_wild(w) { glob_word(w, false) } else { vec![w.clone()] })
+            .flat_map(|w| {
+                if has_wild(w) {
+                    glob_word(w, false)
+                } else {
+                    vec![w.clone()]
+                }
+            })
             .map(one)
             .collect(),
         "d" => words
             .iter()
-            .flat_map(|w| if has_wild(w) { glob_word(w, true) } else { vec![w.clone()] })
+            .flat_map(|w| {
+                if has_wild(w) {
+                    glob_word(w, true)
+                } else {
+                    vec![w.clone()]
+                }
+            })
             .map(one)
             .collect(),
         "l" => {
@@ -572,7 +617,10 @@ pub fn simple_items(f: &ForLoop) -> Result<Vec<Vec<(char, String)>>, String> {
             );
             let mut out = Vec::new();
             let mut i = start;
-            while step != 0 && ((step > 0 && i <= end) || (step < 0 && i >= end)) && out.len() < 1_000_000 {
+            while step != 0
+                && ((step > 0 && i <= end) || (step < 0 && i >= end))
+                && out.len() < 1_000_000
+            {
                 out.push(one(i.to_string()));
                 i += step;
             }
