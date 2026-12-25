@@ -364,6 +364,12 @@ Gtk.main()
                        env=env, capture_output=True, timeout=20)
         current = wait(lambda s: not s["tray_arrow"] and s["tray_shown"] == 1)
         ok(not current.get("tray_arrow") and current.get("tray_shown") == 1, "ressortie : de nouveau dans la barre")
+        spawn([sys.executable, "-c", ICON, "nm-applet"])
+        current = wait(lambda s: s["tray"] == 2)
+        time.sleep(1.0)
+        current = wait(lambda s: s["tray"] == 2)
+        ok(current.get("tray") == 2 and current.get("tray_shown") == 1 and not current.get("tray_arrow"),
+           f"nm-applet accueilli mais jamais montré, sans flèche : il doublait l'icône réseau (#1158) ({current.get('tray_shown')})")
 
         time.sleep(2.0)
         stat = Path(f"/proc/{taskbar.pid}/stat")
