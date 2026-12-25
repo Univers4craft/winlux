@@ -25,7 +25,11 @@ pub extern "win64" fn set_error_mode(mode: u32) -> u32 {
         .unwrap()
 }
 pub extern "win64" fn get_thread_error_mode() -> u32 {
-    THREAD_ERROR_MODE.with(|value| value.get().unwrap_or_else(|| get_error_mode()))
+    // Sans fermeture, comme dans gui.rs (#1408).
+    THREAD_ERROR_MODE.with(|value| match value.get() {
+        Some(mode) => mode,
+        None => get_error_mode(),
+    })
 }
 pub unsafe extern "win64" fn set_thread_error_mode(mode: u32, previous: *mut u32) -> i32 {
     if mode & !(1 | 2 | 0x8000) != 0 {
@@ -1242,6 +1246,20 @@ pub unsafe extern "win64" fn app_policy_get_thread_initialization_type(
     0
 }
 
+/// `AppPolicyGetWindowingModel` (appmodel.h, Learn) : un programme de
+/// bureau non empaqueté a le modèle `AppPolicyWindowingModel_ClassicDesktop`
+/// (2). Jeton ou pointeur nul : ERROR_INVALID_PARAMETER (Forgejo #38).
+pub unsafe extern "win64" fn app_policy_get_windowing_model(
+    process_token: usize,
+    policy: *mut u32,
+) -> u32 {
+    if process_token == 0 || policy.is_null() {
+        return 87;
+    }
+    *policy = 2;
+    0
+}
+
 /// `GetCurrentPackageId` : structure PACKAGE_ID (48 octets en 64 bits)
 /// suivie de ses chaînes, dans le même tampon.
 pub unsafe extern "win64" fn get_current_package_id(len: *mut u32, buf: *mut u8) -> u32 {
@@ -1776,6 +1794,7 @@ pub fn exports() -> crate::dlls::Exports {
         "LocalAlloc" => fn local_alloc, "LocalReAlloc" => fn local_realloc, "LocalLock" => fn local_lock,
         "LocalUnlock" => fn local_unlock, "LocalSize" => fn local_size,
         "AppPolicyGetThreadInitializationType" => fn app_policy_get_thread_initialization_type,
+        "AppPolicyGetWindowingModel" => fn app_policy_get_windowing_model,
         "GetCurrentPackageId" => fn get_current_package_id,
         "GetCurrentPackageFullName" => fn get_current_package_full_name,
         "GetCurrentPackageFamilyName" => fn get_current_package_family_name,

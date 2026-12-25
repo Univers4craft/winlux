@@ -527,6 +527,18 @@ pub unsafe extern "win64" fn get_binary_type_w(path: *const u16, kind: *mut u32)
     }
 }
 
+/// Version ANSI de GetBinaryTypeW.
+pub unsafe extern "win64" fn get_binary_type_a(path: *const u8, kind: *mut u32) -> i32 {
+    if path.is_null() || kind.is_null() {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    let w: Vec<u16> = cstr(path)
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    get_binary_type_w(w.as_ptr(), kind)
+}
+
 // ---------------------------------------------------------------------
 // Variantes « Transacted » : les transactions de ktmw32 n'ont pas
 // d'isolation (voir MoveFileTransactedW, #1475) ; l'opération est faite
@@ -2052,6 +2064,7 @@ pub fn exports() -> Exports {
         "OpenFile" => fn open_file,
         "CreateFile2" => fn create_file_2,
         "GetBinaryTypeW" => fn get_binary_type_w,
+        "GetBinaryTypeA" => fn get_binary_type_a,
         "CopyFileTransactedW" => fn copy_file_transacted_w,
         "CreateDirectoryTransactedW" => fn create_directory_transacted_w,
         "CreateFileTransactedW" => fn create_file_transacted_w,
@@ -2077,6 +2090,8 @@ pub fn exports() -> Exports {
         // Rufus la cherche par GetProcAddress au démarrage (#1059).
         "DefineDosDeviceA" => fn not_supported,
         "DeleteVolumeMountPointW" => fn access_denied,
+        // Rufus la résout par GetProcAddress au démarrage (#576).
+        "DeleteVolumeMountPointA" => fn access_denied,
         "SetVolumeMountPointW" => fn access_denied,
         "SetVolumeLabelW" => fn access_denied,
         "DeleteVolumeMountPointA" => fn access_denied,
@@ -2153,6 +2168,12 @@ pub fn exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #576 : la version ANSI existe et refuse comme la version large.
+    #[test]
+    fn delete_volume_mount_point_a_exportee() {
+        assert!(exports().contains_key("DeleteVolumeMountPointA"));
+    }
 
     /// #587 : WriteConsoleOutputA existe et vérifie son handle comme la forme
     /// large ; __C_specific_handler est aussi servi par kernel32.
