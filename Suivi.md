@@ -245,8 +245,11 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Notification centre: the Do not disturb switch has a white knob like Settings; the dark knob made it look on in the light theme (Forgejo #836).
 - [x] Start: the left pane keeps one width in Pinned, Categories, Grid and A-Z list; the view switch sits on its own line so « Toutes les applications » is not cut; the search hint stays visible while the box has the keyboard (Forgejo #771).
 
+- [x] Windows + X and the desktop menu (Windows + F10, root click) use a GTK menu in the session style (`winlux-menu`, reusable, entries as JSON): light/dark, padding, icons, full capital accents; existing profiles migrated (Forgejo #822, #824).
+
 ## DÉJÀ FAIT
 
+- [x] Installateurs NSIS : System::Int64Op calculé (opérandes retirés, résultat sur la pile) ; ses opérandes restés sur la pile faisaient parcourir tout le disque à l'installeur de Thunderbird (#311, Forgejo).
 - [x] cmd.exe tests run one at a time under the test environment lock: set, setlocal/endlocal and prompt change the process environment (Forgejo #1419)
 - [x] A/B updates: installing an app (Store or APT) between preparing an update and restarting no longer throws the update away; an APT hook prepares it again from the cached package, and a dropped update is recorded in the history (#1347)
 - [x] Updater: partial downloads of other versions (truncated, wrong size) are removed before the free-space check instead of piling up in /var/cache/winlux (#1337)

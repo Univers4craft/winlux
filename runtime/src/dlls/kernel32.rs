@@ -5011,9 +5011,15 @@ pub unsafe extern "win64" fn virtual_alloc(
     const MEM_RESERVE: u32 = 0x2000;
     const MEM_RESET: u32 = 0x80000;
     const MEM_WRITE_WATCH: u32 = 0x20_0000;
+    const MEM_TOP_DOWN: u32 = 0x10_0000;
     const PAGE: usize = 4096;
     const GRANULARITY: usize = 65536;
     let prot = sans_drapeau_cfg(prot);
+    // MEM_TOP_DOWN : la plus haute adresse libre. mmap sans adresse place
+    // déjà ses projections du haut de l'espace vers le bas : le drapeau
+    // est accepté et n'a rien d'autre à faire. Le runtime de GHC (Pandoc)
+    // réserve ses mégablocs avec (#422).
+    let _kind = _kind & !MEM_TOP_DOWN;
     // MEM_WRITE_WATCH : seulement avec MEM_RESERVE, comme Windows (#965).
     let watch = _kind & MEM_WRITE_WATCH != 0;
     if watch && _kind & MEM_RESERVE == 0 {
@@ -15844,6 +15850,27 @@ mod audit_tests {
             assert!(virtual_alloc(p, 0x1000, 0x1000, 0x1000_0004).is_null());
             assert_eq!(crate::process::last_error(), 87);
             assert_ne!(virtual_free(base, 0, 0x8000), 0);
+        }
+    }
+
+    /// VirtualAlloc(NULL, 1 Mio, MEM_RESERVE | MEM_TOP_DOWN) réussit, comme
+    /// sous Windows (#422), avec ou sans MEM_COMMIT.
+    #[test]
+    fn mem_top_down_accepte() {
+        init();
+        crate::process::init_thread();
+        unsafe {
+            let a = virtual_alloc(std::ptr::null_mut(), 0x10_0000, 0x10_2000, 0x04);
+            assert!(!a.is_null(), "erreur {}", crate::process::last_error());
+            assert_eq!(a as usize % 0x10000, 0);
+            let b = virtual_alloc(std::ptr::null_mut(), 0x1000, 0x10_3000, 0x04);
+            assert!(!b.is_null());
+            *(b as *mut u8) = 7;
+            // Seul, sans réservation ni engagement : refusé comme avant.
+            assert!(virtual_alloc(std::ptr::null_mut(), 0x1000, 0x10_0000, 0x04).is_null());
+            assert_eq!(crate::process::last_error(), 87);
+            assert_ne!(virtual_free(a, 0, 0x8000), 0);
+            assert_ne!(virtual_free(b, 0, 0x8000), 0);
         }
     }
 
