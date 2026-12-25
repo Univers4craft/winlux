@@ -246,13 +246,14 @@ SHELL_APP_ICONS = {
     "fonts": "font-x-generic", "taskschd": "x-office-calendar", "firewall": "security-high",
     "welcome": "winlux-welcome", "regedit": "preferences-system", "taskmgr": "utilities-system-monitor",
     "eventviewer": "utilities-system-monitor", "msinfo32": "computer", "notepad": "accessories-text-editor",
+    "photos": "image-x-generic",
 }
 ICON_ROOT = Path(os.environ.get("WINLUX_ICON_ROOT", "/usr/share/icons"))
 
 def icon_theme():
     """Winlux-Sombre in dark mode (the default), Winlux in light mode."""
     try:
-        name = subprocess.run(["xfconf-query", "-c", "xsettings", "-p", "/Net/IconThemeName"],
+        name = subprocess.run(["winlux-xsettings", "get", "/Net/IconThemeName"],
                               capture_output=True, text=True, timeout=2).stdout.strip()
     except (OSError, subprocess.SubprocessError): name = ""
     return name if name in ("Winlux", "Winlux-Sombre") else "Winlux-Sombre"

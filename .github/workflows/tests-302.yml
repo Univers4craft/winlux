@@ -64,6 +64,14 @@ jobs:
             verrou="-e RUSTC_WRAPPER=/opt/compil/rustc-verrou -v /opt/compil:/opt/compil:ro -v /opt/compil/jetons:/opt/compil/jetons"
           fi
           docker volume create winlux-cargo >/dev/null
+          # Machine trop petite pour la borne et la marge (10 Go sur la 302
+          # depuis le 23/12) : inutile d'attendre 2 h une mémoire qu'elle
+          # n'aura jamais ; le lot passe alors par GitHub (#1377).
+          total=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+          if test "$total" -lt $(( borne + marge )); then
+            echo "Le 302 n'a que $total Mo en tout, il en faut $(( borne + marge )) : suite différée"
+            exit 1
+          fi
           pret=
           for i in $(seq 1 240); do
             exec 9>/tmp/winlux-suite.lock

@@ -12,7 +12,7 @@ PACKAGES = ["openbox", "xfce4-panel", "mousepad", "thunar",
             "python3-minimal", "xfce4-genmon-plugin", "alsa-utils", "librsvg2-common",
             "x11-utils", "x11-xserver-utils", "xfdesktop4", "locales", "libglib2.0-bin",
             "libgdk-pixbuf2.0-bin", "desktop-file-utils", "shared-mime-info", "x11-apps",
-            "python3-gi", "gir1.2-gtk-3.0", "network-manager", "network-manager-gnome",
+            "python3-gi", "gir1.2-gtk-3.0", "gir1.2-wnck-3.0", "python3-xlib", "network-manager", "network-manager-gnome",
             "bluez", "blueman", "brightnessctl",
             # Interrupteurs radio (rfkill unblock dans winlux-bluetooth, #604).
             "rfkill",
@@ -29,7 +29,7 @@ PACKAGES = ["openbox", "xfce4-panel", "mousepad", "thunar",
             # Luminosité des écrans de bureau par leur câble (DDC/CI, winlux-brightness).
             "ddcutil", "flatpak", "gvfs", "gvfs-backends",
             "udisks2", "thunar-volman", "tumbler", "ristretto", "gnome-disk-utility",
-            "xfce4-settings", "policykit-1-gnome", "pkexec", "wpasupplicant",
+            "xfce4-settings", "xsettingsd", "policykit-1-gnome", "pkexec", "wpasupplicant",
             "pciutils", "usbutils", "linux-firmware", "mesa-vulkan-drivers",
             # Polices aux métriques d'Arial, Times New Roman et Courier New :
             # les fenêtres des .exe gardent leur mise en page.
