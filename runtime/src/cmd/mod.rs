@@ -21,7 +21,9 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub mod builtins;
 pub mod parse;
+pub mod vars;
 
 /// Code rendu quand la commande n'est ni interne ni un programme trouvé.
 pub const NOT_FOUND: i32 = 9009;
@@ -42,6 +44,8 @@ pub struct Options {
     pub strip_quotes: bool,
     /// `/q` : pas d'écho des commandes.
     pub quiet: bool,
+    /// `/v:on` : expansion retardée `!VAR!`.
+    pub delayed: bool,
     /// Commande qui suit `/c` ou `/k`, telle quelle.
     pub command: String,
 }
@@ -78,6 +82,8 @@ pub fn parse_options(tail: &str) -> Options {
             }
             "s" => opts.strip_quotes = true,
             "q" => opts.quiet = true,
+            "v:on" => opts.delayed = true,
+            "v:off" => opts.delayed = false,
             // /d, /a, /u, /t:fg, /e:on|off, /f:on|off, /v:on|off : acceptées.
             _ => {}
         }
@@ -121,50 +127,17 @@ pub fn outer_quotes(command: &str, strip: bool) -> String {
 /// Une variable inconnue reste telle quelle, comme dans `cmd /c` ; `%%`
 /// isolé est gardé.
 pub fn expand_vars(line: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(start) = rest.find('%') {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 1..];
-        match after.find('%') {
-            Some(end) if end > 0 => {
-                let name = &after[..end];
-                match lookup(name) {
-                    Some(value) => {
-                        out.push_str(&value);
-                        rest = &after[end + 1..];
-                    }
-                    None => {
-                        out.push('%');
-                        rest = after;
-                    }
-                }
-            }
-            _ => {
-                out.push('%');
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
+    vars::expand_percent(line, lookup)
 }
 
 /// Variable d'environnement sans casse, avec les variables dynamiques.
 fn env_lookup(name: &str, errorlevel: i32) -> Option<String> {
-    match name.to_ascii_uppercase().as_str() {
-        "ERRORLEVEL" => return Some(errorlevel.to_string()),
-        "CD" => {
-            return std::env::current_dir()
-                .ok()
-                .map(|d| crate::paths::to_windows(&d))
-        }
-        "CMDCMDLINE" => return std::env::var("WINLUX_CMD_LINE").ok(),
-        _ => {}
-    }
+    // Une variable posée par `set` l'emporte sur la variable dynamique du
+    // même nom, comme dans cmd.
     std::env::vars_os()
         .find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case(name))
         .map(|(_, v)| v.to_string_lossy().into_owned())
+        .or_else(|| vars::dynamic(name, errorlevel))
 }
 
 /// Premier mot d'une ligne (guillemets compris) et le reste, brut.
@@ -198,6 +171,12 @@ pub enum Action {
     SetEcho(bool),
     /// Quitter avec ce code ; `batch_only` pour `exit /b`.
     Exit { code: Option<i32>, batch_only: bool },
+    /// `set …` : le reste de la ligne.
+    Set(String),
+    /// `setlocal [options]`
+    SetLocal(String),
+    /// `endlocal`
+    EndLocal,
     /// Lancer un programme : nom tel qu'écrit et arguments bruts.
     Run { program: String, args: String },
 }
@@ -230,6 +209,15 @@ pub fn classify(line: &str) -> Action {
             _ => {}
         }
     }
+    let word_end = lower
+        .find(|c: char| c.is_whitespace() || c == '/' || c == '"')
+        .unwrap_or(lower.len());
+    match &lower[..word_end] {
+        "set" => return Action::Set(line[3..].trim_start().to_string()),
+        "setlocal" => return Action::SetLocal(line[8..].trim().to_string()),
+        "endlocal" => return Action::EndLocal,
+        _ => {}
+    }
     if lower == "rem"
         || lower.starts_with("rem ")
         || lower.starts_with("rem\t")
@@ -255,7 +243,7 @@ pub fn classify(line: &str) -> Action {
             };
             if code.is_none() && !number.is_empty() {
                 // Valeur non numérique : 0.
-                code = Some(parse_code(number).unwrap_or(0));
+                code = Some(parse_number(number).unwrap_or(0));
             }
         }
         return Action::Exit { code, batch_only };
@@ -268,7 +256,7 @@ pub fn classify(line: &str) -> Action {
 }
 
 /// Nombre décimal, hexadécimal `0x` ou octal `0`, comme `exit` et `set /a`.
-fn parse_code(w: &str) -> Option<i32> {
+pub(crate) fn parse_number(w: &str) -> Option<i32> {
     let (neg, digits) = match w.strip_prefix('-') {
         Some(d) => (true, d),
         None => (false, w.strip_prefix('+').unwrap_or(w)),
@@ -377,6 +365,16 @@ fn find_with_pathext(name: &str) -> Option<PathBuf> {
 pub struct Shell {
     pub errorlevel: i32,
     pub echo: bool,
+    /// Expansion retardée `!VAR!` active.
+    pub delayed: bool,
+    /// Dans un fichier de commandes : `setlocal` n'a d'effet que là, et
+    /// `set /a` n'y affiche pas son résultat.
+    pub in_batch: bool,
+    /// Environnements gardés par `setlocal`, avec l'état de l'expansion
+    /// retardée.
+    locals: Vec<(Vec<(std::ffi::OsString, std::ffi::OsString)>, bool)>,
+    /// Dossiers gardés par `pushd`.
+    pub dir_stack: Vec<PathBuf>,
 }
 
 /// Fin demandée par `exit`.
@@ -560,6 +558,109 @@ impl Shell {
         Shell {
             errorlevel: 0,
             echo,
+            delayed: false,
+            in_batch: false,
+            locals: Vec::new(),
+            dir_stack: Vec::new(),
+        }
+    }
+
+    /// `endlocal` : rend l'environnement gardé par le dernier `setlocal`.
+    pub fn end_local(&mut self) {
+        let Some((saved, delayed)) = self.locals.pop() else {
+            return;
+        };
+        let keep: std::collections::HashSet<_> = saved.iter().map(|(k, _)| k.clone()).collect();
+        for (k, _) in std::env::vars_os() {
+            if !keep.contains(&k) {
+                std::env::remove_var(&k);
+            }
+        }
+        for (k, v) in saved {
+            if std::env::var_os(&k).as_ref() != Some(&v) {
+                std::env::set_var(&k, &v);
+            }
+        }
+        self.delayed = delayed;
+    }
+
+    /// Commande `set` ; rend le code de sortie.
+    fn set(&mut self, rest: &str, io: &Io, out: &mut dyn Write) -> i32 {
+        let lower = rest.to_ascii_lowercase();
+        if lower.starts_with("/a") {
+            let expr = &rest[2..];
+            let mut env = EnvVars;
+            return match vars::evaluate(expr, &mut env) {
+                Ok(value) => {
+                    if !self.in_batch {
+                        write_to(io, 1, out, &value.to_string());
+                    }
+                    0
+                }
+                Err(e) => {
+                    write_to(io, 2, out, &format!("set /a : {}\n", e.message));
+                    e.code
+                }
+            };
+        }
+        if lower.starts_with("/p") {
+            let assignment = strip_set_quotes(rest[2..].trim_start());
+            let Some((name, prompt)) = assignment.split_once('=') else {
+                write_to(io, 2, out, "set /p : syntaxe NOM=invite attendue.\n");
+                return 1;
+            };
+            write_to(io, 1, out, prompt);
+            let Some(line) = read_line(&io.streams[0]) else {
+                return 1;
+            };
+            let line = line.trim_end_matches(['\r', '\n']);
+            if line.is_empty() {
+                return 1;
+            }
+            set_env(name, line);
+            return 0;
+        }
+        let assignment = strip_set_quotes(rest);
+        match assignment.split_once('=') {
+            None => {
+                // `set` ou `set PRÉFIXE` : liste triée sans casse.
+                let prefix = assignment.trim().to_ascii_lowercase();
+                let mut list: Vec<(String, String)> = std::env::vars_os()
+                    .map(|(k, v)| {
+                        (
+                            k.to_string_lossy().into_owned(),
+                            v.to_string_lossy().into_owned(),
+                        )
+                    })
+                    .filter(|(k, _)| {
+                        !k.starts_with("WINLUX_") && k.to_ascii_lowercase().starts_with(&prefix)
+                    })
+                    .collect();
+                if list.is_empty() {
+                    write_to(
+                        io,
+                        2,
+                        out,
+                        &format!(
+                            "Aucune variable d'environnement {} définie.\n",
+                            assignment.trim()
+                        ),
+                    );
+                    return 1;
+                }
+                list.sort_by_key(|(k, _)| k.to_ascii_lowercase());
+                let text: String = list.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+                write_to(io, 1, out, &text);
+                0
+            }
+            Some(("", _)) => {
+                write_to(io, 2, out, "set : nom de variable attendu avant =.\n");
+                1
+            }
+            Some((name, value)) => {
+                set_env(name, value);
+                0
+            }
         }
     }
 
@@ -712,7 +813,34 @@ impl Shell {
         io: &Io,
         out: &mut dyn Write,
     ) -> Result<Running, ExitRequest> {
+        let delayed;
+        let text = if self.delayed && text.contains('!') {
+            let level = self.errorlevel;
+            delayed = vars::expand_delayed(text, &|n| env_lookup(n, level));
+            delayed.as_str()
+        } else {
+            text
+        };
         Ok(match classify(text) {
+            Action::Set(rest) => Running::Done(self.set(&rest, io, out)),
+            Action::SetLocal(options) => {
+                if self.in_batch {
+                    self.locals
+                        .push((std::env::vars_os().collect(), self.delayed));
+                    for opt in options.split_whitespace() {
+                        match opt.to_ascii_lowercase().as_str() {
+                            "enabledelayedexpansion" => self.delayed = true,
+                            "disabledelayedexpansion" => self.delayed = false,
+                            _ => {}
+                        }
+                    }
+                }
+                Running::Done(0)
+            }
+            Action::EndLocal => {
+                self.end_local();
+                Running::Done(self.errorlevel)
+            }
             Action::Nothing => Running::Done(self.errorlevel),
             Action::Echo(t) => {
                 write_to(
@@ -736,10 +864,90 @@ impl Shell {
                 return Err(ExitRequest(code.unwrap_or(self.errorlevel)));
             }
             Action::Run { program, args } => {
+                if let Some((name, rest)) = builtins::split(text) {
+                    return Ok(Running::Done(builtins::run(self, &name, rest, io, out)));
+                }
                 let _ = out.flush();
                 start_program(&program, &args, io)
             }
         })
+    }
+}
+
+/// `set "NOM=valeur" reste` : ce qui est entre le premier guillemet et le
+/// dernier.
+fn strip_set_quotes(rest: &str) -> &str {
+    let t = rest.trim_start();
+    if let Some(inner) = t.strip_prefix('"') {
+        if let Some(end) = inner.rfind('"') {
+            return &inner[..end];
+        }
+        return inner;
+    }
+    rest
+}
+
+/// Pose (ou retire, valeur vide) une variable. Le nom est sans casse,
+/// comme sous Windows : une variable existante garde l'écriture de son nom
+/// (`set path=…` modifie `PATH`).
+fn set_env(name: &str, value: &str) {
+    let existing: Vec<_> = std::env::vars_os()
+        .map(|(k, _)| k)
+        .filter(|k| k.to_string_lossy().eq_ignore_ascii_case(name))
+        .collect();
+    let keep = existing.first().cloned();
+    for k in &existing {
+        std::env::remove_var(k);
+    }
+    if value.is_empty() || name.contains('\0') {
+        return;
+    }
+    match keep {
+        Some(k) => std::env::set_var(k, value),
+        None => std::env::set_var(name, value),
+    }
+}
+
+/// Une ligne de l'entrée, octet par octet pour ne rien prendre de plus.
+fn read_line(stream: &Stream) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let mut byte = [0u8; 1];
+    let read = |b: &mut [u8]| -> std::io::Result<usize> {
+        match stream {
+            Stream::File(f) => {
+                let mut f = f;
+                f.read(b)
+            }
+            Stream::Inherit => std::io::stdin().read(b),
+        }
+    };
+    loop {
+        match read(&mut byte) {
+            Ok(1) => {
+                if byte[0] == b'\n' {
+                    break;
+                }
+                bytes.push(byte[0]);
+            }
+            _ if bytes.is_empty() => return None,
+            _ => break,
+        }
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Variables de `set /a` : l'environnement du processus.
+struct EnvVars;
+
+impl vars::ArithVars for EnvVars {
+    fn get(&self, name: &str) -> Option<String> {
+        env_lookup(name, 0).filter(|_| {
+            std::env::vars_os().any(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case(name))
+        })
+    }
+    fn set(&mut self, name: &str, value: i32) {
+        set_env(name, &value.to_string());
     }
 }
 
@@ -884,6 +1092,7 @@ pub fn main(args: &[String]) -> i32 {
     crate::paths::install_windows_env();
     let opts = parse_options(&command_tail(args));
     let mut shell = Shell::new(!opts.quiet);
+    shell.delayed = opts.delayed;
     let stdout = std::io::stdout();
     if opts.mode != Mode::Interactive && !opts.command.trim().is_empty() {
         if let Err(ExitRequest(code)) = shell.run_line(&opts.command, &mut stdout.lock()) {
