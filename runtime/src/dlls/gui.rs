@@ -421,7 +421,12 @@ pub fn publish_shared(hwnd: usize) {
     if top_level {
         flags |= FLAG_TOP_LEVEL;
     }
-    let tid = window_thread_id(hwnd).unwrap_or_else(|| super::kernel32::get_current_thread_id());
+    // Sans fermeture : clippy 1.101 la juge inutile, mais Rust 1.99 refuse
+    // d'y passer directement une fonction extern "win64" (#1408).
+    let tid = match window_thread_id(hwnd) {
+        Some(tid) => tid,
+        None => super::kernel32::get_current_thread_id(),
+    };
     super::gui_shared::publish(
         hwnd,
         Foreign {
@@ -1196,7 +1201,17 @@ pub unsafe fn call_wndproc(
             "winlux[fenetre] message {hwnd:#x} {msg:#06x} wparam={wparam:#x} lparam={lparam:#x}"
         );
     }
-    f(hwnd, msg, wparam, lparam)
+    let Some(seuil) = crate::dlls::user32::msg_timing() else {
+        return f(hwnd, msg, wparam, lparam);
+    };
+    let debut = crate::dlls::user32::monotonic_secs();
+    let r = f(hwnd, msg, wparam, lparam);
+    let ms = (crate::dlls::user32::monotonic_secs() - debut) * 1000.0;
+    if ms >= seuil {
+        let classe = window_class(hwnd).unwrap_or_default();
+        eprintln!("winlux[temps] {hwnd:#x} ({classe}) message {msg:#06x} {ms:.1} ms @{debut:.6}");
+    }
+    r
 }
 
 // ---------- Dessin : HDC, objets GDI, commandes ----------
@@ -1704,6 +1719,42 @@ fn cmd_bounds(cmd: &DrawCmd) -> Option<Rect> {
             Rect::from_size(*x, *y, w.max(1), h.max(1))
         }
     })
+}
+
+/// Retire de `content` les commandes antérieures à `new_start` qu'une
+/// commande opaque ajoutée depuis (image copiée, rectangle plein) recouvre
+/// entièrement : rejouées, elles seraient aussitôt repeintes. Qt (OBS
+/// Studio) recopie sa zone modifiée à chaque image par GetDC + BitBlt ;
+/// sans ce tri, la liste gardait chaque image des vumètres et la mémoire
+/// grossissait d'environ 4 Mo par seconde (#912).
+pub fn prune_covered(content: &mut Vec<DrawCmd>, new_start: usize) {
+    let new_start = new_start.min(content.len());
+    let covers: Vec<Rect> = content[new_start..]
+        .iter()
+        .filter_map(|c| match c {
+            DrawCmd::Bitmap {
+                rect,
+                rop: RasterOp::Copy,
+                ..
+            }
+            | DrawCmd::FillRect { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .filter(|r| r.right > r.left && r.bottom > r.top)
+        .collect();
+    if covers.is_empty() || new_start == 0 {
+        return;
+    }
+    let inside = |b: &Rect, r: &Rect| {
+        b.left >= r.left && b.top >= r.top && b.right <= r.right && b.bottom <= r.bottom
+    };
+    let mut index = 0;
+    content.retain(|c| {
+        let keep = index >= new_start
+            || !cmd_bounds(c).is_some_and(|b| covers.iter().any(|r| inside(&b, r)));
+        index += 1;
+        keep
+    });
 }
 
 /// Applique une zone de découpage à une commande : les remplissages et
@@ -2288,6 +2339,159 @@ fn set_low_depth_color(bytes: &mut [u8], bit_count: u16, row_start: usize, x: us
     *b = (*b & !mask) | ((index << shift) & mask);
 }
 
+/// Remplissage et copie d'image en mode SRCCOPY dans une bitmap mémoire,
+/// ligne par ligne : Notepad++ et Scintilla préparent toute leur zone
+/// client dans un DC mémoire à chaque agrandissement, et le passage pixel
+/// par pixel (lecture, opération, écriture) coûtait une dizaine de
+/// millisecondes pour 800 000 pixels. `None` : cas laissé au chemin
+/// général (autre opération, DIB de moins de 24 bits).
+#[allow(clippy::too_many_arguments)]
+fn fast_bitmap_copy(
+    cmd: &DrawCmd,
+    width: usize,
+    height: usize,
+    pixels: &mut [u32],
+    dib_bits: &mut Option<DibBits>,
+    dib_bit_count: u16,
+    dib_stride: usize,
+    top_down: bool,
+) -> Option<bool> {
+    // Rectangle arrondi : chaque ligne est un seul segment plein, borné par
+    // le même test que le chemin général ; seules les lignes des coins
+    // demandent un calcul. Le corps des onglets (toute la zone client chez
+    // Notepad++) coûtait sinon 6 à 8 ms en mémoire.
+    if let DrawCmd::RoundRect {
+        rect,
+        color,
+        rx,
+        ry,
+    } = cmd
+    {
+        let w = rect.width();
+        let h = rect.height();
+        if w <= 0 || h <= 0 {
+            return Some(true);
+        }
+        let rxf = (*rx).min(w / 2).max(0) as f64;
+        let ryf = (*ry).min(h / 2).max(0) as f64;
+        let (wf, hf) = (w as f64, h as f64);
+        let inside = |lx: f64, ly: f64| {
+            let corner = |dx: f64, dy: f64| dx * dx + dy * dy <= 1.0;
+            if lx < rxf && ly < ryf {
+                corner((rxf - lx) / rxf, (ryf - ly) / ryf)
+            } else if lx > wf - rxf && ly < ryf {
+                corner((lx - (wf - rxf)) / rxf, (ryf - ly) / ryf)
+            } else if lx < rxf && ly > hf - ryf {
+                corner((rxf - lx) / rxf, (ly - (hf - ryf)) / ryf)
+            } else if lx > wf - rxf && ly > hf - ryf {
+                corner((lx - (wf - rxf)) / rxf, (ly - (hf - ryf)) / ryf)
+            } else {
+                true
+            }
+        };
+        let x_min = rect.left.max(0);
+        let x_max = rect.right.min(width as i32);
+        let y_min = rect.top.max(0);
+        let y_max = rect.bottom.min(height as i32);
+        let mut ok = true;
+        for y in y_min..y_max {
+            let ly = (y - rect.top) as f64;
+            let mut a = x_min;
+            while a < x_max && !inside((a - rect.left) as f64, ly) {
+                a += 1;
+            }
+            let mut b = x_max;
+            while b > a && !inside((b - 1 - rect.left) as f64, ly) {
+                b -= 1;
+            }
+            if a < b {
+                let span = DrawCmd::FillRect {
+                    rect: Rect {
+                        left: a,
+                        top: y,
+                        right: b,
+                        bottom: y + 1,
+                    },
+                    color: *color,
+                };
+                ok &= fast_bitmap_copy(
+                    &span,
+                    width,
+                    height,
+                    pixels,
+                    dib_bits,
+                    dib_bit_count,
+                    dib_stride,
+                    top_down,
+                )?;
+            }
+        }
+        return Some(ok);
+    }
+    let (rect, fill, source) = match cmd {
+        DrawCmd::FillRect { rect, color } => (*rect, *color, None),
+        DrawCmd::Bitmap {
+            rect,
+            pixels: source,
+            rop: RasterOp::Copy,
+        } => {
+            let sw = rect.width().max(0) as usize;
+            let sh = rect.height().max(0) as usize;
+            if sw.checked_mul(sh)? > source.len() {
+                return Some(false);
+            }
+            (*rect, 0, Some((source, sw)))
+        }
+        _ => return None,
+    };
+    if dib_bits.is_some() && dib_bit_count < 24 {
+        return None;
+    }
+    if pixels.len() < width.checked_mul(height)? {
+        return None;
+    }
+    let x0 = rect.left.max(0);
+    let x1 = rect.right.min(width as i32);
+    let y0 = rect.top.max(0);
+    let y1 = rect.bottom.min(height as i32);
+    if x0 >= x1 || y0 >= y1 {
+        return Some(true);
+    }
+    let (x0, x1) = (x0 as usize, x1 as usize);
+    let bytes_per_pixel = (dib_bit_count / 8) as usize;
+    for y in y0 as usize..y1 as usize {
+        let row = if top_down { y } else { height - 1 - y };
+        let line = &mut pixels[row * width + x0..row * width + x1];
+        match source {
+            None => line.fill(fill),
+            Some((source, sw)) => {
+                let sy = (y as i32 - rect.top) as usize;
+                let sx = (x0 as i32 - rect.left) as usize;
+                line.copy_from_slice(&source[sy * sw + sx..sy * sw + sx + (x1 - x0)]);
+            }
+        }
+        if let Some(bytes) = dib_bits.as_mut() {
+            let start = row * dib_stride + x0 * bytes_per_pixel;
+            let end = start + (x1 - x0) * bytes_per_pixel;
+            if end > bytes.len() {
+                return Some(false);
+            }
+            for (out, &color) in bytes[start..end]
+                .chunks_exact_mut(bytes_per_pixel)
+                .zip(line.iter())
+            {
+                out[0] = ((color >> 16) & 0xFF) as u8;
+                out[1] = ((color >> 8) & 0xFF) as u8;
+                out[2] = (color & 0xFF) as u8;
+                if bytes_per_pixel == 4 {
+                    out[3] = 0;
+                }
+            }
+        }
+    }
+    Some(true)
+}
+
 fn set_bitmap_color(
     width: usize,
     height: usize,
@@ -2520,6 +2724,31 @@ pub fn bitmap_snapshot(hdc: usize, rect: Rect) -> Option<BitmapSnapshot> {
         return None;
     };
     let mut copy = vec![0; count];
+    // Bitmap sans DIB : `pixels` fait foi, copie ligne par ligne.
+    if dib_bits.is_none() && pixels.len() >= bitmap_width.saturating_mul(*bitmap_height) {
+        let x0 = (rect.left as i64).clamp(0, *bitmap_width as i64) as usize;
+        let x1 = (rect.right as i64).clamp(0, *bitmap_width as i64) as usize;
+        for y in 0..height {
+            let sy = rect.top as i64 + y as i64;
+            if sy < 0 || sy >= *bitmap_height as i64 || x0 >= x1 {
+                continue;
+            }
+            let sy = sy as usize;
+            let row = if *top_down {
+                sy
+            } else {
+                *bitmap_height - 1 - sy
+            };
+            let dx = (x0 as i64 - rect.left as i64) as usize;
+            copy[y * width + dx..y * width + dx + (x1 - x0)]
+                .copy_from_slice(&pixels[row * bitmap_width + x0..row * bitmap_width + x1]);
+        }
+        return Some(BitmapSnapshot {
+            width,
+            height,
+            pixels: copy,
+        });
+    }
     for y in 0..height {
         let sy = rect.top as i64 + y as i64;
         if sy < 0 || sy >= *bitmap_height as i64 {
@@ -2895,8 +3124,19 @@ pub fn record(hdc: usize, cmd: DrawCmd) -> bool {
             return false;
         }
         let mut ok = true;
+        let seuil = crate::dlls::user32::msg_timing();
         for cmd in &cmds {
+            let debut = crate::dlls::user32::monotonic_secs();
             ok &= draw_to_bitmap(bitmap, cmd);
+            if let Some(seuil) = seuil {
+                let ms = (crate::dlls::user32::monotonic_secs() - debut) * 1000.0;
+                if ms >= seuil {
+                    eprintln!(
+                        "winlux[temps]   en mémoire {} {ms:.1} ms",
+                        draw_cmd_kind(cmd)
+                    );
+                }
+            }
         }
         return ok;
     }
@@ -2970,6 +3210,18 @@ fn draw_to_bitmap(handle: usize, cmd: &DrawCmd) -> bool {
         return false;
     };
     let bounds = Rect::from_size(0, 0, *width as i32, *height as i32);
+    if let Some(done) = fast_bitmap_copy(
+        cmd,
+        *width,
+        *height,
+        pixels,
+        dib_bits,
+        *dib_bit_count,
+        *dib_stride,
+        *top_down,
+    ) {
+        return done;
+    }
     let mut put = |x: i32, y: i32, source: u32, rop: RasterOp| {
         if x >= 0 && y >= 0 && x < bounds.right && y < bounds.bottom {
             let old = bitmap_color_at(
@@ -3406,6 +3658,12 @@ pub trait GuiBackend: Send {
     /// Marque une fenêtre X où une chaîne d'échange Direct3D présente (#1374).
     fn mark_direct3d(&mut self, _xid: u64) {}
     fn show_window(&mut self, _hwnd: usize, _show: bool) {}
+    /// Fenêtre de premier niveau posée hors du gestionnaire de fenêtres
+    /// (menu, bulle : override-redirect) : il ne la réduit pas avec sa
+    /// propriétaire, c'est à nous de la cacher (#3438).
+    fn is_unmanaged(&self, _hwnd: usize) -> bool {
+        false
+    }
     fn set_title(&mut self, _hwnd: usize, _title: &str) {}
     /// Icône de la fenêtre au format _NET_WM_ICON (largeur, hauteur, pixels
     /// ARGB, une ou plusieurs tailles) ; vide : rien à publier (#2836).
@@ -3609,6 +3867,15 @@ fn build_backend() -> Box<dyn GuiBackend> {
     let force_headless = std::env::var("WINLUX_GUI")
         .map(|v| v == "headless")
         .unwrap_or(false);
+    // Tests unitaires : toujours sans affichage, comme en CI, même lancés
+    // depuis une session graphique. Avec le vrai gestionnaire, le cadre
+    // simulé (TEST_FRAME) était ignoré et les mesures dépendaient du bureau
+    // (#3145 : 350 au lieu de 354) ; des fenêtres s'ouvraient aussi à l'écran.
+    // WINLUX_TEST_X11=1 garde le backend X11 pour un essai à la main.
+    #[cfg(test)]
+    if std::env::var_os("WINLUX_TEST_X11").is_none() {
+        return Box::new(HeadlessBackend);
+    }
     if !force_headless && std::env::var_os("DISPLAY").is_some() {
         if let Some(b) = crate::dlls::gui_x11::X11Backend::connect() {
             crate::trace!("backend graphique : X11");
@@ -4099,7 +4366,8 @@ pub fn pump_backend() {
             }
         })
         .collect();
-    for (e, promoted) in events {
+    for (mut e, promoted) in events {
+        through_transparent_control(&mut e);
         if e.message == WM_HOTKEY && e.hwnd == 0 {
             hotkey_pressed(e.lparam as u32, e.wparam as u32);
             continue;
@@ -4206,6 +4474,38 @@ pub fn pump_backend() {
 
 const SIZE_MINIMIZED: usize = 1;
 
+/// Message souris de la zone client (coordonnées clientes) : de WM_MOUSEMOVE
+/// à WM_XBUTTONDBLCLK, sans les molettes qui sont en coordonnées écran.
+fn is_client_mouse_message(message: u32) -> bool {
+    (0x0200..=0x020D).contains(&message) && message != 0x020A
+}
+
+/// Un message souris posé sur un contrôle que la souris traverse (statique
+/// sans SS_NOTIFY, cadre de groupe) va au parent, en coordonnées du parent,
+/// comme sous Windows (HTTRANSPARENT, #1049). La fenêtre qui a la capture
+/// garde ses messages.
+fn through_transparent_control(e: &mut PendingEvent) {
+    if !is_client_mouse_message(e.message) || e.hwnd == get_capture() {
+        return;
+    }
+    let mut hops = 0;
+    while hops < 8 && super::controls::passes_mouse_to_parent(e.hwnd) {
+        let parent = window_parent(e.hwnd).unwrap_or(0);
+        if parent == 0 {
+            return;
+        }
+        let (Some((cx, cy)), Some((px, py))) = (content_origin(e.hwnd), content_origin(parent))
+        else {
+            return;
+        };
+        let x = e.lparam as u32 as u16 as i16 as i32 + cx - px;
+        let y = (e.lparam as u32 >> 16) as u16 as i16 as i32 + cy - py;
+        e.lparam = ((y as u16 as isize) << 16) | (x as u16 as isize);
+        e.hwnd = parent;
+        hops += 1;
+    }
+}
+
 /// Événements SetWinEventHook d'un changement de géométrie venu du
 /// gestionnaire de fenêtres (fenêtres de premier niveau) : déplacement ou
 /// taille (EVENT_OBJECT_LOCATIONCHANGE), début et fin de réduction
@@ -4224,17 +4524,91 @@ fn geometry_win_events(hwnd: usize, size_kind: Option<usize>) {
             minimized.push(hwnd);
             drop(minimized);
             w::notify_win_event(w::EVENT_SYSTEM_MINIMIZESTART, hwnd);
+            hide_owned_with_owner(hwnd);
             return;
         }
         if was && !now {
             minimized.retain(|&h| h != hwnd);
             drop(minimized);
             w::notify_win_event(w::EVENT_SYSTEM_MINIMIZEEND, hwnd);
+            show_owned_with_owner(hwnd);
             // Restaurée : tout est à redessiner, comme sous Windows.
             request_paint(hwnd);
         }
     }
     w::notify_win_event(w::EVENT_OBJECT_LOCATIONCHANGE, hwnd);
+}
+
+/// Fenêtres possédées cachées avec leur propriétaire réduite : (propriétaire,
+/// possédée), pour les rendre à la restauration (#3438).
+static HIDDEN_WITH_OWNER: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+
+/// Fenêtres de premier niveau visibles possédées par `owner` et posées hors
+/// du gestionnaire de fenêtres (`unmanaged`).
+fn owned_unmanaged(owner: usize, unmanaged: &dyn Fn(usize) -> bool) -> Vec<usize> {
+    const WS_CHILD: u32 = 0x4000_0000;
+    let candidates: Vec<usize> = lock(windows())
+        .iter()
+        .filter(|(&h, w)| h != owner && w.parent == owner && w.visible && w.style & WS_CHILD == 0)
+        .map(|(&h, _)| h)
+        .collect();
+    candidates.into_iter().filter(|&h| unmanaged(h)).collect()
+}
+
+/// Learn, Window Features › Owned Windows : « When an owner window is
+/// minimized, the system automatically hides the associated owned windows
+/// [...] the system sends the WM_SHOWWINDOW message to the owned windows
+/// before hiding or showing them. » Le gestionnaire réduit lui-même les
+/// fenêtres possédées qu'il gère (WM_TRANSIENT_FOR) ; restent celles posées
+/// hors gestionnaire, comme la bulle « Restaurer les pages ? » de Chromium,
+/// qui restait seule sur le bureau (#3438). Leur WS_VISIBLE est gardé : le
+/// programme les retrouve telles qu'il les a laissées.
+fn hide_owned_with_owner(owner: usize) {
+    let mut owned = Vec::new();
+    {
+        let candidates = owned_unmanaged(owner, &|_| true);
+        with_backend(|b| {
+            owned = candidates
+                .into_iter()
+                .filter(|&h| b.is_unmanaged(h))
+                .collect()
+        });
+    }
+    hide_owned_list(owner, &owned);
+}
+
+fn hide_owned_list(owner: usize, owned: &[usize]) {
+    const SW_PARENTCLOSING: isize = 1;
+    for &h in owned {
+        unsafe { crate::dlls::user32::send_message_w(h, WM_SHOWWINDOW, 0, SW_PARENTCLOSING) };
+        with_backend(|b| b.show_window(h, false));
+        lock(&HIDDEN_WITH_OWNER).push((owner, h));
+    }
+}
+
+/// Restaurée : les fenêtres cachées avec elle reviennent, si le programme
+/// ne les a ni détruites ni cachées entre-temps.
+fn show_owned_with_owner(owner: usize) -> Vec<usize> {
+    const SW_PARENTOPENING: isize = 3;
+    let mut back = Vec::new();
+    lock(&HIDDEN_WITH_OWNER).retain(|&(o, h)| {
+        if o == owner {
+            back.push(h);
+            false
+        } else {
+            true
+        }
+    });
+    back.retain(|&h| {
+        lock(windows())
+            .get(&h)
+            .is_some_and(|w| w.visible && w.parent == owner)
+    });
+    for &h in &back {
+        with_backend(|b| b.show_window(h, true));
+        unsafe { crate::dlls::user32::send_message_w(h, WM_SHOWWINDOW, 1, SW_PARENTOPENING) };
+    }
+    back
 }
 
 // ---------- Raccourcis globaux (RegisterHotKey) ----------
@@ -4484,6 +4858,9 @@ pub const FRAME_TOOL: u8 = 3;
 /// (barre de titre sans WS_THICKFRAME ni WS_MAXIMIZEBOX, #3011) : le
 /// gestionnaire ne lui pose pas de poignée, son bas est plus fin (#3222).
 pub const FRAME_FIXED: u8 = 4;
+/// Palette (fenêtre outil) sans WS_THICKFRAME : barre de titre d'outil et,
+/// comme FRAME_FIXED, pas de poignée en bas.
+pub const FRAME_TOOL_FIXED: u8 = 5;
 
 /// Fenêtres en cours de destruction : encore dans la table (IsWindow,
 /// GetWindowThreadProcessId…) jusqu'après leur WM_NCDESTROY, comme sous
@@ -4494,6 +4871,13 @@ fn destroying() -> &'static Mutex<HashSet<usize>> {
 }
 
 pub fn destroy_window(hwnd: usize) -> bool {
+    // HWND nulle : aucune fenêtre, échec comme sous Windows. Les fenêtres de
+    // premier niveau ont 0 pour parent : sans ce garde, toutes étaient
+    // détruites comme ses « enfants » (assistant NSIS de X-Moto et 0 A.D.
+    // fermé avant d'apparaître, #1155).
+    if hwnd == 0 {
+        return false;
+    }
     // La fenêtre reste dans la table pendant WM_DESTROY et WM_NCDESTROY :
     // WinForms y compare le fil de la fenêtre au fil appelant (#1079).
     let (wnd_proc, owner) = {
@@ -5368,6 +5752,12 @@ fn top_level_window(hwnd: usize) -> usize {
 pub fn def_window_proc(hwnd: usize, message: u32, wparam: usize, lparam: isize) -> isize {
     crate::dlls::pointer::on_default(message);
     match message {
+        // WM_WINDOWPOSCHANGING : la taille demandée est soumise aux bornes
+        // que la fenêtre donne dans WM_GETMINMAXINFO (#1093).
+        0x0046 => {
+            unsafe { crate::dlls::user32::window_pos_changing_default(hwnd, lparam) };
+            0
+        }
         // WM_WINDOWPOSCHANGED : WM_MOVE et WM_SIZE du SetWindowPos en cours
         // (#2044).
         0x0047 => {
@@ -5663,6 +6053,32 @@ pub fn set_window_ex_style(hwnd: usize, ex_style: u32) -> Option<u32> {
 }
 
 /// Nom de classe d'une fenêtre.
+/// Nature d'une commande GDI, pour les journaux de `WINLUX_MSG_TIMING`.
+pub fn draw_cmd_kind(cmd: &DrawCmd) -> String {
+    match cmd {
+        DrawCmd::FillRect { rect, .. } => format!("FillRect {}x{}", rect.width(), rect.height()),
+        DrawCmd::FrameRect { .. } => "FrameRect".to_string(),
+        DrawCmd::Ellipse { .. } => "Ellipse".to_string(),
+        DrawCmd::PatternRect { rect, rop, .. } => {
+            format!("PatternRect {}x{} {rop:?}", rect.width(), rect.height())
+        }
+        DrawCmd::Text { text, .. } => {
+            format!("Text {:?}", text.chars().take(30).collect::<String>())
+        }
+        DrawCmd::Blit {
+            source,
+            destination,
+            stretch,
+            ..
+        } => format!("Blit {source:?} -> {destination:?} etire {stretch}"),
+        DrawCmd::Bitmap { rect, rop, .. } => {
+            format!("Bitmap {}x{} {rop:?}", rect.width(), rect.height())
+        }
+        DrawCmd::Line { .. } => "Line".to_string(),
+        DrawCmd::RoundRect { .. } => "RoundRect".to_string(),
+    }
+}
+
 pub fn window_class(hwnd: usize) -> Option<String> {
     let own = lock(windows()).get(&hwnd).map(|w| w.class.clone());
     own.or_else(|| super::gui_shared::foreign_named(hwnd).map(|l| l.class))
@@ -7241,6 +7657,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn detruire_la_hwnd_nulle_ne_touche_a_rien() {
+        let hwnd = fenetre_de_test();
+        assert!(!destroy_window(0));
+        assert!(is_window(hwnd), "une fenêtre de premier niveau survit");
+        assert!(destroy_window(hwnd));
+    }
+
+    #[test]
     fn detruire_une_fenetre_libere_capture_et_messages() {
         let hwnd = fenetre_de_test();
         let q = current_queue();
@@ -7363,6 +7787,43 @@ pub(crate) mod tests {
             destroy_window(h);
         }
         activate_top_for_focus(0);
+    }
+
+    /// #3438 : réduite, la propriétaire emporte ses fenêtres possédées hors
+    /// gestionnaire ; restaurée, elle les rend, sauf celle que le programme a
+    /// cachée entre-temps. Une fenêtre gérée, un enfant ou une fenêtre d'une
+    /// autre propriétaire ne bougent pas.
+    #[test]
+    fn possedees_hors_gestionnaire_cachees_avec_leur_proprietaire_3438() {
+        let principale = fenetre_de_test();
+        let bulle = fenetre_de_test();
+        let bulle2 = fenetre_de_test();
+        let geree = fenetre_de_test();
+        let enfant = fenetre_de_test();
+        let autre = fenetre_de_test();
+        for h in [bulle, bulle2, geree, enfant] {
+            set_window_parent(h, principale);
+        }
+        set_window_style(enfant, 0x4000_0000); // WS_CHILD
+        set_window_parent(autre, geree);
+        let hors = [bulle, bulle2, autre];
+        let unmanaged = |h: usize| hors.contains(&h);
+        let mut cachees = owned_unmanaged(principale, &unmanaged);
+        cachees.sort();
+        let mut attendu = vec![bulle, bulle2];
+        attendu.sort();
+        assert_eq!(cachees, attendu);
+        hide_owned_list(principale, &cachees);
+        assert!(is_window_visible(bulle), "WS_VISIBLE gardé");
+        lock(windows()).get_mut(&bulle2).unwrap().visible = false; // cachée par le programme
+        assert_eq!(show_owned_with_owner(principale), vec![bulle]);
+        assert!(
+            show_owned_with_owner(principale).is_empty(),
+            "rendues une seule fois"
+        );
+        for h in [autre, enfant, geree, bulle2, bulle, principale] {
+            destroy_window(h);
+        }
     }
 
     #[test]
@@ -7738,6 +8199,109 @@ pub fn take_raw_mouse() -> (i32, i32, i32, [bool; 8]) {
 #[cfg(test)]
 mod tests_survol {
 
+    /// #29 : remplissage, copie et rectangle arrondi en mémoire passent par
+    /// des copies ligne par ligne ; le résultat doit rester celui du test
+    /// pixel par pixel d'origine, débordements compris.
+    #[test]
+    fn dessin_en_memoire_ligne_par_ligne_29() {
+        use super::*;
+        let (w, h) = (23usize, 13usize);
+        let bmp = create_compatible_bitmap(w as i32, h as i32).unwrap();
+        let mut want = vec![0u32; w * h];
+        assert!(draw_to_bitmap(
+            bmp,
+            &DrawCmd::FillRect {
+                rect: Rect {
+                    left: -3,
+                    top: 2,
+                    right: 9,
+                    bottom: 40
+                },
+                color: 0x11,
+            }
+        ));
+        for y in 2..h {
+            for x in 0..9 {
+                want[y * w + x] = 0x11;
+            }
+        }
+        let src: Vec<u32> = (0..6 * 4).map(|i| 0x100 + i).collect();
+        assert!(draw_to_bitmap(
+            bmp,
+            &DrawCmd::Bitmap {
+                rect: Rect {
+                    left: 20,
+                    top: -1,
+                    right: 26,
+                    bottom: 3
+                },
+                pixels: src.clone(),
+                rop: RasterOp::Copy,
+            }
+        ));
+        for y in 0..3usize {
+            for x in 20..w {
+                want[y * w + x] = src[(y + 1) * 6 + (x - 20)];
+            }
+        }
+        let r = Rect {
+            left: 1,
+            top: 1,
+            right: 18,
+            bottom: 12,
+        };
+        assert!(draw_to_bitmap(
+            bmp,
+            &DrawCmd::RoundRect {
+                rect: r,
+                color: 0x22,
+                rx: 5,
+                ry: 4
+            }
+        ));
+        let (rw, rh) = (r.width() as f64, r.height() as f64);
+        let (rx, ry) = (5.0f64, 4.0f64);
+        for y in r.top..r.bottom {
+            for x in r.left..r.right {
+                let (lx, ly) = ((x - r.left) as f64, (y - r.top) as f64);
+                let c = |dx: f64, dy: f64| dx * dx + dy * dy <= 1.0;
+                let inside = if lx < rx && ly < ry {
+                    c((rx - lx) / rx, (ry - ly) / ry)
+                } else if lx > rw - rx && ly < ry {
+                    c((lx - (rw - rx)) / rx, (ry - ly) / ry)
+                } else if lx < rx && ly > rh - ry {
+                    c((rx - lx) / rx, (ly - (rh - ry)) / ry)
+                } else if lx > rw - rx && ly > rh - ry {
+                    c((lx - (rw - rx)) / rx, (ly - (rh - ry)) / ry)
+                } else {
+                    true
+                };
+                if inside {
+                    want[y as usize * w + x as usize] = 0x22;
+                }
+            }
+        }
+        let (_, _, got, _) = bitmap_pixels(bmp).unwrap();
+        let got: Vec<u32> = got.iter().map(|p| p & 0x00FF_FFFF).collect();
+        assert_eq!(got, want);
+        let dc = crate::dlls::gdi32::create_compatible_dc(0);
+        crate::dlls::gdi32::select_object(dc, bmp);
+        let snap = bitmap_snapshot(
+            dc,
+            Rect {
+                left: 18,
+                top: 0,
+                right: 25,
+                bottom: 2,
+            },
+        )
+        .unwrap()
+        .pixels;
+        assert_eq!(snap[2], want[20]);
+        assert_eq!(snap[5], 0, "hors de la bitmap");
+        assert_eq!(snap[7 + 4], want[w + 22]);
+    }
+
     /// #2046 : ordre Z commun à tous les processus, d'après le gestionnaire
     /// de fenêtres ; puis nos fenêtres non gérées, puis celles des autres.
     #[test]
@@ -7828,5 +8392,70 @@ mod tests_survol {
         }];
         assert!(hover_tick(&mut list, (0, 0), t0 + Duration::from_secs(1), over).is_empty());
         assert!(list.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod prune_covered_tests {
+    use super::*;
+
+    fn image(l: i32, t: i32, r: i32, b: i32) -> DrawCmd {
+        DrawCmd::Bitmap {
+            rect: Rect {
+                left: l,
+                top: t,
+                right: r,
+                bottom: b,
+            },
+            pixels: vec![0; ((r - l) * (b - t)) as usize],
+            rop: RasterOp::Copy,
+        }
+    }
+
+    #[test]
+    fn a_repainted_area_keeps_only_its_last_image() {
+        let mut content = vec![image(0, 0, 100, 100)];
+        for _ in 0..1000 {
+            let start = content.len();
+            content.push(image(10, 10, 40, 40));
+            prune_covered(&mut content, start);
+        }
+        // Le fond entier, puis la dernière image de la zone repeinte.
+        assert_eq!(content.len(), 2);
+    }
+
+    #[test]
+    fn partly_covered_and_non_opaque_commands_stay() {
+        let mut content = vec![
+            image(0, 0, 50, 50),
+            DrawCmd::Bitmap {
+                rect: Rect {
+                    left: 5,
+                    top: 5,
+                    right: 10,
+                    bottom: 10,
+                },
+                pixels: vec![0; 25],
+                rop: RasterOp::Xor,
+            },
+        ];
+        let start = content.len();
+        content.push(image(0, 0, 30, 30));
+        prune_covered(&mut content, start);
+        // Le XOR (5..10) est sous l'image : retiré ; le fond 50×50 déborde : gardé.
+        assert_eq!(content.len(), 2);
+        let start = content.len();
+        content.push(DrawCmd::Bitmap {
+            rect: Rect {
+                left: 0,
+                top: 0,
+                right: 60,
+                bottom: 60,
+            },
+            pixels: vec![0; 3600],
+            rop: RasterOp::Xor,
+        });
+        prune_covered(&mut content, start);
+        assert_eq!(content.len(), 3);
     }
 }

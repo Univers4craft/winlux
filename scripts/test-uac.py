@@ -94,6 +94,6 @@ finally:
 # Traductions : chaque texte existe dans les quatre langues.
 for fr, row in uac["_TR"].items():
     assert len(row) == 3 and all(row), fr
-assert "{name}" in uac["_TR"]["Pour continuer, entrez le mot de passe de {name}."][2]
+assert "{name}" in uac["_TR"]["Mot de passe de {name} pour confirmer :"][2]
 
 print("OK: winlux-uac (comptes administrateurs, mot de passe, langues)")

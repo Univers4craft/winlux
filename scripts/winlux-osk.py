@@ -32,6 +32,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = Path(os.environ.get("WINLUX_OSK_ROOT", "/"))
 
@@ -207,6 +208,7 @@ def keyboard_widget(send=send_x11, layout=None, on_close=None):
     modificateurs X tenus (ctrl, alt, super, shift)."""
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk
 
     install_css()
@@ -414,6 +416,7 @@ def install_css():
 def run_window(start_hidden=False):
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, Gio, Gtk
 
     class App(Gtk.Application):
@@ -536,7 +539,7 @@ def set_panel(enabled):
             command = f"python3 {Path(__file__).resolve()} tray"
         for prop, kind, value in (("", "string", "genmon"), ("/command", "string", command),
                                   ("/use-label", "bool", "false"), ("/text", "string", ""),
-                                  ("/update-period", "int", "5000")):
+                                  ("/update-period", "int", "60000")):
             path = f"/plugins/plugin-{PLUGIN}{prop}"
             if (_xfconf("-p", path) or "").strip() != value and _xfconf("-p", path, "-s", value) is None:
                 _xfconf("-p", path, "-n", "-t", kind, "-s", value)
@@ -557,6 +560,29 @@ def set_panel(enabled):
     return True
 
 
+def _panel_on_bus(wait=10.0):
+    """Vrai quand la barre tient son nom org.xfce.Panel sur le bus de session.
+    À l'ouverture de session le processus existe avant d'avoir pris ce nom :
+    « xfce4-panel -r » envoyé trop tôt affichait « Impossible d'envoyer un
+    message D-Bus » sur le bureau (Forgejo #42, #52). Attend jusqu'à `wait` s."""
+    if not shutil.which("gdbus"):
+        return True
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            out = subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
+                                  "--object-path", "/org/freedesktop/DBus",
+                                  "--method", "org.freedesktop.DBus.NameHasOwner", "--timeout", "2",
+                                  "org.xfce.Panel"], capture_output=True, text=True, timeout=5)
+            if "true" in out.stdout:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
+
+
 def restart_panel():
     """Barre déjà lancée (réglage changé dans Paramètres, clavier débranché) :
     xfce4-panel ne charge pas un greffon ajouté à chaud, on la relance."""
@@ -567,7 +593,7 @@ def restart_panel():
                                  capture_output=True, timeout=3).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
-    if running:
+    if running and _panel_on_bus():
         subprocess.Popen(["xfce4-panel", "-r"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
     return running

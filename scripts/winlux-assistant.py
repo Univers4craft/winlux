@@ -1221,13 +1221,36 @@ def _plugin_is_ours(number):
     return result is not None and not result.returncode and "winlux-assistant.desktop" in result.stdout
 
 
+def _panel_on_bus(wait=10.0):
+    """Vrai quand la barre tient son nom org.xfce.Panel sur le bus de session.
+    À l'ouverture de session le processus existe avant d'avoir pris ce nom :
+    « xfce4-panel -r » envoyé trop tôt affichait « Impossible d'envoyer un
+    message D-Bus » sur le bureau (Forgejo #42, #52). Attend jusqu'à `wait` s."""
+    if not shutil.which("gdbus"):
+        return True
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            out = subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
+                                  "--object-path", "/org/freedesktop/DBus",
+                                  "--method", "org.freedesktop.DBus.NameHasOwner", "--timeout", "2",
+                                  "org.xfce.Panel"], capture_output=True, text=True, timeout=5)
+            if "true" in out.stdout:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
+
+
 def _panel_restart():
     """La barre en cours ne charge un greffon ajouté ou retiré qu'en redémarrant."""
     if not shutil.which("xfce4-panel"):
         return
     try:
         if subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "xfce4-panel"], capture_output=True,
-                          timeout=5).returncode == 0:
+                          timeout=5).returncode == 0 and _panel_on_bus():
             subprocess.run(["xfce4-panel", "-r"], capture_output=True, timeout=15)
     except (OSError, subprocess.SubprocessError):
         pass
@@ -1236,8 +1259,11 @@ def _panel_restart():
 def panel_add():
     """Ajoute le bouton de l'assistant juste à gauche des icônes de la barre (un seul,
     quel que soit le nombre d'assistants activés)."""
+    # Barre de Winlux (winlux-taskbar, #799) : elle lit ce drapeau et suit le
+    # fichier, sans greffon ni redémarrage.
+    write_config(panel_button=1)
     if not shutil.which("xfconf-query"):
-        return False
+        return True
     ids = _panel_ids()
     if ids is None:
         return False
@@ -1265,8 +1291,9 @@ def panel_add():
 
 def panel_remove():
     number = read_config().get("panel_plugin", "")
+    write_config(panel_button=None)
     if not number.isdigit() or not shutil.which("xfconf-query"):
-        return False
+        return True
     ids = _panel_ids()
     shown = ids is not None and int(number) in ids
     if shown:
@@ -1896,6 +1923,7 @@ textview, textview text { background: #14131b; color: #d6d9e6; font-family: mono
 def _gtk():
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk
     provider = Gtk.CssProvider()
     provider.load_from_data(CSS)
@@ -1904,7 +1932,7 @@ def _gtk():
 
 
 def open_url(url):
-    for opener in ("xdg-open", "exo-open"):
+    for opener in ("xdg-open",):
         path = shutil.which(opener)
         if path:
             try:

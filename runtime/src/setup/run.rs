@@ -32,7 +32,8 @@ const MAX_DEPTH: u32 = 3;
 pub enum Target {
     /// Programme Windows sur le disque, exécuté par Winlux.
     Pe(PathBuf),
-    /// Programme intégré au runtime (`msiexec.exe`, `reg.exe`, `regedit.exe`).
+    /// Programme intégré au runtime (`msiexec.exe`, `reg.exe`, `regedit.exe`,
+    /// `regsvr32.exe`).
     Builtin(&'static str),
 }
 
@@ -76,7 +77,6 @@ const SYSTEM_TOOLS: &[&str] = &[
     "ngen",
     "powershell",
     "pwsh",
-    "regsvr32",
     "rundll32",
     "sc",
     "schtasks",
@@ -187,6 +187,9 @@ pub fn resolve(program: &str, workdir: &str) -> Result<Target, String> {
     }
     if base == "reg" {
         return Ok(Target::Builtin("reg.exe"));
+    }
+    if base == "regsvr32" {
+        return Ok(Target::Builtin("regsvr32.exe"));
     }
     if base == "regedit" || base == "regedt32" {
         return Ok(Target::Builtin("regedit.exe"));

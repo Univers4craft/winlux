@@ -128,6 +128,17 @@ case "${1:-explorer}" in
             export WINLUX_SHELL_PATH
         fi
         exec "$runtime" /opt/winlux/tests/gui_demo.exe ;;
-    editor) shift; exec /usr/bin/mousepad "$@" ;;
+    photos)
+        # Visionneuse d'images du shell PE, fichier facultatif (remplace
+        # Ristretto, #799). WINLUX_SHELL_APP donne l'icône de sa fenêtre.
+        export WINLUX_SHELL_APP=photos
+        if test -n "${2:-}"; then
+            image=$(shell_path "$2") || exit 2
+            exec "$runtime" /opt/winlux/tests/imageviewer.exe "$image"
+        fi
+        exec "$runtime" /opt/winlux/tests/imageviewer.exe ;;
+    # « editor » : ancien nom de l'éditeur de la session native, désormais le
+    # Bloc-notes de Winlux (Mousepad retiré, #799).
+    editor) shift; exec "$0" notepad "$@" ;;
     *) echo 'Application Winlux inconnue' >&2; exit 2 ;;
 esac

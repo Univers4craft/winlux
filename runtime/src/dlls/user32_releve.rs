@@ -364,8 +364,11 @@ unsafe fn enum_one(cb: usize, name: &str, lp: isize) -> i32 {
     f(w.as_ptr(), lp)
 }
 
-/// SetUserObjectInformationW : seul UOI_FLAGS se règle ; les drapeaux
-/// d'une station unique n'ont pas d'effet.
+/// SetUserObjectInformation(A/W) : UOI_FLAGS (1) se règle sans effet sur
+/// une station unique ; UOI_TIMERPROC_EXCEPTION_SUPPRESSION (7, Learn :
+/// un BOOL, sur le processus) est accepté : Winlux ne masque de toute façon
+/// pas les exceptions des TIMERPROC. Aucun des deux ne porte de texte, la
+/// version A est donc la même (LocalSend 1.19 l'appelle au démarrage).
 unsafe extern "win64" fn set_user_object_information_w(
     h: usize,
     index: i32,
@@ -377,6 +380,7 @@ unsafe extern "win64" fn set_user_object_information_w(
     }
     match index {
         1 if len >= 12 => 1, // UOI_FLAGS
+        7 if len >= 4 => 1,  // UOI_TIMERPROC_EXCEPTION_SUPPRESSION
         _ => fail(ERROR_INVALID_PARAMETER),
     }
 }
@@ -1961,6 +1965,7 @@ pub fn user32_exports() -> Exports {
         "EnumDesktopsW" => fn enum_desktops_w,
         "EnumWindowStationsW" => fn enum_window_stations_w,
         "SetUserObjectInformationW" => fn set_user_object_information_w,
+        "SetUserObjectInformationA" => fn set_user_object_information_w,
         "GetUserObjectSecurity" => fn get_user_object_security,
         "SetUserObjectSecurity" => fn set_user_object_security,
         "UserHandleGrantAccess" => fn user_handle_grant_access,
@@ -2020,6 +2025,20 @@ pub fn uxtheme_exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suppression_des_exceptions_de_timerproc() {
+        // LocalSend 1.19 : SetUserObjectInformationA(processus, 7, &FALSE, 4).
+        let _teb = crate::process::test_teb();
+        assert!(lookup("user32", "SetUserObjectInformationA").is_some());
+        let non: i32 = 0;
+        let p = &non as *const i32 as *const u8;
+        unsafe {
+            assert_eq!(set_user_object_information_w(usize::MAX, 7, p, 4), 1);
+            assert_eq!(set_user_object_information_w(usize::MAX, 7, p, 2), 0);
+            assert_eq!(set_user_object_information_w(usize::MAX, 5, p, 4), 0);
+        }
+    }
 
     #[test]
     fn infos_du_fil_graphique() {

@@ -848,8 +848,153 @@ fn system_lang() -> String {
         .unwrap_or_else(|| "fr_FR.UTF-8".into())
 }
 
-/// Publie un message : fichier lu par le bureau Winlux (texte traduit par
-/// lui) et `notify-send` pour les bureaux Linux.
+/// Environnement d'un processus du compte `uid` qui connaît le bus de
+/// session (DISPLAY, DBUS_SESSION_BUS_ADDRESS, LANG, HOME). Le service tourne
+/// en root, avant la session : il emprunte le bus d'un programme de celle-ci.
+pub fn session_env(uid: u32) -> Option<Vec<(String, String)>> {
+    let proc_dir = admin::path("proc");
+    let mut best: Option<Vec<(String, String)>> = None;
+    for entry in std::fs::read_dir(&proc_dir).ok()?.flatten() {
+        let pid = entry.file_name();
+        if !pid.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let owner = admin::read_text(&entry.path().join("status")).and_then(|t| {
+            t.lines()
+                .find_map(|l| l.strip_prefix("Uid:"))
+                .and_then(|v| v.split_whitespace().next()?.parse::<u32>().ok())
+        });
+        if owner != Some(uid) {
+            continue;
+        }
+        let Ok(raw) = std::fs::read(entry.path().join("environ")) else {
+            continue;
+        };
+        let env: Vec<(String, String)> = raw
+            .split(|&b| b == 0)
+            .filter_map(|kv| {
+                let kv = String::from_utf8_lossy(kv);
+                let (k, v) = kv.split_once('=')?;
+                matches!(k, "DISPLAY" | "DBUS_SESSION_BUS_ADDRESS" | "LANG" | "HOME")
+                    .then(|| (k.to_string(), v.to_string()))
+            })
+            .collect();
+        if env
+            .iter()
+            .any(|(k, v)| k == "DBUS_SESSION_BUS_ADDRESS" && !v.is_empty())
+        {
+            let has_display = env.iter().any(|(k, _)| k == "DISPLAY");
+            if has_display {
+                return Some(env);
+            }
+            best.get_or_insert(env);
+        }
+    }
+    best
+}
+
+/// Chaîne au format texte de GVariant, telle que `gdbus call` la lit.
+pub fn gvariant_string(text: &str) -> String {
+    let mut out = String::from("'");
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Titre de la bulle, dans la langue de la session.
+pub fn notice_title(lang: &str) -> &'static str {
+    match lang.get(..2) {
+        Some("en") => "Drives",
+        Some("es") => "Unidades",
+        Some("de") => "Laufwerke",
+        _ => "Lecteurs",
+    }
+}
+
+/// Bulle dans la session active, par `gdbus` (GLib, toujours dans l'image)
+/// vers org.freedesktop.Notifications (winlux-notifications), sous l'identité
+/// du compte et sur son propre bus. `notify-send` n'est pas dans l'image
+/// (#630) et le service, en root, n'a pas le bus de session (#3481).
+fn notify_session(n: Notice, name: &str) -> bool {
+    let (_, uid, gid) = session_owner();
+    let Some(env) = session_env(uid) else {
+        return false;
+    };
+    let Some(gdbus) = find_tool(&["gdbus"]) else {
+        return false;
+    };
+    let lang = env
+        .iter()
+        .find(|(k, _)| k == "LANG")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(system_lang);
+    let icon = if n == Notice::Mounted {
+        "drive-removable-media"
+    } else {
+        "dialog-warning"
+    };
+    let call = [
+        "call".to_string(),
+        "--session".into(),
+        "--timeout".into(),
+        "5".into(),
+        "--dest".into(),
+        "org.freedesktop.Notifications".into(),
+        "--object-path".into(),
+        "/org/freedesktop/Notifications".into(),
+        "--method".into(),
+        "org.freedesktop.Notifications.Notify".into(),
+        "--".into(),
+        gvariant_string("Winlux"),
+        "0".into(),
+        gvariant_string(icon),
+        gvariant_string(notice_title(&lang)),
+        gvariant_string(&notice_text(n, name, &lang)),
+        "@as []".into(),
+        "@a{sv} {}".into(),
+        "-1".into(),
+    ];
+    let mut cmd = if uid == 0 {
+        Command::new(&gdbus)
+    } else {
+        let mut c = Command::new("setpriv");
+        c.args([
+            format!("--reuid={uid}"),
+            format!("--regid={gid}"),
+            "--init-groups".into(),
+        ])
+        .arg(&gdbus);
+        c
+    };
+    cmd.args(&call)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match cmd.spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Publie un message : fichier d'état (`winlux --volumes`), bulle dans la
+/// session active, et `notify-send` en dernier recours.
 pub fn post_notice(n: Notice, letter: Option<char>, label: &str) {
     let path = admin::path(RUN_DIR).join("notices.txt");
     let seq = admin::read_text(&path)
@@ -875,6 +1020,9 @@ pub fn post_notice(n: Notice, letter: Option<char>, label: &str) {
         Some(c) => format!("{c}:"),
         None => label.to_string(),
     };
+    if notify_session(n, &name) {
+        return;
+    }
     if let Ok(mut child) = Command::new("notify-send")
         .args(["Winlux", &notice_text(n, &name, &system_lang())])
         .env(
@@ -1375,6 +1523,14 @@ pub fn cli(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gvariant_string_echappe_guillemets_et_controles() {
+        assert_eq!(gvariant_string("Clé d'Anne"), "'Clé d\\'Anne'");
+        assert_eq!(gvariant_string("a\\b\nc"), "'a\\\\b\\nc'");
+        assert_eq!(notice_title("en_US.UTF-8"), "Drives");
+        assert_eq!(notice_title("fr_FR.UTF-8"), "Lecteurs");
+    }
 
     #[test]
     fn unescape_mount_decode_tous_les_echappements() {

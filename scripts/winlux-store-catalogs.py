@@ -297,7 +297,7 @@ def write_launcher(catalog):
     for lang in ("en", "es", "de"):
         lines.append(f"Comment[{lang}]=" + COMMENT[lang].format(name=name))
     lines += [f"Exec=/usr/bin/winlux-shell-app store {catalog['source']} {name.replace(' ', '_')}",
-              "Icon=system-software-install", "Terminal=false", "Categories=System;PackageManager;",
+              "Icon=winlux-store-catalog", "Terminal=false", "Categories=System;PackageManager;",
               "Keywords=Boutique;Store;Tienda;Logiciels;Software;Programas;Programme;",
               # Épinglé une fois au menu Démarrer de chaque compte (winlux-start-menu).
               "X-Winlux-Pin=true", f"X-Winlux-Store-Catalog={catalog['id']}"]

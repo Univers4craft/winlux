@@ -302,6 +302,14 @@ impl EventObject {
         if self.shared.get().is_none() {
             let w = crate::dlls::inherit::SharedWord::create(*local)?;
             let _ = self.shared.set(w);
+            // Les attentes locales en cours repartent sur la page partagée,
+            // comme pour les mutex et les sémaphores : sans ce réveil, un fil
+            // entré dans WaitForSingleObject(INFINITE) avant le partage
+            // dormait sur `changed` et ne voyait jamais le SetEvent de
+            // l'autre processus (processus GPU de Firefox et Thunderbird).
+            self.changed.notify_all();
+            drop(local);
+            wake_multi_waiters(self);
         }
         self.shared.get().map(|w| w.fd())
     }
@@ -1957,8 +1965,14 @@ pub unsafe extern "win64" fn cancel_io_ex(h: usize, overlapped: *mut Overlapped)
         crate::process::set_last_error(6);
         return 0;
     }
+    // Les ReadDirectoryChangesW synchrones aussi, quand aucun OVERLAPPED
+    // précis n'est désigné (#565).
+    let mut cancelled = if overlapped.is_null() {
+        cancel_sync_dir_waits(h)
+    } else {
+        0
+    };
     let ops = lock(IO_OPERATIONS.get_or_init(|| Mutex::new(HashMap::new())));
-    let mut cancelled = 0;
     for (key, op) in ops.iter() {
         if op.file_handle == h
             && (overlapped.is_null() || *key == overlapped as usize)
@@ -2577,6 +2591,14 @@ unsafe fn create_file_opened(
     }
     let p = crate::paths::to_linux(path);
     let existed = p.exists();
+    // CREATE_NEW sur un fichier existant : ERROR_FILE_EXISTS avant tout
+    // autre refus. NSIS extrait ses greffons ainsi et passe au suivant ;
+    // avec ERROR_SHARING_VIOLATION (DLL déjà chargée), il réessayait sans
+    // fin et l'installateur de 0 A.D. n'ouvrait jamais sa page (#1151).
+    if existed && creation == 1 {
+        crate::process::set_last_error(80);
+        return usize::MAX;
+    }
     // Fichier en lecture seule : refusé en écriture même pour root, comme
     // l'attribut FILE_ATTRIBUTE_READONLY de Windows.
     if want_write_access(access) {
@@ -3711,7 +3733,22 @@ pub unsafe extern "win64" fn move_file_ex_w(src: *const u16, dst: *const u16, fl
     move_file_ex_impl(&s.to_string_lossy(), &d.to_string_lossy(), flags)
 }
 
-pub extern "win64" fn exit_process(code: u32) -> ! {
+/// ExitProcess : la pile est d'abord réalignée sur 16 octets. Certains
+/// chargeurs de programmes compressés l'appellent avec une pile décalée ;
+/// le code Rust y range des registres XMM par movaps et la fin du programme
+/// devenait un plantage (Rufus 4.6 portable, #1059).
+#[unsafe(naked)]
+pub extern "win64" fn exit_process(_code: u32) -> ! {
+    core::arch::naked_asm!(
+        "and rsp, -16",
+        "sub rsp, 0x20",
+        "call {inner}",
+        "ud2",
+        inner = sym exit_process_aligned,
+    )
+}
+
+extern "win64" fn exit_process_aligned(code: u32) -> ! {
     flush_and_exit(code as i32)
 }
 pub extern "win64" fn get_command_line_a() -> usize {
@@ -3769,7 +3806,7 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
         if by_ordinal {
             let symbol = format!("#{}", name as usize);
             if let Some(a) = crate::dlls::lookup(dll, &symbol) {
-                return crate::thunks::api_trace(dll, &symbol, a);
+                return crate::thunks::api_export(dll, &symbol, a);
             }
             crate::thunks::api_trace_missing(dll, &symbol);
             crate::process::set_last_error(127);
@@ -3784,7 +3821,7 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
             crate::dlls::lookup(dll, &symbol)
         };
         return match found {
-            Some(a) => crate::thunks::api_trace(dll, &symbol, a),
+            Some(a) => crate::thunks::api_export(dll, &symbol, a),
             None => {
                 crate::trace!("GetProcAddress: {dll}!{symbol} non disponible");
                 crate::thunks::api_trace_missing(dll, &symbol);
@@ -4461,6 +4498,65 @@ unsafe fn lfh_free(p: *mut c_void, size: usize) {
 }
 #[cfg(test)]
 mod tests_diagnostic_tas {
+
+    /// VirtualProtect(PAGE_EXECUTE_READWRITE) sur un bloc du tas, comme le
+    /// pont UNO de LibreOffice pour ses trampolines : le code devient
+    /// exécutable ; ôter l'écriture d'une page du tas reste refusé.
+    #[test]
+    fn virtual_protect_rend_le_tas_executable() {
+        let mut bloc = vec![0u8; 3 * 4096].into_boxed_slice();
+        let code = bloc.as_mut_ptr().wrapping_add(100);
+        let instr = [0xB8u8, 0x2A, 0, 0, 0, 0xC3]; // mov eax, 42 ; ret
+        unsafe {
+            std::ptr::copy_nonoverlapping(instr.as_ptr(), code, instr.len());
+            let mut old = 0u32;
+            assert_eq!(super::virtual_protect(code.cast(), 40, 0x40, &mut old), 1);
+            assert_eq!(old, 0x04);
+            let f: extern "win64" fn() -> u32 = std::mem::transmute(code);
+            assert_eq!(f(), 42);
+            assert_eq!(super::virtual_protect(code.cast(), 40, 0x02, &mut old), 0);
+            assert_eq!(super::virtual_protect(code.cast(), 40, 0x04, &mut old), 1);
+            assert_eq!(old, 0x40);
+        }
+    }
+
+    /// #524 : sur une page de code hors VirtualAlloc (comme le code de
+    /// Winlux), l'ancienne protection rendue est PAGE_EXECUTE_READ, et la
+    /// remettre est permis : la page reste exécutable après le correctif
+    /// posé par un intercepteur.
+    #[test]
+    fn page_de_code_garde_l_execution_524() {
+        unsafe {
+            let p = libc::mmap(
+                std::ptr::null_mut(),
+                4096,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            ) as *mut u8;
+            assert_ne!(p as isize, -1);
+            let instr = [0xB8u8, 0x2A, 0, 0, 0, 0xC3]; // mov eax, 42 ; ret
+            std::ptr::copy_nonoverlapping(instr.as_ptr(), p, instr.len());
+            assert_eq!(
+                libc::mprotect(p.cast(), 4096, libc::PROT_READ | libc::PROT_EXEC),
+                0
+            );
+            let mut old = 0u32;
+            assert_eq!(super::virtual_protect(p.cast(), 5, 0x40, &mut old), 1);
+            assert_eq!(old, 0x20, "PAGE_EXECUTE_READ, pas PAGE_READWRITE");
+            *p.add(1) = 0x2B; // mov eax, 43
+            assert_eq!(super::virtual_protect(p.cast(), 5, old, &mut old), 1);
+            assert_eq!(old, 0x40);
+            let f: extern "win64" fn() -> u32 = std::mem::transmute(p);
+            assert_eq!(f(), 43);
+            let mut again = 0u32;
+            assert_eq!(super::virtual_protect(p.cast(), 5, 0x20, &mut again), 1);
+            assert_eq!(again, 0x20);
+            libc::munmap(p.cast(), 4096);
+        }
+    }
+
     #[test]
     fn valeurs_de_winlux_heap_diag() {
         assert_eq!(super::heap_diag_parse(""), (false, false, false));
@@ -4520,12 +4616,20 @@ pub unsafe extern "win64" fn heap_alloc(_heap: usize, flags: u32, size: usize) -
         super::tas_page::alloc(size).unwrap_or_else(|| libc::malloc(size.max(1)))
     } else if heap_lfh() {
         lfh_alloc(size)
+    } else if flags & 8 != 0 {
+        // HEAP_ZERO_MEMORY : calloc rend des pages neuves déjà nulles pour
+        // un gros bloc, sans les toucher. Un memset sur 4 Go engageait
+        // toute la mémoire et prenait plusieurs secondes (#376).
+        libc::calloc(1, size.max(1))
     } else {
         libc::malloc(size.max(1))
     };
+    let deja_nul = flags & 8 != 0 && !super::tas_page::enabled() && !heap_lfh();
     if !p.is_null() {
         if flags & 8 != 0 {
-            std::ptr::write_bytes(p, 0, size);
+            if !deja_nul {
+                std::ptr::write_bytes(p, 0, size);
+            }
         } else if heap_fill() {
             heap_fill_bytes(p as *mut u8, size);
         }
@@ -4650,11 +4754,22 @@ pub(crate) fn create_global_memory(
     size: usize,
     flags: u32,
 ) -> Option<(usize, Arc<Mutex<GlobalMemory>>)> {
-    let mut bytes = Vec::new();
     // Au moins un octet de capacité : le pointeur d'un bloc GMEM_FIXED sert
-    // de handle et doit être unique même pour une taille nulle.
-    bytes.try_reserve_exact(size.max(1)).ok()?;
-    bytes.resize(size, 0);
+    // de handle et doit être unique même pour une taille nulle. Bloc obtenu
+    // déjà nul (alloc_zeroed) : remplir de zéros un gros bloc engageait
+    // toute sa mémoire (#376).
+    let capacite = size.max(1);
+    let disposition = std::alloc::Layout::array::<u8>(capacite).ok()?;
+    // SAFETY : disposition de taille non nulle ; le bloc, alloué par
+    // l'allocateur global avec cette disposition, est rendu au Vec avec la
+    // même capacité, et ses `size` premiers octets sont initialisés (nuls).
+    let bytes = unsafe {
+        let p = std::alloc::alloc_zeroed(disposition);
+        if p.is_null() {
+            return None;
+        }
+        Vec::from_raw_parts(p, size, capacite)
+    };
     // GMEM_FIXED (bit GMEM_MOVEABLE = 0x2 absent) : le handle est le
     // pointeur lui-même, utilisable directement et rendu tel quel par
     // GlobalLock. GMEM_MOVEABLE garde un numéro de handle opaque.
@@ -5115,10 +5230,16 @@ pub unsafe extern "win64" fn virtual_protect(
                 crate::process::set_last_error(code);
                 0
             }
-            None => {
-                crate::process::set_last_error(487);
-                0
-            }
+            None => match protect_other_pages(start, end, prot) {
+                Ok(previous) => {
+                    *old = previous;
+                    1
+                }
+                Err(code) => {
+                    crate::process::set_last_error(code);
+                    0
+                }
+            },
         };
     };
     let first = (start - base) / PAGE;
@@ -5136,6 +5257,94 @@ pub unsafe extern "win64" fn virtual_protect(
     r.pages.fill(first, count, prot);
     1
 }
+/// Protections posées par VirtualProtect sur des pages qui ne viennent ni
+/// de VirtualAlloc ni d'un mappage : page → (protection Windows actuelle,
+/// protection d'origine lue dans /proc/self/maps).
+static OTHER_PAGES: std::sync::Mutex<std::collections::BTreeMap<usize, (u32, u32)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Protection Windows d'une page d'après /proc/self/maps (`r-xp` →
+/// PAGE_EXECUTE_READ…), ou None si la page n'est pas mappée.
+fn mapped_win_prot(page: usize) -> Option<u32> {
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    for line in maps.lines() {
+        let mut it = line.split_whitespace();
+        let (range, perms) = (it.next()?, it.next()?);
+        let (a, b) = range.split_once('-')?;
+        let (a, b) = (
+            usize::from_str_radix(a, 16).ok()?,
+            usize::from_str_radix(b, 16).ok()?,
+        );
+        if page < a || page >= b {
+            continue;
+        }
+        let p = perms.as_bytes();
+        let (r, w, x) = (p[0] == b'r', p[1] == b'w', p[2] == b'x');
+        return Some(match (r, w, x) {
+            (_, true, true) => 0x40,
+            (_, true, false) => 0x04,
+            (true, false, true) => 0x20,
+            (false, false, true) => 0x10,
+            (true, false, false) => 0x02,
+            _ => 0x01,
+        });
+    }
+    None
+}
+
+/// VirtualProtect sur des pages du tas ou d'une autre mémoire déjà
+/// engagée : Windows l'accepte pour toute page valide. Le pont UNO de
+/// LibreOffice rend ainsi exécutables les trampolines qu'il écrit dans un
+/// bloc obtenu par malloc.
+///
+/// L'ancienne protection rendue est la vraie : celle posée par un appel
+/// précédent, sinon celle de /proc/self/maps. L'intercepteur de fonctions
+/// de Mozilla (Thunderbird, Firefox : #524) rend une page de code
+/// inscriptible, la modifie, puis remet l'ancienne protection : rendre
+/// PAGE_READWRITE pour du code de Winlux ôtait l'exécution à la page.
+///
+/// Ôter l'écriture d'une page qui était inscriptible à l'origine (le tas)
+/// casserait l'allocateur qui la partage : refusé (ERROR_INVALID_ADDRESS).
+/// Une page qui ne l'était pas (code, données en lecture seule) peut
+/// retrouver une protection sans écriture.
+unsafe fn protect_other_pages(start: usize, end: usize, prot: u32) -> Result<u32, u32> {
+    const PAGE: usize = 4096;
+    if end <= start {
+        return Err(487);
+    }
+    let writes = |p: u32| p & PAGE_GUARD == 0 && matches!(p & 0xFF, 0x04 | 0x08 | 0x40 | 0x80);
+    let mut pages = OTHER_PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = Vec::new();
+    for page in (start..end).step_by(PAGE) {
+        let s = match pages.get(&page) {
+            Some(&s) => s,
+            None => {
+                let Some(m) = mapped_win_prot(page) else {
+                    return Err(487);
+                };
+                (m, m)
+            }
+        };
+        if !writes(prot) && writes(s.1) {
+            return Err(487);
+        }
+        state.push((page, s));
+    }
+    if libc::mprotect(start as *mut c_void, end - start, win_prot(prot)) != 0 {
+        // ENOMEM : pages non mappées.
+        return Err(487);
+    }
+    let previous = state[0].1 .0;
+    for (page, (_, original)) in state {
+        if prot == original {
+            pages.remove(&page);
+        } else {
+            pages.insert(page, (prot, original));
+        }
+    }
+    Ok(previous)
+}
+
 /// Pour le gestionnaire de fautes (contexte de signal : jamais de verrou
 /// bloquant) : `Some(true)` si `addr` est dans une page VirtualAlloc
 /// exécutable (code d'un JIT), `Some(false)` si elle n'y est pas, `None` si
@@ -6109,26 +6318,11 @@ fn critical_object(cs: usize) -> Option<Arc<MutexObject>> {
         .get(&cs)
         .cloned()
 }
+/// Après une prise : le fil courant tient la section.
+/// RTL_CRITICAL_SECTION x86 : 24 octets, champs de 4 octets.
 unsafe fn update_critical_fields(cs: *mut c_void, m: &MutexObject) {
-    let s = lock(&m.state);
-    let lock_count = if s.owner.is_some() { 0 } else { -1 };
-    let recursion = s.recursion.min(i32::MAX as usize) as i32;
-    let owner = s
-        .owner
-        .as_ref()
-        .map_or(0, |_| get_current_thread_id() as usize);
-    if crate::wow32::active() {
-        // RTL_CRITICAL_SECTION x86 : 24 octets, champs de 4 octets.
-        let p = cs as *mut u32;
-        p.add(1).write_unaligned(lock_count as u32);
-        p.add(2).write_unaligned(recursion as u32);
-        p.add(3).write_unaligned(owner as u32);
-        return;
-    }
-    let p = cs as *mut CriticalSection;
-    (*p).lock_count = lock_count;
-    (*p).recursion_count = recursion;
-    (*p).owning_thread = owner;
+    let depth = lock(&m.state).recursion;
+    write_critical_fields(cs, depth);
 }
 /// Remet à zéro une CRITICAL_SECTION (40 octets en 64 bits, 24 en x86 :
 /// écrire la forme 64 bits déborderait sur les données voisines).
@@ -6232,9 +6426,40 @@ pub unsafe extern "win64" fn leave_critical_section(cs: *mut c_void) {
         crate::process::set_last_error(87);
         return;
     };
-    if leave_mutex(&m) {
-        update_critical_fields(cs, &m);
+    // Les champs publics sont écrits tant que la section est encore tenue :
+    // une fois rendue, un autre fil peut la prendre, finir et réutiliser sa
+    // mémoire (souvent sur sa pile). Écrits après coup, ils écrasaient la
+    // trame qui l'occupait désormais, ici le cookie de pile de V8 (#639).
+    let depth = {
+        let s = lock(&m.state);
+        (s.owner.as_ref() == Some(&std::thread::current().id())).then_some(s.recursion)
+    };
+    if let Some(depth) = depth {
+        write_critical_fields(cs, depth.saturating_sub(1));
     }
+    let _ = leave_mutex(&m);
+}
+
+/// Champs publics d'une section tenue `depth` fois par le fil courant
+/// (0 : libre).
+unsafe fn write_critical_fields(cs: *mut c_void, depth: usize) {
+    let (lock_count, owner) = if depth == 0 {
+        (-1, 0)
+    } else {
+        (0, get_current_thread_id() as usize)
+    };
+    let recursion = depth.min(i32::MAX as usize) as i32;
+    if crate::wow32::active() {
+        let p = cs as *mut u32;
+        p.add(1).write_unaligned(lock_count as u32);
+        p.add(2).write_unaligned(recursion as u32);
+        p.add(3).write_unaligned(owner as u32);
+        return;
+    }
+    let p = cs as *mut CriticalSection;
+    (*p).lock_count = lock_count;
+    (*p).recursion_count = recursion;
+    (*p).owning_thread = owner;
 }
 pub unsafe extern "win64" fn delete_critical_section(cs: *mut c_void) {
     if cs.is_null() {
@@ -7805,6 +8030,11 @@ pub extern "win64" fn close_handle(handle: usize) -> i32 {
     // Jeton d'accès (OpenProcessToken) : partagé, rien à libérer. Chromium
     // (Electron) vérifie que sa fermeture réussit.
     if handle == crate::dlls::security::TOKEN_HANDLE {
+        return 1;
+    }
+    // Demande d'éveil de PowerCreateRequest (PowerSaveBlocker de Chromium,
+    // #1067).
+    if crate::dlls::powrprof::close_request(handle) {
         return 1;
     }
     if handle == 1
@@ -9741,6 +9971,27 @@ pub fn crash_mark_file_init() {
     }
 }
 
+/// Remet les fichiers du code de sortie et de la marque de plantage dans
+/// l'environnement d'un exec qui continue ce même processus (relance x86 de
+/// wow32) : lus puis retirés au démarrage, ils manquaient au runtime relancé,
+/// et winlux-open prenait toute sortie volontaire d'un programme 32 bits
+/// pour un plantage (Steam et son code 42 de redémarrage, #1045).
+pub fn keep_exit_files_across_exec(cmd: &mut std::process::Command) {
+    use std::os::unix::ffi::OsStrExt;
+    if let Some(path) = EXIT_CODE_FILE.get() {
+        cmd.env(
+            "WINLUX_EXIT_CODE_FILE",
+            std::ffi::OsStr::from_bytes(path.as_bytes()),
+        );
+    }
+    if let Some(path) = CRASH_MARK_FILE.get() {
+        cmd.env(
+            "WINLUX_CRASH_MARK_FILE",
+            std::ffi::OsStr::from_bytes(path.as_bytes()),
+        );
+    }
+}
+
 /// Vrai quand un lanceur (winlux-open) attend la marque de plantage et
 /// l'affichera lui-même (#3183).
 pub fn crash_marked() -> bool {
@@ -11257,9 +11508,55 @@ fn watcher_for(h: usize, subtree: bool, filter: u32) -> Result<SharedWatcher, u3
     Ok(shared)
 }
 
-/// Oublie le surveillant d'un handle fermé (appelé par CloseHandle).
+/// Oublie le surveillant d'un handle fermé (appelé par CloseHandle), et
+/// met fin aux ReadDirectoryChangesW synchrones en cours sur ce handle.
 pub(crate) fn forget_dir_watcher(h: usize) {
+    cancel_sync_dir_waits(h);
     lock(dir_watchers()).remove(&h);
+}
+
+type SyncDirWaits = Mutex<Vec<(usize, Arc<std::sync::atomic::AtomicBool>)>>;
+
+/// ReadDirectoryChangesW synchrones en cours : handle et drapeau
+/// d'annulation. L'appel s'inscrit dès son entrée, avant de créer son
+/// surveillant inotify, qui peut prendre longtemps sur un gros arbre : une
+/// annulation ou une fermeture arrivée entre-temps n'est pas perdue (#565).
+fn sync_dir_waits() -> &'static SyncDirWaits {
+    static WAITS: OnceLock<SyncDirWaits> = OnceLock::new();
+    WAITS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Annule les ReadDirectoryChangesW synchrones en cours sur `h` ; rend
+/// leur nombre. CancelIoEx(h, NULL) les annule comme sous Windows : Lite XL
+/// réveille ainsi le fil de sa surveillance de dossier (#565).
+fn cancel_sync_dir_waits(h: usize) -> usize {
+    let waits = lock(sync_dir_waits());
+    let mut n = 0;
+    for (handle, cancelled) in waits.iter() {
+        if *handle == h {
+            cancelled.store(true, Ordering::Release);
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Inscription d'un ReadDirectoryChangesW synchrone, retirée à sa fin.
+struct SyncDirWait(Arc<std::sync::atomic::AtomicBool>);
+impl SyncDirWait {
+    fn new(h: usize) -> Self {
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        lock(sync_dir_waits()).push((h, flag.clone()));
+        SyncDirWait(flag)
+    }
+    fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+impl Drop for SyncDirWait {
+    fn drop(&mut self) {
+        lock(sync_dir_waits()).retain(|(_, f)| !Arc::ptr_eq(f, &self.0));
+    }
 }
 
 // File d'APC par thread : routines d'achèvement (ReadDirectoryChangesW,
@@ -11404,6 +11701,7 @@ unsafe fn read_directory_changes(
         crate::process::set_last_error(87);
         return 0;
     }
+    let sync_wait = (ov == 0).then(|| SyncDirWait::new(h));
     let watcher = match watcher_for(h, subtree != 0, filter) {
         Ok(w) => w,
         Err(e) => {
@@ -11412,15 +11710,23 @@ unsafe fn read_directory_changes(
         }
     };
     if ov == 0 {
-        // Synchrone : attend le premier changement.
+        // Synchrone : attend le premier changement, jusqu'à CancelIoEx ou
+        // CloseHandle sur ce handle.
+        let sync_wait = sync_wait.expect("inscrit plus haut");
         loop {
-            let ready = lock(&watcher).wait(200);
-            if ready {
-                break;
-            }
-            if !lock(dir_watchers()).contains_key(&h) {
+            if sync_wait.cancelled() || !lock(dir_watchers()).contains_key(&h) {
+                // Fermé pendant la création du surveillant : ne pas le
+                // laisser inscrit sous un handle mort.
+                if sync_wait.cancelled()
+                    && !lock(HANDLES.get_or_init(|| Mutex::new(HashMap::new()))).contains_key(&h)
+                {
+                    lock(dir_watchers()).remove(&h);
+                }
                 crate::process::set_last_error(ERROR_OPERATION_ABORTED);
                 return 0;
+            }
+            if lock(&watcher).wait(200) {
+                break;
             }
         }
         let (n, error) = deliver_changes(&watcher, buf, len, extended);
@@ -11842,6 +12148,12 @@ pub unsafe extern "win64" fn compare_string_a(
     s2: *const u8,
     n2: i32,
 ) -> i32 {
+    // Comme CompareStringW et CompareStringEx : une chaîne absente est un
+    // paramètre invalide, pas une tranche construite sur un pointeur nul.
+    if s1.is_null() || s2.is_null() {
+        set_last_error(87);
+        return 0;
+    }
     let a = if n1 < 0 {
         crate::dlls::cstr(s1)
     } else {
@@ -11897,6 +12209,10 @@ pub unsafe extern "win64" fn compare_string_ordinal(
     n2: i32,
     ignore_case: i32,
 ) -> i32 {
+    if s1.is_null() || s2.is_null() {
+        set_last_error(87);
+        return 0;
+    }
     let a = if n1 < 0 {
         crate::dlls::wstr(s1)
     } else {
@@ -12809,6 +13125,37 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::copy_keeping_write_time;
+
+    /// Événement partagé avec un autre processus pendant qu'un fil
+    /// l'attend déjà sans limite : le SetEvent de l'autre côté le réveille
+    /// (fournisseur de tampon distant de Firefox et Thunderbird).
+    #[test]
+    fn evenement_partage_pendant_une_attente_reveille_le_fil() {
+        use std::os::fd::FromRawFd;
+        let h = unsafe { super::create_event_w(0, 0, 0, std::ptr::null()) };
+        assert_ne!(h, 0);
+        let waiter = std::thread::spawn(move || super::wait_for_single_object(h, u32::MAX));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let (fd, manual) = super::share_event(h).expect("partage");
+        assert!(!manual);
+        // L'autre processus : sa propre projection de la page.
+        let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+        let other = crate::dlls::inherit::SharedWord::map(unsafe {
+            std::os::fd::OwnedFd::from_raw_fd(copy)
+        })
+        .expect("projection");
+        other.set(true);
+        other.wake();
+        let start = std::time::Instant::now();
+        while !waiter.is_finished() && start.elapsed() < std::time::Duration::from_secs(3) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(waiter.is_finished(), "le fil attend toujours");
+        assert_eq!(waiter.join().unwrap(), 0);
+        // Événement automatique : le signal a été consommé.
+        assert_eq!(other.get(), 0);
+        super::close_handle(h);
+    }
 
     /// Un fil créé hors de notre chemin hérite de la base GS (donc du TEB)
     /// de son créateur : son tid de propriétaire de mutex doit rester le sien.
@@ -14913,6 +15260,50 @@ mod audit_tests {
         assert_eq!(crate::process::last_error(), 6);
     }
 
+    /// Mémoire résidente du processus, en kio (VmRSS).
+    fn vm_rss_kio() -> u64 {
+        std::fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find_map(|l| l.strip_prefix("VmRSS:"))
+            .and_then(|v| v.split_whitespace().next()?.parse().ok())
+            .unwrap()
+    }
+
+    /// Un gros bloc demandé nul (HeapAlloc avec HEAP_ZERO_MEMORY, GlobalAlloc)
+    /// est rendu nul sans que toutes ses pages soient écrites : ni 4 Gio
+    /// engagés, ni plusieurs secondes de remplissage.
+    #[test]
+    fn gros_bloc_nul_sans_toucher_toutes_ses_pages() {
+        init();
+        const TAILLE: usize = 1 << 30;
+        let avant = vm_rss_kio();
+        unsafe {
+            let p = heap_alloc(0, 8, TAILLE) as *const u8;
+            assert!(!p.is_null());
+            assert_eq!(*p, 0);
+            assert_eq!(*p.add(TAILLE - 1), 0);
+            assert!(
+                vm_rss_kio() < avant + 256 * 1024,
+                "HeapAlloc a touché le bloc"
+            );
+            assert_ne!(heap_free(0, 0, p as *mut c_void), 0);
+        }
+        let avant = vm_rss_kio();
+        let h = global_alloc(0, TAILLE);
+        assert_ne!(h, 0);
+        unsafe {
+            assert_eq!(*(h as *const u8), 0);
+            assert_eq!(*(h as *const u8).add(TAILLE - 1), 0);
+        }
+        assert!(
+            vm_rss_kio() < avant + 256 * 1024,
+            "GlobalAlloc a touché le bloc"
+        );
+        assert_eq!(global_size(h), TAILLE);
+        assert_eq!(global_free(h), 0);
+    }
+
     #[test]
     fn global_alloc_fixe_rend_un_pointeur_direct() {
         init();
@@ -15484,6 +15875,53 @@ mod surveillance_de_dossiers {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #565 : CancelIoEx(h, NULL) puis CloseHandle mettent fin à un
+    /// ReadDirectoryChangesW synchrone en cours sur un autre fil (Lite XL).
+    #[test]
+    fn synchrone_annule_par_cancelioex() {
+        crate::process::init_thread();
+        let dir = temp("annule");
+        let h = insert_file(File::open(&dir).unwrap());
+        let attente = |h: usize| {
+            std::thread::spawn(move || {
+                crate::process::init_thread();
+                let mut buffer = vec![0u8; 4096];
+                let mut bytes = 0u32;
+                let t = std::time::Instant::now();
+                let ok = unsafe {
+                    read_directory_changes_w(
+                        h,
+                        buffer.as_mut_ptr() as *mut c_void,
+                        4096,
+                        1,
+                        0x3,
+                        &mut bytes,
+                        0,
+                        0,
+                    )
+                };
+                (ok, crate::process::last_error(), t.elapsed())
+            })
+        };
+        let fil = attente(h);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(unsafe { cancel_io_ex(h, std::ptr::null_mut()) }, 1);
+        let (ok, err, duree) = fil.join().unwrap();
+        assert_eq!((ok, err), (0, ERROR_OPERATION_ABORTED));
+        assert!(duree < std::time::Duration::from_secs(2), "{duree:?}");
+        // Rien en cours : ERROR_NOT_FOUND, comme avant.
+        assert_eq!(unsafe { cancel_io_ex(h, std::ptr::null_mut()) }, 0);
+        assert_eq!(crate::process::last_error(), 1168);
+        // Fermeture pendant l'attente : fin de l'appel, rien ne reste inscrit.
+        let fil = attente(h);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(close_handle(h), 1);
+        let (ok, err, _) = fil.join().unwrap();
+        assert_eq!((ok, err), (0, ERROR_OPERATION_ABORTED));
+        assert!(!lock(dir_watchers()).contains_key(&h));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     static ROUTINE_BYTES: AtomicU32 = AtomicU32::new(0);
     extern "win64" fn routine(error: u32, bytes: u32, _ov: usize) {
         ROUTINE_BYTES.store(if error == 0 { bytes } else { u32::MAX }, Ordering::SeqCst);
@@ -15711,5 +16149,78 @@ mod tests_internal_avant_fin_2629 {
             lock(IO_OPERATIONS.get().unwrap()).remove(&key);
             close_handle(event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_section_rendue_639 {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    /// #639 : une fois LeaveCriticalSection rendue la section, le fil qui la
+    /// rendait n'écrit plus dans sa mémoire. Le fil qui attend la prend, la
+    /// supprime et réutilise la mémoire tout de suite, comme un objet de pile
+    /// détruit au retour d'une fonction ; la marque posée doit rester.
+    #[test]
+    fn la_memoire_d_une_section_rendue_n_est_plus_ecrite() {
+        init();
+        crate::process::init_thread();
+        const MARK: u8 = 0xA5;
+        for round in 0..3000 {
+            let mut mem = Box::new([0u8; 64]);
+            let cs = mem.as_mut_ptr() as usize;
+            unsafe { initialize_critical_section(cs as *mut c_void) };
+            unsafe { enter_critical_section(cs as *mut c_void) };
+            let go = Arc::new(AtomicBool::new(false));
+            let started = go.clone();
+            let releaser = std::thread::spawn(move || {
+                crate::process::init_thread();
+                unsafe { enter_critical_section(cs as *mut c_void) };
+                started.store(true, Ordering::Release);
+                unsafe { leave_critical_section(cs as *mut c_void) };
+            });
+            // Le fil d'aide attend la section : on la lui cède, puis on
+            // attend sa prise et on reprend la section après lui.
+            unsafe { leave_critical_section(cs as *mut c_void) };
+            while !go.load(Ordering::Acquire) {
+                std::hint::spin_loop();
+            }
+            unsafe { enter_critical_section(cs as *mut c_void) };
+            unsafe { leave_critical_section(cs as *mut c_void) };
+            unsafe { delete_critical_section(cs as *mut c_void) };
+            mem.fill(MARK);
+            releaser.join().unwrap();
+            assert!(
+                mem.iter().all(|&b| b == MARK),
+                "tour {round} : mémoire réécrite après la reprise : {:02x?}",
+                &mem[..24]
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_create_new_existant {
+    #[test]
+    fn create_new_sur_une_dll_chargee_dit_fichier_existant() {
+        // #1151 : NSIS extrait nsDialogs.dll avec CREATE_NEW alors qu'il l'a
+        // déjà chargée ; Windows répond ERROR_FILE_EXISTS, pas 32.
+        let _teb = crate::process::test_teb();
+        let dir = std::env::temp_dir().join(format!("winlux-create-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dll = dir.join("nsDialogs.dll");
+        std::fs::write(&dll, b"MZ").unwrap();
+        crate::image_lock::hold(&dll);
+        let h = unsafe {
+            super::create_file_opened(dll.to_str().unwrap(), 0x4000_0000, 0, 0, 1, 0x20, 0)
+        };
+        assert_eq!(h, usize::MAX);
+        assert_eq!(crate::process::last_error(), 80);
+        // CREATE_ALWAYS sur la même DLL reste refusé pour partage.
+        let h =
+            unsafe { super::create_file_opened(dll.to_str().unwrap(), 0x4000_0000, 0, 0, 2, 0, 0) };
+        assert_eq!(h, usize::MAX);
+        assert_eq!(crate::process::last_error(), 32);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

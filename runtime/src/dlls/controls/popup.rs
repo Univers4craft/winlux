@@ -29,6 +29,14 @@ const TPM_BOTTOMALIGN: u32 = 0x20;
 const TPM_NONOTIFY: u32 = 0x80;
 const TPM_RETURNCMD: u32 = 0x100;
 
+const WM_DRAWITEM: u32 = 0x002B;
+const WM_MEASUREITEM: u32 = 0x002C;
+const ODT_MENU: u32 = 1;
+const ODA_DRAWENTIRE: u32 = 1;
+const ODS_SELECTED: u32 = 0x1;
+const ODS_GRAYED: u32 = 0x2;
+const ODS_DISABLED: u32 = 0x4;
+const ODS_CHECKED: u32 = 0x8;
 const WM_COMMAND: u32 = 0x0111;
 const WM_SYSCOMMAND: u32 = 0x0112;
 const WM_INITMENUPOPUP: u32 = 0x0117;
@@ -54,6 +62,9 @@ struct Level {
     origin: (i32, i32),
     width: i32,
     sel: i32,
+    /// Fenêtre propriétaire : elle mesure et dessine les éléments
+    /// MF_OWNERDRAW (WM_MEASUREITEM, WM_DRAWITEM).
+    owner: usize,
 }
 
 thread_local! {
@@ -95,14 +106,52 @@ fn mnemonic(text: &str) -> Option<char> {
     None
 }
 
+/// Taille d'un élément MF_OWNERDRAW, demandée à son propriétaire par
+/// WM_MEASUREITEM (Learn, « WM_MEASUREITEM », MEASUREITEMSTRUCT). Sans
+/// propriétaire, ou s'il ne répond rien, None.
+fn measure_owner_drawn(owner: usize, it: &Item) -> Option<(i32, i32)> {
+    if owner == 0 {
+        return None;
+    }
+    // CtlType, CtlID, itemID, itemWidth, itemHeight, (bourrage), itemData.
+    let mut mis = [0u8; 32];
+    mis[0..4].copy_from_slice(&ODT_MENU.to_le_bytes());
+    mis[8..12].copy_from_slice(&it.id.to_le_bytes());
+    mis[24..32].copy_from_slice(&(it.data as u64).to_le_bytes());
+    unsafe { user32::send_message_w(owner, WM_MEASUREITEM, 0, mis.as_mut_ptr() as isize) };
+    let w = u32::from_le_bytes(mis[12..16].try_into().ok()?) as i32;
+    let h = u32::from_le_bytes(mis[16..20].try_into().ok()?) as i32;
+    (w > 0 || h > 0).then_some((w, h))
+}
+
+#[cfg(test)]
 fn layout(items: &[Item]) -> (i32, i32, Vec<(i32, i32)>) {
+    layout_for(items, 0)
+}
+
+/// Disposition d'un menu. Les éléments MF_OWNERDRAW prennent la taille que
+/// leur propriétaire donne ; Windows ajoute à leur largeur deux largeurs
+/// moyennes de caractère, ce que la LCL de Lazarus compense (Double
+/// Commander, LazPaint, #629).
+fn layout_for(items: &[Item], owner: usize) -> (i32, i32, Vec<(i32, i32)>) {
     let f = font();
     let mut y = PAD;
     let mut rows = Vec::with_capacity(items.len());
     let mut label_w = 0;
     let mut accel_w = 0;
+    let mut drawn_w = 0;
     for it in items {
-        let h = if it.flags & MF_SEPARATOR != 0 {
+        let measured = if it.flags & MF_OWNERDRAW != 0 {
+            measure_owner_drawn(owner, it)
+        } else {
+            None
+        };
+        if let Some((w, _)) = measured {
+            drawn_w = drawn_w.max(w + 2 * measure(f, "x").0);
+        }
+        let h = if let Some((_, h)) = measured.filter(|m| m.1 > 0) {
+            h
+        } else if it.flags & MF_SEPARATOR != 0 {
             SEP_H
         } else {
             ITEM_H
@@ -117,7 +166,9 @@ fn layout(items: &[Item]) -> (i32, i32, Vec<(i32, i32)>) {
             }
         }
     }
-    let w = (CHECK_W + label_w + accel_w + ARROW_W + 2 * PAD).max(160);
+    let w = (CHECK_W + label_w + accel_w + ARROW_W + 2 * PAD)
+        .max(drawn_w + 2 * PAD)
+        .max(160);
     (w, y + PAD, rows)
 }
 
@@ -153,7 +204,7 @@ unsafe fn open_level(menu: usize, x: i32, y: i32, flags: u32, flip_x: Option<i32
         user32::send_message_w(owner, WM_INITMENUPOPUP, menu, index as isize);
     }
     let items = menus::items(menu).unwrap_or_default();
-    let (w, h, rows) = layout(&items);
+    let (w, h, rows) = layout_for(&items, owner);
     let (px, py) = place(x, y, w, h, flags, flip_x);
     let class: Vec<u16> = CLASS.encode_utf16().chain([0]).collect();
     let hwnd = user32::create_window_ex_w(
@@ -182,6 +233,7 @@ unsafe fn open_level(menu: usize, x: i32, y: i32, flags: u32, flip_x: Option<i32
             origin: (px, py),
             width: w,
             sel: -1,
+            owner,
         })
     });
     user32::show_window(hwnd, 8); // SW_SHOWNA
@@ -559,11 +611,17 @@ unsafe fn finish(menu: usize, flags: u32, owner: usize, picked: u32) -> u32 {
 }
 
 fn paint_level(hwnd: usize) {
-    let Some((items, rows, sel, width)) = STACK.with(|s| {
-        s.borrow()
-            .iter()
-            .find(|l| l.hwnd == hwnd)
-            .map(|l| (l.items.clone(), l.rows.clone(), l.sel, l.width))
+    let Some((items, rows, sel, width, menu, owner)) = STACK.with(|s| {
+        s.borrow().iter().find(|l| l.hwnd == hwnd).map(|l| {
+            (
+                l.items.clone(),
+                l.rows.clone(),
+                l.sel,
+                l.width,
+                l.menu,
+                l.owner,
+            )
+        })
     }) else {
         return;
     };
@@ -577,6 +635,34 @@ fn paint_level(hwnd: usize) {
     p.fill(r, MENU_BG);
     p.frame(r, CONTROL_BORDER);
     for (i, (it, &(top, bottom))) in items.iter().zip(rows.iter()).enumerate() {
+        if it.flags & MF_OWNERDRAW != 0 && owner != 0 {
+            // Le propriétaire dessine l'élément entier (Learn,
+            // « WM_DRAWITEM », DRAWITEMSTRUCT ; hwndItem est le menu).
+            let on = enabled(it);
+            let mut state = 0;
+            if i as i32 == sel && selectable(it) {
+                state |= ODS_SELECTED;
+            }
+            if !on {
+                state |= ODS_GRAYED | ODS_DISABLED;
+            }
+            if it.flags & MF_CHECKED != 0 {
+                state |= ODS_CHECKED;
+            }
+            let mut dis = [0u8; 64];
+            dis[0..4].copy_from_slice(&ODT_MENU.to_le_bytes());
+            dis[8..12].copy_from_slice(&it.id.to_le_bytes());
+            dis[12..16].copy_from_slice(&ODA_DRAWENTIRE.to_le_bytes());
+            dis[16..20].copy_from_slice(&state.to_le_bytes());
+            dis[24..32].copy_from_slice(&(menu as u64).to_le_bytes());
+            dis[32..40].copy_from_slice(&(hdc as u64).to_le_bytes());
+            for (k, v) in [PAD, top, width - PAD, bottom].into_iter().enumerate() {
+                dis[40 + 4 * k..44 + 4 * k].copy_from_slice(&v.to_le_bytes());
+            }
+            dis[56..64].copy_from_slice(&(it.data as u64).to_le_bytes());
+            unsafe { user32::send_message_w(owner, WM_DRAWITEM, 0, dis.as_mut_ptr() as isize) };
+            continue;
+        }
         if it.flags & MF_SEPARATOR != 0 {
             let y = top + SEP_H / 2;
             p.line(PAD + 8, y, width - PAD - 8, y, CONTROL_BORDER, 1);
@@ -683,6 +769,65 @@ mod tests {
         let area = gui::work_area();
         let (x, y) = place(area.right - 10, area.bottom - 10, w, h, 0, None);
         assert!(x + w <= area.right && y + h <= area.bottom);
+    }
+
+    /// #629 : un élément MF_OWNERDRAW est mesuré par son propriétaire
+    /// (WM_MEASUREITEM, ODT_MENU, itemData rendu), et le menu en prend la
+    /// largeur et la hauteur.
+    #[test]
+    fn elements_dessines_mesures_par_le_proprietaire() {
+        unsafe extern "win64" fn proc_(h: usize, m: u32, w: usize, l: isize) -> isize {
+            if m == WM_MEASUREITEM {
+                let mis = l as *mut u32;
+                assert_eq!(*mis, ODT_MENU);
+                let data = std::ptr::read_unaligned((l as *const u8).add(24) as *const u64);
+                let (cx, cy) = if data == 0xABCD { (300, 22) } else { (40, 7) };
+                *mis.add(3) = cx;
+                *mis.add(4) = cy;
+                return 1;
+            }
+            gui::def_window_proc(h, m, w, l)
+        }
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let owner = unsafe {
+            user32::create_window_ex_w(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                10,
+                10,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(owner, 0);
+        unsafe { user32::set_window_long_ptr_w(owner, -4, proc_ as *const () as isize) };
+        let items = vec![
+            Item {
+                id: 7,
+                flags: MF_OWNERDRAW,
+                data: 0xABCD,
+                ..Default::default()
+            },
+            Item {
+                id: 8,
+                flags: MF_OWNERDRAW | MF_SEPARATOR,
+                data: 1,
+                ..Default::default()
+            },
+        ];
+        let (w, h, rows) = layout_for(&items, owner);
+        assert!(w >= 300 + 2 * PAD, "largeur {w}");
+        assert_eq!(rows, vec![(PAD, PAD + 22), (PAD + 22, PAD + 29)]);
+        assert_eq!(h, PAD + 29 + PAD);
+        // Sans propriétaire : la disposition par défaut.
+        assert_eq!(layout_for(&items, 0).2, vec![(4, 32), (32, 41)]);
+        unsafe { user32::destroy_window(owner) };
     }
 
     #[test]

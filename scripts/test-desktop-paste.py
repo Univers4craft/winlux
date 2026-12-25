@@ -29,4 +29,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert paste.local_paste([downloads / "Setup.exe"], desktop, cut=True) == 0
     assert not (downloads / "Setup.exe").exists() and (desktop / "Setup (3).exe").exists()
     assert paste.local_paste([desktop / "dossier"], desktop / "dossier", cut=False) == 1
+    assert paste.total_size([downloads / "dossier", desktop / "Setup (2).exe"]) == 3
+    assert paste.human(3 * 1024 * 1024) == "3,0 Mo" and paste.human(10) == "10 o"
+source = (Path(__file__).resolve().parent / "winlux-desktop-paste.py").read_text()
+assert "org.xfce.FileManager" not in source and "Thunar --" not in source, "collage sans Thunar (#799)"
 print("winlux-desktop-paste : OK")

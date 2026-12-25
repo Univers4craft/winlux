@@ -1409,6 +1409,54 @@ unsafe extern "win64" fn path_is_network_path_w(path: *const u16) -> i32 {
     (p.len() >= 2 && p[0] == b'\\' as u16 && p[1] == b'\\' as u16) as i32
 }
 
+/// SHStripMneumonicW (shlwapi #225, Spotify) : retire le marqueur « & »
+/// d'un libellé de menu, en place, et renvoie la lettre qu'il désignait
+/// (0 s'il n'y en a pas). « && » est un « & » littéral. Un marqueur entre
+/// parenthèses en fin de libellé, « Fichier (&F) », part avec elles.
+unsafe extern "win64" fn sh_strip_mneumonic_w(text: *mut u16) -> u16 {
+    if text.is_null() {
+        return 0;
+    }
+    strip_mnemonic(&read_w(text)).map_or(0, |(c, out)| {
+        write_w(text, &out);
+        c
+    })
+}
+
+fn strip_mnemonic(s: &[u16]) -> Option<(u16, Vec<u16>)> {
+    const AMP: u16 = b'&' as u16;
+    let mut i = 0;
+    while i + 1 < s.len() {
+        if s[i] == AMP {
+            if s[i + 1] == AMP {
+                i += 2;
+                continue;
+            }
+            let c = s[i + 1];
+            let mut out = s.to_vec();
+            // « (&F) » en fin de libellé, éventuellement précédé d'un espace.
+            if i >= 1
+                && s[i - 1] == b'(' as u16
+                && s.get(i + 2) == Some(&(b')' as u16))
+                && s[i + 3..]
+                    .iter()
+                    .all(|&u| u == b' ' as u16 || u == b'.' as u16 || u == b':' as u16)
+            {
+                let mut from = i - 1;
+                if from >= 1 && s[from - 1] == b' ' as u16 {
+                    from -= 1;
+                }
+                out.drain(from..i + 3);
+            } else {
+                out.remove(i);
+            }
+            return Some((c, out));
+        }
+        i += 1;
+    }
+    None
+}
+
 unsafe extern "win64" fn path_strip_path_w(path: *mut u16) {
     if path.is_null() {
         return;
@@ -1473,6 +1521,17 @@ unsafe extern "win64" fn draw_theme_text_ex(
 
 extern "win64" fn draw_theme_parent_background(_hwnd: usize, _hdc: usize, _rc: usize) -> i32 {
     S_OK
+}
+
+/// DrawThemeParentBackgroundEx : comme DrawThemeParentBackground, avec
+/// des drapeaux (WinDirStat, #1089).
+extern "win64" fn draw_theme_parent_background_ex(
+    hwnd: usize,
+    hdc: usize,
+    _flags: u32,
+    rc: usize,
+) -> i32 {
+    draw_theme_parent_background(hwnd, hdc, rc)
 }
 
 extern "win64" fn enable_theme_dialog_texture(_hwnd: usize, _flags: u32) -> i32 {
@@ -1621,6 +1680,9 @@ pub const ORDINALS: &[(&str, u16, &str)] = &[
     ("comctl32", 412, "RemoveWindowSubclass"),
     ("comctl32", 413, "DefSubclassProc"),
     ("shell32", 165, "SHCreateDirectory"),
+    // Everything (#441) : numéro lu dans shell32.lib (c/um/x64) du paquet
+    // NuGet Microsoft.Windows.SDK.CPP.x64 10.0.28000.3231.
+    ("shell32", 16, "ILFindLastID"),
     // Teams (#2110) : numéros lus dans OleAut32.Lib et ShLwApi.Lib (c/um/x64)
     // du paquet NuGet Microsoft.Windows.SDK.CPP.x64 10.0.26100.9457.
     ("oleaut32", 27, "SafeArrayCopy"),
@@ -1658,6 +1720,11 @@ pub const ORDINALS: &[(&str, u16, &str)] = &[
     ("shell32", 192, "SHUpdateImageW"),
     ("shell32", 232, "SHSetFolderPathW"),
     ("shell32", 256, "SHCreateShellFolderView"),
+    // Spotify (#369) : numéro lu, avec notre script (en-têtes d'importation
+    // courts seulement), dans c/um/x64/ShLwApi.Lib (sha256 d2c39baa…d8598d3)
+    // du paquet NuGet Microsoft.Windows.SDK.CPP.x64 10.0.26100.9457
+    // (sha256 52bd17c6…c095d132).
+    ("shlwapi", 225, "SHStripMneumonicW"),
 ];
 
 pub fn all() -> Vec<(&'static str, Exports)> {
@@ -1743,6 +1810,7 @@ pub fn all() -> Vec<(&'static str, Exports)> {
                 "PathGetDriveNumberW" => fn path_get_drive_number_w,
                 "PathIsNetworkPathW" => fn path_is_network_path_w,
                 "PathStripPathW" => fn path_strip_path_w,
+                "SHStripMneumonicW" => fn sh_strip_mneumonic_w,
             },
         ),
         (
@@ -1756,6 +1824,7 @@ pub fn all() -> Vec<(&'static str, Exports)> {
             crate::exports! {
                 "DrawThemeTextEx" => fn draw_theme_text_ex,
                 "DrawThemeParentBackground" => fn draw_theme_parent_background,
+                "DrawThemeParentBackgroundEx" => fn draw_theme_parent_background_ex,
                 "EnableThemeDialogTexture" => fn enable_theme_dialog_texture,
                 "GetThemeBackgroundContentRect" => fn get_theme_background_content_rect,
                 "GetThemeTransitionDuration" => fn get_theme_transition_duration,
@@ -1785,6 +1854,32 @@ mod tests {
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
+    }
+
+    /// #369 : shlwapi #225 et SHStripMneumonicW (Spotify).
+    #[test]
+    fn sh_strip_mneumonic_retire_le_marqueur() {
+        let run = |s: &str| {
+            let mut v = w(s);
+            v.push(0);
+            let c = unsafe { sh_strip_mneumonic_w(v.as_mut_ptr()) };
+            let n = v.iter().position(|&u| u == 0).unwrap();
+            (
+                char::from_u32(c as u32).unwrap(),
+                String::from_utf16(&v[..n]).unwrap(),
+            )
+        };
+        assert_eq!(run("&Fichier"), ('F', "Fichier".into()));
+        assert_eq!(run("Enre&gistrer"), ('g', "Enregistrer".into()));
+        assert_eq!(run("A && B &C"), ('C', "A && B C".into()));
+        assert_eq!(run("Fichier (&F)"), ('F', "Fichier".into()));
+        assert_eq!(run("Ouvrir (&O)..."), ('O', "Ouvrir...".into()));
+        assert_eq!(run("Sans marqueur"), ('\0', "Sans marqueur".into()));
+        assert_eq!(
+            crate::dlls::lookup("shlwapi", "#225"),
+            crate::dlls::lookup("shlwapi", "SHStripMneumonicW")
+        );
+        assert!(crate::dlls::lookup("shlwapi", "#225").is_some());
     }
 
     #[test]
@@ -1938,6 +2033,7 @@ mod tests {
     fn ordinaux_publies() {
         assert!(crate::dlls::lookup("comctl32", "#410").is_some());
         assert!(crate::dlls::lookup("comctl32", "#381").is_some());
+        assert!(crate::dlls::lookup("shell32", "#16").is_some()); // #441
         assert!(crate::dlls::lookup("msimg32", "AlphaBlend").is_some());
         assert!(crate::dlls::lookup("oleacc", "LresultFromObject").is_some());
         assert!(crate::dlls::lookup("user32", "GetAncestor").is_some());

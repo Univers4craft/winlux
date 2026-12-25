@@ -1013,11 +1013,11 @@ fn resolve_one(dll: &str, want: &Want, importer: &Module) -> Result<usize, Strin
         };
         return Ok(match found {
             Some(a) => {
-                let traced = thunks::api_trace(dll, &label, a);
                 if importer.pe.x86 {
+                    let traced = thunks::api_trace(dll, &label, a);
                     crate::wow32::import_stub(dll, &label, a, traced)
                 } else {
-                    traced
+                    thunks::api_export(dll, &label, a)
                 }
             }
             None => {
@@ -1558,6 +1558,12 @@ fn exports(m: &Module) -> Option<(usize, usize, usize, usize, usize, usize, usiz
     ))
 }
 
+/// Transferts d'export en cours sur ce fil, et leur limite.
+const MAX_TRANSFERTS: u32 = 16;
+thread_local! {
+    static TRANSFERTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 fn export_addr(m: &Module, idx: usize) -> Option<usize> {
     let (_, nfun, _, funcs, _, _, _) = exports(m)?;
     if idx >= nfun {
@@ -1568,8 +1574,22 @@ fn export_addr(m: &Module, idx: usize) -> Option<usize> {
         return None;
     }
     let d = m.pe.dir(DIR_EXPORT);
-    if rva >= d.rva as usize && rva < (d.rva + d.size) as usize {
-        // Export « transféré » : « AUTREDLL.Fonction ».
+    if rva >= d.rva as usize && rva < d.rva as usize + d.size as usize {
+        // Export « transféré » : « AUTREDLL.Fonction ». Une chaîne qui
+        // revient sur elle-même (A.f → A.f, ou A.f → B.f → A.f) épuisait
+        // la pile : au-delà de MAX_TRANSFERTS, l'export est introuvable.
+        let profondeur = TRANSFERTS.with(|t| t.get());
+        if profondeur >= MAX_TRANSFERTS {
+            return None;
+        }
+        TRANSFERTS.with(|t| t.set(profondeur + 1));
+        struct Retour;
+        impl Drop for Retour {
+            fn drop(&mut self) {
+                TRANSFERTS.with(|t| t.set(t.get().saturating_sub(1)));
+            }
+        }
+        let _retour = Retour;
         let fwd = m.cstr_at(rva as u32)?;
         let (dll, func) = fwd.split_once('.')?;
         let want = match func.strip_prefix('#') {
@@ -1933,6 +1953,77 @@ mod tests {
         assert_eq!(export_by_name(&m, "demo"), Some(m.base + 0x250));
         assert_eq!(export_by_ordinal(&m, 7), Some(m.base + 0x250));
         assert_eq!(export_by_ordinal(&m, 6), None);
+    }
+
+    /// Un export transféré vers lui-même (« boucle.F » dans boucle.dll) ou
+    /// une chaîne qui se referme rendent « introuvable » au lieu d'épuiser
+    /// la pile ; la profondeur est rendue ensuite.
+    #[test]
+    fn export_transfere_en_boucle_ne_deborde_pas_la_pile() {
+        // IMAGE_EXPORT_DIRECTORY à 0x100 (taille 0x100) : une fonction
+        // « F » dont l'adresse 0x180 tombe dans le répertoire, donc
+        // transférée vers la chaîne « boucle.F ».
+        let mut image = vec![0u8; 0x400];
+        put32(&mut image, 0x110, 1);
+        put32(&mut image, 0x114, 1);
+        put32(&mut image, 0x118, 1);
+        put32(&mut image, 0x11c, 0x140);
+        put32(&mut image, 0x120, 0x150);
+        put32(&mut image, 0x124, 0x160);
+        put32(&mut image, 0x140, 0x180);
+        put32(&mut image, 0x150, 0x170);
+        image[0x170..0x172].copy_from_slice(b"F\0");
+        image[0x180..0x189].copy_from_slice(b"boucle.F\0");
+        let mut dirs = vec![DataDir::default(); 16];
+        dirs[DIR_EXPORT] = DataDir {
+            rva: 0x100,
+            size: 0x100,
+        };
+        let m = Module {
+            name: "boucle.dll".into(),
+            path: "boucle.dll".into(),
+            base: image.as_ptr() as usize,
+            size: image.len(),
+            pe: PeImage {
+                characteristics: IMAGE_FILE_DLL,
+                entry_rva: 0,
+                image_base: 0,
+                section_alignment: 0x1000,
+                size_of_image: image.len() as u32,
+                size_of_headers: 0,
+                subsystem: 3,
+                dll_characteristics: 0,
+                stack_reserve: 0,
+                stack_commit: 0,
+                dirs,
+                sections: vec![],
+                il_only32: false,
+                x86: false,
+            },
+            tls: None,
+            initialized: false,
+            refcount: 1,
+        };
+        MODULES.lock().unwrap().push(m.clone());
+        // Sur un fil à part : sans la limite, la pile déborde et le test
+        // s'arrête par SIGSEGV au lieu d'échouer.
+        let base = m.base;
+        let r = std::thread::spawn(move || {
+            let m = find_module_by_name("boucle.dll").unwrap();
+            let a = export_by_name(&m, "F");
+            let b = export_by_ordinal(&m, 1);
+            (a, b, TRANSFERTS.with(|t| t.get()))
+        })
+        .join();
+        MODULES.lock().unwrap().retain(|x| x.base != base);
+        let (a, b, reste) = r.unwrap();
+        // Introuvable : au mieux le bouchon « fonction absente », jamais
+        // une adresse dans l'image.
+        for r in [a, b] {
+            assert!(r.is_none_or(|x| x < base || x >= base + 0x400), "{r:x?}");
+        }
+        assert_eq!(reste, 0);
+        drop(image);
     }
 
     #[test]

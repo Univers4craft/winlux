@@ -45,9 +45,9 @@ static NEXT_IMAGE: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(IMAGES_FIXED + SLOT * SLOTS);
 
 /// KUSER_SHARED_DATA : adresse publique de la page partagée de Windows.
-pub const SHARED_USER_DATA: usize = 0x7FFE_0000;
+pub const SHARED_USER_DATA: usize = super::kuser::ADRESSE;
 /// SharedUserData!SystemCall : 1 = les relais de ntdll passent par `int 2Eh`.
-const SYSTEM_CALL: usize = 0x308;
+const SYSTEM_CALL: usize = super::kuser::SYSTEM_CALL;
 
 /// Service N → fonction Rust de ntdll, rempli à la construction de ntdll.
 static SERVICES: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
@@ -72,29 +72,11 @@ fn is_service(dll: &str, name: &str) -> bool {
     dll == "ntdll" && (name.starts_with("Nt") || name.starts_with("Zw"))
 }
 
-/// Pose la page SharedUserData avec SystemCall = 1, une fois par processus,
+/// Pose la page SharedUserData (KUSER_SHARED_DATA, `kuser`) avec
+/// SystemCall = 1 et ses horloges tenues à jour, une fois par processus,
 /// avant tout code du programme.
 pub fn map_shared_user_data() {
-    unsafe {
-        let p = libc::mmap(
-            SHARED_USER_DATA as *mut libc::c_void,
-            PAGE,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
-            -1,
-            0,
-        );
-        if p == libc::MAP_FAILED {
-            return;
-        }
-        if p as usize != SHARED_USER_DATA {
-            // Noyau ancien : l'adresse n'était qu'un indice.
-            libc::munmap(p, PAGE);
-            return;
-        }
-        ((SHARED_USER_DATA + SYSTEM_CALL) as *mut u32).write(1);
-        libc::mprotect(p, PAGE, libc::PROT_READ);
-    }
+    super::kuser::installe();
 }
 
 /// Faute levée par un relais de service de ntdll (ou sa copie) : reprend
@@ -284,6 +266,18 @@ fn layout(exports: &super::Exports) -> (Vec<(&'static str, usize)>, Vec<u16>, Sl
 /// Construit l'image de `dll` (nom sans « .dll ») et renvoie son adresse.
 /// `slot` : rang de la DLL parmi les DLL intégrées (case d'adresse fixe).
 pub fn build(dll: &str, exports: &super::Exports, slot: usize) -> usize {
+    build_for(dll, exports, slot, crate::wow32::active())
+}
+
+/// En-têtes PE de l'image : PE32+ pour un programme 64 bits, PE32 (x86)
+/// pour un programme 32 bits. Un programme x86 qui examine lui-même un
+/// HMODULE attend IMAGE_NT_HEADERS32 : le moteur Chromium 32 bits du
+/// lanceur Minecraft vérifie Machine, SizeOfOptionalHeader (0xE0) et Magic
+/// (0x10B) avant de parcourir les imports d'une DLL qu'il vient de charger,
+/// et finissait sur un NOTREACHED au démarrage de son service réseau.
+/// Les relais de la table d'exports restent du code 64 bits : un programme
+/// x86 obtient ses passerelles par GetProcAddress.
+fn build_for(dll: &str, exports: &super::Exports, slot: usize, x86: bool) -> usize {
     let (names, name_slots, slots) = layout(exports);
     let n = names.len();
     // Base des ordinaux 1 : la case k de AddressOfFunctions est l'ordinal k + 1.
@@ -325,32 +319,60 @@ pub fn build(dll: &str, exports: &super::Exports, slot: usize) -> usize {
     // En-tête PE.
     img[0x40..0x44].copy_from_slice(b"PE\0\0");
     let fh = 0x44;
-    put16(img, fh, 0x8664);
-    put16(img, fh + 2, 1); // une section
-    put16(img, fh + 16, 0xF0);
-    put16(img, fh + 18, 0x2022); // EXECUTABLE | LARGE_ADDRESS_AWARE | DLL
-    let oh = fh + 20;
-    put16(img, oh, 0x20b);
-    put32(img, oh + 4, (size - PAGE) as u32); // SizeOfCode
-    put32(img, oh + 20, PAGE as u32); // BaseOfCode
-    put64(img, oh + 24, base as u64); // ImageBase
-    put32(img, oh + 32, PAGE as u32);
-    put32(img, oh + 36, 0x200);
-    put16(img, oh + 40, 10); // MajorOperatingSystemVersion
-    put16(img, oh + 48, 10); // MajorSubsystemVersion
-    put32(img, oh + 56, size as u32); // SizeOfImage
-    put32(img, oh + 60, PAGE as u32); // SizeOfHeaders
-    put16(img, oh + 68, 3); // console
-    put16(img, oh + 70, 0x160); // HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT
-    put64(img, oh + 72, 0x40000);
-    put64(img, oh + 80, 0x1000);
-    put64(img, oh + 88, 0x100000);
-    put64(img, oh + 96, 0x1000);
-    put32(img, oh + 108, 16);
-    put32(img, oh + 112, dir as u32); // exports
-    put32(img, oh + 116, (export_end - dir) as u32);
+    let sh = if x86 {
+        put16(img, fh, 0x14c); // i386
+        put16(img, fh + 2, 1); // une section
+        put16(img, fh + 16, 0xE0);
+        put16(img, fh + 18, 0x2102); // EXECUTABLE | 32BIT_MACHINE | DLL
+        let oh = fh + 20;
+        put16(img, oh, 0x10b);
+        put32(img, oh + 4, (size - PAGE) as u32); // SizeOfCode
+        put32(img, oh + 20, PAGE as u32); // BaseOfCode
+        put32(img, oh + 28, base as u32); // ImageBase (sous 4 Go)
+        put32(img, oh + 32, PAGE as u32);
+        put32(img, oh + 36, 0x200);
+        put16(img, oh + 40, 10); // MajorOperatingSystemVersion
+        put16(img, oh + 48, 10); // MajorSubsystemVersion
+        put32(img, oh + 56, size as u32); // SizeOfImage
+        put32(img, oh + 60, PAGE as u32); // SizeOfHeaders
+        put16(img, oh + 68, 3); // console
+        put16(img, oh + 70, 0x140); // DYNAMIC_BASE | NX_COMPAT
+        put32(img, oh + 72, 0x40000);
+        put32(img, oh + 76, 0x1000);
+        put32(img, oh + 80, 0x100000);
+        put32(img, oh + 84, 0x1000);
+        put32(img, oh + 92, 16);
+        put32(img, oh + 96, dir as u32); // exports
+        put32(img, oh + 100, (export_end - dir) as u32);
+        oh + 0xE0
+    } else {
+        put16(img, fh, 0x8664);
+        put16(img, fh + 2, 1); // une section
+        put16(img, fh + 16, 0xF0);
+        put16(img, fh + 18, 0x2022); // EXECUTABLE | LARGE_ADDRESS_AWARE | DLL
+        let oh = fh + 20;
+        put16(img, oh, 0x20b);
+        put32(img, oh + 4, (size - PAGE) as u32); // SizeOfCode
+        put32(img, oh + 20, PAGE as u32); // BaseOfCode
+        put64(img, oh + 24, base as u64); // ImageBase
+        put32(img, oh + 32, PAGE as u32);
+        put32(img, oh + 36, 0x200);
+        put16(img, oh + 40, 10); // MajorOperatingSystemVersion
+        put16(img, oh + 48, 10); // MajorSubsystemVersion
+        put32(img, oh + 56, size as u32); // SizeOfImage
+        put32(img, oh + 60, PAGE as u32); // SizeOfHeaders
+        put16(img, oh + 68, 3); // console
+        put16(img, oh + 70, 0x160); // HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT
+        put64(img, oh + 72, 0x40000);
+        put64(img, oh + 80, 0x1000);
+        put64(img, oh + 88, 0x100000);
+        put64(img, oh + 96, 0x1000);
+        put32(img, oh + 108, 16);
+        put32(img, oh + 112, dir as u32); // exports
+        put32(img, oh + 116, (export_end - dir) as u32);
+        oh + 0xF0
+    };
     // Section unique.
-    let sh = oh + 0xF0;
     img[sh..sh + 5].copy_from_slice(b".text");
     put32(img, sh + 8, (size - PAGE) as u32);
     put32(img, sh + 12, PAGE as u32);
@@ -699,6 +721,35 @@ mod tests {
             assert_eq!(by_ordinal(h, 12), Some(want));
             assert!(names_of(h).iter().all(|n| !n.starts_with('#')));
         }
+    }
+
+    /// Image pour un programme x86 : en-têtes PE32 tels que les vérifie le
+    /// moteur Chromium 32 bits (MZ, PE, SizeOfOptionalHeader 0xE0, Magic
+    /// 0x10B), répertoire d'exports à sa place PE32.
+    #[test]
+    fn image_x86_en_tetes_pe32() {
+        let mut e: super::super::Exports = std::collections::HashMap::new();
+        e.insert("WinluxAdd", add as *const () as usize);
+        let base = super::build_for("winluxx86", &e, usize::MAX, true);
+        let rd32 = |a: usize| unsafe { (a as *const u32).read_unaligned() } as usize;
+        let rd16 = |a: usize| unsafe { (a as *const u16).read_unaligned() } as usize;
+        assert_eq!(rd16(base), 0x5A4D);
+        let pe = base + rd32(base + 0x3c);
+        assert_eq!(rd32(pe), 0x4550);
+        assert_eq!(rd16(pe + 4), 0x14c);
+        assert_eq!(rd16(pe + 0x14), 0xE0);
+        assert_eq!(rd16(pe + 0x18), 0x10b);
+        assert_eq!(rd32(pe + 24 + 92), 16);
+        let dir = base + rd32(pe + 24 + 96);
+        assert_eq!(rd32(dir + 24), 1);
+        let name = base + rd32(base + rd32(dir + 32));
+        let name = unsafe { std::ffi::CStr::from_ptr(name as *const std::ffi::c_char) };
+        assert_eq!(name.to_bytes(), b"WinluxAdd");
+        // Section juste après l'en-tête optionnel de 0xE0 octets.
+        assert_eq!(
+            &unsafe { std::slice::from_raw_parts((pe + 24 + 0xE0) as *const u8, 5) },
+            b".text"
+        );
     }
 
     #[test]

@@ -160,6 +160,15 @@ def apply_devices(values):
 # ── Double-clic : GTK (xsettings) et Openbox ────────────────────────────────
 
 def xfconf_set(channel, prop, kind, value):
+    if channel == "xsettings":
+        # Réglages XSETTINGS du compte : winlux-xsettings (xsettingsd).
+        if not shutil.which("winlux-xsettings"):
+            return False
+        try:
+            return subprocess.run(["winlux-xsettings", "set", prop, kind, str(value)],
+                                  capture_output=True, timeout=10).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
     if not shutil.which("xfconf-query"):
         return False
     base = ["xfconf-query", "-c", channel, "-p", prop]

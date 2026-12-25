@@ -328,7 +328,12 @@ pub fn new_cert(der: &[u8], store: usize) -> Option<*mut Cert> {
     let mut c = Box::new(Cert {
         view: [0; 5],
         ctx: CertContext {
-            encoding: X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+            // Un contexte de certificat ne porte que le codage du
+            // certificat (CERT_ENCODING_TYPE_MASK) : la partie PKCS #7
+            // n'a de sens que pour un message. gnutls (VLC) écarte toute
+            // racine dont le codage n'est pas exactement X509_ASN_ENCODING
+            // et ne trouvait plus aucune autorité (#156).
+            encoding: X509_ASN_ENCODING,
             der: std::ptr::null(),
             der_len: 0,
             info: std::ptr::null(),
@@ -2848,7 +2853,10 @@ mod tests {
         assert_eq!(ok, 1);
         assert_eq!(content, CERT_QUERY_CONTENT_PKCS7_SIGNED_EMBED);
         unsafe {
-            assert_ne!(CertEnumCertificatesInStore(store, 0), 0);
+            let first = CertEnumCertificatesInStore(store, 0);
+            assert_ne!(first, 0);
+            // Contexte de certificat : codage X.509 seul (gnutls, #156).
+            assert_eq!(context(first).encoding, X509_ASN_ENCODING);
             assert!(super::super::discord_win32::close_msg(msg));
             CertCloseStore(store, 0);
         }

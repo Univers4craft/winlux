@@ -207,6 +207,7 @@ netfw.rs	App	x86	objet COM du runtime (INetFwAuthorizedApplication) ; un program
 netfw.rs	Static	x86	objets COM du runtime (INetFwMgr, INetFwPolicy, INetFwProfile, INetFwAuthorizedApplications) ; mandataires x86 décrits dans wow32/com_netfw.rs (#1919)
 netfw2.rs	Rule	x86	objet COM du runtime (INetFwRule) ; un programme x86 le reçoit par le mandataire décrit dans wow32/com_netfw.rs, jamais la structure elle-même (#1919)
 netfw2.rs	Static	x86	objets COM du runtime (INetFwPolicy2, INetFwRules) ; mandataires x86 décrits dans wow32/com_netfw.rs (#1919)
+netlistmgr.rs	Connection	interne	objet COM du runtime (INetworkConnection) ; non décrit pour wow32, un programme x86 ne le reçoit pas (#1844, #1065)
 netlistmgr.rs	Enum	interne	objet COM du runtime (énumération vide de réseaux) ; non décrit pour wow32, un programme x86 ne le reçoit pas (#1844)
 netlistmgr.rs	Manager	interne	objet COM du runtime (NetworkListManager) ; non décrit pour wow32, un programme x86 ne le reçoit pas (#1844)
 network_information.rs	Object	a-verifier	objet WinRT NetworkInformation (#2215), servi aux programmes x64

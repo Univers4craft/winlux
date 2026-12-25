@@ -308,10 +308,21 @@ absent! {
     "d3dcompiler_47" D3DCreateLinker(out) -> out;
     "d3dcompiler_47" D3DLoadModule(src, size, out) -> out;
     "d3d11" CreateDirect3D11DeviceFromDXGIDevice(device, out) -> out;
+    // XmlLite (riid, ppv, malloc) : libarchive de GIMP l'importe pour le
+    // seul format xar ; sans lecteur XML, ce format est refusé proprement.
+    "xmllite" CreateXmlReader(riid, out, malloc) -> out;
+    "xmllite" CreateXmlWriter(riid, out, malloc) -> out;
 }
 
 pub fn all() -> Vec<(&'static str, crate::dlls::Exports)> {
     vec![
+        (
+            "xmllite",
+            crate::exports! {
+                "CreateXmlReader" => fn CreateXmlReader,
+                "CreateXmlWriter" => fn CreateXmlWriter,
+            },
+        ),
         (
             "mmdevapi",
             crate::exports! { "ActivateAudioInterfaceAsync" => fn ActivateAudioInterfaceAsync },
@@ -382,6 +393,14 @@ mod tests {
                 E_NOTIMPL
             );
             assert_eq!(out, 0);
+            // XmlLite importée par libarchive de GIMP.
+            assert!(crate::dlls::lookup("xmllite", "CreateXmlReader").is_some());
+            let mut lecteur = 1usize;
+            assert_eq!(
+                CreateXmlReader(0, &mut lecteur as *mut usize as usize, 0),
+                E_NOTIMPL
+            );
+            assert_eq!(lecteur, 0);
 
             let mut report = [0xFFu8; 9];
             assert_eq!(GetTimingReport(1, report.as_mut_ptr()), 0);

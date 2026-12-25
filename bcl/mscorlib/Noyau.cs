@@ -230,6 +230,11 @@ namespace System
             }
         }
 
+        // Learn : Exception redéclare GetType (interface _Exception) ; un
+        // programme compilé contre le .NET Framework l'appelle sur
+        // System.Exception (#167, KeePass).
+        public new Type GetType() { return base.GetType(); }
+
         [MethodImpl(MethodImplOptions.InternalCall)]
         private extern object LireDonnees();
 
