@@ -649,8 +649,20 @@ def ab_rolled_back():
     failed = state.get("version", "")
     BLOCKED.write_text(failed + "\n")
     write_fields(ROLLED_BACK, {"failed": failed, "restored": installed_version(), "reason": state.get("reason", "boot")})
-    record("rolled-back" if state.get("reason") != "manual" else "restored", installed_version(), failed)
+    # Mêmes résultats que le retour APT, connus de la page Historique (#1265) :
+    # « rolled-back » s'y affichait tel quel.
+    reason = state.get("reason", "boot")
+    record("restored" if reason == "manual" else "auto-restored", installed_version(), failed,
+           "" if reason == "manual" else reason)
     (STATE / "ab-recorded").write_text(failed + "\n")
+
+def ab_stale():
+    """Mise à jour préparée abandonnée au démarrage (paquets changés et pas
+    de nouvelle préparation, #1347) : notée une fois dans l'historique."""
+    state = ab_state()
+    if state.get("state") != "stale" or read(STATE / "ab-recorded") == "stale:" + state.get("version", ""): return
+    record("stale", state.get("version", ""), installed_version())
+    (STATE / "ab-recorded").write_text("stale:" + state.get("version", "") + "\n")
 
 def confirm_boot():
     """Le bureau a tenu : la version à l'essai devient la version de référence."""
@@ -891,6 +903,7 @@ def main():
         if args == ["--boot"]:
             step = time.monotonic()
             ab_rolled_back()
+            ab_stale()
             boot_guard()
             step = timed("Version à l'essai", step)
             restored = STATE / "apt-base-permissions-restored"
