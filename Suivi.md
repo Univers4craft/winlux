@@ -201,6 +201,13 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] A/B updates: installing an app (Store or APT) between preparing an update and restarting no longer throws the update away; an APT hook prepares it again from the cached package, and a dropped update is recorded in the history (#1347)
+- [x] Updater: partial downloads of other versions (truncated, wrong size) are removed before the free-space check instead of piling up in /var/cache/winlux (#1337)
+- [x] A/B trial: with an account, an update is validated only once the user's session has held one minute, and a session dying before one minute counts as a failure, so an update whose desktop dies every 30 s is rolled back (#1283)
+- [x] First boot after an A/B update: cache-only dpkg triggers (MIME, applications) run in the background instead of 16 s of logo; 21.7 s → 5.5 s in a VM (#1268)
+- [x] A/B updates: an automatic return to the previous version is recorded again (failed version blocked, history, Settings notice); the shell fast path of `--boot` no longer skips it, so auto-update no longer reinstalls a version that broke the desktop (#1265)
+- [x] Updates: after an A/B rollback, Settings no longer offers to go back to the version already running; `--state`, `--list` and `--rollback` share one rule (a previous version is always older than the installed one), so the rejected version stays blocked (#1262)
+- [x] Updater: only a strictly newer version is offered or installed (`dpkg --compare-versions`); an older published release (GitHub v0.2.21 seen by a v0.2.22 PC) or a replayed old signed manifest is reported as up to date, and `winlux-ab prepare` refuses it (#1260)
 - [x] thread_de_reserve_libere_son_teb checks the TEB directory by tid, so a TEB address reused at once by another test thread no longer fails it (Forgejo #1417)
 - [x] PEB current directory for the msys2 runtime (Git for Windows, Forgejo #334): `ProcessParameters->CurrentDirectory` now holds an absolute DOS path ending in `\` and an open handle, from launch and after every `SetCurrentDirectory`, and `PEB->FastPebLock` points to a free critical section. With an empty field, msys2 asked again for the cwd lock it already held and cygpath, bash, mintty and Git Bash hung. The path buffer is preceded by a FAST_CWD-sized header, so the msys2 fallback write stays in our memory. Behaviour taken from the public git-for-windows/msys2-runtime sources (commit a8ad84a61eae, winsup/cygwin/path.cc), no code copied. Test: `winpaths.exe` checks the field at launch and after `SetCurrentDirectoryW`.
 - [x] kernel32: ANSI versions `CopyFileExA`, `ReplaceFileA` and `GetBinaryTypeA` (on top of their W versions). Luanti 5.18.1 closed while installing a game from ContentDB (Forgejo #201).
@@ -773,6 +780,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Remplacer les chaînes françaises codées en dur par des appels `tr()` dans le bureau, l'explorateur et le gestionnaire de fenêtres.
 - [x] Étendre winlux-control.sh avec les actions lang-*/tz-* et 8 dispositions clavier.
 - [x] Ajouter un compte : l’erreur nomme le champ fautif, en rouge, à place réservée ; « Bob » propose « bob » (#866).
+- [x] Supprimer un compte : boîte titrée, icône d’avertissement, « Nom complet (identifiant) », bouton « Supprimer » (#867).
 - [x] Ajouter le choix de langue et clavier à l'installateur (install.sh).
 - [x] Lire locale.conf au démarrage de session (xsession-winlux, export WINLUX_LANG).
 - [x] Presse-papiers Win32 réel partagé entre tous les programmes (fichier de session, `GetClipboardSequenceNumber`, CF_TEXT/CF_UNICODETEXT synthétisés, CF_DIB, CF_HDROP, formats enregistrés stables) et historique Win+V du bureau : texte, images et fichiers, recherche, épingles persistantes, « Tout effacer », limite 10/25/50/100, recoller d'un clic dans la fenêtre active. Ctrl+C/X/V du Bloc-notes et copie de fichiers de l'Explorateur passent par le presse-papiers système.
