@@ -532,7 +532,10 @@ pub fn expand_batch(
                 match chars.get(j) {
                     Some(d) if d.is_ascii_digit() => {
                         let mods: String = chars[i + 2..j].iter().collect();
-                        out.push_str(&param(*d as usize - '0' as usize, &if mods.is_empty() { "~".into() } else { mods }));
+                        out.push_str(&param(
+                            *d as usize - '0' as usize,
+                            &if mods.is_empty() { "~".into() } else { mods },
+                        ));
                         i = j + 1;
                     }
                     _ => {

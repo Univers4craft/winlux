@@ -3043,6 +3043,20 @@ mod round_rect_region_tests {
 #[cfg(test)]
 mod foreign_window_tests {
     use super::*;
+
+    /// #583 : GetDCOrgEx (servi par games_win32, #441) est trouvé dans
+    /// gdi32 ; un DC mémoire a son origine en (0, 0).
+    #[test]
+    fn origine_d_un_dc_memoire() {
+        let f = crate::dlls::lookup("gdi32", "GetDCOrgEx").expect("GetDCOrgEx");
+        let f: unsafe extern "win64" fn(usize, *mut gui::Point) -> i32 =
+            unsafe { std::mem::transmute(f) };
+        let hdc = create_compatible_dc(0);
+        let mut pt = gui::Point { x: 7, y: 7 };
+        assert_eq!(unsafe { f(hdc, &mut pt) }, 1);
+        assert_eq!((pt.x, pt.y), (0, 0));
+        assert_eq!(unsafe { f(0, &mut pt) }, 0);
+    }
     use crate::dlls::gui_shared::{self, Foreign};
 
     /// #1345 : le processus GPU de Chromium peint les surgissants du

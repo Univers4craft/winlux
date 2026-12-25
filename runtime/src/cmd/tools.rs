@@ -46,7 +46,13 @@ fn command_tail(args: &[String]) -> String {
 }
 
 /// Exécute un outil ; `tail` est la ligne brute, `argv` ses mots.
-pub fn run(name: &str, tail: &str, argv: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
+pub fn run(
+    name: &str,
+    tail: &str,
+    argv: &[String],
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> i32 {
     match name {
         "find" => find(tail, input, out),
         "findstr" => findstr(argv, input, out),
@@ -61,11 +67,19 @@ pub fn run(name: &str, tail: &str, argv: &[String], input: &mut dyn BufRead, out
         }
         "whoami" => {
             let user = std::env::var("USERNAME").unwrap_or_else(|_| "utilisateur".into());
-            let _ = writeln!(out, "{}\\{}", host_name().to_lowercase(), user.to_lowercase());
+            let _ = writeln!(
+                out,
+                "{}\\{}",
+                host_name().to_lowercase(),
+                user.to_lowercase()
+            );
             0
         }
         "chcp" => {
-            let code = argv.first().map(|a| a.trim().to_string()).unwrap_or_default();
+            let code = argv
+                .first()
+                .map(|a| a.trim().to_string())
+                .unwrap_or_default();
             match code.parse::<u32>() {
                 Ok(n) if n > 0 => {
                     let _ = writeln!(out, "Page de codes active : {n}");
@@ -86,16 +100,19 @@ pub fn run(name: &str, tail: &str, argv: &[String], input: &mut dyn BufRead, out
 }
 
 fn host_name() -> String {
-    std::env::var("COMPUTERNAME").ok().filter(|h| !h.is_empty()).unwrap_or_else(|| {
-        let mut buf = [0u8; 256];
-        // SAFETY: tampon local, taille donnée.
-        let r = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
-        if r != 0 {
-            return "WINLUX".into();
-        }
-        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        String::from_utf8_lossy(&buf[..end]).to_uppercase()
-    })
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| {
+            let mut buf = [0u8; 256];
+            // SAFETY: tampon local, taille donnée.
+            let r = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+            if r != 0 {
+                return "WINLUX".into();
+            }
+            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            String::from_utf8_lossy(&buf[..end]).to_uppercase()
+        })
 }
 
 /// Est-ce une option (`/x`) ? Un chemin Linux (`/tmp/a.txt`) n'en est pas
@@ -142,11 +159,19 @@ fn text_lines(bytes: Vec<u8>) -> Vec<String> {
 /// Fichiers désignés (jokers développés), noms tels qu'à afficher.
 fn files_of(arg: &str) -> Vec<String> {
     if arg.contains(['*', '?']) {
-        let (prefix, _) = arg.rsplit_once(['\\', '/']).map(|(p, f)| (format!("{p}\\"), f)).unwrap_or((String::new(), arg));
+        let (prefix, _) = arg
+            .rsplit_once(['\\', '/'])
+            .map(|(p, f)| (format!("{p}\\"), f))
+            .unwrap_or((String::new(), arg));
         super::builtins::expand(arg)
             .into_iter()
             .filter(|p| p.is_file())
-            .map(|p| format!("{prefix}{}", p.file_name().unwrap_or_default().to_string_lossy()))
+            .map(|p| {
+                format!(
+                    "{prefix}{}",
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                )
+            })
             .collect()
     } else {
         vec![arg.to_string()]
@@ -198,7 +223,11 @@ fn find(tail: &str, input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         eprintln!("find : chaîne à chercher attendue.");
         return 2;
     };
-    let needle_cmp = if ignore { needle.to_lowercase() } else { needle.clone() };
+    let needle_cmp = if ignore {
+        needle.to_lowercase()
+    } else {
+        needle.clone()
+    };
     let matches = |line: &str| {
         let hit = if ignore {
             line.to_lowercase().contains(&needle_cmp)
@@ -210,7 +239,11 @@ fn find(tail: &str, input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
     let mut found = false;
     let mut error = false;
     let mut show = |name: Option<&str>, lines: &[String], out: &mut dyn Write| {
-        let hits: Vec<(usize, &String)> = lines.iter().enumerate().filter(|(_, l)| matches(l)).collect();
+        let hits: Vec<(usize, &String)> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| matches(l))
+            .collect();
         found |= !hits.is_empty();
         match (name, count) {
             (Some(n), true) => {
@@ -288,7 +321,8 @@ impl Pattern {
         if anchored_start {
             chars.remove(0);
         }
-        let anchored_end = chars.last() == Some(&'$') && !(chars.len() >= 2 && chars[chars.len() - 2] == '\\');
+        let anchored_end =
+            chars.last() == Some(&'$') && !(chars.len() >= 2 && chars[chars.len() - 2] == '\\');
         if anchored_end {
             chars.pop();
         }
@@ -331,7 +365,9 @@ impl Pattern {
                     while i < chars.len() && (chars[i] != ']' || first) {
                         let a = chars[i];
                         first = false;
-                        if chars.get(i + 1) == Some(&'-') && chars.get(i + 2).is_some_and(|&b| b != ']') {
+                        if chars.get(i + 1) == Some(&'-')
+                            && chars.get(i + 2).is_some_and(|&b| b != ']')
+                        {
                             ranges.push((a, chars[i + 2]));
                             i += 3;
                         } else {
@@ -370,11 +406,21 @@ impl Pattern {
     /// Cherche le motif dans `line` ; `begin`/`end`/`whole` : `/b`, `/e`,
     /// `/x`.
     pub fn is_match(&self, line: &str, ignore: bool, begin: bool, end: bool) -> bool {
-        let l: Vec<char> = if ignore { line.to_lowercase().chars().collect() } else { line.chars().collect() };
+        let l: Vec<char> = if ignore {
+            line.to_lowercase().chars().collect()
+        } else {
+            line.chars().collect()
+        };
         let start_anchor = begin || self.anchored_start;
         let end_anchor = end || self.anchored_end;
-        let starts: Vec<usize> = if start_anchor { vec![0] } else { (0..=l.len()).collect() };
-        starts.into_iter().any(|s| self.at(&l, s, 0, end_anchor, ignore))
+        let starts: Vec<usize> = if start_anchor {
+            vec![0]
+        } else {
+            (0..=l.len()).collect()
+        };
+        starts
+            .into_iter()
+            .any(|s| self.at(&l, s, 0, end_anchor, ignore))
     }
 
     fn at(&self, l: &[char], pos: usize, k: usize, end_anchor: bool, ignore: bool) -> bool {
@@ -384,12 +430,18 @@ impl Pattern {
         let one = |i: usize| -> Option<usize> {
             match &p.atom {
                 Atom::WordStart => {
-                    let before = i.checked_sub(1).and_then(|j| l.get(j)).is_some_and(|c| c.is_alphanumeric() || *c == '_');
+                    let before = i
+                        .checked_sub(1)
+                        .and_then(|j| l.get(j))
+                        .is_some_and(|c| c.is_alphanumeric() || *c == '_');
                     let here = l.get(i).is_some_and(|c| c.is_alphanumeric() || *c == '_');
                     (!before && here).then_some(i)
                 }
                 Atom::WordEnd => {
-                    let before = i.checked_sub(1).and_then(|j| l.get(j)).is_some_and(|c| c.is_alphanumeric() || *c == '_');
+                    let before = i
+                        .checked_sub(1)
+                        .and_then(|j| l.get(j))
+                        .is_some_and(|c| c.is_alphanumeric() || *c == '_');
                     let here = l.get(i).is_some_and(|c| c.is_alphanumeric() || *c == '_');
                     (before && !here).then_some(i)
                 }
@@ -432,7 +484,10 @@ impl Pattern {
                 positions.push(n);
                 cur = n;
             }
-            positions.into_iter().rev().any(|q| self.at(l, q, k + 1, end_anchor, ignore))
+            positions
+                .into_iter()
+                .rev()
+                .any(|q| self.at(l, q, k + 1, end_anchor, ignore))
         } else {
             match one(pos) {
                 Some(n) => self.at(l, n, k + 1, end_anchor, ignore),
@@ -445,12 +500,16 @@ impl Pattern {
 /// `findstr [/b] [/e] [/l] [/r] [/s] [/i] [/x] [/v] [/n] [/m] [/c:texte]
 /// [/g:fichier] [/f:fichier] chaînes [fichiers…]`.
 fn findstr(argv: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
-    let (mut begin, mut end, mut literal, mut recurse, mut ignore, mut whole) = (false, false, false, false, false, false);
+    let (mut begin, mut end, mut literal, mut recurse, mut ignore, mut whole) =
+        (false, false, false, false, false, false);
     let (mut invert, mut number, mut names_only) = (false, false, false);
     let mut patterns: Vec<(String, bool)> = Vec::new();
     let mut words = Vec::new();
     for a in argv {
-        let Some(sw) = a.strip_prefix('/').filter(|s| !s.is_empty() && !is_linux_path(a)) else {
+        let Some(sw) = a
+            .strip_prefix('/')
+            .filter(|s| !s.is_empty() && !is_linux_path(a))
+        else {
             words.push(a.clone());
             continue;
         };
@@ -461,7 +520,12 @@ fn findstr(argv: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32
         }
         if lower.starts_with("g:") {
             match file_lines(&sw[2..]) {
-                Ok(lines) => patterns.extend(lines.into_iter().filter(|l| !l.is_empty()).map(|l| (l, false))),
+                Ok(lines) => patterns.extend(
+                    lines
+                        .into_iter()
+                        .filter(|l| !l.is_empty())
+                        .map(|l| (l, false)),
+                ),
                 Err(_) => {
                     eprintln!("findstr : fichier introuvable : {}", &sw[2..]);
                     return 2;
@@ -510,7 +574,10 @@ fn findstr(argv: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32
         })
         .collect();
     let hit = |line: &str| -> bool {
-        compiled.iter().any(|p| p.is_match(line, ignore, begin || whole, end || whole)) != invert
+        compiled
+            .iter()
+            .any(|p| p.is_match(line, ignore, begin || whole, end || whole))
+            != invert
     };
     let mut files: Vec<String> = Vec::new();
     for w in words {
@@ -569,15 +636,25 @@ fn findstr(argv: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32
 }
 
 fn walk(dir: &Path, shown: &str, pattern: &str, out: &mut Vec<String>) {
-    let mut entries: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().collect();
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect();
     entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
     for e in entries {
         let name = e.file_name().to_string_lossy().into_owned();
         let sep = if shown.starts_with('/') { '/' } else { '\\' };
-        let shown_path = if shown == "." { name.clone() } else { format!("{shown}{sep}{name}") };
+        let shown_path = if shown == "." {
+            name.clone()
+        } else {
+            format!("{shown}{sep}{name}")
+        };
         match e.file_type() {
             Ok(t) if t.is_dir() => walk(&e.path(), &shown_path, pattern, out),
-            Ok(t) if t.is_file() && super::builtins::wildcard_match(pattern, &name) => out.push(shown_path),
+            Ok(t) if t.is_file() && super::builtins::wildcard_match(pattern, &name) => {
+                out.push(shown_path)
+            }
             _ => {}
         }
     }
@@ -595,7 +672,11 @@ fn sort(argv: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
             Some("r") | Some("reverse") => reverse = true,
             Some("o") | Some("output") => output = it.next().cloned(),
             Some(s) if s.starts_with('+') => column = s[1..].parse().unwrap_or(1).max(1),
-            Some(s) if s.starts_with("l") || s.starts_with("m") || s.starts_with("t") || s.starts_with("rec") => {}
+            Some(s)
+                if s.starts_with("l")
+                    || s.starts_with("m")
+                    || s.starts_with("t")
+                    || s.starts_with("rec") => {}
             Some(_) => {
                 eprintln!("sort : option inconnue : {a}");
                 return 1;
@@ -613,7 +694,12 @@ fn sort(argv: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         },
         None => input_lines(input),
     };
-    let key = |l: &String| -> String { l.chars().skip(column - 1).collect::<String>().to_lowercase() };
+    let key = |l: &String| -> String {
+        l.chars()
+            .skip(column - 1)
+            .collect::<String>()
+            .to_lowercase()
+    };
     lines.sort_by_key(key);
     if reverse {
         lines.reverse();
@@ -726,14 +812,28 @@ fn where_cmd(argv: &[String], out: &mut dyn Write) -> i32 {
     if let Some(r) = &root {
         let mut files = Vec::new();
         for p in &patterns {
-            walk(&super::builtins::host(r), r.trim_end_matches('\\'), p, &mut files);
+            walk(
+                &super::builtins::host(r),
+                r.trim_end_matches('\\'),
+                p,
+                &mut files,
+            );
             if !p.contains('.') {
                 for e in &exts {
-                    walk(&super::builtins::host(r), r.trim_end_matches('\\'), &format!("{p}{e}"), &mut files);
+                    walk(
+                        &super::builtins::host(r),
+                        r.trim_end_matches('\\'),
+                        &format!("{p}{e}"),
+                        &mut files,
+                    );
                 }
             }
         }
-        results.extend(files.into_iter().map(|f| super::batch::full_windows_path(&f)));
+        results.extend(
+            files
+                .into_iter()
+                .map(|f| super::batch::full_windows_path(&f)),
+        );
     } else {
         if let Ok(cwd) = std::env::current_dir() {
             let win = crate::paths::to_windows(&cwd);
@@ -743,7 +843,11 @@ fn where_cmd(argv: &[String], out: &mut dyn Write) -> i32 {
         let sep = if path.contains(';') { ';' } else { ':' };
         for d in path.split(sep).filter(|d| !d.is_empty()) {
             let host = super::builtins::host(d);
-            let win = if d.starts_with('/') { crate::paths::to_windows(&host) } else { d.to_string() };
+            let win = if d.starts_with('/') {
+                crate::paths::to_windows(&host)
+            } else {
+                d.to_string()
+            };
             if !dirs.iter().any(|(h, _)| *h == host) {
                 dirs.push((host, win));
             }
@@ -759,7 +863,9 @@ fn where_cmd(argv: &[String], out: &mut dyn Write) -> i32 {
                     .filter(|n| {
                         super::builtins::wildcard_match(p, n)
                             || (!p.contains('.')
-                                && exts.iter().any(|e| super::builtins::wildcard_match(&format!("{p}{e}"), n)))
+                                && exts.iter().any(|e| {
+                                    super::builtins::wildcard_match(&format!("{p}{e}"), n)
+                                }))
                     })
                     .collect();
                 names.sort_by_key(|n| n.to_lowercase());
@@ -829,7 +935,15 @@ fn timeout(argv: &[String], out: &mut dyn Write) -> i32 {
     let mut left = secs;
     loop {
         if secs >= 0 {
-            let _ = write!(out, "\rAttente : {left} s, {}   ", if nobreak { "Ctrl+C pour arrêter" } else { "une touche pour continuer" });
+            let _ = write!(
+                out,
+                "\rAttente : {left} s, {}   ",
+                if nobreak {
+                    "Ctrl+C pour arrêter"
+                } else {
+                    "une touche pour continuer"
+                }
+            );
         } else {
             let _ = write!(out, "\rAppuyez sur une touche pour continuer…");
         }
@@ -893,7 +1007,11 @@ fn choice(argv: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32 
     }
     let norm = |c: char| if case { c } else { c.to_ascii_uppercase() };
     let list: Vec<char> = choices.chars().map(norm).collect();
-    let index = |c: char| list.iter().position(|&x| x == norm(c)).map(|i| i as i32 + 1);
+    let index = |c: char| {
+        list.iter()
+            .position(|&x| x == norm(c))
+            .map(|i| i as i32 + 1)
+    };
     if let Some(d) = default {
         if index(d).is_none() {
             eprintln!("choice : le choix par défaut ne fait pas partie de la liste.");
@@ -915,7 +1033,9 @@ fn choice(argv: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32 
     loop {
         if let Some(dl) = deadline {
             let left = dl.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() || (tty && !key_waiting(left.as_millis().min(i32::MAX as u128) as i32)) {
+            if left.is_zero()
+                || (tty && !key_waiting(left.as_millis().min(i32::MAX as u128) as i32))
+            {
                 let d = default.unwrap_or(list[0]);
                 let _ = writeln!(out, "{d}");
                 return index(d).unwrap_or(1);

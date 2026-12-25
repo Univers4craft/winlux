@@ -223,7 +223,8 @@ pub fn classify(line: &str) -> Action {
         .unwrap_or(lower.len());
     for (kw, glue) in [("goto", ":"), ("call", ":"), ("shift", "/")] {
         if let Some(after) = lower.strip_prefix(kw) {
-            if after.is_empty() || after.starts_with(char::is_whitespace) || after.starts_with(glue) {
+            if after.is_empty() || after.starts_with(char::is_whitespace) || after.starts_with(glue)
+            {
                 let rest = line[kw.len()..].trim_start().to_string();
                 return match kw {
                     "goto" => Action::Goto(rest),
@@ -342,7 +343,9 @@ pub fn resolve(program: &str) -> Option<Launch> {
     match (found, builtin) {
         // Un outil Linux du même nom (find, sort, more…) n'a pas les mêmes
         // options : l'outil de Winlux passe avant (#690).
-        (Some(p), Some(b)) if crate::launch::is_linux_program(&p) && !name.contains(['/', '\\']) => {
+        (Some(p), Some(b))
+            if crate::launch::is_linux_program(&p) && !name.contains(['/', '\\']) =>
+        {
             let _ = p;
             Some(Launch::Builtin(b))
         }
@@ -728,7 +731,12 @@ impl Shell {
         let lines = match batch::read_lines(path) {
             Ok(l) => l,
             Err(e) => {
-                write_to(io, 2, out, &format!("{typed} : lecture impossible ({e}).\n"));
+                write_to(
+                    io,
+                    2,
+                    out,
+                    &format!("{typed} : lecture impossible ({e}).\n"),
+                );
                 return Ok(1);
             }
         };
@@ -749,9 +757,19 @@ impl Shell {
 
     /// Exécute un niveau (fichier ou sous-programme) jusqu'à sa fin,
     /// `goto :eof` ou `exit /b`.
-    fn run_frame(&mut self, frame: batch::Frame, io: &Io, out: &mut dyn Write) -> Result<i32, ExitRequest> {
+    fn run_frame(
+        &mut self,
+        frame: batch::Frame,
+        io: &Io,
+        out: &mut dyn Write,
+    ) -> Result<i32, ExitRequest> {
         if self.frames.len() >= 256 {
-            write_to(io, 2, out, "Trop d'appels imbriqués dans les fichiers de commandes.\n");
+            write_to(
+                io,
+                2,
+                out,
+                "Trop d'appels imbriqués dans les fichiers de commandes.\n",
+            );
             return Ok(1);
         }
         let locals_at_start = frame.locals_at_start;
@@ -794,7 +812,12 @@ impl Shell {
                     self.errorlevel = self.exec(&node, io, out)?;
                 }
                 Err(parse::SyntaxError(what)) => {
-                    write_to(io, 2, out, &format!("{what} : syntaxe de la commande incorrecte.\n"));
+                    write_to(
+                        io,
+                        2,
+                        out,
+                        &format!("{what} : syntaxe de la commande incorrecte.\n"),
+                    );
                     self.errorlevel = 255;
                     return Ok(());
                 }
@@ -848,7 +871,12 @@ impl Shell {
         let rest = rest.trim();
         if let Some(label_text) = rest.strip_prefix(':') {
             let Some(parent) = self.frames.last() else {
-                write_to(io, 2, out, "call : une étiquette ne s'appelle que dans un fichier de commandes.\n");
+                write_to(
+                    io,
+                    2,
+                    out,
+                    "call : une étiquette ne s'appelle que dans un fichier de commandes.\n",
+                );
                 return Ok(1);
             };
             let (label, args) = match label_text.find(char::is_whitespace) {
@@ -881,7 +909,12 @@ impl Shell {
         match parse::parse(&text) {
             Ok(node) => self.exec(&node, io, out),
             Err(parse::SyntaxError(what)) => {
-                write_to(io, 2, out, &format!("{what} : syntaxe de la commande incorrecte.\n"));
+                write_to(
+                    io,
+                    2,
+                    out,
+                    &format!("{what} : syntaxe de la commande incorrecte.\n"),
+                );
                 Ok(255)
             }
         }
@@ -919,7 +952,9 @@ impl Shell {
         match cond {
             Cond::ErrorLevel(n) => self.errorlevel >= *n,
             Cond::CmdExtVersion(n) => 2 >= *n,
-            Cond::Defined(name) => std::env::vars_os().any(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case(name)),
+            Cond::Defined(name) => {
+                std::env::vars_os().any(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case(name))
+            }
             Cond::Exist(path) => {
                 let p = path.trim_matches('"');
                 if p.contains(['*', '?']) {
@@ -942,7 +977,10 @@ impl Shell {
                 if op == "==" {
                     return l == r;
                 }
-                let ord = match (parse_number(l.trim_matches('"')), parse_number(r.trim_matches('"'))) {
+                let ord = match (
+                    parse_number(l.trim_matches('"')),
+                    parse_number(r.trim_matches('"')),
+                ) {
                     (Some(a), Some(b)) => a.cmp(&b),
                     _ => l.cmp(&r),
                 };
@@ -960,7 +998,12 @@ impl Shell {
     }
 
     /// Boucle `for`.
-    fn exec_for(&mut self, f: &parse::ForLoop, io: &Io, out: &mut dyn Write) -> Result<i32, ExitRequest> {
+    fn exec_for(
+        &mut self,
+        f: &parse::ForLoop,
+        io: &Io,
+        out: &mut dyn Write,
+    ) -> Result<i32, ExitRequest> {
         let late;
         let f = if self.delayed && f.set.contains('!') {
             late = parse::ForLoop {
@@ -992,7 +1035,12 @@ impl Shell {
                     self.errorlevel = code;
                 }
                 Err(parse::SyntaxError(what)) => {
-                    write_to(io, 2, out, &format!("{what} : syntaxe de la commande incorrecte.\n"));
+                    write_to(
+                        io,
+                        2,
+                        out,
+                        &format!("{what} : syntaxe de la commande incorrecte.\n"),
+                    );
                     return Ok(255);
                 }
             }
@@ -1053,14 +1101,17 @@ impl Shell {
                         break;
                     }
                 }
-                let mut file = file.ok_or_else(|| "for /f : fichier temporaire impossible.".to_string())?;
+                let mut file =
+                    file.ok_or_else(|| "for /f : fichier temporaire impossible.".to_string())?;
                 let writer = file.try_clone().map_err(|e| e.to_string())?;
                 let sub_io = Io {
                     streams: [
                         Stream::Inherit,
                         Stream::File(writer),
                         match &io.streams[2] {
-                            Stream::File(f) => f.try_clone().map(Stream::File).unwrap_or(Stream::Inherit),
+                            Stream::File(f) => {
+                                f.try_clone().map(Stream::File).unwrap_or(Stream::Inherit)
+                            }
                             Stream::Inherit => Stream::Inherit,
                         },
                     ],
@@ -1070,7 +1121,8 @@ impl Shell {
                 let saved: Vec<_> = std::env::vars_os().collect();
                 let _ = sub.run_line_io(&command, &sub_io, out);
                 // Comme un processus à part : ses variables ne restent pas.
-                let keep: std::collections::HashSet<_> = saved.iter().map(|(k, _)| k.clone()).collect();
+                let keep: std::collections::HashSet<_> =
+                    saved.iter().map(|(k, _)| k.clone()).collect();
                 for (k, _) in std::env::vars_os() {
                     if !keep.contains(&k) {
                         std::env::remove_var(&k);
@@ -1103,13 +1155,23 @@ impl Shell {
     }
 
     /// Une ligne de commande avec des entrées-sorties données.
-    pub fn run_line_io(&mut self, line: &str, io: &Io, out: &mut dyn Write) -> Result<(), ExitRequest> {
+    pub fn run_line_io(
+        &mut self,
+        line: &str,
+        io: &Io,
+        out: &mut dyn Write,
+    ) -> Result<(), ExitRequest> {
         let level = self.errorlevel;
         let expanded = expand_vars(line, &|n| env_lookup(n, level));
         match parse::parse(&expanded) {
             Ok(node) => self.errorlevel = self.exec(&node, io, out)?,
             Err(parse::SyntaxError(what)) => {
-                write_to(io, 2, out, &format!("{what} : syntaxe de la commande incorrecte.\n"));
+                write_to(
+                    io,
+                    2,
+                    out,
+                    &format!("{what} : syntaxe de la commande incorrecte.\n"),
+                );
                 self.errorlevel = 255;
             }
         }
@@ -1302,7 +1364,12 @@ impl Shell {
             Action::Goto(rest) => {
                 let label = rest.split_whitespace().next().unwrap_or("").to_string();
                 if label.is_empty() || self.frames.is_empty() {
-                    write_to(io, 2, out, "goto : étiquette attendue, dans un fichier de commandes.\n");
+                    write_to(
+                        io,
+                        2,
+                        out,
+                        "goto : étiquette attendue, dans un fichier de commandes.\n",
+                    );
                     return Ok(Running::Done(1));
                 }
                 self.control = Some(Control::Goto(label));
@@ -1500,9 +1567,7 @@ fn start_program(program: &str, args: &str, io: &Io) -> Running {
             c.arg(p).args(&argv);
             c.env(
                 "WINLUX_COMMAND_LINE",
-                format!("{program} {}", args.trim_start())
-                    .trim_end()
-                    .to_string(),
+                format!("{program} {}", args.trim_start()).trim_end(),
             );
             c
         }
@@ -1627,7 +1692,13 @@ pub fn main(args: &[String]) -> i32 {
     if tty {
         prompt::keep_alive_on_interrupt();
     }
-    interactive(&mut shell, &mut input, &mut stdout.lock(), opts.mode == Mode::Interactive, tty)
+    interactive(
+        &mut shell,
+        &mut input,
+        &mut stdout.lock(),
+        opts.mode == Mode::Interactive,
+        tty,
+    )
 }
 
 /// Boucle de l'invite : lit les commandes jusqu'à la fin de l'entrée ou
@@ -1654,7 +1725,11 @@ pub fn interactive(
                 .ok()
                 .filter(|p| !p.is_empty())
                 .unwrap_or_else(|| prompt::DEFAULT.to_string());
-            let _ = write!(out, "\n{}", prompt::render(&spec, &cwd, shell.dir_stack.len()));
+            let _ = write!(
+                out,
+                "\n{}",
+                prompt::render(&spec, &cwd, shell.dir_stack.len())
+            );
             let _ = out.flush();
         }
         let mut text = String::new();
