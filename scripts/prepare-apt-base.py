@@ -53,7 +53,10 @@ DESKTOP_REQUIRED = ["apt", "dpkg", "bash", "busybox-static", "curl", "ca-certifi
     "libqt6core6t64", "libqt6gui6", "libqt6widgets6", "libasound2t64", "alsa-utils",
     "libx11-6", "libxft2", "libcairo2", "polkitd", "rsync", "openssh-client", "espeak-ng", "ffmpeg",
     # AppImage : libfuse.so.2, aussi sur les systèmes déjà installés (#395).
-    "libfuse2t64", "winlux-kernel"] + LANGUAGE_PACKS
+    "libfuse2t64",
+    # Cartes à puce (#3486) : pcscd lancé par winlux-system-services.sh,
+    # aussi après une mise à jour (Forgejo #1414).
+    "pcscd", "libccid", "winlux-kernel"] + LANGUAGE_PACKS
 
 # XFCE n'est plus dans Winlux (#799) : winlux-desktop, essentiel et protégé,
 # entre en conflit avec ses programmes, si bien qu'APT ne peut jamais les
