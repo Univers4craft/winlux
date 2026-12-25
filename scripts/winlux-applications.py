@@ -236,8 +236,12 @@ def icon_for(path, identity):
 # Winlux's own .exe carry no icon resource: their window gets the Prisme icon of
 # their Start menu entry (#667, #681), the same name as the .desktop's Icon=.
 BUILTIN_APPS = Path("/opt/winlux/apps")
+# The image viewer opened from Explorer has its .exe beside the tests in the
+# live ISO (shell32 image_viewer looks in both folders); its window showed the
+# generic program icon once it stopped inheriting Explorer's mode (#89).
+BUILTIN_DIRS = (BUILTIN_APPS, Path("/opt/winlux/tests"))
 BUILTIN_ICONS = {"mediaplayer.exe": "multimedia-video-player", "audioplayer.exe": "multimedia-video-player",
-                 "calc.exe": "accessories-calculator"}
+                 "imageviewer.exe": "image-x-generic", "calc.exe": "accessories-calculator"}
 # winlux-shell-app <mode> (WINLUX_SHELL_APP) and `winlux --regedit`.
 SHELL_APP_ICONS = {
     "explorer": "/usr/share/winlux/native/icons/explorer.svg",
@@ -398,7 +402,7 @@ def window_icon_file(pid, target, regedit, theme):
     if icon == "application-x-executable":
         environment = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
         mode = "regedit" if regedit else next((item.split(b"=", 1)[1].decode() for item in environment if item.startswith(b"WINLUX_SHELL_APP=")), "")
-        name = BUILTIN_ICONS.get(target.name.lower()) if target is not None and target.parent == BUILTIN_APPS else None
+        name = BUILTIN_ICONS.get(target.name.lower()) if target is not None and target.parent in BUILTIN_DIRS else None
         name = name or SHELL_APP_ICONS.get(mode)
         if name and "name" not in theme: theme["name"] = icon_theme()
         icon = theme_icon(name, theme["name"]) if name else None
