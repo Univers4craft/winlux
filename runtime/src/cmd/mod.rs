@@ -21,6 +21,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub mod batch;
 pub mod builtins;
 pub mod parse;
 pub mod vars;
@@ -177,6 +178,12 @@ pub enum Action {
     SetLocal(String),
     /// `endlocal`
     EndLocal,
+    /// `goto étiquette`
+    Goto(String),
+    /// `call …`
+    Call(String),
+    /// `shift [/n]`
+    Shift(String),
     /// Lancer un programme : nom tel qu'écrit et arguments bruts.
     Run { program: String, args: String },
 }
@@ -212,6 +219,18 @@ pub fn classify(line: &str) -> Action {
     let word_end = lower
         .find(|c: char| c.is_whitespace() || c == '/' || c == '"')
         .unwrap_or(lower.len());
+    for (kw, glue) in [("goto", ":"), ("call", ":"), ("shift", "/")] {
+        if let Some(after) = lower.strip_prefix(kw) {
+            if after.is_empty() || after.starts_with(char::is_whitespace) || after.starts_with(glue) {
+                let rest = line[kw.len()..].trim_start().to_string();
+                return match kw {
+                    "goto" => Action::Goto(rest),
+                    "call" => Action::Call(rest),
+                    _ => Action::Shift(rest),
+                };
+            }
+        }
+    }
     match &lower[..word_end] {
         "set" => return Action::Set(line[3..].trim_start().to_string()),
         "setlocal" => return Action::SetLocal(line[8..].trim().to_string()),
@@ -375,6 +394,19 @@ pub struct Shell {
     locals: Vec<(Vec<(std::ffi::OsString, std::ffi::OsString)>, bool)>,
     /// Dossiers gardés par `pushd`.
     pub dir_stack: Vec<PathBuf>,
+    /// Fichiers de commandes et sous-programmes en cours.
+    frames: Vec<batch::Frame>,
+    /// Saut demandé par `goto`, `exit /b`, ou fin d'un fichier remplacé
+    /// par un autre ; les commandes restantes de la ligne sont abandonnées.
+    control: Option<Control>,
+}
+
+/// Changement du cours d'un fichier de commandes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Control {
+    Goto(String),
+    ExitB(i32),
+    EndFile,
 }
 
 /// Fin demandée par `exit`.
@@ -562,6 +594,8 @@ impl Shell {
             in_batch: false,
             locals: Vec::new(),
             dir_stack: Vec::new(),
+            frames: Vec::new(),
+            control: None,
         }
     }
 
@@ -664,6 +698,406 @@ impl Shell {
         }
     }
 
+    /// Exécute un fichier de commandes ; rend son code.
+    pub fn run_batch(
+        &mut self,
+        path: &Path,
+        typed: &str,
+        args: &str,
+        io: &Io,
+        out: &mut dyn Write,
+    ) -> Result<i32, ExitRequest> {
+        let lines = match batch::read_lines(path) {
+            Ok(l) => l,
+            Err(e) => {
+                write_to(io, 2, out, &format!("{typed} : lecture impossible ({e}).\n"));
+                return Ok(1);
+            }
+        };
+        let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut params = vec![typed.to_string()];
+        params.extend(batch::split_params(args));
+        let frame = batch::Frame {
+            lines: std::rc::Rc::new(lines),
+            pc: 0,
+            params,
+            star: args.trim().to_string(),
+            full0: crate::paths::to_windows(&abs),
+            shifted: false,
+            locals_at_start: self.locals.len(),
+        };
+        self.run_frame(frame, io, out)
+    }
+
+    /// Exécute un niveau (fichier ou sous-programme) jusqu'à sa fin,
+    /// `goto :eof` ou `exit /b`.
+    fn run_frame(&mut self, frame: batch::Frame, io: &Io, out: &mut dyn Write) -> Result<i32, ExitRequest> {
+        if self.frames.len() >= 256 {
+            write_to(io, 2, out, "Trop d'appels imbriqués dans les fichiers de commandes.\n");
+            return Ok(1);
+        }
+        let locals_at_start = frame.locals_at_start;
+        self.frames.push(frame);
+        let result = self.frame_loop(io, out);
+        self.frames.pop();
+        while self.locals.len() > locals_at_start {
+            self.end_local();
+        }
+        self.in_batch = !self.frames.is_empty();
+        result.map(|()| self.errorlevel)
+    }
+
+    fn frame_loop(&mut self, io: &Io, out: &mut dyn Write) -> Result<(), ExitRequest> {
+        self.in_batch = true;
+        loop {
+            let (line, next) = {
+                let f = self.frames.last().expect("niveau en cours");
+                if f.pc >= f.lines.len() {
+                    return Ok(());
+                }
+                batch::logical_line(&f.lines, f.pc)
+            };
+            self.frames.last_mut().expect("niveau en cours").pc = next;
+            if line.trim_start().starts_with(':') {
+                continue;
+            }
+            let expanded = self.expand_batch_line(&line);
+            if self.echo {
+                let shown = expanded.trim();
+                if !shown.is_empty() && !shown.starts_with('@') {
+                    let cwd = std::env::current_dir()
+                        .map(|d| crate::paths::to_windows(&d))
+                        .unwrap_or_default();
+                    write_to(io, 1, out, &format!("\n{cwd}>{shown}\n"));
+                }
+            }
+            match parse::parse(&expanded) {
+                Ok(node) => {
+                    self.errorlevel = self.exec(&node, io, out)?;
+                }
+                Err(parse::SyntaxError(what)) => {
+                    write_to(io, 2, out, &format!("{what} : syntaxe de la commande incorrecte.\n"));
+                    self.errorlevel = 255;
+                    return Ok(());
+                }
+            }
+            match self.control.take() {
+                None => {}
+                Some(Control::Goto(label)) => {
+                    let l = label.trim_start_matches(':');
+                    if l.eq_ignore_ascii_case("eof") {
+                        return Ok(());
+                    }
+                    let f = self.frames.last_mut().expect("niveau en cours");
+                    match batch::find_label(&f.lines, l, f.pc) {
+                        Some(pc) => f.pc = pc,
+                        None => {
+                            write_to(io, 2, out, &format!("Étiquette introuvable : {l}\n"));
+                            self.errorlevel = 1;
+                            return Ok(());
+                        }
+                    }
+                }
+                Some(Control::ExitB(code)) => {
+                    self.errorlevel = code;
+                    return Ok(());
+                }
+                Some(Control::EndFile) => return Ok(()),
+            }
+        }
+    }
+
+    /// Expansion `%…%` d'une ligne du niveau en cours.
+    fn expand_batch_line(&self, line: &str) -> String {
+        let level = self.errorlevel;
+        let Some(f) = self.frames.last() else {
+            return expand_vars(line, &|n| env_lookup(n, level));
+        };
+        let param = |n: usize, mods: &str| -> String {
+            let raw = f.params.get(n).cloned().unwrap_or_default();
+            match mods {
+                "" => raw,
+                "~" => batch::modify(&raw, ""),
+                m if n == 0 && !f.shifted => batch::modify(&f.full0, m),
+                m => batch::modify(&raw, m),
+            }
+        };
+        vars::expand_batch(line, &|n| env_lookup(n, level), &param, &f.star)
+    }
+
+    /// `call :étiquette …`, `call fichier.bat …` ou `call commande`.
+    fn call(&mut self, rest: &str, io: &Io, out: &mut dyn Write) -> Result<i32, ExitRequest> {
+        let rest = rest.trim();
+        if let Some(label_text) = rest.strip_prefix(':') {
+            let Some(parent) = self.frames.last() else {
+                write_to(io, 2, out, "call : une étiquette ne s'appelle que dans un fichier de commandes.\n");
+                return Ok(1);
+            };
+            let (label, args) = match label_text.find(char::is_whitespace) {
+                Some(i) => (&label_text[..i], &label_text[i..]),
+                None => (label_text, ""),
+            };
+            let Some(pc) = batch::find_label(&parent.lines, label, parent.pc) else {
+                write_to(io, 2, out, &format!("Étiquette introuvable : {label}\n"));
+                return Ok(1);
+            };
+            let mut params = vec![format!(":{label}")];
+            params.extend(batch::split_params(args));
+            let frame = batch::Frame {
+                lines: parent.lines.clone(),
+                pc,
+                params,
+                star: args.trim().to_string(),
+                full0: parent.full0.clone(),
+                shifted: false,
+                locals_at_start: self.locals.len(),
+            };
+            return self.run_frame(frame, io, out);
+        }
+        // Seconde expansion des variables, propre à `call`.
+        let text = self.expand_batch_line(rest);
+        let (program, args) = split_first_word(&text);
+        if let Some(Launch::Batch(path)) = resolve(&program) {
+            return self.run_batch(&path, program.trim_matches('"'), args, io, out);
+        }
+        match parse::parse(&text) {
+            Ok(node) => self.exec(&node, io, out),
+            Err(parse::SyntaxError(what)) => {
+                write_to(io, 2, out, &format!("{what} : syntaxe de la commande incorrecte.\n"));
+                Ok(255)
+            }
+        }
+    }
+
+    /// Expansion retardée `!var!` au moment d'exécuter, si elle est active.
+    fn late(&self, text: &str) -> String {
+        if self.delayed && text.contains('!') {
+            let level = self.errorlevel;
+            vars::expand_delayed(text, &|n| env_lookup(n, level))
+        } else {
+            text.to_string()
+        }
+    }
+
+    /// Condition d'un `if`.
+    fn condition(&self, cond: &parse::Cond) -> bool {
+        use parse::Cond;
+        let cond = &match cond {
+            Cond::Exist(p) => Cond::Exist(self.late(p)),
+            Cond::Defined(n) => Cond::Defined(self.late(n)),
+            Cond::Compare {
+                left,
+                op,
+                right,
+                ignore_case,
+            } => Cond::Compare {
+                left: self.late(left),
+                op: op.clone(),
+                right: self.late(right),
+                ignore_case: *ignore_case,
+            },
+            other => other.clone(),
+        };
+        match cond {
+            Cond::ErrorLevel(n) => self.errorlevel >= *n,
+            Cond::CmdExtVersion(n) => 2 >= *n,
+            Cond::Defined(name) => std::env::vars_os().any(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case(name)),
+            Cond::Exist(path) => {
+                let p = path.trim_matches('"');
+                if p.contains(['*', '?']) {
+                    builtins::expand(p).iter().any(|f| f.exists())
+                } else {
+                    builtins::host(p).exists()
+                }
+            }
+            Cond::Compare {
+                left,
+                op,
+                right,
+                ignore_case,
+            } => {
+                let (l, r) = if *ignore_case {
+                    (left.to_lowercase(), right.to_lowercase())
+                } else {
+                    (left.clone(), right.clone())
+                };
+                if op == "==" {
+                    return l == r;
+                }
+                let ord = match (parse_number(l.trim_matches('"')), parse_number(r.trim_matches('"'))) {
+                    (Some(a), Some(b)) => a.cmp(&b),
+                    _ => l.cmp(&r),
+                };
+                use std::cmp::Ordering::*;
+                match op.as_str() {
+                    "equ" => ord == Equal,
+                    "neq" => ord != Equal,
+                    "lss" => ord == Less,
+                    "leq" => ord != Greater,
+                    "gtr" => ord == Greater,
+                    _ => ord != Less,
+                }
+            }
+        }
+    }
+
+    /// Boucle `for`.
+    fn exec_for(&mut self, f: &parse::ForLoop, io: &Io, out: &mut dyn Write) -> Result<i32, ExitRequest> {
+        let late;
+        let f = if self.delayed && f.set.contains('!') {
+            late = parse::ForLoop {
+                set: self.late(&f.set),
+                ..f.clone()
+            };
+            &late
+        } else {
+            f
+        };
+        let items = if f.kind == "f" {
+            self.for_f_items(f, io, out)
+        } else {
+            batch::simple_items(f)
+        };
+        let items = match items {
+            Ok(i) => i,
+            Err(msg) => {
+                write_to(io, 2, out, &format!("{msg}\n"));
+                return Ok(1);
+            }
+        };
+        let mut code = self.errorlevel;
+        for item in items {
+            let body = batch::substitute(&f.body, &item);
+            match parse::parse(&body) {
+                Ok(node) => {
+                    code = self.exec(&node, io, out)?;
+                    self.errorlevel = code;
+                }
+                Err(parse::SyntaxError(what)) => {
+                    write_to(io, 2, out, &format!("{what} : syntaxe de la commande incorrecte.\n"));
+                    return Ok(255);
+                }
+            }
+            if self.control.is_some() {
+                break;
+            }
+        }
+        Ok(code)
+    }
+
+    /// Tours d'une boucle `for /f`.
+    fn for_f_items(
+        &mut self,
+        f: &parse::ForLoop,
+        io: &Io,
+        out: &mut dyn Write,
+    ) -> Result<Vec<Vec<(char, String)>>, String> {
+        let o = batch::parse_f_options(f.options.as_deref().unwrap_or(""))?;
+        let text = match batch::f_source(&f.set, o.usebackq) {
+            batch::FSource::Text(t) => t,
+            batch::FSource::Files(files) => {
+                let mut all = String::new();
+                for file in files {
+                    match std::fs::read(builtins::host(&file)) {
+                        Ok(b) => {
+                            all.push_str(&String::from_utf8_lossy(&b));
+                            if !all.ends_with('\n') {
+                                all.push('\n');
+                            }
+                        }
+                        Err(_) => return Err(format!("{file} : fichier introuvable.")),
+                    }
+                }
+                all
+            }
+            batch::FSource::Command(command) => {
+                // Sortie d'une commande : exécutée par un interpréteur à
+                // part, sa sortie standard dans un fichier temporaire.
+                // Fichier privé (0600, créé sans suivre de lien existant),
+                // retiré du dossier aussitôt ouvert : relu par sa poignée.
+                let mut file = None;
+                for attempt in 0..16u32 {
+                    let tmp = std::env::temp_dir().join(format!(
+                        "winlux-cmd-for-{}-{:x}-{attempt}",
+                        std::process::id(),
+                        vars::random_u32()
+                    ));
+                    use std::os::unix::fs::OpenOptionsExt;
+                    if let Ok(f) = std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&tmp)
+                    {
+                        let _ = std::fs::remove_file(&tmp);
+                        file = Some(f);
+                        break;
+                    }
+                }
+                let mut file = file.ok_or_else(|| "for /f : fichier temporaire impossible.".to_string())?;
+                let writer = file.try_clone().map_err(|e| e.to_string())?;
+                let sub_io = Io {
+                    streams: [
+                        Stream::Inherit,
+                        Stream::File(writer),
+                        match &io.streams[2] {
+                            Stream::File(f) => f.try_clone().map(Stream::File).unwrap_or(Stream::Inherit),
+                            Stream::Inherit => Stream::Inherit,
+                        },
+                    ],
+                };
+                let mut sub = Shell::new(false);
+                sub.delayed = self.delayed;
+                let saved: Vec<_> = std::env::vars_os().collect();
+                let _ = sub.run_line_io(&command, &sub_io, out);
+                // Comme un processus à part : ses variables ne restent pas.
+                let keep: std::collections::HashSet<_> = saved.iter().map(|(k, _)| k.clone()).collect();
+                for (k, _) in std::env::vars_os() {
+                    if !keep.contains(&k) {
+                        std::env::remove_var(&k);
+                    }
+                }
+                for (k, v) in saved {
+                    if std::env::var_os(&k).as_ref() != Some(&v) {
+                        std::env::set_var(&k, &v);
+                    }
+                }
+                drop(sub_io);
+                use std::io::{Read, Seek};
+                let mut b = Vec::new();
+                let _ = file.seek(std::io::SeekFrom::Start(0));
+                let _ = file.read_to_end(&mut b);
+                String::from_utf8_lossy(&b).into_owned()
+            }
+        };
+        let mut items = Vec::new();
+        for line in text.lines().skip(o.skip) {
+            let line = line.trim_end_matches('\r');
+            if line.is_empty() || o.eol.is_some_and(|c| line.starts_with(c)) {
+                continue;
+            }
+            if let Some(v) = batch::f_tokens(line, &o, f.var) {
+                items.push(v);
+            }
+        }
+        Ok(items)
+    }
+
+    /// Une ligne de commande avec des entrées-sorties données.
+    pub fn run_line_io(&mut self, line: &str, io: &Io, out: &mut dyn Write) -> Result<(), ExitRequest> {
+        let level = self.errorlevel;
+        let expanded = expand_vars(line, &|n| env_lookup(n, level));
+        match parse::parse(&expanded) {
+            Ok(node) => self.errorlevel = self.exec(&node, io, out)?,
+            Err(parse::SyntaxError(what)) => {
+                write_to(io, 2, out, &format!("{what} : syntaxe de la commande incorrecte.\n"));
+                self.errorlevel = 255;
+            }
+        }
+        Ok(())
+    }
+
     /// Exécute une ligne ; `Err` quand elle demande de quitter.
     pub fn run_line(&mut self, line: &str, out: &mut dyn Write) -> Result<(), ExitRequest> {
         let level = self.errorlevel;
@@ -690,11 +1124,32 @@ impl Shell {
         match node {
             Node::Seq(a, b) => {
                 self.errorlevel = self.exec(a, io, out)?;
+                if self.control.is_some() {
+                    return Ok(self.errorlevel);
+                }
                 self.exec(b, io, out)
             }
+            Node::If {
+                cond,
+                not,
+                then,
+                otherwise,
+            } => {
+                if self.condition(cond) != *not {
+                    self.exec(then, io, out)
+                } else if let Some(o) = otherwise {
+                    self.exec(o, io, out)
+                } else {
+                    Ok(self.errorlevel)
+                }
+            }
+            Node::For(f) => self.exec_for(f, io, out),
             Node::And(a, b) => {
                 let code = self.exec(a, io, out)?;
                 self.errorlevel = code;
+                if self.control.is_some() {
+                    return Ok(code);
+                }
                 if code == 0 {
                     self.exec(b, io, out)
                 } else {
@@ -704,6 +1159,9 @@ impl Shell {
             Node::Or(a, b) => {
                 let code = self.exec(a, io, out)?;
                 self.errorlevel = code;
+                if self.control.is_some() {
+                    return Ok(code);
+                }
                 if code != 0 {
                     self.exec(b, io, out)
                 } else {
@@ -823,6 +1281,31 @@ impl Shell {
         };
         Ok(match classify(text) {
             Action::Set(rest) => Running::Done(self.set(&rest, io, out)),
+            Action::Goto(rest) => {
+                let label = rest.split_whitespace().next().unwrap_or("").to_string();
+                if label.is_empty() || self.frames.is_empty() {
+                    write_to(io, 2, out, "goto : étiquette attendue, dans un fichier de commandes.\n");
+                    return Ok(Running::Done(1));
+                }
+                self.control = Some(Control::Goto(label));
+                Running::Done(self.errorlevel)
+            }
+            Action::Shift(rest) => {
+                if let Some(f) = self.frames.last_mut() {
+                    let n = rest
+                        .trim()
+                        .strip_prefix('/')
+                        .and_then(|d| d.parse::<usize>().ok())
+                        .filter(|n| *n <= 8)
+                        .unwrap_or(0);
+                    if f.params.len() > n {
+                        f.params.remove(n);
+                    }
+                    f.shifted = true;
+                }
+                Running::Done(self.errorlevel)
+            }
+            Action::Call(rest) => Running::Done(self.call(&rest, io, out)?),
             Action::SetLocal(options) => {
                 if self.in_batch {
                     self.locals
@@ -860,12 +1343,26 @@ impl Shell {
                 write_to(io, 1, out, &format!("ECHO is {state}.\n"));
                 Running::Done(0)
             }
-            Action::Exit { code, .. } => {
-                return Err(ExitRequest(code.unwrap_or(self.errorlevel)));
+            Action::Exit { code, batch_only } => {
+                let code = code.unwrap_or(self.errorlevel);
+                if batch_only && !self.frames.is_empty() {
+                    self.control = Some(Control::ExitB(code));
+                    return Ok(Running::Done(code));
+                }
+                return Err(ExitRequest(code));
             }
             Action::Run { program, args } => {
                 if let Some((name, rest)) = builtins::split(text) {
                     return Ok(Running::Done(builtins::run(self, &name, rest, io, out)));
+                }
+                if let Some(Launch::Batch(path)) = resolve(&program) {
+                    // Sans `call`, le fichier appelé remplace celui en cours.
+                    let inside = !self.frames.is_empty();
+                    let code = self.run_batch(&path, program.trim_matches('"'), &args, io, out)?;
+                    if inside {
+                        self.control = Some(Control::EndFile);
+                    }
+                    return Ok(Running::Done(code));
                 }
                 let _ = out.flush();
                 start_program(&program, &args, io)
@@ -1071,7 +1568,7 @@ pub fn linux_args_tail(args: &[String]) -> String {
 
 /// Premier mot d'une ligne de commande Windows (règle de CreateProcess :
 /// entre guillemets, ou jusqu'au premier blanc) et le reste.
-fn split_program_word(line: &str) -> (&str, &str) {
+pub(crate) fn split_program_word(line: &str) -> (&str, &str) {
     let line = line.trim_start();
     if let Some(after) = line.strip_prefix('"') {
         return match after.find('"') {

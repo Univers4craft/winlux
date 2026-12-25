@@ -232,7 +232,18 @@ pub fn resolve_shell(file: &str, params: &str, workdir: &str) -> Result<(Target,
         return Err(format!("document non ouvert : {file}"));
     }
     if matches!(ext, "bat" | "cmd") {
-        return Err(format!("script de commandes non lancé : {file}"));
+        // Fichier de commandes : exécuté par le cmd.exe intégré (#684).
+        let dir = (!workdir.is_empty()).then(|| crate::paths::to_linux(workdir));
+        let path = crate::launch::find_program(file, dir.as_deref())
+            .ok_or_else(|| format!("fichier de commandes introuvable : {file}"))?;
+        let win = crate::paths::to_windows(&path);
+        let params = params.trim();
+        let tail = if params.is_empty() {
+            format!("/c \"\"{win}\"\"")
+        } else {
+            format!("/c \"\"{win}\" {params}\"")
+        };
+        return Ok((Target::Builtin("cmd.exe"), tail));
     }
     Ok((resolve(file, workdir)?, params.to_string()))
 }
@@ -497,6 +508,13 @@ mod tests {
         assert!(resolve_shell(&script.to_string_lossy(), "", "").is_err());
         assert!(resolve_shell("https://exemple.org/merci", "", "").is_err());
         assert!(resolve("C:\\nulle-part\\absent.exe", "").is_err());
+        // Fichier de commandes : confié au cmd.exe intégré (#684).
+        let bat = dir.join("prepare.bat");
+        std::fs::write(&bat, b"@echo off\r\n").unwrap();
+        let (target, params) = resolve_shell(&bat.to_string_lossy(), "/q \"a b\"", "").unwrap();
+        assert_eq!(target, Target::Builtin("cmd.exe"));
+        let win = crate::paths::to_windows(&bat);
+        assert_eq!(params, format!("/c \"\"{win}\" /q \"a b\"\""));
         let _ = std::fs::remove_dir_all(dir);
     }
 
