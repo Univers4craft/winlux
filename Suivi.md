@@ -199,6 +199,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] kernel32: ANSI versions `CopyFileExA`, `ReplaceFileA` and `GetBinaryTypeA` (on top of their W versions). Luanti 5.18.1 closed while installing a game from ContentDB (Forgejo #201).
 - [x] Bluetooth: bluetoothd always started, so an adapter that appears after startup works without a restart; the adapter carries the PC's name instead of “BlueZ 5.85”; Settings says “Visible” only when the adapter is discoverable; a pairing or connection that times out is reported as a failure with a readable message instead of a silent success. Replayed in a VM with a simulated LE controller on hci_vhci (`files/fakebt.py` of the test kit): discovery lists the two simulated devices, pairing an unresponsive one shows the message (Forgejo #168, #169, #170).
 - [x] Threads: a thread started by Winlux itself (WinHTTP async worker, CLR) no longer takes the TEB inherited from its parent through GS, and never frees another thread's TEB; OpenTTD 15.3 no longer crashes while downloading its graphics on first run.
 - [x] DXGI : chaque écran devient une sortie (`IDXGIAdapter::EnumOutputs`, `IDXGIOutput`/`IDXGIOutput1`) et `DuplicateOutput` copie le bureau X dans une texture BGRA : la « Capture d'écran » d'OBS Studio 33.0.3 filme enfin le bureau, vérifié en VM (#911). Restent ouverts : mémoire d'OBS qui grossit pendant l'aperçu (#912), regsvr32 absent pour la caméra virtuelle (#913).
