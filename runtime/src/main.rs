@@ -9,6 +9,7 @@ mod bootsplash;
 mod boottime;
 mod clipbridge;
 mod clr;
+mod cmd;
 mod cpu;
 mod crash;
 mod diskimage;
@@ -249,6 +250,10 @@ fn main() {
     // msiexec.exe est fourni par Winlux lui-même (module msi).
     if exe.as_os_str() == "--msiexec" || (msi::is_msiexec(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(msi::cli(&rest));
+    }
+    // cmd.exe est fourni par Winlux (module cmd, #428).
+    if exe.as_os_str() == "--cmd" || (cmd::is_cmd(&exe) && !is_real_pe(&exe)) {
+        dlls::kernel32::exit_with(cmd::main(&rest));
     }
     // reg.exe et regedit.exe sont fournis par Winlux (module registry).
     if exe.as_os_str() == "--reg" || (registry::cli::is_reg(&exe) && !is_real_pe(&exe)) {

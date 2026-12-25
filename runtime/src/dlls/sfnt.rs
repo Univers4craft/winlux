@@ -3,10 +3,12 @@
 //! Tables lues : `head`, `hhea`, `maxp`, `hmtx`, `cmap` (formats 4 et 12),
 //! `loca`, `glyf` (glyphes simples et composites), `OS/2` et `post`. Les
 //! collections `.ttc` sont acceptées. Les polices à contours CFF (`.otf`
-//! PostScript) ne sont pas encore dessinées : `Font::parse` les refuse, et
-//! DirectWrite se rabat alors sur une police TrueType.
+//! PostScript, table `CFF `) sont lues par `sfnt_cff` (#491).
 //!
 //! Les coordonnées rendues sont en unités de police, axe y vers le haut.
+
+#[path = "sfnt_cff.rs"]
+mod cff;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -43,6 +45,8 @@ pub struct Font {
     base: usize,
     glyf: (usize, usize),
     loca: usize,
+    /// Contours CFF, à la place de `glyf`/`loca`.
+    cff: Option<cff::Cff>,
     long_loca: bool,
     hmtx: usize,
     n_hmetrics: u16,
@@ -82,8 +86,8 @@ fn table(b: &[u8], base: usize, tag: &[u8; 4]) -> Option<(usize, usize)> {
 }
 
 impl Font {
-    /// Lit la face `index` (0 hors collection). `None` pour une police CFF
-    /// ou un fichier illisible.
+    /// Lit la face `index` (0 hors collection). `None` pour un fichier
+    /// illisible.
     pub fn parse(data: Vec<u8>, index: u32) -> Option<Font> {
         let base = if data.get(0..4)? == b"ttcf" {
             let n = u32_at(&data, 8)?;
@@ -99,11 +103,19 @@ impl Font {
         let (hhea, _) = t(b"hhea")?;
         let (maxp, _) = t(b"maxp")?;
         let (hmtx, _) = t(b"hmtx")?;
-        let (loca, _) = t(b"loca")?;
-        let glyf = t(b"glyf")?;
+        let (loca, glyf, cff) = match (t(b"loca"), t(b"glyf")) {
+            (Some((loca, _)), Some(glyf)) => (loca, glyf, None),
+            _ => {
+                let (at, _) = t(b"CFF ")?;
+                (0, (0, 0), Some(cff::Cff::parse(&data, at)?))
+            }
+        };
         let units_per_em = u16_at(&data, head + 18)?.max(16);
         let long_loca = i16_at(&data, head + 50)? != 0;
-        let num_glyphs = u16_at(&data, maxp + 4)?;
+        let mut num_glyphs = u16_at(&data, maxp + 4)?;
+        if let Some(c) = &cff {
+            num_glyphs = num_glyphs.min(c.glyph_count().min(0xFFFF) as u16);
+        }
         let n_hmetrics = u16_at(&data, hhea + 34)?.clamp(1, num_glyphs.max(1));
         let (mut ascent, mut descent) = (
             i16_at(&data, hhea + 4)?.max(0) as u16,
@@ -159,6 +171,7 @@ impl Font {
             base,
             glyf,
             loca,
+            cff,
             long_loca,
             hmtx,
             n_hmetrics,
@@ -174,6 +187,11 @@ impl Font {
     pub fn raw_table(&self, tag: &[u8; 4]) -> Option<&[u8]> {
         let (off, len) = table(&self.data, self.base, tag)?;
         self.data.get(off..off + len)
+    }
+
+    /// Vrai pour une face à contours CFF (table `CFF `).
+    pub fn is_cff(&self) -> bool {
+        self.cff.is_some()
     }
 
     pub fn glyph_count(&self) -> u16 {
@@ -261,6 +279,21 @@ impl Font {
 
     /// Boîte englobante (xmin, ymin, xmax, ymax) ; `None` pour un glyphe vide.
     pub fn bbox(&self, gid: u16) -> Option<[i16; 4]> {
+        if self.cff.is_some() {
+            if gid >= self.num_glyphs {
+                return None;
+            }
+            let mut b = Bounds::default();
+            self.outline(gid, &mut b);
+            return b.0.map(|[x0, y0, x1, y1]| {
+                [
+                    x0.floor() as i16,
+                    y0.floor() as i16,
+                    x1.ceil() as i16,
+                    y1.ceil() as i16,
+                ]
+            });
+        }
         let (at, _) = self.glyph_range(gid)?;
         let b = &self.data;
         Some([
@@ -286,6 +319,12 @@ impl Font {
     ) -> Option<()> {
         if depth > 8 {
             return None;
+        }
+        if let Some(c) = &self.cff {
+            if gid >= self.num_glyphs {
+                return Some(());
+            }
+            return c.outline(&self.data, gid, m, sink);
         }
         let Some((at, len)) = self.glyph_range(gid) else {
             return Some(()); // glyphe vide (espace)
@@ -347,6 +386,57 @@ impl Font {
             }
         }
     }
+}
+
+/// Boîte englobante exacte du contour reçu (extremums des courbes compris).
+#[derive(Default)]
+struct Bounds(Option<[f32; 4]>, Pt);
+impl Bounds {
+    fn add(&mut self, p: Pt) {
+        let b = self.0.get_or_insert([p.0, p.1, p.0, p.1]);
+        b[0] = b[0].min(p.0);
+        b[1] = b[1].min(p.1);
+        b[2] = b[2].max(p.0);
+        b[3] = b[3].max(p.1);
+    }
+}
+impl OutlineSink for Bounds {
+    fn move_to(&mut self, p: Pt) {
+        self.add(p);
+        self.1 = p;
+    }
+    fn line_to(&mut self, p: Pt) {
+        self.add(p);
+        self.1 = p;
+    }
+    fn quad_to(&mut self, c: Pt, p: Pt) {
+        let a = self.1;
+        // Extremum on each axis where the derivative vanishes.
+        let ext = |a: f32, c: f32, p: f32| {
+            let den = a - 2.0 * c + p;
+            if den.abs() > f32::EPSILON {
+                let t = (a - c) / den;
+                if t > 0.0 && t < 1.0 {
+                    let u = 1.0 - t;
+                    return Some((t, u * u * a + 2.0 * u * t * c + t * t * p));
+                }
+            }
+            None
+        };
+        let q = |t: f32, a: f32, c: f32, p: f32| {
+            let u = 1.0 - t;
+            u * u * a + 2.0 * u * t * c + t * t * p
+        };
+        if let Some((t, x)) = ext(a.0, c.0, p.0) {
+            self.add((x, q(t, a.1, c.1, p.1)));
+        }
+        if let Some((t, y)) = ext(a.1, c.1, p.1) {
+            self.add((q(t, a.0, c.0, p.0), y));
+        }
+        self.add(p);
+        self.1 = p;
+    }
+    fn close(&mut self) {}
 }
 
 fn pick_cmap(b: &[u8], cmap: usize) -> (Option<(usize, u16)>, bool) {
@@ -855,6 +945,141 @@ pub mod tests {
         data[rec + 8..rec + 12].copy_from_slice(&fin.to_be_bytes());
         data[rec + 12..rec + 16].copy_from_slice(&36u32.to_be_bytes());
         assert!(Font::parse(data, 0).is_none());
+    }
+
+    /// `tiny_font` with its `glyf`/`loca` replaced by the `CFF ` table of
+    /// `sfnt_cff::tests::tiny_cff` (sfnt version `OTTO`).
+    pub fn tiny_otf() -> Vec<u8> {
+        let ttf = tiny_font();
+        let n = u16::from_be_bytes([ttf[4], ttf[5]]) as usize;
+        let mut tables: Vec<([u8; 4], Vec<u8>)> = (0..n)
+            .map(|i| {
+                let rec = 12 + i * 16;
+                let tag: [u8; 4] = ttf[rec..rec + 4].try_into().unwrap();
+                let off = u32::from_be_bytes(ttf[rec + 8..rec + 12].try_into().unwrap()) as usize;
+                let len = u32::from_be_bytes(ttf[rec + 12..rec + 16].try_into().unwrap()) as usize;
+                (tag, ttf[off..off + len].to_vec())
+            })
+            .filter(|(t, _)| t != b"glyf" && t != b"loca")
+            .collect();
+        tables.push((*b"CFF ", super::cff::tests::tiny_cff()));
+        tables.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut out = b"OTTO".to_vec();
+        out.extend_from_slice(&(tables.len() as u16).to_be_bytes());
+        out.extend_from_slice(&[0; 6]);
+        let dir = 12 + tables.len() * 16;
+        let mut body = Vec::new();
+        for (tag, data) in &tables {
+            out.extend_from_slice(tag);
+            out.extend_from_slice(&[0; 4]);
+            out.extend_from_slice(&((dir + body.len()) as u32).to_be_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            body.extend_from_slice(data);
+            while body.len() % 4 != 0 {
+                body.push(0);
+            }
+        }
+        out.extend_from_slice(&body);
+        out
+    }
+
+    /// #491 : une police à contours CFF est lue et dessinée.
+    #[test]
+    fn contours_cff_491() {
+        let f = Font::parse(tiny_otf(), 0).expect("police CFF lue");
+        assert_eq!(f.glyph_count(), 3);
+        assert_eq!(f.glyph_index('A' as u32), 1);
+        assert_eq!(f.advance(1), 700);
+        let mut r = Rec::default();
+        assert!(f.outline(1, &mut r));
+        // Lines, a local subroutine and a global one, hints skipped.
+        assert_eq!(
+            r.0,
+            ["M100 0", "L100 600", "L600 600", "L600 0", "L100 0", "Z"]
+        );
+        assert_eq!(f.bbox(1), Some([100, 0, 600, 600]));
+        let mut r = Rec::default();
+        assert!(f.outline(2, &mut r));
+        assert_eq!(r.0[0], "M50 300");
+        assert!(r.0.iter().any(|s| s.starts_with('Q')));
+        let last_q = r.0.iter().rev().find(|s| s.starts_with('Q')).unwrap();
+        assert!(last_q.ends_with(" 250 500"), "{last_q}");
+        assert_eq!(r.0.last().unwrap(), "Z");
+        let mut r = Rec::default();
+        assert!(f.outline(0, &mut r)); // .notdef: endchar only
+        assert!(r.0.is_empty());
+        assert_eq!(f.bbox(0), None);
+    }
+
+    /// The quadratic pieces stay close to the cubic they replace.
+    #[test]
+    fn cubique_en_quadratiques() {
+        struct Quads(Vec<(Pt, Pt)>);
+        impl OutlineSink for Quads {
+            fn move_to(&mut self, _: Pt) {}
+            fn line_to(&mut self, _: Pt) {}
+            fn quad_to(&mut self, c: Pt, p: Pt) {
+                self.0.push((c, p));
+            }
+            fn close(&mut self) {}
+        }
+        let (p0, c1, c2, p3) = ((0.0, 0.0), (0.0, 552.0), (448.0, 1000.0), (1000.0, 1000.0));
+        let mut q = Quads(Vec::new());
+        cff::cubic_as_quads(p0, c1, c2, p3, &mut q);
+        assert!(q.0.len() > 1 && q.0.len() <= 16);
+        assert_eq!(q.0.last().unwrap().1, p3);
+        let cubic: Vec<Pt> = (0..=2000)
+            .map(|i| {
+                let t = i as f32 / 2000.0;
+                let u = 1.0 - t;
+                let f = |a: f32, b: f32, c: f32, d: f32| {
+                    u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+                };
+                (f(p0.0, c1.0, c2.0, p3.0), f(p0.1, c1.1, c2.1, p3.1))
+            })
+            .collect();
+        let mut start = p0;
+        for &(c, e) in &q.0 {
+            for k in 0..=10 {
+                let t = k as f32 / 10.0;
+                let u = 1.0 - t;
+                let pt = (
+                    u * u * start.0 + 2.0 * u * t * c.0 + t * t * e.0,
+                    u * u * start.1 + 2.0 * u * t * c.1 + t * t * e.1,
+                );
+                let d = cubic
+                    .iter()
+                    .map(|q| ((q.0 - pt.0).powi(2) + (q.1 - pt.1).powi(2)).sqrt())
+                    .fold(f32::MAX, f32::min);
+                assert!(d < 0.6, "écart {d}");
+            }
+            start = e;
+        }
+    }
+
+    /// Dumps every glyph's box of the fonts in WINLUX_CFF_DUMP (lines
+    /// "path index") to stdout, to compare with another reader.
+    #[test]
+    #[ignore]
+    fn cff_dump_bbox() {
+        let Ok(list) = std::env::var("WINLUX_CFF_DUMP") else {
+            return;
+        };
+        for line in list.lines() {
+            let (path, index) = line.rsplit_once(' ').unwrap();
+            let f = load(Path::new(path), index.parse().unwrap()).expect(path);
+            let mut fails = 0;
+            for g in 0..f.glyph_count() {
+                let mut r = Rec::default();
+                if !f.outline(g, &mut r) {
+                    fails += 1;
+                }
+                if let Some(b) = f.bbox(g) {
+                    println!("BB {path} {index} {g} {} {} {} {}", b[0], b[1], b[2], b[3]);
+                }
+            }
+            println!("FAILS {path} {index} {fails} of {}", f.glyph_count());
+        }
     }
 
     #[test]

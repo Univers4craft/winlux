@@ -534,3 +534,28 @@ fn canonique_par_dossier_egale_canonicalize() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// #634 : C:\Windows\System32\drivers\etc est le /etc de Linux, et
+/// hosts y existe.
+#[test]
+fn dossier_etc_des_fichiers_reseau() {
+    let _env = Env::new("etc");
+    assert_eq!(
+        to_linux("C:\\Windows\\System32\\drivers\\etc"),
+        PathBuf::from("/etc")
+    );
+    assert_eq!(
+        to_linux("c:\\windows\\system32\\DRIVERS\\ETC\\hosts"),
+        PathBuf::from("/etc/hosts")
+    );
+    assert!(to_linux("C:\\Windows\\System32\\drivers\\etc\\hosts").is_file());
+    // Pas de sortie par « .. » ; le reste de System32 ne change pas.
+    assert_ne!(
+        to_linux("C:\\Windows\\System32\\drivers\\etc\\..\\x"),
+        PathBuf::from("/etc/x")
+    );
+    assert_ne!(
+        to_linux("C:\\Windows\\System32\\drivers"),
+        PathBuf::from("/etc")
+    );
+}

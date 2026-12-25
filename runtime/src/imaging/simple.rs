@@ -278,7 +278,7 @@ pub fn pnm(d: &[u8]) -> Result<Image, Error> {
     let n = (w * h) as usize;
     let scale = |v: u32| (v.min(maxv) * 255 / maxv) as u8;
     match kind {
-        b'1' | b'2' | b'3' => {
+        b'1'..=b'3' => {
             for i in 0..n {
                 let c = if kind == b'1' {
                     // les chiffres peuvent être collés

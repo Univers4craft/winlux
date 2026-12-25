@@ -25,7 +25,11 @@ pub extern "win64" fn set_error_mode(mode: u32) -> u32 {
         .unwrap()
 }
 pub extern "win64" fn get_thread_error_mode() -> u32 {
-    THREAD_ERROR_MODE.with(|value| value.get().unwrap_or_else(|| get_error_mode()))
+    // Sans fermeture, comme dans gui.rs (#1408).
+    THREAD_ERROR_MODE.with(|value| match value.get() {
+        Some(mode) => mode,
+        None => get_error_mode(),
+    })
 }
 pub unsafe extern "win64" fn set_thread_error_mode(mode: u32, previous: *mut u32) -> i32 {
     if mode & !(1 | 2 | 0x8000) != 0 {

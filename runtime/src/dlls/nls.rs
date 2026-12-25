@@ -1746,6 +1746,28 @@ pub unsafe extern "win64" fn enum_calendar_info_w(
     1
 }
 
+/// EnumCalendarInfoA : forme ANSI, appelée par l'unité SysUtils de Free
+/// Pascal au démarrage (#583).
+pub unsafe extern "win64" fn enum_calendar_info_a(
+    proc_: Option<unsafe extern "win64" fn(*const u8) -> i32>,
+    lcid: u32,
+    calendar: u32,
+    cal_type: u32,
+) -> i32 {
+    let (Some(f), Some(values)) = (proc_, calendar_for_lcid(lcid, calendar, cal_type)) else {
+        set_last_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    };
+    for v in values {
+        let mut a = crate::dlls::encode_ansi(&v);
+        a.push(0);
+        if f(a.as_ptr()) == 0 {
+            break;
+        }
+    }
+    1
+}
+
 pub unsafe extern "win64" fn enum_calendar_info_ex_w(
     proc_: Option<CalEnumProcExW>,
     lcid: u32,
@@ -2379,6 +2401,7 @@ pub fn exports() -> crate::dlls::Exports {
         "GetCalendarInfoW" => fn get_calendar_info_w,
         "EnumCalendarInfoExEx" => fn enum_calendar_info_ex_ex,
         "EnumCalendarInfoW" => fn enum_calendar_info_w,
+        "EnumCalendarInfoA" => fn enum_calendar_info_a,
         "EnumCalendarInfoExW" => fn enum_calendar_info_ex_w,
         "EnumDateFormatsExEx" => fn enum_date_formats_ex_ex,
         "EnumTimeFormatsEx" => fn enum_time_formats_ex,
@@ -2391,6 +2414,24 @@ pub fn exports() -> crate::dlls::Exports {
 
 #[cfg(test)]
 mod tests {
+    /// #583 : EnumCalendarInfoA rend les mêmes valeurs que la forme large.
+    #[test]
+    fn enum_calendar_info_a_rend_les_noms_de_mois() {
+        use super::{enum_calendar_info_a, CAL_GREGORIAN};
+        use std::sync::Mutex;
+        static VUS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        unsafe extern "win64" fn rappel(p: *const u8) -> i32 {
+            VUS.lock().unwrap().push(crate::dlls::cstr(p));
+            1
+        }
+        crate::process::init_thread();
+        // LCID 0x409, calendrier grégorien, CAL_SMONTHNAME1 (0x15).
+        let r = unsafe { enum_calendar_info_a(Some(rappel), 0x409, CAL_GREGORIAN, 0x15) };
+        assert_eq!(r, 1);
+        assert_eq!(VUS.lock().unwrap().as_slice(), ["January"]);
+        assert_eq!(unsafe { enum_calendar_info_a(None, 0x409, 1, 0x15) }, 0);
+    }
+
     #[test]
     fn locale_par_defaut_suit_la_langue_de_la_session() {
         // #1125 : GetUserDefaultLocaleName et GetLocaleInfoEx(NULL) rendaient
