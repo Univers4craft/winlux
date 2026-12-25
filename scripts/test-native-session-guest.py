@@ -155,7 +155,7 @@ gconv = subprocess.run(["iconv", "-f", "CP932", "-t", "UTF-8"], input=bytes([0x9
                        capture_output=True, timeout=20)
 assert gconv.returncode == 0 and gconv.stdout.decode() == "日本", f"modules gconv absents de l'ISO : {gconv.stderr!r}"
 print(run("wmctrl", "-m"), flush=True)
-subprocess.Popen(["xfdesktop", "--disable-wm-check"], stdout=log, stderr=log)
+subprocess.Popen(["winlux-desktop-shell"], stdout=log, stderr=log)  # bureau de Winlux, sans xfdesktop (#799)
 run("winlux-control", "status")
 subprocess.Popen(["winlux-shell-app", "explorer"], stdout=log, stderr=log)
 explorer = wait_title(EXPLORER_TITLES)
