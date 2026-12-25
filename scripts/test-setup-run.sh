@@ -7,8 +7,9 @@
 #   - un prérequis transporté (second installateur NSIS) est installé par
 #     ExecWait et par nsExec::ExecToStack, code de sortie 0 rendu au script ;
 #   - « msiexec /i paquet.msi /qn » passe par le msiexec intégré ;
-#   - jamais lancés : un programme Linux déguisé en .exe, cmd.exe, une
-#     adresse web (ExecShell) ;
+#   - « cmd.exe /c » passe par le cmd intégré de Winlux (#428) ;
+#   - jamais lancés : un programme Linux déguisé en .exe, une adresse web
+#     (ExecShell) ;
 #   - DeleteRegKey retire bien la clé visée ;
 #   - « Applications installées » (--remove) désinstalle la version 2.
 set -eu
@@ -124,7 +125,7 @@ test "$(value nsexec)" = 0 || fail "nsExec::ExecToStack : « $(value nsexec) »"
 test -f "$work/home/Program Files/Winlux Exemple/app.exe" || fail "msiexec /i : paquet non installé"
 test "$(value msi)" = 0 || fail "code de sortie de msiexec : « $(value msi) »"
 test ! -e "$work/linux-lance" || fail "un programme Linux déguisé en .exe a été lancé"
-grep -q 'programme ignoré : cmd.exe' "$work/out.txt" || fail "cmd.exe n'est pas signalé comme ignoré"
+grep -q 'programme lancé : cmd.exe /c echo bonjour (code 0)' "$work/out.txt" || fail "cmd.exe /c n'est pas passé par le cmd intégré"
 grep -q 'adresse non ouverte' "$work/out.txt" || fail "ExecShell d'une adresse non signalé"
 if run reg.exe query 'HKCU\Software\DemoApp\Temporaire' >/dev/null 2>&1; then fail "DeleteRegKey : clé restée"; fi
 # Les noms de clés gardent la casse écrite par le script (#830).
@@ -142,4 +143,4 @@ grep -qi "^prereqdemo	" "$work/list.txt" || fail "prérequis absent de la liste"
 run --setup --remove "HKLM\\Software\\WOW6432Node\\${uk#Software\\}\\DemoApp" >"$work/out.txt" 2>&1 || fail "--remove en échec"
 test ! -e "$app/nouveau.txt" || fail "désinstallation incomplète"
 test -f "$work/home/Program Files/Prerequis Demo/prereq.txt" || fail "le prérequis est parti avec l'application"
-echo "setup-run : ancien désinstalleur, prérequis NSIS, msiexec et nsExec lancés ; Linux, cmd et adresses ignorés ; désinstallation"
+echo "setup-run : ancien désinstalleur, prérequis NSIS, msiexec, nsExec et cmd /c lancés ; Linux et adresses ignorés ; désinstallation"

@@ -90,6 +90,13 @@ pub(super) enum A {
     /// d'indices, d'avances et de décalages ont la même disposition dans
     /// les deux sens et restent ceux du programme.
     GlyphRunIn,
+    /// DWRITE_FONT_PROPERTY const* (dwrite_3.h) : identifiant et deux
+    /// WCHAR const*, 12 octets en x86, 24 en x64. Une seule propriété
+    /// (IDWriteFontSet::GetPropertyOccurrenceCount).
+    FontProps1,
+    /// Tableau de DWRITE_FONT_PROPERTY dont le nombre est la case suivante
+    /// de la pile x86 (GetMatchingFonts, AddFontFaceReference).
+    FontPropsNext,
     /// DISPPARAMS* d'IDispatch::Invoke : 16 octets et VARIANT de 16 octets
     /// en x86, 24 et 24 en x64 ; les VARIANT par référence reviennent
     /// (#2771, `com_disp.rs`).
@@ -1703,6 +1710,27 @@ pub(super) unsafe fn from32(target: usize, this: Option<u64>, args: u32, kinds: 
                 // Face prêtée (`to64` ne prend pas de référence).
                 runs.push(t);
             }
+            FontProps1 | FontPropsNext => {
+                if v == 0 {
+                    slots.push(0);
+                    continue;
+                }
+                let n = if matches!(k, FontProps1) {
+                    1
+                } else {
+                    rd(p).min(4096)
+                };
+                let mut t: Vec<u64> = Vec::with_capacity(3 * n.max(1) as usize);
+                for j in 0..n {
+                    let e = v + 12 * j;
+                    t.extend([rd(e) as u64, rd(e + 4) as u64, rd(e + 8) as u64]);
+                }
+                if t.is_empty() {
+                    t.push(0);
+                }
+                slots.push(t.as_ptr() as u64);
+                runs.push(t);
+            }
             OutArrN(f) => {
                 if v == 0 {
                     slots.push(0);
@@ -1899,6 +1927,8 @@ extern "win64" fn method64(m: u32, args: *const u64) -> u64 {
                     | OutArr(_)
                     | OutArrN(_)
                     | GlyphRunIn
+                    | FontProps1
+                    | FontPropsNext
             )
         }) {
             crate::log_warn!(
@@ -1929,7 +1959,7 @@ extern "win64" fn method64(m: u32, args: *const u64) -> u64 {
                 }
                 // Refusées plus haut.
                 DescOut(_) | DescIn | InPtrsNext | OutPtrsNext | OutArr(_) | OutArrN(_)
-                | GlyphRunIn => a.push(0),
+                | GlyphRunIn | FontProps1 | FontPropsNext => a.push(0),
                 StrRet | Pidls => {
                     if v == 0 {
                         a.push(0);

@@ -21,14 +21,21 @@ fi
 iso_root="$work/iso-root"
 kernel=${WINLUX_KERNEL:-/boot/vmlinuz}
 kernel_release=${WINLUX_KERNEL_RELEASE:-$(uname -r)}
-virtio_dma_module="/lib/modules/$kernel_release/kernel/drivers/virtio/virtio_dma_buf.ko.zst"
-virtio_gpu_module="/lib/modules/$kernel_release/kernel/drivers/gpu/drm/virtio/virtio-gpu.ko.zst"
-virtio_input_module="/lib/modules/$kernel_release/kernel/drivers/virtio/virtio_input.ko.zst"
-serio_raw_module="/lib/modules/$kernel_release/kernel/drivers/input/serio/serio_raw.ko.zst"
-psmouse_module="/lib/modules/$kernel_release/kernel/drivers/input/mouse/psmouse.ko.zst"
-hid_module="/lib/modules/$kernel_release/kernel/drivers/hid/hid.ko.zst"
-usbhid_module="/lib/modules/$kernel_release/kernel/drivers/hid/usbhid/usbhid.ko.zst"
-hid_generic_module="/lib/modules/$kernel_release/kernel/drivers/hid/hid-generic.ko.zst"
+# Modules of another kernel than the host's (Winlux kernel, CORE-2.7): the
+# directory that holds lib/modules/$kernel_release, e.g. an extracted
+# linux-image .deb. Empty: the host's /lib/modules, as before.
+WINLUX_MODULES_ROOT=${WINLUX_MODULES_ROOT:-}
+export WINLUX_MODULES_ROOT
+WINLUX_HOST_MODULES=${WINLUX_HOST_MODULES:-$WINLUX_MODULES_ROOT/lib/modules}
+export WINLUX_HOST_MODULES
+virtio_dma_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/virtio/virtio_dma_buf.ko.zst"
+virtio_gpu_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/gpu/drm/virtio/virtio-gpu.ko.zst"
+virtio_input_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/virtio/virtio_input.ko.zst"
+serio_raw_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/input/serio/serio_raw.ko.zst"
+psmouse_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/input/mouse/psmouse.ko.zst"
+hid_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/hid/hid.ko.zst"
+usbhid_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/hid/usbhid/usbhid.ko.zst"
+hid_generic_module="$WINLUX_HOST_MODULES/$kernel_release/kernel/drivers/hid/hid-generic.ko.zst"
 fonts=${WINLUX_X11_FONTS:-/usr/share/fonts/X11/misc}
 xkb=${WINLUX_XKB_DATA:-/usr/share/X11/xkb}
 xorg=${WINLUX_XORG:-/usr/lib/xorg/Xorg}
@@ -62,8 +69,19 @@ done
 test -r /usr/share/X11/xorg.conf.d/40-libinput.conf || { echo "configuration libinput Xorg absente" >&2; exit 1; }
 test -r "$xft_library" || { echo "bibliothèque Xft absente : $xft_library" >&2; exit 1; }
 test -r "$cairo_library" || { echo "bibliothèque Cairo absente : $cairo_library" >&2; exit 1; }
+# A required driver is either a module file or built into the kernel
+# (modules.builtin): the Winlux kernel builds virtio_dma_buf in, for one.
+builtin_list="$WINLUX_HOST_MODULES/$kernel_release/modules.builtin"
+kernel_has_module() {
+    test -r "$1" && return 0
+    test -r "$builtin_list" && grep -q "/$(basename "$1" .ko.zst).ko\$" "$builtin_list"
+}
+copy_early_module() {
+    # Built-in drivers need no file: the init's insmod then fails quietly.
+    if test -r "$1"; then zstd -q -d -c "$1" >"$2"; fi
+}
 for module in "$virtio_dma_module" "$virtio_gpu_module" "$virtio_input_module" "$serio_raw_module" "$psmouse_module" "$hid_module" "$usbhid_module" "$hid_generic_module"; do
-    test -r "$module" || { echo "module noyau requis absent : $module" >&2; exit 1; }
+    kernel_has_module "$module" || { echo "module noyau requis absent : $module" >&2; exit 1; }
 done
 
 mkdir -p "$root/build"
@@ -128,7 +146,19 @@ cp "$root/scripts/winlux-transfer.sh" "$stage/usr/bin/winlux-transfer"
 chmod 755 "$stage/usr/bin/winlux-share" "$stage/usr/bin/winlux-transfer"
 mkdir -p "$stage/usr/share/winlux"
 # Store de logiciels et gestionnaire de polices du shell.
-cp "$root/scripts/winlux-store.py" "$stage/usr/bin/winlux-store"
+# Lanceur (#3133) : la Boutique livrée est dans /usr/lib/winlux ; une version
+# plus récente, signée et posée dans le compte depuis GitHub, la remplace.
+cp "$root/scripts/winlux-store-lanceur.py" "$stage/usr/bin/winlux-store"
+install -D -m 755 "$root/scripts/winlux-store.py" "$stage/usr/lib/winlux/winlux-store.py"
+# Bytecode vérifié par empreinte : le lanceur ne recompile pas le Store
+# (~34 ms) à chaque commande. Ignoré si la version de Python diffère.
+python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], doraise=True, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)' \
+    "$stage/usr/lib/winlux/winlux-store.py" || true
+install -D -m 755 "$root/scripts/winlux-boutique-maj.py" "$stage/usr/lib/winlux/winlux-boutique-maj"
+python3 -B "$root/scripts/build-store-bundle.py" livree "$stage/usr/share/winlux/boutique-livree.txt"
+if test -f "$root/integration/native/keys/store-signing.pub"; then
+    install -m 644 "$root/integration/native/keys/store-signing.pub" "$stage/usr/share/winlux/store-signing.pub"
+fi
 cp "$root/scripts/winlux-fonts.sh" "$stage/usr/bin/winlux-fonts"
 cp "$root/integration/store-catalog.txt" "$stage/usr/share/winlux/store-catalog.txt"
 # Catalogues ajoutés à la main par l'administrateur (aucun livré).
@@ -341,14 +371,14 @@ cp /usr/bin/Xvfb "$stage/usr/bin/Xvfb"
 cp /usr/bin/xkbcomp "$stage/usr/bin/xkbcomp"
 cp /usr/bin/xrandr "$stage/usr/bin/xrandr"
 cp "$xorg" "$stage/usr/bin/Xorg"
-zstd -q -d -c "$virtio_dma_module" >"$stage/lib/modules/$kernel_release/virtio_dma_buf.ko"
-zstd -q -d -c "$virtio_gpu_module" >"$stage/lib/modules/$kernel_release/virtio-gpu.ko"
-zstd -q -d -c "$virtio_input_module" >"$stage/lib/modules/$kernel_release/virtio-input.ko"
-zstd -q -d -c "$serio_raw_module" >"$stage/lib/modules/$kernel_release/serio-raw.ko"
-zstd -q -d -c "$psmouse_module" >"$stage/lib/modules/$kernel_release/psmouse.ko"
-zstd -q -d -c "$hid_module" >"$stage/lib/modules/$kernel_release/hid.ko"
-zstd -q -d -c "$usbhid_module" >"$stage/lib/modules/$kernel_release/usbhid.ko"
-zstd -q -d -c "$hid_generic_module" >"$stage/lib/modules/$kernel_release/hid-generic.ko"
+copy_early_module "$virtio_dma_module" "$stage/lib/modules/$kernel_release/virtio_dma_buf.ko"
+copy_early_module "$virtio_gpu_module" "$stage/lib/modules/$kernel_release/virtio-gpu.ko"
+copy_early_module "$virtio_input_module" "$stage/lib/modules/$kernel_release/virtio-input.ko"
+copy_early_module "$serio_raw_module" "$stage/lib/modules/$kernel_release/serio-raw.ko"
+copy_early_module "$psmouse_module" "$stage/lib/modules/$kernel_release/psmouse.ko"
+copy_early_module "$hid_module" "$stage/lib/modules/$kernel_release/hid.ko"
+copy_early_module "$usbhid_module" "$stage/lib/modules/$kernel_release/usbhid.ko"
+copy_early_module "$hid_generic_module" "$stage/lib/modules/$kernel_release/hid-generic.ko"
 chmod 755 "$stage/usr/bin/Xvfb" "$stage/usr/bin/xkbcomp" "$stage/usr/bin/xrandr" "$stage/usr/bin/Xorg"
 copy_shared_libraries "$root/target/release/winlux"
 copy_shared_libraries "$root/target/release/winlux-remote"
@@ -399,9 +429,10 @@ fi
 # si le matériel est là.
 hardware_modules=$(sed 's/#.*//' "$root/scripts/hardware-modules.list" | tr '\n' ' ')
 for driver in virtio_net e1000 e1000e r8169 virtio_input hid_generic usbhid psmouse snd_hda_intel snd_intel8x0 snd_virtio vfat nls_cp437 nls_ascii nls_iso8859_1 nls_utf8 usb_storage uas bochs qxl vmwgfx cifs nfs nfsv3 nfsv4 $hardware_modules; do
-    modprobe -S "$kernel_release" --show-depends "$driver" 2>/dev/null | while read -r directive module rest; do
+    modprobe ${WINLUX_MODULES_ROOT:+-d "$WINLUX_MODULES_ROOT"} -S "$kernel_release" --show-depends "$driver" 2>/dev/null | while read -r directive module rest; do
         test "$directive" = insmod || continue
-        destination="$stage${module%.zst}"
+        destination="$stage${module#"$WINLUX_MODULES_ROOT"}"
+        destination="${destination%.zst}"
         mkdir -p "$(dirname -- "$destination")"
         case "$module" in *.zst) zstd -q -d -c "$module" >"$destination" ;; *) cp "$module" "$destination" ;; esac
     done
@@ -424,9 +455,10 @@ done
 # ipheth pour l'iPhone) et Bluetooth (bnep) sont dans drivers/net/usb et
 # net/bluetooth.
 for directory in sound drivers/soundwire crypto arch/x86/crypto lib/crypto net/wireless net/mac80211 drivers/net/wireless drivers/staging net/netfilter net/ipv4/netfilter net/ipv6/netfilter net/bridge drivers/net/usb net/bluetooth; do
-    test -d "/lib/modules/$kernel_release/kernel/$directory" || continue
-    find "/lib/modules/$kernel_release/kernel/$directory" -name '*.ko*' | while read -r module; do
-        destination="$stage${module%.zst}"
+    test -d "$WINLUX_HOST_MODULES/$kernel_release/kernel/$directory" || continue
+    find "$WINLUX_HOST_MODULES/$kernel_release/kernel/$directory" -name '*.ko*' | while read -r module; do
+        destination="$stage${module#"$WINLUX_MODULES_ROOT"}"
+        destination="${destination%.zst}"
         test -e "$destination" && continue
         mkdir -p "$(dirname -- "$destination")"
         case "$module" in *.zst) zstd -q -d -c "$module" >"$destination" ;; *) cp "$module" "$destination" ;; esac
@@ -440,7 +472,7 @@ sh "$root/scripts/stage-storage-tools.sh" "$stage" "$kernel_release"
 python3 "$root/scripts/stage-kernel-modules.py" "$stage" "$kernel_release" "$root/scripts/hardware-module-dirs.list"
 depmod -b "$stage" "$kernel_release" 2>/dev/null
 for metadata in modules.builtin modules.builtin.modinfo; do
-    if test -f "/lib/modules/$kernel_release/$metadata"; then cp "/lib/modules/$kernel_release/$metadata" "$stage/lib/modules/$kernel_release/$metadata"; fi
+    if test -f "$WINLUX_HOST_MODULES/$kernel_release/$metadata"; then cp "$WINLUX_HOST_MODULES/$kernel_release/$metadata" "$stage/lib/modules/$kernel_release/$metadata"; fi
 done
 cat >"$stage/etc/passwd" <<'PASSWD'
 root:x:0:0:Winlux:/root:/bin/sh
@@ -997,6 +1029,12 @@ if test -n "$desktop_user"; then
     echo 2 >/proc/sys/fs/protected_fifos 2>/dev/null || true
 else
     /bin/busybox touch /etc/winlux/live-session
+fi
+# Plantage d'une application Linux du bureau (#57) : le noyau passe chaque
+# vidage mémoire à winlux-core, qui le note dans le journal du compte et
+# ouvre la boîte de signalement dans sa session. Aucun vidage n'est gardé.
+if test -x /usr/lib/winlux/winlux-core && test -w /proc/sys/kernel/core_pattern; then
+    echo '|/usr/lib/winlux/winlux-core %P %u %s %t %d %E' >/proc/sys/kernel/core_pattern 2>/dev/null || true
 fi
 # Anti-gel mémoire (#2132) : sans swap, un programme qui dévore la RAM
 # chassait du cache les pages de code du bureau, relues en boucle depuis le
