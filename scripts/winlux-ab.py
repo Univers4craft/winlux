@@ -8,6 +8,8 @@
     winlux-ab confirm                      le bureau a tenu : la version à l'essai est validée
     winlux-ab rollback [RAISON]            revenir à la réserve au prochain démarrage (manual, session)
     winlux-ab discard                      oublier une mise à jour préparée non appliquée
+    winlux-ab refresh                      refaire la préparation si des paquets ont changé depuis
+    winlux-ab refresh-later                idem, en fond, après la fin d'APT (crochet DPkg::Post-Invoke)
 
 Le système actif n'est jamais modifié pendant une mise à jour. `prepare`
 construit l'emplacement B (`/.winlux-ab/b`) à partir du système actif : liens
@@ -251,6 +253,9 @@ def prepare(package, version, kernel=None, new_initramfs=None, release=""):
         if (ROOT / relative).is_dir():
             (SLOT / relative).parent.mkdir(parents=True, exist_ok=True)
             link_tree(ROOT / relative, SLOT / relative)
+    # Instant de la copie de la base dpkg (#1347) : un paquet installé
+    # pendant la préparation la rend périmée, jamais ignoré.
+    stamp = dpkg_stamp()
     copy_path(ROOT / "var/lib/dpkg", SLOT / "var/lib/dpkg")
     if (ROOT / "init").is_file():
         copy_path(ROOT / "init", SLOT / "init")
@@ -292,7 +297,7 @@ def prepare(package, version, kernel=None, new_initramfs=None, release=""):
     copy_etc(package_files(SLOT / "var/lib/dpkg"), SLOT, SLOT / "etc-next")
     remove(SLOT / "etc")
     state = {"state": "prepared", "version": installed, "previous_version": current_version,
-             "dpkg_status": dpkg_stamp()}
+             "dpkg_status": stamp}
     if sets is not None:
         result, detail = stage_kernel(sets, installed or version, release, new_initramfs)
         state["kernel"] = result
@@ -380,6 +385,117 @@ def discard():
     return 0
 
 
+CACHED = ROOT / "var/cache/winlux/installed.deb"
+INHIBIT = ROOT / "run/winlux/update-inhibit"
+DPKG_LOCKS = (ROOT / "var/lib/dpkg/lock-frontend", ROOT / "var/lib/dpkg/lock")
+
+
+def dpkg_locked():
+    import fcntl
+    for path in DPKG_LOCKS:
+        try:
+            with open(path, "r+") as handle:
+                fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+    return False
+
+
+def publish_inhibit():
+    """/run/winlux est collant et ouvert à tous : le drapeau est écrit dans un
+    temporaire à nom imprévisible puis renommé, jamais en suivant un fichier
+    ou un lien qu'un compte aurait posé d'avance (comme publish_run, #644)."""
+    import tempfile
+    INHIBIT.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".update-inhibit.", dir=INHIBIT.parent)
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(str(os.getpid()))
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, INHIBIT)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+CACHED_KERNEL = ROOT / "var/cache/winlux/installed-kernel.deb"
+CACHED_INITRAMFS = ROOT / "var/cache/winlux/installed-initramfs.cpio.gz"
+KERNEL_STAGED = ROOT / "var/lib/winlux/kernel-staged"
+
+
+def cached_kernel():
+    """Noyau et initramfs gardés par le client quand winlux-ab les a posés à
+    l'essai (#182) ; (None, None, "") sinon."""
+    try:
+        release = KERNEL_STAGED.read_text().split()[0]
+    except (OSError, IndexError):
+        return None, None, ""
+    if not CACHED_KERNEL.is_file() or not CACHED_INITRAMFS.is_file():
+        return None, None, ""
+    return CACHED_KERNEL, CACHED_INITRAMFS, release
+
+
+def refresh():
+    """Logiciel installé entre la préparation et le redémarrage (#1347) :
+    l'emplacement B est refait depuis le paquet gardé en cache, pour que le
+    redémarrage applique la mise à jour sans perdre ce logiciel. L'arrêt
+    attend la fin (drapeau update-inhibit, lu par winlux-update --busy)."""
+    for _ in range(3):
+        state = read_state()
+        if state.get("state") != "prepared" or state.get("dpkg_status") == dpkg_stamp():
+            return 0
+        version = state.get("version", "")
+        offered = subprocess.run(["dpkg-deb", "-f", str(CACHED), "Version"], capture_output=True,
+                                 text=True).stdout.strip() if CACHED.is_file() else ""
+        if not offered or offered != version.removeprefix("v"):
+            return 0
+        publish_inhibit()
+        try:
+            print(f"Paquets modifiés depuis la préparation : mise à jour {version} préparée de nouveau.")
+            kernel = cached_kernel()
+            # Avec le noyau livré (#182, PR 1361) : sans lui, prepare annulerait
+            # l'essai du nouveau noyau.
+            prepare(CACHED, version, *kernel) if kernel[0] else prepare(CACHED, version)
+        finally:
+            INHIBIT.unlink(missing_ok=True)
+    return 0
+
+
+def refresh_later():
+    """Crochet APT : rend la main tout de suite, attend la fin d'APT puis refait."""
+    state = read_state()
+    if state.get("state") != "prepared" or state.get("dpkg_status") == dpkg_stamp():
+        return 0
+    if os.fork():
+        return 0
+    os.setsid()
+    import time
+    for _ in range(600):
+        if not dpkg_locked():
+            break
+        time.sleep(1)
+    # Journal dans un dossier de root, jamais dans /run/winlux ouvert à tous ;
+    # s'il ne s'ouvre pas, le rafraîchissement a lieu quand même.
+    log = ROOT / "var/lib/winlux/ab-refresh.log"
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o644)
+    except OSError:
+        fd = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(fd, 1); os.dup2(fd, 2)
+    try:
+        refresh()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+    sys.stdout.flush(); sys.stderr.flush()
+    os._exit(0)
+
+
 def status():
     state = read_state()
     for key in ("state", "version", "previous_version", "boots", "reason", "error"):
@@ -416,7 +532,8 @@ def main(argv):
         return prepare(Path(argv[2]), argv[3], kernel, new_initramfs, options.get("--kernel-release", ""))
     if len(argv) == 3 and argv[1] == "rollback" and argv[2] in ("manual", "session"):
         return rollback(argv[2])
-    commands = {"confirm": confirm, "rollback": rollback, "discard": discard}
+    commands = {"confirm": confirm, "rollback": rollback, "discard": discard, "refresh": refresh,
+                "refresh-later": refresh_later}
     if len(argv) == 2 and argv[1] in commands:
         return commands[argv[1]]()
     print(__doc__, file=sys.stderr)

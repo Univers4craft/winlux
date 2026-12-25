@@ -308,17 +308,53 @@ OVERFLOW_KINDS = (("legacy", "known-legacy-items", "hidden-legacy-items"), ("sni
 OVERFLOW_SKIP = {"nm-applet", "winlux-notify-icon.py", "winlux-notify-icon"}
 
 
+def overflow_store():
+    """Même liste pour la barre de Winlux (winlux-taskbar, #799), sans xfconf."""
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/tray-overflow.json"
+
+
+def _overflow_file():
+    try:
+        data = json.loads(overflow_store().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _overflow_write(prop, values):
+    data = _overflow_file()
+    data[prop] = list(values)
+    path = overflow_store()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + f".{os.getpid()}")
+        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(path)
+    except OSError:
+        pass
+
+
 def _overflow_values(prop):
+    stored = [value for value in _overflow_file().get(prop, []) if isinstance(value, str)]
     try:
         result = subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", f"/plugins/plugin-10/{prop}"],
                                 capture_output=True, text=True, timeout=3)
     except (OSError, subprocess.SubprocessError):
-        return []
+        return stored
     if result.returncode:
-        return []
+        return stored
     lines = result.stdout.splitlines()
     # « Value is an array with N items: » puis une ligne vide, traduits.
-    return [line.strip() for line in lines[2:] if line.strip()] if lines and ":" in lines[0] else [line.strip() for line in lines if line.strip()]
+    values = [line.strip() for line in lines[2:] if line.strip()] if lines and ":" in lines[0] else [line.strip() for line in lines if line.strip()]
+    return values + [value for value in stored if value not in values]
+
+
+def overflow_seen(name, kind="legacy"):
+    """Icône vue par winlux-taskbar : proposée ensuite dans Personnalisation."""
+    known = dict((entry[0], entry[1]) for entry in OVERFLOW_KINDS)[kind]
+    values = [value for value in _overflow_file().get(known, []) if isinstance(value, str)]
+    if name and name not in values:
+        _overflow_write(known, values + [name])
 
 
 def overflow_list():
@@ -337,14 +373,18 @@ def overflow_set(name, hide):
         if name not in _overflow_values(known):
             continue
         values = [value for value in _overflow_values(hidden) if value != name] + ([name] if hide else [])
+        _overflow_write(hidden, values)
         args = ["xfconf-query", "-c", "xfce4-panel", "-p", f"/plugins/plugin-10/{hidden}"]
-        if values:
-            command = args + ["-n", "-a"] + [part for value in values for part in ("-t", "string", "-s", value)]
-            if subprocess.run(command, capture_output=True, timeout=3).returncode:
-                subprocess.run(args + ["-a"] + [part for value in values for part in ("-t", "string", "-s", value)],
-                               capture_output=True, timeout=3)
-        else:
-            subprocess.run(args + ["-r"], capture_output=True, timeout=3)
+        try:
+            if values:
+                command = args + ["-n", "-a"] + [part for value in values for part in ("-t", "string", "-s", value)]
+                if subprocess.run(command, capture_output=True, timeout=3).returncode:
+                    subprocess.run(args + ["-a"] + [part for value in values for part in ("-t", "string", "-s", value)],
+                                   capture_output=True, timeout=3)
+            else:
+                subprocess.run(args + ["-r"], capture_output=True, timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            pass  # barre de Winlux seule : la liste du fichier suffit
         changed = True
     return changed
 
@@ -374,9 +414,10 @@ directory = tray_directory()
 
 
 def taskbar_preferences():
-    """Réglages de la barre du compte (Personnalisation) : STYLE et SEARCH."""
+    """Réglages de la barre du compte (Personnalisation) : STYLE (classic,
+    floating ou statusbar), SEARCH et POSITION (bottom, top, left ou right, #110)."""
     path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
-    values = {"STYLE": "classic", "SEARCH": "box"}
+    values = {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom"}
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
             key, _, value = line.partition("=")
@@ -683,7 +724,9 @@ def render(kind, parent=None):
         accent = "#b69cff" if DARK else "#6a3df0"
         glass = (f'<circle cx="10" cy="10" r="5.6" fill="none" stroke="{color}" stroke-width="1.7"/>'
                  f'<path d="M14.2 14.2 19 19" stroke="{accent}" stroke-width="2" stroke-linecap="round"/>')
-        if taskbar_preferences()["SEARCH"] == "icon" or screen_width() < 1500:
+        # Barre verticale (#110) : la zone ne tient pas dans sa largeur, loupe seule.
+        taskbar = taskbar_preferences()
+        if taskbar["SEARCH"] == "icon" or taskbar["POSITION"] in ("left", "right") or screen_width() < 1500:
             icon = svg_file("search-icon", 24, 24, glass)
         else:
             fill, stroke, text = ("#ffffff14", "#ffffff1f", "#c9c2da") if DARK else ("#ffffffd9", "#0000001a", "#5d566c")
@@ -705,11 +748,15 @@ def render(kind, parent=None):
         except (OSError, subprocess.SubprocessError):
             ids = []
         # Barre flottante : la barre se centre d'elle-même, pas de contrepoids.
-        floating = taskbar_preferences()["STYLE"] == "floating"
+        floating = taskbar_preferences()["STYLE"] in ("floating", "statusbar")
         # Barre à gauche : contrepoids d'un pixel, à la même place qu'au centre
         # (#920). winlux-control enregistre l'alignement avant de rafraîchir ce
         # greffon, puis seulement étire ou non le séparateur 3.
         if taskbar_alignment() == "left":
+            floating = True
+        # Barre verticale (#110) : le calcul compte en largeur, il n'a pas de
+        # sens en hauteur ; un pixel, comme à gauche.
+        if taskbar_preferences()["POSITION"] in ("left", "right"):
             floating = True
         sides = None if floating else balance_sides(ids)
         if sides:

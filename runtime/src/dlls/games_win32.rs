@@ -65,6 +65,95 @@ unsafe extern "win64" fn EnumSystemLocalesW(cb: usize, _flags: u32) -> i32 {
     }
     1
 }
+/// EnumUILanguagesW / A (Learn, winnls.h) : une seule langue d'interface,
+/// celle de la session, en nom (« fr-FR », MUI_LANGUAGE_NAME) ou en LANGID
+/// hexadécimal (« 040C », MUI_LANGUAGE_ID). Rufus l'appelle au démarrage
+/// (#1059).
+fn ui_language(flags: u32) -> String {
+    const MUI_LANGUAGE_NAME: u32 = 0x8;
+    let l = crate::intl::locale::current();
+    if flags & MUI_LANGUAGE_NAME != 0 {
+        l.name.to_string()
+    } else {
+        format!("{:04X}", l.lcid & 0xFFFF)
+    }
+}
+unsafe extern "win64" fn EnumUILanguagesW(cb: usize, flags: u32, param: isize) -> i32 {
+    if cb == 0 {
+        set_error(87);
+        return 0;
+    }
+    let f: extern "win64" fn(*const u16, isize) -> i32 = std::mem::transmute(cb);
+    let w: Vec<u16> = ui_language(flags).encode_utf16().chain([0]).collect();
+    f(w.as_ptr(), param);
+    1
+}
+unsafe extern "win64" fn EnumUILanguagesA(cb: usize, flags: u32, param: isize) -> i32 {
+    if cb == 0 {
+        set_error(87);
+        return 0;
+    }
+    let f: extern "win64" fn(*const u8, isize) -> i32 = std::mem::transmute(cb);
+    let c = format!("{}\0", ui_language(flags));
+    f(c.as_ptr(), param);
+    1
+}
+/// GetVolumeInformationByHandleW : les fichiers ouverts sont sur des
+/// systèmes de fichiers Linux, sans numéro de série ni nom de volume
+/// Windows à donner (ERROR_NOT_SUPPORTED) (#1059).
+extern "win64" fn GetVolumeInformationByHandleW() -> i32 {
+    set_error(50);
+    0
+}
+/// CryptHashCertificate (Learn, wincrypt.h) : condensat des octets donnés,
+/// SHA-1 par défaut (Algid 0) (#1059, Rufus).
+unsafe extern "win64" fn CryptHashCertificate(
+    _prov: usize,
+    algid: u32,
+    _flags: u32,
+    data: *const u8,
+    len: u32,
+    out: *mut u8,
+    out_len: *mut u32,
+) -> i32 {
+    const NTE_BAD_ALGID: u32 = 0x8009_0008;
+    let name = match algid {
+        0 | 0x8004 => c"SHA1",
+        0x8003 => c"MD5",
+        0x800c => c"SHA256",
+        0x800d => c"SHA384",
+        0x800e => c"SHA512",
+        _ => {
+            set_error(NTE_BAD_ALGID);
+            return 0;
+        }
+    };
+    if out_len.is_null() {
+        set_error(87);
+        return 0;
+    }
+    let input = if data.is_null() || len == 0 {
+        &[][..]
+    } else {
+        std::slice::from_raw_parts(data, len as usize)
+    };
+    let Some(h) = crate::dlls::hostssl::digest(name, input) else {
+        set_error(NTE_BAD_ALGID);
+        return 0;
+    };
+    if out.is_null() {
+        *out_len = h.len() as u32;
+        return 1;
+    }
+    if (*out_len as usize) < h.len() {
+        *out_len = h.len() as u32;
+        set_error(234); // ERROR_MORE_DATA
+        return 0;
+    }
+    std::ptr::copy_nonoverlapping(h.as_ptr(), out, h.len());
+    *out_len = h.len() as u32;
+    1
+}
 /// Identifiant du thread d'un handle : le thread courant pour le
 /// pseudo-handle, sinon celui qu'enregistre kernel32.
 extern "win64" fn GetThreadId(h: usize) -> u32 {
@@ -382,6 +471,22 @@ unsafe extern "win64" fn CopyFileExW(
     }
     crate::dlls::kernel32::copy_file_w(src, dst, (flags & 1) as i32)
 }
+/// Version ANSI : mêmes règles que CopyFileExW (Luanti l'appelle en
+/// installant un jeu depuis ContentDB).
+unsafe extern "win64" fn CopyFileExA(
+    src: *const u8,
+    dst: *const u8,
+    _progress: usize,
+    _data: usize,
+    cancel: *const i32,
+    flags: u32,
+) -> i32 {
+    if !cancel.is_null() && *cancel != 0 {
+        set_error(1235); // ERROR_REQUEST_ABORTED
+        return 0;
+    }
+    crate::dlls::kernel32::copy_file_a(src, dst, (flags & 1) as i32)
+}
 unsafe extern "win64" fn GetProcessShutdownParameters(level: *mut u32, flags: *mut u32) -> i32 {
     if !level.is_null() {
         *level = 0x280;
@@ -413,6 +518,8 @@ pub fn kernel32_exports() -> Exports {
     crate::exports! {
         "CompareFileTime" => fn CompareFileTime,
         "EnumSystemLocalesA" => fn EnumSystemLocalesA, "EnumSystemLocalesW" => fn EnumSystemLocalesW,
+        "EnumUILanguagesA" => fn EnumUILanguagesA, "EnumUILanguagesW" => fn EnumUILanguagesW,
+        "GetVolumeInformationByHandleW" => fn GetVolumeInformationByHandleW,
         "GetThreadId" => fn GetThreadId,
         "K32EnumProcessModulesEx" => fn K32EnumProcessModulesEx, "EnumProcessModulesEx" => fn K32EnumProcessModulesEx,
         "Module32FirstW" => fn Module32FirstW, "Module32NextW" => fn Module32FirstW,
@@ -421,7 +528,7 @@ pub fn kernel32_exports() -> Exports {
         "SetConsoleScreenBufferSize" => fn ok1,
         "VirtualAllocEx" => fn VirtualAllocEx, "VirtualProtectEx" => fn VirtualProtectEx,
         "VirtualLock" => fn VirtualLock, "VirtualUnlock" => fn VirtualUnlock,
-        "CopyFileExW" => fn CopyFileExW,
+        "CopyFileExW" => fn CopyFileExW, "CopyFileExA" => fn CopyFileExA,
         "SetProcessShutdownParameters" => fn ok1, "GetProcessShutdownParameters" => fn GetProcessShutdownParameters,
         "Wow64GetThreadContext" => fn not_supported, "Wow64SetThreadContext" => fn not_supported,
         "SetThreadContext" => fn crate::dlls::kernel32::set_thread_context,
@@ -1448,6 +1555,7 @@ extern "win64" fn null_ptr() -> usize {
 pub fn crypt32_exports() -> Exports {
     crate::exports! {
         "CertAddCertificateContextToStore" => fn ok1,
+        "CryptHashCertificate" => fn CryptHashCertificate,
         "CertCreateCertificateChainEngine" => fn crypt_not_found,
         "CertFindExtension" => fn null_ptr,
         "CertFreeCRLContext" => fn ok1, "CertFreeCTLContext" => fn ok1,
@@ -1892,6 +2000,30 @@ pub fn rpcrt4_exports() -> Exports {
 mod tests {
     use super::*;
 
+    /// Luanti (#201) : CopyFileExA copie, refuse d'écraser avec
+    /// COPY_FILE_FAIL_IF_EXISTS et s'arrête si l'annulation est demandée.
+    #[test]
+    fn copy_file_ex_a_copie_et_respecte_les_drapeaux() {
+        let dir = std::env::temp_dir().join(format!("wlx-cfea-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("a.txt");
+        let dst = dir.join("b.txt");
+        std::fs::write(&src, b"luanti").unwrap();
+        let c = |p: &std::path::Path| std::ffi::CString::new(p.to_str().unwrap()).unwrap();
+        let (s, d) = (c(&src), c(&dst));
+        unsafe {
+            let p = |x: &std::ffi::CString| x.as_ptr() as *const u8;
+            assert_eq!(CopyFileExA(p(&s), p(&d), 0, 0, std::ptr::null(), 0), 1);
+            assert_eq!(std::fs::read(&dst).unwrap(), b"luanti");
+            assert_eq!(CopyFileExA(p(&s), p(&d), 0, 0, std::ptr::null(), 1), 0);
+            let annule = 1i32;
+            std::fs::remove_file(&dst).unwrap();
+            assert_eq!(CopyFileExA(p(&s), p(&d), 0, 0, &annule, 0), 0);
+            assert!(!dst.exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Acrobat (#2042) : PathAppendW canonique, refus au-delà de MAX_PATH.
     #[test]
     fn path_append_canonique_et_borne() {
@@ -2035,5 +2167,41 @@ mod tests {
         assert_eq!(recs[0].name, "_s._udp.x");
         assert_eq!(recs[0].ty, 33);
         assert_eq!(dns_name(&m, recs[0].rdata_off + 6).unwrap().0, "h.x");
+    }
+}
+
+#[cfg(test)]
+mod rufus_tests {
+    use super::*;
+
+    extern "win64" fn noter(name: *const u16, param: isize) -> i32 {
+        let out = unsafe { &mut *(param as *mut String) };
+        let mut n = 0;
+        while unsafe { *name.add(n) } != 0 {
+            n += 1;
+        }
+        *out = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(name, n) });
+        1
+    }
+
+    /// #1059 : langue d'interface en LANGID puis en nom,
+    /// condensat SHA-1 par défaut (la liste de périphériques vient de devnodes).
+    #[test]
+    fn fonctions_de_rufus() {
+        let mut got = String::new();
+        let p = &mut got as *mut String as isize;
+        assert_eq!(unsafe { EnumUILanguagesW(noter as usize, 0, p) }, 1);
+        assert_eq!(got.len(), 4);
+        assert!(got.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(unsafe { EnumUILanguagesW(noter as usize, 0x8, p) }, 1);
+        assert_eq!(got, crate::intl::locale::current().name);
+        let mut n = 0u32;
+        assert_eq!(
+            unsafe {
+                CryptHashCertificate(0, 0, 0, b"abc".as_ptr(), 3, std::ptr::null_mut(), &mut n)
+            },
+            1
+        );
+        assert_eq!(n, 20);
     }
 }

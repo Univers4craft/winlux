@@ -173,7 +173,28 @@ def manifest(text):
         raise ValueError("Taille du paquet invalide")
     if not re.fullmatch(r"[0-9]{1,12}", fields.get("unpacked_kib", "")):
         raise ValueError("Taille décompressée invalide")
+    kernel_fields(fields)
     return fields
+
+# Noyau et initramfs livrés avec la mise à jour (#182) : facultatifs, mais
+# tous ensemble. Ils ne servent qu'au chemin A/B (winlux-ab prepare --kernel),
+# jamais à une installation APT sur place.
+KERNEL_FIELDS = ("kernel_asset", "kernel_sha256", "kernel_bytes", "kernel_release",
+                 "initramfs_asset", "initramfs_sha256", "initramfs_bytes")
+
+def kernel_fields(fields):
+    present = [key for key in KERNEL_FIELDS if key in fields]
+    if not present: return None
+    if len(present) != len(KERNEL_FIELDS): raise ValueError("Noyau du manifeste incomplet")
+    if not re.fullmatch(r"winlux-kernel-[A-Za-z0-9][A-Za-z0-9._+-]*\.deb", fields["kernel_asset"]) \
+            or not re.fullmatch(r"winlux-initramfs-[A-Za-z0-9][A-Za-z0-9._+-]*\.cpio\.gz", fields["initramfs_asset"]):
+        raise ValueError("Nom du noyau ou de l’initramfs invalide")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", fields["kernel_release"]):
+        raise ValueError("Version du noyau invalide")
+    for name in ("kernel", "initramfs"):
+        if not re.fullmatch(r"[0-9a-f]{64}", fields[name + "_sha256"]) or not re.fullmatch(r"[1-9][0-9]{0,11}", fields[name + "_bytes"]):
+            raise ValueError("Empreinte ou taille du noyau invalide")
+    return {key: fields[key] for key in KERNEL_FIELDS}
 
 def busy():
     pid = read(RUN / "update-inhibit") if root_file(RUN / "update-inhibit") else ""
@@ -592,6 +613,13 @@ def rollback_offline(reason):
         TRIAL.unlink(missing_ok=True)
         print("Aucune version précédente conservée : retour automatique impossible", file=sys.stderr)
         return False
+    missing = missing_depends(previous)
+    if missing:
+        # Version précédente d'avant le retrait d'XFCE : dpkg la laisserait à
+        # moitié installée. La version actuelle reste (#799).
+        TRIAL.unlink(missing_ok=True)
+        print("Retour automatique impossible, composants retirés depuis : " + ", ".join(missing[:6]), file=sys.stderr)
+        return False
     failed = installed_version()
     phase("restoring", -1, "Retour à la version précédente")
     subprocess.run(["dpkg", "--force-confold", "--install", str(previous)], check=True,
@@ -623,11 +651,36 @@ def ab_state():
 def ab(*args):
     return subprocess.run([AB_TOOL, *args], capture_output=True, text=True)
 
-def ab_prepare(package, version):
-    """Vrai si la mise à jour est prête dans l'emplacement B ; faux s'il faut APT."""
-    if not os.access(AB_TOOL, os.X_OK) or not Path("/init").is_file(): return False
+def ab_possible():
+    return os.access(AB_TOOL, os.X_OK) and Path("/init").is_file()
+
+# Réponse de winlux-ab prepare pour le noyau : staged, unchanged, skipped,
+# ou vide (pas de noyau, ou winlux-ab qui ne le connaît pas).
+KERNEL_RESULT = ""
+
+def ab_prepare(package, version, kernel=None):
+    """Vrai si la mise à jour est prête dans l'emplacement B ; faux s'il faut APT.
+
+    kernel : (paquet du noyau, initramfs, version du noyau) vérifiés (#182).
+    Un winlux-ab qui ne connaît pas encore --kernel répond 2 (usage) : la
+    mise à jour du bureau passe quand même, sans le noyau."""
+    if not ab_possible(): return False
     phase("installing", -1, "Préparation de la nouvelle version à côté du système actuel")
-    result = ab("prepare", str(package), version)
+    result = None
+    if kernel:
+        result = ab("prepare", str(package), version, "--kernel", str(kernel[0]),
+                    "--initramfs", str(kernel[1]), "--kernel-release", kernel[2])
+        if result.returncode == 2:
+            print("winlux-ab sans prise en charge du noyau : bureau seul", file=sys.stderr)
+            result = None
+    if result is None:
+        result = ab("prepare", str(package), version)
+    global KERNEL_RESULT
+    KERNEL_RESULT = ""
+    for line in result.stdout.splitlines():
+        if line.startswith("kernel="):
+            print("Noyau : " + line[7:])
+            KERNEL_RESULT = line[7:].split(":", 1)[0]
     if result.returncode == AB_NEEDS_APT:
         print("Paquet Ubuntu nouveau requis : installation APT sur place", file=sys.stderr)
         return False
@@ -642,8 +695,20 @@ def ab_rolled_back():
     failed = state.get("version", "")
     BLOCKED.write_text(failed + "\n")
     write_fields(ROLLED_BACK, {"failed": failed, "restored": installed_version(), "reason": state.get("reason", "boot")})
-    record("rolled-back" if state.get("reason") != "manual" else "restored", installed_version(), failed)
+    # Mêmes résultats que le retour APT, connus de la page Historique (#1265) :
+    # « rolled-back » s'y affichait tel quel.
+    reason = state.get("reason", "boot")
+    record("restored" if reason == "manual" else "auto-restored", installed_version(), failed,
+           "" if reason == "manual" else reason)
     (STATE / "ab-recorded").write_text(failed + "\n")
+
+def ab_stale():
+    """Mise à jour préparée abandonnée au démarrage (paquets changés et pas
+    de nouvelle préparation, #1347) : notée une fois dans l'historique."""
+    state = ab_state()
+    if state.get("state") != "stale" or read(STATE / "ab-recorded") == "stale:" + state.get("version", ""): return
+    record("stale", state.get("version", ""), installed_version())
+    (STATE / "ab-recorded").write_text("stale:" + state.get("version", "") + "\n")
 
 def confirm_boot():
     """Le bureau a tenu : la version à l'essai devient la version de référence."""
@@ -700,6 +765,33 @@ def refresh_desktop_caches_later(version, marker, log=RUN / "desktop-caches.log"
         print(f"Caches du bureau non relancés : {error}", file=sys.stderr)
         return False
 
+def only_triggers_pending():
+    """Vrai si dpkg n'attend que des déclencheurs (MIME, applications…).
+
+    L'emplacement B est installé avec --no-triggers puis ses caches refaits
+    (winlux-ab) : au premier démarrage, dpkg --configure -a ne faisait plus
+    que rejouer shared-mime-info et desktop-file-utils, 40 à 60 s logo seul à
+    l'écran (#240). Un paquet à moitié installé, lui, reste traité tout de suite."""
+    report = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Status}\n"],
+                            capture_output=True, text=True)
+    states = {line.strip() for line in report.stdout.splitlines() if line.strip()}
+    pending = states - {"installed", "not-installed", "config-files"}
+    return report.returncode == 0 and bool(pending) and pending <= {"triggers-pending", "triggers-awaited"}
+
+def triggers_later(log=RUN / "dpkg-triggers.log"):
+    """Déclencheurs dpkg en arrière-plan, priorité basse, après le bureau."""
+    command = ["dpkg", "--triggers-only", "--pending"]
+    if shutil.which("ionice"): command = ["ionice", "-c", "3"] + command
+    if shutil.which("nice"): command = ["nice", "-n", "19"] + command
+    try:
+        with open(log, "ab") as output:
+            subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                             start_new_session=True)
+        return True
+    except OSError as error:
+        print(f"Déclencheurs dpkg non relancés : {error}", file=sys.stderr)
+        return False
+
 def timed(label, started):
     """Durée de chaque étape dans boot-update.log (temps de démarrage)."""
     print(f"{label} : {time.monotonic() - started:.1f} s", file=sys.stderr, flush=True)
@@ -725,11 +817,52 @@ def boot_guard():
     trial["boots"] = str(boots)
     write_fields(TRIAL, trial)
 
+# Paquets d'XFCE que la nouvelle version de winlux-desktop remplace et déclare
+# en conflit (#799) : seuls ceux-là peuvent être retirés pendant une mise à
+# jour, avec leur configuration. Toute autre suppression demandée par APT
+# arrête la mise à jour, comme avant.
+XFCE_REMOVABLE = re.compile(r"^(xfce4[a-z0-9.+-]*|xfdesktop4[a-z0-9.+-]*|xfconf|xfwm4[a-z0-9.+-]*|thunar[a-z0-9.+-]*|"
+                            r"tumbler[a-z0-9.+-]*|exo-utils|mousepad|ristretto|"
+                            r"lib(exo|garcon|thunarx|tumbler|xfce4|xfconf|mousepad)[a-z0-9.+-]*)(:amd64)?$")
+
+def planned_removals(output):
+    """Paquets qu'APT retirerait, d'après `apt-get -s` (lignes « Remv » / « Purg »)."""
+    # Sortie absente (stdout non capturé) ou vide : rien de prévu (#1406).
+    return sorted({line.split()[1] for line in (output or "").splitlines()
+                   if line.startswith(("Remv ", "Purg ")) and len(line.split()) > 1})
+
+def missing_depends(package):
+    """Dépendances du paquet qu'aucun paquet installé ne satisfait (nom seul,
+    sans comparer les versions) : un retour vers une version qui demandait
+    XFCE ne peut pas se faire sur place une fois XFCE retiré."""
+    try:
+        depends = subprocess.check_output(["dpkg-deb", "-f", str(package), "Depends"], text=True,
+                                          stderr=subprocess.DEVNULL)
+        listing = subprocess.check_output(["dpkg-query", "-W", "-f", "${Package} ${db:Status-Status}\n"],
+                                          text=True, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    installed = {line.split()[0].split(":")[0] for line in listing.splitlines()
+                 if len(line.split()) == 2 and line.split()[1] == "installed"}
+    missing = []
+    for group in depends.replace("\n", " ").split(","):
+        names = [choice.split("(")[0].strip().split(":")[0] for choice in group.split("|")]
+        names = [name for name in names if name]
+        if names and not any(name in installed for name in names):
+            missing.append(group.strip())
+    return missing
+
 def install(package, rollback=False, version=None):
     if subprocess.check_output(["dpkg-deb", "-f", str(package), "Package"], text=True).strip() != "winlux-desktop":
         raise ValueError("Le paquet téléchargé n’est pas Winlux")
     actual = subprocess.check_output(["dpkg-deb", "-f", str(package), "Version"], text=True).strip()
     if version and actual != version.removeprefix("v"): raise ValueError("Version du paquet incorrecte")
+    if rollback:
+        missing = missing_depends(package)
+        if missing:
+            raise RuntimeError("Cette version précédente a besoin de composants retirés depuis ("
+                               + ", ".join(missing[:6]) + ") : le retour n’est pas possible sur place. "
+                               "Utilisez un point de restauration (Paramètres > Récupération).")
     command = ["apt-get", "--no-remove", "--reinstall", "-y", "-o", "Dpkg::Options::=--force-confold"]
     if rollback: command.append("--allow-downgrades")
     # APT n'accepte un fichier local que s'il se termine par .deb : le
@@ -742,10 +875,43 @@ def install(package, rollback=False, version=None):
         staged.unlink(missing_ok=True)
         os.link(package, staged)
     try:
+        if not rollback:
+            # Une version qui remplace XFCE le retire (#799) : APT est d'abord
+            # interrogé à blanc ; seules les suppressions de la liste XFCE
+            # sont acceptées, avec leur configuration (--purge).
+            simulated = subprocess.run(["apt-get", "-s", "--reinstall", "-o", "Dpkg::Options::=--force-confold",
+                                        "install", str(staged or package)], capture_output=True, text=True,
+                                       env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
+            removals = planned_removals(simulated.stdout) if simulated.returncode == 0 else []
+            if removals and all(XFCE_REMOVABLE.match(name) for name in removals):
+                print("Composants XFCE retirés : " + " ".join(removals), file=sys.stderr)
+                command = [item for item in command if item != "--no-remove"] + ["--purge"]
         subprocess.run(command + ["install", str(staged or package)], check=True,
                        env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
     finally:
         if staged: staged.unlink(missing_ok=True)
+
+KERNEL_STAGED = STATE / "kernel-staged"
+CACHED_KERNEL = CACHE / "installed-kernel.deb"
+CACHED_INITRAMFS = CACHE / "installed-initramfs.cpio.gz"
+
+def kernel_marker(kernel):
+    return f"{kernel['kernel_release']} {kernel['kernel_sha256']} {kernel['initramfs_sha256']}\n"
+
+def fetch_asset(local, version, asset, digest, size, cache, helper):
+    """Fichier désigné par le manifeste signé : taille et SHA-256 vérifiées."""
+    target = cache / ("download-" + digest + ".part")
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        raise ValueError("Cache de téléchargement invalide")
+    if local:
+        shutil.copyfile(local_asset(local, asset), target)
+    else:
+        run(helper, "download", f"https://github.com/{REPOSITORY}/releases/download/{version}/{asset}", size, str(target))
+    if target.stat().st_size != int(size):
+        target.unlink(); raise ValueError(f"Taille incorrecte : {asset}")
+    if subprocess.check_output([helper, "hash", str(target), "0"], text=True).strip() != digest:
+        target.unlink(); raise ValueError(f"Empreinte SHA-256 incorrecte : {asset} supprimé")
+    return target
 
 def cache_copy(source, destination):
     with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".package-", delete=False) as handle:
@@ -805,6 +971,11 @@ def main():
         if args == ["--boot"]:
             step = time.monotonic()
             ab_rolled_back()
+            ab_stale()
+            # Noyau gardé pour refaire l'emplacement B (#182) : inutile une fois
+            # la mise à jour démarrée, 100 Mo et plus rendus au disque.
+            if ab_state().get("state") != "prepared":
+                CACHED_KERNEL.unlink(missing_ok=True); CACHED_INITRAMFS.unlink(missing_ok=True)
             boot_guard()
             step = timed("Version à l'essai", step)
             restored = STATE / "apt-base-permissions-restored"
@@ -835,6 +1006,8 @@ def main():
             # dpkg --audit sort en erreur dès qu'il a quelque chose à signaler :
             # une installation inachevée se termine ici, sans bloquer le démarrage.
             audit = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True).stdout.strip()
+            if audit and only_triggers_pending() and triggers_later():
+                audit = ""
             if audit:
                 subprocess.run(["dpkg", "--configure", "-a"])
                 audit = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True).stdout.strip()
@@ -888,7 +1061,23 @@ def main():
                         print("Version " + data["version"] + " écartée après un échec : installation manuelle seulement")
                         phase("idle", 100, "Recherche terminée")
                         return 0
+                    # Téléchargements d'autres versions (ratés, tronqués,
+                    # empreinte fausse) : jamais repris, ils restaient pour
+                    # toujours dans le cache (#1337). Retirés avant le calcul
+                    # de la place libre.
+                    kernel = kernel_fields(data) if ab_possible() else None
+                    if kernel and read(KERNEL_STAGED) == kernel_marker(kernel):
+                        # Même noyau et même initramfs que le jeu déjà posé (ou
+                        # déjà refusé) : pas 100 Mo de plus à chaque version.
+                        print("Noyau inchangé depuis la dernière mise à jour : non téléchargé")
+                        kernel = None
+                    kept = {f"download-{data['sha256']}.part"}
+                    if kernel: kept |= {f"download-{kernel['kernel_sha256']}.part", f"download-{kernel['initramfs_sha256']}.part"}
+                    for stale in cache.glob("download-*.part"):
+                        if stale.name not in kept and stale.is_file() and not stale.is_symlink():
+                            stale.unlink(missing_ok=True)
                     required = int(data["download_bytes"]) * 2 + int(data["unpacked_kib"]) * 2048 + 256 * 1024 * 1024
+                    if kernel: required += (int(kernel["kernel_bytes"]) + int(kernel["initramfs_bytes"])) * 3
                     for location in (STATE, cache, Path("/")):
                         available = shutil.disk_usage(location).free
                         if available < required:
@@ -909,9 +1098,28 @@ def main():
                     if digest != data["sha256"]:
                         package.unlink()
                         raise ValueError("Empreinte SHA-256 incorrecte : le paquet téléchargé a été supprimé")
+                    staged = None
+                    if kernel:
+                        phase("downloading", -1, "Téléchargement du noyau")
+                        files = [fetch_asset(local, data["version"], kernel[name + "_asset"], kernel[name + "_sha256"],
+                                             kernel[name + "_bytes"], cache, helper) for name in ("kernel", "initramfs")]
+                        staged = (files[0], files[1], kernel["kernel_release"])
                     restore_point(data["version"])
                     previous = installed_version()
-                    prepared = ab_prepare(package, data["version"])
+                    prepared = ab_prepare(package, data["version"], staged)
+                    if staged:
+                        # Gardés pour refaire l'emplacement B si un logiciel
+                        # s'installe avant le redémarrage (#1347), puis notés
+                        # pour ne pas retélécharger le même noyau.
+                        # Noté seulement si winlux-ab l'a pris : « skipped »
+                        # (/boot plein, menu non Winlux) retentera la fois suivante.
+                        if prepared and KERNEL_RESULT in ("staged", "unchanged"):
+                            public_write(KERNEL_STAGED, kernel_marker(kernel))
+                        if prepared and KERNEL_RESULT == "staged":
+                            cache_copy(staged[0], CACHED_KERNEL); cache_copy(staged[1], CACHED_INITRAMFS)
+                        for path in staged[:2]: path.unlink(missing_ok=True)
+                    if not (staged and prepared and KERNEL_RESULT == "staged"):
+                        CACHED_KERNEL.unlink(missing_ok=True); CACHED_INITRAMFS.unlink(missing_ok=True)
                     if not prepared:
                         phase("installing", -1, "Installation du paquet Winlux avec APT ; consultez le journal pour les détails")
                         install(package, version=data["version"])

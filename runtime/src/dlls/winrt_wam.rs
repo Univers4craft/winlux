@@ -72,6 +72,10 @@ const IID_IASYNCINFO: Guid = g(0x0000_0036, 0x0000, 0x0000, 0xC000_0000_0000_004
 const IID_STATICS: Guid = g(0x6ACA_7C92, 0xA581, 0x4479, 0x9C10_752E_FF44_FD34);
 const IID_STATICS2: Guid = g(0xF584_184A, 0x8B57, 0x4820, 0xB6A4_70A5_B6FC_F44A);
 const IID_STATICS4: Guid = g(0x54E6_33FE, 0x96E0, 0x41E8, 0x9832_1298_897C_2AAF);
+/// IWebAuthenticationCoreManagerInterop (en-tête public
+/// webauthenticationcoremanagerinterop.h du SDK) : demande de jeton
+/// rattachée à une fenêtre d'application de bureau (Forgejo #549).
+const IID_INTEROP: Guid = g(0xF4B8_E804, 0x811E, 0x4436, 0xB69C_44CB_67B7_2084);
 
 /// IAsyncOperation<WebAccountProvider> : signature
 /// `pinterface({9fc2b0bb-e446-44e2-aa61-9cab8f636af2};rc(Windows.Security.Credentials.WebAccountProvider;{29dcc8c3-7ab9-4a7c-a336-b942f9dbf7c7}))`.
@@ -118,7 +122,12 @@ struct Op {
     iid: Guid,
     completed: AtomicU32,
     /// Résultat retenu (une référence), ou nul.
-    result: usize,
+    result: std::sync::atomic::AtomicUsize,
+    /// AsyncStatus : Started (0) tant que la fenêtre de connexion attend,
+    /// Completed (1) ensuite (Forgejo #556).
+    status: std::sync::atomic::AtomicI32,
+    /// Délégué Completed posé avant la fin (une référence), ou nul.
+    handler: std::sync::atomic::AtomicUsize,
 }
 
 const PTR: usize = std::mem::size_of::<usize>();
@@ -140,7 +149,9 @@ unsafe fn new_op(iid: Guid, result: usize, out: *mut usize) -> i32 {
         refs: AtomicU32::new(1),
         iid,
         completed: AtomicU32::new(0),
-        result,
+        result: std::sync::atomic::AtomicUsize::new(result),
+        status: std::sync::atomic::AtomicI32::new(COMPLETED),
+        handler: std::sync::atomic::AtomicUsize::new(0),
     }));
     *out = op as usize;
     S_OK
@@ -171,7 +182,8 @@ unsafe fn op_release(op: *mut Op) -> u32 {
     let n = (*op).refs.fetch_sub(1, Ordering::AcqRel) - 1;
     if n == 0 {
         let op = Box::from_raw(op);
-        super::winrt_wam_objets::release(op.result);
+        super::winrt_wam_objets::release(op.result.load(Ordering::SeqCst));
+        super::winrt_wam_objets::release(op.handler.load(Ordering::SeqCst));
     }
     n
 }
@@ -230,11 +242,58 @@ unsafe extern "win64" fn op_put_completed(this: usize, handler: usize) -> i32 {
     if (*op).completed.swap(1, Ordering::AcqRel) != 0 {
         return E_ILLEGAL_DELEGATE_ASSIGNMENT;
     }
-    // AsyncOperationCompletedHandler<T>::Invoke(asyncInfo, status) : entrée 3.
+    if (*op).status.load(Ordering::SeqCst) != COMPLETED {
+        // Opération en attente (fenêtre de connexion) : le délégué est
+        // gardé et appelé à la fin.
+        super::winrt_wam_objets::add_ref(handler);
+        (*op).handler.store(handler, Ordering::SeqCst);
+        if (*op).status.load(Ordering::SeqCst) != COMPLETED
+            || (*op).handler.swap(0, Ordering::SeqCst) == 0
+        {
+            return S_OK;
+        }
+        // Terminée entre-temps : appel ici.
+        call_completed(handler, this);
+        super::winrt_wam_objets::release(handler);
+        return S_OK;
+    }
+    call_completed(handler, this);
+    S_OK
+}
+
+/// AsyncOperationCompletedHandler<T>::Invoke(asyncInfo, status) : entrée 3.
+unsafe fn call_completed(handler: usize, op: usize) {
     let invoke: unsafe extern "win64" fn(usize, usize, i32) -> i32 =
         std::mem::transmute(*(*(handler as *const *const usize)).add(3));
-    invoke(handler, this, COMPLETED);
-    S_OK
+    invoke(handler, op, COMPLETED);
+}
+
+/// Opération en attente (AsyncStatus.Started), rendue sous IAsyncOperation<T> ;
+/// `complete_pending` la termine.
+pub(crate) unsafe fn new_pending_op(iid: Guid) -> usize {
+    let mut out = 0usize;
+    new_op(iid, 0, &mut out);
+    (*(out as *mut Op)).status.store(0, Ordering::SeqCst);
+    out
+}
+
+/// Termine une opération en attente avec `result` (sa référence est
+/// reprise) et appelle le délégué Completed s'il est déjà posé.
+pub(crate) unsafe fn complete_pending(op: usize, result: usize) {
+    let o = op as *mut Op;
+    let old = (*o).result.swap(result, Ordering::SeqCst);
+    super::winrt_wam_objets::release(old);
+    (*o).status.store(COMPLETED, Ordering::SeqCst);
+    let h = (*o).handler.swap(0, Ordering::SeqCst);
+    if h != 0 {
+        call_completed(h, op);
+        super::winrt_wam_objets::release(h);
+    }
+}
+
+/// Une référence de moins sur une opération rendue par `new_pending_op`.
+pub(crate) unsafe fn release_op(op: usize) {
+    op_release(op as *mut Op);
 }
 unsafe extern "win64" fn op_get_completed(_this: usize, out: *mut usize) -> i32 {
     if out.is_null() {
@@ -248,7 +307,7 @@ unsafe extern "win64" fn op_get_results(this: usize, out: *mut usize) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
-    let r = (*op_of(this, false)).result;
+    let r = (*op_of(this, false)).result.load(Ordering::SeqCst);
     super::winrt_wam_objets::add_ref(r);
     *out = r;
     S_OK
@@ -262,11 +321,11 @@ unsafe extern "win64" fn info_id(this: usize, out: *mut u32) -> i32 {
     *out = (this >> 4) as u32;
     S_OK
 }
-unsafe extern "win64" fn info_status(_this: usize, out: *mut i32) -> i32 {
+unsafe extern "win64" fn info_status(this: usize, out: *mut i32) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
-    *out = COMPLETED;
+    *out = (*op_of(this, true)).status.load(Ordering::SeqCst);
     S_OK
 }
 unsafe extern "win64" fn info_error(_this: usize, out: *mut i32) -> i32 {
@@ -317,6 +376,7 @@ struct Factory {
     v_statics: &'static VTable<13>,
     v_statics2: &'static VTable<7>,
     v_statics4: &'static VTable<11>,
+    v_interop: &'static VTable<8>,
 }
 
 static FACTORY: Factory = Factory {
@@ -324,6 +384,7 @@ static FACTORY: Factory = Factory {
     v_statics: &STATICS_VTBL,
     v_statics2: &STATICS2_VTBL,
     v_statics4: &STATICS4_VTBL,
+    v_interop: &INTEROP_VTBL,
 };
 
 fn factory_base() -> usize {
@@ -354,6 +415,8 @@ unsafe extern "win64" fn fac_qi(_this: usize, iid: *const u8, out: *mut usize) -
         base + 2 * PTR
     } else if iid == IID_STATICS4 {
         base + 3 * PTR
+    } else if iid == IID_INTEROP {
+        base + 4 * PTR
     } else {
         super::comobj::log_no_interface("WebAuthenticationCoreManager", &iid as *const Guid);
         *out = 0;
@@ -442,9 +505,15 @@ unsafe fn token(call: &str, request: usize, silent: bool, out: *mut usize) -> i3
         return refused(call, out);
     }
     use super::winrt_wam_objets as o;
+    if silent && !out.is_null() && silent_with_saved(call, request, out) {
+        return S_OK;
+    }
     let result = if silent {
         note(format!("{call} → UserInteractionRequired (aucun compte)"));
-        o::token_result(o::STATUS_USER_INTERACTION_REQUIRED, "")
+        o::token_result(
+            o::STATUS_USER_INTERACTION_REQUIRED,
+            "Aucun compte connecté : une connexion interactive est nécessaire.",
+        )
     } else {
         note(format!(
             "{call} → ProviderError (connexion pas encore servie)"
@@ -479,6 +548,68 @@ unsafe extern "win64" fn request_token_account(
 ) -> i32 {
     token("RequestTokenAsync(compte)", req, false, out)
 }
+/// IWebAuthenticationCoreManagerInterop : RequestTokenForWindowAsync(hwnd,
+/// request, riid, asyncInfo) et RequestTokenWithWebAccountForWindowAsync
+/// (hwnd, request, account, riid, asyncInfo). Même réponse que
+/// RequestTokenAsync, rendue sous l'interface `riid` demandée.
+unsafe fn token_for_window(
+    call: &str,
+    hwnd: usize,
+    req: usize,
+    riid: *const u8,
+    out: *mut usize,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 0;
+    // Fenêtre de connexion au compte Microsoft (Forgejo #556).
+    if let Some((scope, client)) = super::winrt_wam_objets::request_info(req) {
+        let op = new_pending_op(super::winrt_wam_objets::generic().op_token);
+        let provider = super::winrt_wam_objets::request_provider(req).unwrap_or(0);
+        if super::winrt_wam_fenetre::open(hwnd, provider, &client, &scope, op) {
+            note(format!("{call} → fenêtre de connexion ouverte"));
+            let hr = op_qi(op as *mut Op, riid, out);
+            op_release(op as *mut Op);
+            return hr;
+        }
+        op_release(op as *mut Op);
+    }
+    let mut op = 0usize;
+    let hr = token(call, req, false, &mut op);
+    if hr < 0 || op == 0 {
+        return hr;
+    }
+    let hr = op_qi(op as *mut Op, riid, out);
+    op_release(op as *mut Op);
+    hr
+}
+unsafe extern "win64" fn request_token_for_window(
+    _t: usize,
+    hwnd: usize,
+    req: usize,
+    riid: *const u8,
+    out: *mut usize,
+) -> i32 {
+    token_for_window("RequestTokenForWindowAsync", hwnd, req, riid, out)
+}
+unsafe extern "win64" fn request_token_account_for_window(
+    _t: usize,
+    hwnd: usize,
+    req: usize,
+    _acc: usize,
+    riid: *const u8,
+    out: *mut usize,
+) -> i32 {
+    token_for_window(
+        "RequestTokenWithWebAccountForWindowAsync",
+        hwnd,
+        req,
+        riid,
+        out,
+    )
+}
+
 /// FindAccountAsync : aucun compte.
 unsafe extern "win64" fn find_account(_t: usize, _prov: usize, _id: usize, out: *mut usize) -> i32 {
     note("FindAccountAsync → aucun compte".to_string());
@@ -527,25 +658,137 @@ unsafe extern "win64" fn find_provider_user(
         out,
     )
 }
-/// FindAllAccountsAsync : aucun compte connu du fournisseur Microsoft.
-unsafe fn all_accounts(call: &str, provider: usize, out: *mut usize) -> i32 {
+/// FindAllAccountsAsync : les comptes retenus par Winlux (#620), pour
+/// l'application `client` si elle est donnée.
+unsafe fn all_accounts(
+    call: &str,
+    provider: usize,
+    client: Option<String>,
+    out: *mut usize,
+) -> i32 {
     use super::winrt_wam_objets as o;
     if provider == 0 || o::provider_info(provider).is_none() {
         return refused(call, out);
     }
-    note(format!("{call} → aucun compte"));
-    new_op(o::generic().op_find_all, o::no_accounts(), out)
+    let saved = super::winrt_wam_comptes::list(client.as_deref());
+    if saved.is_empty() {
+        note(format!("{call} → aucun compte"));
+        return new_op(o::generic().op_find_all, o::no_accounts(), out);
+    }
+    note(format!(
+        "{call} → {} compte(s) retenu(s) (#620)",
+        saved.len()
+    ));
+    let accounts = saved
+        .iter()
+        .map(|s| o::new_account(provider, &s.user_id, &s.user_id))
+        .collect();
+    new_op(o::generic().op_find_all, o::accounts_found(accounts), out)
+}
+
+/// GetTokenSilentlyAsync avec un compte retenu pour l'application de la
+/// requête (#620) : opération en attente, jeton renouvelé sur un fil à
+/// part. Faux s'il n'y a aucun compte retenu.
+unsafe fn silent_with_saved(call: &str, request: usize, out: *mut usize) -> bool {
+    use super::winrt_wam_objets as o;
+    let Some((scope, client)) = o::request_info(request) else {
+        return false;
+    };
+    let Some(saved) = super::winrt_wam_comptes::list(Some(&client))
+        .into_iter()
+        .next()
+    else {
+        return false;
+    };
+    let provider = o::request_provider(request).unwrap_or(0);
+    let op = new_pending_op(o::generic().op_token);
+    note(format!("{call} → compte retenu, jeton renouvelé (#620)"));
+    o::add_ref(provider);
+    let job = (op, provider);
+    let scope = if scope.is_empty() {
+        saved.scope.clone()
+    } else {
+        scope
+    };
+    // L'opération garde une référence pour le fil.
+    (*(op as *mut Op)).refs.fetch_add(1, Ordering::AcqRel);
+    let started = std::thread::Builder::new()
+        .name("winlux-wam-jeton".into())
+        .spawn(move || {
+            let (op, provider) = job;
+            let comptes = super::winrt_wam_comptes::Saved { scope, ..saved };
+            let body = super::winrt_wam_comptes::refresh_body(
+                &comptes.client_id,
+                &comptes.refresh,
+                &comptes.scope,
+            );
+            let result = match super::winrt_wam_comptes::post(&body) {
+                Ok(reply) => {
+                    crate::log_warn!("com", "WebAuthenticationCoreManager : jeton renouvelé (#620)");
+                    if !reply.refresh.is_empty() {
+                        super::winrt_wam_comptes::save(&super::winrt_wam_comptes::Saved {
+                            refresh: reply.refresh.clone(),
+                            ..comptes.clone()
+                        });
+                    }
+                    let user = if reply.user_id.is_empty() {
+                        comptes.user_id.clone()
+                    } else {
+                        reply.user_id.clone()
+                    };
+                    o::token_success(&reply.access, o::new_account(provider, &user, &user))
+                }
+                Err(why) => {
+                    crate::log_warn!(
+                        "com",
+                        "WebAuthenticationCoreManager : renouvellement refusé : {why} ; compte oublié (#620)"
+                    );
+                    if why.starts_with("invalid_grant") {
+                        super::winrt_wam_comptes::forget(&comptes.client_id, &comptes.user_id);
+                    }
+                    o::token_result(
+                        o::STATUS_USER_INTERACTION_REQUIRED,
+                        "Le compte retenu doit se reconnecter.",
+                    )
+                }
+            };
+            unsafe {
+                complete_pending(op, result);
+                op_release(op as *mut Op);
+                o::release(provider);
+            }
+        })
+        .is_ok();
+    if !started {
+        complete_pending(
+            op,
+            o::token_result(
+                o::STATUS_USER_INTERACTION_REQUIRED,
+                "Aucun compte connecté.",
+            ),
+        );
+        op_release(op as *mut Op);
+        o::release(provider);
+    }
+    *out = op;
+    true
 }
 unsafe extern "win64" fn find_all_accounts(_t: usize, prov: usize, out: *mut usize) -> i32 {
-    all_accounts("FindAllAccountsAsync", prov, out)
+    all_accounts("FindAllAccountsAsync", prov, None, out)
 }
 unsafe extern "win64" fn find_all_accounts_client(
     _t: usize,
     prov: usize,
-    _client: usize,
+    client: usize,
     out: *mut usize,
 ) -> i32 {
-    all_accounts("FindAllAccountsAsync(clientId)", prov, out)
+    let client = (client != 0).then(|| super::winrt_wam_objets::hstr_units(client));
+    all_accounts(
+        "FindAllAccountsAsync(clientId)",
+        prov,
+        client.map(|c| String::from_utf16_lossy(&c)),
+        out,
+    )
 }
 unsafe extern "win64" fn find_system_provider(_t: usize, id: usize, out: *mut usize) -> i32 {
     no_provider(
@@ -643,6 +886,15 @@ static STATICS4_VTBL: VTable<11> = VTable(with::<11>(
     ],
 ));
 
+/// IWebAuthenticationCoreManagerInterop.
+static INTEROP_VTBL: VTable<8> = VTable(with::<8>(
+    inspectable!(),
+    &[
+        request_token_for_window as *const (),
+        request_token_account_for_window as *const (),
+    ],
+));
+
 /// `RoGetActivationFactory` pour WebAuthenticationCoreManager, `None` pour
 /// une autre classe.
 pub unsafe fn activation_factory(class: &str, iid: *const u8, out: *mut usize) -> Option<i32> {
@@ -714,6 +966,13 @@ mod tests {
                 Some(E_NOINTERFACE)
             );
             assert_eq!(no, 0);
+            // #549 : IWebAuthenticationCoreManagerInterop servie.
+            let mut interop = 0usize;
+            assert_eq!(
+                activation_factory(CLASS, IID_INTEROP.as_ptr(), &mut interop),
+                Some(S_OK)
+            );
+            assert_eq!(interop, factory_base() + 4 * PTR);
             assert!(activation_factory("Autre.Classe", IID_STATICS.as_ptr(), &mut no).is_none());
 
             // FindAccountProviderWithAuthorityAsync : entrée 12 de Statics.

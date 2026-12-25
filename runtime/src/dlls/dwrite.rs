@@ -8,8 +8,11 @@
 //! par le Direct2D logiciel de `d2d1.rs` (`DrawText`, `DrawTextLayout`,
 //! `DrawGlyphRun`) ou par le `IDWriteTextRenderer` de l'appli.
 //!
+//! Les polices CFF (`.otf` PostScript) fournies par l'application sont
+//! lues (#491) ; celles du système restent écartées du catalogue.
+//!
 //! Limites connues : pas de mise en forme OpenType (ligatures, crénage
-//! GPOS, écritures complexes et bidirectionnelles), pas de polices CFF, et
+//! GPOS, écritures complexes et bidirectionnelles), et
 //! les attributs par plage (`SetFontSize(…, range)`) ne s'appliquent que
 //! s'ils couvrent tout le texte.
 #![allow(clippy::too_many_arguments)]
@@ -1016,27 +1019,30 @@ unsafe extern "win64" fn file_analyze(
 ) -> i32 {
     let data = std::fs::read(Com::get(this)).unwrap_or_default();
     let n = sfnt::face_count(&data);
-    let ok = sfnt::Font::parse(data.clone(), 0).is_some();
+    let font = sfnt::Font::parse(data.clone(), 0);
+    let ok = font.is_some();
+    let cff = font.is_some_and(|f| f.is_cff());
     let ttc = data.get(0..4) == Some(b"ttcf");
     if !supported.is_null() {
         *supported = ok as i32;
     }
+    // DWRITE_FONT_FILE_TYPE : UNKNOWN 0, CFF 1, TRUETYPE 2,
+    // OPENTYPE_COLLECTION 3 ; DWRITE_FONT_FACE_TYPE : CFF 0, TRUETYPE 1,
+    // OPENTYPE_COLLECTION 2, UNKNOWN 6.
     if !file_type.is_null() {
-        *file_type = if !ok {
-            0
-        } else if ttc {
-            4
-        } else {
-            3
-        }; // TRUETYPE_COLLECTION / TRUETYPE
+        *file_type = match (ok, ttc, cff) {
+            (false, ..) => 0,
+            (true, true, _) => 3,
+            (true, false, true) => 1,
+            (true, false, false) => 2,
+        };
     }
     if !face_type.is_null() {
-        *face_type = if !ok {
-            6
-        } else if ttc {
-            2
-        } else {
-            1
+        *face_type = match (ok, ttc, cff) {
+            (false, ..) => 6,
+            (true, true, _) => 2,
+            (true, false, true) => 0,
+            (true, false, false) => 1,
         };
     }
     if !faces.is_null() {
@@ -1657,15 +1663,18 @@ unsafe extern "win64" fn face_qi(
     qi_list(this, riid, out, &[IID_FONT_FACE, f1, f2, f3, f4, f5, f6])
 }
 unsafe extern "win64" fn face_type(this: *mut FaceObj) -> u32 {
-    if Com::get(this)
+    let face = Com::get(this);
+    if face
         .info
         .path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("ttc"))
     {
-        2
+        2 // OPENTYPE_COLLECTION
+    } else if face.font.is_cff() {
+        0 // CFF
     } else {
-        1
+        1 // TRUETYPE
     }
 }
 unsafe extern "win64" fn face_files(
@@ -3618,6 +3627,36 @@ pub mod tests {
         }
     }
 
+    /// #491 : un fichier à contours CFF est reconnu (types CFF), devient
+    /// une face et donne ses glyphes.
+    #[test]
+    fn police_cff_devient_une_face_491() {
+        unsafe {
+            let p = std::env::temp_dir().join(format!("winlux-491-{}.otf", std::process::id()));
+            std::fs::write(&p, sfnt::tests::tiny_otf()).unwrap();
+            let file = Com::create(FILE_VT.ptr(), p.clone());
+            let (mut ok, mut ft, mut fc, mut n) = (0i32, 9u32, 9u32, 0u32);
+            assert_eq!(file_analyze(file, &mut ok, &mut ft, &mut fc, &mut n), S_OK);
+            assert_eq!((ok, ft, fc, n), (1, 1, 0, 1)); // FILE_TYPE_CFF, FACE_TYPE_CFF
+            let files = [file as *mut c_void];
+            let mut face = std::ptr::null_mut();
+            assert_eq!(
+                factory_font_face(std::ptr::null_mut(), 0, 1, files.as_ptr(), 0, 0, &mut face),
+                S_OK
+            );
+            let face = face as *mut FaceObj;
+            assert_eq!(face_type(face), 0);
+            let f = &Com::get(face).font;
+            assert_eq!(f.glyph_index('A' as u32), 1);
+            assert_eq!(f.bbox(1), Some([100, 0, 600, 600]));
+            // The TrueType test font still reports TRUETYPE.
+            let ttf = Com::create(FILE_VT.ptr(), test_font());
+            assert_eq!(file_analyze(ttf, &mut ok, &mut ft, &mut fc, &mut n), S_OK);
+            assert_eq!((ok, ft, fc), (1, 2, 1));
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+
     pub fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
@@ -3822,7 +3861,7 @@ pub mod tests {
                 method::<Analyze>(file, 5)(file, &mut ok, &mut ft, &mut fc, &mut n),
                 S_OK
             );
-            assert_eq!((ok, ft, fc, n), (1, 3, 1, 1));
+            assert_eq!((ok, ft, fc, n), (1, 2, 1, 1));
             type MkFace = unsafe extern "win64" fn(
                 *mut c_void,
                 u32,

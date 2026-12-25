@@ -147,7 +147,9 @@ def build(stage, base, output):
         hooks = package / "etc/apt/apt.conf.d"; hooks.mkdir(parents=True)
         (hooks / "90winlux-desktop").write_text(
             'DPkg::Post-Invoke { "if test -x /usr/bin/winlux-applications; then /usr/bin/winlux-applications refresh; fi"; };\n'
-            'DPkg::Post-Invoke { "if test -x /usr/share/winlux/apt-service-hook; then /usr/share/winlux/apt-service-hook; fi"; };\n')
+            'DPkg::Post-Invoke { "if test -x /usr/share/winlux/apt-service-hook; then /usr/share/winlux/apt-service-hook; fi"; };\n'
+            # Mise à jour préparée : refaite si un logiciel est installé avant le redémarrage (#1347).
+            'DPkg::Post-Invoke { "if test -x /usr/bin/winlux-ab; then /usr/bin/winlux-ab refresh-later || true; fi"; };\n')
         # Fiches AppStream (DEP-11) des dépôts, lues par la Boutique : icônes et
         # liste complète (#2185). Dans le paquet, pour arriver aussi par mise à jour.
         shutil.copy2(Path(__file__).resolve().parent.parent / "integration/apt/50winlux-appstream",
