@@ -14352,6 +14352,64 @@ mod tests {
         close_handle(h);
     }
 
+    static TP_IO_RESULT: Mutex<Option<(usize, u32, usize, usize)>> = Mutex::new(None);
+
+    unsafe extern "win64" fn tp_io_callback(
+        _inst: *mut crate::dlls::threadpool::Instance,
+        ctx: usize,
+        ov: usize,
+        result: u32,
+        bytes: usize,
+        _io: *const crate::dlls::threadpool::Io,
+    ) {
+        *lock(&TP_IO_RESULT) = Some((ctx, result, bytes, ov));
+    }
+
+    /// CreateThreadpoolIo (runtime .NET d'ImageGlass 10) : une lecture avec
+    /// chevauchement achevée part au rappel du pool avec ses octets.
+    #[test]
+    fn threadpool_io_rappelle_a_l_achevement() {
+        use crate::dlls::threadpool as tp;
+        init();
+        let mut fds = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let h = next_handle();
+        lock(HANDLES.get_or_init(|| Mutex::new(HashMap::new()))).insert(
+            h,
+            FileHandle::File(Arc::new(Mutex::new(unsafe {
+                <std::fs::File as std::os::unix::io::FromRawFd>::from_raw_fd(fds[0])
+            }))),
+        );
+        lock(overlapped_handles()).insert(h);
+        let io = unsafe { tp::create_threadpool_io(h, Some(tp_io_callback), 0x55, 0) };
+        assert!(!io.is_null());
+        let mut ov: Box<Overlapped> = Box::new(unsafe { std::mem::zeroed() });
+        let ov_addr = &mut *ov as *mut Overlapped as usize;
+        let mut buf = Box::new([0u8; 4]);
+        unsafe { tp::start_threadpool_io(io) };
+        let r = unsafe { read_file(h, buf.as_mut_ptr(), 4, std::ptr::null_mut(), ov_addr) };
+        assert_eq!(r, 0, "E/S en attente");
+        assert_eq!(
+            unsafe { libc::write(fds[1], b"wxyz".as_ptr().cast(), 4) },
+            4
+        );
+        let debut = std::time::Instant::now();
+        while lock(&TP_IO_RESULT).is_none() && debut.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(*lock(&TP_IO_RESULT), Some((0x55, 0, 4, ov_addr)));
+        assert_eq!(&*buf, b"wxyz");
+        unsafe {
+            tp::wait_for_threadpool_io_callbacks(io, 0);
+            // Une E/S annoncée puis annulée ne laisse rien en suspens.
+            tp::start_threadpool_io(io);
+            tp::cancel_threadpool_io(io);
+            tp::close_threadpool_io(io);
+            libc::close(fds[1]);
+        }
+        close_handle(h);
+    }
+
     extern "win64" fn iocp_one_packet_worker(port: usize) -> u32 {
         let (mut bytes, mut key) = (0u32, 0usize);
         let mut ov = std::ptr::null_mut();
