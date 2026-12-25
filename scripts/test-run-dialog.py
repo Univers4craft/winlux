@@ -68,7 +68,7 @@ keys = {item.get("key"): item for item in ET.parse(shipped).getroot().iter(f"{na
 assert keys["W-i"].findtext(f".//{namespace}command") == "winlux-shell-app settings"
 assert keys["W-s"].findtext(f".//{namespace}command") == "winlux-start-menu"
 assert keys["W-r"].findtext(f".//{namespace}command") == "winlux-run"
-assert keys["W-x"].findtext(f".//{namespace}menu") == "winlux-quick-link"
+assert keys["W-x"].findtext(f".//{namespace}command") == "winlux-run show-menu quick"
 assert keys["W-p"].findtext(f".//{namespace}command") == "winlux-shell-app settings 8"
 shared = ET.parse(ROOT / "integration/native/config/openbox/window-menu.xml").getroot()
 assert any(menu.get("id") == "winlux-quick-link" and menu.get("execute") == "/usr/bin/winlux-run menu" for menu in shared)

@@ -575,6 +575,20 @@ def migrate_openbox(openbox_config, default_rc):
                         if menu_name.text == "root-menu":
                             menu_name.text = "winlux-desktop-menu"
                             changed = True
+                # Windows + X et menu du bureau : menus GTK au style de la session
+                # (Forgejo #824) au lieu des menus d'Openbox, sombres et sans marge.
+                shown = {"winlux-quick-link": "winlux-run show-menu quick",
+                         "winlux-desktop-menu": "winlux-run show-menu desktop"}
+                for section in (mouse, keyboard):
+                    for parent in list(section.iter()) if section is not None else []:
+                        for action in list(parent.findall(f"{{{namespace}}}action")):
+                            command = shown.get(action.findtext(f"{{{namespace}}}menu") or "")
+                            if action.get("name") == "ShowMenu" and command:
+                                replacement = ET.Element(f"{{{namespace}}}action", name="Execute")
+                                ET.SubElement(replacement, f"{{{namespace}}}command").text = command
+                                parent.insert(list(parent).index(action), replacement)
+                                parent.remove(action)
+                                changed = True
                 menus = tree.getroot().find(f"{{{namespace}}}menu")
                 window_menu = "/usr/share/winlux/native/config/openbox/window-menu.xml"
                 if menus is not None and window_menu not in [item.text for item in menus.findall(f"{{{namespace}}}file")]:

@@ -100,8 +100,8 @@ with tempfile.TemporaryDirectory() as directory:
        "openbox laisse le clic droit à xfdesktop (Renommer, Supprimer, Copier sur un fichier)")
     ok(desktop.find(f"{OB}mousebind/{OB}action/{OB}desktop") is not None,
        "un clic donne le clavier au bureau (focus <desktop>yes</desktop>)")
-    ok(contexts["Root"].findtext(f"{OB}mousebind/{OB}action/{OB}menu") == "winlux-desktop-menu",
-       "menu du bureau traduit sur la racine (#787)")
+    ok(contexts["Root"].findtext(f"{OB}mousebind/{OB}action/{OB}command") == "winlux-run show-menu desktop",
+       "menu du bureau traduit (GTK) sur la racine (#787, #824)")
     keys = {bind.get("key"): bind.findtext(f"{OB}action/{OB}command") for bind in rc.find(f"{OB}keyboard")}
     ok(keys.get("C-A-t") == "winlux-terminal", "Ctrl+Alt+T ouvre le terminal Winlux par openbox")
     ok((home / ".local/share/Trash/files").is_dir() and (home / ".local/share/Trash/info").is_dir(),
@@ -113,17 +113,20 @@ with tempfile.TemporaryDirectory() as directory:
     old = (NATIVE / "config/openbox/rc.xml").read_text()
     old = old.split("<!-- Bureau :")[0] + '<context name="Desktop"><mousebind button="Right" action="Press"><action name="ShowMenu"><menu>root-menu</menu></action></mousebind></context>\n  </mouse>' + old.split("</mouse>", 1)[1]
     old = old.replace('    <keybind key="C-A-t">', '    <keybind key="X-unused">')
-    old = old.replace("<menu>winlux-desktop-menu</menu>", "<menu>root-menu</menu>")
+    old = old.replace('<action name="Execute"><command>winlux-run show-menu desktop</command></action>', '<action name="ShowMenu"><menu>root-menu</menu></action>')
+    old = old.replace('<action name="Execute"><command>winlux-run show-menu quick</command></action>', '<action name="ShowMenu"><menu>winlux-quick-link</menu><position><x>0</x><y>-40</y></position></action>')
     (home / ".config/openbox/rc.xml").write_text(old)
     native_config(home)
     rc = ET.parse(home / ".config/openbox/rc.xml").getroot()
     contexts = {item.get("name"): item for item in rc.find(f"{OB}mouse")}
     ok(not any(bind.get("button") == "Right" for bind in contexts["Desktop"]) and "Root" in contexts,
        "profil existant : ancien clic droit d'openbox sur le bureau migré")
-    keys = {bind.get("key"): bind.findtext(f"{OB}action/{OB}menu") for bind in rc.find(f"{OB}keyboard")}
-    ok(keys.get("W-F10") == "winlux-desktop-menu"
-       and contexts["Root"].findtext(f"{OB}mousebind/{OB}action/{OB}menu") == "winlux-desktop-menu",
+    keys = {bind.get("key"): bind.findtext(f"{OB}action/{OB}command") for bind in rc.find(f"{OB}keyboard")}
+    ok(keys.get("W-F10") == "winlux-run show-menu desktop"
+       and contexts["Root"].findtext(f"{OB}mousebind/{OB}action/{OB}command") == "winlux-run show-menu desktop",
        "profil existant : Windows + F10 et la racine ouvrent le menu du bureau traduit (#787)")
+    ok(keys.get("W-x") == "winlux-run show-menu quick" and "<menu>winlux-quick-link" not in (home / ".config/openbox/rc.xml").read_text(),
+       "profil existant : Windows + X passe au menu GTK (#824)")
     ok(all(line.startswith(("Name=Explorateur de fichiers", "Name[en]=File Explorer", "Name[de]=Datei-Explorer", "Name[es]=Explorador de archivos"))
            for d in ("applications",) for line in (NATIVE / d / "winlux-explorer.desktop").read_text(encoding="utf-8").splitlines() if line.startswith("Name")),
        "Démarrer nomme l’Explorateur comme sa fenêtre (#769)")
@@ -612,7 +615,8 @@ ok("def render_side" in (SCRIPTS / "winlux-start-menu.py").read_text()
    "menu Démarrer à deux volets : « Pour vous » calculé sur le PC, coupable dans Paramètres, recentré (#685)")
 
 # ── Windows + X au-dessus du bouton Démarrer (#574) ───────────────────────
-ok("<position><x>0</x><y>-40</y></position>" in (ROOT / "integration/native/config/openbox/rc.xml").read_text()
+ok("winlux-run show-menu quick" in (ROOT / "integration/native/config/openbox/rc.xml").read_text()
+   and '"--anchor", "bottom-left"' in (SCRIPTS / "winlux-run.py").read_text()
    and 'winlux-run place-menu "$alignment"' in (SCRIPTS / "winlux-control.sh").read_text(),
    "Windows + X : menu au-dessus du bouton Démarrer, pas sous le pointeur, dans chaque compte")
 
