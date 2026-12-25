@@ -157,6 +157,42 @@ if test -x /usr/bin/pipewire && test -x /usr/bin/wireplumber && ! pgrep -u "$uid
     start wireplumber.log /usr/bin/wireplumber
     if test -x /usr/bin/pipewire-pulse; then start pipewire-pulse.log /usr/bin/pipewire-pulse; fi
 fi
+# Le son suit la session au premier plan (#336) : quand un autre compte
+# passe à l'écran, le siège arrête le PipeWire de celui-ci (aucun compte en
+# arrière-plan ne garde le micro). Il est relancé dès que le compte retrouve
+# la carte son, pas avant : lancé sans accès, il resterait sans appareil.
+audio_access() {
+    found=
+    for node in /dev/snd/controlC*; do
+        test -c "$node" || continue
+        found=1
+        if test -r "$node" && test -w "$node"; then return 0; fi
+    done
+    test -z "$found"
+}
+if test -x /usr/bin/pipewire && test -x /usr/bin/wireplumber; then
+    (
+        children=
+        trap 'kill $children 2>/dev/null; exit 0' TERM INT HUP
+        while sleep 2; do
+            if pgrep -u "$uid" -x pipewire >/dev/null 2>&1 || ! audio_access; then
+                continue
+            fi
+            pkill -u "$uid" -x wireplumber 2>/dev/null
+            pkill -u "$uid" -x pipewire-pulse 2>/dev/null
+            echo "$(date +%T) relance du son : le compte a retrouvé la carte son" >>"$logs/pipewire.log"
+            /usr/bin/pipewire >>"$logs/pipewire.log" 2>&1 &
+            children="$!"
+            /usr/bin/wireplumber >>"$logs/wireplumber.log" 2>&1 &
+            children="$children $!"
+            if test -x /usr/bin/pipewire-pulse; then
+                /usr/bin/pipewire-pulse >>"$logs/pipewire-pulse.log" 2>&1 &
+                children="$children $!"
+            fi
+        done
+    ) &
+    pids="$pids $!"
+fi
 # Raccourcis du Bureau approuvés en arrière-plan : seule leur ouverture en
 # dépend, pas l'affichage du bureau.
 if test -x /usr/bin/winlux-trust-shortcuts; then (/usr/bin/winlux-trust-shortcuts </dev/null >"$logs/trust-shortcuts.log" 2>&1 &); fi
