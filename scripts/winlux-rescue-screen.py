@@ -10,6 +10,7 @@ Il tourne en root devant n'importe qui : le terminal (root, sans mot de
 passe) n'est proposé qu'avec winlux.debug=1 ajouté à la main dans GRUB
 (#234). Les journaux passés en arguments s'ajoutent à la liste.
 """
+import glob
 import os
 import shutil
 import signal
@@ -97,7 +98,8 @@ def debug_boot(cmdline="/proc/cmdline"):
 
 def log_tail(limit=60, extra=()):
     lines = []
-    for path in (*LOGS, *extra):
+    # Session du compte qui ne tient pas (#3148) : son propre journal aussi.
+    for path in LOGS + tuple(sorted(glob.glob("/run/winlux/session-*.log"))) + tuple(extra):
         try:
             with open(path, encoding="utf-8", errors="replace") as stream:
                 content = stream.read().strip().splitlines()
@@ -119,6 +121,10 @@ def power(action):
 
 
 def terminal_command():
+    # Lancé en root par l'init : un terminal serait une console root sans mot
+    # de passe. Seule la session live (déjà root) le propose (#3148).
+    if not os.path.exists("/etc/winlux/live-session"):
+        return None
     for name in ("xfce4-terminal", "xterm"):
         path = shutil.which(name)
         if path:

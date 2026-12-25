@@ -3,7 +3,7 @@
 
 Sans affichage : réglages (ordre, retrait, agenda), état du PC lu dans une
 fausse racine, relevé wttr.in converti au format de weather.rs (shell PE),
-bouton de la barre avec un faux xfconf-query, traductions des quatre langues,
+bouton de la barre (widgets.json), traductions des quatre langues,
 raccourci Win+W livré. Avec un affichage X (xvfb-run) : le volet s'ouvre au
 bord gauche, montre les widgets dans l'ordre choisi, masque ceux qui n'ont
 rien à montrer, se referme à Échap et par un second Win+W, le minuteur
@@ -126,52 +126,17 @@ def command(*args, env=None):
                           timeout=30, env=environment)
 
 
-# ── Barre des tâches : sortie genmon et faux xfconf-query ──
+# ── Barre des tâches : sortie de l'icône et bouton ──
 output = command("--tray").stdout
 assert "<img>" in output and ">14°</span></txt>" in output and "<click>" in output and "Besançon" in output, output
 assert 'foreground="#f3f0fa"' in output, "texte de la barre : couleur claire fixée (barre sombre)"
-bin_dir = temp / "bin"
-bin_dir.mkdir()
-state = temp / "xfconf.json"
-state.write_text(json.dumps({"/panels/panel-1/plugin-ids": ["3", "1", "2", "8", "10", "4", "5", "6", "9", "7"],
-                             "/plugins/plugin-3/expand": ["true"]}))
-(bin_dir / "xfconf-query").write_text(f"""#!{sys.executable}
-import json, sys
-state = json.load(open({str(state)!r}))
-args = sys.argv[1:]
-prop = args[args.index("-p") + 1]
-values = [args[i + 1] for i, a in enumerate(args) if a == "-s"]
-if "-r" in args:
-    for key in list(state):
-        if key == prop or key.startswith(prop + "/"): del state[key]
-elif values:
-    if prop not in state and "-n" not in args and "-a" not in args: sys.exit(1)
-    state[prop] = values
-elif prop in state:
-    print("\\n".join(state[prop]) if len(state[prop]) == 1 else "Value is an array with %d items:\\n\\n" % len(state[prop]) + "\\n".join(state[prop]))
-else:
-    sys.exit(1)
-json.dump(state, open({str(state)!r}, "w"))
-""")
-(bin_dir / "xfconf-query").chmod(0o755)
-fake = {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
-assert command("set", "button", "on", env=fake).returncode == 0
-panel = json.loads(state.read_text())
-assert panel["/panels/panel-1/plugin-ids"][0] == "11", panel  # barre centrée : à gauche
-assert panel["/plugins/plugin-11"] == ["genmon"] and panel["/plugins/plugin-11/command"] == ["/usr/bin/winlux-widgets --tray"]
+# Bouton de la barre de Winlux (#799) : « button » de widgets.json, lu en direct.
+assert command("set", "button", "on").returncode == 0
 assert json.loads(command("status").stdout)["button"] is True
-assert command("set", "button", "off", env=fake).returncode == 0
-panel = json.loads(state.read_text())
-assert "11" not in panel["/panels/panel-1/plugin-ids"] and "/plugins/plugin-11" not in panel, panel
-ids = cli["ids_with_button"]([3, 1, 2, 8, 10, 4, 5, 6, 9, 7], False)
-assert ids == [3, 1, 2, 8, 11, 10, 4, 5, 6, 9, 7], ids  # barre à gauche : près des icônes
-assert cli["ids_with_button"]([11, 3, 1], True) == [11, 3, 1]
-# Barre flottante (#889) : au début de la capsule, après la réserve du coin gauche 44.
-assert cli["ids_with_button"]([3, 44, 1, 2, 45, 8], False) == [3, 44, 11, 1, 2, 45, 8]
-assert cli["ids_with_button"]([3, 44, 1, 2, 45, 8], True) == [3, 44, 11, 1, 2, 45, 8]
-# winlux-control align-left/center garde le bouton (plugin-11 genmon).
-control = (directory / "winlux-control.sh").read_text(encoding="utf-8")
-assert "plugin-11" in control and '${widgets:+11 }' in control, "winlux-control retirerait le bouton à chaque session"
+assert command("set", "button", "off").returncode == 0
+assert json.loads(command("status").stdout)["button"] is False
+taskbar = (directory / "winlux-taskbar.py").read_text(encoding="utf-8")
+assert 'WIDGETS = CONFIG / "winlux/widgets.json"' in taskbar and "Widgets()" in taskbar
 
 # ── Ligne de commande : lieu, unité, retour aux réglages par défaut ──
 assert command("set", "location", "Lyon", env={"WINLUX_WEATHER_OFFLINE": "1"}).returncode == 0

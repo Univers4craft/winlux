@@ -31,8 +31,10 @@ assert len(shells) == 1, f"bare /bin/sh outside failure_stop: {len(shells)}"
 start = init.index("failure_stop() {")
 function = init[start:init.index("\n}\n", start) + 3]
 assert "/bin/sh" in function and "winlux\\.(debug|smoke|native-smoke)=1" in function
-assert init.count("failure_stop") >= 7, "every failure branch goes through failure_stop"
-assert 'failure_stop "/run/winlux/session-$desktop_user.log"' in init, "three quick session exits: rescue screen"
+# Display and session failures go through the #3148 helpers (xorg_recover,
+# session_failed, display_unavailable), which never open a shell either.
+assert init.count("failure_stop") >= 4, "every other failure branch goes through failure_stop"
+assert "session_failed" in init and "display_unavailable() {" in init, "three quick session exits: rescue screen"
 assert init.index("failure_stop() {") < init.index("winlux-update --boot)"), "defined before its first use"
 print("init: the only root shell is inside failure_stop, every failure branch calls it")
 

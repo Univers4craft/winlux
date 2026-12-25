@@ -21,6 +21,47 @@ const STG_E_INVALIDPOINTER: i32 = 0x8003_0009u32 as i32;
 
 thread_local! {
     static COM_APARTMENT: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
+    /// Bloc pointé par TEB.ReservedForOle : quelques programmes (le moteur
+    /// Chromium : `base::win::GetComApartmentTypeForThread`) y lisent le
+    /// modèle de l'appartement au lieu d'appeler CoGetApartmentType.
+    static OLE_TLS: std::cell::UnsafeCell<[u32; 16]> = const { std::cell::UnsafeCell::new([0; 16]) };
+}
+
+/// TEB.ReservedForOle (winternl.h) : 0x1758 en x64.
+const TEB_RESERVED_FOR_OLE: usize = 0x1758;
+/// Drapeaux de l'appartement dans ce bloc, après deux pointeurs et un
+/// DWORD : 0x14 en x64 (0x0C en x86, voir `wow32::set_ole_flags32`).
+const OLE_TLS_FLAGS: usize = 0x14;
+/// Valeurs attendues par les programmes observés : 0x80 pour un STA, les
+/// deux bits 0x140 pour le MTA.
+const OLE_FLAG_STA: u32 = 0x80;
+const OLE_FLAG_MTA: u32 = 0x140;
+
+/// Drapeaux du bloc de TEB.ReservedForOle pour un appartement (modèle 2 =
+/// STA, 0 = MTA).
+fn ole_flags(apartment: Option<(u32, u32)>) -> u32 {
+    match apartment {
+        None => 0,
+        Some((2, _)) => OLE_FLAG_STA,
+        Some(_) => OLE_FLAG_MTA,
+    }
+}
+
+/// Recopie l'appartement du thread dans TEB.ReservedForOle (TEB 64 bits
+/// et, pour un programme 32 bits, TEB 32 bits). Le bloc reste en place
+/// après la dernière sortie, drapeaux à zéro.
+fn publish_apartment() {
+    let flags = ole_flags(current_apartment());
+    let teb = crate::process::teb();
+    if teb != 0 {
+        OLE_TLS.with(|b| unsafe { write_ole_tls(teb, b.get() as *mut u8, flags) });
+    }
+    crate::wow32::set_ole_flags32(flags);
+}
+
+unsafe fn write_ole_tls(teb: usize, block: *mut u8, flags: u32) {
+    (block.add(OLE_TLS_FLAGS) as *mut u32).write_unaligned(flags);
+    ((teb + TEB_RESERVED_FOR_OLE) as *mut usize).write_unaligned(block as usize);
 }
 
 #[repr(C)]
@@ -219,6 +260,7 @@ pub extern "win64" fn co_initialize_ex(reserved: usize, coinit: u32) -> i32 {
     // Espions d'IInitializeSpy (CoRegisterInitializeSpy) : avant et après.
     unsafe { super::ole32_lot_c::before_initialize(coinit, apartment_refs()) };
     let hr = co_initialize_apartment(coinit);
+    publish_apartment();
     unsafe { super::ole32_lot_c::after_initialize(hr, coinit, apartment_refs()) }
 }
 
@@ -261,6 +303,7 @@ pub extern "win64" fn co_uninitialize() {
             None
         });
     });
+    publish_apartment();
     unsafe { super::ole32_lot_c::after_uninitialize(count - 1) };
 }
 
@@ -1916,6 +1959,24 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TEB.ReservedForOle pointe sur un bloc dont les drapeaux (0x14 en x64)
+    /// disent STA (0x80) ou MTA (0x140), comme le lit le moteur Chromium.
+    #[test]
+    fn appartement_lisible_dans_le_teb() {
+        assert_eq!(ole_flags(None), 0);
+        assert_eq!(ole_flags(Some((2, 1))), 0x80);
+        assert_eq!(ole_flags(Some((0, 3))), 0x140);
+        let mut teb = vec![0u8; 0x2000];
+        let mut block = [0u8; 64];
+        unsafe { write_ole_tls(teb.as_mut_ptr() as usize, block.as_mut_ptr(), 0x140) };
+        let p = usize::from_le_bytes(teb[0x1758..0x1760].try_into().unwrap());
+        assert_eq!(p, block.as_ptr() as usize);
+        assert_eq!(
+            u32::from_le_bytes(block[0x14..0x18].try_into().unwrap()),
+            0x140
+        );
+    }
 
     #[test]
     fn utilisation_du_mta_par_jetons() {
