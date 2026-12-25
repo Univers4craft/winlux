@@ -591,7 +591,20 @@ fn round_up(v: usize, a: usize) -> usize {
     (v + a - 1) & !(a - 1)
 }
 
+/// Fin de l'espace d'adresses utilisateur d'un processus 64 bits sous
+/// Windows (128 Tio, 0x7FFF_FFFF_FFFF). Un noyau à cinq niveaux de pages
+/// accepterait une projection au-delà : une image dont l'adresse préférée y
+/// tombe est relogée en dessous, comme sous Windows (#1422).
+const USER_SPACE_END: usize = 0x8000_0000_0000;
+
 unsafe fn map_at(hint: usize, size: usize, fixed: bool) -> Option<usize> {
+    if fixed
+        && hint
+            .checked_add(size)
+            .is_none_or(|end| end > USER_SPACE_END)
+    {
+        return None;
+    }
     let flags =
         libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | if fixed { libc::MAP_FIXED_NOREPLACE } else { 0 };
     let p = libc::mmap(
@@ -2041,6 +2054,21 @@ mod tests {
         put32(&mut f, sec + 20, 0x200);
         put32(&mut f, sec + 36, 0x6000_0020);
         f
+    }
+
+    /// ImageBase au-delà de 128 Tio (#1422) : l'image est placée sous la
+    /// limite de l'espace utilisateur, pas à son adresse préférée.
+    #[test]
+    fn image_au_dela_de_128_tio_relogee_en_dessous() {
+        let dir = std::env::temp_dir().join(format!("winlux-128to-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("haut.dll");
+        std::fs::write(&path, pe_de_test(0x8001_8000_0000, &[])).unwrap();
+        let m = load(&path, false).unwrap();
+        assert!(m.base + m.size <= USER_SPACE_END, "base 0x{:x}", m.base);
+        remove_module(m.base);
+        libc_munmap(m.base, m.size);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// L'adresse `base` est-elle libre (rien n'y est projeté) ?
