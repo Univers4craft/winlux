@@ -859,15 +859,22 @@ class Tray(Gtk.Box):
         self.arrange()
 
     def arrange(self):
+        # Jamais montrées ni proposées (#1158) : nm-applet double l'icône
+        # réseau de Winlux et ne reste lancé que pour les mots de passe Wi-Fi.
+        skip = set(getattr(TRAY, "OVERFLOW_SKIP", ())) if TRAY is not None else set()
         hidden = self.hidden_names()
-        has_hidden = any(socket.name in hidden for socket in self.icons.values())
-        unfolded = has_hidden and self.arrow.get_active()
+        icons = [socket for socket in self.icons.values() if socket.name not in skip]
         for socket in self.icons.values():
+            if socket.name in skip:
+                socket.set_visible(False)
+        has_hidden = any(socket.name in hidden for socket in icons)
+        unfolded = has_hidden and self.arrow.get_active()
+        for socket in icons:
             socket.set_visible(socket.name not in hidden or unfolded)
         self.arrow.set_visible(has_hidden)
         if has_hidden:
             self.arrow.show_all()
-        self.set_visible(bool(self.icons))
+        self.set_visible(bool(icons))
 
     def shown(self):
         return sum(1 for socket in self.icons.values() if socket.get_visible())
