@@ -296,10 +296,10 @@ def _settled_balance(ids, right_ids, left_ids, parent=None):
     return width
 
 
-# Icônes cachées derrière la flèche de la zone de notification : le greffon
-# systray d'XFCE retient chaque icône vue (known-legacy-items pour XEmbed,
-# known-items pour StatusNotifier) et masque celles de hidden-*. Écrit en
-# direct dans xfconf, appliqué sans relancer la barre.
+# Icônes cachées derrière la flèche de la zone de notification : la barre
+# retient chaque icône vue (known-legacy-items pour XEmbed, known-items pour
+# StatusNotifier) et masque celles de hidden-*, dans tray-overflow.json,
+# appliqué sans relancer la barre.
 #   winlux-tray overflow list            → JSON [{name, hidden, kind}]
 #   winlux-tray overflow hide|show NOM
 OVERFLOW_KINDS = (("legacy", "known-legacy-items", "hidden-legacy-items"), ("sni", "known-items", "hidden-items"))
@@ -309,7 +309,7 @@ OVERFLOW_SKIP = {"nm-applet", "winlux-notify-icon.py", "winlux-notify-icon"}
 
 
 def overflow_store():
-    """Même liste pour la barre de Winlux (winlux-taskbar, #799), sans xfconf."""
+    """Liste des icônes vues et cachées de la barre de Winlux (#799)."""
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/tray-overflow.json"
 
 
@@ -335,18 +335,7 @@ def _overflow_write(prop, values):
 
 
 def _overflow_values(prop):
-    stored = [value for value in _overflow_file().get(prop, []) if isinstance(value, str)]
-    try:
-        result = subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", f"/plugins/plugin-10/{prop}"],
-                                capture_output=True, text=True, timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        return stored
-    if result.returncode:
-        return stored
-    lines = result.stdout.splitlines()
-    # « Value is an array with N items: » puis une ligne vide, traduits.
-    values = [line.strip() for line in lines[2:] if line.strip()] if lines and ":" in lines[0] else [line.strip() for line in lines if line.strip()]
-    return values + [value for value in stored if value not in values]
+    return [value for value in _overflow_file().get(prop, []) if isinstance(value, str)]
 
 
 def overflow_seen(name, kind="legacy"):
@@ -374,17 +363,6 @@ def overflow_set(name, hide):
             continue
         values = [value for value in _overflow_values(hidden) if value != name] + ([name] if hide else [])
         _overflow_write(hidden, values)
-        args = ["xfconf-query", "-c", "xfce4-panel", "-p", f"/plugins/plugin-10/{hidden}"]
-        try:
-            if values:
-                command = args + ["-n", "-a"] + [part for value in values for part in ("-t", "string", "-s", value)]
-                if subprocess.run(command, capture_output=True, timeout=3).returncode:
-                    subprocess.run(args + ["-a"] + [part for value in values for part in ("-t", "string", "-s", value)],
-                                   capture_output=True, timeout=3)
-            else:
-                subprocess.run(args + ["-r"], capture_output=True, timeout=3)
-        except (OSError, subprocess.SubprocessError):
-            pass  # barre de Winlux seule : la liste du fichier suffit
         changed = True
     return changed
 
@@ -430,7 +408,7 @@ def taskbar_preferences():
 
 def taskbar_alignment():
     """Alignement choisi : celui du compte (ALIGN de taskbar.conf, #32), puis
-    celui du système (TASKBAR_ALIGN), à défaut l'étirement du séparateur 3."""
+    celui du système (TASKBAR_ALIGN), à défaut au milieu."""
     own = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
     try:
         for line in own.read_text(encoding="utf-8").splitlines():
@@ -445,12 +423,7 @@ def taskbar_alignment():
                 return line[14:].strip()
     except (OSError, UnicodeDecodeError):
         pass
-    try:
-        expand = subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", "/plugins/plugin-3/expand"],
-                                capture_output=True, text=True, timeout=2).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        expand = ""
-    return "left" if expand == "false" else "center"
+    return "center"
 
 
 def panel_dark():

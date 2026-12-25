@@ -119,9 +119,10 @@ def start_session(timeout=240):
     raise AssertionError("winlux-native-session did not complete")
 
 start_session()
-file_manager = run("gdbus", "introspect", "--session", "--dest", "org.xfce.FileManager",
-                   "--object-path", "/org/xfce/FileManager", timeout=60)
-assert "Launch" in file_manager, "Desktop file manager cannot launch files"
+# Sans Thunar, l'Explorateur Winlux sert org.freedesktop.FileManager1 (#799).
+file_manager = run("gdbus", "introspect", "--session", "--dest", "org.freedesktop.FileManager1",
+                   "--object-path", "/org/freedesktop/FileManager1", timeout=60)
+assert "ShowItems" in file_manager, "Desktop file manager cannot show files"
 print("WINLUX_NATIVE_DESKTOP_FILE_SERVICE=0", flush=True)
 for service,object_path in [("org.freedesktop.NetworkManager","/org/freedesktop/NetworkManager"),
                             ("org.freedesktop.UDisks2","/org/freedesktop/UDisks2")]:
@@ -154,7 +155,7 @@ gconv = subprocess.run(["iconv", "-f", "CP932", "-t", "UTF-8"], input=bytes([0x9
                        capture_output=True, timeout=20)
 assert gconv.returncode == 0 and gconv.stdout.decode() == "日本", f"modules gconv absents de l'ISO : {gconv.stderr!r}"
 print(run("wmctrl", "-m"), flush=True)
-subprocess.Popen(["xfdesktop", "--disable-wm-check"], stdout=log, stderr=log)
+subprocess.Popen(["winlux-desktop-shell"], stdout=log, stderr=log)  # bureau de Winlux, sans xfdesktop (#799)
 run("winlux-control", "status")
 subprocess.Popen(["winlux-shell-app", "explorer"], stdout=log, stderr=log)
 explorer = wait_title(EXPLORER_TITLES)
