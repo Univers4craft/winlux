@@ -129,9 +129,9 @@ export XDG_CONFIG_HOME="$work/config"
 control align-center
 grep -qx 'ALIGN=center' "$work/config/winlux/taskbar.conf"
 grep -qx 'TASKBAR_ALIGN=center' "$work/root/etc/winlux/preferences.conf"
-grep -q 'xfconf -c xfce4-panel -p /plugins/plugin-3/expand -s true' "$work/commands"
 control align-left
-grep -q 'xfconf -c xfce4-panel -p /plugins/plugin-3/expand -s false' "$work/commands"
+# La barre de Winlux (#799) relit taskbar.conf : plus rien n'est écrit dans xfconf.
+if grep -q 'xfconf -c xfce4-panel' "$work/commands"; then echo 'ERROR: xfce4-panel still configured' >&2; exit 1; fi
 grep -qx 'ALIGN=left' "$work/config/winlux/taskbar.conf"
 control theme-light
 grep -q '^TASKBAR_ALIGN=left$' "$work/root/etc/winlux/preferences.conf"

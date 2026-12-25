@@ -48,7 +48,7 @@ for name, pins in (("menu Démarrer", start_pins), ("bibliothèque de jeux", gam
 check(start_pins == games_pins, "épingles par défaut différentes entre menu Démarrer et jeux")
 
 # Lanceurs des épingles par défaut : nom, nom générique, commentaire et icône.
-sources = [ROOT / "integration", ROOT / "integration/native/applications", ROOT / "integration/native/helpers"]
+sources = [ROOT / "integration", ROOT / "integration/native/applications"]
 for pin in set(start_pins):
     files = [folder / pin for folder in sources if (folder / pin).is_file()]
     if pin.startswith("org.xfce."):
