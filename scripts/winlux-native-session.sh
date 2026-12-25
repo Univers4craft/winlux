@@ -251,8 +251,17 @@ echo $! > /run/winlux/catalogue.pid
         sleep 5
     done
 ) </dev/null >/run/winlux/catalogue.log 2>&1 &
-for attempt in $(seq 1 30); do
+# Une session n'est jamais sans gestionnaire de fenêtres : s'il s'est arrêté
+# avant de prendre l'écran (affichage pas encore ouvert, #1424), il est
+# relancé, et son journal garde chaque essai.
+for attempt in $(seq 1 60); do
     /usr/bin/wmctrl -m >/dev/null 2>&1 && break
+    if ! kill -0 "$(cat /run/winlux/window-manager.pid 2>/dev/null)" 2>/dev/null; then
+        echo "gestionnaire de fenêtres arrêté : relancé (essai $attempt)" >>/run/winlux/window-manager.log
+        "$wm" --sm-disable --config-file "$HOME/.config/openbox/rc.xml" >>/run/winlux/window-manager.log 2>&1 &
+        echo $! > /run/winlux/window-manager.pid
+        sleep 0.3
+    fi
     sleep 0.1
 done
 /usr/bin/wmctrl -m >/dev/null
