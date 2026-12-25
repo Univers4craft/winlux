@@ -671,6 +671,15 @@ _TR = {
     "Les réglages s’appliquent au prochain lancement du programme.": ("Settings apply the next time the program starts.", "Los ajustes se aplican la próxima vez que se inicie el programa.", "Die Einstellungen gelten beim nächsten Programmstart."),
     # Presse-papiers
     'Historique du presse-papiers': ('Clipboard history', 'Historial del portapapeles', 'Zwischenablageverlauf'),
+    'Notifications': ('Notifications', 'Notificaciones', 'Benachrichtigungen'),
+    'Recevoir les notifications des applications': ('Get notifications from apps', 'Recibir notificaciones de las aplicaciones', 'Benachrichtigungen von Apps erhalten'),
+    'Coupées : rien ne s’affiche et rien n’est gardé dans le centre de notifications.': ('Off: nothing is shown and nothing is kept in the notification centre.', 'Desactivadas: no se muestra nada y no se guarda nada en el centro de notificaciones.', 'Aus: Es wird nichts angezeigt und nichts in der Mitteilungszentrale behalten.'),
+    'Ne pas déranger': ('Do not disturb', 'No molestar', 'Nicht stören'),
+    'Les notifications restent dans le centre, sans bulle ni son.': ('Notifications stay in the centre, with no banner or sound.', 'Las notificaciones se quedan en el centro, sin aviso ni sonido.', 'Benachrichtigungen bleiben in der Zentrale, ohne Banner und Ton.'),
+    'Notifications des applications': ('Notifications from apps', 'Notificaciones de las aplicaciones', 'Benachrichtigungen von Apps'),
+    'Les applications apparaissent ici après leur première notification.': ('Apps appear here after their first notification.', 'Las aplicaciones aparecen aquí tras su primera notificación.', 'Apps erscheinen hier nach ihrer ersten Benachrichtigung.'),
+    'Afficher les bulles': ('Show banners', 'Mostrar avisos', 'Banner anzeigen'),
+    'Jouer un son': ('Play a sound', 'Reproducir un sonido', 'Ton wiedergeben'),
     'Gardez plusieurs éléments copiés et retrouvez-les avec Windows + V.': ('Keep several copied items and find them with Windows + V.', 'Guarde varios elementos copiados y encuéntrelos con Windows + V.', 'Behalten Sie mehrere kopierte Elemente und finden Sie sie mit Windows + V.'),
     'Copier le texte d’une image': ('Copy text from an image', 'Copiar el texto de una imagen', 'Text aus einem Bild kopieren'),
     'Windows + Maj + T encadre une zone de l’écran et copie son texte ; la visionneuse d’images et le clic droit sur une image le proposent aussi.': (
@@ -988,6 +997,7 @@ PAGE_INSTALLED = 39
 PAGE_VPN = 40
 PAGE_HOTSPOT = 41
 PAGE_PARENTAL = 42
+PAGE_NOTIFICATIONS = 43
 PHONE_CONFIG = Path(os.environ.get("WINLUX_PHONE_CONFIG", Path.home() / ".config/winlux/phone"))
 PHONE_RUNTIME = Path(os.environ.get("WINLUX_PHONE_RUNTIME") or (Path(os.environ["XDG_RUNTIME_DIR"]) / "winlux-phone" if os.environ.get("XDG_RUNTIME_DIR") else Path.home() / ".cache/winlux/phone"))
 
@@ -2226,7 +2236,7 @@ class ExtraPages:
                    PAGE_CERTS: "page_certificates", PAGE_PHONE: "page_phone",
                    PAGE_BACKUP: "page_backup", PAGE_INSTALLED: "page_installed",
                    PAGE_VPN: "page_vpn", PAGE_HOTSPOT: "page_hotspot",
-                   PAGE_PARENTAL: "page_parental"}
+                   PAGE_PARENTAL: "page_parental", PAGE_NOTIFICATIONS: "page_notifications"}
     # Pages gardant leur cadre d’état, complétées par des réglages en dessous.
     EXTRA_SECTIONS = {9: "sections_about", 8: "sections_display", 2: "sections_network", 7: "sections_recovery", 19: "sections_cpu", 24: "sections_graphics"}
 
@@ -3471,6 +3481,72 @@ class ExtraPages:
             self.row(box, _t("Reconnaissance de texte"), None,
                      _t("Téléchargée à la première utilisation (environ 15 Mo), en français, anglais, espagnol et allemand."))
             self.actions(box, [(_t("Télécharger"), lambda: self.tool(ocr + ["install"]))])
+
+    # ── Notifications (#812) ──
+
+    def page_notifications(self):
+        """Système › Notifications : tout couper, Ne pas déranger, et pour chaque
+        application vue dans l’historique : notifications, bulles, son. Le
+        service de notifications relit ces fichiers à chaque message."""
+        config = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "winlux"
+        state = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "winlux"
+        off, quiet, rules_file = config / "notifications-off", config / "do-not-disturb", config / "notifications-apps.json"
+
+        def flag(path, on):
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if on: path.touch(mode=0o600)
+                else: path.unlink(missing_ok=True)
+            except OSError as error:
+                self.show_error(_t("L’opération a échoué"), str(error))
+
+        try: rules = json.loads(rules_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError): rules = {}
+        if not isinstance(rules, dict): rules = {}
+
+        def save(app, key, value):
+            rule = rules.setdefault(app, {})
+            if not isinstance(rule, dict): rule = rules[app] = {}
+            rule[key] = value
+            try:
+                rules_file.parent.mkdir(parents=True, exist_ok=True)
+                temporary = rules_file.with_suffix(".tmp")
+                temporary.write_text(json.dumps(rules, ensure_ascii=False, indent=1), encoding="utf-8")
+                temporary.chmod(0o600)
+                temporary.replace(rules_file)
+            except OSError as error:
+                self.show_error(_t("L’opération a échoué"), str(error))
+
+        box = self.card()
+        self.switch(box, _t("Recevoir les notifications des applications"), not off.exists(),
+                    lambda on: flag(off, not on),
+                    _t("Coupées : rien ne s’affiche et rien n’est gardé dans le centre de notifications."))
+        self.switch(box, _t("Ne pas déranger"), quiet.exists(), lambda on: flag(quiet, on),
+                    _t("Les notifications restent dans le centre, sans bulle ni son."))
+        try: history = json.loads((state / "notifications.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError): history = []
+        names = {item.get("app") for item in history if isinstance(item, dict)} if isinstance(history, list) else set()
+        names = sorted({name for name in names | set(rules) if isinstance(name, str) and name.strip()}, key=str.casefold)
+        self.section(_t("Notifications des applications"))
+        if not names:
+            self.hint(_t("Les applications apparaissent ici après leur première notification."))
+            return
+        for name in names:
+            rule = rules.get(name) if isinstance(rules.get(name), dict) else {}
+            box = self.card()
+            self.switch(box, name, rule.get("show") is not False, lambda on, name=name: save(name, "show", on))
+            line = Gtk.Box(spacing=18, margin_start=12)
+            banner = Gtk.CheckButton(label=_t("Afficher les bulles"), active=rule.get("banner") is not False)
+            sound = Gtk.CheckButton(label=_t("Jouer un son"), active=rule.get("sound") is not False)
+            sound.set_sensitive(banner.get_active())  # le son accompagne la bulle
+            def banner_toggled(widget, name=name, sound=sound):
+                save(name, "banner", widget.get_active())
+                sound.set_sensitive(widget.get_active())
+            banner.connect("toggled", banner_toggled)
+            sound.connect("toggled", lambda widget, name=name: save(name, "sound", widget.get_active()))
+            line.pack_start(banner, False, False, 0)
+            line.pack_start(sound, False, False, 0)
+            box.pack_start(line, False, False, 0)
 
     # ── Comptes ──
 
