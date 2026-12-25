@@ -1085,6 +1085,9 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-settings-redesign|')
         run: xvfb-run -a /usr/bin/python3 -B scripts/test-settings-redesign.py
 
+      - name: Mode clair, boutons de la barre de titre lisibles
+        run: /usr/bin/python3 -B scripts/test-titre-boutons-clair.py
+
       - name: Bulle de notification en bas à droite au-dessus de la barre (icône, nom, clic, croix)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-notification-toast|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' dbus-run-session --config-file=scripts/test-session-bus.conf -- /usr/bin/python3 -B scripts/test-notification-toast.py
