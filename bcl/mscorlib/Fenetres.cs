@@ -382,6 +382,10 @@ namespace System.Windows.Forms
 
         public static bool RenderWithVisualStyles { get { return s_styles; } }
 
+        // Learn : les formulaires ouverts de l'application (#167, KeePass
+        // y cherche sa fenêtre du dessus) ; une copie à l'instant de l'appel.
+        public static FormCollection OpenForms { get { return new FormCollection(Form.Ouvertes()); } }
+
         // Styles visuels : nos contrôles sont toujours dessinés par le thème
         // de Winlux ; l'appel ne fait que le noter (Learn : à appeler avant
         // toute fenêtre).
@@ -413,6 +417,60 @@ namespace System.Windows.Forms
                     return ((AssemblyFileVersionAttribute)fichier[0]).Version;
                 Version v = a.GetName().Version;
                 return v == null ? "" : v.ToString();
+            }
+        }
+
+        // Learn : le produit (AssemblyProductAttribute) et l'éditeur
+        // (AssemblyCompanyAttribute) de l'assembly d'entrée. Greenshot lit
+        // ProductName au démarrage pour nommer ses dossiers. Sans attribut,
+        // choix non documenté : le nom de l'assembly pour le produit, une
+        // chaîne vide pour l'éditeur.
+        public static string ProductName
+        {
+            get
+            {
+                Assembly a = Assembly.GetEntryAssembly();
+                if (a == null) return "";
+                object[] attr = a.GetCustomAttributes(typeof(AssemblyProductAttribute), false);
+                if (attr.Length > 0 && !string.IsNullOrEmpty(((AssemblyProductAttribute)attr[0]).Product))
+                    return ((AssemblyProductAttribute)attr[0]).Product;
+                string nom = a.GetName().Name;
+                return nom == null ? "" : nom;
+            }
+        }
+
+        public static string CompanyName
+        {
+            get
+            {
+                Assembly a = Assembly.GetEntryAssembly();
+                if (a == null) return "";
+                object[] attr = a.GetCustomAttributes(typeof(AssemblyCompanyAttribute), false);
+                if (attr.Length > 0 && ((AssemblyCompanyAttribute)attr[0]).Company != null)
+                    return ((AssemblyCompanyAttribute)attr[0]).Company;
+                return "";
+            }
+        }
+
+        // Learn : chemin de l'exécutable qui a lancé l'application, et son
+        // dossier sans barre finale. Greenshot y cherche ses greffons.
+        public static string ExecutablePath
+        {
+            get
+            {
+                Assembly a = Assembly.GetEntryAssembly();
+                return a == null ? "" : a.Location;
+            }
+        }
+
+        public static string StartupPath
+        {
+            get
+            {
+                string chemin = ExecutablePath;
+                if (chemin.Length == 0) return System.IO.Directory.GetCurrentDirectory();
+                string dossier = System.IO.Path.GetDirectoryName(chemin);
+                return dossier == null ? "" : dossier;
             }
         }
 
@@ -1014,6 +1072,14 @@ namespace System.Windows.Forms
 
         public class ControlCollection : IList, ICollection, IEnumerable
         {
+            object ICollection.SyncRoot { get { return this; } }
+            bool ICollection.IsSynchronized { get { return false; } }
+            bool IList.Contains(object value) { return value is Control || value == null ? Contains((Control)value) : false; }
+            int IList.IndexOf(object value) { return value is Control || value == null ? IndexOf((Control)value) : -1; }
+            void IList.Insert(int index, object value) { Add((Control)value); _liste.Remove((Control)value); _liste.Insert(index, (Control)value); }
+            void IList.Remove(object value) { if (value is Control || value == null) Remove((Control)value); }
+            bool IList.IsReadOnly { get { return false; } }
+            bool IList.IsFixedSize { get { return false; } }
             private readonly Control _proprietaire;
             private readonly List<Control> _liste = new List<Control>();
 
@@ -1173,6 +1239,31 @@ namespace System.Windows.Forms
     }
 
     // ── Form ──
+
+    // Learn : collection en lecture seule des formulaires ouverts, indexée
+    // par position ou par nom (Control.Name), null si le nom est inconnu.
+    public class FormCollection : System.Collections.ReadOnlyCollectionBase
+    {
+        internal FormCollection(Form[] formes)
+        {
+            foreach (Form f in formes) InnerList.Add(f);
+        }
+
+        public FormCollection() { }
+
+        public virtual Form this[int index] { get { return (Form)InnerList[index]; } }
+
+        public virtual Form this[string name]
+        {
+            get
+            {
+                if (name == null) return null;
+                foreach (Form f in InnerList)
+                    if (string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) return f;
+                return null;
+            }
+        }
+    }
 
     public class Form : ContainerControl
     {

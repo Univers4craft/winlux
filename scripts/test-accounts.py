@@ -168,10 +168,16 @@ live.unlink()
 source = (HERE / "winlux-start-menu.py").read_text()
 check('"winlux-control", "power-suspend"' in source and '"switch"' in source, "actions du menu d'alimentation")
 check('"winlux-control", "session-logoff", current_account()' in source, "« Se déconnecter » ferme la session du compte")
-# Ordre de Windows 11 dans le menu d'alimentation.
-order = [source.index(f'_t("{word}")', source.index("def power(")) for word in
-         ("Verrouiller", "Se déconnecter", "Changer d’utilisateur", "Mettre en veille", "Redémarrer", "Arrêter")]
-check(order == sorted(order), f"ordre Windows 11 du menu d'alimentation : {order}")
+# Ordre de Windows 11 : menu du compte, puis menu d'alimentation (#829).
+account = source[source.index("    def account("):source.index("    def power(")]
+power = source[source.index("    def power("):source.index("\n\n", source.index("    def power("))]
+order = [account.index(f'_t("{word}")') for word in
+         ("Modifier les paramètres du compte", "Verrouiller", "Se déconnecter", "Changer d’utilisateur")]
+check(order == sorted(order), f"ordre Windows 11 du menu du compte : {order}")
+order = [power.index(f'_t("{word}")') for word in ("Mettre en veille", "Redémarrer", "Arrêter")]
+check(order == sorted(order) and "Verrouiller" not in power and "Se déconnecter" not in power,
+      f"menu d'alimentation : veille, redémarrer, arrêter seulement : {order}")
+check("on_click(account, lambda: self.account(account))" in source, "l'avatar et le nom ouvrent le menu du compte (#829)")
 for lang, words in (("en", ("Switch user", "Sleep", "Sign out")), ("es", ("Cambiar de usuario", "Suspender", "Cerrar sesión")),
                     ("de", ("Benutzer wechseln", "Energie sparen", "Abmelden")),
                     ("fr", ("Changer d’utilisateur", "Mettre en veille", "Se déconnecter"))):

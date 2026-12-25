@@ -67,4 +67,29 @@ detail = bench.bench_cpu(0.05)["detail"]
 assert "1 cœur" not in detail and "par cœur" in detail and "cœurs, " in detail, detail
 row = bench._TR["{cores} cœurs, {threads} threads · {multi} Mo/s en tout, {single} Mo/s par cœur"]
 assert len(row) == 5 and all("{cores}" in t and "{single}" in t for t in row)
+# Mémoire faible (#241) : le conseil disait « compression zram activée » sans
+# que rien ne l'active. Il décrit maintenant l'état réel de la machine.
+with tempfile.TemporaryDirectory() as tmp:
+    swaps = Path(tmp) / "swaps"
+    small = {"ram": {"total_bytes": 2 * bench.GiB}}
+    def tips_with(content):
+        swaps.write_text("Filename\tType\tSize\tUsed\tPriority\n" + content)
+        original = bench.active_swaps
+        bench.active_swaps = lambda path=str(swaps): original(path)
+        try:
+            result = bench.recommend(small)
+        finally:
+            bench.active_swaps = original
+        tips = result[0] if isinstance(result, tuple) else result.get("tips", result)
+        return " ".join(tips)
+    none = tips_with("")
+    assert "zram" not in none and "aucun espace d'échange" in none, none
+    zram = tips_with("/dev/zram0\tpartition\t1000\t0\t100\n")
+    assert "(zram) active" in zram, zram
+    plain = tips_with("/swapfile\tfile\t1000\t0\t-2\n")
+    assert "zram" not in plain and "aucun espace" not in plain, plain
+for key in ("Mémoire faible : effets visuels réduits conseillés.",
+            "Mémoire faible : compression de la mémoire (zram) active, effets visuels réduits conseillés."):
+    assert len(bench._TR[key]) == 5
+assert not any("zram activée" in key for key in bench._TR)
 print("test-benchmark-materiel : OK (cœurs physiques, modèle du processeur et de la carte graphique)")

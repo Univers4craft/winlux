@@ -45,13 +45,15 @@ LANGUAGE_PACKS = [f"language-pack{kind}-{lang}-base"
 PACKAGES += LANGUAGE_PACKS
 DESKTOP_REQUIRED = ["apt", "dpkg", "bash", "busybox-static", "curl", "ca-certificates",
     "python3", "python3-gi", "gir1.2-gtk-3.0", "openbox", "xfdesktop4", "xfce4-panel",
-    "xfce4-genmon-plugin", "xfconf", "xfce4-settings", "dbus-x11", "wmctrl", "xdotool",
+    "xfce4-genmon-plugin", "xfconf", "xfce4-settings", "xsettingsd", "dbus-x11", "wmctrl", "xdotool", "gir1.2-wnck-3.0", "python3-xlib",
     "x11-utils", "x11-xserver-utils", "x11-xkb-utils", "xinput", "xserver-xorg-core",
     "xserver-xorg-input-libinput", "xterm", "fonts-dejavu-core", "util-linux", "thunar",
     "network-manager", "network-manager-gnome", "udisks2", "gvfs", "libfaad2", "libmpg123-0",
     "libqt5core5t64", "libqt5gui5t64", "libqt5widgets5t64",
     "libqt6core6t64", "libqt6gui6", "libqt6widgets6", "libasound2t64", "alsa-utils",
-    "libx11-6", "libxft2", "libcairo2", "polkitd", "rsync", "openssh-client", "espeak-ng", "ffmpeg", "winlux-kernel"] + LANGUAGE_PACKS
+    "libx11-6", "libxft2", "libcairo2", "polkitd", "rsync", "openssh-client", "espeak-ng", "ffmpeg",
+    # AppImage : libfuse.so.2, aussi sur les systèmes déjà installés (#395).
+    "libfuse2t64", "winlux-kernel"] + LANGUAGE_PACKS
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)

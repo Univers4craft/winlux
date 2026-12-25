@@ -128,6 +128,7 @@ DebugActiveProcess
 DebugActiveProcessStop
 DebugBreak
 DecodePointer
+DefineDosDeviceA
 DefineDosDeviceW
 DeleteAtom
 DeleteBoundaryDescriptor
@@ -140,6 +141,7 @@ DeleteProcThreadAttributeList
 DeleteTimerQueue
 DeleteTimerQueueEx
 DeleteTimerQueueTimer
+DeleteVolumeMountPointA
 DeleteVolumeMountPointW
 DeviceIoControl
 DisableThreadLibraryCalls
@@ -166,6 +168,8 @@ EnumSystemLocalesA
 EnumSystemLocalesEx
 EnumSystemLocalesW
 EnumTimeFormatsEx
+EnumUILanguagesA
+EnumUILanguagesW
 EscapeCommFunction
 ExitProcess
 ExitThread
@@ -195,6 +199,9 @@ FindFirstFileTransactedW
 FindFirstFileW
 FindFirstStreamTransactedW
 FindFirstStreamW
+FindFirstVolumeA
+FindFirstVolumeMountPointA
+FindFirstVolumeMountPointW
 FindFirstVolumeW
 FindNLSStringEx
 FindNextChangeNotification
@@ -202,6 +209,9 @@ FindNextFileA
 FindNextFileNameW
 FindNextFileW
 FindNextStreamW
+FindNextVolumeA
+FindNextVolumeMountPointA
+FindNextVolumeMountPointW
 FindNextVolumeW
 FindPackagesByPackageFamily
 FindResourceA
@@ -210,6 +220,7 @@ FindResourceExW
 FindResourceW
 FindStringOrdinal
 FindVolumeClose
+FindVolumeMountPointClose
 FlsAlloc
 FlsFree
 FlsGetValue
@@ -438,6 +449,7 @@ GetStringTypeA
 GetStringTypeExA
 GetStringTypeExW
 GetStringTypeW
+GetSystemCpuSetInformation
 GetSystemDefaultLCID
 GetSystemDefaultLangID
 GetSystemDefaultLocaleName
@@ -493,9 +505,11 @@ GetVersion
 GetVersionExA
 GetVersionExW
 GetVolumeInformationA
+GetVolumeInformationByHandleW
 GetVolumeInformationW
 GetVolumeNameForVolumeMountPointA
 GetVolumeNameForVolumeMountPointW
+GetVolumePathNameA
 GetVolumePathNameW
 GetVolumePathNamesForVolumeNameW
 GetWindowsDirectoryA
@@ -877,7 +891,9 @@ SetThreadpoolWait
 SetTimeZoneInformation
 SetTimerQueueTimer
 SetUnhandledExceptionFilter
+SetVolumeLabelA
 SetVolumeLabelW
+SetVolumeMountPointA
 SetVolumeMountPointW
 SetWaitableTimer
 SetWaitableTimerEx
@@ -1038,6 +1054,7 @@ Wow64RevertWow64FsRedirection
 Wow64SetThreadContext
 WriteConsoleA
 WriteConsoleInputW
+WriteConsoleOutputA
 WriteConsoleOutputAttribute
 WriteConsoleOutputCharacterW
 WriteConsoleOutputW
@@ -1056,6 +1073,7 @@ WriteProfileSectionW
 WriteProfileStringA
 WriteProfileStringW
 ZombifyActCtx
+__C_specific_handler
 lstrcatA
 lstrcatW
 lstrcmpA

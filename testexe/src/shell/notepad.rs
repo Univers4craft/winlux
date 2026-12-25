@@ -61,6 +61,187 @@ fn char_w() -> i32 {
     text_width(b"M", CHAR_H)
 }
 
+// ── Texte UTF-8 (#837) ─────────────────────────────────────────────────────
+// Le document garde les octets du fichier. Une séquence UTF-8 valide est un
+// caractère ; un octet qui n'en commence pas une est lu en Windows-1252
+// (ancien fichier), sans être modifié à l'enregistrement.
+
+const CP1252_HIGH: [u16; 32] = [
+    0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039,
+    0x0152, 0x8D, 0x017D, 0x8F, 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+    0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178,
+];
+
+fn cp1252_char(b: u8) -> u32 {
+    if (0x80..0xA0).contains(&b) {
+        CP1252_HIGH[(b - 0x80) as usize] as u32
+    } else {
+        b as u32
+    }
+}
+
+/// Caractère qui commence à `i` (avant `end`) : (point de code, octets).
+fn char_at(t: &[u8], i: usize, end: usize) -> (u32, usize) {
+    let b = t[i];
+    if b < 0x80 {
+        return (b as u32, 1);
+    }
+    let (n, mut cp) = if b & 0xE0 == 0xC0 && b >= 0xC2 {
+        (2, (b & 0x1F) as u32)
+    } else if b & 0xF0 == 0xE0 {
+        (3, (b & 0x0F) as u32)
+    } else if b & 0xF8 == 0xF0 && b <= 0xF4 {
+        (4, (b & 0x07) as u32)
+    } else {
+        return (cp1252_char(b), 1);
+    };
+    if i + n > end.min(t.len()) {
+        return (cp1252_char(b), 1);
+    }
+    for k in 1..n {
+        let c = t[i + k];
+        if c & 0xC0 != 0x80 {
+            return (cp1252_char(b), 1);
+        }
+        cp = (cp << 6) | (c & 0x3F) as u32;
+    }
+    let least = [0, 0, 0x80, 0x800, 0x10000][n];
+    if cp < least || cp > 0x10FFFF || (0xD800..0xE000).contains(&cp) {
+        return (cp1252_char(b), 1);
+    }
+    (cp, n)
+}
+
+/// Début du caractère qui finit à `pos` (> 0).
+fn char_before(t: &[u8], pos: usize) -> usize {
+    for k in 2..=4usize {
+        if pos >= k && char_at(t, pos - k, pos).1 == k {
+            return pos - k;
+        }
+    }
+    pos - 1
+}
+
+/// Écrit `cp` en UTF-8 ; renvoie le nombre d'octets.
+fn encode_utf8(cp: u32, out: &mut [u8; 4]) -> usize {
+    match cp {
+        0..=0x7F => {
+            out[0] = cp as u8;
+            1
+        }
+        0x80..=0x7FF => {
+            out[0] = 0xC0 | (cp >> 6) as u8;
+            out[1] = 0x80 | (cp & 0x3F) as u8;
+            2
+        }
+        0x800..=0xFFFF => {
+            out[0] = 0xE0 | (cp >> 12) as u8;
+            out[1] = 0x80 | ((cp >> 6) & 0x3F) as u8;
+            out[2] = 0x80 | (cp & 0x3F) as u8;
+            3
+        }
+        _ => {
+            out[0] = 0xF0 | (cp >> 18) as u8;
+            out[1] = 0x80 | ((cp >> 12) & 0x3F) as u8;
+            out[2] = 0x80 | ((cp >> 6) & 0x3F) as u8;
+            out[3] = 0x80 | (cp & 0x3F) as u8;
+            4
+        }
+    }
+}
+
+/// Colonnes affichées entre deux positions d'une ligne (tabulation = 4).
+fn cols(d: &Doc, from: usize, to: usize) -> usize {
+    let (mut i, mut c) = (from, 0);
+    while i < to {
+        if d.text[i] == b'\t' {
+            c += 4;
+            i += 1;
+        } else {
+            c += 1;
+            i += char_at(&d.text, i, to).1;
+        }
+    }
+    c
+}
+
+/// Position dans la ligne `l` à la colonne affichée `col` (ou sa fin).
+fn pos_at_col(d: &Doc, l: usize, col: usize) -> usize {
+    let (mut i, mut c) = (d.lines[l], 0);
+    let end = line_end(d, l);
+    while i < end {
+        let w = if d.text[i] == b'\t' { 4 } else { 1 };
+        if c + w > col {
+            break;
+        }
+        c += w;
+        i += char_at(&d.text, i, end).1;
+    }
+    i
+}
+
+/// Un caractère hors ASCII, par TextOutW (la police mono garde sa largeur de case).
+unsafe fn text_char(hdc: Handle, font: Handle, color: u32, x: i32, y: i32, cp: u32) {
+    let mut w = [0u16; 2];
+    let n = if cp >= 0x10000 {
+        let v = cp - 0x10000;
+        w[0] = 0xD800 + (v >> 10) as u16;
+        w[1] = 0xDC00 + (v & 0x3FF) as u16;
+        2
+    } else {
+        w[0] = cp as u16;
+        1
+    };
+    SelectObject(hdc, font);
+    SetTextColor(hdc, chrome(color));
+    TextOutW(hdc, x, y, w.as_ptr(), n);
+}
+
+/// Texte UTF-8 (ou Windows-1252 isolé) en UTF-16 ; renvoie le nombre d'unités.
+fn to_utf16(s: &[u8], out: &mut [u16]) -> usize {
+    let (mut i, mut n) = (0, 0);
+    while i < s.len() && n + 2 <= out.len() {
+        let (cp, len) = char_at(s, i, s.len());
+        if cp >= 0x10000 {
+            let v = cp - 0x10000;
+            out[n] = 0xD800 + (v >> 10) as u16;
+            out[n + 1] = 0xDC00 + (v & 0x3FF) as u16;
+            n += 2;
+        } else {
+            out[n] = cp as u16;
+            n += 1;
+        }
+        i += len;
+    }
+    n
+}
+
+/// UTF-16 → UTF-8 ; renvoie le nombre d'octets.
+pub fn from_utf16(w: &[u16], out: &mut [u8]) -> usize {
+    let (mut i, mut n) = (0, 0);
+    while i < w.len() && w[i] != 0 {
+        let mut cp = w[i] as u32;
+        if (0xD800..0xDC00).contains(&cp)
+            && i + 1 < w.len()
+            && (0xDC00..0xE000).contains(&(w[i + 1] as u32))
+        {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (w[i + 1] as u32 - 0xDC00);
+            i += 1;
+        } else if (0xD800..0xE000).contains(&cp) {
+            cp = 0xFFFD;
+        }
+        i += 1;
+        let mut b = [0u8; 4];
+        let len = encode_utf8(cp, &mut b);
+        if n + len > out.len() {
+            break;
+        }
+        out[n..n + len].copy_from_slice(&b[..len]);
+        n += len;
+    }
+    n
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Lang {
     Plain,
@@ -243,7 +424,7 @@ fn line_of(d: &Doc, pos: usize) -> usize {
 
 fn col_of(d: &Doc, pos: usize) -> usize {
     let l = line_of(d, pos);
-    pos - d.lines[l]
+    cols(d, d.lines[l], pos)
 }
 
 fn line_end(d: &Doc, l: usize) -> usize {
@@ -323,29 +504,95 @@ unsafe fn copy_selection(cut: bool) {
         return;
     }
     let (a, b) = sel_range(d);
-    let mut buf = [0u8; 8192];
+    // Texte Unicode (CF_UNICODETEXT), fins de ligne Windows.
+    let mut wide = [0u16; 8192];
     let mut n = 0;
-    for &c in &d.text[a..b] {
-        // Fins de ligne Windows dans le presse-papiers.
-        if c == b'\n' && n + 2 <= buf.len() {
-            buf[n] = b'\r';
-            buf[n + 1] = b'\n';
+    let mut i = a;
+    while i < b && n + 3 <= wide.len() {
+        if d.text[i] == b'\n' {
+            wide[n] = 13;
+            wide[n + 1] = 10;
             n += 2;
-        } else if n < buf.len() {
-            buf[n] = c;
-            n += 1;
+            i += 1;
+            continue;
         }
+        let (cp, len) = char_at(&d.text, i, b);
+        n += to_utf16_char(cp, &mut wide[n..]);
+        i += len;
     }
-    crate::cliphist::set_text(&buf[..n]);
+    set_clipboard_wide(&wide[..n]);
     if cut {
         delete_sel(d);
     }
 }
 
+fn to_utf16_char(cp: u32, out: &mut [u16]) -> usize {
+    if cp >= 0x10000 {
+        let v = cp - 0x10000;
+        out[0] = 0xD800 + (v >> 10) as u16;
+        out[1] = 0xDC00 + (v & 0x3FF) as u16;
+        2
+    } else {
+        out[0] = cp as u16;
+        1
+    }
+}
+
+unsafe fn set_clipboard_wide(w: &[u16]) -> bool {
+    let h = GlobalAlloc(0x0002, (w.len() + 1) * 2);
+    if h.is_null() {
+        return false;
+    }
+    let p = GlobalLock(h) as *mut u16;
+    if p.is_null() {
+        return false;
+    }
+    core::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+    *p.add(w.len()) = 0;
+    GlobalUnlock(h);
+    if OpenClipboard(core::ptr::null_mut()) == 0 {
+        return false;
+    }
+    EmptyClipboard();
+    let ok = SetClipboardData(crate::cliphist::CF_UNICODETEXT, h as usize) != 0;
+    CloseClipboard();
+    ok
+}
+
+/// Texte Unicode du presse-papiers en UTF-8 ; 0 s'il n'y en a pas.
+unsafe fn clipboard_utf8(out: &mut [u8]) -> usize {
+    if OpenClipboard(core::ptr::null_mut()) == 0 {
+        return 0;
+    }
+    let mut n = 0;
+    let h = GetClipboardData(crate::cliphist::CF_UNICODETEXT) as Handle;
+    if !h.is_null() {
+        let units = GlobalSize(h) / 2;
+        let p = GlobalLock(h) as *const u16;
+        if !p.is_null() {
+            n = from_utf16(core::slice::from_raw_parts(p, units), out);
+            GlobalUnlock(h);
+        }
+    }
+    CloseClipboard();
+    n
+}
+
 /// Colle le texte du presse-papiers au curseur (Ctrl+V et historique Win+V).
 pub unsafe fn paste_from_clipboard() {
     let mut buf = [0u8; 4096];
-    let n = crate::cliphist::get_text(&mut buf);
+    let mut n = clipboard_utf8(&mut buf);
+    if n == 0 {
+        // Texte ANSI seul : Windows-1252 → UTF-8.
+        let mut ansi = [0u8; 1365];
+        let k = crate::cliphist::get_text(&mut ansi);
+        for &c in &ansi[..k] {
+            let mut b = [0u8; 4];
+            let len = encode_utf8(cp1252_char(c), &mut b);
+            buf[n..n + len].copy_from_slice(&b[..len]);
+            n += len;
+        }
+    }
     if n > 0 {
         insert_bytes(doc(), &buf[..n]);
     }
@@ -420,22 +667,26 @@ fn set_path(d: &mut Doc, path: &[u8]) {
     let pn = path.len().min(MAX_PATH);
     d.path[..pn].copy_from_slice(&path[..pn]);
     d.path_len = pn;
+    // Nom d'onglet affiché par TextOutA : UTF-8 → Windows-1252 (#838).
     let name = basename(&path[..pn]);
-    let n = name.len().min(MAX_NAME);
-    d.name[..n].copy_from_slice(&name[..n]);
+    let mut shown = [0u8; MAX_PATH];
+    let k = name.len().min(MAX_PATH);
+    shown[..k].copy_from_slice(&name[..k]);
+    let k = crate::store::utf8_to_cp1252(&mut shown, k);
+    let n = k.min(MAX_NAME);
+    d.name[..n].copy_from_slice(&shown[..n]);
     d.name_len = n;
     d.lang = detect_lang(&d.name, d.name_len);
 }
 
-/// Chemin en UTF-16 (octets Latin-1 → unités de code) ; nul si trop long ou vide.
+/// Chemin en UTF-16 : UTF-8, ou Windows-1252 pour un octet isolé (chemin
+/// tapé ou venu d'un programme ANSI) ; nul si trop long ou vide (#838).
 fn wpath(buf: &mut [u16; MAX_PATH + 1], s: &[u8]) -> *const u16 {
     if s.is_empty() || s.len() >= MAX_PATH || s.contains(&0) {
         return core::ptr::null();
     }
-    for (i, &c) in s.iter().enumerate() {
-        buf[i] = c as u16;
-    }
-    buf[s.len()] = 0;
+    let n = to_utf16(s, &mut buf[..MAX_PATH]);
+    buf[n] = 0;
     buf.as_ptr()
 }
 
@@ -1091,13 +1342,13 @@ pub unsafe fn draw(g: &mut Gfx, f: &Frame) {
                 sel_b - ls
             };
             if line_sa < line_sb {
-                let sx = editor_x + (line_sa as i32) * cw - d.scroll_x;
-                let ex = editor_x + (line_sb as i32) * cw - d.scroll_x;
+                let sx = editor_x + (cols(d, ls, ls + line_sa) as i32) * cw - d.scroll_x;
+                let ex = editor_x + (cols(d, ls, ls + line_sb) as i32) * cw - d.scroll_x;
                 fill(g.hdc, g.b, sx, y, ex, y + CHAR_H, p.selected);
             }
             // If selection spans past this line end, highlight to edge
             if sel_a <= le && sel_b > le && li + 1 < d.line_count {
-                let sx = editor_x + ((le - ls) as i32) * cw - d.scroll_x;
+                let sx = editor_x + (cols(d, ls, le) as i32) * cw - d.scroll_x;
                 fill(g.hdc, g.b, sx, y, sx + cw, y + CHAR_H, p.selected);
             }
         }
@@ -1181,15 +1432,20 @@ unsafe fn draw_line_highlighted(g: &mut Gfx, d: &Doc, start: usize, end: usize, 
         // Draw characters in this token
         let tok_end = i + skip;
         while i < tok_end && i < end {
-            let ch = d.text[i];
-            if ch == b'\t' {
+            let (cp, len) = char_at(&d.text, i, end);
+            if cp == 9 {
                 cx += cw * 4;
-            } else if ch >= 0x20 {
-                let buf = [ch];
+            } else if (0x20..0x7F).contains(&cp) {
+                let buf = [cp as u8];
                 text(g.hdc, mono(), color, cx, y, &buf);
                 cx += cw;
+            } else if cp >= 0xA0 {
+                text_char(g.hdc, mono(), color, cx, y, cp);
+                cx += cw;
+            } else {
+                cx += cw;
             }
-            i += 1;
+            i += len;
         }
     }
 }
@@ -1568,7 +1824,7 @@ unsafe fn highlight_find_matches(
     let mut i = ls;
     while i + ST.find_len <= le {
         if bytes_eq(&d.text[i..i + ST.find_len], &ST.find_buf[..ST.find_len]) {
-            let cx = x0 + ((i - ls) as i32) * cw;
+            let cx = x0 + (cols(d, ls, i) as i32) * cw;
             let ex = cx + (ST.find_len as i32) * cw;
             fill(g.hdc, g.b, cx, y, ex, y + CHAR_H, p.hover);
             for j in 0..ST.find_len {
@@ -1819,10 +2075,7 @@ pub unsafe fn mouse(ev: Mouse, x: i32, y: i32, f: &Frame) -> bool {
                 let line_idx = ((y - ey + d.scroll_y) / CHAR_H).max(0) as usize;
                 let col_idx = ((x - editor_x + d.scroll_x + cw / 2) / cw).max(0) as usize;
                 let li = line_idx.min(d.line_count.saturating_sub(1));
-                let le = line_end(d, li);
-                let ls = d.lines[li];
-                let max_col = le - ls;
-                let pos = ls + col_idx.min(max_col);
+                let pos = pos_at_col(d, li, col_idx);
                 d.cursor = pos;
                 if !shift {
                     d.anchor = pos;
@@ -2162,9 +2415,22 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
     let d = doc();
     ST.blink_on = true;
 
-    // Printable characters
-    if ch >= 0x20 && ch < 0x7F {
-        insert_char(d, ch as u8);
+    // Caractères imprimables : la fenêtre est ANSI, WM_CHAR donne du
+    // Windows-1252 (é, €, ’…), écrit en UTF-8 dans le document (#837).
+    // Une valeur au-delà de 0xFF est déjà un caractère Unicode (€ en U+20AC).
+    if ch >= 0x20 && ch != 0x7F && !(0xD800..0xE000).contains(&ch) {
+        if ch < 0x7F {
+            insert_char(d, ch as u8);
+        } else {
+            let cp = if ch < 0x100 {
+                cp1252_char(ch as u8)
+            } else {
+                ch as u32
+            };
+            let mut b = [0u8; 4];
+            let n = encode_utf8(cp, &mut b);
+            insert_bytes(d, &b[..n]);
+        }
         ensure_cursor_visible(d, 400);
         return true;
     }
@@ -2174,14 +2440,11 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
         if has_sel(d) {
             delete_sel(d);
         } else if d.cursor > 0 {
-            d.anchor = d.cursor;
-            let mut i = d.cursor;
-            while i < d.len {
-                d.text[i - 1] = d.text[i];
-                i += 1;
-            }
-            d.len -= 1;
-            d.cursor -= 1;
+            let start = char_before(&d.text, d.cursor);
+            let gap = d.cursor - start;
+            d.text.copy_within(d.cursor..d.len, start);
+            d.len -= gap;
+            d.cursor = start;
             d.anchor = d.cursor;
             d.modified = true;
             rebuild_lines(d);
@@ -2195,12 +2458,9 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
         if has_sel(d) {
             delete_sel(d);
         } else if d.cursor < d.len {
-            let mut i = d.cursor;
-            while i + 1 < d.len {
-                d.text[i] = d.text[i + 1];
-                i += 1;
-            }
-            d.len -= 1;
+            let gap = char_at(&d.text, d.cursor, d.len).1;
+            d.text.copy_within(d.cursor + gap..d.len, d.cursor);
+            d.len -= gap;
             d.modified = true;
             rebuild_lines(d);
         }
@@ -2227,7 +2487,7 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
     if vk == 0x25 {
         // Left
         if d.cursor > 0 {
-            d.cursor -= 1;
+            d.cursor = char_before(&d.text, d.cursor);
         }
         if !shift {
             d.anchor = d.cursor;
@@ -2238,7 +2498,7 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
     if vk == 0x27 {
         // Right
         if d.cursor < d.len {
-            d.cursor += 1;
+            d.cursor += char_at(&d.text, d.cursor, d.len).1;
         }
         if !shift {
             d.anchor = d.cursor;
@@ -2251,9 +2511,7 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
         let l = line_of(d, d.cursor);
         if l > 0 {
             let c = col_of(d, d.cursor);
-            let prev_start = d.lines[l - 1];
-            let prev_len = line_end(d, l - 1) - prev_start;
-            d.cursor = prev_start + c.min(prev_len);
+            d.cursor = pos_at_col(d, l - 1, c);
         }
         if !shift {
             d.anchor = d.cursor;
@@ -2266,9 +2524,7 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
         let l = line_of(d, d.cursor);
         if l + 1 < d.line_count {
             let c = col_of(d, d.cursor);
-            let next_start = d.lines[l + 1];
-            let next_len = line_end(d, l + 1) - next_start;
-            d.cursor = next_start + c.min(next_len);
+            d.cursor = pos_at_col(d, l + 1, c);
         }
         if !shift {
             d.anchor = d.cursor;
@@ -2305,9 +2561,7 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
         let l = line_of(d, d.cursor);
         let c = col_of(d, d.cursor);
         let new_l = if l >= lines { l - lines } else { 0 };
-        let new_start = d.lines[new_l];
-        let new_len = line_end(d, new_l) - new_start;
-        d.cursor = new_start + c.min(new_len);
+        d.cursor = pos_at_col(d, new_l, c);
         if !shift {
             d.anchor = d.cursor;
         }
@@ -2320,9 +2574,7 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
         let l = line_of(d, d.cursor);
         let c = col_of(d, d.cursor);
         let new_l = (l + lines).min(d.line_count.saturating_sub(1));
-        let new_start = d.lines[new_l];
-        let new_len = line_end(d, new_l) - new_start;
-        d.cursor = new_start + c.min(new_len);
+        d.cursor = pos_at_col(d, new_l, c);
         if !shift {
             d.anchor = d.cursor;
         }
@@ -2465,7 +2717,119 @@ pub unsafe fn regression_checks() {
         ST.tab_count == tabs - 1,
         "Bloc-notes : la seconde fermeture abandonne le texte"
     );
+    utf8_checks(path);
     big_file_checks(path);
+}
+
+/// Texte UTF-8 et noms accentués (#837, #838).
+unsafe fn utf8_checks(path: &[u8]) {
+    let mut w = [0u16; MAX_PATH + 1];
+    check!(
+        char_at("é".as_bytes(), 0, 2) == (0xE9, 2)
+            && char_at(b"\xE9", 0, 1) == (0xE9, 1)
+            && char_at(b"\x92", 0, 1) == (0x2019, 1)
+            && char_at("日".as_bytes(), 0, 3) == (0x65E5, 3)
+            && char_at("✓".as_bytes(), 0, 2).1 == 1,
+        "Bloc-notes : caracteres UTF-8 lus, octet isole lu en Windows-1252"
+    );
+    let n = to_utf16("é’".as_bytes(), &mut w[..MAX_PATH]);
+    let mut back = [0u8; 8];
+    check!(
+        n == 2
+            && w[0] == 0xE9
+            && w[1] == 0x2019
+            && from_utf16(&w[..n], &mut back) == 5
+            && &back[..5] == "é’".as_bytes(),
+        "Bloc-notes : UTF-8 <-> UTF-16 sans perte"
+    );
+
+    open_new();
+    load_into_active("Été à Noël\r\n日本\r\n".as_bytes(), path);
+    let d = doc();
+    d.cursor = line_end(d, 0);
+    d.anchor = d.cursor;
+    check!(
+        col_of(d, d.cursor) == 10,
+        "Bloc-notes : la colonne compte les caracteres, pas les octets"
+    );
+    key(0x26, 0); // Haut : rien. Bas : même colonne ou fin de ligne.
+    key(0x28, 0);
+    let d = doc();
+    check!(
+        d.cursor == line_end(d, 1) && col_of(d, d.cursor) == 2,
+        "Bloc-notes : fleche bas sur une ligne apres caracteres multioctets"
+    );
+    d.cursor = d.lines[1] + 3;
+    d.anchor = d.cursor;
+    key(0x25, 0); // Gauche : un caractère entier (3 octets).
+    let d = doc();
+    check!(
+        d.cursor == d.lines[1],
+        "Bloc-notes : fleche gauche saute un caractere entier"
+    );
+    d.cursor = d.lines[1] + 6;
+    d.anchor = d.cursor;
+    key(0x08, 8);
+    let d = doc();
+    check!(
+        &d.text[d.lines[1]..d.len] == "日\n".as_bytes(),
+        "Bloc-notes : Retour arriere efface un caractere entier"
+    );
+    d.cursor = d.len;
+    d.anchor = d.cursor;
+    key(0, 0xE9); // « é » tapé (WM_CHAR d'une fenêtre ANSI)
+    key(0, 0x80); // « € » en Windows-1252
+    key(0, 0x20AC); // « € » en Unicode
+    key(0, 0x08);
+    key(0, 0x2019); // « ’ »
+    key(0, 0x08);
+    let d = doc();
+    check!(
+        d.text[..d.len].ends_with("é€".as_bytes()),
+        "Bloc-notes : un caractere tape est ecrit en UTF-8"
+    );
+    save_active(false);
+    let mut raw = [0u8; 64];
+    let mut got = 0u32;
+    let h = CreateFileW(
+        wpath(&mut w, path),
+        0x8000_0000,
+        1,
+        core::ptr::null_mut(),
+        3,
+        0,
+        core::ptr::null_mut(),
+    );
+    if !h.is_null() && h as isize != -1 {
+        ReadFile(h, raw.as_mut_ptr(), 64, &mut got, core::ptr::null_mut());
+        CloseHandle(h);
+    }
+    check!(
+        &raw[..got as usize] == "Été à Noël\r\n日\r\né€".as_bytes(),
+        "Bloc-notes : le fichier enregistre reste en UTF-8"
+    );
+    DeleteFileW(wpath(&mut w, path));
+
+    // Nom accentué : enregistré puis rouvert sous ce nom (#838).
+    let mut named = [0u8; MAX_PATH];
+    let base = path.len() - 4; // sans « .txt »
+    named[..base].copy_from_slice(&path[..base]);
+    let suffix = "-réunion d’équipe.txt".as_bytes();
+    named[base..base + suffix.len()].copy_from_slice(suffix);
+    let named = &named[..base + suffix.len()];
+    let d = doc();
+    set_path(d, named);
+    save_active(false);
+    open_new();
+    let opened = load_file_into_active(named);
+    let d = doc();
+    check!(
+        opened
+            && d.text[..d.len].ends_with("é€".as_bytes())
+            && d.name[..d.name_len].ends_with(b"-r\xE9union d'\xE9quipe.txt"),
+        "Bloc-notes : un fichier au nom accentue s'enregistre et se rouvre"
+    );
+    DeleteFileW(wpath(&mut w, named));
 }
 
 /// Taille de fichier (0 si absent).

@@ -377,10 +377,54 @@ pub(super) unsafe fn recv(
     } else {
         attempt(s as i32)
     };
+    // Linux rend « fin de flux » sur une socket TCP dont la connexion a
+    // échoué ; Windows refuse la réception (WSAENOTCONN) sans rien mettre au
+    // port. Le runtime Dart de LocalSend 1.19 relit une socket refusée puis
+    // la ferme : le paquet de fin arrivait après, sur une socket libérée.
+    if now == Some((0, 0)) && stream_never_connected(s as i32) {
+        set_error(WSAENOTCONN);
+        return SOCKET_ERROR;
+    }
     if let Some(rc) = conclude(s, overlapped, now, received) {
         return rc;
     }
     start(s, overlapped, libc::POLLIN, Box::new(attempt))
+}
+
+const WSAENOTCONN: i32 = 10057;
+
+/// Socket de flux qui n'écoute pas et n'a pas de pair : jamais connectée,
+/// ou connexion refusée.
+pub(super) fn stream_never_connected(fd: i32) -> bool {
+    let opt = |name: i32| -> Option<i32> {
+        let mut v: i32 = 0;
+        let mut len = std::mem::size_of::<i32>() as libc::socklen_t;
+        // SAFETY : sortie locale de la bonne taille.
+        let r = unsafe {
+            libc::getsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                name,
+                (&mut v as *mut i32).cast(),
+                &mut len,
+            )
+        };
+        (r == 0).then_some(v)
+    };
+    if opt(libc::SO_TYPE) != Some(libc::SOCK_STREAM) || opt(libc::SO_ACCEPTCONN) != Some(0) {
+        return false;
+    }
+    // SAFETY : adresse locale assez grande pour toute famille.
+    let mut addr: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+    let r = unsafe {
+        libc::getpeername(
+            fd,
+            (&mut addr as *mut libc::sockaddr_storage).cast(),
+            &mut len,
+        )
+    };
+    r != 0 && errno() == libc::ENOTCONN
 }
 
 /// WSASend avec OVERLAPPED : l'opération ne se termine qu'une fois tout
@@ -767,6 +811,14 @@ pub(super) unsafe extern "win64" fn disconnect_ex(
 ) -> i32 {
     if !valid_socket(s) {
         set_error(WSAENOTSOCK);
+        return 0;
+    }
+    // Learn (« DisconnectEx ») : WSAENOTCONN sur une socket non connectée,
+    // sans paquet au port. Le runtime Dart (LocalSend 1.19) ferme et
+    // libère la socket sur cet échec ; un succès faisait arriver un paquet
+    // de fin pour une socket déjà libérée.
+    if stream_never_connected(s as i32) {
+        set_error(WSAENOTCONN);
         return 0;
     }
     libc::shutdown(s as i32, libc::SHUT_RDWR);

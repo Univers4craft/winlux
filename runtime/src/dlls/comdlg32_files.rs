@@ -355,15 +355,27 @@ fn places() -> Vec<(String, PathBuf)> {
         }
     }
     out.push((paths::user_name(), paths::home()));
+    // Mêmes noms que l'Explorateur et son volet « Ce PC » (#95) : C: est le
+    // dossier personnel, Z: la racine Linux.
     out.push((
         tr(
-            "Disque local (C:)",
-            "Local Disk (C:)",
-            "Lokaler Datenträger (C:)",
-            "Disco local (C:)",
+            "Dossier personnel (C:)",
+            "Home folder (C:)",
+            "Persönlicher Ordner (C:)",
+            "Carpeta personal (C:)",
         )
         .to_string(),
         paths::to_linux("C:\\"),
+    ));
+    out.push((
+        tr(
+            "Système Linux (Z:)",
+            "Linux system (Z:)",
+            "Linux-System (Z:)",
+            "Sistema Linux (Z:)",
+        )
+        .to_string(),
+        PathBuf::from("/"),
     ));
     for m in crate::mounts::list() {
         let label = if m.label.is_empty() {
@@ -1451,6 +1463,21 @@ pub unsafe extern "win64" fn get_file_title_w(path: *const u16, buf: *mut u16, c
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lecteurs_nommes_comme_l_explorateur_95() {
+        let noms: Vec<String> = super::places().into_iter().map(|(n, _)| n).collect();
+        assert!(
+            !noms
+                .iter()
+                .any(|n| n.contains("Disque local") || n.contains("Local Disk")),
+            "{noms:?}"
+        );
+        assert!(noms.iter().any(|n| n.ends_with("(C:)")), "{noms:?}");
+        assert!(super::places()
+            .iter()
+            .any(|(n, p)| n.ends_with("(Z:)") && p == std::path::Path::new("/")));
+    }
+
     use super::*;
 
     /// #2936 : le crochet d'une boîte de style Explorateur reçoit

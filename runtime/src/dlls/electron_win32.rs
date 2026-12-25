@@ -324,7 +324,10 @@ unsafe extern "win64" fn K32GetPerformanceInfo(info: *mut u8, cb: u32) -> i32 {
 /// une page présente (mincore) est marquée valide (bit 0).
 /// `QueryWorkingSetEx` : drapeau « valide » de chaque adresse demandée ;
 /// pour un autre processus, d'après son `/proc/<pid>/pagemap` (#1729).
-unsafe extern "win64" fn K32QueryWorkingSetEx(process: usize, buf: *mut usize, cb: u32) -> i32 {
+/// `buf` est un tableau de PSAPI_WORKING_SET_EX_INFORMATION, typé en
+/// octets : un `*mut usize` ferait prêter au pont x86 une seule case de
+/// 8 octets, que l'appel déborderait dans le tas du runtime (#471).
+unsafe extern "win64" fn K32QueryWorkingSetEx(process: usize, buf: *mut u8, cb: u32) -> i32 {
     if buf.is_null() {
         set_last_error(ERROR_INVALID_PARAMETER);
         return 0;
@@ -4589,8 +4592,23 @@ mod tests {
             assert_eq!(page, 4096);
             let local = 7u64;
             let mut q = [&local as *const u64 as usize, 99usize];
-            assert_eq!(K32QueryWorkingSetEx(usize::MAX, q.as_mut_ptr(), 16), 1);
+            assert_eq!(
+                K32QueryWorkingSetEx(usize::MAX, q.as_mut_ptr().cast(), 16),
+                1
+            );
             assert_eq!(q[1], 1, "la pile est présente en mémoire");
         }
+    }
+
+    /// Le tampon de QueryWorkingSetEx n'est pas une case unique : le pont
+    /// x86 doit le passer tel quel (aucun `p` dans la signature), sinon
+    /// l'appel écrit au-delà de la case de 16 octets qu'il prête (#471).
+    #[test]
+    fn ensemble_de_travail_tampon_x86_passe_tel_quel() {
+        let sig = crate::wow32::SIGS
+            .iter()
+            .find(|(m, f, _)| *m == "dlls::electron_win32" && *f == "K32QueryWorkingSetEx")
+            .map(|(_, _, s)| *s);
+        assert_eq!(sig, Some("iii>i"));
     }
 }

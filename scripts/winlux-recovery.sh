@@ -51,6 +51,11 @@ t() {
         en:confirm) echo 'Type YES to reset this PC:' ;; es:confirm) echo 'Escriba SÍ para restablecer este PC:' ;; de:confirm) echo 'Geben Sie JA ein, um diesen PC zurückzusetzen:' ;; *:confirm) echo 'Tapez OUI pour réinitialiser ce PC :' ;;
         en:cancelled) echo 'Nothing was changed.' ;; es:cancelled) echo 'No se ha modificado nada.' ;; de:cancelled) echo 'Es wurde nichts geändert.' ;; *:cancelled) echo "Rien n'a été modifié." ;;
         en:restart_now) echo 'Remove the recovery drive, then choose Restart to finish the reset.' ;; es:restart_now) echo 'Retire la unidad de recuperación y elija Reiniciar para terminar.' ;; de:restart_now) echo 'Entfernen Sie das Wiederherstellungslaufwerk und wählen Sie Neu starten, um abzuschließen.' ;; *:restart_now) echo 'Retirez la clé de secours puis choisissez Redémarrer pour terminer la réinitialisation.' ;;
+        en:auth) echo 'This option gives access to the whole computer: enter an administrator account of this PC.' ;; es:auth) echo 'Esta opción da acceso a todo el equipo: indique una cuenta de administrador de este PC.' ;; de:auth) echo 'Diese Option gibt Zugriff auf den ganzen Computer: Geben Sie ein Administratorkonto dieses PCs ein.' ;; *:auth) echo "Cette option donne accès à tout l'ordinateur : indiquez un compte administrateur de ce PC." ;;
+        en:auth_user) echo 'Administrator account:' ;; es:auth_user) echo 'Cuenta de administrador:' ;; de:auth_user) echo 'Administratorkonto:' ;; *:auth_user) echo 'Compte administrateur :' ;;
+        en:auth_pass) echo 'Its password:' ;; es:auth_pass) echo 'Su contraseña:' ;; de:auth_pass) echo 'Sein Kennwort:' ;; *:auth_pass) echo 'Son mot de passe :' ;;
+        en:auth_bad) echo 'Wrong account or password.' ;; es:auth_bad) echo 'Cuenta o contraseña incorrecta.' ;; de:auth_bad) echo 'Konto oder Kennwort falsch.' ;; *:auth_bad) echo 'Compte ou mot de passe refusé.' ;;
+        en:auth_missing) echo 'Password check unavailable: use the Winlux recovery drive.' ;; es:auth_missing) echo 'Comprobación de contraseña no disponible: use la unidad de recuperación de Winlux.' ;; de:auth_missing) echo 'Kennwortprüfung nicht verfügbar: Verwenden Sie das Winlux-Wiederherstellungslaufwerk.' ;; *:auth_missing) echo 'Vérification du mot de passe indisponible : utilisez la clé de secours Winlux.' ;;
         en:no_reset) echo 'This system cannot reset itself: reinstall Winlux from the recovery drive.' ;; es:no_reset) echo 'Este sistema no puede restablecerse: reinstale Winlux desde la unidad de recuperación.' ;; de:no_reset) echo 'Dieses System kann sich nicht zurücksetzen: Installieren Sie Winlux vom Wiederherstellungslaufwerk neu.' ;; *:no_reset) echo 'Ce système ne sait pas se réinitialiser : réinstallez Winlux depuis la clé de secours.' ;;
     esac
 }
@@ -85,7 +90,30 @@ restore_snapshot() {
     if /usr/bin/winlux-update --rollback; then msg "$(t restored)"; else warn "$(t no_point)"; return 1; fi
 }
 
+# Terminal et réinitialisation : un administrateur de ce PC d'abord (#235).
+# Le menu tourne en root sans session ; sans cette question, choisir
+# « Winlux secours » au démarrage suffisait pour tout lire et tout effacer.
+admin_ok() {
+    test -x /usr/bin/winlux-recovery-auth || { warn "$(t auth_missing)"; return 1; }
+    msg "$(t auth)"
+    admins=$(/usr/bin/winlux-recovery-auth admins | tr '\n' ' ')
+    printf '%s [%s] ' "$(t auth_user)" "${admins% }"
+    read -r account || return 1
+    test -n "$account" || account=${admins%% *}
+    printf '%s ' "$(t auth_pass)"
+    stty -echo 2>/dev/null; read -r secret; status=$?; stty echo 2>/dev/null; echo
+    test $status = 0 || return 1
+    if printf '%s\n' "$secret" | /usr/bin/winlux-recovery-auth check "$account"; then
+        secret=
+        return 0
+    fi
+    secret=
+    warn "$(t auth_bad)"
+    return 1
+}
+
 rescue_terminal() {
+    admin_ok || return 1
     msg "$(t terminal)"
     PS1='(winlux-rescue) # ' /bin/sh -i
 }
@@ -163,6 +191,23 @@ reset_pc() {
     fi
 }
 
+# Redémarrer / Éteindre (#236) : le menu tourne dans un chroot de l'initramfs,
+# où reboot et poweroff de systemd répondent « Running in chroot, ignoring
+# request » et ne font rien. BusyBox appelle reboot(2) directement ; SysRq en
+# dernier recours.
+power_now() {
+    sync
+    if command -v busybox >/dev/null 2>&1; then busybox "$1" -f; fi
+    "$1" -f 2>/dev/null
+    sleep 2
+    if test "$1" = poweroff; then echo o >/proc/sysrq-trigger; else echo b >/proc/sysrq-trigger; fi 2>/dev/null
+    sleep 5
+}
+
+# Ctrl+C ne quitte pas le menu (#235) : derrière lui, l'initramfs ou l'init
+# reprend la main et il ne doit pas en sortir une console root.
+trap '' INT QUIT TSTP
+
 # Arrivé ici par « Redémarrer sur le menu de secours » : une seule fois.
 rm -f /boot/winlux-next-recovery 2>/dev/null
 
@@ -186,9 +231,9 @@ while :; do
         2) restore_snapshot ;;
         3) rescue_terminal ;;
         4) check_filesystem ;;
-        7) reset_pc ;;
-        5) sync; reboot -f ;;
-        6) sync; poweroff -f ;;
+        7) admin_ok && reset_pc ;;
+        5) power_now reboot ;;
+        6) power_now poweroff ;;
         *) warn "$(t invalid)" ;;
     esac
 done

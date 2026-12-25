@@ -191,6 +191,47 @@ extern "win64" fn WerReportCloseHandle(h: usize) -> i32 {
     }
 }
 
+/// Programmes exclus du rapport d'erreurs (WerAddExcludedApplication,
+/// LibreOffice 26.8 : #465). Sans service de rapport, l'exclusion n'a pas
+/// d'autre effet que d'être retenue pour WerRemoveExcludedApplication.
+fn excluded() -> &'static Mutex<Vec<String>> {
+    static EXCLUDED: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    EXCLUDED.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+unsafe fn exe_name(p: *const u16) -> Option<String> {
+    if p.is_null() {
+        return None;
+    }
+    let mut n = 0;
+    while *p.add(n) != 0 {
+        n += 1;
+    }
+    let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+    (!s.is_empty()).then(|| s.to_lowercase())
+}
+
+/// `WerAddExcludedApplication(pwzExeName, bAllUsers)`.
+unsafe extern "win64" fn WerAddExcludedApplication(exe: *const u16, _all_users: i32) -> i32 {
+    let Some(name) = exe_name(exe) else {
+        return E_INVALIDARG;
+    };
+    let mut list = lock(excluded());
+    if !list.contains(&name) {
+        list.push(name);
+    }
+    S_OK
+}
+
+/// `WerRemoveExcludedApplication(pwzExeName, bAllUsers)`.
+unsafe extern "win64" fn WerRemoveExcludedApplication(exe: *const u16, _all_users: i32) -> i32 {
+    let Some(name) = exe_name(exe) else {
+        return E_INVALIDARG;
+    };
+    lock(excluded()).retain(|n| *n != name);
+    S_OK
+}
+
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "WerReportCreate" => fn WerReportCreate,
@@ -200,6 +241,8 @@ pub fn exports() -> crate::dlls::Exports {
         "WerReportSetUIOption" => fn WerReportSetUIOption,
         "WerReportSubmit" => fn WerReportSubmit,
         "WerReportCloseHandle" => fn WerReportCloseHandle,
+        "WerAddExcludedApplication" => fn WerAddExcludedApplication,
+        "WerRemoveExcludedApplication" => fn WerRemoveExcludedApplication,
     }
 }
 
@@ -248,6 +291,29 @@ mod tests {
             assert_eq!(WerReportCloseHandle(h), E_HANDLE);
             assert_eq!(WerReportSubmit(h, 1, 0, &mut result), E_HANDLE);
         }
+    }
+
+    /// #465 : LibreOffice s'exclut du rapport d'erreurs au démarrage.
+    #[test]
+    fn application_exclue_puis_retiree() {
+        unsafe {
+            let exe = w("soffice.bin");
+            assert_eq!(WerAddExcludedApplication(exe.as_ptr(), 0), S_OK);
+            assert_eq!(WerAddExcludedApplication(exe.as_ptr(), 0), S_OK);
+            assert!(
+                lock(excluded())
+                    .iter()
+                    .filter(|n| *n == "soffice.bin")
+                    .count()
+                    == 1
+            );
+            assert_eq!(WerRemoveExcludedApplication(exe.as_ptr(), 0), S_OK);
+            assert!(!lock(excluded()).iter().any(|n| n == "soffice.bin"));
+            assert_eq!(WerAddExcludedApplication(std::ptr::null(), 0), E_INVALIDARG);
+            let vide = w("");
+            assert_eq!(WerAddExcludedApplication(vide.as_ptr(), 1), E_INVALIDARG);
+        }
+        assert!(crate::dlls::lookup("wer", "WerAddExcludedApplication").is_some());
     }
 
     #[test]

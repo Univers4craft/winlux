@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Aucune marque ni logo Microsoft par défaut (projet indépendant).
 
-Épingles du menu Démarrer (compte neuf, menu Whisker, bibliothèque de jeux),
+Épingles du menu Démarrer (compte neuf, bibliothèque de jeux),
 lanceurs .desktop des épingles par défaut dans les quatre langues, et
 migration de l'ancienne épingle Edge vers le « Navigateur » générique.
 Un navigateur que l'utilisateur installe lui-même garde son vrai nom.
@@ -41,9 +41,7 @@ def literal_list(path, marker):
 
 start_pins = literal_list(HERE / "winlux-start-menu.py", "DEFAULTS =")
 games_pins = literal_list(ROOT / "integration/native/jeux/winlux-games.py", "pins = [")
-whisker = (ROOT / "integration/native/config/xfce4/panel/whiskermenu-1.rc").read_text()
-whisker_pins = re.search(r"^favorites=(.*)$", whisker, re.M).group(1).split(",")
-for name, pins in (("menu Démarrer", start_pins), ("bibliothèque de jeux", games_pins), ("menu Whisker", whisker_pins)):
+for name, pins in (("menu Démarrer", start_pins), ("bibliothèque de jeux", games_pins)):
     check("winlux-browser.desktop" in pins, f"{name} : pas d'épingle « Navigateur »")
     for pin in pins:
         check(not BRAND.search(pin), f"{name} : épingle à marque Microsoft {pin}")
@@ -51,7 +49,7 @@ check(start_pins == games_pins, "épingles par défaut différentes entre menu D
 
 # Lanceurs des épingles par défaut : nom, nom générique, commentaire et icône.
 sources = [ROOT / "integration", ROOT / "integration/native/applications", ROOT / "integration/native/helpers"]
-for pin in set(start_pins) | set(whisker_pins):
+for pin in set(start_pins):
     files = [folder / pin for folder in sources if (folder / pin).is_file()]
     if pin.startswith("org.xfce."):
         continue  # fourni par Ubuntu (Mousepad), sans marque Microsoft

@@ -140,16 +140,19 @@ pub unsafe extern "win64" fn get_process_affinity_mask(
 /// `mask` est un DWORD_PTR : 4 octets en x86, sinon wow32 lirait le mot
 /// suivant de la pile comme moitié haute (#1380).
 pub extern "win64" fn set_process_affinity_mask(h: usize, mask: usize) -> i32 {
-    let mask = mask as u64;
+    let mask = dword_ptr(mask);
     if mask == 0 || mask & !system_mask() != 0 {
         set_last_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
     let cpus = mask_to_cpus(mask);
     let ok = match super::kernel32::process_os_pid(h) {
-        Some(pid) if pid == std::process::id() as i32 => cpu::task_ids()
-            .into_iter()
-            .all(|tid| cpu::set_affinity(tid, &cpus)),
+        // Un fil du runtime qui se termine entre la liste et l'appel n'est
+        // pas un refus : ESRCH est ignoré pour lui (#601).
+        Some(pid) if pid == std::process::id() as i32 => cpu::task_ids().into_iter().all(|tid| {
+            cpu::set_affinity(tid, &cpus)
+                || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        }),
         Some(pid) => cpu::set_affinity(pid, &cpus),
         None => {
             set_last_error(ERROR_INVALID_HANDLE);
@@ -164,7 +167,19 @@ pub extern "win64" fn set_process_affinity_mask(h: usize, mask: usize) -> i32 {
 
 /// Retourne l'ancien masque, 0 en cas d'échec (comme Windows).
 pub extern "win64" fn set_thread_affinity_mask(h: usize, mask: usize) -> usize {
-    set_thread_affinity(h, mask as u64) as usize
+    set_thread_affinity(h, dword_ptr(mask)) as usize
+}
+
+/// Un DWORD_PTR venu d'un programme 32 bits n'a que 32 bits utiles : la
+/// moitié haute du registre peut porter une extension de signe (0xFFFFFFFF
+/// devenu -1), refusée sinon comme processeurs inexistants sur une machine
+/// de plus de 32 processeurs logiques (#601).
+fn dword_ptr(mask: usize) -> u64 {
+    if crate::wow32::active() {
+        mask as u64 & 0xFFFF_FFFF
+    } else {
+        mask as u64
+    }
 }
 fn set_thread_affinity(h: usize, mask: u64) -> u64 {
     let process = process_mask();
@@ -736,6 +751,69 @@ pub unsafe extern "win64" fn get_logical_processor_information_ex(
     copy_out(&extended_info(caps(), relation), buf, len)
 }
 
+/// SYSTEM_CPU_SET_INFORMATION (winnt.h) : 32 octets par processeur
+/// logique. Id, groupe 0, index logique, cœur, dernier niveau de cache,
+/// nœud NUMA et classe d'efficacité ; aucun processeur garé ni réservé.
+fn cpu_set_info(caps: &Caps) -> Vec<u8> {
+    let cores = cores(caps);
+    let nodes = nodes(caps);
+    let caches = caches();
+    let last_level = caches.iter().map(|c| c.level).max().unwrap_or(0);
+    let llc: Vec<u64> = caches
+        .iter()
+        .filter(|c| c.level == last_level && c.kind != 1)
+        .map(|c| c.mask)
+        .collect();
+    let mut out = Vec::new();
+    for i in 0..logical().len() {
+        let bit = 1u64 << i;
+        let core = cores.iter().position(|(m, _)| m & bit != 0).unwrap_or(0);
+        let class = cores.get(core).map_or(0, |(_, c)| *c);
+        let node = nodes
+            .iter()
+            .find(|(_, m)| m & bit != 0)
+            .map_or(0, |(n, _)| *n);
+        let cache = llc.iter().position(|m| m & bit != 0).unwrap_or(0);
+        put(&mut out, 32u32); // Size
+        put(&mut out, 0u32); // CpuSetInformation
+        put(&mut out, 0x100u32 + i as u32); // Id
+        put(&mut out, 0u16); // Group
+        out.push(i as u8); // LogicalProcessorIndex
+        out.push(core.min(255) as u8); // CoreIndex
+        out.push(cache.min(255) as u8); // LastLevelCacheIndex
+        out.push(node.min(255) as u8); // NumaNodeIndex
+        out.push(class); // EfficiencyClass
+        out.push(0); // AllFlags
+        put(&mut out, 0u32); // Reserved / SchedulingClass
+        put(&mut out, 0u64); // AllocationTag
+    }
+    out
+}
+
+/// GetSystemCpuSetInformation (Thunderbird, Firefox : #404). Les
+/// ensembles du système sont les mêmes pour tout processus ; `process`
+/// et `flags` (réservé, 0) ne changent rien à la réponse.
+pub unsafe extern "win64" fn get_system_cpu_set_information(
+    info: *mut u8,
+    len: u32,
+    returned: *mut u32,
+    _process: usize,
+    flags: u32,
+) -> i32 {
+    if returned.is_null() || flags != 0 {
+        set_last_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    let data = cpu_set_info(caps());
+    *returned = data.len() as u32;
+    if info.is_null() || (len as usize) < data.len() {
+        set_last_error(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    std::ptr::copy_nonoverlapping(data.as_ptr(), info, data.len());
+    1
+}
+
 // --- NUMA ----------------------------------------------------------------------
 
 pub unsafe extern "win64" fn get_numa_highest_node_number(out: *mut u32) -> i32 {
@@ -844,6 +922,7 @@ pub fn exports() -> crate::dlls::Exports {
         "SetProcessPriorityBoost" => fn set_process_priority_boost,
         "GetLogicalProcessorInformation" => fn get_logical_processor_information,
         "GetLogicalProcessorInformationEx" => fn get_logical_processor_information_ex,
+        "GetSystemCpuSetInformation" => fn get_system_cpu_set_information,
         "GetNumaHighestNodeNumber" => fn get_numa_highest_node_number,
         "GetNumaNodeProcessorMask" => fn get_numa_node_processor_mask,
         "GetNumaNodeProcessorMaskEx" => fn get_numa_node_processor_mask_ex,
@@ -855,6 +934,44 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #404 : un enregistrement de 32 octets par processeur logique,
+    /// taille demandée d'abord, ERROR_INSUFFICIENT_BUFFER si trop court.
+    #[test]
+    fn ensembles_de_processeurs_du_systeme() {
+        let n = logical().len();
+        let mut need = 0u32;
+        unsafe {
+            assert_eq!(
+                get_system_cpu_set_information(std::ptr::null_mut(), 0, &mut need, 0, 0),
+                0
+            );
+            assert_eq!(need as usize, 32 * n);
+            let mut buf = vec![0u8; need as usize];
+            let mut got = 0u32;
+            assert_eq!(
+                get_system_cpu_set_information(buf.as_mut_ptr(), need, &mut got, usize::MAX, 0),
+                1
+            );
+            assert_eq!(got, need);
+            for i in 0..n {
+                let e = &buf[32 * i..32 * (i + 1)];
+                assert_eq!(u32::from_le_bytes(e[0..4].try_into().unwrap()), 32, "Size");
+                assert_eq!(u32::from_le_bytes(e[4..8].try_into().unwrap()), 0, "Type");
+                assert_eq!(
+                    u32::from_le_bytes(e[8..12].try_into().unwrap()),
+                    0x100 + i as u32,
+                    "Id"
+                );
+                assert_eq!(e[14] as usize, i, "LogicalProcessorIndex");
+                assert_eq!(e[19], 0, "aucun drapeau");
+            }
+            assert_eq!(
+                get_system_cpu_set_information(buf.as_mut_ptr(), need, &mut got, 0, 1),
+                0
+            );
+        }
+    }
 
     #[test]
     fn masques_et_affinite_du_thread_courant() {

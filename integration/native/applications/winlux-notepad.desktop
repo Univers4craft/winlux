@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Bloc-notes
+Name[en]=Notepad
+Name[es]=Bloc de notas
+Name[de]=Editor
+Comment=Lire et modifier des fichiers texte
+Comment[en]=Read and edit text files
+Comment[es]=Leer y editar archivos de texto
+Comment[de]=Textdateien lesen und bearbeiten
+Keywords=texte;text;éditeur;editor;notes;txt;
+Exec=/usr/bin/winlux-shell-app notepad %f
+Icon=accessories-text-editor
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;application/x-zerosize;text/x-log;text/markdown;text/x-python;text/x-shellscript;application/x-shellscript;text/x-csrc;text/x-chdr;text/x-c++src;application/json;application/toml;text/x-ini;
