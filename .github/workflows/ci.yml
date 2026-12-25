@@ -429,6 +429,8 @@ jobs:
       - name: Vérifier qu'une coupure après l'installation n'abîme plus les comptes (écran noir)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-accounts-repair|')
         run: python3 -B scripts/test-accounts-repair.py
+      - name: Check that a failed desktop shows the rescue screen, never a password-less root shell
+        run: python3 -B scripts/test-init-no-root-shell.py
       - name: Paramètres › Comptes, boîte de suppression d'un compte (#867)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-account-remove-dialog|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-account-remove-dialog.py

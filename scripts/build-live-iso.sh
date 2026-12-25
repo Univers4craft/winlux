@@ -695,6 +695,32 @@ run_request() {
 }
 /bin/busybox rm -f /run/winlux/boot-times /run/winlux/boot-recorded
 boot_mark init
+# Bureau ou démarrage en échec (#234) : jamais de shell root sans mot de passe
+# sur /dev/console (le port série quand console=ttyS0 vient en dernier). Le
+# shell de dépannage ne s'ouvre qu'avec winlux.debug=1 ajouté à la main dans
+# GRUB, et dans les démarrages d'essai de la CI. Sinon l'écran de secours dit
+# quoi faire (Redémarrer, Éteindre) au lieu d'un écran figé, et s'il n'y a pas
+# d'écran graphique, un message reste sur la console.
+failure_stop() {
+    if /bin/busybox grep -qwE 'winlux\.(debug|smoke|native-smoke)=1' /proc/cmdline; then
+        /bin/sh
+        return
+    fi
+    while :; do
+        if test -x /usr/bin/winlux-rescue-screen && test -n "${xorg_pid:-}" && \
+            /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
+            # En arrière-plan puis wait : un signal à l'init (Redémarrer,
+            # Éteindre) n'est traité qu'après la commande au premier plan, et
+            # l'écran de secours reste ouvert pendant l'arrêt.
+            DISPLAY=:0 /usr/bin/winlux-rescue-screen "$@" >>/run/winlux/rescue-screen.log 2>&1 &
+            wait $! || { /bin/busybox sleep 5 & wait $!; }
+        else
+            echo 'Winlux ne peut pas continuer. Redémarrez ; si cela revient, choisissez « Winlux secours » dans le menu de démarrage.'
+            /bin/busybox sleep 3600 &
+            wait $!
+        fi
+    done </dev/null
+}
 # « Redémarrer sur le menu de secours » (Paramètres > Récupération) ne vaut
 # que pour un démarrage, même si l'on a choisi le bureau dans le menu GRUB.
 /bin/busybox rm -f /boot/winlux-next-recovery 2>/dev/null || true
@@ -803,7 +829,7 @@ while ! (umask 022; /usr/bin/winlux-update --boot) >/run/winlux/boot-update.log 
         /bin/busybox sync
         /bin/busybox poweroff -f
     fi
-    /bin/sh
+    failure_stop /run/winlux/boot-update.log
 done
 boot_mark recovery
 # Anciennes copies de nos règles udev dans /etc (installations d'avant #396) :
@@ -1477,8 +1503,7 @@ Journal : /run/winlux/xorg-secours" ;;
         # remplacée par la précédente, puis la machine redémarre.
         /usr/bin/winlux-update --boot-failed >>/run/winlux/boot-update.log 2>&1 || true
         # Sinon un écran lisible dit quoi faire, au lieu d'un écran noir.
-        test -x /usr/bin/winlux-rescue-screen && /usr/bin/winlux-rescue-screen >/run/winlux/rescue-screen.log 2>&1
-        /bin/sh
+        failure_stop
     fi
     boot_mark session
     # Bureau ouvert et stable pendant une minute : la mise à jour est validée.
@@ -1686,7 +1711,7 @@ Journal : /run/winlux/xorg-secours" ;;
         wait "$desktop_pid" 2>/dev/null || true
         /bin/busybox sleep 1
     done
-    /bin/sh
+    failure_stop
 fi
 
 echo "Winlux live test: headless PE suite"
