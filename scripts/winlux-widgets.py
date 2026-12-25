@@ -421,61 +421,11 @@ def temperature(value, units):
     return "–" if value is None else f"{value}°" + ("F" if units == "f" else "")
 
 
-# ── Bouton de la barre des tâches (greffon genmon n° 11) ────────────────────
-
-PLUGIN = 11
-
-
-def _xfconf(*args):
-    try:
-        result = subprocess.run(["xfconf-query", "-c", "xfce4-panel", *args], capture_output=True, text=True, timeout=5)
-        return result.stdout if result.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def panel_ids():
-    output = _xfconf("-p", "/panels/panel-1/plugin-ids") or ""
-    return [int(line) for line in output.splitlines() if line.strip().isdigit()]
-
-
-def ids_with_button(ids, centered):
-    """Windows 11 : à gauche de la barre centrée, à droite de la barre à gauche."""
-    ids = [value for value in ids if value != PLUGIN]
-    if 44 in ids:  # barre flottante (#889) : au début de la capsule, après la réserve du coin gauche
-        at = ids.index(44) + 1
-        return ids[:at] + [PLUGIN] + ids[at:]
-    if centered:
-        return [PLUGIN] + ids
-    tray = next((index for index, value in enumerate(ids) if value in (10, 4)), len(ids))
-    return ids[:tray] + [PLUGIN] + ids[tray:]
-
+# ── Bouton de la barre des tâches ───────────────────────────────────────────
 
 def set_button(enabled):
-    """Ajoute ou retire le bouton dans la barre en cours (xfconf)."""
-    if not shutil.which("xfconf-query"):
-        return False
-    ids = panel_ids()
-    if not ids:
-        return False
-    if enabled:
-        for prop, kind, value in (("", "string", "genmon"), ("/command", "string", "/usr/bin/winlux-widgets --tray"),
-                                  ("/use-label", "bool", "false"), ("/text", "string", ""),
-                                  ("/update-period", "int", "600000"), ("/font", "string", "DejaVu Sans 10")):
-            path = f"/plugins/plugin-{PLUGIN}{prop}"
-            if _xfconf("-p", path, "-s", value) is None:
-                _xfconf("-p", path, "-n", "-t", kind, "-s", value)
-        centered = (_xfconf("-p", "/plugins/plugin-3/expand") or "true").strip() != "false"
-        wanted = ids_with_button(ids, centered)
-    else:
-        wanted = [value for value in ids if value != PLUGIN]
-    if wanted != ids:
-        args = ["-p", "/panels/panel-1/plugin-ids", "-a"]
-        for value in wanted:
-            args += ["-t", "int", "-s", str(value)]
-        _xfconf(*args)
-    if not enabled:
-        _xfconf("-p", f"/plugins/plugin-{PLUGIN}", "-r", "-R")
+    """La barre de Winlux (#799) lit « button » dans widgets.json et suit le
+    fichier : rien à écrire de plus. Gardé pour les appels existants."""
     return True
 
 

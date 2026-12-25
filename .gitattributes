@@ -1,0 +1,5 @@
+# Suivi.md : chaque PR ajoute sa ligne au même endroit ; union pour garder les deux
+# côtés sans conflit (fusion locale et vérification de Forgejo).
+Suivi.md merge=union
+TODO.md merge=union
+TRACKING.md merge=union

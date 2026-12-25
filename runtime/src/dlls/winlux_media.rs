@@ -1142,6 +1142,8 @@ pub const CONTROL_VOLUME: u32 = 2;
 struct Session {
     shared: Arc<Shared>,
     start_ms: u64,
+    /// Durée sondée du fichier (0 si inconnue).
+    duration_ms: u64,
     speed_pct: u32,
     size: (u32, u32),
     supervisor: Option<std::thread::JoinHandle<()>>,
@@ -1164,7 +1166,13 @@ impl Session {
         } else {
             out_us / 1000
         };
-        let pos = self.start_ms + played * self.speed_pct as u64 / 100;
+        let mut pos = self.start_ms + played * self.speed_pct as u64 / 100;
+        // Lecture allée jusqu'au bout : la fin du fichier. Avec -copyts et
+        // deux sorties, le dernier out_time_us de ffmpeg 6.1 reste en deçà
+        // (497 ms pour 1 s jouée, #482).
+        if status == 2 && self.duration_ms > pos {
+            pos = self.duration_ms;
+        }
         PlaybackState {
             position_ms: pos.min(u32::MAX as u64) as u32,
             status,
@@ -1568,6 +1576,7 @@ fn open_session(path: &Path, o: &OpenOptions, sub_path: Option<PathBuf>) -> Opti
     Some(Session {
         shared,
         start_ms: o.start_ms as u64,
+        duration_ms: info.duration_ms,
         speed_pct: plan.speed_pct,
         size: size.unwrap_or((0, 0)),
         supervisor: Some(supervisor),
@@ -2406,22 +2415,44 @@ format.tags.title="Film"
                 "-hide_banner",
                 "-loglevel",
                 "error",
+                "-nostats",
+                "-progress",
+                "pipe:1",
+                "-stats_period",
+                "0.1",
                 "-re",
                 "-f",
                 "lavfi",
                 "-i",
             ])
-            .arg("sine=frequency=440:duration=2")
+            .arg("sine=frequency=440:duration=4")
             .args(["-af", "volume@vol=1.00", "-y"])
             .arg(&out)
             .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .expect("ffmpeg");
-        std::thread::sleep(std::time::Duration::from_millis(700));
+        // La commande part quand ffmpeg a produit une demi-seconde de son
+        // (son rapport -progress), pas après un délai fixe : sous la charge
+        // de la suite, elle arrivait trop tard ou trop tôt (#1066).
+        use std::io::BufRead;
+        let mut progress = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        while progress.read_line(&mut line).unwrap_or(0) > 0 {
+            let played = line
+                .trim()
+                .strip_prefix("out_time_us=")
+                .and_then(|v| v.parse::<u64>().ok());
+            if played.is_some_and(|us| us >= 500_000) {
+                break;
+            }
+            line.clear();
+        }
         let mut stdin = child.stdin.take().unwrap();
         stdin.write_all(volume_command(10).as_bytes()).unwrap();
         stdin.flush().unwrap();
+        let _ = std::io::copy(&mut progress, &mut std::io::sink());
         assert!(child.wait().unwrap().success());
         let wav = std::fs::read(&out).unwrap();
         let _ = std::fs::remove_file(&out);
@@ -2436,7 +2467,7 @@ format.tags.title="Film"
                 .max()
                 .unwrap()
         };
-        let (before, after) = (peak(44_100 / 5), peak(44_100 * 3 / 2));
+        let (before, after) = (peak(44_100 / 5), peak(44_100 * 3));
         assert!(
             after * 5 < before,
             "volume non appliqué en direct : {before} puis {after}"
