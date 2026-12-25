@@ -32,8 +32,8 @@
 //!
 //! Variables pour les tests : `WINLUX_FOND_ANIME_ETOILES` (fichier des
 //! étoiles), `WINLUX_FOND_ANIME_POWER` (dossier remplaçant
-//! /sys/class/power_supply), `WINLUX_FOND_ANIME_XFCONF` (sortie de
-//! `xfconf-query -c xfce4-desktop -l -v` lue dans un fichier).
+//! /sys/class/power_supply). Le fond affiché vient de
+//! `$XDG_CONFIG_HOME/winlux/wallpaper.json` (voir `desktop_wallpapers`).
 
 use std::collections::HashSet;
 use std::os::fd::AsRawFd;
@@ -73,14 +73,18 @@ const LEVELS: u8 = 6;
 
 // ── Réglage ────────────────────────────────────────────────────────────────
 
-fn config_path() -> PathBuf {
+fn config_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
         });
-    base.join("winlux").join("fond-anime.conf")
+    base.join("winlux")
+}
+
+fn config_path() -> PathBuf {
+    config_dir().join("fond-anime.conf")
 }
 
 fn enabled() -> bool {
@@ -157,16 +161,100 @@ fn load_stars() -> Vec<Star> {
     stars
 }
 
-fn xfconf_desktop() -> String {
-    if let Ok(path) = std::env::var("WINLUX_FOND_ANIME_XFCONF") {
-        return std::fs::read_to_string(path).unwrap_or_default();
+/// Fonds du bureau, au format lu par `wallpaper_of` (une ligne
+/// « /backdrop/screen0/monitor<sortie>/workspace0/last-image <chemin> »).
+/// Source : `~/.config/winlux/wallpaper.json`, écrit par Personnalisation et
+/// lu par le bureau de Winlux : `{"default": chemin, "outputs": {sortie:
+/// chemin}}`. Un fond par écran, le même sur tous les bureaux virtuels ;
+/// sans réglage, le fond Aurore livré.
+fn desktop_wallpapers() -> String {
+    let text = std::fs::read_to_string(config_dir().join("wallpaper.json")).unwrap_or_default();
+    let fields = json_strings(&text);
+    let fallback = fields
+        .iter()
+        .find(|(k, _)| k == "default")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| DEFAULT_WALLPAPER.to_string());
+    // Le fond commun d'abord : c'est lui que `wallpaper_of` garde pour un
+    // écran sans fond à lui.
+    let mut listing = format!(
+        "/backdrop/single-workspace-mode true\n/backdrop/screen0/monitor*/workspace0/last-image {fallback}\n"
+    );
+    for (key, value) in &fields {
+        if let Some(output) = key.strip_prefix("outputs.") {
+            listing +=
+                &format!("/backdrop/screen0/monitor{output}/workspace0/last-image {value}\n");
+        }
     }
-    Command::new("xfconf-query")
-        .args(["-c", "xfce4-desktop", "-l", "-v"])
-        .stderr(Stdio::null())
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default()
+    listing
+}
+
+const DEFAULT_WALLPAPER: &str = "/usr/share/winlux/wallpapers/winlux-prisme-aurore.png";
+
+/// Chaînes d'un objet JSON à deux niveaux au plus (`clé` ou `parent.clé`) :
+/// assez pour wallpaper.json, sans dépendance de plus.
+fn json_strings(text: &str) -> Vec<(String, String)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut path: Vec<String> = Vec::new();
+    let mut key: Option<String> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '"' => {
+                let mut value = String::new();
+                i += 1;
+                while i < chars.len() && chars[i] != '"' {
+                    if chars[i] == '\\' && i + 1 < chars.len() {
+                        i += 1;
+                        match chars[i] {
+                            'n' => value.push('\n'),
+                            't' => value.push('\t'),
+                            'u' if i + 4 < chars.len() => {
+                                let hex: String = chars[i + 1..i + 5].iter().collect();
+                                if let Some(c) =
+                                    u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+                                {
+                                    value.push(c);
+                                }
+                                i += 4;
+                            }
+                            other => value.push(other),
+                        }
+                    } else {
+                        value.push(chars[i]);
+                    }
+                    i += 1;
+                }
+                // Clé si suivie de « : », valeur sinon.
+                let mut j = i + 1;
+                while j < chars.len() && chars[j].is_whitespace() {
+                    j += 1;
+                }
+                if j < chars.len() && chars[j] == ':' {
+                    key = Some(value);
+                } else if let Some(k) = key.take() {
+                    let mut full = path.clone();
+                    full.push(k);
+                    out.push((full.join("."), value));
+                }
+            }
+            '{' => {
+                if let Some(k) = key.take() {
+                    path.push(k);
+                } else if i > 0 || !path.is_empty() {
+                    path.push(String::new());
+                }
+            }
+            '}' => {
+                path.pop();
+            }
+            ',' => key = None,
+            _ => {}
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Empreinte de l'image Aurore sombre : (x, y relatifs, r, g, b) moyens,
@@ -804,7 +892,7 @@ impl Anim {
     /// Écrans et fonds affichés. `false` : plus rien à animer.
     fn refresh_layout(&mut self) -> bool {
         self.monitors = monitors(&self.conn, self.root, &self.screen);
-        let listing = xfconf_desktop();
+        let listing = desktop_wallpapers();
         let desktop = self.current_desktop();
         self.aurora = self
             .monitors
@@ -1196,7 +1284,7 @@ impl Anim {
             }
             Event::PropertyNotify(e) if e.window == self.root => {
                 if e.atom == a.root_pixmap || e.atom == a.current_desktop {
-                    // Fond changé (xfdesktop repose sa pixmap) ou autre bureau virtuel.
+                    // Fond changé (pixmap du bureau reposée) ou autre bureau virtuel.
                     self.blank();
                     if !self.refresh_layout() {
                         return Verdict::Quit("fond changé");
@@ -1398,7 +1486,7 @@ fn probe() -> Probe {
     } else if owner(&conn, atoms.compositor) == x11rb::NONE {
         "sans-compositeur"
     } else {
-        let listing = xfconf_desktop();
+        let listing = desktop_wallpapers();
         let desktop = prop32(&conn, root.root, atoms.current_desktop)
             .first()
             .copied()
@@ -1614,11 +1702,24 @@ mod tests {
             wallpaper_of(&l2, "eDP-1", 1).as_deref(),
             Some("/a/photo.jpg")
         );
-        // Écran inconnu d'xfconf : le premier fond du bureau.
+        // Écran sans fond à lui : le premier fond du bureau.
         assert_eq!(
             wallpaper_of(l, "screen", 0).as_deref(),
             Some("/a/winlux-prisme-aurore.png")
         );
+    }
+
+    #[test]
+    fn fonds_de_wallpaper_json() {
+        let f = json_strings(
+            r#"{"default": "/a/photo.jpg", "outputs": {"eDP-1": "/a/winlux-prisme-aurore.png", "HDMI-1": "/a/\u00e9t\u00e9.png"}}"#,
+        );
+        assert_eq!(f[0], ("default".into(), "/a/photo.jpg".into()));
+        assert_eq!(
+            f[1],
+            ("outputs.eDP-1".into(), "/a/winlux-prisme-aurore.png".into())
+        );
+        assert_eq!(f[2], ("outputs.HDMI-1".into(), "/a/été.png".into()));
     }
 
     #[test]

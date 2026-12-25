@@ -1238,15 +1238,43 @@ def have(command):
     return shutil.which(command) is not None
 
 
-# Icônes spéciales du bureau (xfdesktop) : clé, libellé, présence par défaut.
+# Icônes spéciales du bureau : clé, libellé, présence par défaut. Le bureau de
+# Winlux (#799) les lit dans ~/.config/winlux/desktop.json (« icons ») et suit
+# le fichier.
 DESKTOP_ICONS = [("trash", "Corbeille"), ("filesystem", "Ce PC (système de fichiers)"),
                  ("home", "Dossier de l’utilisateur"), ("removable", "Lecteurs amovibles et réseau")]
 DESKTOP_ICON_DEFAULTS = {"trash": True, "filesystem": False, "home": False, "removable": False}
 
 
+DESKTOP_STORE = HOME / ".config/winlux/desktop.json"
+
+
+def _desktop_store():
+    try:
+        data = json.loads(DESKTOP_STORE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def desktop_icon_shown(key):
-    value = xfconf_get("xfce4-desktop", f"/desktop-icons/file-icons/show-{key}")
-    return DESKTOP_ICON_DEFAULTS[key] if value is None else value == "true"
+    value = (_desktop_store().get("icons") or {}).get(key)
+    return DESKTOP_ICON_DEFAULTS[key] if not isinstance(value, bool) else value
+
+
+def desktop_icon_set(key, shown):
+    data = _desktop_store()
+    icons = data.get("icons") if isinstance(data.get("icons"), dict) else {}
+    icons[key] = bool(shown)
+    data["icons"] = icons
+    try:
+        DESKTOP_STORE.parent.mkdir(parents=True, exist_ok=True)
+        temporary = DESKTOP_STORE.with_name(DESKTOP_STORE.name + f".{os.getpid()}")
+        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(DESKTOP_STORE)
+        return True
+    except OSError:
+        return False
 
 
 def ambiance_tool():
@@ -1339,18 +1367,14 @@ def xfconf_get(channel, prop):
         # Réglages XSETTINGS du compte : winlux-xsettings (xsettingsd).
         result = run(["winlux-xsettings", "get", prop], timeout=5) if have("winlux-xsettings") else None
         return result.stdout.strip() if result else None
-    result = run(["xfconf-query", "-c", channel, "-p", prop], timeout=2) if have("xfconf-query") else None
-    return result.stdout.strip() if result else None
+    return None
 
 
 def xfconf_set(channel, prop, kind, value):
     if channel == "xsettings":
         if not have("winlux-xsettings"): return False
         return run(["winlux-xsettings", "set", prop, kind, str(value)], timeout=10) is not None
-    if not have("xfconf-query"): return False
-    args = ["xfconf-query", "-c", channel, "-p", prop]
-    create = [] if run(args, timeout=2) else ["-n", "-t", kind]
-    return run(args + create + ["-s", str(value)], timeout=2) is not None
+    return False
 
 
 OPENBOX_NS = "http://openbox.org/3.4/rc"
@@ -1647,14 +1671,21 @@ def screen_height():
 
 
 def desktop_wallpaper():
-    """Fond affiché par le bureau (xfdesktop, premier écran) : celui d'un
-    compte neuf, que appearance.json ne nomme pas tant qu'on n'a pas choisi
-    de fond ; la page annonçait alors « Couleur unie » (#101)."""
-    listing = run(["xfconf-query", "-c", "xfce4-desktop", "-l"], timeout=2) if have("xfconf-query") else None
-    for prop in sorted(listing.stdout.split() if listing else []):
-        if prop.startswith("/backdrop/") and prop.endswith("/last-image"):
-            value = xfconf_get("xfce4-desktop", prop)
-            if value and Path(value).is_file(): return value
+    """Fond affiché par le bureau de Winlux : celui de wallpaper.json (commun,
+    puis premier écran), que le bureau lit (#799). Un compte neuf n'en a pas :
+    appearance.json ne nomme pas non plus le fond tant qu'on n'en a pas
+    choisi, et la page annonçait alors « Couleur unie » (#101) ; c'est alors
+    le fond par défaut du bureau."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "winlux/wallpaper.json"
+    try: stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError): stored = {}
+    outputs = stored.get("outputs") if isinstance(stored, dict) and isinstance(stored.get("outputs"), dict) else {}
+    candidates = [stored.get("default") if isinstance(stored, dict) else None] + [outputs[k] for k in sorted(outputs)]
+    for value in candidates:
+        if isinstance(value, str) and Path(value).is_file(): return value
+    share = Path(os.environ.get("WINLUX_SHARE", "/usr/share/winlux"))
+    for candidate in (share / "wallpapers/winlux-prisme-aurore.png", share / "wallpapers/winlux-prisme-nuit.png"):
+        if candidate.is_file(): return str(candidate)
     return ""
 
 
@@ -2580,7 +2611,7 @@ class ExtraPages:
                    _t("Barre verticale : toujours classique. « Centré » place ses boutons au milieu de la hauteur, « À gauche » en haut.") if vertical else None)
         sizes = [("32", _t("Petite")), ("40", _t("Moyenne")), ("48", _t("Grande")), ("56", _t("Très grande"))]
         # Barre verticale : largeur fixe (76 px), la taille choisie va aux icônes.
-        size = prefs.get("panel-size", "40") if vertical else xfconf_get("xfce4-panel", "/panels/panel-1/size") or prefs.get("panel-size", "40")
+        size = prefs.get("panel-size", "40")
         self.combo(box, _t("Taille"), sizes, size, lambda value: self.tool(["winlux-personalize", "panel-size", value]))
         style_hint = {"floating": _t("Flottante : la barre prend la largeur de ses boutons, coins arrondis, au centre ou à gauche selon l’alignement."),
                       "statusbar": _t("En haut : l’heure, l’état et les notifications ; en bas : Démarrer, la recherche et les fenêtres.")}
@@ -2610,22 +2641,16 @@ class ExtraPages:
             self.widget_settings()
         self.section(_t("Icônes du bureau"))
         box = self.card()
-        if have("xfconf-query"):
-            # Icônes du bureau d'XFCE : Windows 11 démarre avec la Corbeille seule.
-            for key, title in DESKTOP_ICONS:
-                self.switch(box, _t(title), desktop_icon_shown(key),
-                            lambda on, k=key: xfconf_set("xfce4-desktop", f"/desktop-icons/file-icons/show-{k}",
-                                                         "bool", str(on).lower()))
-        else:
-            self.actions(box, [(_t("Corbeille"), lambda: self.execute("desktop-icon-recycle")),
-                               (_t("Ce PC"), lambda: self.execute("desktop-icon-computer"))])
+        # Icônes du bureau : Windows 11 démarre avec la Corbeille seule.
+        for key, title in DESKTOP_ICONS:
+            self.switch(box, _t(title), desktop_icon_shown(key),
+                        lambda on, k=key: desktop_icon_set(k, on))
         self.actions(box, [(_t("Explorateur"), lambda: self.execute("desktop-icon-explorer")),
                            (_t("Documents"), lambda: self.execute("desktop-icon-documents"))])
         self.hint(_t("Les raccourcis ajoutés se retirent d’un clic droit. Un clic droit sur une application du menu Démarrer crée aussi son raccourci."), box)
         # Les icônes restent sur une grille : seul le rangement automatique
-        # est proposé (bureau de Winlux, #799 ; xfdesktop sur une ancienne image).
-        arrange = ["winlux-desktop-shell", "--arrange"] if have("winlux-desktop-shell") else \
-            ["xfdesktop", "--arrange"] if have("xfdesktop") else None
+        # est proposé (bureau de Winlux, #799).
+        arrange = ["winlux-desktop-shell", "--arrange"] if have("winlux-desktop-shell") else None
         if arrange:
             self.actions(box, [(_t("Réorganiser les icônes"), lambda: self.spawn(arrange))])
 

@@ -236,34 +236,6 @@ def write_gtk_theme(dark,css):
         if cleaned!=old: style.write_text(cleaned)
     return name
 
-COMPACT="/* Winlux compact panel */"
-END_COMPACT="/* End Winlux compact panel */"
-
-def compact_panel_css(size,path=None):
-    """Barre « Petite » (32 px, #58) : sans les marges verticales des boutons.
-
-    Le bloc « Winlux panel » de ~/.config/gtk-3.0/gtk.css donne 4 px de marge
-    et 4 px de retrait en haut et en bas à chaque bouton : à 32 px, il restait
-    16 px pour l'heure sur deux lignes et la cloche, et la date comme la
-    pastille des notifications étaient coupées. En barre flottante, la capsule
-    n'a que 23 px : les textes de la barre passent aussi à 8 points pour que
-    l'heure et la date y tiennent. Bloc ajouté à la fin du même
-    fichier (même priorité, déclaré après, il l'emporte) et retiré aux autres
-    tailles. Renvoie True si le fichier a changé : GTK ne relit pas ce
-    fichier, la barre doit être relancée."""
-    path=path or HOME/".config/gtk-3.0/gtk.css"
-    try: old=path.read_text(encoding="utf-8")
-    except FileNotFoundError: old=""
-    except (OSError,UnicodeDecodeError): return False
-    new=re.sub(r"\n?"+re.escape(COMPACT)+r".*?"+re.escape(END_COMPACT)+r"\n?","\n",old,flags=re.S).rstrip("\n")
-    if str(size)=="32":
-        new+=("\n" if new else "")+COMPACT+"\n.xfce4-panel button { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; } .xfce4-panel label { font-size: 8pt; }\n"+END_COMPACT
-    new=new+"\n" if new else ""
-    if new==old: return False
-    path.parent.mkdir(parents=True,exist_ok=True)
-    temp=path.with_suffix(".css.tmp");temp.write_text(new,encoding="utf-8");temp.replace(path)
-    return True
-
 def sync_system_theme(dark):
     """/etc/winlux/preferences.conf (THEME, lu par le bureau Win32) suit le thème réel."""
     tool=shutil.which("winlux-control")
@@ -293,9 +265,7 @@ def apply(kind,value):
             # Réglages XSETTINGS du compte : winlux-xsettings (xsettingsd).
             subprocess.run(["winlux-xsettings","set",prop,typ,value],check=True)
             return
-        args=["xfconf-query","-c",channel,"-p",prop]
-        exists=subprocess.run(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
-        subprocess.run(args+([] if exists else ["-n","-t",typ])+["-s",value],check=True)
+        raise ValueError(_t("Réglage inconnu"))
     if kind=="start-icon":
         folder=HOME/".local/share/winlux/start"
         folder.mkdir(parents=True,exist_ok=True)
@@ -308,13 +278,16 @@ def apply(kind,value):
             if image != Path(icon): shutil.copyfile(image,icon)
         launcher=folder/"winlux-start.desktop"
         launcher.write_text("[Desktop Entry]\nType=Application\nName=Démarrer\nExec=/usr/bin/winlux-start-menu\nIcon="+icon+"\nTerminal=false\n")
-        subprocess.run(["xfconf-query","-c","xfce4-panel","-p","/plugins/plugin-1/items",
-                        "-a","-t","string","-s",str(launcher)],check=True)
+        # La barre de Winlux (#799) relit ce lanceur d'elle-même.
     elif kind=="wallpaper":
-        props=subprocess.check_output(["xfconf-query","-c","xfce4-desktop","-l"],text=True).splitlines()
-        targets=[p for p in props if p.endswith("/last-image")]
-        if not targets: raise ValueError(_t("Le service de fond d’écran n’est pas initialisé"))
-        for prop in targets: query("xfce4-desktop",prop,value,"string")
+        # Fond de tous les écrans (#799) : wallpaper.json, lu par le bureau
+        # de Winlux (rechargé dès que le fichier change) et par le fond animé.
+        if not Path(value).is_file(): raise ValueError(_t("Image introuvable"))
+        wallpapers=HOME/".config/winlux/wallpaper.json"
+        wallpapers.parent.mkdir(parents=True,exist_ok=True)
+        temporary=wallpapers.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"default":str(Path(value).resolve()),"outputs":{}},ensure_ascii=False))
+        temporary.replace(wallpapers)
         # Fond Aurore animé (#3079) : repris en revenant à Aurore, arrêté
         # sur un autre fond ; rien n'est lancé s'il est désactivé.
         if shutil.which("winlux-fond-anime"):
@@ -350,19 +323,8 @@ def apply(kind,value):
             print(_t("Préférence appliquée."))
             return
     elif kind=="panel-size":
-        if taskbar_preferences()["POSITION"] in ("bottom","top"):
-            query("xfce4-panel","/panels/panel-1/size",value,"uint")
-        else:
-            # Barre verticale (#110) : largeur fixe, la taille va aux icônes.
-            query("xfce4-panel","/panels/panel-1/icon-size",str(VERTICAL_ICONS[value]),"uint")
-        # Barre flottante : le panneau 2 (état, heure) garde la même hauteur.
-        try:
-            panels=subprocess.run(["xfconf-query","-c","xfce4-panel","-p","/panels"],capture_output=True,text=True,timeout=5).stdout
-            if "2" in [line.strip() for line in panels.splitlines()]: query("xfce4-panel","/panels/panel-2/size",value,"uint")
-        except (OSError,subprocess.SubprocessError): pass
-        if compact_panel_css(value):
-            try: subprocess.Popen(["xfce4-panel","-r"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-            except OSError: pass
+        # La barre de Winlux (#799) lit panel-size dans appearance.json,
+        # écrit plus bas, et suit le fichier.
         # Menu Windows + X posé juste au-dessus de la barre redimensionnée.
         try: subprocess.run(["winlux-run","place-menu","",value],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
         except (OSError,subprocess.SubprocessError): pass
