@@ -1155,6 +1155,10 @@ pub(crate) const SYSTEM_FOLDERS: &[&str] = &[
     "Program Files (x86)",
     "ProgramData",
     "ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
+    // Dossier temporaire du système (%SystemRoot%\TEMP), celui que donnent
+    // TMP et TEMP de HKLM\…\Session Manager\Environment : un installeur
+    // « tous utilisateurs » (OneDriveSetup.exe) y crée sa charge utile (#2986).
+    "Windows\\Temp",
 ];
 
 pub fn ensure_system_folders() {

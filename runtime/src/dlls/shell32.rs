@@ -741,9 +741,19 @@ pub extern "win64" fn init_network_address_control() -> i32 {
     1
 }
 
+/// SHLoadNonloadedIconOverlayIdentifiers : Learn, « signals the Shell » de
+/// recharger au prochain besoin les gestionnaires de superposition d'icônes.
+/// L'Explorateur Winlux ne charge pas de gestionnaire COM de superposition :
+/// rien à recharger, S_OK. OneDriveSetup.exe l'appelle après avoir inscrit
+/// les siens et s'arrête sans elle (#3465).
+pub extern "win64" fn sh_load_nonloaded_icon_overlay_identifiers() -> i32 {
+    0
+}
+
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "InitNetworkAddressControl"=>fn init_network_address_control,
+        "SHLoadNonloadedIconOverlayIdentifiers"=>fn sh_load_nonloaded_icon_overlay_identifiers,
         "SHAddToRecentDocs"=>fn sh_add_to_recent_docs,
         "CommandLineToArgvW"=>fn command_line_to_argv_w,
         "ShellExecuteA"=>fn shell_execute_a,"ShellExecuteW"=>fn shell_execute_w,
