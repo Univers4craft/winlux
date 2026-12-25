@@ -1347,7 +1347,8 @@ def read_system():
     except (OSError, StopIteration, ValueError):
         pass
     try:
-        status = dict(line.split("=", 1) for line in Path("/run/winlux/control.txt").read_text().splitlines()
+        status = dict(line.split("=", 1) for line in Path(f"/run/winlux/control-{os.getuid()}/control.txt" if os.getuid()
+                                             else "/run/winlux/control.txt").read_text().splitlines()
                       if "=" in line)
         for key, label in (("gpu", "Carte graphique"), ("display_mode", "Écran"), ("virtual_machine", "Machine virtuelle")):
             if status.get(key):

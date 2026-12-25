@@ -1929,10 +1929,17 @@ unsafe extern "win64" fn WindowsSubstring(h: usize, start: u32, out: *mut usize)
 /// Automation) se rabat sur l'API Win32.
 unsafe extern "win64" fn RoGetActivationFactory(class: usize, iid: usize, out: *mut usize) -> i32 {
     let name = String::from_utf16_lossy(hstring_slice(class));
+    if super::xaml::trace_on() {
+        eprintln!("winlux[xaml] RoGetActivationFactory « {name} »");
+    }
     // Fabriques inscrites par le programme (RoRegisterActivationFactories).
     if let Some(hr) =
         super::ole32_lot_c::registered_activation_factory(class, &name, iid as *const u8, out)
     {
+        return hr;
+    }
+    // Windows.UI.Xaml.* (Forgejo #46).
+    if let Some(hr) = super::xaml::activation_factory(&name, iid as *const u8, out) {
         return hr;
     }
     // Windows.System.Profile.WindowsIntegrityPolicy (#2217).
@@ -4484,9 +4491,13 @@ mod tests {
             }
             assert_eq!(WindowsIsStringEmpty(0), 1);
             assert_eq!(*WindowsGetStringRawBuffer(0, &mut n), 0);
+            // Chaîne neuve : `h` vient d'être libérée (Forgejo #720).
+            let mut h = 0usize;
+            assert_eq!(WindowsCreateString(a.as_ptr(), 6, &mut h), 0);
             let mut f = 1usize;
             assert_eq!(RoGetActivationFactory(h, 0, &mut f), REGDB_E_CLASSNOTREG);
             assert_eq!(f, 0);
+            assert_eq!(WindowsDeleteString(h), 0);
             // #2560 : RoActivateInstance active la classe demandée.
             let inconnue: Vec<u16> = "Pas.Une.Classe".encode_utf16().collect();
             let mut ih = 0usize;

@@ -114,6 +114,7 @@ _TR = {
     "Échec": ("Failed", "Error", "Fehlgeschlagen"),
     "Restaurée à la main": ("Restored by hand", "Restaurada manualmente", "Manuell wiederhergestellt"),
     "Restaurée automatiquement": ("Restored automatically", "Restaurada automáticamente", "Automatisch wiederhergestellt"),
+    "Abandonnée, à refaire": ("Dropped, to be done again", "Descartada, hay que repetirla", "Verworfen, erneut nötig"),
     "depuis {version}": ("from {version}", "desde {version}", "von {version}"),
     "le bureau n’a pas démarré": ("the desktop did not start", "el escritorio no arrancó", "der Desktop startete nicht"),
     "Nouveautés": ("What’s new", "Novedades", "Neuerungen"),
@@ -652,7 +653,8 @@ class UpdatePanel:
             self.label(_t("Aucune mise à jour enregistrée pour l’instant."), ("dim",), box)
             self.root.pack_start(box, False, False, 0)
         names = {"installed": ("Installée", "history-ok", "✔"), "failed": ("Échec", "history-error", "✖"),
-                 "restored": ("Restaurée à la main", "history-warn", "↺"), "auto-restored": ("Restaurée automatiquement", "history-warn", "↺")}
+                 "restored": ("Restaurée à la main", "history-warn", "↺"), "auto-restored": ("Restaurée automatiquement", "history-warn", "↺"),
+                 "stale": ("Abandonnée, à refaire", "history-warn", "↻")}
         for entry in entries:
             name, style, mark = names.get(entry["result"], (entry["result"], "dim", "•"))
             box = Gtk.Box(spacing=16)
@@ -824,7 +826,9 @@ def set_text(widget, text, button=False):
 def window_status(window):
     status = getattr(window, "status", None)
     if isinstance(status, dict) and status: return status
-    return keyvals(read(RUN / "control.txt"))
+    # Relevé du compte (#74), pas celui d'un autre compte connecté.
+    uid = os.getuid()
+    return keyvals(read(RUN / f"control-{uid}" / "control.txt" if uid else RUN / "control.txt"))
 
 
 def active_hours(state):

@@ -24,6 +24,12 @@ control_demand="/run/winlux/control-$uid/demande"
 if test "$uid" = 0; then control_demand=/run/winlux-control-demande; fi
 WINLUX_CONTROL_DEMAND=$control_demand
 export WINLUX_CONTROL_DEMAND
+# Relevé d'état du compte (#74) pour les programmes PE lancés sans
+# winlux-shell-app (visionneuse, lecteur ouverts depuis un fichier).
+if test "$uid" != 0; then
+    WINLUX_CONTROL_STATUS_PE="Z:\\run\\winlux\\control-$uid\\control.txt"
+    export WINLUX_CONTROL_STATUS_PE
+fi
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$uid}
 if ! mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || ! test -w "$XDG_RUNTIME_DIR"; then
     XDG_RUNTIME_DIR=$(mktemp -d "/tmp/winlux-runtime-$uid.XXXXXX")
@@ -311,7 +317,9 @@ if test "$primary" = 1 && test -x /usr/bin/winlux-control; then (
     if test -s /etc/winlux/cpu.conf; then /usr/bin/winlux-control cpu-restore >/dev/null 2>&1 || true; fi
     ) </dev/null >"$logs/session-settings.log" 2>&1 &
 fi
-if test "$primary" = 1 && test ! -f "$HOME/.config/winlux/welcome-complete" && test "${WINLUX_NO_WELCOME:-0}" != 1 && test -x /usr/bin/winlux-welcome; then
+# Bienvenue : à la première ouverture de CHAQUE compte, y compris un compte
+# ouvert par « Changer d'utilisateur » (#875) ; l'état est propre au compte.
+if test ! -f "$HOME/.config/winlux/welcome-complete" && test "${WINLUX_NO_WELCOME:-0}" != 1 && test -x /usr/bin/winlux-welcome; then
     # Bienvenue s'ouvre une fois le bureau dessiné : ouverte avant, sa
     # fenêtre restait parfois noire (cadre vide au centre de l'écran).
     (
@@ -428,27 +436,30 @@ wait_desktop() {
         done
     ) </dev/null >/dev/null 2>&1 &
     pids="$pids $!"
-    if test "$primary" = 1; then
-        # État publié pour les Paramètres (#3126) : un relevé à l'ouverture
-        # de session, puis seulement quand une fenêtre qui le lit le demande
-        # en touchant $WINLUX_CONTROL_DEMAND (Paramètres ouverts, bureau PE).
-        # Bureau immobile : aucun programme lancé hormis le sleep, et plus de
-        # « xrandr --query » qui resondait les écrans toutes les 3 s. Les
-        # actions de winlux-control refont leur propre relevé complet.
-        (
-            served="$control_demand-servie"
+    # État publié pour les Paramètres (#3126) : un relevé à l'ouverture
+    # de session, puis seulement quand une fenêtre qui le lit le demande
+    # en touchant $WINLUX_CONTROL_DEMAND (Paramètres ouverts, bureau PE).
+    # Bureau immobile : aucun programme lancé hormis le sleep, et plus de
+    # « xrandr --query » qui resondait les écrans toutes les 3 s. Les
+    # actions de winlux-control refont leur propre relevé complet.
+    # Chaque session publie le sien (#74), celle d'un compte ouvert par
+    # « Changer d'utilisateur » comprise : seul le premier compte en
+    # publiait un, que les fenêtres du second lisaient.
+    (
+        served="$control_demand-servie"
+        WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status >/dev/null 2>&1 || true
+        # Dossier du compte (créé par winlux-control) : jamais celui d'un autre.
+        if test "$uid" = 0 || test -O "${control_demand%/*}"; then : >"$served" 2>/dev/null || true; fi
+        while :; do
+            sleep 3
+            test "$control_demand" -nt "$served" || continue
+            test "$uid" = 0 || test -O "${control_demand%/*}" || continue
+            : >"$served" 2>/dev/null || true
             WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status >/dev/null 2>&1 || true
-            # Dossier du compte (créé par winlux-control) : jamais celui d'un autre.
-            if test "$uid" = 0 || test -O "${control_demand%/*}"; then : >"$served" 2>/dev/null || true; fi
-            while :; do
-                sleep 3
-                test "$control_demand" -nt "$served" || continue
-                test "$uid" = 0 || test -O "${control_demand%/*}" || continue
-                : >"$served" 2>/dev/null || true
-                WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status >/dev/null 2>&1 || true
-            done
-        ) </dev/null >/dev/null 2>&1 &
-        pids="$pids $!"
+        done
+    ) </dev/null >/dev/null 2>&1 &
+    pids="$pids $!"
+    if test "$primary" = 1; then
         # Écrans : branchement à chaud, capot et taille de la fenêtre VM.
         if test -x /usr/bin/winlux-display; then
             (
