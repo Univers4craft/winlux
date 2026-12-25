@@ -81,6 +81,13 @@ def palette(dark):
     """(fond, texte, surface) des fenêtres et de la barre de titre."""
     return ("#181b24","#ecedf5","#242a38") if dark else ("#f3f5fa","#202430","#ffffff")
 
+# Pictogrammes des boutons Réduire, Agrandir et Fermer en mode clair (#103) : ceux
+# du thème sont prévus pour une barre de titre sombre (#e5d7f3 sur blanc : 1,3:1).
+TITLE_BUTTONS_LIGHT={"window.active.button.unpressed.image.color":"#202430",
+                     "window.inactive.button.unpressed.image.color":"#6b6676",
+                     "window.active.button.disabled.image.color":"#a8a2b2",
+                     "window.inactive.button.disabled.image.color":"#c4bfcc"}
+
 def openbox_themerc(source,dark,accent):
     """Thème openbox du compte (Winlux-user) : couleurs du mode et de l'accent.
     Poignée basse (redimensionnement) et coins de la couleur de la barre de
@@ -93,6 +100,7 @@ def openbox_themerc(source,dark,accent):
                   "window.inactive.border.color":"#343b4b" if dark else "#c9cdd8",
                   "window.active.handle.bg.color":surface,"window.active.grip.bg.color":surface,
                   "window.inactive.handle.bg.color":bg,"window.inactive.grip.bg.color":bg}
+    if not dark: replacements.update(TITLE_BUTTONS_LIGHT)
     lines=[]
     for line in source.splitlines():
         key=line.split(":",1)[0]

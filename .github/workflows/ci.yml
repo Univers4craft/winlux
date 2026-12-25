@@ -381,6 +381,8 @@ jobs:
       - name: Vérifier l'envoi automatique des plantages (file, anonymisation, dédoublonnage)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-report-auto|')
         run: python3 -B scripts/test-report-auto.py
+      - name: Input devices only for the account on the screen
+        run: python3 -B scripts/test-input-seat.py
       - name: Crashes reported with their stack, by themselves
         run: python3 -B scripts/test-crash-stacks.py
       - name: Udev rules shipped where updates deliver them
@@ -427,6 +429,8 @@ jobs:
       - name: Vérifier qu'une coupure après l'installation n'abîme plus les comptes (écran noir)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-accounts-repair|')
         run: python3 -B scripts/test-accounts-repair.py
+      - name: Check that a failed desktop shows the rescue screen, never a password-less root shell
+        run: python3 -B scripts/test-init-no-root-shell.py
       - name: Paramètres › Comptes, boîte de suppression d'un compte (#867)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-account-remove-dialog|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-account-remove-dialog.py
@@ -1080,6 +1084,9 @@ jobs:
       - name: Paramètres Réseau, Comptes et Personnalisation refaits (carte de connexion, compte ouvert, aperçu du bureau)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-settings-redesign|')
         run: xvfb-run -a /usr/bin/python3 -B scripts/test-settings-redesign.py
+
+      - name: Mode clair, boutons de la barre de titre lisibles
+        run: /usr/bin/python3 -B scripts/test-titre-boutons-clair.py
 
       - name: Bulle de notification en bas à droite au-dessus de la barre (icône, nom, clic, croix)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-notification-toast|')

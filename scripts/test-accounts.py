@@ -53,7 +53,8 @@ check(listed.returncode == 0 and listed.stdout.splitlines() == ["alice:admin:Ali
 result = accounts("add", "chloe", "admin", "Chloé Durand", stdin="Secret-1\n")
 check(result.returncode == 0, f"ajout refusé : {result.stderr}")
 text = log.read_text()
-check("useradd -m -s /bin/bash -c Chloé Durand -G audio,video,sudo chloe" in text, f"useradd : {text}")
+# Ni audio ni video (#336) : le siège donne le son au compte à l'écran.
+check("useradd -m -s /bin/bash -c Chloé Durand -G sudo chloe" in text, f"useradd : {text}")
 check("chpasswd <mot de passe>" in text and "Secret-1" not in text, "mot de passe passé par l'entrée standard, jamais noté")
 check("chloe:root:shadow" in (root / "etc/winlux/users.conf").read_text(), "users.conf suit le nouveau compte")
 check(oct((root / "etc/winlux/users.conf").stat().st_mode)[-3:] == "644", "users.conf lisible par l'écran de verrouillage")

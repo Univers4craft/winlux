@@ -135,11 +135,12 @@ chmod 755 "$stage/usr/bin/winlux-prime-run"
 # Historique des fichiers, sessions multi-utilisateur, bureau à distance
 cp "$root/scripts/winlux-backup.sh" "$stage/usr/bin/winlux-backup"
 cp "$root/scripts/winlux-sessions.sh" "$stage/usr/bin/winlux-sessions"
+cp "$root/scripts/winlux-seat.py" "$stage/usr/bin/winlux-seat"
 cp "$root/scripts/winlux-remote-config.sh" "$stage/usr/bin/winlux-remote-config"
 cp "$root/target/release/winlux-remote" "$stage/usr/bin/winlux-remote"
 cp "$root/target/release/winlux-fond-anime" "$stage/usr/bin/winlux-fond-anime"
 chmod 755 "$stage/usr/bin/winlux-fond-anime"
-chmod 755 "$stage/usr/bin/winlux-backup" "$stage/usr/bin/winlux-sessions" "$stage/usr/bin/winlux-remote-config" "$stage/usr/bin/winlux-remote"
+chmod 755 "$stage/usr/bin/winlux-backup" "$stage/usr/bin/winlux-seat" "$stage/usr/bin/winlux-sessions" "$stage/usr/bin/winlux-remote-config" "$stage/usr/bin/winlux-remote"
 # Partage de dossiers (Samba si présent) et transfert des réglages par fichier.
 cp "$root/scripts/winlux-share.sh" "$stage/usr/bin/winlux-share"
 cp "$root/scripts/winlux-transfer.sh" "$stage/usr/bin/winlux-transfer"
@@ -596,7 +597,13 @@ mkdir -p "$stage/etc/udev/rules.d"
 mkdir -p "$stage/usr/lib/udev/rules.d"
 cp "$root/integration/70-winlux-manettes.rules" "$stage/usr/lib/udev/rules.d/70-winlux-manettes.rules"
 # Logiciels d'éclairage, claviers, souris et casques (#1522) : fabricants listés.
+mkdir -p "$stage/usr/lib/udev/rules.d"
 cp "$root/integration/71-winlux-eclairage.rules" "$stage/usr/lib/udev/rules.d/71-winlux-eclairage.rules"
+# Siège (#230) : appareils branchés pendant la session, au compte à l'écran.
+# Dans /usr/lib : la mise à jour ne livre jamais /etc (#396).
+cp "$root/integration/72-winlux-siege.rules" "$stage/usr/lib/udev/rules.d/72-winlux-siege.rules"
+# Siège (#336) : son, webcam et carte graphique branchés pendant la session.
+cp "$root/integration/73-winlux-siege-media.rules" "$stage/usr/lib/udev/rules.d/73-winlux-siege-media.rules"
 # Type MIME pour les .exe.
 mkdir -p "$stage/usr/share/mime/packages"
 cp "$root/integration/x-ms-dos-executable.xml" "$stage/usr/share/mime/packages/winlux.xml"
@@ -688,6 +695,32 @@ run_request() {
 }
 /bin/busybox rm -f /run/winlux/boot-times /run/winlux/boot-recorded
 boot_mark init
+# Bureau ou démarrage en échec (#234) : jamais de shell root sans mot de passe
+# sur /dev/console (le port série quand console=ttyS0 vient en dernier). Le
+# shell de dépannage ne s'ouvre qu'avec winlux.debug=1 ajouté à la main dans
+# GRUB, et dans les démarrages d'essai de la CI. Sinon l'écran de secours dit
+# quoi faire (Redémarrer, Éteindre) au lieu d'un écran figé, et s'il n'y a pas
+# d'écran graphique, un message reste sur la console.
+failure_stop() {
+    if /bin/busybox grep -qwE 'winlux\.(debug|smoke|native-smoke)=1' /proc/cmdline; then
+        /bin/sh
+        return
+    fi
+    while :; do
+        if test -x /usr/bin/winlux-rescue-screen && test -n "${xorg_pid:-}" && \
+            /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
+            # En arrière-plan puis wait : un signal à l'init (Redémarrer,
+            # Éteindre) n'est traité qu'après la commande au premier plan, et
+            # l'écran de secours reste ouvert pendant l'arrêt.
+            DISPLAY=:0 /usr/bin/winlux-rescue-screen "$@" >>/run/winlux/rescue-screen.log 2>&1 &
+            wait $! || { /bin/busybox sleep 5 & wait $!; }
+        else
+            echo 'Winlux ne peut pas continuer. Redémarrez ; si cela revient, choisissez « Winlux secours » dans le menu de démarrage.'
+            /bin/busybox sleep 3600 &
+            wait $!
+        fi
+    done </dev/null
+}
 # « Redémarrer sur le menu de secours » (Paramètres > Récupération) ne vaut
 # que pour un démarrage, même si l'on a choisi le bureau dans le menu GRUB.
 /bin/busybox rm -f /boot/winlux-next-recovery 2>/dev/null || true
@@ -796,7 +829,7 @@ while ! (umask 022; /usr/bin/winlux-update --boot) >/run/winlux/boot-update.log 
         /bin/busybox sync
         /bin/busybox poweroff -f
     fi
-    /bin/sh
+    failure_stop /run/winlux/boot-update.log
 done
 boot_mark recovery
 # Anciennes copies de nos règles udev dans /etc (installations d'avant #396) :
@@ -947,8 +980,10 @@ echo "Winlux input devices detected:"
 # Existing installations retain /etc, including an older mdev configuration.
 /bin/busybox chmod 666 /dev/null /dev/zero /dev/random /dev/urandom /dev/ptmx /dev/tty
 # Bureau sous le compte : mdev -s remet les périphériques en root:root 660
-# et il n'y a pas de logind pour donner l'accès au siège. Son, carte
-# graphique, webcam et manettes reviennent aux groupes du compte.
+# et il n'y a pas de logind pour donner l'accès au siège. Les groupes audio,
+# video et input n'ont plus aucun compte (#230, #336) : seul le compte à
+# l'écran reçoit son, carte graphique, webcam et manettes, par l'ACL que
+# pose winlux-seat.
 if test -n "$desktop_user"; then
     for node in /dev/snd/*; do test -c "$node" && /bin/busybox chgrp audio "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null
     for node in /dev/dri/card* /dev/video* /dev/media*; do test -c "$node" && /bin/busybox chgrp video "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null
@@ -1468,8 +1503,7 @@ Journal : /run/winlux/xorg-secours" ;;
         # remplacée par la précédente, puis la machine redémarre.
         /usr/bin/winlux-update --boot-failed >>/run/winlux/boot-update.log 2>&1 || true
         # Sinon un écran lisible dit quoi faire, au lieu d'un écran noir.
-        test -x /usr/bin/winlux-rescue-screen && /usr/bin/winlux-rescue-screen >/run/winlux/rescue-screen.log 2>&1
-        /bin/sh
+        failure_stop
     fi
     boot_mark session
     # Bureau ouvert et stable pendant une minute : la mise à jour est validée.
@@ -1556,6 +1590,9 @@ Journal : /run/winlux/xorg-secours" ;;
                 /usr/bin/winlux-user-session >>"/run/winlux/session-$desktop_user.log" 2>&1 &
             session_pid=$!
             lock_at_start=0
+            # Siège (#230) : clavier, souris et manettes au seul compte à
+            # l'écran, retirés quand sa session se ferme ou passe derrière.
+            seat_vt=
             echo "WINLUX_DESKTOP_READY user=$desktop_user pid=$session_pid"
             if ! test -e /run/winlux/boot-recorded; then
                 boot_mark desktop
@@ -1588,9 +1625,24 @@ Journal : /run/winlux/xorg-secours" ;;
                     /bin/busybox kill -KILL "-$session_pid" 2>/dev/null || true
                     break
                 fi
+                # Changement de terminal (autre compte, Ctrl+Alt+Fn) : le siège
+                # suit la session au premier plan.
+                active_vt=$(/bin/busybox cat /sys/class/tty/tty0/active 2>/dev/null)
+                if test "$active_vt" != "$seat_vt"; then
+                    seat_vt=$active_vt
+                    DISPLAY=:0 /usr/bin/winlux-sessions list >/dev/null 2>&1 || true
+                fi
+                # Micro ou webcam reçus après coup par un compte en arrière-plan
+                # (descripteur en transit pendant le changement, #336) :
+                # contrôle toutes les 3 secondes.
+                seat_tick=$(( ${seat_tick:-0} + 1 ))
+                if test $((seat_tick % 3)) = 0 && test -x /usr/bin/winlux-seat; then
+                    /usr/bin/winlux-seat watch >/dev/null 2>&1 || true
+                fi
                 /bin/busybox sleep 1
             done
             wait "$session_pid" 2>/dev/null || true
+            test -x /usr/bin/winlux-seat && /usr/bin/winlux-seat revoke >/dev/null 2>&1 || true
             # Un bureau qui ne tient pas : après trois échecs rapides, une
             # version tout juste installée est remplacée par la précédente.
             # Une déconnexion demandée n'est pas un échec (#1564).
@@ -1667,7 +1719,7 @@ Journal : /run/winlux/xorg-secours" ;;
         wait "$desktop_pid" 2>/dev/null || true
         /bin/busybox sleep 1
     done
-    /bin/sh
+    failure_stop
 fi
 
 echo "Winlux live test: headless PE suite"
