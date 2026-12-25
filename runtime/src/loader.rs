@@ -1717,6 +1717,14 @@ fn protect(m: &Module) -> Result<(), String> {
             if s.characteristics & SCN_MEM_EXECUTE != 0 {
                 prot |= libc::PROT_READ | libc::PROT_EXEC;
             }
+            // Section sans aucun droit (caractéristiques abîmées ou nulles) :
+            // lisible quand même. Le runtime relit l'image après cette
+            // protection (DLL importées, exports, manifeste, ressources) ;
+            // une page sans accès y faisait planter winlux lui-même au lieu
+            // du programme.
+            if prot == 0 {
+                prot = libc::PROT_READ;
+            }
             if libc::mprotect(
                 (m.base + s.rva as usize) as *mut _,
                 len.min(m.size - s.rva as usize),
@@ -2058,8 +2066,17 @@ mod tests {
 
         // Adresse préférée fixe et inhabituelle : l'image y est projetée,
         // puis la section, annoncée au-delà de la fin du fichier, est refusée.
-        let base = 0x7e5a_0000_0000usize;
-        assert!(adresse_libre(base));
+        // Sous AddressSanitizer, son allocateur occupe déjà le haut de
+        // l'espace : on prend la première adresse candidate encore libre.
+        let base = [
+            0x7e5a_0000_0000usize,
+            0x5e5a_0000_0000,
+            0x3e5a_0000_0000,
+            0x2e5a_0000_0000,
+        ]
+        .into_iter()
+        .find(|&b| adresse_libre(b))
+        .expect("aucune adresse candidate libre");
         let mut f = pe_de_test(base as u64, &[]);
         let sec = 0x44 + 20 + 0xf0;
         put32(&mut f, sec + 20, 0x10_0000);
@@ -2126,6 +2143,57 @@ mod tests {
         let m = load(&path, false).unwrap();
         assert_ne!(m.base, 0x1_0001);
         assert_eq!(unsafe { ((m.base + 0x3c) as *const u32).read() }, 0x2000);
+        remove_module(m.base);
+        libc_munmap(m.base, m.size);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Section dont les caractéristiques n'accordent aucun droit et qui
+    /// porte la table des imports : le chargement et la relecture des noms
+    /// de DLL importées ne font pas planter le runtime.
+    #[test]
+    fn section_sans_droits_reste_lisible_par_le_runtime() {
+        let mut f = vec![0u8; 0x600];
+        f[0..2].copy_from_slice(b"MZ");
+        put32(&mut f, 0x3c, 0x40);
+        f[0x40..0x44].copy_from_slice(b"PE\0\0");
+        let coff = 0x44;
+        f[coff..coff + 2].copy_from_slice(&0x8664u16.to_le_bytes());
+        f[coff + 2..coff + 4].copy_from_slice(&1u16.to_le_bytes());
+        f[coff + 16..coff + 18].copy_from_slice(&0xf0u16.to_le_bytes());
+        f[coff + 18..coff + 20].copy_from_slice(&0x2022u16.to_le_bytes());
+        let opt = coff + 20;
+        f[opt..opt + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+        put32(&mut f, opt + 32, 0x1000);
+        put32(&mut f, opt + 36, 0x200);
+        put32(&mut f, opt + 56, 0x2000);
+        put32(&mut f, opt + 60, 0x200);
+        f[opt + 68..opt + 70].copy_from_slice(&3u16.to_le_bytes());
+        put32(&mut f, opt + 108, 16);
+        // Imports en 0x1000 : KERNEL32.dll!GetTickCount.
+        put32(&mut f, opt + 112 + DIR_IMPORT * 8, 0x1000);
+        put32(&mut f, opt + 116 + DIR_IMPORT * 8, 40);
+        let sec = opt + 0xf0;
+        f[sec..sec + 6].copy_from_slice(b".idata");
+        put32(&mut f, sec + 8, 0x200);
+        put32(&mut f, sec + 12, 0x1000);
+        put32(&mut f, sec + 16, 0x200);
+        put32(&mut f, sec + 20, 0x200);
+        put32(&mut f, sec + 36, 0x0000_0040); // données, ni R ni W ni X
+        let d = 0x200;
+        put32(&mut f, d, 0x1040); // ILT
+        put32(&mut f, d + 12, 0x1080); // nom
+        put32(&mut f, d + 16, 0x1060); // IAT
+        f[d + 0x40..d + 0x48].copy_from_slice(&0x10a0u64.to_le_bytes());
+        f[d + 0x60..d + 0x68].copy_from_slice(&0x10a0u64.to_le_bytes());
+        f[d + 0x80..d + 0x8d].copy_from_slice(b"KERNEL32.dll\0");
+        f[d + 0xa2..d + 0xaf].copy_from_slice(b"GetTickCount\0");
+        let dir = std::env::temp_dir().join(format!("winlux-sans-droits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sansdroits.dll");
+        std::fs::write(&path, &f).unwrap();
+        let m = load(&path, false).unwrap();
+        assert_eq!(m.import_names(), vec!["KERNEL32.dll".to_string()]);
         remove_module(m.base);
         libc_munmap(m.base, m.size);
         let _ = std::fs::remove_dir_all(&dir);

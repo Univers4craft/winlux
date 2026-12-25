@@ -45,6 +45,8 @@ mod proxy;
 pub mod quality;
 mod registry;
 mod regsvr32;
+#[cfg(test)]
+mod robustesse;
 mod sandbox_fallback;
 mod search;
 mod setup;
