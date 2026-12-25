@@ -61,7 +61,7 @@ if test -f "$project/integration/native/keys/update-signing.pub"; then
     mkdir -p "$stage/usr/share/winlux"
     install -m 644 "$project/integration/native/keys/update-signing.pub" "$stage/usr/share/winlux/update-signing.pub"
 fi
-for name in winlux-ab winlux-deb-install winlux-system-tools winlux-assistant winlux-notifications winlux-personalize winlux-session-startup winlux-popup winlux-widgets winlux-update-apt winlux-update-progress winlux-signature winlux-power winlux-trust-shortcuts winlux-welcome winlux-report winlux-lock winlux-keyring winlux-permission winlux-uac winlux-signin winlux-root winlux-wifi winlux-vpn winlux-hotspot winlux-brightness winlux-volume winlux-certificates winlux-force-close winlux-close-watch winlux-maximized-watch winlux-phone winlux-parental winlux-webview winlux-screensaver-inhibit; do
+for name in winlux-ab winlux-kernel-sets winlux-deb-install winlux-system-tools winlux-assistant winlux-notifications winlux-personalize winlux-session-startup winlux-popup winlux-widgets winlux-update-apt winlux-update-progress winlux-signature winlux-power winlux-trust-shortcuts winlux-welcome winlux-report winlux-lock winlux-keyring winlux-permission winlux-uac winlux-signin winlux-root winlux-wifi winlux-vpn winlux-hotspot winlux-brightness winlux-volume winlux-certificates winlux-force-close winlux-close-watch winlux-maximized-watch winlux-phone winlux-parental winlux-webview winlux-screensaver-inhibit; do
     cp --remove-destination "$project/scripts/$name.py" "$stage/usr/bin/$name"
     chmod 755 "$stage/usr/bin/$name"
 done
@@ -160,6 +160,13 @@ for pair in 'winlux-native-session.sh:winlux-native-session' 'winlux-user-sessio
     cp --remove-destination "$project/scripts/$source" "$stage/usr/bin/$destination"
     chmod 755 "$stage/usr/bin/$destination"
 done
+# Plantage d'un outil Winlux en Python : pile au journal et proposition de
+# signalement, d'eux-mêmes (le .pth charge le crochet dans chaque Python, qui
+# ne s'active que pour nos programmes).
+mkdir -p "$stage/usr/lib/python3/dist-packages"
+cp --remove-destination "$project/scripts/winlux_crashhook.py" "$stage/usr/lib/python3/dist-packages/winlux_crashhook.py"
+cp --remove-destination "$project/integration/winlux-crashhook.pth" "$stage/usr/lib/python3/dist-packages/winlux-crashhook.pth"
+chmod 644 "$stage/usr/lib/python3/dist-packages/winlux_crashhook.py" "$stage/usr/lib/python3/dist-packages/winlux-crashhook.pth"
 # Barre des tâches : /usr/bin/winlux-tray lit les sorties du service résident
 # (winlux-tray-read.sh), le calcul en Python est installé ici.
 mkdir -p "$stage/usr/lib/winlux"
@@ -174,6 +181,9 @@ chmod 755 "$stage/usr/lib/winlux/mesure-barre-taches.sh"
 # (winlux-start-menu.sh), le menu en Python est installé ici.
 cp --remove-destination "$project/scripts/winlux-start-menu.py" "$stage/usr/lib/winlux/winlux-start-menu"
 chmod 755 "$stage/usr/lib/winlux/winlux-start-menu"
+# Plantages des applications Linux (#57), appelé par le noyau (core_pattern).
+cp --remove-destination "$project/scripts/winlux-core.py" "$stage/usr/lib/winlux/winlux-core"
+chmod 755 "$stage/usr/lib/winlux/winlux-core"
 # Valeurs par défaut GSettings de Winlux pour des logiciels de la Boutique
 # (#2190) : prises en compte quand dpkg recompile les schémas à leur
 # installation ; une surcharge sans son schéma est ignorée.

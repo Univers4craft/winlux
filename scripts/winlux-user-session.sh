@@ -24,6 +24,12 @@ control_demand="/run/winlux/control-$uid/demande"
 if test "$uid" = 0; then control_demand=/run/winlux-control-demande; fi
 WINLUX_CONTROL_DEMAND=$control_demand
 export WINLUX_CONTROL_DEMAND
+# Relevé d'état du compte (#74) pour les programmes PE lancés sans
+# winlux-shell-app (visionneuse, lecteur ouverts depuis un fichier).
+if test "$uid" != 0; then
+    WINLUX_CONTROL_STATUS_PE="Z:\\run\\winlux\\control-$uid\\control.txt"
+    export WINLUX_CONTROL_STATUS_PE
+fi
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$uid}
 if ! mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || ! test -w "$XDG_RUNTIME_DIR"; then
     XDG_RUNTIME_DIR=$(mktemp -d "/tmp/winlux-runtime-$uid.XXXXXX")
@@ -141,6 +147,10 @@ if test -x /usr/bin/winlux-wm-reveil; then (/usr/bin/winlux-wm-reveil "$wm_pid" 
 # Son (#115) : PipeWire du compte, un flux par programme (volume par appli).
 if test -x /usr/bin/pipewire && test -x /usr/bin/wireplumber && ! pgrep -u "$uid" -x pipewire >/dev/null 2>&1; then
     start pipewire.log /usr/bin/pipewire
+    # Socket de PipeWire attendu avant WirePlumber, sinon il s'arrête et le
+    # compte n'a plus aucune carte son (Forgejo #191). 5 s au plus.
+    waited=0
+    while ! test -S "$XDG_RUNTIME_DIR/pipewire-0" && test "$waited" -lt 50; do sleep 0.1; waited=$((waited + 1)); done
     start wireplumber.log /usr/bin/wireplumber
     if test -x /usr/bin/pipewire-pulse; then start pipewire-pulse.log /usr/bin/pipewire-pulse; fi
 fi
@@ -393,7 +403,9 @@ if test "$primary" = 1 && test -x /usr/bin/winlux-control; then (
     if test -s /etc/winlux/cpu.conf; then /usr/bin/winlux-control cpu-restore >/dev/null 2>&1 || true; fi
     ) </dev/null >"$logs/session-settings.log" 2>&1 &
 fi
-if test "$primary" = 1 && test ! -f "$HOME/.config/winlux/welcome-complete" && test "${WINLUX_NO_WELCOME:-0}" != 1 && test -x /usr/bin/winlux-welcome; then
+# Bienvenue : à la première ouverture de CHAQUE compte, y compris un compte
+# ouvert par « Changer d'utilisateur » (#875) ; l'état est propre au compte.
+if test ! -f "$HOME/.config/winlux/welcome-complete" && test "${WINLUX_NO_WELCOME:-0}" != 1 && test -x /usr/bin/winlux-welcome; then
     # Bienvenue s'ouvre une fois le bureau dessiné : ouverte avant, sa
     # fenêtre restait parfois noire (cadre vide au centre de l'écran).
     (
@@ -510,27 +522,30 @@ wait_desktop() {
         done
     ) </dev/null >/dev/null 2>&1 &
     pids="$pids $!"
-    if test "$primary" = 1; then
-        # État publié pour les Paramètres (#3126) : un relevé à l'ouverture
-        # de session, puis seulement quand une fenêtre qui le lit le demande
-        # en touchant $WINLUX_CONTROL_DEMAND (Paramètres ouverts, bureau PE).
-        # Bureau immobile : aucun programme lancé hormis le sleep, et plus de
-        # « xrandr --query » qui resondait les écrans toutes les 3 s. Les
-        # actions de winlux-control refont leur propre relevé complet.
-        (
-            served="$control_demand-servie"
+    # État publié pour les Paramètres (#3126) : un relevé à l'ouverture
+    # de session, puis seulement quand une fenêtre qui le lit le demande
+    # en touchant $WINLUX_CONTROL_DEMAND (Paramètres ouverts, bureau PE).
+    # Bureau immobile : aucun programme lancé hormis le sleep, et plus de
+    # « xrandr --query » qui resondait les écrans toutes les 3 s. Les
+    # actions de winlux-control refont leur propre relevé complet.
+    # Chaque session publie le sien (#74), celle d'un compte ouvert par
+    # « Changer d'utilisateur » comprise : seul le premier compte en
+    # publiait un, que les fenêtres du second lisaient.
+    (
+        served="$control_demand-servie"
+        WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status >/dev/null 2>&1 || true
+        # Dossier du compte (créé par winlux-control) : jamais celui d'un autre.
+        if test "$uid" = 0 || test -O "${control_demand%/*}"; then : >"$served" 2>/dev/null || true; fi
+        while :; do
+            sleep 3
+            test "$control_demand" -nt "$served" || continue
+            test "$uid" = 0 || test -O "${control_demand%/*}" || continue
+            : >"$served" 2>/dev/null || true
             WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status >/dev/null 2>&1 || true
-            # Dossier du compte (créé par winlux-control) : jamais celui d'un autre.
-            if test "$uid" = 0 || test -O "${control_demand%/*}"; then : >"$served" 2>/dev/null || true; fi
-            while :; do
-                sleep 3
-                test "$control_demand" -nt "$served" || continue
-                test "$uid" = 0 || test -O "${control_demand%/*}" || continue
-                : >"$served" 2>/dev/null || true
-                WINLUX_CONTROL_PERIODIC=1 $status_nice /usr/bin/winlux-control status >/dev/null 2>&1 || true
-            done
-        ) </dev/null >/dev/null 2>&1 &
-        pids="$pids $!"
+        done
+    ) </dev/null >/dev/null 2>&1 &
+    pids="$pids $!"
+    if test "$primary" = 1; then
         # Écrans : branchement à chaud, capot et taille de la fenêtre VM.
         if test -x /usr/bin/winlux-display; then
             (
@@ -615,7 +630,10 @@ while kill -0 "$wm_pid" 2>/dev/null; do
         # bureau ou le gestionnaire de fenêtres (POSIX, wait : un signal piégé
         # interrompt l'attente). Un enfant qui finirait entre le test et le
         # wait est rattrapé par un réveil toutes les 10 s (un sleep, pas dix).
-        trap : CHLD
+        # Un enfant qui finit tue le réveil : le wait du réveil rend la main
+        # aussitôt, même si le signal arrive juste avant le wait (#1009).
+        ticker=
+        trap 'kill "$ticker" 2>/dev/null || true' CHLD
         # Enfant parti hors du wait : le shell ne l'a pas encore récolté, il
         # reste zombie et kill -0 réussit ; le wait suivant le récoltait sans
         # rendre la main, jusqu'au réveil de 10 s (#484). L'état est lu dans
@@ -626,12 +644,17 @@ while kill -0 "$wm_pid" 2>/dev/null; do
             etat=${etat##*") "}
             case ${etat%% *} in Z|X) return 1 ;; esac
         }
-        ticker=
         while vivant "$desktop_pid" && vivant "$wm_pid"; do
-            vivant "$ticker" || { sleep 10 & ticker=$!; }
+            if ! vivant "$ticker"; then
+                sleep 10 &
+                ticker=$!
+                # Fin arrivée entre le lancement du réveil et ticker=$! : le
+                # piège a visé l'ancien réveil, on revérifie (#1009).
+                vivant "$desktop_pid" && vivant "$wm_pid" || kill "$ticker" 2>/dev/null || true
+            fi
             # Interrompu par SIGCHLD, wait rend 128+17 : sous set -e, la
             # session entière s'arrêtait dès qu'un de ses enfants finissait (#864).
-            wait "$desktop_pid" 2>/dev/null || true
+            wait "$ticker" 2>/dev/null || true
         done
         trap - CHLD
         kill "$ticker" 2>/dev/null || true
