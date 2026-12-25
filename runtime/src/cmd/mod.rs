@@ -21,6 +21,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub mod builtins;
 pub mod parse;
 pub mod vars;
 
@@ -372,6 +373,8 @@ pub struct Shell {
     /// Environnements gardés par `setlocal`, avec l'état de l'expansion
     /// retardée.
     locals: Vec<(Vec<(std::ffi::OsString, std::ffi::OsString)>, bool)>,
+    /// Dossiers gardés par `pushd`.
+    pub dir_stack: Vec<PathBuf>,
 }
 
 /// Fin demandée par `exit`.
@@ -558,6 +561,7 @@ impl Shell {
             delayed: false,
             in_batch: false,
             locals: Vec::new(),
+            dir_stack: Vec::new(),
         }
     }
 
@@ -860,6 +864,9 @@ impl Shell {
                 return Err(ExitRequest(code.unwrap_or(self.errorlevel)));
             }
             Action::Run { program, args } => {
+                if let Some((name, rest)) = builtins::split(text) {
+                    return Ok(Running::Done(builtins::run(self, &name, rest, io, out)));
+                }
                 let _ = out.flush();
                 start_program(&program, &args, io)
             }

@@ -824,7 +824,9 @@ def set_text(widget, text, button=False):
 def window_status(window):
     status = getattr(window, "status", None)
     if isinstance(status, dict) and status: return status
-    return keyvals(read(RUN / "control.txt"))
+    # Relevé du compte (#74), pas celui d'un autre compte connecté.
+    uid = os.getuid()
+    return keyvals(read(RUN / f"control-{uid}" / "control.txt" if uid else RUN / "control.txt"))
 
 
 def active_hours(state):
