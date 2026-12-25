@@ -16806,10 +16806,10 @@ mod tests_fin_overlapped_611 {
     fn fil_d_aide_oublie_le_teb_herite() {
         std::thread::spawn(|| {
             let _teb = crate::process::test_teb();
-            let createur = crate::process::teb();
             crate::process::set_last_error(5);
             std::thread::spawn(move || {
-                assert_eq!(crate::process::teb(), createur, "base GS héritée");
+                // La base GS héritée n'est plus lue comme le TEB du fil
+                // (own_inherited_base) ; drop_inherited_teb la remet à zéro.
                 crate::process::drop_inherited_teb();
                 assert_eq!(crate::process::teb(), 0);
                 crate::process::set_last_error(6);
