@@ -191,6 +191,7 @@ Gros chantiers :
 Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de tests, 2e série), #264 (icônes de la barre des tâches centrées).
 
 ### Chantiers actifs (issue ouverte)
+- [ ] Kernel and initramfs updates on installed PCs (Forgejo #182): boot sets next to the stable kernel, tried once by GRUB (`/boot/grub/winlux-kernel.env`, panic=10), promoted when the desktop holds, previous kernel kept in the menu, two kernels kept at most (`scripts/winlux-kernel-sets.py`, `winlux-ab prepare --kernel`, `scripts/test-kernel-sets.py`, branch `claude/kernel-sets-182`). The client, the manifest and the VM bench are on the update thread (`claude/maj-banc`).
 
 - [ ] Remove XFCE (Forgejo #799), step 6 prepared: guard `scripts/test-no-xfce.py` (CI: no new XFCE package; `--stage`, `--guest` for the image and the VM), updater purges XFCE-only removals and refuses a return to an XFCE version (restore point instead), purge list and recipe in `docs/XFCE-PURGE.md`.
 - [ ] Remove XFCE (Forgejo #799), step 5: Notepad reads UTF-8 and accented file names (PR 842, #837, #838); Notepad and Image viewer replace Mousepad and Ristretto as default apps (`winlux-notepad.desktop`, `winlux-photos.desktop`, `winlux-shell-app photos`, pins and file associations carried over; `scripts/test-default-apps.py`).
