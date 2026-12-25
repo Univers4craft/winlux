@@ -146,6 +146,11 @@ dxgi.rs	DxgiFactoryVTable	x86	objet COM : passerelles x86 tirées des signatures
 dxgi.rs	DxgiSwapChain	x86	objet COM : passerelles x86 tirées des signatures (dx11_x86.rs) ; d3d1132.c
 dxgi.rs	DxgiSwapChainDesc	x86	60 octets en x86 (HWND), converti par dx11_x86::swap_desc_in/out ; d3d1132.c n° 27-35
 dxgi.rs	DxgiSwapChainVTable	x86	objet COM : passerelles x86 tirées des signatures (dx11_x86.rs) ; d3d1132.c
+dxgi_output.rs	Duplication	a-verifier	
+dxgi_output.rs	DuplicationVTable	a-verifier	
+dxgi_output.rs	DxgiOutput	a-verifier	
+dxgi_output.rs	DxgiOutputDesc	a-verifier	
+dxgi_output.rs	DxgiOutputVTable	a-verifier	
 dxva2.rs	BufferDesc	a-verifier	
 dxva2.rs	Obj	a-verifier	
 electron_win32.rs	Header	interne	test unitaire : HSTRING bâti par le programme (C++/WinRT, windows-rs), lu à la taille de pointeur du programme (#1712)
@@ -180,6 +185,7 @@ kernel32.rs	SecurityAttributes	a-verifier
 kernel32.rs	StartupInfo	x86	wow64.c n° 10-11, forme W convertie de même
 kernel32.rs	StartupInfoA	x86	wow64.c n° 10-11 (STARTUPINFOA de 68 octets)
 kernel32.rs	SystemInfo	x86	wow64.c n° 4-7 (SYSTEM_INFO de 36 octets)
+kernel32_differe.rs	DelayLoadInfo	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
 libgcc.rs	UnwindContext	a-verifier	
 lot_f_crypt32.rs	OidInfo	a-verifier	
 lot_f_divers.rs	Operation	x86	IActivateAudioInterfaceAsyncOperation : mandataire x86 décrit dans wow32/com_audio.rs, l'interface rendue est convertie par iface_to32 (#2428) ; audioact32.c
@@ -212,6 +218,8 @@ netlistmgr.rs	Enum	interne	objet COM du runtime (énumération vide de réseaux)
 netlistmgr.rs	Manager	interne	objet COM du runtime (NetworkListManager) ; non décrit pour wow32, un programme x86 ne le reçoit pas (#1844)
 network_information.rs	Object	a-verifier	objet WinRT NetworkInformation (#2215), servi aux programmes x64
 network_information.rs	View	a-verifier	objet WinRT NetworkInformation (#2215), servi aux programmes x64
+ntdll_notification.rs	LoadedData	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
+ntdll_notification.rs	UnicodeString	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
 ole32.rs	ComStream	a-verifier	
 ole32.rs	ContextVtbl	a-verifier	
 ole32.rs	Factory	a-verifier	
@@ -333,9 +341,12 @@ winrt_coreapp.rs	IterObj	a-verifier	objet WinRT Windows.ApplicationModel.Core.Co
 winrt_coreapp.rs	PairObj	a-verifier	objet WinRT Windows.ApplicationModel.Core.CoreApplication et son PropertySet (#2681), servi aux programmes x64
 winrt_coreapp.rs	SetObj	a-verifier	objet WinRT Windows.ApplicationModel.Core.CoreApplication et son PropertySet (#2681), servi aux programmes x64
 winrt_coreapp.rs	ViewObj	a-verifier	objet WinRT Windows.ApplicationModel.Core.CoreApplication et son PropertySet (#2681), servi aux programmes x64
-winrt_wam.rs	Op	a-verifier	objet WinRT du gestionnaire de comptes web (WebAuthenticationCoreManager, #2935), servi aux programmes x64
+winrt_wam_objets.rs	Account	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
+winrt_wam_objets.rs	OneView	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
 winrt_wam_objets.rs	Plain	a-verifier	objet WinRT du gestionnaire de comptes web (WebAuthenticationCoreManager, #2935), servi aux programmes x64
 winrt_wam_objets.rs	Request	a-verifier	objet WinRT du gestionnaire de comptes web (WebAuthenticationCoreManager, #2935), servi aux programmes x64
+winrt_wam_objets.rs	StrIter	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
+winrt_wam_objets.rs	TokenResponse	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
 winusb.rs	Bulk	a-verifier	
 winusb.rs	Ctrl	a-verifier	
 wpf_native.rs	RtlBitmap	a-verifier	RTL_BITMAP : 8 octets en x86 ; utilisée seulement par les DLL natives de WPF 64 bits (#268)
@@ -346,5 +357,12 @@ ws2_32.rs	WinServent	x86	wow64.c n° 74 (SERVENT de 16 octets sous 4 Go)
 ws2_32.rs	WsaBuf	x86	WSABUF de 8 octets lu par read_wsabuf (WSASend/WSARecv)
 ws2_32.rs	WsaData	x86	wow64.c n° 72 (WSADATA de 400 octets, #779)
 ws2_32.rs	WsaPollFd	x86	wow64.c n° 76 (WSAPOLLFD de 8 octets)
+xaml/mod.rs	Frame	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
+xaml/mod.rs	Tear	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
+xaml/tests.rs	Outer	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
 xaudio2.rs	Cb	interne	rappel IXAudio2VoiceCallback des tests unitaires, x64 seulement
 xaudio2.rs	Voice	x86	voix XAudio2 sans IUnknown : table x86 deux ABI dans xaudio2_x86.rs, seule la table (offset 0) est lue par le programme (#2428) ; xaudio32.c
+xmllite.rs	Reader	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
+xmllite.rs	Wrap	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
+xmllite.rs	XmlWriter	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
+xmllite/tests.rs	FakeStream	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
