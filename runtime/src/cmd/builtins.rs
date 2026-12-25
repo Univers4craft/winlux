@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// Noms des commandes internes de cette partie.
 pub const NAMES: &[&str] = &[
     "cd", "chdir", "dir", "copy", "move", "del", "erase", "ren", "rename", "md", "mkdir", "rd",
-    "rmdir", "type", "cls", "ver", "vol", "path", "title", "pushd", "popd", "pause",
+    "rmdir", "type", "cls", "ver", "vol", "path", "title", "pushd", "popd", "pause", "prompt",
 ];
 
 /// Nom de commande interne au début d'une ligne (`cd..` et `cd\` compris) ;
@@ -261,6 +261,17 @@ pub fn run(sh: &mut Shell, name: &str, rest: &str, io: &Io, out: &mut dyn Write)
             0
         }
         "path" => path(rest, io, out),
+        "prompt" => {
+            // `prompt` seul : invite par défaut ; sinon le texte devient
+            // %PROMPT% (#688).
+            let text = rest.trim();
+            if text.is_empty() {
+                std::env::remove_var("PROMPT");
+            } else {
+                std::env::set_var("PROMPT", text);
+            }
+            0
+        }
         "title" => {
             let tty = matches!(io.streams[1], Stream::Inherit) && unsafe { libc::isatty(1) } == 1;
             if tty {
