@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as folder:
 
 control = (ROOT / "scripts/winlux-control.sh").read_text()
 block = control[control.index("        align-left|align-center)"):]
-block = block[:block.index('TASKBAR_ALIGN "$alignment" ;;')]
+block = block[:block.index('save_align "$alignment" ;;')]
 ok('winlux-run place-menu "$alignment"' in block, "winlux-control align-* place le menu (appelé à chaque session)")
 ok('"winlux-run","place-menu"' in (ROOT / "scripts/winlux-personalize.py").read_text(),
    "nouvelle taille de barre : menu replacé")

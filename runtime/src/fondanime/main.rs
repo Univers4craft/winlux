@@ -1250,6 +1250,11 @@ impl Anim {
         }
         self.setup_window()?;
         self.subscribe()?;
+        // Compositeur parti entre la première vérification et l'abonnement :
+        // aucun événement ne viendrait, on relit le propriétaire (#520).
+        if owner(&self.conn, self.atoms.compositor) == x11rb::NONE {
+            return Ok("aucun compositeur : la couche transparente serait noire");
+        }
         self.conn.map_window(self.win)?;
         self.refresh_clients();
         self.check_dpms();

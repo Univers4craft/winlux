@@ -135,6 +135,9 @@ EFI32_ARGS = ('# UEFI 32 bits (mode mixte) : no5lvl, pagination à 4 niveaux. Av
               'set winlux_efi_args=\n'
               'if [ "${grub_platform}-${grub_cpu}" = "efi-i386" ]; then\n'
               '    set winlux_efi_args=no5lvl\n'
+              '    # nokaslr : noyau à adresse fixe sous 4 Gio. Placé au hasard au-delà, le mode\n'
+              '    # mixte revient du micrologiciel 32 bits à une adresse tronquée : panique (#673).\n'
+              '    set winlux_efi_args="$winlux_efi_args nokaslr"\n'
               '    # Pilote vidéo GRUB obligatoire même en menu texte : sans lui, « no suitable\n'
               '    # video mode found / Booting in blind mode » et le noyau n’a aucun écran (#1852).\n'
               '    insmod efi_gop\n'
@@ -944,7 +947,7 @@ def boot_params():
 def grub_template(search_uuid, root_arg, extra, windows_esp_uuid=None):
     windows = ""
     if windows_esp_uuid:
-        windows = (f'menuentry "Windows" --hotkey=w {{\n    insmod part_gpt\n    insmod fat\n    insmod chain\n'
+        windows = (f'menuentry "Windows" --unrestricted --hotkey=w {{\n    insmod part_gpt\n    insmod fat\n    insmod chain\n'
                    f'    search --no-floppy --fs-uuid {windows_esp_uuid} --set=root\n'
                    f'    chainloader /EFI/Microsoft/Boot/bootmgfw.efi\n}}\n')
     timeout, style = (5, "menu") if windows else (1, "hidden")
@@ -954,6 +957,9 @@ def grub_template(search_uuid, root_arg, extra, windows_esp_uuid=None):
 set winlux_efi_args=
 if [ "${{grub_platform}}-${{grub_cpu}}" = "efi-i386" ]; then
     set winlux_efi_args=no5lvl
+    # nokaslr : noyau à adresse fixe sous 4 Gio. Placé au hasard au-delà, le mode
+    # mixte revient du micrologiciel 32 bits à une adresse tronquée : panique (#673).
+    set winlux_efi_args="$winlux_efi_args nokaslr"
     # Pilote vidéo GRUB obligatoire même en menu texte : sans lui, « no suitable
     # video mode found / Booting in blind mode » et le noyau n’a aucun écran (#1852).
     insmod efi_gop
@@ -962,6 +968,12 @@ if [ "${{grub_platform}}-${{grub_cpu}}" = "efi-i386" ]; then
 fi
 set timeout={timeout}
 set timeout_style={style}
+# Entrées du menu en lecture seule (#237) : sans ce verrou, « e » au menu
+# ajoutait init=/bin/sh à la ligne du noyau et ouvrait un shell root. Les
+# entrées démarrent sans mot de passe (--unrestricted) ; modifier une entrée
+# ou ouvrir la console GRUB demande un compte qui n'a pas de mot de passe,
+# donc personne. Un administrateur lève le verrou avec /etc/winlux/grub-unlocked.
+set superusers="winlux-verrou"
 # Terminal série seulement en machine virtuelle : sur un vrai PC il ralentit le clavier du menu.
 set winlux_vendor=
 smbios --type 1 --get-string 4 --set winlux_vendor
@@ -971,17 +983,17 @@ if [ "$winlux_vendor" = "QEMU" ]; then
         terminal_output console serial
     fi
 fi
-menuentry "Winlux Desktop" {{
+menuentry "Winlux Desktop" --unrestricted {{
     search --no-floppy --fs-uuid {search_uuid} --set=root
     linux /boot/vmlinuz root={root_arg} rw rootwait rootfstype=ext4 init=/init console=tty1 console=ttyS0,115200n8 quiet loglevel=3 vt.global_cursor_default=0 winlux.interactive=1{extra} $winlux_efi_args
     initrd /boot/winlux-initramfs.cpio.gz
 }}
-{windows}menuentry "Winlux diagnostic" --hotkey=d {{
+{windows}menuentry "Winlux diagnostic" --unrestricted --hotkey=d {{
     search --no-floppy --fs-uuid {search_uuid} --set=root
     linux /boot/vmlinuz root={root_arg} rw rootwait rootfstype=ext4 init=/init console=ttyS0,115200n8{extra} $winlux_efi_args
     initrd /boot/winlux-initramfs.cpio.gz
 }}
-menuentry "Winlux secours (restauration ou console)" --hotkey=s {{
+menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {{
     search --no-floppy --fs-uuid {search_uuid} --set=root
     linux /boot/vmlinuz root={root_arg} rw rootwait rootfstype=ext4 console=tty1 console=ttyS0,115200n8 winlux.recovery=1{extra} $winlux_efi_args
     initrd /boot/winlux-initramfs.cpio.gz

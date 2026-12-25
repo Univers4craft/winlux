@@ -1184,7 +1184,21 @@ namespace System
 
         public static Attribute[] GetCustomAttributes(Assembly element, Type attributeType)
         {
-            return EnAttributs(element.GetCustomAttributes(attributeType, true));
+            return GetCustomAttributes(element, attributeType, true);
+        }
+
+        // log4net (Greenshot 1.3) : attributs de configuration d'un assemblage.
+        public static Attribute[] GetCustomAttributes(Assembly element, Type attributeType, bool inherit)
+        {
+            if (element == null) throw new ArgumentNullException("element");
+            if (attributeType == null) throw new ArgumentNullException("attributeType");
+            return EnAttributs(element.GetCustomAttributes(attributeType, inherit));
+        }
+
+        public static Attribute[] GetCustomAttributes(Assembly element)
+        {
+            if (element == null) throw new ArgumentNullException("element");
+            return EnAttributs(element.GetCustomAttributes(true));
         }
 
         public static bool IsDefined(MemberInfo element, Type attributeType) { return element.IsDefined(attributeType, true); }

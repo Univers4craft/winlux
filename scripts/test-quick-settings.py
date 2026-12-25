@@ -22,7 +22,7 @@ bin_dir = work / "bin"
 bin_dir.mkdir()
 log = work / "commands.log"
 fakes = {
-    "nmcli": 'case "$*" in "-t -f WIFI radio") echo enabled;; *"connection show --active"*) echo "802-11-wireless:Maison\\:5G";; esac',
+    "nmcli": 'case "$*" in "-t -f WIFI radio") echo enabled;; *"connection show --active"*) echo "802-11-wireless:0f1e2d3c-aaaa-bbbb-cccc-000000000001:Maison\\:5G";; esac',
     "bluetoothctl": 'case "$1" in show) echo "Controller 00:11 (public)"; echo "	Powered: yes";; esac',
     # Luminosité : winlux-brightness (test-brightness.py teste l'outil lui-même).
     "winlux-brightness": 'case "$1" in get) if [ -d "$WINLUX_SYS_ROOT/sys/class/backlight/intel_backlight" ]; then '
