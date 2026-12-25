@@ -1672,7 +1672,13 @@ pub fn main(args: &[String]) -> i32 {
     if tty {
         prompt::keep_alive_on_interrupt();
     }
-    interactive(&mut shell, &mut input, &mut stdout.lock(), opts.mode == Mode::Interactive, tty)
+    interactive(
+        &mut shell,
+        &mut input,
+        &mut stdout.lock(),
+        opts.mode == Mode::Interactive,
+        tty,
+    )
 }
 
 /// Boucle de l'invite : lit les commandes jusqu'à la fin de l'entrée ou
@@ -1699,7 +1705,11 @@ pub fn interactive(
                 .ok()
                 .filter(|p| !p.is_empty())
                 .unwrap_or_else(|| prompt::DEFAULT.to_string());
-            let _ = write!(out, "\n{}", prompt::render(&spec, &cwd, shell.dir_stack.len()));
+            let _ = write!(
+                out,
+                "\n{}",
+                prompt::render(&spec, &cwd, shell.dir_stack.len())
+            );
             let _ = out.flush();
         }
         let mut text = String::new();

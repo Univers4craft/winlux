@@ -9,8 +9,7 @@ use std::path::{Path, PathBuf};
 /// Noms des commandes internes de cette partie.
 pub const NAMES: &[&str] = &[
     "cd", "chdir", "dir", "copy", "move", "del", "erase", "ren", "rename", "md", "mkdir", "rd",
-    "rmdir", "type", "cls", "ver", "vol", "path", "title", "pushd", "popd", "pause",
-    "prompt",
+    "rmdir", "type", "cls", "ver", "vol", "path", "title", "pushd", "popd", "pause", "prompt",
 ];
 
 /// Nom de commande interne au début d'une ligne (`cd..` et `cd\` compris) ;
