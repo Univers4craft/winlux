@@ -80,8 +80,9 @@ osk["save_setting"]("auto")
 check("<img>" in osk["tray_output"]() and "toggle</click>" in osk["tray_output"](), osk["tray_output"]())
 devices.write_text(KEYBOARD)
 check(osk["tray_output"]() == "<txt></txt><tool></tool>", "greffon vide quand l'icône n'est pas voulue")
-check(osk["ids_with_icon"]([3, 1, 2, 8, 10, 4, 5, 6, 9, 7]) == [3, 1, 2, 8, 10, 12, 4, 5, 6, 9, 7], "icône avant le réseau")
-check(osk["ids_with_icon"]([3, 1, 12, 2, 4, 7]) == [3, 1, 2, 12, 4, 7], "icône déplacée, jamais en double")
+# Barre de Winlux (#799) : l'icône est servie à winlux-taskbar, avant l'état groupé.
+taskbar = (Path(__file__).resolve().parent / "winlux-taskbar.py").read_text()
+check(taskbar.index('Served("osk"') < taskbar.index('Served("status"'), "icône avant le réseau")
 # Disposition : celle du système (XKB_LAYOUT), belge → AZERTY, britannique → QWERTY.
 for layout, expected in (("de", "de"), ("es", "es"), ("be", "fr"), ("gb", "us"), ("it", "fr")):
     (tmp / "etc/winlux/input.conf").write_text(f"MOUSE_SPEED=50\nXKB_LAYOUT={layout}\n")
@@ -110,75 +111,14 @@ uac = (HERE / "winlux-uac.py").read_text(encoding="utf-8")
 check('"Clavier tactile": ("Touch keyboard", "Teclado táctil", "Bildschirmtastatur")' in uac, "UAC : 4 langues")
 
 
-# Icône de la barre (tablette après installation, v0.2.16) : le greffon est
-# écrit avant le lancement de xfce4-panel, et une barre déjà lancée est
-# relancée quand on l'ajoute à chaud (elle ne le chargeait pas).
-panel_bin = tmp / "panel-bin"
-panel_bin.mkdir()
-store = tmp / "xfconf.json"
-store.write_text(json.dumps({"/panels/panel-1/plugin-ids": [3, 1, 2, 8, 10, 4, 5]}))
-restarts = tmp / "panel-restarts.log"
-(panel_bin / "xfconf-query").write_text(f"""#!/usr/bin/python3
-import json, sys
-data = json.load(open({str(store)!r}))
-args = sys.argv[1:]
-path = args[args.index("-p") + 1]
-values = [args[i + 1] for i, a in enumerate(args) if a == "-s"]
-if "-r" in args:
-    for key in [k for k in data if k == path or k.startswith(path + "/")]:
-        del data[key]
-elif "-a" in args:
-    data[path] = [int(v) for v in values]
-elif values:
-    if path not in data and "-n" not in args:
-        sys.exit(1)
-    data[path] = values[0]
-else:
-    if path not in data:
-        sys.exit(1)
-    value = data[path]
-    print("\\n".join(str(v) for v in value) if isinstance(value, list) else value)
-    sys.exit(0)
-json.dump(data, open({str(store)!r}, "w"))
-""")
-(panel_bin / "pgrep").write_text("#!/bin/sh\nexit 0\n")
-# Barre présente sur le bus de session (winlux-osk.py attend org.xfce.Panel
-# avant « xfce4-panel -r », Forgejo #42, #52) : la CI n'a pas de bus.
-(panel_bin / "gdbus").write_text("#!/bin/sh\necho '(true,)'\n")
-(panel_bin / "xfce4-panel").write_text(f"#!/bin/sh\necho \"$*\" >>{restarts}\n")
-for tool in panel_bin.iterdir():
-    tool.chmod(0o755)
-panel_env = dict(os.environ, PATH=f"{panel_bin}:{os.environ['PATH']}", HOME=str(tmp / "home-panel"))
-panel_env.pop("WINLUX_OSK_NO_RESTART", None)
-(tmp / "proc/bus/input/devices").write_text(NOT_KEYBOARDS)
+# Icône de la barre (tablette après installation, v0.2.16) : la barre de
+# Winlux (#799) la lit par winlux-tray osk, sans greffon à écrire ni barre à
+# relancer ; winlux-osk panel ne fait plus rien et réussit.
 out = subprocess.run([sys.executable, "-B", str(HERE / "winlux-osk.py"), "panel"], capture_output=True, text=True,
-                     env=dict(panel_env, WINLUX_OSK_NO_RESTART="1"), timeout=20)
-data = json.loads(store.read_text())
-check(out.returncode == 0 and data["/panels/panel-1/plugin-ids"] == [3, 1, 2, 8, 10, 12, 4, 5],
-      f"greffon 12 avant le son et le réseau : {data.get('/panels/panel-1/plugin-ids')} {out.stderr}")
-check(data.get("/plugins/plugin-12") == "genmon" and data.get("/plugins/plugin-12/command", "").endswith("tray"),
-      "greffon genmon du clavier tactile")
-check(not restarts.exists(), "barre relancée au démarrage de session (elle n'est pas encore lancée)")
-store.write_text(json.dumps({"/panels/panel-1/plugin-ids": [3, 1, 2, 8, 10, 4, 5]}))
-subprocess.run([sys.executable, "-B", str(HERE / "winlux-osk.py"), "panel"], env=panel_env, timeout=20)
-check(restarts.exists() and restarts.read_text().strip() == "-r", "barre déjà lancée non relancée après ajout du greffon")
-restarts.unlink()
-subprocess.run([sys.executable, "-B", str(HERE / "winlux-osk.py"), "panel"], env=panel_env, timeout=20)
-check(not restarts.exists(), "barre relancée sans changement")
-# Barre flottante (#889) : réseau et heure dans le panneau 2, l'icône y va
-# aussi (avant le réseau), jamais en double dans la capsule du centre.
-store.write_text(json.dumps({"/panels": [1, 2], "/panels/panel-1/plugin-ids": [3, 44, 1, 2, 45, 8],
-                             "/panels/panel-2/plugin-ids": [40, 42, 10, 4, 7, 9, 43, 41]}))
-subprocess.run([sys.executable, "-B", str(HERE / "winlux-osk.py"), "panel"], env=dict(panel_env, WINLUX_OSK_NO_RESTART="1"),
-               timeout=20)
-data = json.loads(store.read_text())
-check(data["/panels/panel-2/plugin-ids"] == [40, 42, 10, 12, 4, 7, 9, 43, 41] and data["/panels/panel-1/plugin-ids"] == [3, 44, 1, 2, 45, 8],
-      f"barre flottante : icône dans le panneau 2, avant le réseau ({data})")
+                     env=dict(os.environ, HOME=str(tmp / "home-panel")), timeout=20)
+check(out.returncode == 0, f"winlux-osk panel sans greffon XFCE : {out.stderr}")
 for script in ("winlux-user-session.sh", "winlux-native-session.sh"):
-    text = (HERE / script).read_text(encoding="utf-8")
-    osk_at = text.find("winlux-osk panel")
-    panel_at = text.find("/usr/bin/xfce4-panel --disable-wm-check")
-    check(0 <= osk_at < panel_at, f"{script} : greffon du clavier écrit après le lancement de la barre")
+    check("xfce4-panel" not in (HERE / script).read_text(encoding="utf-8"), f"{script} : plus de xfce4-panel")
 
 # Clavier USB branché pendant la session (v0.2.16) : la disposition choisie
 # est réappliquée, sinon le nouveau clavier tape en QWERTY.

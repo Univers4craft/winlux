@@ -77,8 +77,8 @@ def capture(name):
 def client_ids():
     return {int(value, 16) for value in re.findall(r"0x[0-9a-fA-F]+", run("xprop", "-root", "_NET_CLIENT_LIST"))}
 
-os.environ.update(DISPLAY=":99", WINLUX_NATIVE_SHELL="1", XDG_CURRENT_DESKTOP="XFCE",
-                  XDG_MENU_PREFIX="xfce-", XDG_RUNTIME_DIR="/run/user/0",
+os.environ.update(DISPLAY=":99", WINLUX_NATIVE_SHELL="1", XDG_CURRENT_DESKTOP="Winlux",
+                  XDG_SESSION_DESKTOP="winlux", XDG_RUNTIME_DIR="/run/user/0",
                   DBUS_SESSION_BUS_ADDRESS="unix:path=/run/winlux/session-bus",
                   XDG_CONFIG_DIRS="/etc/xdg", XDG_DATA_DIRS="/usr/local/share:/usr/share",
                   LANG="fr_FR.UTF-8" if Path("/usr/lib/locale/fr_FR.utf8").is_dir() else "C.UTF-8", WINLUX_UI_SCALE="1")
@@ -119,9 +119,10 @@ def start_session(timeout=240):
     raise AssertionError("winlux-native-session did not complete")
 
 start_session()
-file_manager = run("gdbus", "introspect", "--session", "--dest", "org.xfce.FileManager",
-                   "--object-path", "/org/xfce/FileManager", timeout=60)
-assert "Launch" in file_manager, "Desktop file manager cannot launch files"
+# Sans Thunar, l'Explorateur Winlux sert org.freedesktop.FileManager1 (#799).
+file_manager = run("gdbus", "introspect", "--session", "--dest", "org.freedesktop.FileManager1",
+                   "--object-path", "/org/freedesktop/FileManager1", timeout=60)
+assert "ShowItems" in file_manager, "Desktop file manager cannot show files"
 print("WINLUX_NATIVE_DESKTOP_FILE_SERVICE=0", flush=True)
 for service,object_path in [("org.freedesktop.NetworkManager","/org/freedesktop/NetworkManager"),
                             ("org.freedesktop.UDisks2","/org/freedesktop/UDisks2")]:
@@ -154,7 +155,7 @@ gconv = subprocess.run(["iconv", "-f", "CP932", "-t", "UTF-8"], input=bytes([0x9
                        capture_output=True, timeout=20)
 assert gconv.returncode == 0 and gconv.stdout.decode() == "日本", f"modules gconv absents de l'ISO : {gconv.stderr!r}"
 print(run("wmctrl", "-m"), flush=True)
-subprocess.Popen(["xfdesktop", "--disable-wm-check"], stdout=log, stderr=log)
+subprocess.Popen(["winlux-desktop-shell"], stdout=log, stderr=log)  # bureau de Winlux, sans xfdesktop (#799)
 run("winlux-control", "status")
 subprocess.Popen(["winlux-shell-app", "explorer"], stdout=log, stderr=log)
 explorer = wait_title(EXPLORER_TITLES)
@@ -177,8 +178,8 @@ capture("native-settings-updates")
 print("WINLUX_NATIVE_SETTINGS_ROUTES=0", flush=True)
 document = Path("/tmp/winlux-native-note.txt")
 document.write_text("Winlux : vrai éditeur de texte.\n")
-subprocess.Popen(["mousepad", "--disable-server", str(document)], stdout=log, stderr=log)
-editor = wait_title("winlux-native-note.txt")
+subprocess.Popen(["winlux-shell-app", "notepad", str(document)], stdout=log, stderr=log)  # Bloc-notes de Winlux, mousepad parti avec XFCE (#799)
+editor = wait_title(("winlux-native-note.txt", "Bloc-notes"))
 subprocess.Popen(["winlux-terminal"], stdout=log, stderr=log)
 terminal = wait_title("Terminal Winlux")
 
@@ -259,7 +260,7 @@ print("WINLUX_WINDOW_LATENCY=" + json.dumps(report), flush=True)
 run("wmctrl", "-ia", editor)
 time.sleep(0.2)
 run("xdotool", "key", "ctrl+End")
-run("xdotool", "type", "Texte sauvegarde dans Mousepad.")
+run("xdotool", "type", "Texte sauvegarde dans le Bloc-notes.")
 run("xdotool", "key", "ctrl+s")
 wait_for(lambda: "Texte sauvegarde" in document.read_text(), "editor save")
 print("WINLUX_NATIVE_EDITOR_SAVE=0", flush=True)

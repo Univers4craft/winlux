@@ -1202,7 +1202,7 @@ if /bin/busybox grep -qw 'winlux.native-smoke=1' /proc/cmdline; then
     for service in catalogue panel screensaver window-manager; do
         if test -f "/run/winlux/$service.pid"; then /bin/busybox kill "$(/bin/busybox cat "/run/winlux/$service.pid")" 2>/dev/null || true; fi
     done
-    /bin/busybox killall xfdesktop winlux-desktop-shell winlux-taskbar mousepad xterm winlux msedge chrome firefox xfconfd dconf-service 2>/dev/null || true
+    /bin/busybox killall winlux-desktop-shell winlux-taskbar xterm winlux msedge chrome firefox dconf-service 2>/dev/null || true
     /bin/busybox sleep 1
     /bin/busybox killall Xvfb 2>/dev/null || true
     /bin/busybox sync
@@ -1437,7 +1437,7 @@ Journal : /run/winlux/xorg-secours" ;;
     if ! /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
         xorg_recover
     fi
-    export DISPLAY=:0 XDG_CURRENT_DESKTOP=XFCE XDG_SESSION_DESKTOP=winlux XDG_MENU_PREFIX=xfce-
+    export DISPLAY=:0 XDG_CURRENT_DESKTOP=Winlux XDG_SESSION_DESKTOP=winlux QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-gtk3}"
     export XDG_CONFIG_DIRS=/etc/xdg
     export XDG_DATA_DIRS="$HOME/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share:/usr/share"
     export WINLUX_NATIVE_SHELL=1
@@ -1626,12 +1626,8 @@ Journal : /run/winlux/xorg-secours" ;;
             if test -r "$state" && test "$(/bin/busybox cat "$state")" = up; then tray_network=1; break; fi
         done
         export WINLUX_UI_SCALE="$ui_scale" WINLUX_THEME="$desktop_theme"
-        # Bureau de Winlux (#799) ; xfdesktop sur une image qui ne l'a pas.
-        if test -x /usr/bin/winlux-desktop-shell; then
-            /usr/bin/winlux-desktop-shell >/run/winlux/desktop.log 2>&1 &
-        else
-            /usr/bin/xfdesktop --disable-wm-check >/run/winlux/desktop.log 2>&1 &
-        fi
+        # Bureau de Winlux (#799).
+        /usr/bin/winlux-desktop-shell >/run/winlux/desktop.log 2>&1 &
         desktop_pid=$!
         # Bureau relancé (plantage, redémarrage de session) : picom gardait
         # alors toutes les fenêtres noires ; une remise à zéro les repeint.

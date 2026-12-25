@@ -14,6 +14,7 @@ dossiers et fichiers (chemins Linux, ~, C:\\Users\\<compte>\\…, Z:\\…) et
 les commandes du système. Les 20 dernières saisies sont proposées.
 """
 import html
+import json
 import os
 from pathlib import Path
 import re
@@ -337,12 +338,13 @@ def _side():
 
 
 def _panel_size():
+    # Taille de la barre (Personnalisation) : panel-size d'appearance.json.
     try:
-        out = subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", "/panels/panel-1/size"],
-                             capture_output=True, text=True, timeout=5).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        out = ""
-    return out if out.isdigit() and 16 <= int(out) <= 128 else "40"
+        value = str(json.loads((Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+                                / "winlux/appearance.json").read_text(encoding="utf-8")).get("panel-size", "40"))
+    except (OSError, ValueError, AttributeError):
+        value = "40"
+    return value if value.isdigit() and 16 <= int(value) <= 128 else "40"
 
 
 def _alignment():
