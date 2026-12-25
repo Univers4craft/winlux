@@ -1,0 +1,4 @@
+boot1 WINLUX_BOOT_MS=3430 WINLUX_BOOT_PHASES=init:960,recovery:60,drivers:690,hardware:190,services:70,xorg:1260,session:140,desktop:60  hostload=13.00 
+boot2 WINLUX_BOOT_MS=3380 WINLUX_BOOT_PHASES=init:1260,recovery:40,drivers:670,hardware:100,services:60,xorg:940,session:70,desktop:240  hostload=9.84 
+boot3 WINLUX_BOOT_MS=3320 WINLUX_BOOT_PHASES=init:1100,recovery:40,drivers:690,hardware:110,services:70,xorg:890,session:70,desktop:350  hostload=8.97 
+boot4 WINLUX_BOOT_MS=3670 WINLUX_BOOT_PHASES=init:1270,recovery:50,drivers:750,hardware:100,services:80,xorg:1080,session:90,desktop:250  hostload=7.40 

@@ -45,6 +45,8 @@ on:
 
 permissions:
   contents: write
+  # core/main only: download the Winlux kernel built by kernel.yml.
+  actions: read
 
 # Sur Forgejo (la 302, 10 Go), Release et apt-base démarrent chacune des VM
 # de 3 Go : elles partagent un seul groupe pour ne jamais tourner ensemble
@@ -161,6 +163,39 @@ jobs:
           done
           xvfb-run -a -s '-screen 0 1920x1080x24 -noreset' /usr/bin/python3 -B scripts/test-window-performance.py
 
+      # Experimental branch core/main (CORE-2.7): the image is built on the
+      # Winlux kernel of the latest green kernel.yml run instead of Ubuntu's,
+      # then goes through the same boot and installation checks.
+      - name: Installer le noyau Winlux (core/main)
+        if: github.ref == 'refs/heads/core/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow kernel.yml --branch core/main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          test -n "$run"
+          # Only a run of this repository's own core/main, on a commit this
+          # checkout contains (no fork, no other branch).
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.head_repository.full_name, .head_branch, .event, .head_sha] | @tsv' >"$RUNNER_TEMP/kernel-run"
+          IFS="$(printf '\t')" read -r repo branch event sha <"$RUNNER_TEMP/kernel-run"
+          test "$repo" = "$GITHUB_REPOSITORY" && test "$branch" = core/main && test "$event" = push
+          git merge-base --is-ancestor "$sha" HEAD
+          echo "Winlux kernel from run $run"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/winlux-kernel-run"
+          deb=$(find "$RUNNER_TEMP/winlux-kernel-run" -name 'linux-image-*-winlux_*.deb' | head -1)
+          test -n "$deb"
+          (cd "$(dirname "$deb")" && sha256sum -c --ignore-missing SHA256SUMS)
+          root="$RUNNER_TEMP/winlux-kernel-root"
+          dpkg-deb -x "$deb" "$root"
+          release=$(ls "$root/lib/modules" 2>/dev/null || ls "$root/usr/lib/modules")
+          test "$(printf '%s\n' "$release" | wc -l)" -eq 1
+          printf '%s\n' "$release" | grep -Eqx '[0-9]+\.[0-9]+(\.[0-9]+)?-winlux'
+          modules="$root/lib/modules/$release"; test -d "$modules" || modules="$root/usr/lib/modules/$release"
+          sudo cp -a "$modules" "/lib/modules/$release"
+          sudo depmod "$release"
+          sudo install -m 644 "$root/boot/vmlinuz-$release" "/boot/vmlinuz-$release"
+          echo "WINLUX_TEST_KERNEL=/boot/vmlinuz-$release" >>"$GITHUB_ENV"
+          echo "Kernel $release installed for the image build"
+
       - name: Autoriser KVM
         # Without it QEMU falls back to TCG: the APT base install and the VM
         # validations are then far slower than their timeouts.
@@ -180,7 +215,7 @@ jobs:
         run: |
           # The runner boots a cloud (Azure) kernel without built-in virtio
           # disk support; the APT base VM and real PCs need the generic one.
-          kernel=$(find /boot -maxdepth 1 -name 'vmlinuz-*-generic' | sort -V | tail -1)
+          kernel=${WINLUX_TEST_KERNEL:-$(find /boot -maxdepth 1 -name 'vmlinuz-*-generic' | sort -V | tail -1)}
           test -n "$kernel"
           release=$(basename "$kernel" | sed 's/^vmlinuz-//')
           # Ubuntu restricts /boot to root; copy only the kernel, then build
@@ -309,6 +344,24 @@ jobs:
 
       # Gardés aussi quand le run est vert (#3203) : sans un démarrage réussi
       # (qemu-uefi32.log…) on ne peut rien comparer à un démarrage qui panique.
+      # core/main: what the image looks like on the Winlux kernel, booted
+      # normally in BIOS, UEFI and 32-bit UEFI (screenshots only).
+      - name: Captures de l'ISO sur le noyau Winlux (core/main)
+        if: ${{ !cancelled() && github.ref == 'refs/heads/core/main' && steps.iso.outcome == 'success' }}
+        run: |
+          # The validation step has moved the ISO into build/iso-validation.
+          iso=build/winlux-live-$RELEASE_NAME.iso
+          test -f "$iso" || iso=build/iso-validation/winlux-live-$RELEASE_NAME.iso
+          sh core/kernel/screenshots.sh "$iso" build/winlux-kernel-shots
+
+      - name: Conserver les captures (core/main)
+        if: ${{ !cancelled() && github.ref == 'refs/heads/core/main' && steps.iso.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: winlux-kernel-screenshots-${{ github.run_number }}
+          retention-days: 30
+          path: build/winlux-kernel-shots/
+
       - name: Conserver les journaux de validation
         if: always()
         uses: actions/upload-artifact@v4
