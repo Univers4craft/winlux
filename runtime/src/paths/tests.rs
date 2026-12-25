@@ -489,6 +489,7 @@ fn dossiers_systeme_presents_sur_un_profil_neuf() {
         "C:\\Program Files",
         "C:\\Program Files (x86)",
         "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
+        "C:\\Windows\\Temp",
     ] {
         assert!(to_linux(w).is_dir(), "{w} absent");
     }
