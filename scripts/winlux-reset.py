@@ -404,13 +404,22 @@ def copy_preserved(old_root, new_root, paths):
             shutil.copy2(source, target, follow_symlinks=False)
 
 
+# États dpkg d'un paquet dont les fichiers sont en place. L'image d'origine
+# garde des paquets en « triggers-pending » (déclencheurs lancés au premier
+# démarrage) : ils étaient comptés comme retirés et listés sur le bureau
+# alors qu'ils sont toujours là (#1396).
+PRESENT_STATES = ("installed", "triggers-pending", "triggers-awaited", "half-configured", "unpacked")
+
+
 def installed_packages(root):
     packages, name = set(), None
     for line in read_text(root / "var/lib/dpkg/status").splitlines():
         if line.startswith("Package: "):
             name = line[9:].strip()
-        elif line.startswith("Status: ") and line.endswith(" installed") and name:
-            packages.add(name)
+        elif line.startswith("Status: ") and name:
+            words = line.split()
+            if len(words) == 4 and words[1] == "install" and words[3] in PRESENT_STATES:
+                packages.add(name)
     return packages
 
 
