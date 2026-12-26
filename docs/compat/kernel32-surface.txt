@@ -818,6 +818,7 @@ RtlUnwind
 RtlUnwindEx
 RtlVirtualUnwind
 RtlZeroMemory
+ScrollConsoleScreenBufferA
 ScrollConsoleScreenBufferW
 SearchPathW
 SetCommBreak
