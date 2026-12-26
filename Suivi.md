@@ -261,6 +261,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Diagnostic du matériel : un appareil USB servi par une application (téléphone ou appareil photo MTP/PTP, lecteur de cartes à puce, imprimante IPP sur USB, lecteur d'empreintes, DFU) n'est plus « sans pilote » ni ne fait proposer les pilotes complets du noyau ; quand l'application manque (pcscd, fprintd…), la raison la nomme. Mesuré en VM v0.2.21 (téléphone MTP branché à chaud, lecteur CCID) ; `test-hardware-image.py` (#3477).
 - [x] Modal dialogs without a display wait up to 5 s for the thread's timers before being cancelled (#1436).
 - [x] Update: systems installed with XFCE (v0.2.22) can update again; winlux-desktop keeps XFCE out of APT with a pin (priority -1) instead of a Conflicts that dpkg refused, and the XFCE programs left after that update are purged in the background at boot (#1443, #1445).
 - [x] Notepad and the other shell apps act on Enter once: the WM_CHAR 13 that follows the VK_RETURN key-down no longer adds a second line break or a second submit (#1437).
