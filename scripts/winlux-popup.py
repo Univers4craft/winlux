@@ -637,12 +637,14 @@ class Popup(Gtk.Application):
         GLib.idle_add(self.activate_seat)
 
     def place(self,*_):
-        """Coin de l'écran côté barre : en bas à droite, en haut si la barre y est."""
+        """Coin de l'écran côté barre : en bas à droite, en haut si la barre y est,
+        en bas à gauche avec une barre verticale à gauche (#110)."""
         if not self.anchor or not self.window.get_visible():return
         area,screen=self.anchor
         width,height=self.window.get_size()
         top=area.y>screen.y  # la zone utile commence sous une barre placée en haut
-        x=area.x+area.width-width-12
+        left=area.x>screen.x  # barre verticale à gauche (#110) : près de l'heure, en bas à gauche
+        x=area.x+12 if left else area.x+area.width-width-12
         y=area.y+12 if top else area.y+area.height-height-12
         if self.window.get_position()!=(x,y):self.window.move(x,y)
 

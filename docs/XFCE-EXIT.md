@@ -124,7 +124,7 @@ Contents, left to right
     icon including `.exe` windows (`_NET_WM_ICON`); grey dot under an open
     window, accent line under the active one; click activates / minimises;
     tooltip with the window title; middle click and right-click menu (close).
-    *(xfce4-panel tasklist, `test-taskbar-icons.py`, `test-panel-tooltips.py`)*
+    *(`winlux-taskbar`, `test-taskbar.py`)*
 12. Launchers added by the Assistant setting (numbered from 30).
     *(`docs/ASSISTANT-IA.md`)*
 13. Widgets button when enabled (plugin 11), on-screen keyboard icon when
@@ -146,7 +146,7 @@ Contents, left to right
 Look and behaviour
 
 19. Dark and light, following the account theme, with the accent colour;
-    switch live. *(#703, `panel_css`)*
+    switch live. *(#703, `winlux-taskbar`)*
 20. Interface language fr/en/es/de, switch live. *(open PR 499)*
 21. Rises from the bottom edge in 0.4 s, only once complete, also after a
     locked start. *(open PR 610, issue 603)*
@@ -261,6 +261,10 @@ What we do about it (cause, not effect):
    It is already `Essential: yes` and `Protected: yes`, so apt can never
    remove it to make room for an XFCE package: XFCE cannot be reinstalled by
    a dependency, a Recommends, a user's `apt install` or a `full-upgrade`.
+   *Changed by #1443:* the `Conflicts:` became an APT pin (priority -1) with
+   the same effect for APT, because the A/B updater of v0.2.22 installs the
+   package with `dpkg --install`, which refused it on every system installed
+   with XFCE. See `docs/XFCE-PURGE.md`.
 2. The XFCE-free `winlux-desktop` is installed by `winlux-update-apt` with a
    checked removal: it simulates the install, accepts only removals from the
    XFCE list, purges them (with their configuration), refuses anything else.

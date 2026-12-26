@@ -90,6 +90,11 @@ do_list() {
     done > "$tmp"
     chmod 644 "$tmp"
     mv "$tmp" "$out"
+    # Siège (#230) : le clavier, la souris et les manettes suivent la
+    # session active (root seulement, pas en test).
+    if test -z "$root" && test "$(id -u)" = 0 && test -x /usr/bin/winlux-seat; then
+        /usr/bin/winlux-seat sync >/dev/null 2>&1 || true
+    fi
 }
 
 do_register() {
@@ -142,14 +147,27 @@ start_session() {
     xlog="$logs/Xorg.$n.log"
     xorg=${WINLUX_XORG:-/usr/bin/Xorg}
     test -x "$xorg" || fail "serveur X introuvable : $xorg"
+    # Écran protégé par un jeton à root (#71) : sans -auth, tout processus
+    # local, d'un autre compte compris, pouvait s'y connecter, voir les
+    # fenêtres et lire le clavier. Seuls root et le compte de la session y
+    # sont ensuite autorisés (xhost +si:localuser).
+    xauth_file=
+    cookie=${WINLUX_XCOOKIE:-/usr/bin/winlux-xcookie}
+    if test -x "$cookie"; then
+        xauth_file="$root/run/winlux-x/X$n.auth"
+        "$cookie" "$xauth_file" || fail "jeton de l'écran :$n impossible à créer"
+        set -- -auth "$xauth_file"
+    else
+        set --
+    fi
     # Parent chef de session (comme le Xorg :0 de l'init) : le setsid de
     # Xorg réussit, il prend son VT et rend l'affichage au retour.
     if have setsid; then
         # shellcheck disable=SC2016
         setsid /bin/sh -c 'trap "kill \$x 2>/dev/null" TERM INT HUP; "$@" & x=$!; wait "$x"' winlux-xorg \
-            "$xorg" ":$n" "vt$vt" -noreset -nolisten tcp -logfile "$xlog" > "$log" 2>&1 &
+            "$xorg" ":$n" "vt$vt" -noreset -nolisten tcp -logfile "$xlog" "$@" > "$log" 2>&1 &
     else
-        "$xorg" ":$n" "vt$vt" -noreset -nolisten tcp -logfile "$xlog" > "$log" 2>&1 &
+        "$xorg" ":$n" "vt$vt" -noreset -nolisten tcp -logfile "$xlog" "$@" > "$log" 2>&1 &
     fi
     xpid=$!
     tries=0
@@ -192,8 +210,12 @@ start_session() {
         # Ouverte par un compte déjà authentifié sur l'écran de verrouillage.
         export WINLUX_SESSION_USER="$user" WINLUX_NO_SPLASH=1
         if test -n "$runtime"; then export XDG_RUNTIME_DIR="/run/user/$uid"; fi
+        if test -n "$xauth_file"; then export XAUTHORITY="$xauth_file"; fi
+        if have xhost; then xhost +si:localuser:root >/dev/null 2>&1 || true; fi
         if test -n "$uid" && have setpriv && have xhost; then
             xhost "+si:localuser:$user" >/dev/null 2>&1 || true
+            # Le jeton reste à root : le compte entre par son identité.
+            unset XAUTHORITY
             # Temps réel pour PipeWire sans RTKit (pas de systemd), comme le
             # premier compte (/init) : priorité 20, nice jusqu'à -11.
             if have prlimit; then
@@ -206,7 +228,7 @@ start_session() {
     spid=$!
     write "$user" "display=:$n" "vt=$vt" "pid=$spid" "xorg_pid=$xpid" "started=$(date +%s)"
     # Fin du bureau : son serveur X s'arrête avec lui.
-    ( while kill -0 "$spid" 2>/dev/null; do sleep 1; done; kill "$xpid" 2>/dev/null || true; rm -f "$registry/$user" ) >/dev/null 2>&1 &
+    ( while kill -0 "$spid" 2>/dev/null; do sleep 1; done; kill "$xpid" 2>/dev/null || true; rm -f "$registry/$user" ${xauth_file:+"$xauth_file"} ) >/dev/null 2>&1 &
     printf '%s\n' "$vt"
 }
 
