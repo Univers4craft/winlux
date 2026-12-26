@@ -340,6 +340,46 @@ def image_thumbnail(path):
     return pixbuf
 
 
+def program_icon(path):
+    """Icône d'un .exe posé sur le Bureau : celle du programme, extraite par
+    winlux-applications thumbnail (le vignetteur livré), gardée dans le cache
+    partagé ~/.cache/thumbnails. Elle venait de tumbler sous XFCE (#799)."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    if stat.st_size > 512 * 1024 * 1024:
+        return None
+    uri = Gio.File.new_for_path(str(path)).get_uri()
+    cached = thumbnail_path(uri)
+    try:
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(cached))
+        if pixbuf.get_option("tEXt::Thumb::MTime") == str(int(stat.st_mtime)):
+            return pixbuf
+    except GLib.Error:
+        pass
+    program = shutil.which("winlux-applications")
+    if program is None:
+        return None
+    try:
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(cached.parent, 0o700)
+        temporary = cached.with_name(cached.name + f".{os.getpid()}.png")
+        subprocess.run([program, "thumbnail", str(path), str(temporary), "128"], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(temporary))
+        pixbuf.savev(str(temporary), "png", ["tEXt::Thumb::URI", "tEXt::Thumb::MTime"], [uri, str(int(stat.st_mtime))])
+        os.chmod(temporary, 0o600)
+        temporary.replace(cached)
+        return pixbuf
+    except (GLib.Error, OSError, subprocess.SubprocessError):
+        try:
+            temporary.unlink()
+        except (OSError, UnboundLocalError):
+            pass
+        return None
+
+
 def load_keyfile(path, data=None):
     keyfile = GLib.KeyFile()
     try:
@@ -709,6 +749,10 @@ class DesktopWindow(Gtk.Window):
                 ratio = min((CELL[0] - 14) * scale / thumb.get_width(), size / thumb.get_height(), 1.0 * scale)
                 pixbuf = thumb.scale_simple(max(1, int(thumb.get_width() * ratio)),
                                             max(1, int(thumb.get_height() * ratio)), GdkPixbuf.InterpType.BILINEAR)
+        if pixbuf is None and entry.kind == "file" and entry.path is not None and entry.path.suffix.lower() == ".exe":
+            icon = program_icon(entry.path)
+            if icon is not None:
+                pixbuf = icon.scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR)
         theme = Gtk.IconTheme.get_default()
         for name in entry.icon_names if pixbuf is None else ():
             try:

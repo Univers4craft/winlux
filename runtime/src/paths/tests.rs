@@ -535,6 +535,22 @@ fn canonique_par_dossier_egale_canonicalize() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// #653 : seuls les programmes intégrés de System32 (et regedit.exe de
+/// C:\Windows) ont un fichier témoin.
+#[test]
+fn temoins_des_programmes_integres() {
+    let c = |p: &str| p.split('\\').map(String::from).collect::<Vec<_>>();
+    assert!(program_stub(&c("Windows\\notepad.exe")).is_none());
+    assert!(program_stub(&c("Windows\\System32\\notepad.exe")).is_none());
+    assert!(program_stub(&c("Programs\\System32\\cmd.exe")).is_none());
+    assert!(program_stub(&c("Windows\\System32\\sub\\cmd.exe")).is_none());
+    assert!(!is_program_stub(Path::new("/usr/bin/cmd.exe")));
+    if let Some(d) = stub_dir() {
+        assert!(is_program_stub(&d.join("CMD.EXE")));
+        assert!(!is_program_stub(&d.join("notepad.exe")));
+    }
+}
+
 /// #634 : C:\Windows\System32\drivers\etc est le /etc de Linux, et
 /// hosts y existe.
 #[test]

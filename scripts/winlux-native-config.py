@@ -10,9 +10,6 @@ import pwd
 import grp
 import sys
 import xml.etree.ElementTree as ET
-# Période des greffons genmon servis par winlux-tray serve, en ms (#381) : le
-# service les fait relire sur changement, la période est un filet de sûreté.
-SERVED_PERIOD = 60000
 
 
 # ── Langue de l'interface (Paramètres > Langue) : fr, en, es ou de ──────────
@@ -164,12 +161,11 @@ if os.geteuid() == 0:
 home = Path.home()
 # WINLUX_NATIVE_SOURCE : dossier du dépôt pour les tests (test-campaign.py).
 source = Path(os.environ.get("WINLUX_NATIVE_SOURCE", "/usr/share/winlux/native"))
-reset_panel = "--reset-panel" in sys.argv
 for path in (source / "config").rglob("*"):
     if path.is_file():
         target = home / ".config" / path.relative_to(source / "config")
         target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.exists() or (reset_panel and path.name == "xfce4-panel.xml"):
+        if not target.exists():
             shutil.copyfile(path, target)
 
 
@@ -192,10 +188,9 @@ def migrate_picom(shipped, target):
 
 
 migrate_picom(source / "config/picom/picom.conf", home / ".config/picom/picom.conf")
-# Raccourcis clavier : xfsettingsd applique ceux d'XFCE et les saisit avant
-# openbox. Windows+E ouvrait Thunar sur « / », Windows+R/P et Ctrl+Alt+L
-# visaient des programmes absents de l'image. Une valeur restée celle d'XFCE
-# devient l'équivalent Winlux ; un choix personnel est conservé.
+# Raccourcis clavier d'XFCE (canal xfce4-keyboard-shortcuts d'un ancien
+# compte) : les valeurs d'origine et leur équivalent Winlux. Seuls les choix
+# personnels sont repris dans rc.xml (personal_xfce_shortcuts, #839).
 XFCE_SHORTCUTS = {
     "<Super>e": ("thunar", "winlux-shell-app explorer"),
     "<Primary><Alt>f": ("thunar", "winlux-shell-app explorer"),
@@ -222,59 +217,6 @@ XFCE_SHORTCUTS = {
 PREVIOUS_SHORTCUTS = {"<Super>r": "winlux-start-menu"}
 
 
-def winlux_shortcuts(path):
-    """Remplace dans le canal xfce4-keyboard-shortcuts les commandes XFCE par défaut."""
-    try:
-        tree = ET.parse(path) if path.is_file() else ET.ElementTree(ET.Element("channel", {"name": "xfce4-keyboard-shortcuts", "version": "1.0"}))
-    except (ET.ParseError, OSError):
-        return
-    root = tree.getroot()
-
-    def child(parent, name):
-        found = next((item for item in parent if item.get("name") == name), None)
-        if found is None:
-            found = ET.SubElement(parent, "property", {"name": name, "type": "empty"})
-        return found
-
-    custom = child(child(root, "commands"), "custom")
-    existing = {item.get("name"): item for item in custom}
-    if len(existing) <= 1:
-        # Canal pas encore créé par xfsettingsd : sans liste personnelle, il
-        # recopierait les défauts d'XFCE ; garder ceux qui restent utiles.
-        for key, command in (("<Primary>Escape", "xfdesktop --menu"),
-                             ("<Primary><Alt>Escape", "xkill"), ("XF86WWW", "exo-open --launch WebBrowser"),
-                             ("HomePage", "exo-open --launch WebBrowser"), ("XF86Mail", "exo-open --launch MailReader")):
-            if key not in existing:
-                existing[key] = ET.SubElement(custom, "property", {"name": key, "type": "string", "value": command})
-        for key, (_, command) in XFCE_SHORTCUTS.items():
-            if command and key not in existing:
-                existing[key] = ET.SubElement(custom, "property", {"name": key, "type": "string", "value": command})
-    changed = not path.is_file()
-    for key, (stock, command) in XFCE_SHORTCUTS.items():
-        item = existing.get(key)
-        if item is None or item.get("value") not in (stock, PREVIOUS_SHORTCUTS.get(key)):
-            continue
-        if item.get("value") == command:
-            continue
-        if command is None:
-            custom.remove(item)
-        else:
-            item.set("value", command)
-            for extra in list(item):
-                item.remove(extra)
-        changed = True
-    override = existing.get("override")
-    if override is None:
-        ET.SubElement(custom, "property", {"name": "override", "type": "bool", "value": "true"})
-        changed = True
-    if changed:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(path.name + ".tmp")
-        tree.write(temporary, encoding="UTF-8", xml_declaration=True)
-        temporary.replace(path)
-
-
-winlux_shortcuts(home / ".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml")
 # Système installé : le lanceur « Installer Winlux » copié depuis le live
 # restait sur le bureau.
 if Path("/etc/winlux/install-config.json").is_file():
@@ -288,420 +230,9 @@ for directory in ("files", "info"):
     trash = home / ".local/share/Trash" / directory
     trash.mkdir(parents=True, exist_ok=True)
 (home / ".local/share/Trash").chmod(0o700)
-# Zone de notification des programmes Windows (Shell_NotifyIcon) : ajoutée une
-# fois aux panneaux déjà configurés, juste avant les icônes réseau/son/batterie.
-panel_config = home / ".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
-if panel_config.is_file():
-    try:
-        tree = ET.parse(panel_config)
-        root = tree.getroot()
-        plugins = next((item for item in root if item.get("name") == "plugins"), None)
-        panel = next((item for top in root if top.get("name") == "panels" for item in top if item.get("name") == "panel-1"), None)
-        ids = next((item for item in panel if item.get("name") == "plugin-ids"), None) if panel is not None else None
-        if plugins is not None and ids is not None and not any(item.get("value") == "systray" for item in plugins):
-            used = [int(item.get("name")[7:]) for item in plugins if (item.get("name") or "").startswith("plugin-") and item.get("name")[7:].isdigit()]
-            number = max(used + [0]) + 1
-            tray = ET.SubElement(plugins, "property", {"name": f"plugin-{number}", "type": "string", "value": "systray"})
-            ET.SubElement(tray, "property", {"name": "square-icons", "type": "bool", "value": "true"})
-            ET.SubElement(tray, "property", {"name": "icon-size", "type": "uint", "value": "16"})
-            genmon = {item.get("name")[7:] for item in plugins if item.get("value") == "genmon"}
-            values = list(ids)
-            position = next((index for index, item in enumerate(values) if item.get("value") in genmon), len(values) - 1 if values else 0)
-            ids.insert(position, ET.Element("value", {"type": "int", "value": str(number)}))
-            tree.write(panel_config, encoding="UTF-8", xml_declaration=True)
-    except (ET.ParseError, OSError, ValueError, TypeError):
-        pass
-# Icône nm-applet masquée : elle doublait l'icône réseau Winlux, en anglais.
-# nm-applet reste lancé pour demander les mots de passe Wi-Fi.
-if panel_config.is_file():
-    try:
-        tree = ET.parse(panel_config)
-        plugins = next((item for item in tree.getroot() if item.get("name") == "plugins"), None)
-        changed = False
-        for plugin in list(plugins) if plugins is not None else []:
-            if plugin.get("value") != "systray":
-                continue
-            hidden = next((item for item in plugin if item.get("name") == "hidden-items"), None)
-            if hidden is None:
-                hidden = ET.SubElement(plugin, "property", {"name": "hidden-items", "type": "array"})
-            if not any(value.get("value") == "nm-applet" for value in hidden):
-                ET.SubElement(hidden, "value", {"type": "string", "value": "nm-applet"})
-                changed = True
-        if changed:
-            tree.write(panel_config, encoding="UTF-8", xml_declaration=True)
-    except (ET.ParseError, OSError):
-        pass
-# Horloge : le greffon « clock » d'XFCE prenait la couleur de texte du thème
-# (gris foncé en Adwaita clair, illisible sur la barre noire) et ouvrait un
-# calendrier GTK brut. Il devient un genmon winlux-clock (texte clair fixé,
-# clic = calendrier et notifications façon Windows 11), même numéro de greffon
-# pour que winlux-control align-left/center garde l'ordre de la barre.
-if panel_config.is_file():
-    try:
-        tree = ET.parse(panel_config)
-        plugins = next((item for item in tree.getroot() if item.get("name") == "plugins"), None)
-        changed = False
-        for plugin in list(plugins) if plugins is not None else []:
-            name = plugin.get("name") or ""
-            if plugin.get("value") != "clock" or not name[7:].isdigit():
-                continue
-            plugin.set("value", "genmon")
-            for child in list(plugin):
-                plugin.remove(child)
-            for key, kind, value in [("command", "string", "/usr/bin/winlux-clock"), ("use-label", "bool", "false"),
-                                     ("text", "string", ""), ("update-period", "int", "2000"),
-                                     ("font", "string", "DejaVu Sans 10")]:
-                ET.SubElement(plugin, "property", {"name": key, "type": kind, "value": value})
-            rc = home / ".config/xfce4/panel" / f"genmon-{name[7:]}.rc"
-            rc.parent.mkdir(parents=True, exist_ok=True)
-            rc.write_text("Command=/usr/bin/winlux-clock\nUseLabel=0\nText=\nUpdatePeriod=2000\nFont=DejaVu Sans 10\n", encoding="utf-8")
-            changed = True
-        if changed:
-            tree.write(panel_config, encoding="UTF-8", xml_declaration=True)
-    except (ET.ParseError, OSError, ValueError, TypeError):
-        pass
-# Couleurs de la barre (bloc « Winlux panel » de gtk.css) : remis à jour à
-# chaque session, le reste du fichier (personnalisation) n'est pas touché.
-panel_css_source = source / "config/gtk-3.0/gtk.css"
-panel_css = home / ".config/gtk-3.0/gtk.css"
-if panel_css_source.is_file() and panel_css.is_file():
-    try:
-        start, end = "/* Winlux panel */", "/* End Winlux panel */"
-        shipped = panel_css_source.read_text(encoding="utf-8")
-        if start in shipped and end in shipped:
-            block = shipped[shipped.index(start):shipped.index(end) + len(end)]
-            current = panel_css.read_text(encoding="utf-8")
-            if start in current and end in current[current.index(start):]:
-                updated = current[:current.index(start)] + block + current[current.index(end, current.index(start)) + len(end):]
-            else:
-                updated = current.rstrip("\n") + "\n" + block + "\n"
-            if updated != current:
-                temporary = panel_css.with_suffix(".css.tmp")
-                temporary.write_text(updated, encoding="utf-8")
-                temporary.replace(panel_css)
-    except (OSError, UnicodeDecodeError, ValueError):
-        pass
-# Barre « Petite » (#58) : le bloc compact de winlux-personalize (boutons sans
-# marge verticale) suit la taille enregistrée, avant le lancement de la barre.
-if panel_css.is_file():
-    try:
-        size = str(json.loads((home / ".config/winlux/appearance.json").read_text(encoding="utf-8")).get("panel-size", ""))
-    except (OSError, UnicodeDecodeError, ValueError, AttributeError):
-        size = ""
-    try:
-        start, end = "/* Winlux compact panel */", "/* End Winlux compact panel */"
-        current = panel_css.read_text(encoding="utf-8")
-        updated = re.sub(r"\n?" + re.escape(start) + r".*?" + re.escape(end) + r"\n?", "\n", current, flags=re.S).rstrip("\n")
-        if size == "32":
-            updated += "\n" + start + "\n.xfce4-panel button { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; } .xfce4-panel label { font-size: 8pt; }\n" + end
-        updated += "\n"
-        if updated != current:
-            temporary = panel_css.with_suffix(".css.tmp")
-            temporary.write_text(updated, encoding="utf-8")
-            temporary.replace(panel_css)
-    except (OSError, UnicodeDecodeError):
-        pass
-# xfce4-genmon-plugin 4.2+ (Ubuntu 26.04) lit sa configuration dans xfconf
-# (/plugins/plugin-N/command...) et ignore les anciens genmon-N.rc : sans ces
-# propriétés, les icônes réseau, son, batterie et notifications de la barre
-# des tâches restent vides. Reporter chaque genmon-N.rc une fois.
-if panel_config.is_file():
-    try:
-        tree = ET.parse(panel_config)
-        plugins = next((item for item in tree.getroot() if item.get("name") == "plugins"), None)
-        changed = False
-        for plugin in list(plugins) if plugins is not None else []:
-            name = plugin.get("name") or ""
-            if plugin.get("value") != "genmon" or not name[7:].isdigit():
-                continue
-            if any(child.get("name") == "command" for child in plugin):
-                continue
-            rc = home / ".config/xfce4/panel" / f"genmon-{name[7:]}.rc"
-            if not rc.is_file():
-                continue
-            values = dict(line.split("=", 1) for line in rc.read_text(encoding="utf-8").splitlines() if "=" in line)
-            if not values.get("Command"):
-                continue
-            for key, kind, value in [("command", "string", values["Command"]),
-                                     ("use-label", "bool", "true" if values.get("UseLabel") == "1" else "false"),
-                                     ("text", "string", values.get("Text", "")),
-                                     ("update-period", "int", str(int(values.get("UpdatePeriod", "3000") or 3000))),
-                                     ("font", "string", values.get("Font", "DejaVu Sans 10"))]:
-                ET.SubElement(plugin, "property", {"name": key, "type": kind, "value": value})
-            changed = True
-        if changed:
-            tree.write(panel_config, encoding="UTF-8", xml_declaration=True)
-    except (ET.ParseError, OSError, ValueError, TypeError):
-        pass
-# Greffons servis par winlux-tray serve (#381) : il les fait relire dès que
-# leur sortie change, la période de genmon n'est plus qu'un filet de sûreté.
-# Avec 2 à 5 s, genmon redécodait leur image (glycin) sans arrêt : environ
-# 9 % d'un cœur pour une barre immobile. Les barres déjà configurées passent
-# à la période longue ; une période déjà plus longue est gardée.
-SERVED_KINDS = ("balance", "status", "search", "notifications", "osk")
-
-
-def served_periods(panel_config, rc_folder):
-    """Période longue pour les greffons servis ; vrai si quelque chose a changé."""
-    if not panel_config.is_file():
-        return False
-    changed = False
-    try:
-        tree = ET.parse(panel_config)
-        plugins = next((item for item in tree.getroot() if item.get("name") == "plugins"), None)
-        for plugin in list(plugins) if plugins is not None else []:
-            name = plugin.get("name") or ""
-            if plugin.get("value") != "genmon" or not name[7:].isdigit():
-                continue
-            command = next((child.get("value") for child in plugin if child.get("name") == "command"), "") or ""
-            words = command.split()
-            if len(words) != 2 or not words[0].endswith("/winlux-tray") or words[1] not in SERVED_KINDS:
-                continue
-            period = next((child for child in plugin if child.get("name") == "update-period"), None)
-            if period is None:
-                ET.SubElement(plugin, "property", {"name": "update-period", "type": "int", "value": str(SERVED_PERIOD)})
-                changed = True
-            elif int(period.get("value") or 0) < SERVED_PERIOD:
-                period.set("value", str(SERVED_PERIOD))
-                changed = True
-            rc = rc_folder / f"genmon-{name[7:]}.rc"
-            if rc.is_file():
-                text = rc.read_text(encoding="utf-8")
-                updated = re.sub(r"^UpdatePeriod=(\d*)$",
-                                 lambda match: match.group(0) if int(match.group(1) or 0) >= SERVED_PERIOD
-                                 else f"UpdatePeriod={SERVED_PERIOD}", text, flags=re.M)
-                if updated != text:
-                    rc.write_text(updated, encoding="utf-8")
-                    changed = True
-        if changed:
-            tree.write(panel_config, encoding="UTF-8", xml_declaration=True)
-    except (ET.ParseError, OSError, ValueError, TypeError, UnicodeDecodeError):
-        pass
-    return changed
-
-
-served_periods(panel_config, home / ".config/xfce4/panel")
-# Barre des tâches : un bouton par fenêtre. Regroupées, deux fenêtres de
-# l'Explorateur ne se rouvraient plus d'un clic (menu de choix à la place).
-# Migration unique du réglage livré auparavant.
-grouping_marker = home / ".config/winlux/taskbar-ungrouped"
-if panel_config.is_file() and not grouping_marker.exists():
-    try:
-        tree = ET.parse(panel_config)
-        plugins = next((item for item in tree.getroot() if item.get("name") == "plugins"), None)
-        for plugin in list(plugins) if plugins is not None else []:
-            if plugin.get("value") != "tasklist": continue
-            for child in plugin:
-                if child.get("name") == "grouping" and child.get("value") == "1":
-                    child.set("value", "0")
-        tree.write(panel_config, encoding="UTF-8", xml_declaration=True)
-        grouping_marker.parent.mkdir(parents=True, exist_ok=True)
-        grouping_marker.touch()
-    except (ET.ParseError, OSError):
-        pass
-# Barre des tâches comme Windows 11 (#459, #461) : boutons « Rechercher » et
-# « Vue des tâches » juste après Démarrer, et seulement les fenêtres du bureau virtuel en cours. Écrit
-# avant le lancement de la barre (un xfce4-panel lancé ne charge pas un greffon
-# ajouté ensuite) ; une seule fois, pour qu'un bouton retiré ne revienne pas.
-TASKBAR_BUTTONS = (("search", "/usr/share/applications/winlux-search.desktop"),
-                   ("taskview", "/usr/share/applications/winlux-taskview.desktop"))
-
-
-def add_taskbar_buttons(panel_config, marker_folder):
-    """Ajoute les boutons livrés après Démarrer (greffon 1) ; numéros libres de 14 à 29."""
-    if not panel_config.is_file(): return False
-    try:
-        tree = ET.parse(panel_config)
-        root = tree.getroot()
-        plugins = next((item for item in root if item.get("name") == "plugins"), None)
-        panel = next((item for top in root if top.get("name") == "panels" for item in top if item.get("name") == "panel-1"), None)
-        ids = next((item for item in panel if item.get("name") == "plugin-ids"), None) if panel is not None else None
-        if plugins is None or ids is None: return False
-        changed = False
-        for name, desktop in TASKBAR_BUTTONS:
-            marker = marker_folder / f"taskbar-{name}-added"
-            if marker.exists(): continue
-            present = any(value.get("value") == desktop for plugin in plugins for items in plugin
-                          if items.get("name") == "items" for value in items)
-            # Depuis #703, la recherche est un genmon `winlux-tray search`.
-            present = present or (name == "search" and any(
-                child.get("name") == "command" and (child.get("value") or "").endswith("winlux-tray search")
-                for plugin in plugins for child in plugin))
-            if not present:
-                used = {item.get("name") for item in plugins}
-                number = next((n for n in range(14, 30) if f"plugin-{n}" not in used), None)
-                if number is None: continue
-                launcher = ET.SubElement(plugins, "property", {"name": f"plugin-{number}", "type": "string", "value": "launcher"})
-                items = ET.SubElement(launcher, "property", {"name": "items", "type": "array"})
-                ET.SubElement(items, "value", {"type": "string", "value": desktop})
-                ET.SubElement(launcher, "property", {"name": "show-label", "type": "bool", "value": "false"})
-                values = [item.get("value") for item in ids]
-                position = values.index("1") + 1 if "1" in values else 0
-                # Dans l'ordre de Windows 11 : Démarrer, Rechercher, Vue des tâches.
-                earlier = [desktop for other, desktop in TASKBAR_BUTTONS[:[n for n, _ in TASKBAR_BUTTONS].index(name)]]
-                for index, value in enumerate(values):
-                    plugin = next((item for item in plugins if item.get("name") == f"plugin-{value}"), None)
-                    shown = [entry.get("value") for items in (plugin if plugin is not None else []) if items.get("name") == "items" for entry in items]
-                    if any(item in earlier for item in shown): position = max(position, index + 1)
-                ids.insert(position, ET.Element("value", {"type": "int", "value": str(number)}))
-                changed = True
-            marker_folder.mkdir(parents=True, exist_ok=True)
-            marker.touch()
-        workspaces_marker = marker_folder / "taskbar-current-desktop"
-        if not workspaces_marker.exists():
-            for plugin in plugins:
-                if plugin.get("value") != "tasklist": continue
-                for child in plugin:
-                    if child.get("name") == "all-workspaces" and child.get("value") == "true":
-                        child.set("value", "false")
-                        changed = True
-            marker_folder.mkdir(parents=True, exist_ok=True)
-            workspaces_marker.touch()
-        if changed:
-            temporary = panel_config.with_name(panel_config.name + ".tmp")
-            tree.write(temporary, encoding="UTF-8", xml_declaration=True)
-            temporary.replace(panel_config)
-        return changed
-    except (ET.ParseError, OSError, ValueError, TypeError):
-        return False
-
-
-add_taskbar_buttons(panel_config, home / ".config/winlux")
-
-
-# Barre des tâches redessinée (#703), une fois par compte, avant le lancement
-# de la barre (un xfce4-panel lancé ne charge pas un greffon modifié) et dans
-# l'ordre exact que produit `winlux-control align-*`, pour que la remise en
-# ordre de l'ouverture de session ne relance pas la barre :
-# - réseau, son et batterie : un seul genmon `winlux-tray status` (celui du
-#   réseau), ceux du son et de la batterie disparaissent ;
-# - le lanceur « Rechercher » devient le genmon `winlux-tray search` (zone de
-#   recherche ou loupe, au choix dans Personnalisation) ;
-# - l'heure passe avant la cloche, comme Windows 11.
-def _plugin_command(plugin, rc_folder):
-    command = next((child.get("value") for child in plugin if child.get("name") == "command"), None)
-    if command is None:
-        rc = rc_folder / f"genmon-{(plugin.get('name') or '')[7:]}.rc"
-        try:
-            command = next((line[8:] for line in rc.read_text(encoding="utf-8").splitlines() if line.startswith("Command=")), None)
-        except (OSError, UnicodeDecodeError):
-            command = None
-    return command or ""
-
-
-def _set_genmon(plugin, rc_folder, command, period):
-    plugin.set("value", "genmon")
-    for child in list(plugin):
-        plugin.remove(child)
-    for key, kind, value in [("command", "string", command), ("use-label", "bool", "false"), ("text", "string", ""),
-                             ("update-period", "int", str(period)), ("font", "string", "DejaVu Sans 10")]:
-        ET.SubElement(plugin, "property", {"name": key, "type": kind, "value": value})
-    rc = rc_folder / f"genmon-{(plugin.get('name') or '')[7:]}.rc"
-    rc_folder.mkdir(parents=True, exist_ok=True)
-    rc.write_text(f"Command={command}\nUseLabel=0\nText=\nUpdatePeriod={period}\nFont=DejaVu Sans 10\n", encoding="utf-8")
-
-
-def redesign_taskbar(panel_config, marker_folder, rc_folder):
-    """Migration unique de la barre (#703) ; True si le fichier a changé."""
-    marker = marker_folder / "taskbar-703"
-    if marker.exists() or not panel_config.is_file():
-        return False
-    try:
-        tree = ET.parse(panel_config)
-        root = tree.getroot()
-        plugins = next((item for item in root if item.get("name") == "plugins"), None)
-        panel = next((item for top in root if top.get("name") == "panels" for item in top if item.get("name") == "panel-1"), None)
-        ids = next((item for item in panel if item.get("name") == "plugin-ids"), None) if panel is not None else None
-        if plugins is None or ids is None:
-            return False
-        changed, removed = False, set()
-        clock = bell = None
-        for plugin in list(plugins):
-            name = plugin.get("name") or ""
-            number = name[7:]
-            if not number.isdigit():
-                continue
-            if plugin.get("value") == "genmon":
-                command = _plugin_command(plugin, rc_folder)
-                if command.endswith("winlux-tray network"):
-                    _set_genmon(plugin, rc_folder, "/usr/bin/winlux-tray status", SERVED_PERIOD)
-                    changed = True
-                elif command.endswith("winlux-tray audio") or command.endswith("winlux-tray battery"):
-                    plugins.remove(plugin)
-                    removed.add(number)
-                    try:
-                        (rc_folder / f"genmon-{number}.rc").unlink()
-                    except OSError:
-                        pass
-                    changed = True
-                elif command.endswith("winlux-tray notifications"):
-                    bell = number
-                elif "winlux-clock" in command:
-                    clock = number
-            elif plugin.get("value") == "launcher":
-                items = [entry.get("value") or "" for child in plugin if child.get("name") == "items" for entry in child]
-                if any(item.endswith("winlux-search.desktop") for item in items):
-                    _set_genmon(plugin, rc_folder, "/usr/bin/winlux-tray search", SERVED_PERIOD)
-                    changed = True
-        for value in list(ids):
-            if value.get("value") in removed:
-                ids.remove(value)
-        values = [value.get("value") for value in ids]
-        if bell in values and clock in values and values.index(clock) == values.index(bell) + 1:
-            position = values.index(bell)
-            second = list(ids)[position + 1]
-            ids.remove(second)
-            ids.insert(position, second)
-            changed = True
-        if changed:
-            temporary = panel_config.with_name(panel_config.name + ".tmp")
-            tree.write(temporary, encoding="UTF-8", xml_declaration=True)
-            temporary.replace(panel_config)
-        marker_folder.mkdir(parents=True, exist_ok=True)
-        marker.touch()
-        return changed
-    except (ET.ParseError, OSError, ValueError, TypeError):
-        return False
-
-
-redesign_taskbar(panel_config, home / ".config/winlux", home / ".config/xfce4/panel")
-
-
-# Repère du bloc de droite (#2467) : genmon 46 d'un pixel juste après le
-# séparateur 8, posé avant le lancement de la barre et dans l'ordre exact de
-# `winlux-control align-*` (sans quoi la remise en ordre de l'ouverture de
-# session relancerait la barre). Le bloc de droite commence souvent par un
-# greffon interne sans fenêtre X (bouton de l'assistant) : sans ce repère, le
-# contrepoids ne le mesurait pas et le groupe centré tombait à gauche. Barre
-# classique seulement (3 suivi du contrepoids 13) ; la flottante n'en a pas.
-def add_balance_edge(panel_config, rc_folder):
-    """Ajoute le repère 46 après le séparateur 8 ; True si le fichier a changé."""
-    if not panel_config.is_file():
-        return False
-    try:
-        tree = ET.parse(panel_config)
-        root = tree.getroot()
-        plugins = next((item for item in root if item.get("name") == "plugins"), None)
-        panel = next((item for top in root if top.get("name") == "panels" for item in top if item.get("name") == "panel-1"), None)
-        ids = next((item for item in panel if item.get("name") == "plugin-ids"), None) if panel is not None else None
-        if plugins is None or ids is None:
-            return False
-        values = [value.get("value") for value in ids]
-        if "46" in values or "3" not in values or "8" not in values or values[values.index("3") + 1:values.index("3") + 2] != ["13"]:
-            return False
-        if not any(plugin.get("name") == "plugin-46" for plugin in plugins):
-            _set_genmon(ET.SubElement(plugins, "property", {"name": "plugin-46", "type": "string"}), rc_folder,
-                        "/usr/bin/winlux-tray edge", 600000)
-        ids.insert(values.index("8") + 1, ET.Element("value", {"type": "int", "value": "46"}))
-        temporary = panel_config.with_name(panel_config.name + ".tmp")
-        tree.write(temporary, encoding="UTF-8", xml_declaration=True)
-        temporary.replace(panel_config)
-        return True
-    except (ET.ParseError, OSError, ValueError, TypeError):
-        return False
-
-
-add_balance_edge(panel_config, home / ".config/xfce4/panel")
+# Barre des tâches de Winlux (#799) : ses réglages vivent dans
+# ~/.config/winlux (taskbar.conf, appearance.json…). L'ancienne configuration
+# de xfce4-panel d'un compte n'est plus lue ni mise à jour.
 
 
 # Couleurs de la barre (#703) : elles vivent dans le thème GTK du compte
@@ -799,6 +330,51 @@ def refresh_openbox_theme(home, personalize, source=Path(os.environ.get("WINLUX_
     return True
 
 
+
+
+def migrate_desktop_settings(home):
+    """Fond d'écran et icônes du bureau d'un compte réglé sous XFCE (#799) :
+    repris une fois de xfce4-desktop.xml dans wallpaper.json et desktop.json,
+    lus par le bureau de Winlux, le fond animé et l'écran de verrouillage."""
+    import json
+    legacy = home / ".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml"
+    wallpapers = home / ".config/winlux/wallpaper.json"
+    desktop = home / ".config/winlux/desktop.json"
+    if not legacy.is_file() or (wallpapers.exists() and desktop.exists()):
+        return
+    values = {}
+    try:
+        def walk(node, prefix):
+            for child in node.findall("property"):
+                name = f"{prefix}/{child.get('name')}"
+                if child.get("value") is not None:
+                    values[name] = child.get("value")
+                walk(child, name)
+        walk(ET.parse(legacy).getroot(), "")
+    except (OSError, ET.ParseError):
+        return
+    def write(path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(path)
+    if not wallpapers.exists():
+        outputs = {}
+        for key, value in sorted(values.items()):
+            prefix = "/backdrop/screen0/monitor"
+            if key.startswith(prefix) and key.endswith("/workspace0/last-image") and Path(value).is_file():
+                outputs.setdefault(key[len(prefix):-len("/workspace0/last-image")], value)
+        if outputs:
+            write(wallpapers, {"default": next(iter(outputs.values())), "outputs": outputs})
+    if not desktop.exists():
+        icons = {key: values[f"/desktop-icons/file-icons/show-{key}"] == "true"
+                 for key in ("trash", "filesystem", "home", "removable")
+                 if f"/desktop-icons/file-icons/show-{key}" in values}
+        if icons:
+            write(desktop, {"icons": icons})
+
+
+migrate_desktop_settings(home)
 drop_legacy_panel_css(home / ".config/gtk-3.0/gtk.css")
 refresh_openbox_theme(home, Path(os.environ.get("WINLUX_PERSONALIZE", "/usr/bin/winlux-personalize")))
 refresh_account_theme(home, Path(os.environ.get("WINLUX_PERSONALIZE", "/usr/bin/winlux-personalize")))
@@ -996,6 +572,20 @@ def migrate_openbox(openbox_config, default_rc):
                         if menu_name.text == "root-menu":
                             menu_name.text = "winlux-desktop-menu"
                             changed = True
+                # Windows + X et menu du bureau : menus GTK au style de la session
+                # (Forgejo #824) au lieu des menus d'Openbox, sombres et sans marge.
+                shown = {"winlux-quick-link": "winlux-run show-menu quick",
+                         "winlux-desktop-menu": "winlux-run show-menu desktop"}
+                for section in (mouse, keyboard):
+                    for parent in list(section.iter()) if section is not None else []:
+                        for action in list(parent.findall(f"{{{namespace}}}action")):
+                            command = shown.get(action.findtext(f"{{{namespace}}}menu") or "")
+                            if action.get("name") == "ShowMenu" and command:
+                                replacement = ET.Element(f"{{{namespace}}}action", name="Execute")
+                                ET.SubElement(replacement, f"{{{namespace}}}command").text = command
+                                parent.insert(list(parent).index(action), replacement)
+                                parent.remove(action)
+                                changed = True
                 menus = tree.getroot().find(f"{{{namespace}}}menu")
                 window_menu = "/usr/share/winlux/native/config/openbox/window-menu.xml"
                 if menus is not None and window_menu not in [item.text for item in menus.findall(f"{{{namespace}}}file")]:
@@ -1053,40 +643,6 @@ def localize_desktop_names(openbox_config):
 
 
 localize_desktop_names(openbox_config)
-# Action « Open Terminal Here » d'origine (anglaise) du menu des dossiers et du
-# bureau : remplacée par celle livrée, traduite.
-uca = home / ".config/Thunar/uca.xml"
-try:
-    if uca.is_file() and uca.read_text(encoding="utf-8").count("<action>") == 1 and "<name>Open Terminal Here</name>" in uca.read_text(encoding="utf-8"):
-        shutil.copyfile(source / "config/Thunar/uca.xml", uca)
-except (OSError, UnicodeDecodeError):
-    pass
-# Actions Thunar livrées après coup (#279 renommage, #280 texte d'une image,
-# « Extraire tout… » des archives) :
-# ajoutées une fois aux actions déjà copiées, sans toucher aux actions personnelles.
-UCA_ADDED = ("winlux-rename", "winlux-ocr", "winlux-shell-app explorer --extraire")
-def migrate_uca(uca, shipped_file):
-    if not uca.is_file(): return
-    try:
-        shipped = shipped_file.read_text(encoding="utf-8")
-        current = uca.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return
-    changed = current
-    for command in UCA_ADDED:
-        at = shipped.find("<command>" + command)
-        if at < 0 or "<command>" + command in changed or "</actions>" not in changed: continue
-        start = shipped.rfind("<action>", 0, at)
-        block = shipped[start:shipped.find("</action>", start) + len("</action>")]
-        changed = changed.replace("</actions>", block + "\n</actions>", 1)
-    if changed != current:
-        try:
-            temporary = uca.with_suffix(".xml.tmp")
-            temporary.write_text(changed, encoding="utf-8")
-            temporary.replace(uca)
-        except OSError:
-            pass
-migrate_uca(uca, source / "config/Thunar/uca.xml")
 # « Coller » dans le menu du bureau (clic droit) : ajouté une fois aux menus
 # Openbox déjà copiés, avant « Nouveau », sans toucher au reste.
 openbox_menu = home / ".config/openbox/menu.xml"
