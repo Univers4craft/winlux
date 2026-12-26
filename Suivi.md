@@ -277,6 +277,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Image : `kvm_intel`/`kvm_amd` (`/dev/kvm`), RAPL, `intel_cstate`, `msr`, `cpuid`, UFS, webcams AMD ISP4 et NPU Intel/AMD embarqués ; `kvm_intel`, `kvm_amd` et `ufshcd_pci` deviennent essentiels. Mesuré : `modprobe kvm_intel` échouait dans l'ISO v0.2.21 ; `stage-kernel-modules.py` sur 7.0.0-44 copie les nouveaux modules (#3487, #3488).
 - [x] First boot after an update defers only the cache triggers (MIME, applications, icons, man-db, mailcap); ldconfig and the others run before the desktop (#1452, #1268).
 - [x] GetSystemWindowsDirectoryA et ConvertDefaultLocale : CPU-Z va jusqu'au chargement de son pilote (Forgejo #1057).
+- [x] Updates: after an A/B rollback, Settings no longer offers to go back to the version already running; `--state`, `--list` and `--rollback` share one rule (a previous version is always older than the installed one), so the rejected version stays blocked (#1262)
 - [x] Updater: only a strictly newer version is offered or installed (`dpkg --compare-versions`); an older published release (GitHub v0.2.21 seen by a v0.2.22 PC) or a replayed old signed manifest is reported as up to date, and `winlux-ab prepare` refuses it (#1260)
 - [x] Recovery menu shown and typed on the screen (tty1): with `console=ttyS0` last, it ran on the serial port only and PCs with a COM port (and VMs) showed just the kernel log (restoration bench, #1391).
 - [x] Modal dialogs without a display wait up to 5 s for the thread's timers before being cancelled (#1436).
