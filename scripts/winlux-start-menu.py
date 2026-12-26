@@ -108,6 +108,7 @@ _TR = {
     'Système Linux': ('Linux system', 'Sistema Linux', 'Linux-System'),
     'Applications installées': ('Installed apps', 'Aplicaciones instaladas', 'Installierte Apps'),
     'Contrôle parental': ('Parental controls', 'Control parental', 'Jugendschutz'),
+    'Notifications': ('Notifications', 'Notificaciones', 'Benachrichtigungen'),
     'Gérer les applications': ('Manage apps', 'Administrar aplicaciones', 'Apps verwalten'),
     'Réseau': ('Network', 'Red', 'Netzwerk'),
     'Clavier et souris': ('Keyboard & mouse', 'Teclado y mouse', 'Tastatur und Maus'),
@@ -255,7 +256,7 @@ def write_private_text(path, text):
         except OSError: pass
         raise
 
-DEFAULTS = ["winlux-explorer.desktop", "winlux-browser.desktop", "winlux-store.desktop", "org.xfce.mousepad.desktop",
+DEFAULTS = ["winlux-explorer.desktop", "winlux-browser.desktop", "winlux-store.desktop", "winlux-notepad.desktop",
             "winlux-settings.desktop", "winlux-terminal.desktop", "winlux-updates.desktop"]
 # Pages des Paramètres trouvées par la recherche (#461) : titre de la page et
 # mots-clés dans les quatre langues, quelle que soit la langue du bureau
@@ -292,6 +293,7 @@ SETTINGS_INDEX = [
     (29, "Jeux", "jeux bibliotheque manette temps de jeu games gaming gamepad library juegos mando biblioteca Spiele Controller Bibliothek"),
     (30, "Assistant IA", "assistant ia intelligence artificielle claude chatgpt ai assistant asistente ia KI Assistent"),
     (31, "Récupération", "recuperation reinitialiser restaurer recovery reset restore recuperacion restablecer restaurar Wiederherstellung zurucksetzen"),
+    (43, "Notifications", "notifications ne pas deranger bulles son des applications notifications do not disturb banners app notifications notificaciones no molestar avisos Benachrichtigungen nicht storen Banner"),
     (32, "Presse-papiers", "presse papiers historique copier coller clipboard history portapapeles historial Zwischenablage Verlauf"),
     (33, "Comptes", "comptes compte utilisateur utilisateurs mot de passe connexion famille accounts account user password sign in cuentas cuenta usuario contrasena Konten Konto Benutzer Kennwort Anmeldung"),
     (34, "Matériel et pilotes", "materiel pilotes peripheriques gestionnaire de peripheriques hardware drivers devices device manager controladores hardware administrador de dispositivos Treiber Hardware Gerate-Manager"),
@@ -1677,7 +1679,11 @@ class Start(Gtk.Application):
 
 # Anciennes épingles par défaut remplacées : l'épingle Edge des premières
 # versions devient le « Navigateur » générique (aucune marque imposée).
-RENAMED_PINS = {"winlux-browser-edge.desktop": "winlux-browser.desktop"}
+# Mousepad et Ristretto retirés (#799) : leurs épingles vont au Bloc-notes et à
+# la Visionneuse d'images de Winlux.
+RENAMED_PINS = {"winlux-browser-edge.desktop": "winlux-browser.desktop",
+                "org.xfce.mousepad.desktop": "winlux-notepad.desktop",
+                "org.xfce.ristretto.desktop": "winlux-photos.desktop"}
 
 # Durée d'une tranche du parcours des fichiers sur la boucle principale (ms).
 FILE_SLICE_MS = 3
