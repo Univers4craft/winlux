@@ -834,8 +834,67 @@ namespace System.Security.Cryptography
     }
 
     /// Algorithme AES à blocs de 128 bits (FIPS 197).
+    ///
+    /// Les blocs passent par l'AES de notre bcrypt (CNG, mode ECB), qui
+    /// chiffre en natif : un programme comme KeePass dérive sa clé en
+    /// chiffrant des dizaines de milliers de fois, trop lent en IL
+    /// interprété (#733). Le calcul en C# ci-dessous reste le repli si
+    /// bcrypt refuse la clé.
     internal sealed class AesCore
     {
+        [System.Runtime.InteropServices.DllImport("bcrypt.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int BCryptOpenAlgorithmProvider(out IntPtr phAlgorithm, string pszAlgId, string pszImplementation, int dwFlags);
+        [System.Runtime.InteropServices.DllImport("bcrypt.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int BCryptSetProperty(IntPtr hObject, string pszProperty, string pbInput, int cbInput, int dwFlags);
+        [System.Runtime.InteropServices.DllImport("bcrypt.dll")]
+        static extern int BCryptGenerateSymmetricKey(IntPtr hAlgorithm, out IntPtr phKey, IntPtr pbKeyObject, int cbKeyObject, byte[] pbSecret, int cbSecret, int dwFlags);
+        [System.Runtime.InteropServices.DllImport("bcrypt.dll")]
+        static extern int BCryptEncrypt(IntPtr hKey, byte[] pbInput, int cbInput, IntPtr pPaddingInfo, IntPtr pbIV, int cbIV, byte[] pbOutput, int cbOutput, out int pcbResult, int dwFlags);
+        [System.Runtime.InteropServices.DllImport("bcrypt.dll")]
+        static extern int BCryptDecrypt(IntPtr hKey, byte[] pbInput, int cbInput, IntPtr pPaddingInfo, IntPtr pbIV, int cbIV, byte[] pbOutput, int cbOutput, out int pcbResult, int dwFlags);
+        [System.Runtime.InteropServices.DllImport("bcrypt.dll")]
+        static extern int BCryptDestroyKey(IntPtr hKey);
+
+        static IntPtr s_algo;
+        static bool s_algoEssaye;
+        IntPtr _cle;
+
+        // Poignée AES en mode ECB, ouverte une fois ; zéro si bcrypt manque.
+        static IntPtr Algo()
+        {
+            if (s_algoEssaye) return s_algo;
+            s_algoEssaye = true;
+            try
+            {
+                IntPtr h;
+                if (BCryptOpenAlgorithmProvider(out h, "AES", null, 0) != 0) return IntPtr.Zero;
+                const string ecb = "ChainingModeECB";
+                if (BCryptSetProperty(h, "ChainingMode", ecb, (ecb.Length + 1) * 2, 0) != 0) return IntPtr.Zero;
+                s_algo = h;
+            }
+            catch (Exception) { s_algo = IntPtr.Zero; }
+            return s_algo;
+        }
+
+        ~AesCore()
+        {
+            if (_cle != IntPtr.Zero) BCryptDestroyKey(_cle);
+        }
+
+        // Un bloc par bcrypt ; faux si la voie native n'est pas là.
+        bool Natif(bool chiffrer, byte[] input, int io, byte[] output, int oo)
+        {
+            if (_cle == IntPtr.Zero) return false;
+            byte[] e = new byte[16], r = new byte[16];
+            Array.Copy(input, io, e, 0, 16);
+            int n;
+            int st = chiffrer
+                ? BCryptEncrypt(_cle, e, 16, IntPtr.Zero, IntPtr.Zero, 0, r, 16, out n, 0)
+                : BCryptDecrypt(_cle, e, 16, IntPtr.Zero, IntPtr.Zero, 0, r, 16, out n, 0);
+            if (st != 0 || n != 16) return false;
+            Array.Copy(r, 0, output, oo, 16);
+            return true;
+        }
         static readonly byte[] Sbox = new byte[256];
         static readonly byte[] InvSbox = new byte[256];
         static AesCore()
@@ -875,6 +934,12 @@ namespace System.Security.Cryptography
             Array.Copy(key, w, key.Length);
             byte rcon = 1;
             byte[] t = new byte[4];
+            IntPtr algo = Algo();
+            if (algo != IntPtr.Zero)
+            {
+                IntPtr cle;
+                if (BCryptGenerateSymmetricKey(algo, out cle, IntPtr.Zero, 0, key, key.Length, 0) == 0) _cle = cle;
+            }
             for (int i = nk; i < 4 * (rounds + 1); i++)
             {
                 for (int j = 0; j < 4; j++) t[j] = w[4 * (i - 1) + j];
@@ -896,6 +961,7 @@ namespace System.Security.Cryptography
 
         public void Encrypt(byte[] input, int io, byte[] output, int oo)
         {
+            if (Natif(true, input, io, output, oo)) return;
             byte[] s = new byte[16];
             Array.Copy(input, io, s, 0, 16);
             AddRoundKey(s, 0);
@@ -929,6 +995,7 @@ namespace System.Security.Cryptography
 
         public void Decrypt(byte[] input, int io, byte[] output, int oo)
         {
+            if (Natif(false, input, io, output, oo)) return;
             byte[] s = new byte[16];
             Array.Copy(input, io, s, 0, 16);
             AddRoundKey(s, rounds);

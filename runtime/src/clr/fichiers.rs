@@ -238,6 +238,30 @@ unsafe fn natif(name: &str, args: &[Value]) -> Option<Value> {
             kernel32::close_handle(h);
             r
         }
+        // FixerDate(chemin, quelle, graduations FILETIME) : 0 création,
+        // 1 dernier accès, 2 dernière écriture (#733).
+        "FixerDate" => {
+            let path = wide(args, 0);
+            let h = kernel32::create_file_w(path.as_ptr(), 0x100, 7, 0, 3, 0x0200_0000, 0);
+            if h == INVALID_HANDLE {
+                return Some(Value::I32(last_error() as i32));
+            }
+            let t = arg_i64(args, 2) as u64;
+            let ft = FileTime {
+                low: t as u32,
+                high: (t >> 32) as u32,
+            };
+            let at = |k: i64| {
+                if arg_i64(args, 1) == k {
+                    &ft as *const FileTime
+                } else {
+                    std::ptr::null()
+                }
+            };
+            let r = status(kernel32::set_file_time(h, at(0), at(1), at(2)));
+            kernel32::close_handle(h);
+            r
+        }
         "CreerDossier" => {
             let path = wide(args, 0);
             status(kernel32::create_directory_w(path.as_ptr(), 0))

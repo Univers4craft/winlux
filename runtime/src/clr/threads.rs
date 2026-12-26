@@ -161,6 +161,8 @@ const T_NAME: usize = 32;
 struct ThreadState {
     started: bool,
     done: bool,
+    /// ApartmentState posé par SetApartmentState (0 STA, 1 MTA).
+    apartment: Option<i32>,
 }
 
 #[derive(Default)]
@@ -471,7 +473,11 @@ impl Interpreter {
                 run,
                 with_teb,
             } = launch;
-            if with_teb && crate::process::teb() == 0 {
+            // Un fil neuf hérite de la base GS, donc du TEB, de son créateur :
+            // `teb()` n'y est jamais nul. Il lui faut toujours le sien, sinon
+            // GetCurrentThreadId, la dernière erreur et le TLS sont ceux du
+            // fil principal, et Control.InvokeRequired reste faux (#738).
+            if with_teb {
                 crate::process::init_thread();
             }
             gil_acquire();
@@ -726,6 +732,42 @@ impl Interpreter {
                 write_word(this, T_BACKGROUND, (int_arg(1) != 0) as u64);
                 CHANGED.notify_all();
                 Some(Ok(Value::Null))
+            }
+            // Modèle d'appartement COM. Winlux n'a pas d'appartements : on
+            // rend l'état demandé, STA pour le premier fil (celui de Main,
+            // marqué [STAThread] dans les programmes à fenêtres), MTA pour
+            // un fil lancé, Unknown (2) avant son lancement.
+            ("System.Threading", "Thread", "GetApartmentState") => {
+                let main = read_word(this, T_ID) == 1;
+                let state = with_registry(|r| {
+                    let t = r.threads.get(&(this as usize));
+                    match t.and_then(|t| t.apartment) {
+                        Some(a) => a,
+                        None if main => 0,
+                        None if t.is_some_and(|t| t.started) => 1,
+                        None => 2,
+                    }
+                });
+                Some(Ok(Value::I32(state)))
+            }
+            ("System.Threading", "Thread", "SetApartmentState" | "TrySetApartmentState") => {
+                let want = int_arg(1) as i32;
+                let ok = with_registry(|r| {
+                    let t = r.threads.entry(this as usize).or_default();
+                    if t.started && t.apartment.is_some_and(|a| a != want) {
+                        false
+                    } else {
+                        if !t.started {
+                            t.apartment = Some(want);
+                        }
+                        true
+                    }
+                });
+                Some(Ok(if name == "TrySetApartmentState" {
+                    Value::I32(ok as i32)
+                } else {
+                    Value::Null
+                }))
             }
             ("System.Threading", "Thread", "get_IsAlive") => {
                 let alive = with_registry(|r| {
