@@ -581,6 +581,10 @@ jobs:
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-drivers.py
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-about-pc.py
 
+      - name: Clavier, pavé tactile et souris appliqués dans chaque session (#876)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-input-every-account|')
+        run: python3 -B scripts/test-input-every-account.py
+
       - name: Vérifier le clavier tactile et les réglages avancés de la souris
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-input-devices|') || contains(env.CI_TESTS, '|test-installer-licence|') || contains(env.CI_TESTS, '|test-installer-osk|') || contains(env.CI_TESTS, '|test-lock-accounts|') || contains(env.CI_TESTS, '|test-lock-accounts-refresh|') || contains(env.CI_TESTS, '|test-lock-monitors|') || contains(env.CI_TESTS, '|test-lock-osk|') || contains(env.CI_TESTS, '|test-lock-signin|') || contains(env.CI_TESTS, '|test-lock-wake|') || contains(env.CI_TESTS, '|test-signin-page|') || contains(env.CI_TESTS, '|test-sound-devices|') || contains(env.CI_TESTS, '|test-wifi-image|')
         run: |
