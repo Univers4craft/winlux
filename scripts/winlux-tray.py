@@ -55,251 +55,10 @@ def _t(text):
     return row[_COL[_LANG]] if row and _LANG in _COL else text
 
 
-def balance_sides(ids):
-    """(greffons du bloc de droite, greffons à gauche du séparateur 3) de la
-    barre centrée, ou None sans contrepoids 13 juste après le séparateur 3.
-
-    Le contrepoids n'est jamais compté dans le bloc de gauche, même listé
-    aussi avant le séparateur 3 (#2467) : il se serait retranché de lui-même."""
-    if 3 not in ids or 8 not in ids or ids[ids.index(3) + 1:ids.index(3) + 2] != [13]:
-        return None
-    return set(ids[ids.index(8) + 1:]), set(ids[:ids.index(3)]) - {13}
-
-
-# Repère du bloc de droite (#2467) : genmon d'un pixel posé juste après le
-# séparateur 8. Le bloc commence souvent par un greffon interne à la barre
-# (bouton de l'assistant, flèche des icônes cachées), sans fenêtre X : seul
-# ce repère, externe, donne son vrai bord gauche.
-def balance_width(screen_width, children, right_ids, left_ids=(), edge=46):
-    """Largeur du contrepoids placé juste après le séparateur 3 (barre centrée).
-
-    xfce4-panel 4.20 n'a pas de zone centrale : les deux séparateurs extensibles
-    se partagent l'espace libre, donc le groupe Démarrer + fenêtres se centre
-    entre le bloc de gauche (L) et le bloc de droite (R), trop à gauche de R/2
-    sans contrepoids. Avec un contrepoids de largeur R - L, le centre du groupe
-    tombe au milieu de l'écran. children : (id du greffon, x relatif à la
-    barre, largeur) ; id None pour une fenêtre sans greffon connu.
-
-    R est la LARGEUR du bloc de droite (du premier au dernier greffon), jamais
-    sa position : un contrepoids trop large repousse ce bloc vers la gauche, et
-    « écran − x du bloc » se confirmait alors tout seul (3760 px en 4K, toute la
-    barre collée à gauche). La marge au bord droit ne compte que si le bloc y
-    est collé ; décollé, le calcul suivant le recolle puis retrouve la valeur exacte.
-
-    Avec le repère `edge` (greffon 46, juste après le séparateur 8), le bloc
-    va de ce repère au bout de la barre : les greffons internes du début du
-    bloc (bouton de l'assistant, flèche des icônes cachées), sans fenêtre X,
-    comptent alors aussi. Sans lui, ils manquaient : contrepoids trop court de
-    leur largeur et groupe décalé de la moitié vers la gauche (#2467).
-    """
-    marks = [x for plugin, x, _ in children if edge is not None and plugin == edge and plugin in right_ids]
-    right = [(x, width) for plugin, x, width in children if plugin in right_ids and width > 1]
-    if marks and 0 <= min(marks) < screen_width:
-        block = screen_width - min(marks)
-    elif right:
-        start = min(x for x, _ in right)
-        end = max(x + width for x, width in right)
-        margin = screen_width - end
-        block = end - start + (margin if 0 <= margin <= 16 else 0)
-    else:
-        return 0
-    # Le contrepoids n'est jamais dans le bloc de gauche (#2467).
-    left = [(x, width) for plugin, x, width in children if plugin in left_ids and plugin != 13 and width > 1]
-    occupied = max(x + width for x, width in left) - min(x for x, _ in left) if left else 0
-    return max(0, min(block - occupied, screen_width // 2))
-
-
-def _panel_children():
-    """Fenêtres X des greffons de la barre du bas : (id, x relatif, largeur), largeur de la barre."""
-    try:
-        tree = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True, timeout=3).stdout
-    except (OSError, subprocess.SubprocessError):
-        return [], 0
-    pattern = re.compile(r'^(\s*)(0x[0-9a-f]+) (?:"[^"]*"|\(has no name\)):?\s*(\((?:"([^"]*)")?.*?\))?\s+(\d+)x(\d+)\+-?\d+\+-?\d+\s+\+(-?\d+)\+(-?\d+)')
-    panel, depth, found = None, 0, []
-    for line in tree.splitlines():
-        match = pattern.match(line)
-        if not match:
-            continue
-        indent, window, _, wm_class, width, height, x, y = match.groups()
-        width, height, x, y = int(width), int(height), int(x), int(y)
-        if panel is None:
-            if wm_class == "xfce4-panel" and width > 4 * height and width >= 640:
-                panel, depth = (x, width), len(indent)
-            continue
-        if len(indent) <= depth:
-            if wm_class == "xfce4-panel" and width > 4 * height and width >= 640:
-                panel, depth = (x, width), len(indent)
-                continue
-            break
-        found.append((window, x - panel[0], width))
-    if panel is None:
-        return [], 0
-    panel_pid = None
-    children = []
-    for window, x, width in found:
-        try:
-            output = subprocess.run(["xprop", "-id", window, "_NET_WM_PID"], capture_output=True, text=True, timeout=2).stdout
-            pid = int(output.rsplit("=", 1)[1])
-            arguments = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
-            continue
-        name = Path(arguments[0].decode(errors="replace")).name
-        if name.startswith("wrapper-"):
-            plugin = next((int(item) for item in arguments[1:4] if item.isdigit()), None)
-        elif name == "xfce4-panel":
-            continue
-        else:
-            # Icône d'un programme dans la zone de notification (greffon interne 10).
-            plugin = 10
-        children.append((plugin, x, width))
-    return children, panel[1]
-
-
-def _seconds_since_start(pid):
-    """Âge du processus, en secondes (None s'il est illisible)."""
-    try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-        uptime = float(Path("/proc/uptime").read_text().split()[0])
-        return uptime - int(fields[19]) / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, IndexError):
-        return None
-
-
-def _balance_cache():
-    """Dernier contrepoids mesuré, gardé d'une session à l'autre (par compte)."""
-    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    return base / "winlux/taskbar-balance"
-
-
-def _balance_log(message):
-    """Journal de mesure du contrepoids, seulement si WINLUX_BALANCE_LOG est défini (tests)."""
-    path = os.environ.get("WINLUX_BALANCE_LOG")
-    if path:
-        try:
-            with open(path, "a", encoding="utf-8") as log:
-                log.write(f"{time.monotonic():.2f} [{os.getpid()}] {message}\n")
-        except OSError:
-            pass
-
-
-def _genmon_blank(command):
-    """Vrai si la commande d'un genmon ne produit ni image ni texte."""
-    if not command:
-        return False
-    try:
-        output = subprocess.run(command.split(), capture_output=True, text=True, timeout=1).stdout
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return False
-    image = re.search(r"<img>\s*\S", output)
-    text = re.search(r"<txt>(.*?)</txt>", output, re.S)
-    return not image and not (text and text.group(1).strip())
-
-
-def _settled_balance(ids, right_ids, left_ids, parent=None):
-    """Contrepoids, mesuré une fois le bloc de droite entièrement affiché.
-
-    Au lancement de la barre, chaque greffon genmon (réseau, son, batterie,
-    notifications, horloge…) est un processus à part qui s'insère quand il
-    est prêt, d'abord dans un carré de 16 px empilé sur ses voisins. Mesuré
-    trop tôt, le bloc de droite paraissait étroit : le contrepoids restait
-    court jusqu'à la mise à jour suivante, et le bouton Démarrer, d'abord au
-    milieu, glissait vers la gauche pendant deux secondes avant de revenir au
-    centre à chaque démarrage (#602).
-
-    Pendant les premières secondes du greffon, la réponse attend donc les
-    genmon de droite (4 s au plus) : la barre ne l'affiche qu'à ce moment.
-    La valeur de la session précédente, pour le même écran et le même ordre
-    de greffons, sert dès qu'ils sont tous insérés ; sinon, la mesure attend
-    qu'ils soient alignés sans chevauchement et que deux relevés concordent.
-    Ensuite, aucune attente : un genmon resté vide ne ralentit pas les mises
-    à jour suivantes.
-    """
-    children, screen = _panel_children()
-    age = _seconds_since_start(parent or os.getppid())
-    key = f"{screen}:{','.join(map(str, ids))}"
-    if age is not None and age <= 15:
-        try:
-            listing = subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", "/plugins", "-l", "-v"],
-                                     capture_output=True, text=True, timeout=2).stdout
-        except (OSError, subprocess.SubprocessError):
-            listing = ""
-        genmon = {int(found[1]) for found in re.finditer(r"^/plugins/plugin-(\d+)\s+genmon\s*$", listing, re.M)}
-        # Un genmon qui n'affiche rien (clavier tactile sans écran tactile,
-        # greffon 12) garde une largeur de 1 px : l'attendre bloquait la
-        # mesure 4 s à chaque relance et le cache n'était jamais repris.
-        # Ceux-là ne comptent pas dans le bloc de droite (#887).
-        commands = {int(found[1]): found[2].strip() for found in
-                    re.finditer(r"^/plugins/plugin-(\d+)/command\s+(.+)$", listing, re.M)}
-        # Le repère 46 ne fait qu'un pixel : l'attendre bloquerait la mesure.
-        expected = {plugin for plugin in (genmon & set(right_ids)) - {13, 46}
-                    if not _genmon_blank(commands.get(plugin))}
-        try:
-            cached = _balance_cache().read_text().split()
-        except OSError:
-            cached = []
-        # Même écran, même ordre de greffons : la valeur gardée est la bonne,
-        # rendue tout de suite. Attendre que le bloc de droite soit affiché
-        # laissait le groupe centré décalé le temps de la relance de la barre (#887).
-        if len(cached) == 2 and cached[0] == key and cached[1].isdigit():
-            return int(cached[1])
-        deadline, previous = time.monotonic() + 4, None
-        while screen and expected and time.monotonic() < deadline:
-            present = {plugin for plugin, _, width in children if width > 1}
-            if expected <= present and len(cached) == 2 and cached[0] == key and cached[1].isdigit():
-                return int(cached[1])
-            block = sorted((x, width) for plugin, x, width in children if plugin in expected and width > 1)
-            laid_out = all(x + width <= following for (x, width), (following, _) in zip(block, block[1:]))
-            if expected <= present and laid_out and children == previous:
-                break
-            _balance_log(f"attente : attendus {sorted(expected)}, présents {sorted(present)}, "
-                         f"alignés {laid_out}, greffons {children}")
-            previous = children
-            time.sleep(0.1)
-            children, screen = _panel_children()
-    if not screen:
-        return 0
-    width = balance_width(screen, children, right_ids, left_ids)
-    # Barre en train de se réarranger (bascule gauche ↔ centre, fenêtre qui
-    # s'ouvre) : une mesure isolée pouvait servir un contrepoids faux pendant
-    # 2 s, et le groupe sautait de plusieurs centaines de pixels (#2467). La
-    # valeur n'est retenue que si une seconde mesure la confirme ; sinon la
-    # précédente reste.
-    for _ in range(5):
-        time.sleep(0.15)
-        again, again_screen = _panel_children()
-        if not again_screen:
-            break
-        second = balance_width(again_screen, again, right_ids, left_ids)
-        if second == width:
-            break
-        _balance_log(f"instable : {width} puis {second} px")
-        width, children = second, again
-    else:
-        try:
-            cached = _balance_cache().read_text().split()
-        except OSError:
-            cached = []
-        _balance_log("instable : valeur précédente gardée")
-        return int(cached[1]) if len(cached) == 2 and cached[0] == key and cached[1].isdigit() else (width or 0)
-    _balance_log(f"mesure : {width} px, âge {age}, greffons {children}")
-    cache = _balance_cache()
-    try:
-        if cache.read_text().split() != [key, str(width)]:
-            raise OSError
-    except OSError:
-        try:
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            cache.write_text(f"{key} {width}\n")
-        except OSError:
-            pass
-    return width
-
-
-# Icônes cachées derrière la flèche de la zone de notification : le greffon
-# systray d'XFCE retient chaque icône vue (known-legacy-items pour XEmbed,
-# known-items pour StatusNotifier) et masque celles de hidden-*. Écrit en
-# direct dans xfconf, appliqué sans relancer la barre.
+# Icônes cachées derrière la flèche de la zone de notification : la barre
+# retient chaque icône vue (known-legacy-items pour XEmbed, known-items pour
+# StatusNotifier) et masque celles de hidden-*, dans tray-overflow.json,
+# appliqué sans relancer la barre.
 #   winlux-tray overflow list            → JSON [{name, hidden, kind}]
 #   winlux-tray overflow hide|show NOM
 OVERFLOW_KINDS = (("legacy", "known-legacy-items", "hidden-legacy-items"), ("sni", "known-items", "hidden-items"))
@@ -308,17 +67,42 @@ OVERFLOW_KINDS = (("legacy", "known-legacy-items", "hidden-legacy-items"), ("sni
 OVERFLOW_SKIP = {"nm-applet", "winlux-notify-icon.py", "winlux-notify-icon"}
 
 
-def _overflow_values(prop):
+def overflow_store():
+    """Liste des icônes vues et cachées de la barre de Winlux (#799)."""
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/tray-overflow.json"
+
+
+def _overflow_file():
     try:
-        result = subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", f"/plugins/plugin-10/{prop}"],
-                                capture_output=True, text=True, timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        return []
-    if result.returncode:
-        return []
-    lines = result.stdout.splitlines()
-    # « Value is an array with N items: » puis une ligne vide, traduits.
-    return [line.strip() for line in lines[2:] if line.strip()] if lines and ":" in lines[0] else [line.strip() for line in lines if line.strip()]
+        data = json.loads(overflow_store().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _overflow_write(prop, values):
+    data = _overflow_file()
+    data[prop] = list(values)
+    path = overflow_store()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + f".{os.getpid()}")
+        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(path)
+    except OSError:
+        pass
+
+
+def _overflow_values(prop):
+    return [value for value in _overflow_file().get(prop, []) if isinstance(value, str)]
+
+
+def overflow_seen(name, kind="legacy"):
+    """Icône vue par winlux-taskbar : proposée ensuite dans Personnalisation."""
+    known = dict((entry[0], entry[1]) for entry in OVERFLOW_KINDS)[kind]
+    values = [value for value in _overflow_file().get(known, []) if isinstance(value, str)]
+    if name and name not in values:
+        _overflow_write(known, values + [name])
 
 
 def overflow_list():
@@ -337,14 +121,7 @@ def overflow_set(name, hide):
         if name not in _overflow_values(known):
             continue
         values = [value for value in _overflow_values(hidden) if value != name] + ([name] if hide else [])
-        args = ["xfconf-query", "-c", "xfce4-panel", "-p", f"/plugins/plugin-10/{hidden}"]
-        if values:
-            command = args + ["-n", "-a"] + [part for value in values for part in ("-t", "string", "-s", value)]
-            if subprocess.run(command, capture_output=True, timeout=3).returncode:
-                subprocess.run(args + ["-a"] + [part for value in values for part in ("-t", "string", "-s", value)],
-                               capture_output=True, timeout=3)
-        else:
-            subprocess.run(args + ["-r"], capture_output=True, timeout=3)
+        _overflow_write(hidden, values)
         changed = True
     return changed
 
@@ -374,9 +151,10 @@ directory = tray_directory()
 
 
 def taskbar_preferences():
-    """Réglages de la barre du compte (Personnalisation) : STYLE et SEARCH."""
+    """Réglages de la barre du compte (Personnalisation) : STYLE (classic,
+    floating ou statusbar), SEARCH et POSITION (bottom, top, left ou right, #110)."""
     path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
-    values = {"STYLE": "classic", "SEARCH": "box"}
+    values = {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom"}
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
             key, _, value = line.partition("=")
@@ -388,7 +166,15 @@ def taskbar_preferences():
 
 
 def taskbar_alignment():
-    """Alignement choisi (TASKBAR_ALIGN), à défaut l'étirement du séparateur 3."""
+    """Alignement choisi : celui du compte (ALIGN de taskbar.conf, #32), puis
+    celui du système (TASKBAR_ALIGN), à défaut au milieu."""
+    own = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
+    try:
+        for line in own.read_text(encoding="utf-8").splitlines():
+            if line.startswith("ALIGN=") and line[6:].strip() in ("left", "center"):
+                return line[6:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
     path = Path(os.environ.get("WINLUX_CONTROL_ROOT", "") + "/etc/winlux/preferences.conf")
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -396,12 +182,7 @@ def taskbar_alignment():
                 return line[14:].strip()
     except (OSError, UnicodeDecodeError):
         pass
-    try:
-        expand = subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", "/plugins/plugin-3/expand"],
-                                capture_output=True, text=True, timeout=2).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        expand = ""
-    return "left" if expand == "false" else "center"
+    return "center"
 
 
 def panel_dark():
@@ -427,7 +208,7 @@ def panel_dark():
 
 
 def refresh_settings():
-    """Langue et thème relus : le service résident suit leurs changements."""
+    """Langue et thème relus : la barre, qui garde ce module chargé, suit leurs changements."""
     global _LANG, DARK, color, mode
     _LANG = _interface_lang()
     DARK = panel_dark()
@@ -675,7 +456,9 @@ def render(kind, parent=None):
         accent = "#b69cff" if DARK else "#6a3df0"
         glass = (f'<circle cx="10" cy="10" r="5.6" fill="none" stroke="{color}" stroke-width="1.7"/>'
                  f'<path d="M14.2 14.2 19 19" stroke="{accent}" stroke-width="2" stroke-linecap="round"/>')
-        if taskbar_preferences()["SEARCH"] == "icon" or screen_width() < 1500:
+        # Barre verticale (#110) : la zone ne tient pas dans sa largeur, loupe seule.
+        taskbar = taskbar_preferences()
+        if taskbar["SEARCH"] == "icon" or taskbar["POSITION"] in ("left", "right") or screen_width() < 1500:
             icon = svg_file("search-icon", 24, 24, glass)
         else:
             fill, stroke, text = ("#ffffff14", "#ffffff1f", "#c9c2da") if DARK else ("#ffffffd9", "#0000001a", "#5d566c")
@@ -685,51 +468,9 @@ def render(kind, parent=None):
                     f'<text x="38" y="20.5" font-family="Inter, Noto Sans, DejaVu Sans, sans-serif" font-size="13" fill="{text}">{html.escape(label)}</text>')
             icon = svg_file(f"search-box-{_LANG}", width, 32, body)
         return f"<img>{icon}</img><tool>{html.escape(label)} (Windows + S)</tool><click>/usr/bin/winlux-start-menu</click>"
-    elif kind == "balance":
-        # Contrepoids de la barre centrée (greffon 13, juste après le séparateur 3).
-        width = 0
-        try:
-            listing = subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", "/panels/panel-1/plugin-ids"],
-                                     capture_output=True, text=True, timeout=2).stdout
-            # Une ligne par id ; la première annonce le nombre d'éléments, traduite
-            # (« La valeur est un tableau de 12 éléments : ») : son nombre n'est pas un id.
-            ids = [int(line.strip()) for line in listing.splitlines() if line.strip().isdigit()]
-        except (OSError, subprocess.SubprocessError):
-            ids = []
-        # Barre flottante : la barre se centre d'elle-même, pas de contrepoids.
-        floating = taskbar_preferences()["STYLE"] == "floating"
-        # Barre à gauche : contrepoids d'un pixel, à la même place qu'au centre
-        # (#920). winlux-control enregistre l'alignement avant de rafraîchir ce
-        # greffon, puis seulement étire ou non le séparateur 3.
-        if taskbar_alignment() == "left":
-            floating = True
-        sides = None if floating else balance_sides(ids)
-        if sides:
-            width = _settled_balance(ids, *sides, parent)
-        body = f'<rect width="{max(1, width)}" height="1" fill="none"/>'
-        icon = directory / f"spacer-{width}.svg"
-        if not icon.exists():
-            # Écrit à part puis renommé : le service et un calcul direct
-            # peuvent créer le même fichier en même temps, et genmon ne doit
-            # jamais lire une image à moitié écrite (contrepoids ignoré).
-            temporary = icon.with_name(icon.name + f".{os.getpid()}")
-            temporary.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{max(1, width)}" height="1" viewBox="0 0 {max(1, width)} 1">{body}</svg>')
-            temporary.replace(icon)
-        # <tool></tool> vide : sans balise, genmon affiche son infobulle par défaut
-        # (« (genmon) », commande, période) au survol de la zone à côté de Démarrer (#645).
-        return f"<img>{icon}</img><tool></tool>"
-    elif kind == "edge":
-        # Repère du bloc de droite (#2467) : un pixel transparent, sans infobulle.
-        icon = directory / "spacer-1.svg"
-        if not icon.exists():
-            temporary = icon.with_name(icon.name + f".{os.getpid()}")
-            temporary.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1" viewBox="0 0 1 1">'
-                                 '<rect width="1" height="1" fill="none"/></svg>')
-            temporary.replace(icon)
-        return f"<img>{icon}</img><tool></tool>"
     elif kind == "osk":
-        # Icône du clavier tactile (greffon 12) : calculée ici, dans le service
-        # déjà lancé, et non plus par un Python neuf toutes les 5 s (#3419).
+        # Icône du clavier tactile : calculée dans la barre, qui garde ce module
+        # chargé, et non par un Python neuf toutes les 5 s (#3419).
         module = _osk_module()
         if module is None:
             return "<txt></txt><tool></tool>"
@@ -754,200 +495,6 @@ def render(kind, parent=None):
     else:
         return None
     return f"<img>{svg_file(identity, 24, 24, body)}</img><tool>{html.escape(tooltip)}</tool><click>{QUICK}</click>"
-
-
-# ── Service résident (winlux-tray serve) ─────────────────────────────────────
-# Chaque greffon genmon lançait un Python toutes les 2 à 5 s (environ 80 par
-# minute pour la barre). Le service calcule les mêmes lignes dans un seul
-# processus et les dépose dans OUTPUT ; /usr/bin/winlux-tray (lecteur en sh,
-# scripts/winlux-tray-read.sh) les recopie sans démarrer Python, et retombe
-# sur un calcul direct quand le service n'est pas là.
-
-SERVED = {"balance": 2, "status": 3, "search": 3, "notifications": 2, "osk": 5}
-SETTLE = 8  # secondes de lancement de la barre laissées aux greffons
-
-
-def output_directory():
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "winlux/tray-out"
-
-
-def _panel_pid():
-    """xfce4-panel le plus récent du compte (son âge remplace celui du greffon).
-
-    Le plus récent : une barre relancée, ou une ancienne pas encore éteinte,
-    ne doit pas faire croire que la barre affichée tourne depuis longtemps
-    (le contrepoids serait mesuré pendant le lancement, #602)."""
-    best = None
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            if (entry / "comm").read_text().strip() != "xfce4-panel" or entry.stat().st_uid != os.getuid():
-                continue
-            age = _seconds_since_start(int(entry.name))
-        except (OSError, ValueError):
-            continue
-        if age is not None and (best is None or age < best[1]):
-            best = (int(entry.name), age)
-    return best[0] if best else None
-
-
-def _write_if_changed(path, text):
-    try:
-        if path.read_text(encoding="utf-8") == text:
-            return
-    except OSError:
-        pass
-    temporary = path.with_name(path.name + f".{os.getpid()}")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(path)
-
-
-# ── Recalcul sur changement (#3129) ──────────────────────────────────────────
-# Au repos, le service relançait toutes les 2 à 3 s xwininfo -root -tree, un
-# xprop par greffon, xfconf-query, xdpyinfo, ip, nmcli et pactl : 8,2 % d'un
-# cœur et des centaines de requêtes X sur le vrai PC (22 novembre), barre
-# immobile. Le calcul lui-même ne change pas : il n'est refait que lorsque
-# quelque chose qu'il lit a pu changer, et au moins toutes les FALLBACK
-# secondes. Un moyen de suivi absent (pas de libX11, pas de pactl, pas de
-# nmcli) laisse le greffon concerné recalculé à chaque tour, comme avant.
-
-FALLBACK = 60          # recalcul de sûreté, même sans changement vu
-WATCH_SETTLE = 30      # barre lancée depuis moins longtemps : toujours recalculé
-
-
-class _XWatch:
-    """Une connexion X résidente qui reçoit, sans rien demander au serveur,
-    les changements de fenêtres de la barre (greffon redimensionné, icône
-    ajoutée) et de l'écran (résolution). Aucun programme lancé."""
-
-    CREATE, DESTROY, MAP, UNMAP, REPARENT, CONFIGURE, PROPERTY = 16, 17, 19, 18, 21, 22, 28
-
-    def __init__(self):
-        import ctypes
-        import ctypes.util
-        self.ok, self.version, self.ctypes = False, 0, ctypes
-        if not os.environ.get("DISPLAY"):
-            return
-        name = ctypes.util.find_library("X11")
-        if not name:
-            return
-        try:
-            x = ctypes.CDLL(name)
-        except OSError:
-            return
-        self.x = x
-        x.XOpenDisplay.restype = ctypes.c_void_p
-        x.XOpenDisplay.argtypes = [ctypes.c_char_p]
-        x.XDefaultRootWindow.restype = ctypes.c_ulong
-        x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
-        x.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
-        x.XPending.argtypes = [ctypes.c_void_p]
-        x.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        x.XFlush.argtypes = [ctypes.c_void_p]
-        x.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
-                                 ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_void_p),
-                                 ctypes.POINTER(ctypes.c_uint)]
-        x.XFree.argtypes = [ctypes.c_void_p]
-        x.XGetClassHint.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
-        x.XConnectionNumber.argtypes = [ctypes.c_void_p]
-        # Une fenêtre peut disparaître entre deux requêtes : l'erreur BadWindow
-        # est ignorée, au lieu du gestionnaire par défaut qui quitte le programme.
-        handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
-        self._handler = handler(lambda display, event: 0)
-        x.XSetErrorHandler(self._handler)
-        self.display = x.XOpenDisplay(None)
-        if not self.display:
-            return
-        self.root = x.XDefaultRootWindow(self.display)
-        self.event = ctypes.create_string_buffer(192)
-        self.watched = set()
-        # Racine : fenêtres de premier niveau (barre relancée, écran redimensionné).
-        x.XSelectInput(self.display, self.root, (1 << 17) | (1 << 19))
-        self.ok = True
-        self.rescan()
-
-    def _children(self, window):
-        c = self.ctypes
-        root, parent, children, count = c.c_ulong(), c.c_ulong(), c.c_void_p(), c.c_uint()
-        if not self.x.XQueryTree(self.display, window, c.byref(root), c.byref(parent),
-                                 c.byref(children), c.byref(count)):
-            return []
-        found = []
-        if children.value:
-            array = c.cast(children, c.POINTER(c.c_ulong))
-            found = [array[i] for i in range(count.value)]
-            self.x.XFree(children)
-        return found
-
-    def _is_panel(self, window):
-        c = self.ctypes
-
-        class Hint(c.Structure):
-            _fields_ = [("name", c.c_char_p), ("klass", c.c_char_p)]
-        hint = Hint()
-        if not self.x.XGetClassHint(self.display, window, c.byref(hint)):
-            return False
-        name = hint.name or b""
-        # Les chaînes appartiennent à Xlib : lues ici, puis libérées.
-        for pointer in (Hint.name.offset, Hint.klass.offset):
-            value = c.c_void_p.from_buffer(hint, pointer).value
-            if value:
-                self.x.XFree(value)
-        return name == b"xfce4-panel"
-
-    def _watch_tree(self, window):
-        """Suit une fenêtre de la barre et toutes ses descendantes."""
-        stack = [window]
-        while stack:
-            current = stack.pop()
-            if current not in self.watched:
-                self.watched.add(current)
-                # StructureNotify + SubstructureNotify : taille, apparition, disparition.
-                self.x.XSelectInput(self.display, current, (1 << 17) | (1 << 19))
-            stack.extend(self._children(current))
-
-    def rescan(self):
-        """Cherche les fenêtres de la barre (au lancement, ou quand une fenêtre
-        de premier niveau apparaît) ; quelques requêtes, jamais à chaque tour."""
-        self.watched = {w for w in self.watched if w == self.root}
-        stack = list(self._children(self.root))
-        depth = {w: 1 for w in stack}
-        while stack:
-            window = stack.pop()
-            if self._is_panel(window):
-                self._watch_tree(window)
-            elif depth[window] < 3:
-                for child in self._children(window):
-                    depth[child] = depth[window] + 1
-                    stack.append(child)
-        self.x.XFlush(self.display)
-        self.version += 1
-
-    def poll(self):
-        """Lit les événements déjà arrivés (aucun aller-retour vers X)."""
-        if not self.ok:
-            return
-        c, rescan, seen = self.ctypes, False, False
-        while self.x.XPending(self.display):
-            self.x.XNextEvent(self.display, self.event)
-            kind = c.c_int.from_buffer(self.event).value
-            window = c.c_ulong.from_buffer(self.event, 40).value
-            parent = c.c_ulong.from_buffer(self.event, 32).value
-            if parent == self.root and window != self.root:
-                # Fenêtre de premier niveau (événement reçu par la racine) :
-                # seule une nouvelle fenêtre peut être une barre relancée ;
-                # les autres (déplacées, redimensionnées) ne changent rien ici.
-                rescan = rescan or kind in (self.CREATE, self.MAP, self.REPARENT)
-                continue
-            seen = True
-            if kind in (self.CREATE, self.REPARENT, self.MAP) and window not in self.watched:
-                self._watch_tree(window)
-        if rescan:
-            self.rescan()
-        elif seen:
-            self.x.XFlush(self.display)
-            self.version += 1
 
 
 class _Lines:
@@ -1027,147 +574,6 @@ def _status_signature():
     return net, tuple(power)
 
 
-class Changes:
-    """Dit, pour chaque greffon, si son calcul peut être repris tel quel."""
-
-    def __init__(self, enabled=True):
-        self.enabled = enabled
-        self.x = _XWatch() if enabled else None
-        # Volume, sourdine ou sortie par défaut ; pas les flux des programmes.
-        self.audio = _Lines(["pactl", "subscribe"],
-                            lambda line: re.search(r" on (sink|server|card) ", line + " ") is not None) if enabled else None
-        self.network = _Lines(["nmcli", "monitor"]) if enabled else None
-        self.last = {}
-
-    def poll(self):
-        if not self.enabled:
-            return
-        for watcher in (self.x, self.audio, self.network):
-            try:
-                watcher.poll()
-            except Exception:  # un suivi en panne : son greffon redevient recalculé à chaque tour
-                if isinstance(watcher, _Lines):
-                    watcher.close()
-                    watcher.process = None
-                else:
-                    watcher.ok = False
-
-    def key(self, kind):
-        """Empreinte des entrées du greffon ; None = rien ne permet de le suivre."""
-        if not self.enabled:
-            return None
-        settings = (_LANG, DARK, tuple(sorted(taskbar_preferences().items())))
-        if kind == "balance":
-            if not self.x.ok:
-                return None
-            # L'alignement est relu dans le fichier ; à défaut il vient de
-            # xfconf, qui ne change qu'avec la barre (événement X).
-            align = Path(os.environ.get("WINLUX_CONTROL_ROOT", "") + "/etc/winlux/preferences.conf")
-            return settings, self.x.version, _read(align)
-        if kind == "search":
-            return (settings, self.x.version) if self.x.ok else None
-        if kind == "status":
-            if not (self.audio.ok and self.network.ok):
-                return None
-            return settings, self.audio.version, self.network.version, _status_signature()
-        return None  # notifications : un fichier lu, rien à épargner
-
-    def unchanged(self, kind, now, panel_age):
-        """Vrai si le greffon n'a pas à être recalculé à ce tour."""
-        key = self.key(kind)
-        previous = self.last.get(kind)
-        if key is None or previous is None or panel_age is None or panel_age < WATCH_SETTLE:
-            return False
-        return previous[0] == key and now - previous[1] < FALLBACK
-
-    def done(self, kind, now):
-        # Empreinte relue après le calcul : un changement survenu pendant
-        # celui-ci (barre qui se réarrange) sera vu au tour suivant.
-        self.poll()
-        self.last[kind] = (self.key(kind), now)
-
-    def close(self):
-        for watcher in (self.audio, self.network):
-            if watcher is not None:
-                watcher.close()
-
-
-def serve(clock=time.monotonic, sleep=time.sleep, rounds=None, watch_changes=True):
-    """Boucle du service ; s'arrête sans barre des tâches pendant 20 s."""
-    import fcntl
-    folder = output_directory()
-    folder.mkdir(parents=True, exist_ok=True)
-    lock = open(folder / "serve.lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return 0  # déjà lancé pour ce compte
-    # Sorties d'une session précédente (autre écran, autre ordre de greffons) :
-    # effacées, sinon le lecteur montrerait un contrepoids faux au démarrage (#602).
-    for stale in folder.glob("out-*"):
-        try:
-            stale.unlink()
-        except OSError:
-            pass
-    _write_if_changed(folder / "serve.pid", f"{os.getpid()}\n")
-    due = {kind: 0.0 for kind in SERVED}
-    missing_since = None
-    changes = Changes(enabled=watch_changes)
-    while rounds is None or rounds > 0:
-        if rounds is not None:
-            rounds -= 1
-        now = clock()
-        panel = _panel_pid()
-        if panel is None or (_seconds_since_start(panel) or 0) < SETTLE:
-            # Sorties calculées pour une barre qui n'est plus là : le lecteur
-            # ne les sert plus (#2467).
-            try:
-                (folder / "serve.panel").unlink()
-            except OSError:
-                pass
-        if panel is None:
-            missing_since = missing_since or now
-            if now - missing_since > 20:
-                break
-        elif (_seconds_since_start(panel) or 0) < SETTLE:
-            # Barre en train de se lancer : les greffons calculent eux-mêmes
-            # (lecteur sans sortie servie), comme avant le service. Deux
-            # calculs en parallèle au lancement laissaient parfois une icône
-            # vide pour toute la session.
-            missing_since = None
-        else:
-            missing_since = None
-            refresh_settings()
-            changes.poll()
-            panel_age = _seconds_since_start(panel)
-            for kind, period in SERVED.items():
-                if now < due[kind]:
-                    continue
-                due[kind] = now + period
-                if changes.unchanged(kind, now, panel_age) and (folder / f"out-{kind}").exists():
-                    continue
-                try:
-                    line = render(kind, panel)
-                    changes.done(kind, now)
-                except Exception as error:  # un greffon en échec ne bloque pas les autres
-                    _balance_log(f"service : {kind} en échec ({error!r})")
-                    continue
-                if line:
-                    if kind == "balance":
-                        _balance_log(f"service : {line}")
-                    _write_if_changed(folder / f"out-{kind}", line + "\n")
-            # Barre pour laquelle ces sorties valent : le lecteur vérifie
-            # qu'elle tourne encore avant de les servir.
-            _write_if_changed(folder / "serve.panel", f"{panel}\n")
-        sleep(1)
-    changes.close()
-    try:
-        (folder / "serve.pid").unlink()
-    except OSError:
-        pass
-    return 0
-
-
 def overflow(argv):
     """winlux-tray overflow list|hide NOM|show NOM (zone de notification, #927)."""
     action = argv[2] if len(argv) > 2 else "list"
@@ -1183,12 +589,8 @@ def main(argv):
     if len(argv) >= 2 and argv[1] == "overflow":
         return overflow(argv)
     if len(argv) != 2:
-        print("usage : winlux-tray status|search|balance|edge|notifications|osk|battery|audio|network|serve", file=sys.stderr)
+        print("usage : winlux-tray status|search|notifications|osk|battery|audio|network|overflow", file=sys.stderr)
         return 2
-    if argv[1] == "serve":
-        # Lancé depuis un greffon : ne garder aucun descripteur hérité de genmon.
-        os.closerange(3, 1024)
-        return serve()
     line = render(argv[1])
     if line is None:
         return 2
