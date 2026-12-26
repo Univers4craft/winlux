@@ -18,8 +18,13 @@ document décrit ce que l'image embarque, comment c'est vérifié et ce qui rest
 3. **On exclut seulement ce qu'aucun PC n'a** : réseaux de centres de
    données (Mellanox, Chelsio, QLogic…), cartes SAN Fibre Channel, bus des
    systèmes embarqués (CAN, 802.15.4), systèmes de fichiers de grappe.
-4. **Les firmwares** viennent en entier de `linux-firmware` (Ubuntu les pose
-   dans `/usr/lib/firmware`, et `/lib/firmware` pointe dessus depuis #376).
+4. **Les firmwares** viennent des paquets de `linux-firmware` (Ubuntu les pose
+   dans `/usr/lib/firmware`, et `/lib/firmware` pointe dessus depuis #376),
+   pris un par un dans `LINUX_FIRMWARE` (`scripts/prepare-desktop-packages.py`).
+   Ne sont pas dans l'image, faute de PC qui les porte : commutateurs
+   Mellanox Spectrum et Marvell Prestera, cartes de serveurs Netronome et
+   QLogic, puces Qualcomm ARM (`qualcomm-misc`), environ 230 Mo (#1430). Le
+   Wi-Fi et le Bluetooth Qualcomm et Atheros restent.
 5. **Ce qui ne tient pas dans l'image s'installe après coup**, depuis les
    dépôts Ubuntu signés : Paramètres > Matériel et pilotes (pilotes complets
    du noyau, NVIDIA, VA-API, microcode, fwupd, empreintes, scanners, pilotes

@@ -1079,6 +1079,35 @@ pub fn api_trace_missing(dll: &str, func: &str) {
     }
 }
 
+/// Journalise le nom demandé à GetProcAddress (DLL du programme ou DLL
+/// intégrée trouvée), quand le traçage d'API vise GetProcAddress.
+pub fn api_trace_lookup(module: &str, func: &str, found: bool) {
+    let wanted = api_trace_filter()
+        .is_some_and(|f| f.is_empty() || f.iter().any(|x| "getprocaddress".contains(x.as_str())));
+    if wanted {
+        let line = format!(
+            "winlux[api] GetProcAddress {module}!{func} : {}",
+            if found { "trouvée" } else { "absent" }
+        );
+        if !found {
+            eprintln!("{line}");
+        }
+        api_log(&line);
+    }
+}
+
+/// Journalise le nom passé à LoadLibraryExW et le module rendu, quand le
+/// traçage d'API vise LoadLibrary.
+pub fn api_trace_load(name: &str, flags: u32, module: usize) {
+    let wanted = api_trace_filter()
+        .is_some_and(|f| f.is_empty() || f.iter().any(|x| "loadlibraryexw".contains(x.as_str())));
+    if wanted {
+        api_log(&format!(
+            "winlux[api] LoadLibraryExW({name}, {flags:#x}) = {module:#x}"
+        ));
+    }
+}
+
 /// Copie du code machine dans une zone exécutable.
 pub fn alloc_code(code: &[u8]) -> usize {
     let mut p = POOL.lock().unwrap();

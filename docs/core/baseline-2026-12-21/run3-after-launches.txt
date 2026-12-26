@@ -1,0 +1,138 @@
+# Third run (same session, after run 2 had launched the timed applications once). All sections valid; 10 ms timer resolution.
+
+## system
+date=2026-12-21T19:05:12Z
+winlux_version=v0.2.22
+kernel=7.0.0-48-generic
+apt_base=ubuntu-resolute
+cpus=4
+uptime_s=433.25
+root_mode=ext4
+
+## boot
+init 1.50
+recovery 1.93
+drivers 2.64
+hardware 2.72
+services 2.77
+xorg 4.16
+session 4.20
+desktop 4.26
+boot_total_ms=4260
+boot_phases=init:1500,recovery:430,drivers:710,hardware:80,services:50,xorg:1390,session:40,desktop:60
+boot_slowest=xorg
+boot_previous_ms=6840
+boot_best_ms=4260
+
+## cpu_idle
+/var/tmp/m.sh: 38: cannot open /proc/16998/stat: No such file
+/var/tmp/m.sh: 38: cannot open /proc/19128/stat: No such file
+window_s=60
+cpu_busy_percent=1.25
+top_cpu_processes (ticks over the window, 100 ticks = 1 CPU second):
+39 1663  winlux-tray
+17 432  Xorg
+15 1277  wrapper-2.0
+14 1435  wrapper-2.0
+12 1763  glycin-svg
+11 1521  wrapper-2.0
+7 1534  wrapper-2.0
+7 1526  wrapper-2.0
+6 1904  glycin-svg
+6 1873  glycin-svg
+6 17364  sh
+5 395  winlux
+
+## memory
+MemTotal_mib=3903
+MemFree_mib=2543
+MemAvailable_mib=2958
+Buffers_mib=30
+Cached_mib=595
+SwapTotal_mib=0
+SwapFree_mib=0
+Shmem_mib=19
+SReclaimable_mib=22
+used_mib=945   # MemTotal - MemAvailable
+               total       utilisé      libre     partagé tamp/cache   disponible
+Mem:            3903         945        2543          19         648        2958
+Échange:           0           0           0
+top_rss_processes (KiB):
+207652 root    Xorg
+109128 testeur Thunar
+84928 testeur  xfsettingsd
+73868 testeur  winlux-start-me
+57888 testeur  winlux-snap
+57456 testeur  xfdesktop
+55448 testeur  winlux-clipboar
+49288 testeur  winlux-notifica
+41476 testeur  xfce4-panel
+37928 testeur  nm-applet
+34476 testeur  wrapper-2.0
+34256 testeur  wrapper-2.0
+34064 testeur  wrapper-2.0
+34000 testeur  wrapper-2.0
+33892 testeur  wrapper-2.0
+
+## processes
+processes_total=225
+kernel_threads=107
+user_space_processes=118
+root_processes=29
+daemons (user space, not in the desktop account):
+      5 root winlux
+      3 root init
+      3 root busybox
+      2 root sleep
+      2 root python3
+      2 avahi avahi-daemon
+      1 root wpa_supplicant
+      1 root winlux-system-s
+      1 root winlux-root
+      1 root winlux-power
+      1 root winlux-network-
+      1 root winlux-certific
+      1 root upowerd
+      1 root udisksd
+      1 root systemd-udevd
+      1 root sh
+      1 root kthreadd
+      1 root cupsd
+      1 root Xorg
+      1 root NetworkManager
+      1 polkitd polkitd
+      1 message+ dbus-daemon
+services_started_by_shim=
+
+## disk
+Sys. de fichiers Type blocs de 1M Utilisé Dispo Monté sur
+/dev/vda3        ext4       39506    3126 34342 /
+dpkg_installed_mib=2352
+dpkg_packages=911
+
+## launch
+launch_ms linux-mousepad run=1 420
+launch_ms linux-mousepad run=2 420
+launch_ms linux-mousepad run=3 340
+launch_ms linux-thunar run=1 220
+launch_ms linux-thunar run=2 230
+launch_ms linux-thunar run=3 260
+launch_ms windows-gui_demo run=1 220
+launch_ms windows-gui_demo run=2 190
+launch_ms windows-gui_demo run=3 170
+launch_ms windows-calc run=1 230
+launch_ms windows-calc run=2 230
+launch_ms windows-calc run=3 230
+
+## runtime
+run_ms windows-hello run=1 10 exit=0
+run_ms windows-hello run=2 10 exit=0
+run_ms windows-hello run=3 10 exit=0
+run_ms windows-hello32 run=1 30 exit=0
+run_ms windows-hello32 run=2 30 exit=0
+run_ms windows-hello32 run=3 30 exit=0
+run_ms windows-crt_suite run=1 10 exit=0
+run_ms windows-crt_suite run=2 10 exit=0
+run_ms windows-crt_suite run=3 10 exit=0
+
+measure_done=1

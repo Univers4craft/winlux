@@ -507,9 +507,11 @@ unsafe fn create_window_inner(
             // Win32 : un nouvel enfant passe derrière ses voisins (le premier
             // créé reste devant). Les contrôles de fond (cadres de groupe,
             // onglets), transparents sous Windows mais opaques en X11,
-            // restent tout au fond pour ne jamais masquer leur contenu.
+            // restent tout au fond pour ne jamais masquer leur contenu ;
+            // entre eux, le dernier créé devant, comme Windows les peint
+            // (filet puis bandeau des boîtes de Rufus, #613).
             b.lower_window(hwnd);
-            for sibling in gui::child_windows(parent) {
+            for sibling in gui::child_windows(parent).into_iter().rev() {
                 if sibling != hwnd && super::controls::is_backdrop(sibling) {
                     b.lower_window(sibling);
                 }
@@ -1506,8 +1508,23 @@ fn sync_frame(hwnd: usize) {
     }
     let mut frame = None;
     with_backend(|b| frame = b.frame_extents(hwnd));
-    if let Some(frame) = frame.filter(|f| *f != gui::frame_of(hwnd)) {
-        gui::set_frame_keep_outer(hwnd, frame);
+    let Some(frame) = frame.filter(|f| *f != gui::frame_of(hwnd)) else {
+        return;
+    };
+    match super::dialogs::assumed_frame(hwnd) {
+        // Boîte de dialogue d'après un modèle : sa zone client est celle du
+        // modèle. Son rectangle l'entourait du cadre supposé à la création
+        // (nul si le gestionnaire n'a pas répondu à la sonde) ; il
+        // l'entoure maintenant du vrai cadre, sinon le bas de la boîte,
+        // boutons compris, sort de la fenêtre (TrackMania, #1149).
+        Some(assumed) if assumed != frame => {
+            gui::set_frame_keep_outer(hwnd, assumed);
+            gui::set_frame_keep_client(hwnd, frame);
+            if let Some(rect) = gui::window_rect(hwnd) {
+                with_backend(|b| b.set_window_rect(hwnd, rect));
+            }
+        }
+        _ => gui::set_frame_keep_outer(hwnd, frame),
     }
 }
 
@@ -2517,10 +2534,13 @@ pub unsafe extern "win64" fn end_paint(hwnd: usize, ps: *const PaintStruct) -> i
 
 // ---------- DC et primitives de dessin ----------
 
-/// DC ciblant une fenêtre (le `hwnd` 0 désigne le bureau, sans rendu).
-/// Une fenêtre d'un autre processus du compte est valable aussi : le
-/// processus GPU de Chromium peint ainsi les surgissants (#1345).
+/// DC ciblant une fenêtre (le `hwnd` 0 et `GetDesktopWindow()` désignent
+/// le bureau, sans rendu : MFC ouvre un `CWindowDC` sur le bureau au
+/// démarrage de WinMerge et s'arrête si GetDC échoue). Une fenêtre d'un
+/// autre processus du compte est valable aussi : le processus GPU de
+/// Chromium peint ainsi les surgissants (#1345).
 pub extern "win64" fn get_dc(hwnd: usize) -> usize {
+    let hwnd = if hwnd == gui::DESKTOP_HWND { 0 } else { hwnd };
     if hwnd != 0 && gui::wnd_proc_of(hwnd).is_none() && gui::foreign_window(hwnd).is_none() {
         crate::process::set_last_error(1400); // ERROR_INVALID_WINDOW_HANDLE
         return 0;
@@ -4372,7 +4392,7 @@ fn draw_text_impl(hdc: usize, text: &str, rect: &mut Rect, format: u32) -> i32 {
 }
 
 pub extern "win64" fn get_window_dc(hwnd: usize) -> usize {
-    if hwnd == 0 {
+    if hwnd == 0 || hwnd == gui::DESKTOP_HWND {
         return gui::create_screen_dc();
     }
     gui::create_dc(hwnd)
@@ -5779,7 +5799,7 @@ pub unsafe extern "win64" fn unregister_class_w(name: *const u16, instance: usiz
 }
 
 pub extern "win64" fn get_dc_ex(hwnd: usize, _rgn: usize, _flags: u32) -> usize {
-    if hwnd == 0 {
+    if hwnd == 0 || hwnd == gui::DESKTOP_HWND {
         return gui::create_screen_dc();
     }
     gui::create_dc(hwnd)
@@ -6185,6 +6205,7 @@ fn frame_kind(style: u32, ex_style: u32) -> Option<u8> {
     match popup_decorations(style) {
         Some(0) => None,
         Some(_) => Some(gui::FRAME_BORDER),
+
         // Palette fixe : la vraie fenêtre perd sa poignée, comme FRAME_FIXED.
         None if captioned_tool_window(style, ex_style) && fixed_size_frame(style) => {
             Some(gui::FRAME_TOOL_FIXED)
@@ -6332,6 +6353,8 @@ mod tests {
         assert_eq!(frame_kind(0x00C9_0000, 0), Some(gui::FRAME_NORMAL));
         // Palette flottante : reste une fenêtre outil.
         assert_eq!(frame_kind(0x02CC_0000, 0x0001_0180), Some(gui::FRAME_TOOL));
+        // Palette sans WS_THICKFRAME (palette_suite) : outil, sans poignée (#2984).
+
         // Palette sans WS_THICKFRAME (palette_suite « outil ») : pas de poignée.
         assert_eq!(
             frame_kind(0x00C8_0000, 0x0000_0080),
@@ -8784,6 +8807,26 @@ mod tests_messages {
             // processus.
             assert_ne!(get_window(gui::DESKTOP_HWND, 5), 0);
             assert_ne!(get_top_window(0), 0);
+            // Les tests voisins créent et détruisent leurs fenêtres pendant
+            // la marche : GetWindow(GW_HWNDNEXT) sur une fenêtre détruite
+            // rend NULL, comme sous Windows (Learn, GetWindow, Remarques), et
+            // la marche s'arrête avant `top`. On la recommence, avec un
+            // plafond (#3135).
+            let mut walked = Vec::new();
+            for _ in 0..200 {
+                let mut h = get_window(top, 0);
+                walked.clear();
+                while h != 0 && walked.len() < 10_000 {
+                    walked.push(h);
+                    h = get_window(h, 2);
+                }
+                if walked.contains(&top) {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            assert!(walked.contains(&top), "{walked:x?}");
+
             // GW_HWNDFIRST et GW_HWNDLAST ne répondent que pour une fenêtre
             // de la fratrie : l'autre processus en fait partie. Pas de
             // parcours GW_HWNDNEXT de toute la liste : les tests parallèles
@@ -9114,5 +9157,27 @@ mod tests_winforms {
         assert_eq!(lock_set_foreground_window(1), 1);
         assert_eq!(lock_set_foreground_window(2), 1);
         assert_eq!(lock_set_foreground_window(7), 0);
+    }
+}
+
+#[cfg(test)]
+mod desktop_dc_tests {
+    use super::*;
+
+    /// GetDC(GetDesktopWindow()) : un DC d'écran, comme GetDC(NULL)
+    /// (MFC CWindowDC sur le bureau, démarrage de WinMerge 2.16).
+    #[test]
+    fn dc_du_bureau() {
+        let desktop = get_desktop_window();
+        for hdc in [
+            get_dc(desktop),
+            get_window_dc(desktop),
+            get_dc_ex(desktop, 0, 0),
+        ] {
+            assert_ne!(hdc, 0);
+            assert_eq!(unsafe { release_dc(desktop, hdc) }, 1);
+        }
+        // Une poignée inconnue reste refusée.
+        assert_eq!(get_dc(0x7777_0000), 0);
     }
 }
