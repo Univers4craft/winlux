@@ -466,6 +466,9 @@ jobs:
       - name: Vérifier « Coller » sur le bureau (couper = déplacer, noms en double)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-desktop-paste|')
         run: python3 -B scripts/test-desktop-paste.py
+      - name: Vérifier Actualiser et Nouveau dans le menu du bureau (dossier du compte, langue)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-desktop-action|')
+        run: python3 -B scripts/test-desktop-action.py
 
       - name: Vérifier la détection des modes d'alimentation (économie, normal, turbo)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-power-modes|')

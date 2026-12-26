@@ -253,6 +253,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 - [x] Settings › System › Notifications (page 43, after Sound): turn notifications off, Do not disturb, and per app: notifications, banners, sound; the notification service follows them (Forgejo #812).
 - [x] Windows + X and the desktop menu (Windows + F10, root click) use a GTK menu in the session style (`winlux-menu`, reusable, entries as JSON): light/dark, padding, icons, full capital accents; existing profiles migrated (Forgejo #822, #824).
+- [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : menu du bureau, Actualiser relit vraiment le bureau (Forgejo #788) ; Nouveau écrit dans le vrai dossier du bureau, noms dans la langue du compte (#789).
 
 ## DÉJÀ FAIT
 
