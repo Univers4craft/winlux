@@ -429,6 +429,28 @@ unsafe extern "win64" fn ReplaceFileW(
     }
 }
 
+/// Version ANSI de ReplaceFileW.
+unsafe extern "win64" fn ReplaceFileA(
+    replaced: *const u8,
+    replacement: *const u8,
+    backup: *const u8,
+    flags: u32,
+    exclude: *mut c_void,
+    reserved: *mut c_void,
+) -> i32 {
+    let wide = |p: *const u8| -> Option<Vec<u16>> {
+        (!p.is_null()).then(|| {
+            crate::dlls::cstr(p)
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect()
+        })
+    };
+    let (a, b, c) = (wide(replaced), wide(replacement), wide(backup));
+    let ptr = |v: &Option<Vec<u16>>| v.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+    ReplaceFileW(ptr(&a), ptr(&b), ptr(&c), flags, exclude, reserved)
+}
+
 unsafe extern "win64" fn VirtualFreeEx(
     process: usize,
     addr: *mut c_void,
@@ -509,6 +531,7 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "QueryProcessCycleTime" => fn QueryProcessCycleTime,
         "QueryThreadCycleTime" => fn QueryThreadCycleTime,
         "ReplaceFileW" => fn ReplaceFileW,
+        "ReplaceFileA" => fn ReplaceFileA,
         "TerminateJobObject" => fn super::jobs::terminate_job_object,
         "VirtualFreeEx" => fn VirtualFreeEx,
         "TransactNamedPipe" => fn TransactNamedPipe,
@@ -1906,10 +1929,17 @@ unsafe extern "win64" fn WindowsSubstring(h: usize, start: u32, out: *mut usize)
 /// Automation) se rabat sur l'API Win32.
 unsafe extern "win64" fn RoGetActivationFactory(class: usize, iid: usize, out: *mut usize) -> i32 {
     let name = String::from_utf16_lossy(hstring_slice(class));
+    if super::xaml::trace_on() {
+        eprintln!("winlux[xaml] RoGetActivationFactory « {name} »");
+    }
     // Fabriques inscrites par le programme (RoRegisterActivationFactories).
     if let Some(hr) =
         super::ole32_lot_c::registered_activation_factory(class, &name, iid as *const u8, out)
     {
+        return hr;
+    }
+    // Windows.UI.Xaml.* (Forgejo #46).
+    if let Some(hr) = super::xaml::activation_factory(&name, iid as *const u8, out) {
         return hr;
     }
     // Windows.System.Profile.WindowsIntegrityPolicy (#2217).
@@ -4461,9 +4491,13 @@ mod tests {
             }
             assert_eq!(WindowsIsStringEmpty(0), 1);
             assert_eq!(*WindowsGetStringRawBuffer(0, &mut n), 0);
+            // Chaîne neuve : `h` vient d'être libérée (Forgejo #720).
+            let mut h = 0usize;
+            assert_eq!(WindowsCreateString(a.as_ptr(), 6, &mut h), 0);
             let mut f = 1usize;
             assert_eq!(RoGetActivationFactory(h, 0, &mut f), REGDB_E_CLASSNOTREG);
             assert_eq!(f, 0);
+            assert_eq!(WindowsDeleteString(h), 0);
             // #2560 : RoActivateInstance active la classe demandée.
             let inconnue: Vec<u16> = "Pas.Une.Classe".encode_utf16().collect();
             let mut ih = 0usize;

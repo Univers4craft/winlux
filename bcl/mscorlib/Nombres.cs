@@ -5,11 +5,12 @@
 // strings », « NumberStyles Enum ») ; aucun code de Microsoft, de Mono ou de
 // Wine.
 //
-// La mise en texte est servie par le moteur (runtime/src/clr/nombres.rs),
-// avec les conventions de la culture invariante quel que soit le
-// IFormatProvider donné.
+// La mise en texte est servie par le moteur (runtime/src/clr/nombres.rs)
+// avec les conventions de la culture invariante, puis Number.Localiser y
+// met les séparateurs, signes et motifs du NumberFormatInfo demandé (#849).
 
 using System.Collections.Generic;
+using System.Text;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 
@@ -38,22 +39,22 @@ namespace System
 
         public override string ToString()
         {
-            return Number.FormatInteger((long)this, false, 1, null);
+            return Number.Localiser(Number.FormatInteger((long)this, false, 1, null), null, null, true);
         }
 
         public string ToString(string format)
         {
-            return Number.FormatInteger((long)this, false, 1, format);
+            return Number.Localiser(Number.FormatInteger((long)this, false, 1, format), format, null, true);
         }
 
         public string ToString(IFormatProvider provider)
         {
-            return ToString();
+            return Number.Localiser(Number.FormatInteger((long)this, false, 1, null), null, provider, true);
         }
 
         public string ToString(string format, IFormatProvider provider)
         {
-            return ToString(format);
+            return Number.Localiser(Number.FormatInteger((long)this, false, 1, format), format, provider, true);
         }
 
         public int CompareTo(sbyte value)
@@ -118,22 +119,22 @@ namespace System
 
         public override string ToString()
         {
-            return Number.FormatInteger((long)this, true, 1, null);
+            return Number.Localiser(Number.FormatInteger((long)this, true, 1, null), null, null, true);
         }
 
         public string ToString(string format)
         {
-            return Number.FormatInteger((long)this, true, 1, format);
+            return Number.Localiser(Number.FormatInteger((long)this, true, 1, format), format, null, true);
         }
 
         public string ToString(IFormatProvider provider)
         {
-            return ToString();
+            return Number.Localiser(Number.FormatInteger((long)this, true, 1, null), null, provider, true);
         }
 
         public string ToString(string format, IFormatProvider provider)
         {
-            return ToString(format);
+            return Number.Localiser(Number.FormatInteger((long)this, true, 1, format), format, provider, true);
         }
 
         public int CompareTo(byte value)
@@ -198,22 +199,22 @@ namespace System
 
         public override string ToString()
         {
-            return Number.FormatInteger((long)this, false, 2, null);
+            return Number.Localiser(Number.FormatInteger((long)this, false, 2, null), null, null, true);
         }
 
         public string ToString(string format)
         {
-            return Number.FormatInteger((long)this, false, 2, format);
+            return Number.Localiser(Number.FormatInteger((long)this, false, 2, format), format, null, true);
         }
 
         public string ToString(IFormatProvider provider)
         {
-            return ToString();
+            return Number.Localiser(Number.FormatInteger((long)this, false, 2, null), null, provider, true);
         }
 
         public string ToString(string format, IFormatProvider provider)
         {
-            return ToString(format);
+            return Number.Localiser(Number.FormatInteger((long)this, false, 2, format), format, provider, true);
         }
 
         public int CompareTo(short value)
@@ -278,22 +279,22 @@ namespace System
 
         public override string ToString()
         {
-            return Number.FormatInteger((long)this, true, 2, null);
+            return Number.Localiser(Number.FormatInteger((long)this, true, 2, null), null, null, true);
         }
 
         public string ToString(string format)
         {
-            return Number.FormatInteger((long)this, true, 2, format);
+            return Number.Localiser(Number.FormatInteger((long)this, true, 2, format), format, null, true);
         }
 
         public string ToString(IFormatProvider provider)
         {
-            return ToString();
+            return Number.Localiser(Number.FormatInteger((long)this, true, 2, null), null, provider, true);
         }
 
         public string ToString(string format, IFormatProvider provider)
         {
-            return ToString(format);
+            return Number.Localiser(Number.FormatInteger((long)this, true, 2, format), format, provider, true);
         }
 
         public int CompareTo(ushort value)
@@ -355,22 +356,22 @@ namespace System
     {
         public override string ToString()
         {
-            return Number.FormatInteger((long)this, false, 4, null);
+            return Number.Localiser(Number.FormatInteger((long)this, false, 4, null), null, null, true);
         }
 
         public string ToString(string format)
         {
-            return Number.FormatInteger((long)this, false, 4, format);
+            return Number.Localiser(Number.FormatInteger((long)this, false, 4, format), format, null, true);
         }
 
         public string ToString(IFormatProvider provider)
         {
-            return ToString();
+            return Number.Localiser(Number.FormatInteger((long)this, false, 4, null), null, provider, true);
         }
 
         public string ToString(string format, IFormatProvider provider)
         {
-            return ToString(format);
+            return Number.Localiser(Number.FormatInteger((long)this, false, 4, format), format, provider, true);
         }
 
         public int CompareTo(int value)
@@ -435,22 +436,22 @@ namespace System
 
         public override string ToString()
         {
-            return Number.FormatInteger((long)this, true, 4, null);
+            return Number.Localiser(Number.FormatInteger((long)this, true, 4, null), null, null, true);
         }
 
         public string ToString(string format)
         {
-            return Number.FormatInteger((long)this, true, 4, format);
+            return Number.Localiser(Number.FormatInteger((long)this, true, 4, format), format, null, true);
         }
 
         public string ToString(IFormatProvider provider)
         {
-            return ToString();
+            return Number.Localiser(Number.FormatInteger((long)this, true, 4, null), null, provider, true);
         }
 
         public string ToString(string format, IFormatProvider provider)
         {
-            return ToString(format);
+            return Number.Localiser(Number.FormatInteger((long)this, true, 4, format), format, provider, true);
         }
 
         public int CompareTo(uint value)
@@ -512,22 +513,22 @@ namespace System
     {
         public override string ToString()
         {
-            return Number.FormatInteger((long)this, false, 8, null);
+            return Number.Localiser(Number.FormatInteger((long)this, false, 8, null), null, null, true);
         }
 
         public string ToString(string format)
         {
-            return Number.FormatInteger((long)this, false, 8, format);
+            return Number.Localiser(Number.FormatInteger((long)this, false, 8, format), format, null, true);
         }
 
         public string ToString(IFormatProvider provider)
         {
-            return ToString();
+            return Number.Localiser(Number.FormatInteger((long)this, false, 8, null), null, provider, true);
         }
 
         public string ToString(string format, IFormatProvider provider)
         {
-            return ToString(format);
+            return Number.Localiser(Number.FormatInteger((long)this, false, 8, format), format, provider, true);
         }
 
         public int CompareTo(long value)
@@ -592,22 +593,22 @@ namespace System
 
         public override string ToString()
         {
-            return Number.FormatInteger((long)this, true, 8, null);
+            return Number.Localiser(Number.FormatInteger((long)this, true, 8, null), null, null, true);
         }
 
         public string ToString(string format)
         {
-            return Number.FormatInteger((long)this, true, 8, format);
+            return Number.Localiser(Number.FormatInteger((long)this, true, 8, format), format, null, true);
         }
 
         public string ToString(IFormatProvider provider)
         {
-            return ToString();
+            return Number.Localiser(Number.FormatInteger((long)this, true, 8, null), null, provider, true);
         }
 
         public string ToString(string format, IFormatProvider provider)
         {
-            return ToString(format);
+            return Number.Localiser(Number.FormatInteger((long)this, true, 8, format), format, provider, true);
         }
 
         public int CompareTo(ulong value)
@@ -680,22 +681,22 @@ namespace System
 
         public override string ToString()
         {
-            return Number.FormatDouble(this, false, null);
+            return Number.Localiser(Number.FormatDouble(this, false, null), null, null, false);
         }
 
         public string ToString(string format)
         {
-            return Number.FormatDouble(this, false, format);
+            return Number.Localiser(Number.FormatDouble(this, false, format), format, null, false);
         }
 
         public string ToString(IFormatProvider provider)
         {
-            return ToString();
+            return Number.Localiser(Number.FormatDouble(this, false, null), null, provider, false);
         }
 
         public string ToString(string format, IFormatProvider provider)
         {
-            return ToString(format);
+            return Number.Localiser(Number.FormatDouble(this, false, format), format, provider, false);
         }
 
         // NaN passe avant tout nombre et égale NaN (Double.CompareTo).
@@ -742,7 +743,7 @@ namespace System
             if ((object)s == null)
                 throw new ArgumentNullException("s");
             double r;
-            if (!Number.TryParseDouble(s, out r))
+            if (!Number.TryParseDouble(s, style, provider, out r))
                 throw new FormatException("Input string was not in a correct format.");
             return (double)r;
         }
@@ -755,7 +756,7 @@ namespace System
         public static bool TryParse(string s, NumberStyles style, IFormatProvider provider, out double result)
         {
             double r = 0;
-            bool ok = (object)s != null && Number.TryParseDouble(s, out r);
+            bool ok = (object)s != null && Number.TryParseDouble(s, style, provider, out r);
             result = ok ? (double)r : (double)0;
             return ok;
         }
@@ -780,22 +781,22 @@ namespace System
 
         public override string ToString()
         {
-            return Number.FormatDouble(this, true, null);
+            return Number.Localiser(Number.FormatDouble(this, true, null), null, null, false);
         }
 
         public string ToString(string format)
         {
-            return Number.FormatDouble(this, true, format);
+            return Number.Localiser(Number.FormatDouble(this, true, format), format, null, false);
         }
 
         public string ToString(IFormatProvider provider)
         {
-            return ToString();
+            return Number.Localiser(Number.FormatDouble(this, true, null), null, provider, false);
         }
 
         public string ToString(string format, IFormatProvider provider)
         {
-            return ToString(format);
+            return Number.Localiser(Number.FormatDouble(this, true, format), format, provider, false);
         }
 
         // NaN passe avant tout nombre et égale NaN (Double.CompareTo).
@@ -842,7 +843,7 @@ namespace System
             if ((object)s == null)
                 throw new ArgumentNullException("s");
             double r;
-            if (!Number.TryParseDouble(s, out r))
+            if (!Number.TryParseDouble(s, style, provider, out r))
                 throw new FormatException("Input string was not in a correct format.");
             return (float)r;
         }
@@ -855,7 +856,7 @@ namespace System
         public static bool TryParse(string s, NumberStyles style, IFormatProvider provider, out float result)
         {
             double r = 0;
-            bool ok = (object)s != null && Number.TryParseDouble(s, out r);
+            bool ok = (object)s != null && Number.TryParseDouble(s, style, provider, out r);
             result = ok ? (float)r : (float)0;
             return ok;
         }
@@ -1026,6 +1027,177 @@ namespace System
 
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern bool TryParseDouble(string s, out double result);
+
+        // Lecture d'un double selon la culture : le texte est ramené à la
+        // forme invariante (séparateur décimal « . », sans séparateur de
+        // groupes ni symbole monétaire) puis lu par le moteur.
+        internal static bool TryParseDouble(string s, NumberStyles style, IFormatProvider provider, out double result)
+        {
+            NumberFormatInfo nfi = NumberFormatInfo.GetInstance(provider);
+            if (nfi.CommeInvariante) return TryParseDouble(s, out result);
+            string t = s.Trim();
+            if (t == nfi.NaNSymbol) { result = double.NaN; return true; }
+            if (t == nfi.PositiveInfinitySymbol) { result = double.PositiveInfinity; return true; }
+            if (t == nfi.NegativeInfinitySymbol) { result = double.NegativeInfinity; return true; }
+            if ((style & NumberStyles.AllowCurrencySymbol) != 0 && nfi.CurrencySymbol.Length > 0) t = t.Replace(nfi.CurrencySymbol, "").Trim();
+            bool negatif = false;
+            if (nfi.NegativeSign != "-" && t.StartsWith(nfi.NegativeSign, StringComparison.Ordinal)) { negatif = true; t = t.Substring(nfi.NegativeSign.Length); }
+            string dec = nfi.NumberDecimalSeparator, grp = nfi.NumberGroupSeparator;
+            StringBuilder sb = new StringBuilder(t.Length + 1);
+            if (negatif) sb.Append('-');
+            for (int i = 0; i < t.Length; i++)
+            {
+                if (dec.Length > 0 && string.CompareOrdinal(t, i, dec, 0, dec.Length) == 0) { sb.Append('.'); i += dec.Length - 1; continue; }
+                if ((style & NumberStyles.AllowThousands) != 0 && grp.Length > 0)
+                {
+                    if (string.CompareOrdinal(t, i, grp, 0, grp.Length) == 0) { i += grp.Length - 1; continue; }
+                    // Un séparateur d'espace se tape aussi en espace ordinaire.
+                    if (EstEspace(grp) && (t[i] == ' ' || t[i] == ' ' || t[i] == ' ')) continue;
+                }
+                char c = t[i];
+                // Le « . » ou la « , » d'une autre culture n'est pas un chiffre ici.
+                if ((c == '.' || c == ',') && dec != c.ToString()) { result = 0; return false; }
+                sb.Append(c);
+            }
+            return TryParseDouble(sb.ToString(), out result);
+        }
+
+        private static bool EstEspace(string sep)
+        {
+            return sep == " " || sep == " " || sep == " ";
+        }
+
+        // Le moteur écrit les nombres comme la culture invariante ; on y met
+        // les conventions de `provider` (culture courante s'il est nul) :
+        // séparateurs décimal et de groupes, signe négatif, symboles et
+        // motifs monétaires et de pourcentage (MS Learn, « NumberFormatInfo »,
+        // CurrencyNegativePattern, PercentNegativePattern…).
+        internal static string Localiser(string t, string format, IFormatProvider provider, bool entier)
+        {
+            char lettre = 'G';
+            bool standard = true;
+            if (!string.IsNullOrEmpty(format))
+            {
+                lettre = char.ToUpperInvariant(format[0]);
+                standard = char.IsLetter(format[0]) && format.Length <= 3;
+                for (int i = 1; standard && i < format.Length; i++) standard = format[i] >= '0' && format[i] <= '9';
+            }
+            if (standard && lettre == 'X') return t;
+            if (entier && standard && (lettre == 'G' || lettre == 'D') && (t.Length == 0 || t[0] != '-')) return t;
+            NumberFormatInfo nfi = NumberFormatInfo.GetInstance(provider);
+            if (nfi.CommeInvariante) return t;
+            if (t == "NaN") return nfi.NaNSymbol;
+            if (t == "Infinity") return nfi.PositiveInfinitySymbol;
+            if (t == "-Infinity") return nfi.NegativeInfinitySymbol;
+            if (standard && lettre == 'C')
+            {
+                bool neg = t.StartsWith("(", StringComparison.Ordinal);
+                string n = Separateurs(t.Trim('(', ')').Replace("¤", ""), nfi.CurrencyDecimalSeparator, nfi.CurrencyGroupSeparator);
+                return neg ? MotifMonnaieNegatif(nfi.CurrencyNegativePattern, n, nfi.CurrencySymbol, nfi.NegativeSign)
+                           : MotifMonnaiePositif(nfi.CurrencyPositivePattern, n, nfi.CurrencySymbol);
+            }
+            bool negatif = t.StartsWith("-", StringComparison.Ordinal);
+            string corps = negatif ? t.Substring(1) : t;
+            if (standard && lettre == 'P')
+            {
+                if (corps.EndsWith(" %", StringComparison.Ordinal)) corps = corps.Substring(0, corps.Length - 2);
+                string n = Separateurs(corps, nfi.PercentDecimalSeparator, nfi.PercentGroupSeparator);
+                return negatif ? MotifPourcentNegatif(nfi.PercentNegativePattern, n, nfi.PercentSymbol, nfi.NegativeSign)
+                               : MotifPourcentPositif(nfi.PercentPositivePattern, n, nfi.PercentSymbol);
+            }
+            corps = Separateurs(corps, nfi.NumberDecimalSeparator, nfi.NumberGroupSeparator);
+            if (!negatif) return corps;
+            if (standard && lettre == 'N')
+            {
+                switch (nfi.NumberNegativePattern)
+                {
+                    case 0: return "(" + corps + ")";
+                    case 2: return nfi.NegativeSign + " " + corps;
+                    case 3: return corps + nfi.NegativeSign;
+                    case 4: return corps + " " + nfi.NegativeSign;
+                }
+            }
+            return nfi.NegativeSign + corps;
+        }
+
+        // « . » → séparateur décimal, « , » → séparateur de groupes.
+        private static string Separateurs(string t, string dec, string grp)
+        {
+            if (dec == "." && grp == ",") return t;
+            StringBuilder sb = new StringBuilder(t.Length + 4);
+            for (int i = 0; i < t.Length; i++)
+            {
+                char c = t[i];
+                if (c == '.') sb.Append(dec);
+                else if (c == ',') sb.Append(grp);
+                else sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        private static string MotifMonnaiePositif(int motif, string n, string s)
+        {
+            switch (motif)
+            {
+                case 1: return n + s;
+                case 2: return s + " " + n;
+                case 3: return n + " " + s;
+                default: return s + n;
+            }
+        }
+
+        private static string MotifMonnaieNegatif(int motif, string n, string s, string m)
+        {
+            switch (motif)
+            {
+                case 1: return m + s + n;
+                case 2: return s + m + n;
+                case 3: return s + n + m;
+                case 4: return "(" + n + s + ")";
+                case 5: return m + n + s;
+                case 6: return n + m + s;
+                case 7: return n + s + m;
+                case 8: return m + n + " " + s;
+                case 9: return m + s + " " + n;
+                case 10: return n + " " + s + m;
+                case 11: return s + " " + n + m;
+                case 12: return s + " " + m + n;
+                case 13: return n + m + " " + s;
+                case 14: return "(" + s + " " + n + ")";
+                case 15: return "(" + n + " " + s + ")";
+                default: return "(" + s + n + ")";
+            }
+        }
+
+        private static string MotifPourcentPositif(int motif, string n, string s)
+        {
+            switch (motif)
+            {
+                case 1: return n + s;
+                case 2: return s + n;
+                case 3: return s + " " + n;
+                default: return n + " " + s;
+            }
+        }
+
+        private static string MotifPourcentNegatif(int motif, string n, string s, string m)
+        {
+            switch (motif)
+            {
+                case 1: return m + n + s;
+                case 2: return m + s + n;
+                case 3: return s + m + n;
+                case 4: return s + n + m;
+                case 5: return n + m + s;
+                case 6: return n + s + m;
+                case 7: return m + s + " " + n;
+                case 8: return n + " " + s + m;
+                case 9: return s + " " + n + m;
+                case 10: return s + " " + m + n;
+                case 11: return n + m + " " + s;
+                default: return m + n + " " + s;
+            }
+        }
 
         private static bool IsSpace(char c)
         {

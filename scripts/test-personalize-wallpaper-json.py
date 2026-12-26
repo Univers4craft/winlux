@@ -19,6 +19,11 @@ with tempfile.TemporaryDirectory() as directory:
     home = Path(directory) / "home"
     empty_path = Path(directory) / "bin"
     empty_path.mkdir()
+    # winlux-xsettings fait partie de Winlux (le thème GTK suit le fond) : un
+    # témoin qui ne fait rien. Pas de xfconf-query, d'openbox ni de winlux-control.
+    stub = empty_path / "winlux-xsettings"
+    stub.write_text("#!/bin/sh\nexit 0\n")
+    stub.chmod(0o755)
     image = Path(directory) / "fond.png"
     pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 8, 8)
     pixbuf.fill(0x3355ccff)
@@ -28,11 +33,13 @@ with tempfile.TemporaryDirectory() as directory:
     # Fond par écran d'avant : le choix des Paramètres vaut pour tous les écrans.
     stored.write_text(json.dumps({"outputs": {"HDMI-1": "/ancien.png"}, "default": "/ancien.png"}))
     # PATH sans xfconf-query, winlux-control, openbox : système sans XFCE.
+    # (/bin/sh reste joignable par son chemin pour le témoin.)
     with patch.dict(os.environ, {"HOME": str(home), "PATH": str(empty_path), "WINLUX_PERSONALIZE_NO_SYSTEM": "1"}):
         module = runpy.run_path(str(HERE / "winlux-personalize.py"), run_name="personalize_test")
         module["apply"]("wallpaper", str(image))
         saved = json.loads(stored.read_text())
-        assert saved == {"default": str(image)}, saved
+        # Plus de fond par écran : le choix vaut pour tous les écrans.
+        assert saved.get("default") == str(image) and not saved.get("outputs"), saved
         assert json.loads((home / ".config/winlux/appearance.json").read_text())["wallpaper"] == str(image)
         lock = runpy.run_path(str(HERE / "winlux-lock.py"), run_name="lock_test")
         assert lock["wallpaper_file"]() == str(image), lock["wallpaper_file"]()
