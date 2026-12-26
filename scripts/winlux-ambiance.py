@@ -411,13 +411,23 @@ def daynight_due(values, moment):
     return str(path) if path.is_file() else None
 
 
+def sized_copy_of(stem):
+    """« nom-2560x1440 » -> « nom » : copie d'une image en une autre définition."""
+    base, dash, size = stem.rpartition("-")
+    width, cross, height = size.partition("x")
+    return base if dash and cross and width.isdigit() and height.isdigit() and base else None
+
+
 def slideshow_images(folder):
     try:
-        return sorted((str(p) for p in Path(folder).iterdir()
-                       if p.suffix.lower() in IMAGE_SUFFIXES and p.is_file() and not p.name.startswith(".")),
-                      key=str.casefold)
+        found = [p for p in Path(folder).iterdir()
+                 if p.suffix.lower() in IMAGE_SUFFIXES and p.is_file() and not p.name.startswith(".")]
     except OSError:
         return []
+    # #1275 : « nom.png » et ses copies « nom-2560x1440.png », « nom-3840x2160.png »
+    # sont une seule image (fonds Winlux) : une diapositive, pas trois.
+    stems = {p.stem for p in found}
+    return sorted((str(p) for p in found if sized_copy_of(p.stem) not in stems), key=str.casefold)
 
 
 def slideshow_due(values, epoch, force=False):
