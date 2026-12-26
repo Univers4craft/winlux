@@ -77,8 +77,8 @@ def capture(name):
 def client_ids():
     return {int(value, 16) for value in re.findall(r"0x[0-9a-fA-F]+", run("xprop", "-root", "_NET_CLIENT_LIST"))}
 
-os.environ.update(DISPLAY=":99", WINLUX_NATIVE_SHELL="1", XDG_CURRENT_DESKTOP="XFCE",
-                  XDG_MENU_PREFIX="xfce-", XDG_RUNTIME_DIR="/run/user/0",
+os.environ.update(DISPLAY=":99", WINLUX_NATIVE_SHELL="1", XDG_CURRENT_DESKTOP="Winlux",
+                  XDG_SESSION_DESKTOP="winlux", XDG_RUNTIME_DIR="/run/user/0",
                   DBUS_SESSION_BUS_ADDRESS="unix:path=/run/winlux/session-bus",
                   XDG_CONFIG_DIRS="/etc/xdg", XDG_DATA_DIRS="/usr/local/share:/usr/share",
                   LANG="fr_FR.UTF-8" if Path("/usr/lib/locale/fr_FR.utf8").is_dir() else "C.UTF-8", WINLUX_UI_SCALE="1")
@@ -87,8 +87,13 @@ if Path("/usr/share/winlux/update-backend").exists():
     print(run("python3", "/opt/winlux/scripts/test-apt-native-guest.py", timeout=300), flush=True)
 log = Path("/var/lib/winlux/native-programs.log").open("w")
 server = subprocess.Popen(["Xvfb", ":99", "-ac", "-screen", "0", "1920x1080x24", "-nolisten", "tcp"], stdout=log, stderr=log)
-time.sleep(1)
-assert server.poll() is None
+# Wait for the X socket, not a fixed second: on a loaded runner Xvfb was not
+# listening yet and openbox gave up ("cannot open display", #1420).
+deadline = time.monotonic() + 30
+while not Path("/tmp/.X11-unix/X99").exists() and server.poll() is None and time.monotonic() < deadline:
+    time.sleep(0.1)
+time.sleep(0.2)
+assert server.poll() is None and Path("/tmp/.X11-unix/X99").exists()
 def start_session(timeout=240):
     # Trace the session script into its own log and wait for the script
     # itself, not for EOF on a pipe that background services could inherit.
@@ -119,9 +124,10 @@ def start_session(timeout=240):
     raise AssertionError("winlux-native-session did not complete")
 
 start_session()
-file_manager = run("gdbus", "introspect", "--session", "--dest", "org.xfce.FileManager",
-                   "--object-path", "/org/xfce/FileManager", timeout=60)
-assert "Launch" in file_manager, "Desktop file manager cannot launch files"
+# Sans Thunar, l'Explorateur Winlux sert org.freedesktop.FileManager1 (#799).
+file_manager = run("gdbus", "introspect", "--session", "--dest", "org.freedesktop.FileManager1",
+                   "--object-path", "/org/freedesktop/FileManager1", timeout=60)
+assert "ShowItems" in file_manager, "Desktop file manager cannot show files"
 print("WINLUX_NATIVE_DESKTOP_FILE_SERVICE=0", flush=True)
 for service,object_path in [("org.freedesktop.NetworkManager","/org/freedesktop/NetworkManager"),
                             ("org.freedesktop.UDisks2","/org/freedesktop/UDisks2")]:
@@ -154,7 +160,7 @@ gconv = subprocess.run(["iconv", "-f", "CP932", "-t", "UTF-8"], input=bytes([0x9
                        capture_output=True, timeout=20)
 assert gconv.returncode == 0 and gconv.stdout.decode() == "日本", f"modules gconv absents de l'ISO : {gconv.stderr!r}"
 print(run("wmctrl", "-m"), flush=True)
-subprocess.Popen(["xfdesktop", "--disable-wm-check"], stdout=log, stderr=log)
+subprocess.Popen(["winlux-desktop-shell"], stdout=log, stderr=log)  # bureau de Winlux, sans xfdesktop (#799)
 run("winlux-control", "status")
 subprocess.Popen(["winlux-shell-app", "explorer"], stdout=log, stderr=log)
 explorer = wait_title(EXPLORER_TITLES)
@@ -177,8 +183,8 @@ capture("native-settings-updates")
 print("WINLUX_NATIVE_SETTINGS_ROUTES=0", flush=True)
 document = Path("/tmp/winlux-native-note.txt")
 document.write_text("Winlux : vrai éditeur de texte.\n")
-subprocess.Popen(["mousepad", "--disable-server", str(document)], stdout=log, stderr=log)
-editor = wait_title("winlux-native-note.txt")
+subprocess.Popen(["winlux-shell-app", "notepad", str(document)], stdout=log, stderr=log)  # Bloc-notes de Winlux, mousepad parti avec XFCE (#799)
+editor = wait_title(("winlux-native-note.txt", "Bloc-notes"))
 subprocess.Popen(["winlux-terminal"], stdout=log, stderr=log)
 terminal = wait_title("Terminal Winlux")
 
@@ -231,6 +237,12 @@ print("WINLUX_NATIVE_WINDOW_SNAPPING=0", flush=True)
 
 # End-to-end geometry acknowledgement latency. This includes subprocess and
 # X11 round trips; it is not a measurement of the visible display frame rate.
+# Tailles alternées, bien plus éloignées qu'une cellule de caractère : le
+# terminal arrondit sa taille au caractère, et une demande qui retombe sur la
+# taille en place ne change rien ; « xdotool windowsize --sync » attend alors
+# un changement jusqu'à son délai d'environ 15 s (500 × 30 ms). Les pas de
+# 8 × 4 px d'avant produisaient ainsi des « redimensionnements » de 15 s
+# (15 077 et 15 135 ms sur les releases du 23 novembre, #3374).
 timings = {"move_ms": [], "resize_ms": []}
 for i in range(12):
     started = time.monotonic()
@@ -238,7 +250,7 @@ for i in range(12):
     run("xdotool", "windowmove", "--sync", terminal, str(x), str(y))
     timings["move_ms"].append((time.monotonic() - started) * 1000)
     started = time.monotonic()
-    width, height = 700 + i * 8, 400 + i * 4
+    width, height = (700, 400) if i % 2 == 0 else (820, 480)
     run("xdotool", "windowsize", "--sync", terminal, str(width), str(height))
     timings["resize_ms"].append((time.monotonic() - started) * 1000)
 # Pas de champ « p95 » : sur 12 échantillons, le 95e centile au rang le plus
@@ -253,7 +265,7 @@ print("WINLUX_WINDOW_LATENCY=" + json.dumps(report), flush=True)
 run("wmctrl", "-ia", editor)
 time.sleep(0.2)
 run("xdotool", "key", "ctrl+End")
-run("xdotool", "type", "Texte sauvegarde dans Mousepad.")
+run("xdotool", "type", "Texte sauvegarde dans le Bloc-notes.")
 run("xdotool", "key", "ctrl+s")
 wait_for(lambda: "Texte sauvegarde" in document.read_text(), "editor save")
 print("WINLUX_NATIVE_EDITOR_SAVE=0", flush=True)
@@ -584,8 +596,15 @@ def fast_user_switch():
 try:
     fast_user_switch()
 except Exception:
-    logs = sorted(Path("/run/winlux").glob("session-invite.log")) + sorted(Path("/run/user").glob("*/winlux/*.log"))
-    for path in logs + sorted(Path("/run/winlux").glob("Xorg.[1-9].log")):
+    # Journaux de la session du second compte : session et Xorg dans le
+    # dossier à root de winlux-sessions (#633), ceux du bureau (openbox,
+    # native-config…) dans son XDG_RUNTIME_DIR (#3447).
+    session_logs = Path("/run/winlux/session-logs")
+    logs = (sorted(session_logs.glob("session-invite.log")) + sorted(Path("/run/user").glob("*/winlux/*.log"))
+            + sorted(session_logs.glob("Xorg.[1-9].log")))
+    if not logs:
+        print(f"--- aucun journal de session trouvé ({session_logs}, /run/user/*/winlux)", flush=True)
+    for path in logs:
         print(f"--- {path}", flush=True)
         print("\n".join(path.read_text(errors="replace").splitlines()[-25:]), flush=True)
     raise
@@ -665,8 +684,21 @@ def update_from_previous_release():
     if not bench.is_dir(): return False
     manifest = dict(line.split("=", 1) for line in (bench / "winlux-update-manifest.txt").read_text().splitlines())
     previous = run("dpkg-deb", "-f", str(bench / "previous.deb"), "Version").strip()
-    run("apt-get", "--no-remove", "-y", "--allow-downgrades", "-o", "Dpkg::Options::=--force-confold",
-        "install", str(bench / "previous.deb"), timeout=600)
+    try:
+        run("apt-get", "--no-remove", "-y", "--allow-downgrades", "-o", "Dpkg::Options::=--force-confold",
+            "install", str(bench / "previous.deb"), timeout=600)
+    except subprocess.CalledProcessError as error:
+        # A release published before the XFCE exit (#799) still depends on
+        # xfdesktop4, xfce4-panel and the like, which this image no longer
+        # ships and the offline bench cannot fetch (#1421). Install it with
+        # those dependencies unmet: the update below replaces it with the new
+        # package, which no longer needs them, and APT must then be consistent.
+        output = error.output or ""
+        print(output[-3000:], flush=True)
+        depends = run("dpkg-deb", "-f", str(bench / "previous.deb"), "Depends")
+        if "xfdesktop4" not in depends: raise
+        print(f"v{previous} depends on XFCE packages this image no longer has: installed with dpkg --force-depends", flush=True)
+        run("dpkg", "--force-depends", "--force-confold", "-i", str(bench / "previous.deb"), timeout=600)
     assert run("dpkg-query", "-W", "-f=${Version}", "winlux-desktop").strip() == previous
     assert Path("/usr/share/winlux/version").read_text().strip() == "v" + previous
     # Les adresses GitHub que lit l'outil publié pointent vers les fichiers

@@ -145,11 +145,10 @@ fn cache(data: &[u8]) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Faces d'un fichier, comme le catalogue système (sans CFF).
+/// Faces d'un fichier, CFF comprises (#491).
 fn faces_of(path: &std::path::Path) -> Vec<FaceInfo> {
     super::super::gdi32_fonts::parse_font_file(path)
         .iter()
-        .filter(|f| !f.cff)
         .map(info)
         .collect()
 }

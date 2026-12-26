@@ -39,8 +39,36 @@ namespace System
         RemoveEmptyEntries = 1,
     }
 
+    // Table des chaînes internées (String.Intern, String.IsInterned) : une
+    // instance par valeur. Classe à part pour ne pas donner de champ
+    // statique à String, que le runtime représente lui-même.
+    internal static class ChainesInternees
+    {
+        private static readonly object verrou = new object();
+        private static readonly System.Collections.Generic.Dictionary<string, string> table =
+            new System.Collections.Generic.Dictionary<string, string>();
+
+        internal static string Interner(string s, bool ajouter)
+        {
+            if (s == null) throw new ArgumentNullException("str");
+            lock (verrou)
+            {
+                string trouvee;
+                if (table.TryGetValue(s, out trouvee)) return trouvee;
+                if (!ajouter) return null;
+                table[s] = s;
+                return s;
+            }
+        }
+    }
+
     public sealed partial class String : IComparable, IComparable<string>, IEquatable<string>
     {
+        // Learn, « String.Intern » : la référence unique de cette valeur
+        // (log4net : noms des niveaux de journal, Greenshot 1.3).
+        public static string Intern(string str) { return ChainesInternees.Interner(str, true); }
+        public static string IsInterned(string str) { return ChainesInternees.Interner(str, false); }
+
         [MethodImpl(MethodImplOptions.InternalCall)]
         public extern String(char[] value);
 
@@ -104,6 +132,26 @@ namespace System
             return comparisonType == StringComparison.CurrentCultureIgnoreCase
                 || comparisonType == StringComparison.InvariantCultureIgnoreCase
                 || comparisonType == StringComparison.OrdinalIgnoreCase;
+        }
+
+        public static int CompareOrdinal(string strA, int indexA, string strB, int indexB, int length)
+        {
+            if ((object)strA == null || (object)strB == null)
+                return (object)strA == null ? ((object)strB == null ? 0 : -1) : 1;
+            if (length < 0 || indexA < 0 || indexB < 0)
+                throw new ArgumentOutOfRangeException(length < 0 ? "length" : indexA < 0 ? "indexA" : "indexB");
+            int la = Math.Min(length, strA.Length - indexA);
+            int lb = Math.Min(length, strB.Length - indexB);
+            if (la < 0 || lb < 0)
+                throw new ArgumentOutOfRangeException(la < 0 ? "indexA" : "indexB");
+            int n = Math.Min(la, lb);
+            for (int i = 0; i < n; i++)
+            {
+                int d = strA[indexA + i] - strB[indexB + i];
+                if (d != 0)
+                    return d;
+            }
+            return la - lb;
         }
 
         public static int CompareOrdinal(string strA, string strB)
@@ -850,6 +898,14 @@ namespace System.Text
                     _chars[i] = '\0';
                 _length = value;
             }
+        }
+
+        public void CopyTo(int sourceIndex, char[] destination, int destinationIndex, int count)
+        {
+            if (destination == null) throw new ArgumentNullException("destination");
+            if (sourceIndex < 0 || count < 0 || destinationIndex < 0 || sourceIndex + count > _length || destinationIndex + count > destination.Length)
+                throw new ArgumentOutOfRangeException(sourceIndex < 0 ? "sourceIndex" : count < 0 ? "count" : "destinationIndex");
+            Array.Copy(_chars, sourceIndex, destination, destinationIndex, count);
         }
 
         public int Capacity
