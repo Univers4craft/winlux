@@ -40,4 +40,4 @@ for failure in failures:
     print("ÉCHEC :", failure)
 if failures:
     sys.exit(1)
-print("OK : Paramètres > Système dans l’ordre de Windows 11")
+print("OK : Paramètres > Système, pages communes dans l’ordre attendu (#892)")

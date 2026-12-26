@@ -72,7 +72,7 @@ ok('BASE_MODES_VERSION = "4"' in apt and "if read(restored) != BASE_MODES_VERSIO
    "un système déjà installé reçoit les droits au démarrage suivant la mise à jour")
 ok("except (OSError, subprocess.CalledProcessError)" in apt[apt.index("if read(restored) != BASE_MODES_VERSION:"):][:600],
    "une erreur de droits ne bloque jamais le démarrage")
-ok('test "$(cat /var/lib/winlux/apt-base-permissions-restored 2>/dev/null)" = 3' in
+ok('test "$(cat /var/lib/winlux/apt-base-permissions-restored 2>/dev/null)" = 4' in
    (ROOT / "scripts/winlux-update.sh").read_text(),
    "le démarrage rapide ne saute pas la correction (marqueur version 3)")
 

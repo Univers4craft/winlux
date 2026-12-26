@@ -50,6 +50,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -663,7 +664,7 @@ def run_command(command, fds, extra, env, peer_uid, cwd="/"):
 
 # Fichiers d'état écrits pendant une action relayée et réécrits ensuite par
 # le bureau : ils sont rendus au compte (le dossier /run/winlux est collant).
-GIVE_BACK = ("updates.txt", "update-state.txt", "networks.txt", "cpu.txt", "control.txt", "action.txt", "sessions.txt",
+GIVE_BACK = ("updates.txt", "update-state.txt", "networks.txt", "cpu.txt", "action.txt", "sessions.txt",
              "update-error-phase", "browser.log", "sysupdate.txt", "remote-state.txt", "drivers.txt",
              "drivers.log")
 
@@ -723,7 +724,43 @@ def switch_request(uid, name, request, connection=None):
                                 timeout=90)
     except (OSError, subprocess.SubprocessError):
         return {"ok": False}
+    if result.returncode == 0:
+        release_lock(user)
     return {"ok": result.returncode == 0}
+
+
+def release_lock(user):
+    """Le compte vient d'être vérifié ici : son écran de verrouillage, s'il
+    en a un ouvert sur sa session, s'ouvre sans redemander le mot de passe
+    (#762, winlux-lock switch_released). Fichier de root à son nom dans
+    /run/winlux/lock, créé sans suivre de lien (dossier collant partagé)."""
+    display = ""
+    try:
+        with open(ROOT + "/run/winlux/sessions/" + user, encoding="utf-8", errors="replace") as entry:
+            for line in entry:
+                if line.startswith("display="):
+                    display = line[8:].strip()
+    except OSError:
+        return
+    number = display.rpartition(":")[2].split(".")[0]
+    if not number.isdigit():
+        return
+    folder = ROOT + "/run/winlux/lock"
+    if not os.path.isdir(folder):
+        return
+    target = os.path.join(folder, "release" + ("" if number == "0" else "-" + number))
+    try:
+        os.unlink(target)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    except OSError:
+        return
+    with os.fdopen(fd, "w") as handle:
+        handle.write(user + "\n")
 
 
 # ── Options de connexion : code PIN et empreinte (winlux-signin, #659) ──────
@@ -1139,12 +1176,27 @@ def available():
     return os.path.exists(SOCKET)
 
 
-def ask_elevation():
+def elevation_subject(op="control", args=()):
+    """Ce que le Contrôle de compte d'utilisateur annonce (#790).
+
+    Un outil de Winlux se nomme par WINLUX_ROOT_APP ; « control » et les
+    outils winlux-* sont ceux de Paramètres. Toute autre commande (tapée dans
+    un terminal, lancée par un script) est montrée telle quelle, sans se
+    présenter comme un outil vérifié de Winlux."""
+    app = os.environ.get("WINLUX_ROOT_APP")
+    if app:
+        return ["--app", app]
+    program = os.path.basename(args[0]) if args else ""
+    if op != "exec" or not program or program.startswith("winlux-"):
+        return ["--app", "Paramètres Winlux"]
+    return ["--command", shlex.join(args)]
+
+
+def ask_elevation(op="control", args=()):
     """Contrôle de compte d'utilisateur ; True si un administrateur a confirmé."""
     uac = shutil.which("winlux-uac") or "/usr/bin/winlux-uac"
-    app = os.environ.get("WINLUX_ROOT_APP", "Paramètres Winlux")
     try:
-        return subprocess.run([uac, "--elevate", "--app", app]).returncode == 0
+        return subprocess.run([uac, "--elevate", *elevation_subject(op, args)]).returncode == 0
     except OSError:
         return False
 
@@ -1170,7 +1222,7 @@ def run_relayed(op, args):
             print("winlux-root : le service système ne répond pas", file=sys.stderr)
             return 125
         if answer.get("auth") == "required" and attempt == 0 and os.environ.get("DISPLAY"):
-            if not ask_elevation():
+            if not ask_elevation(op, args):
                 print("Opération annulée : confirmation d'un administrateur refusée.", file=sys.stderr)
                 return 1223 % 256
             continue
