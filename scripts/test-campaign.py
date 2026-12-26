@@ -115,6 +115,8 @@ with tempfile.TemporaryDirectory() as directory:
     old = old.replace('    <keybind key="C-A-t">', '    <keybind key="X-unused">')
     old = old.replace('<action name="Execute"><command>winlux-run show-menu desktop</command></action>', '<action name="ShowMenu"><menu>root-menu</menu></action>')
     old = old.replace('<action name="Execute"><command>winlux-run show-menu quick</command></action>', '<action name="ShowMenu"><menu>winlux-quick-link</menu><position><x>0</x><y>-40</y></position></action>')
+    old = old.replace('<action name="NextWindow"><dialog>icons</dialog><bar>no</bar></action>', '<action name="NextWindow"/>')
+    old = "".join(l + "\n" for l in old.splitlines() if "OnScreenDisplay" not in l)
     (home / ".config/openbox/rc.xml").write_text(old)
     native_config(home)
     rc = ET.parse(home / ".config/openbox/rc.xml").getroot()
@@ -122,6 +124,10 @@ with tempfile.TemporaryDirectory() as directory:
     ok(not any(bind.get("button") == "Right" for bind in contexts["Desktop"]) and "Root" in contexts,
        "profil existant : ancien clic droit d'openbox sur le bureau migré")
     keys = {bind.get("key"): bind.findtext(f"{OB}action/{OB}command") for bind in rc.find(f"{OB}keyboard")}
+    alt_tab = next(bind for bind in rc.find(f"{OB}keyboard") if bind.get("key") == "A-Tab")
+    ok(alt_tab.findtext(f"{OB}action/{OB}dialog") == "icons" and alt_tab.findtext(f"{OB}action/{OB}bar") == "no"
+       and any(f.get("place") == "ActiveOnScreenDisplay" for f in rc.find(f"{OB}theme")),
+       "profil existant : Alt+Tab migré vers la rangée d'icônes, police OSD ajoutée (#797)")
     ok(keys.get("W-F10") == "winlux-run show-menu desktop"
        and contexts["Root"].findtext(f"{OB}mousebind/{OB}action/{OB}command") == "winlux-run show-menu desktop",
        "profil existant : Windows + F10 et la racine ouvrent le menu du bureau traduit (#787)")

@@ -489,6 +489,28 @@ def migrate_openbox(openbox_config, default_rc):
                             and actions[0].findtext(f"{{{namespace}}}menu") in ("winlux-window-menu", "client-menu"):
                         keyboard.remove(binding)
                         changed = True
+                # Alt+Tab livré autrefois en liste d'Openbox sans style : remplacé
+                # par la rangée d'icônes livrée (Forgejo #797). Une liaison
+                # personnelle (options, autre action) n'est pas touchée.
+                if default_rc.is_file():
+                    defaults = ET.parse(default_rc).getroot().find(f"{{{namespace}}}keyboard")
+                    shipped = {b.get("key"): b for b in (defaults if defaults is not None else []) if b.get("key") in ("A-Tab", "A-S-Tab")}
+                    for binding in list(keyboard):
+                        actions = binding.findall(f"{{{namespace}}}action")
+                        replacement = shipped.get(binding.get("key"))
+                        if replacement is not None and len(actions) == 1 and len(actions[0]) == 0 \
+                                and actions[0].get("name") in ("NextWindow", "PreviousWindow"):
+                            keyboard.insert(list(keyboard).index(binding), ET.fromstring(ET.tostring(replacement)))
+                            keyboard.remove(binding)
+                            changed = True
+                theme = tree.getroot().find(f"{{{namespace}}}theme")
+                if theme is not None and default_rc.is_file():
+                    places = {font.get("place") for font in theme.findall(f"{{{namespace}}}font")}
+                    default_theme = ET.parse(default_rc).getroot().find(f"{{{namespace}}}theme")
+                    for font in (default_theme.findall(f"{{{namespace}}}font") if default_theme is not None else []):
+                        if font.get("place") in ("ActiveOnScreenDisplay", "InactiveOnScreenDisplay") and font.get("place") not in places:
+                            theme.append(ET.fromstring(ET.tostring(font)))
+                            changed = True
                 for binding in list(keyboard):
                     commands = binding.findall(f"{{{namespace}}}action/{{{namespace}}}command")
                     if binding.get("key") == "Super_L" and len(commands) == 1 and commands[0].text == "winlux-start-menu":

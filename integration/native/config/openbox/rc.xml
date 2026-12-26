@@ -6,6 +6,8 @@
   <theme><name>Winlux</name><titleLayout>NLIMC</titleLayout><keepBorder>yes</keepBorder>
     <font place="ActiveWindow"><name>DejaVu Sans</name><size>10</size><weight>Normal</weight></font>
     <font place="InactiveWindow"><name>DejaVu Sans</name><size>10</size></font>
+    <font place="ActiveOnScreenDisplay"><name>DejaVu Sans</name><size>11</size></font>
+    <font place="InactiveOnScreenDisplay"><name>DejaVu Sans</name><size>11</size></font>
     <font place="MenuItem"><name>DejaVu Sans</name><size>10</size></font>
   </theme>
   <desktops><number>1</number><firstdesk>1</firstdesk><names><name>Bureau Winlux</name></names></desktops>
@@ -15,8 +17,10 @@
     <!-- Alt+Espace n'est pas pris ici (#1168) : sous Windows c'est l'application qui
          le reçoit (Flow Launcher, PowerToys Run l'enregistrent par RegisterHotKey).
          Le menu de fenêtre reste au clic droit sur la barre de titre. -->
-    <keybind key="A-Tab"><action name="NextWindow"/></keybind>
-    <keybind key="A-S-Tab"><action name="PreviousWindow"/></keybind>
+    <!-- Alt+Tab : rangée d'icônes centrée aux couleurs de la session, sans le
+         cadre noir autour de la fenêtre visée (Forgejo #797). -->
+    <keybind key="A-Tab"><action name="NextWindow"><dialog>icons</dialog><bar>no</bar></action></keybind>
+    <keybind key="A-S-Tab"><action name="PreviousWindow"><dialog>icons</dialog><bar>no</bar></action></keybind>
     <keybind key="W-d"><action name="ToggleShowDesktop"/></keybind>
     <keybind key="W-l"><action name="Execute"><command>winlux-lock now</command></action></keybind>
     <!-- Touches de luminosité : même chemin que le curseur, avec l'indicateur à l'écran. -->

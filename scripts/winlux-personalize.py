@@ -99,7 +99,12 @@ def openbox_themerc(source,dark,accent):
                   "window.inactive.client.color":bg,
                   "window.inactive.border.color":"#343b4b" if dark else "#c9cdd8",
                   "window.active.handle.bg.color":surface,"window.active.grip.bg.color":surface,
-                  "window.inactive.handle.bg.color":bg,"window.inactive.grip.bg.color":bg}
+                  "window.inactive.handle.bg.color":bg,"window.inactive.grip.bg.color":bg,
+                  # Alt+Tab (Forgejo #797) : fond et texte du thème, sélection à l'accent.
+                  "osd.bg.color":surface,"osd.label.text.color":fg,"osd.active.label.text.color":fg,
+                  "osd.hilight.bg.color":accent,"osd.unhilight.bg.color":surface,
+                  "osd.inactive.label.text.color":"#b6adbd" if dark else "#6b6676",
+                  "osd.border.color":"#48536b" if dark else "#c9c2d6"}
     if not dark: replacements.update(TITLE_BUTTONS_LIGHT)
     lines=[]
     for line in source.splitlines():

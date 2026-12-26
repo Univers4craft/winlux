@@ -238,6 +238,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
   - part 7, start, where, timeout, choice, find, findstr, sort, more… (#690, !692).
   Parts 1 to 5 are proven in the VM (replay kit `rejeu.sh`, 35/35). Parts 6 and 7 pass on the host (45/45) and wait for their VM replay. #653 is closed after a real try of the VSCodium terminal in the VM.
 - [ ] Direct3D, suite de #92 : shaders DXBC/DXIL, profondeur et alias de ressources placées en D3D12, décodage matériel Media Foundation, codecs DXVA2 autres que H.264, validation sur vrai GPU (#137).
+- [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Alt+Tab en rangée d'icônes centrée aux couleurs du thème (clair ou sombre), sans cadre noir, profils existants migrés (Forgejo #797).
 - [ ] Chasse aux défauts de l'OS lui-même en VM (20/12/2026, hors programmes .exe) : bureau, barre, Démarrer, Explorateur, verrouillage, arrêt, mises à jour, notifications, outils. Installateur : UUID lus par udev et blkid patient (#759), page d'erreur qui n'affiche plus ✓ ni « Redémarrer » (#760), `scripts/test-installer-blkid.py`.
 - [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Démarrer et le menu du bureau nomment l'Explorateur « Explorateur de fichiers », comme sa fenêtre (#769).
 
