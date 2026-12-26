@@ -13,6 +13,9 @@
  * octets en x86) et masque alpha du glyphe.
  * Étape 4 : IDWriteFontFace::GetGlyphRunOutline vers un collecteur de
  * contour écrit ici (BeginFigure reçoit un D2D1_POINT_2F par valeur).
+ * Étape 5 : IDWriteFactory::GetGdiInterop (#564, Qt 5 32 bits) : police
+ * tirée d'un LOGFONTW, puis police et face reconverties en LOGFONTW (92
+ * octets, gardes après la structure).
  * Rend 0 et écrit « DirectWrite : tout est correct » si tout va bien, sinon
  * le numéro de la vérification qui a échoué. Ordre des méthodes : dwrite.h
  * du SDK Windows public. */
@@ -55,6 +58,11 @@ typedef struct {
     INT32 bottomSideBearing, verticalOriginY;
 } GLYPH_METRICS; /* 28 octets */
 typedef struct { float m11, m12, m21, m22, dx, dy; } MATRIX;
+typedef struct {
+    int height, width, escapement, orientation, weight;
+    BYTE italic, underline, strikeout, charset, outprec, clipprec, quality, pitch;
+    WCHAR face[32];
+} LOGFONTW; /* 92 octets */
 
 typedef struct IUnk { void **vt; } IUnk;
 typedef HRESULT(WINAPI *M0)(void *);
@@ -111,7 +119,8 @@ enum {
     RP_GEOMETRY = 6, RP_MODE = 7,
     F2_FALLBACK = 26, FB_MAP = 3,
     F_RUNANALYSIS = 23, RA_BOUNDS = 3, RA_TEXTURE = 4,
-    FC_OUTLINE = 14
+    FC_OUTLINE = 14,
+    F_GDIINTEROP = 17, GI_FROMLOGFONT = 3, GI_FONTTOLF = 4, GI_FACETOLF = 5
 };
 static const GUID IID_IDWriteFactory = {
     0xb859ee5a, 0xd838, 0x4b5b, {0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48}};
@@ -260,6 +269,10 @@ void entry(void) {
     RECT rc = {0, 0, 0, 0};
     static BYTE alpha[64 * 64 + 4];
     UINT inked = 0, ai;
+    void *gdi = 0, *gfont = 0;
+    LOGFONTW lf;
+    struct { LOGFONTW lf; DWORD guard; } lf2, lf3;
+    BOOL system = 0;
 
     /* Fabrique demandée comme IUnknown (Chromium), puis IDWriteFactory. */
     CHECK(1, DWriteCreateFactory(0, &IID_IUnknown, &unk) >= 0 && unk != 0);
@@ -374,6 +387,24 @@ void entry(void) {
     CHECK(56, ((Outline)VT(face)[FC_OUTLINE])(face, 32.0f, &gi.g, 0, 0, 1, 0, 0, &sink) >= 0);
     CHECK(57, sk_fill == 1 && sk_begin >= 1 && sk_begin == sk_end && sk_lines + sk_beziers >= 3
                   && sk_bad == 0);
+
+    /* Étape 5 : passerelle GDI, LOGFONTW dans les deux sens. */
+    /* Le nom rendu est celui de la police réelle : une famille Windows de la
+       collection (Segoe UI, #3078) revient sous le nom de sa remplaçante. */
+    CHECK(58, CALL1(f, F_GDIINTEROP, &gdi) >= 0 && gdi != 0);
+    for (ai = 0; ai < sizeof lf; ai++) ((BYTE *)&lf)[ai] = 0;
+    lf.weight = 700;
+    for (ai = 0; ai < 31 && name[ai]; ai++) lf.face[ai] = name[ai];
+    CHECK(59, CALL2(gdi, GI_FROMLOGFONT, &lf, &gfont) >= 0 && gfont != 0
+                  && (UINT)CALL0(gfont, FO_WEIGHT) >= 600);
+    lf2.guard = GUARD;
+    CHECK(60, CALL3(gdi, GI_FONTTOLF, gfont, &lf2.lf, &system) >= 0 && system == 1
+                  && lf2.lf.weight >= 600 && lf2.lf.face[0] != 0 && lf2.guard == GUARD);
+    lf3.guard = GUARD;
+    CHECK(61, CALL2(gdi, GI_FACETOLF, face, &lf3.lf) >= 0 && lf3.lf.face[0] != 0
+                  && lf3.guard == GUARD);
+    RELEASE(gfont);
+    RELEASE(gdi);
 
     /* Paramètres de rendu. */
     CHECK(45, CALL1(f, F_PARAMS, &params) >= 0 && params != 0);
