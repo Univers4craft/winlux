@@ -13,6 +13,7 @@ const STATUS_SUCCESS: i32 = 0;
 const STATUS_NOT_IMPLEMENTED: i32 = 0xC000_0002u32 as i32;
 const STATUS_INVALID_PARAMETER: i32 = 0xC000_000Du32 as i32;
 const STATUS_INVALID_HANDLE: i32 = 0xC000_0008u32 as i32;
+const STATUS_PENDING: u32 = 0x103;
 const STATUS_OBJECT_NAME_INVALID: i32 = 0xC000_0033u32 as i32;
 const STATUS_TIMEOUT: i32 = 0x0000_0102u32 as i32;
 const STATUS_BUFFER_TOO_SMALL: i32 = 0xC000_0023u32 as i32;
@@ -42,15 +43,42 @@ pub extern "win64" fn rtl_set_last_win32_error(code: u32) {
     crate::process::set_last_error(code);
 }
 
+/// RtlGetVersion : Learn documente une seule valeur de retour,
+/// STATUS_SUCCESS. Contrairement à GetVersionExW, la taille annoncée dans
+/// `dwOSVersionInfoSize` n'est pas un motif de refus : Avalonia déclare
+/// `szCSDVersion` en chaîne ANSI de 128 octets (structure de 148 octets) et
+/// lève « RtlGetVersion failed! » au moindre code d'échec, ce qui empêchait
+/// ShareX 22.5 de démarrer. On remplit les champs qui tiennent dans la taille
+/// annoncée, sans jamais écrire au-delà ; RTL_OSVERSIONINFOEXW (284 octets)
+/// reçoit en plus ses champs étendus (poste de travail, sans service pack).
 pub unsafe extern "win64" fn rtl_get_version(info: *mut u16) -> i32 {
     if info.is_null() {
         return STATUS_INVALID_PARAMETER;
     }
-    if crate::dlls::kernel32::get_version_ex_w(info) == 0 {
-        STATUS_INVALID_PARAMETER
-    } else {
-        STATUS_SUCCESS
+    let bytes = info as *mut u8;
+    let size = std::ptr::read_unaligned(bytes as *const u32) as usize;
+    // dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformId : les
+    // mêmes valeurs que GetVersionExW.
+    for (i, v) in [10u32, 0, 19045, 2].into_iter().enumerate() {
+        let off = 4 + 4 * i;
+        if off + 4 <= size {
+            std::ptr::write_unaligned(bytes.add(off) as *mut u32, v);
+        }
     }
+    // szCSDVersion[128] (WCHAR) : vide, effacé dans la limite de la taille.
+    if size > 20 {
+        std::ptr::write_bytes(bytes.add(20), 0, (size - 20).min(256));
+    }
+    // Champs de RTL_OSVERSIONINFOEXW : wServicePackMajor/Minor, wSuiteMask,
+    // wProductType (VER_NT_WORKSTATION), wReserved.
+    if size >= 284 {
+        std::ptr::write_unaligned(bytes.add(276) as *mut u16, 0);
+        std::ptr::write_unaligned(bytes.add(278) as *mut u16, 0);
+        std::ptr::write_unaligned(bytes.add(280) as *mut u16, 0x0100); // VER_SUITE_SINGLEUSERTS
+        *bytes.add(282) = 1; // VER_NT_WORKSTATION
+        *bytes.add(283) = 0;
+    }
+    STATUS_SUCCESS
 }
 
 /// Famille d'appareil rendue par RtlConvertDeviceFamilyInfoToString (#2222) :
@@ -94,7 +122,16 @@ pub unsafe extern "win64" fn rtl_convert_device_family_info_to_string(
 }
 
 pub extern "win64" fn rtl_nt_status_to_dos_error(status: i32) -> u32 {
-    match status as u32 {
+    // Facilité FACILITY_NTWIN32 (7) : le champ code est une erreur Win32
+    // ([MS-ERREF] 2.3). libuv range ainsi l'erreur d'un ReadFile bloquant
+    // (0xC007006D pour ERROR_BROKEN_PIPE) et la relit par cette fonction ;
+    // sans ce cas, VSCodium voyait « read UNKNOWN » au lieu d'une fin de
+    // fichier (#739).
+    let s = status as u32;
+    if s >> 30 != 0 && (s >> 16) & 0x0FFF == 7 {
+        return s & 0xFFFF;
+    }
+    match s {
         0 => 0,
         0x0000_0102 => 258,   // WAIT_TIMEOUT
         0xC000_0005 => 998,   // STATUS_ACCESS_VIOLATION → ERROR_NOACCESS
@@ -268,6 +305,76 @@ pub unsafe extern "win64" fn rtl_free_unicode_string(s: *mut u8) {
         ustr_set_buf(s, std::ptr::null());
         ustr_set_len(s, 0);
         ustr_set_max(s, 0);
+    }
+}
+
+/// `RtlDuplicateUnicodeString(Flags, Source, Destination)` : copie dans un
+/// tampon pris sur le tas du processus (libéré par RtlFreeUnicodeString).
+/// Flags : 1 = RTL_DUPLICATE_UNICODE_STRING_NULL_TERMINATE, 2 =
+/// RTL_DUPLICATE_UNICODE_STRING_ALLOCATE_NULL_STRING (documentation
+/// Microsoft Learn). Lanceur de Firefox (#407).
+pub unsafe extern "win64" fn rtl_duplicate_unicode_string(
+    flags: u32,
+    src: *const u8,
+    dst: *mut u8,
+) -> i32 {
+    if dst.is_null() || flags & !3 != 0 {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let len = if src.is_null() { 0 } else { ustr_len(src) };
+    if (src.is_null() || len == 0) && flags & 2 == 0 {
+        ustr_set_len(dst, 0);
+        ustr_set_max(dst, 0);
+        ustr_set_buf(dst, std::ptr::null());
+        return STATUS_SUCCESS;
+    }
+    let term = flags & 1 != 0;
+    let max = len as usize + if term { 2 } else { 0 };
+    if max > u16::MAX as usize {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let p = crate::dlls::kernel32::heap_alloc(0, 0, max.max(2)) as *mut u16;
+    if p.is_null() {
+        return 0xC000_0017u32 as i32; // STATUS_NO_MEMORY
+    }
+    if len > 0 {
+        std::ptr::copy_nonoverlapping(ustr_buf_w(src), p, len as usize / 2);
+    }
+    if term {
+        *p.add(len as usize / 2) = 0;
+    }
+    ustr_set_len(dst, len);
+    ustr_set_max(dst, max as u16);
+    ustr_set_buf(dst, p as *const u8);
+    STATUS_SUCCESS
+}
+
+/// `LdrLoadDll(SearchPath, DllCharacteristics, DllName, DllHandle)` :
+/// charge une DLL comme LoadLibraryExW. Le lanceur de Firefox intercepte
+/// cette fonction de ntdll pour sa liste de DLL bloquées ; il lit la
+/// table d'exports et abandonne si elle manque (#407).
+pub unsafe extern "win64" fn ldr_load_dll(
+    _search_path: *const u16,
+    _characteristics: *const u32,
+    name: *const u8,
+    handle: *mut usize,
+) -> i32 {
+    if name.is_null() || handle.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let n = ustr_len(name) as usize / 2;
+    let buf = ustr_buf_w(name);
+    if buf.is_null() || n == 0 {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let mut w: Vec<u16> = std::slice::from_raw_parts(buf, n).to_vec();
+    w.push(0);
+    let h = crate::dlls::kernel32::load_library_ex_w(w.as_ptr(), 0, 0);
+    *handle = h;
+    if h == 0 {
+        0xC000_0135u32 as i32 // STATUS_DLL_NOT_FOUND
+    } else {
+        STATUS_SUCCESS
     }
 }
 
@@ -794,6 +901,51 @@ unsafe fn slist_depth(head: *const u8) -> u16 {
 // l'implémentation de kernel32 (attente bloquante, table indexée par
 // l'adresse du SRWLOCK). Un programme qui mélange AcquireSRWLockExclusive et
 // RtlReleaseSRWLockExclusive voit donc le même verrou.
+
+// --- Rtl : exécution unique (RTL_RUN_ONCE) ---
+// Même objet et même rappel que INIT_ONCE de kernel32 (le rappel rend une
+// valeur non nulle en cas de succès) ; seules les réponses changent : un
+// NTSTATUS au lieu d'un BOOL. Firefox 146 l'appelle dès son lanceur.
+
+const RUN_ONCE_PENDING: i32 = 0x103;
+
+pub extern "win64" fn rtl_run_once_initialize(run_once: usize) {
+    super::kernel32::init_once_initialize(run_once);
+}
+
+pub unsafe extern "win64" fn rtl_run_once_execute_once(
+    run_once: usize,
+    callback: usize,
+    parameter: usize,
+    context: *mut usize,
+) -> i32 {
+    if super::kernel32::init_once_execute_once(run_once, callback, parameter, context) != 0 {
+        0
+    } else {
+        STATUS_UNSUCCESSFUL
+    }
+}
+
+pub extern "win64" fn rtl_run_once_begin_initialize(
+    run_once: usize,
+    flags: u32,
+    context: *mut usize,
+) -> i32 {
+    let mut pending = 0;
+    match super::kernel32::init_once_begin_initialize(run_once, flags, &mut pending, context) {
+        0 => STATUS_UNSUCCESSFUL,
+        _ if pending != 0 => RUN_ONCE_PENDING,
+        _ => 0,
+    }
+}
+
+pub extern "win64" fn rtl_run_once_complete(run_once: usize, flags: u32, context: usize) -> i32 {
+    if super::kernel32::init_once_complete(run_once, flags, context) != 0 {
+        0
+    } else {
+        STATUS_UNSUCCESSFUL
+    }
+}
 
 pub unsafe extern "win64" fn rtl_initialize_srw_lock(lock_ptr: *mut c_void) {
     if lock_ptr.is_null() {
@@ -1356,6 +1508,90 @@ pub unsafe extern "win64" fn nt_enumerate_value_key(
         Ok((result, header)) => put_info(&result, header, info, length, result_length),
         Err(status) => status,
     }
+}
+
+/// NtNotifyChangeKey / NtNotifyChangeMultipleKeys : abonnement aux
+/// changements d'une clé. Avec un événement, il passe par l'abonnement de
+/// RegNotifyChangeKeyValue (l'événement est signalé au prochain changement).
+/// Sans événement, l'appelant attend une APC (GIO de GIMP, #8 suite) : la
+/// demande reste en attente sans jamais être livrée, faute de file d'APC
+/// pour ces E/S ; le programme continue, sans être prévenu des changements.
+/// Une seule clé surveillée : `subkey_count` > 1 est refusé.
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "win64" fn nt_notify_change_multiple_keys(
+    key: usize,
+    subkey_count: u32,
+    _subkeys: usize,
+    event: usize,
+    _apc_routine: usize,
+    _apc_context: usize,
+    io_status: *mut usize,
+    filter: u32,
+    watch_tree: u8,
+    _buffer: usize,
+    _buffer_size: u32,
+    asynchronous: u8,
+) -> i32 {
+    const REG_LEGAL_CHANGE_FILTER: u32 = 0x1000_000F;
+    if subkey_count > 1 || filter & !REG_LEGAL_CHANGE_FILTER != 0 || filter == 0 {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if !crate::dlls::advapi32::key_handle_valid(key) {
+        return STATUS_INVALID_HANDLE;
+    }
+    if asynchronous == 0 || event != 0 {
+        let r = crate::dlls::advapi32::reg_notify_change_key_value(
+            key,
+            watch_tree as i32,
+            filter,
+            event,
+            (asynchronous != 0) as i32,
+        );
+        if r != 0 {
+            return STATUS_INVALID_PARAMETER;
+        }
+    }
+    if asynchronous == 0 {
+        if !io_status.is_null() {
+            *io_status = 0;
+            *io_status.add(1) = 0;
+        }
+        return 0;
+    }
+    if !io_status.is_null() {
+        *io_status = STATUS_PENDING as usize;
+        *io_status.add(1) = 0;
+    }
+    STATUS_PENDING as i32
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "win64" fn nt_notify_change_key(
+    key: usize,
+    event: usize,
+    apc_routine: usize,
+    apc_context: usize,
+    io_status: *mut usize,
+    filter: u32,
+    watch_tree: u8,
+    buffer: usize,
+    buffer_size: u32,
+    asynchronous: u8,
+) -> i32 {
+    nt_notify_change_multiple_keys(
+        key,
+        0,
+        0,
+        event,
+        apc_routine,
+        apc_context,
+        io_status,
+        filter,
+        watch_tree,
+        buffer,
+        buffer_size,
+        asynchronous,
+    )
 }
 
 pub unsafe extern "win64" fn nt_query_key(
@@ -1979,6 +2215,46 @@ unsafe fn process_id_information(info: *mut c_void, length: u32, return_length: 
 #[cfg(test)]
 mod memory_tests {
     use super::*;
+
+    /// GIO (GIMP) surveille une clé par NtNotifyChangeMultipleKeys avec
+    /// une APC et sans événement : la demande part en attente.
+    #[test]
+    fn nt_notify_change_multiple_keys_attend() {
+        let hkcu = crate::registry::HKEY_CURRENT_USER;
+        let mut io = [7usize; 2];
+        unsafe {
+            assert_eq!(
+                nt_notify_change_multiple_keys(hkcu, 0, 0, 0, 1, 0, io.as_mut_ptr(), 4, 1, 0, 0, 1),
+                STATUS_PENDING as i32
+            );
+            assert_eq!(io, [STATUS_PENDING as usize, 0]);
+            assert_eq!(
+                nt_notify_change_multiple_keys(
+                    0x1234,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    io.as_mut_ptr(),
+                    4,
+                    1,
+                    0,
+                    0,
+                    1
+                ),
+                STATUS_INVALID_HANDLE
+            );
+            assert_eq!(
+                nt_notify_change_key(hkcu, 0, 1, 0, io.as_mut_ptr(), 0, 1, 0, 0, 1),
+                STATUS_INVALID_PARAMETER
+            );
+            assert_eq!(
+                nt_notify_change_multiple_keys(hkcu, 2, 0, 0, 1, 0, io.as_mut_ptr(), 4, 1, 0, 0, 1),
+                STATUS_INVALID_PARAMETER
+            );
+        }
+    }
 
     #[test]
     fn nt_memory_queries_and_protection_use_real_pages_and_validate_handles() {
@@ -2768,6 +3044,26 @@ pub unsafe extern "win64" fn nt_open_thread_token_ex(
     nt_open_thread_token(thread, access, open_as_self, token)
 }
 
+/// NtImpersonateAnonymousToken(ThreadHandle) : comme ImpersonateAnonymousToken
+/// d'advapi32, l'emprunt d'identité ne change pas l'utilisateur Linux et
+/// il est noté comme ImpersonateSelf (SecurityAnonymous). Le courtier du
+/// bac à sable de Chromium (Thunderbird, Firefox : #405) intercepte cette
+/// fonction ; il lit la table d'exports de ntdll et s'arrête si elle
+/// manque (service_resolver.cc, ResolveTarget).
+pub unsafe extern "win64" fn nt_impersonate_anonymous_token(_thread: usize) -> i32 {
+    match crate::dlls::lookup("advapi32", "ImpersonateSelf") {
+        Some(f) => {
+            let f: unsafe extern "win64" fn(u32) -> i32 = std::mem::transmute(f);
+            if f(0) != 0 {
+                STATUS_SUCCESS
+            } else {
+                STATUS_ACCESS_DENIED
+            }
+        }
+        None => STATUS_SUCCESS,
+    }
+}
+
 /// Nom d'objet noyau tel que l'attend kernel32 (« Global\… », « Local\… »
 /// ou nu) à partir de son chemin NT (« \BaseNamedObjects\… »,
 /// « \Sessions\1\BaseNamedObjects\… »).
@@ -2919,6 +3215,26 @@ pub unsafe extern "win64" fn nt_raise_hard_error(
     STATUS_SUCCESS
 }
 
+/// Mode de compatibilité des fichiers « placeholder » du processus
+/// (PHCM_*, Microsoft Learn) : 0 défaut de l'application, 1 placeholders
+/// déguisés en fichiers ordinaires, 2 placeholders exposés. Winlux n'a
+/// pas de fichiers à la demande : le mode est seulement retenu (WinDirStat,
+/// #1089).
+static PLACEHOLDER_MODE: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(1);
+
+/// RtlSetProcessPlaceholderCompatibilityMode : rend l'ancien mode, ou
+/// PHCM_ERROR_INVALID_PARAMETER (-1) pour un mode inconnu.
+extern "win64" fn rtl_set_process_placeholder_compatibility_mode(mode: i8) -> i8 {
+    if !(0..=2).contains(&mode) {
+        return -1;
+    }
+    PLACEHOLDER_MODE.swap(mode, std::sync::atomic::Ordering::Relaxed)
+}
+
+extern "win64" fn rtl_query_process_placeholder_compatibility_mode() -> i8 {
+    PLACEHOLDER_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 // ============================================================
 //  Table d'exports
 // ============================================================
@@ -2931,6 +3247,8 @@ pub fn exports() -> crate::dlls::Exports {
         "RtlGetLastWin32Error" => fn rtl_get_last_win32_error,
         "RtlSetLastWin32Error" => fn rtl_set_last_win32_error,
         "RtlGetVersion" => fn rtl_get_version,
+        "RtlSetProcessPlaceholderCompatibilityMode" => fn rtl_set_process_placeholder_compatibility_mode,
+        "RtlQueryProcessPlaceholderCompatibilityMode" => fn rtl_query_process_placeholder_compatibility_mode,
         "RtlConvertDeviceFamilyInfoToString" => fn rtl_convert_device_family_info_to_string,
         "RtlNtStatusToDosError" => fn rtl_nt_status_to_dos_error,
         "RtlAllocateHeap" => fn rtl_allocate_heap,
@@ -2938,6 +3256,8 @@ pub fn exports() -> crate::dlls::Exports {
         "RtlDisownModuleHeapAllocation" => fn rtl_disown_module_heap_allocation,
         "RtlReAllocateHeap" => fn rtl_reallocate_heap,
         "RtlInitUnicodeString" => fn rtl_init_unicode_string,
+        "RtlDuplicateUnicodeString" => fn rtl_duplicate_unicode_string,
+        "LdrLoadDll" => fn ldr_load_dll,
         "RtlFormatCurrentUserKeyPath" => fn rtl_format_current_user_key_path,
         "RtlRandomEx" => fn rtl_random_ex,
         // --- Rtl : strings ---
@@ -2979,6 +3299,10 @@ pub fn exports() -> crate::dlls::Exports {
         "RtlInterlockedPopEntrySList" => fn rtl_interlocked_pop_entry_slist,
         "RtlInterlockedFlushSList" => fn rtl_interlocked_flush_slist,
         "RtlQueryDepthSList" => fn rtl_query_depth_slist,
+        "RtlRunOnceInitialize" => fn rtl_run_once_initialize,
+        "RtlRunOnceExecuteOnce" => fn rtl_run_once_execute_once,
+        "RtlRunOnceBeginInitialize" => fn rtl_run_once_begin_initialize,
+        "RtlRunOnceComplete" => fn rtl_run_once_complete,
         // --- Rtl : SRW Locks ---
         "RtlInitializeSRWLock" => fn rtl_initialize_srw_lock,
         "RtlAcquireSRWLockExclusive" => fn rtl_acquire_srw_lock_exclusive,
@@ -3017,6 +3341,10 @@ pub fn exports() -> crate::dlls::Exports {
         "NtEnumerateValueKey" => fn nt_enumerate_value_key,
         "ZwEnumerateValueKey" => fn nt_enumerate_value_key,
         "NtQueryKey" => fn nt_query_key,
+        "NtNotifyChangeKey" => fn nt_notify_change_key,
+        "ZwNotifyChangeKey" => fn nt_notify_change_key,
+        "NtNotifyChangeMultipleKeys" => fn nt_notify_change_multiple_keys,
+        "ZwNotifyChangeMultipleKeys" => fn nt_notify_change_multiple_keys,
         "ZwQueryKey" => fn nt_query_key,
         "NtCreateFile" => fn nt_create_file,
         "NtOpenFile" => fn nt_open_file,
@@ -3069,11 +3397,91 @@ pub fn exports() -> crate::dlls::Exports {
         "NtOpenMutant" => fn nt_open_mutant,
         "NtCreateMutant" => fn nt_create_mutant,
         "NtRaiseHardError" => fn nt_raise_hard_error,
+        "NtImpersonateAnonymousToken" => fn nt_impersonate_anonymous_token,
+    }
+}
+
+#[cfg(test)]
+mod rtl_get_version_tests {
+    use super::*;
+
+    fn dword(b: &[u8], off: usize) -> u32 {
+        u32::from_le_bytes(b[off..off + 4].try_into().unwrap())
+    }
+
+    /// Structure d'Avalonia (148 octets, szCSDVersion en ANSI) : succès,
+    /// version remplie, rien d'écrit après la taille annoncée.
+    #[test]
+    fn structure_courte_acceptee_sans_debordement() {
+        let mut buf = vec![0xAAu8; 300];
+        buf[0..4].copy_from_slice(&148u32.to_le_bytes());
+        let status = unsafe { rtl_get_version(buf.as_mut_ptr().cast()) };
+        assert_eq!(status, STATUS_SUCCESS);
+        assert_eq!(dword(&buf, 4), 10);
+        assert_eq!(dword(&buf, 8), 0);
+        assert_eq!(dword(&buf, 12), 19045);
+        assert_eq!(dword(&buf, 16), 2);
+        assert!(buf[20..148].iter().all(|&b| b == 0));
+        assert!(buf[148..].iter().all(|&b| b == 0xAA));
+    }
+
+    /// RTL_OSVERSIONINFOEXW : champs étendus d'un poste de travail.
+    #[test]
+    fn structure_etendue() {
+        let mut buf = vec![0xAAu8; 284];
+        buf[0..4].copy_from_slice(&284u32.to_le_bytes());
+        assert_eq!(
+            unsafe { rtl_get_version(buf.as_mut_ptr().cast()) },
+            STATUS_SUCCESS
+        );
+        assert_eq!(dword(&buf, 4), 10);
+        assert_eq!(buf[282], 1);
+        assert_eq!(u16::from_le_bytes([buf[276], buf[277]]), 0);
+    }
+
+    #[test]
+    fn pointeur_nul_refuse() {
+        assert_eq!(
+            unsafe { rtl_get_version(std::ptr::null_mut()) },
+            STATUS_INVALID_PARAMETER
+        );
     }
 }
 
 #[cfg(test)]
 mod section_tests {
+
+    /// RtlRunOnceExecuteOnce : le rappel n'est appelé qu'une fois, son
+    /// contexte est rendu, et un échec donne STATUS_UNSUCCESSFUL.
+    #[test]
+    fn rtl_run_once_execute_once_une_seule_fois() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static APPELS: AtomicUsize = AtomicUsize::new(0);
+        extern "win64" fn reussit(_ro: usize, _p: usize, ctx: *mut usize) -> u32 {
+            APPELS.fetch_add(1, Ordering::SeqCst);
+            unsafe { *ctx = 0x40 };
+            1
+        }
+        extern "win64" fn echoue(_ro: usize, _p: usize, _ctx: *mut usize) -> u32 {
+            0
+        }
+        let mut once = 0usize;
+        let ro = &mut once as *mut usize as usize;
+        rtl_run_once_initialize(ro);
+        let mut ctx = 0usize;
+        for _ in 0..2 {
+            let st = unsafe { rtl_run_once_execute_once(ro, reussit as usize, 0, &mut ctx) };
+            assert_eq!(st, 0);
+        }
+        assert_eq!(APPELS.load(Ordering::SeqCst), 1);
+        assert_eq!(ctx, 0x40);
+        let mut autre = 0usize;
+        let ro2 = &mut autre as *mut usize as usize;
+        let st =
+            unsafe { rtl_run_once_execute_once(ro2, echoue as usize, 0, std::ptr::null_mut()) };
+        assert_eq!(st, STATUS_UNSUCCESSFUL);
+    }
+
     use super::*;
 
     /// UNICODE_STRING (16 octets) + OBJECT_ATTRIBUTES (48 octets).
@@ -3865,6 +4273,44 @@ mod ouvertures_tests {
         assert!(exports().contains_key("NtOpenMutant"));
     }
 
+    /// #407 : le lanceur de Firefox cherche LdrLoadDll et
+    /// RtlDuplicateUnicodeString dans la table d'exports de ntdll.
+    #[test]
+    fn ldr_load_dll_et_copie_de_chaine_407() {
+        let e = exports();
+        assert!(e.contains_key("LdrLoadDll"));
+        assert!(e.contains_key("RtlDuplicateUnicodeString"));
+        unsafe {
+            let nom: Vec<u16> = "kernel32.dll".encode_utf16().chain([0]).collect();
+            let mut us = [0u8; 16];
+            rtl_init_unicode_string(us.as_mut_ptr(), nom.as_ptr());
+            let mut h = 0usize;
+            assert_eq!(
+                ldr_load_dll(std::ptr::null(), std::ptr::null(), us.as_ptr(), &mut h),
+                STATUS_SUCCESS
+            );
+            assert_ne!(h, 0);
+            let mut copie = [0u8; 16];
+            assert_eq!(
+                rtl_duplicate_unicode_string(1, us.as_ptr(), copie.as_mut_ptr()),
+                STATUS_SUCCESS
+            );
+            assert_eq!(ustr_len(copie.as_ptr()), 24);
+            assert_eq!(ustr_max(copie.as_ptr()), 26);
+            let b = ustr_buf_w(copie.as_ptr());
+            assert_eq!(*b.add(12), 0);
+            assert_eq!(std::slice::from_raw_parts(b, 12), &nom[..12]);
+            rtl_free_unicode_string(copie.as_mut_ptr());
+            assert_eq!(
+                rtl_duplicate_unicode_string(3, std::ptr::null(), copie.as_mut_ptr()),
+                STATUS_SUCCESS
+            );
+            assert_eq!(ustr_len(copie.as_ptr()), 0);
+            assert!(!ustr_buf(copie.as_ptr()).is_null());
+            rtl_free_unicode_string(copie.as_mut_ptr());
+        }
+    }
+
     #[test]
     fn interceptions_de_base_du_bac_a_sable() {
         let e = &crate::dlls::builtins()
@@ -3904,6 +4350,8 @@ mod ouvertures_tests {
             // Les 27 noms cherchés par le courtier d'Acrobat (passe i17, #3304).
             "NtOpenSection",
             "NtDeleteValueKey",
+            // Courtier de Thunderbird et Firefox (#405).
+            "NtImpersonateAnonymousToken",
         ] {
             assert!(e.contains_key(name), "{name} absent de ntdll");
         }
@@ -3993,5 +4441,34 @@ mod tests_famille_appareil_2222 {
         assert_eq!(fam[15], 0);
         assert_eq!(String::from_utf16_lossy(&forme[..7]), "Unknown");
         assert_eq!(forme[7], 0);
+    }
+}
+
+#[cfg(test)]
+mod tests_facilite_win32_739 {
+    #[test]
+    fn mode_de_compatibilite_des_placeholders() {
+        let avant = super::rtl_query_process_placeholder_compatibility_mode();
+        assert_eq!(
+            super::rtl_set_process_placeholder_compatibility_mode(2),
+            avant
+        );
+        assert_eq!(super::rtl_query_process_placeholder_compatibility_mode(), 2);
+        assert_eq!(super::rtl_set_process_placeholder_compatibility_mode(7), -1);
+        assert_eq!(
+            super::rtl_set_process_placeholder_compatibility_mode(avant),
+            2
+        );
+    }
+
+    use super::rtl_nt_status_to_dos_error as f;
+
+    #[test]
+    fn statut_de_facilite_win32_rend_l_erreur_win32() {
+        assert_eq!(f(0xC007_006Du32 as i32), 109); // ERROR_BROKEN_PIPE
+        assert_eq!(f(0xC007_00E8u32 as i32), 232); // ERROR_NO_DATA
+        assert_eq!(f(0x8007_0005u32 as i32), 5);
+        assert_eq!(f(0xC000_014Bu32 as i32), 109);
+        assert_eq!(f(0x0007_006D), 317); // pas une erreur : inconnu
     }
 }

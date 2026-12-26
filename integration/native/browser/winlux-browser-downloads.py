@@ -177,19 +177,10 @@ def prepare():
         uid,
         gid,
     )
-    # La session est XFCE : xdg-open passe par exo-open et le gestionnaire de
-    # fichiers XFCE (Thunar, qui ne peut pas tourner sous ce compte).
-    write_if_changed(config / "xfce4/helpers.rc", "FileManager=winlux-browser-folder\n", uid, gid)
-    write_if_changed(
-        BROWSER_HOME / ".local/share/xfce4/helpers/winlux-browser-folder.desktop",
-        "[Desktop Entry]\nType=X-XFCE-Helper\nX-XFCE-Category=FileManager\nName=Explorateur\n"
-        "Icon=system-file-manager\nX-XFCE-Binaries=python3;\n"
-        f"X-XFCE-Commands=/usr/bin/python3 {SELF} open;\n"
-        f'X-XFCE-CommandsWithParameter=/usr/bin/python3 {SELF} open "%s";\n',
-        uid,
-        gid,
-    )
-    for parent in (BROWSER_HOME / ".local/share/xfce4", BROWSER_HOME / ".local/share", BROWSER_HOME / ".local"):
+    # xdg-open suit mimeapps.list (session « Winlux », #799) : le dossier
+    # s'ouvre par HANDLER, jamais par un gestionnaire qui ne peut pas tourner
+    # sous ce compte.
+    for parent in (BROWSER_HOME / ".local/share", BROWSER_HOME / ".local"):
         os.chown(parent, uid, gid)
     # Boîte aux lettres : le navigateur dépose, seul root lit.
     SPOOL.mkdir(parents=True, exist_ok=True)

@@ -117,6 +117,8 @@ unsafe fn invoke_typed(h: usize, sender: usize, args: usize) {
 struct Queue {
     vtbl: *const VTable<15>,
     vtbl2: *const VTable<7>,
+    /// IWeakReferenceSource (C++/WinRT en prend une sur la file).
+    vtbl3: *const VTable<4>,
     hwnd: usize,
     thread: u32,
     pending: Mutex<VecDeque<usize>>,
@@ -163,15 +165,20 @@ fn timers() -> &'static Mutex<HashMap<usize, usize>> {
 
 unsafe extern "win64" fn window_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
+        // Le verrou de la table est rendu avant d'appeler les délégués : un
+        // Tick qui change l'intervalle (put_Interval relance la minuterie et
+        // reprend ce verrou) figeait le thread (Forgejo #523).
         WM_DQ_RUN => {
-            if let Some(&q) = lock(by_hwnd()).get(&hwnd) {
+            let q = lock(by_hwnd()).get(&hwnd).copied();
+            if let Some(q) = q {
                 run_pending(q as *mut Queue);
             }
             0
         }
         0x0113 => {
             // WM_TIMER
-            if let Some(&t) = lock(timers()).get(&wp) {
+            let t = lock(timers()).get(&wp).copied();
+            if let Some(t) = t {
                 timer_fire(t as *mut Timer);
             }
             0
@@ -226,6 +233,7 @@ unsafe fn queue_for_current_thread() -> *mut Queue {
     let q = Box::into_raw(Box::new(Queue {
         vtbl: &QUEUE_VTBL,
         vtbl2: &QUEUE2_VTBL,
+        vtbl3: &QUEUE_WEAK_VTBL,
         hwnd,
         thread: me,
         pending: Mutex::new(VecDeque::new()),
@@ -235,6 +243,33 @@ unsafe fn queue_for_current_thread() -> *mut Queue {
     lock(by_hwnd()).insert(hwnd, q as usize);
     lock(by_thread()).insert(me, q as usize);
     q
+}
+
+/// Remet `handler` (délégué sans argument, Invoke à l'emplacement 3) à la
+/// file du thread `thread`, créée s'il s'agit du thread courant. Sert au
+/// CoreDispatcher de la couche XAML (Forgejo #46).
+pub(crate) unsafe fn post_to_thread(thread: u32, handler: usize) -> bool {
+    let q = if thread == tid() {
+        queue_for_current_thread()
+    } else {
+        match lock(by_thread()).get(&thread) {
+            Some(&q) => q as *mut Queue,
+            None => return false,
+        }
+    };
+    enqueue(q, handler)
+}
+
+/// Crée la file du thread courant si elle n'existe pas : un thread où
+/// XAML a démarré en a une (DispatcherQueue.GetForCurrentThread n'y est
+/// pas nul).
+pub(crate) unsafe fn ensure_current_thread_queue() {
+    queue_for_current_thread();
+}
+
+/// Identifiant du thread courant, comme le voient les files.
+pub(crate) fn current_thread() -> u32 {
+    tid()
 }
 
 unsafe fn enqueue(q: *mut Queue, handler: usize) -> bool {
@@ -386,6 +421,10 @@ unsafe fn queue_qi(q: *mut Queue, iid: *const u8, out: *mut usize) -> i32 {
         *out = std::ptr::addr_of!((*q).vtbl2) as usize;
         return S_OK;
     }
+    if iid == super::weak_ref::IID_IWEAK_REFERENCE_SOURCE {
+        *out = std::ptr::addr_of!((*q).vtbl3) as usize;
+        return S_OK;
+    }
     log_unknown("DispatcherQueue", &iid);
     *out = 0;
     E_NOINTERFACE
@@ -485,6 +524,35 @@ unsafe extern "win64" fn q2_has_thread_access(this: usize, out: *mut u8) -> i32 
     *out = ((*from_q2(this)).thread == tid()) as u8;
     S_OK
 }
+
+// IWeakReferenceSource de la file : la file vit autant que son thread,
+// la référence se résout toujours.
+unsafe fn from_q3(this: usize) -> *mut Queue {
+    (this - 2 * std::mem::size_of::<usize>()) as *mut Queue
+}
+unsafe extern "win64" fn q3_qi(this: usize, iid: *const u8, out: *mut usize) -> i32 {
+    queue_qi(from_q3(this), iid, out)
+}
+unsafe extern "win64" fn q_resolve_qi(this: usize, iid: *const u8, out: *mut usize) -> i32 {
+    queue_qi(this as *mut Queue, iid, out)
+}
+unsafe extern "win64" fn q3_get_weak_reference(this: usize, out: *mut usize) -> i32 {
+    static ALIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let q = from_q3(this) as usize;
+    static CONTROLS: OnceLock<Mutex<HashMap<usize, std::sync::Arc<super::weak_ref::WeakControl>>>> =
+        OnceLock::new();
+    let control = lock(CONTROLS.get_or_init(|| Mutex::new(HashMap::new())))
+        .entry(q)
+        .or_insert_with(|| super::weak_ref::WeakControl::new(q, q_resolve_qi, &ALIVE))
+        .clone();
+    super::weak_ref::get_weak_reference(&control, out)
+}
+static QUEUE_WEAK_VTBL: VTable<4> = VTable([
+    q3_qi as *const (),
+    static_add_ref as *const (),
+    static_release as *const (),
+    q3_get_weak_reference as *const (),
+]);
 
 static QUEUE2_VTBL: VTable<7> = VTable([
     q2_qi as *const (),
@@ -867,6 +935,63 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    unsafe extern "win64" fn tick_relance(this: usize, sender: usize, _args: usize) -> i32 {
+        (*(this as *mut Handler))
+            .calls
+            .fetch_add(1, Ordering::AcqRel);
+        t_put_interval(sender, 500_000)
+    }
+    static TICK_VTBL: VTable<4> = VTable([
+        h_qi as *const (),
+        h_add as *const (),
+        h_rel as *const (),
+        tick_relance as *const (),
+    ]);
+
+    /// Forgejo #523 : un Tick qui change l'intervalle de sa minuterie
+    /// (React Native, OneDrive) reprend le verrou des minuteries ; tenu
+    /// pendant l'appel, il figeait le thread de l'interface.
+    #[test]
+    fn tick_qui_change_l_intervalle_ne_fige_pas() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            let mut c = 0usize;
+            let opts = Options {
+                size: 12,
+                thread_type: DQTYPE_THREAD_CURRENT,
+                apartment: 0,
+            };
+            assert_eq!(create_dispatcher_queue_controller(&opts, &mut c), S_OK);
+            let mut q = 0usize;
+            assert_eq!(ctl_get_queue(c, &mut q), S_OK);
+            let mut t = 0usize;
+            assert_eq!(q_create_timer(q, &mut t), S_OK);
+            assert_eq!(t_put_interval(t, 100_000), S_OK);
+            let h = Handler {
+                vtbl: &TICK_VTBL,
+                refs: AtomicU32::new(1),
+                calls: AtomicU32::new(0),
+            };
+            let mut token = 0i64;
+            assert_eq!(
+                t_add_tick(t, &h as *const Handler as usize, &mut token),
+                S_OK
+            );
+            assert_eq!(t_start(t), S_OK);
+            let id = (*(t as *mut Timer)).id;
+            let hwnd = (*(*(t as *mut Timer)).queue).hwnd;
+            window_proc(hwnd, 0x0113, id, 0);
+            assert_eq!(h.calls.load(Ordering::Acquire), 1);
+            assert_eq!((*(t as *mut Timer)).interval_ms, 50);
+            t_stop(t);
+            let _ = tx.send(());
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok(),
+            "le Tick a figé le thread"
+        );
     }
 
     /// #2772 : Paint.NET se ferme par ShutdownQueueAsync. Les délégués en

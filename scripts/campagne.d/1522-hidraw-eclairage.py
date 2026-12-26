@@ -10,6 +10,6 @@ rgb = pilotes.split("RGB_VENDORS = (", 1)[1].split(")", 1)[0]
 manettes = (ROOT / "integration/70-winlux-manettes.rules").read_text(encoding="utf-8")
 ok(all(("*:%s:*" % v.strip(' "').upper()) in (lignes[0] + manettes) for v in rgb.split(",") if v.strip()),
    "éclairage : tous les fabricants RGB de winlux-drivers ont leur hidraw ouvert (#1522)")
-ok("71-winlux-eclairage.rules" in (ROOT / "scripts/build-live-iso.sh").read_text(encoding="utf-8")
+ok("usr/lib/udev/rules.d/71-winlux-eclairage.rules" in (ROOT / "scripts/build-live-iso.sh").read_text(encoding="utf-8")
    and "71-winlux-eclairage.rules" in (ROOT / "integration/install.sh").read_text(encoding="utf-8"),
    "éclairage : règle installée par l'ISO et par install.sh (#1522)")
