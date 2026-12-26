@@ -160,7 +160,16 @@ impl Interpreter {
                 .get(*n as usize)
                 .copied()
                 .unwrap_or(types::TYPE_OBJECT),
-            E::SzArray(_) | E::Array(..) => types::TYPE_ARRAY,
+            // Tableau à une dimension : un type `elem[]` fils de
+            // System.Array (#834), pour que typeof(T), GetType() et les
+            // arguments génériques (List<byte[]>) le distinguent. Les objets
+            // tableau restent de type TYPE_ARRAY ; is_instance et
+            // value_fits les acceptent pour ces types.
+            E::SzArray(inner) => {
+                let elem = self.resolve_sig(asm, inner, gen);
+                types::with_types(|reg| reg.ensure_array(elem))
+            }
+            E::Array(..) => types::TYPE_ARRAY,
         }
     }
 
@@ -289,13 +298,15 @@ impl Interpreter {
                 if literal {
                     continue;
                 }
+                // L'emplacement se place après la boucle : un champ statique
+                // du type lui-même (`Decimal.One`, `Color.Empty`) n'a sa
+                // taille qu'une fois les champs d'instance comptés.
                 let kind = self.kind_of_sig(asm, &et, &gen);
                 statics.push(FieldInfo {
-                    offset: static_offset,
+                    offset: 0,
                     metadata_row: f,
                     kind,
                 });
-                static_offset += kind.slot_size();
             } else if is_value {
                 let kind = self.kind_of_sig(asm, &et, &gen);
                 let mut align = kind.align().max(1);
@@ -336,12 +347,22 @@ impl Interpreter {
         };
         types::with_types(|reg| {
             if let Some(t) = reg.get_mut(id) {
-                t.fields = fields;
-                t.static_fields = statics;
                 t.instance_size = size;
                 if is_value {
                     t.align = max_align;
                 }
+            }
+        });
+        // Taille connue : les champs statiques du type lui-même ont enfin
+        // leur vraie place, sans chevaucher leurs voisins (#737).
+        for s in &mut statics {
+            s.offset = static_offset;
+            static_offset += s.kind.slot_size();
+        }
+        types::with_types(|reg| {
+            if let Some(t) = reg.get_mut(id) {
+                t.fields = fields;
+                t.static_fields = statics;
             }
             if static_offset > 0 {
                 reg.static_data

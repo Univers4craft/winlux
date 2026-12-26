@@ -108,6 +108,7 @@ _TR = {
     'Système Linux': ('Linux system', 'Sistema Linux', 'Linux-System'),
     'Applications installées': ('Installed apps', 'Aplicaciones instaladas', 'Installierte Apps'),
     'Contrôle parental': ('Parental controls', 'Control parental', 'Jugendschutz'),
+    'Notifications': ('Notifications', 'Notificaciones', 'Benachrichtigungen'),
     'Gérer les applications': ('Manage apps', 'Administrar aplicaciones', 'Apps verwalten'),
     'Réseau': ('Network', 'Red', 'Netzwerk'),
     'Clavier et souris': ('Keyboard & mouse', 'Teclado y mouse', 'Tastatur und Maus'),
@@ -154,7 +155,7 @@ _TR = {
     'Jeux bibliothèque temps de jeu': ('Games library play time', 'Juegos biblioteca tiempo de juego', 'Spiele Bibliothek Spielzeit'),
     'Développement': ('Development', 'Desarrollo', 'Entwicklung'),
     'Système': ('System', 'Sistema', 'System'),
-    'Accessoires': ('Accessories', 'Accesorios', 'Zubehör'),
+    'Outils': ('Tools', 'Herramientas', 'Werkzeuge'),
     'Autres applications': ('Other apps', 'Otras aplicaciones', 'Weitere Apps'),
     'Démarrer Winlux': ('Winlux Start', 'Inicio de Winlux', 'Winlux-Start'),
     'Applications, fichiers et paramètres': ('Apps, files and settings', 'Aplicaciones, archivos y configuración', 'Apps, Dateien und Einstellungen'),
@@ -240,7 +241,22 @@ def _t(text):
 
 
 STATE = Path.home() / ".config/winlux/start.json"
-DEFAULTS = ["winlux-explorer.desktop", "winlux-browser.desktop", "winlux-store.desktop", "org.xfce.mousepad.desktop",
+
+def write_private_text(path, text):
+    """Fichier né en 0600 (#3082), jamais lisible par un autre compte, puis
+    substitué d'un bloc."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out: out.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try: tmp.unlink()
+        except OSError: pass
+        raise
+
+DEFAULTS = ["winlux-explorer.desktop", "winlux-browser.desktop", "winlux-store.desktop", "winlux-notepad.desktop",
             "winlux-settings.desktop", "winlux-terminal.desktop", "winlux-updates.desktop"]
 # Pages des Paramètres trouvées par la recherche (#461) : titre de la page et
 # mots-clés dans les quatre langues, quelle que soit la langue du bureau
@@ -277,6 +293,7 @@ SETTINGS_INDEX = [
     (29, "Jeux", "jeux bibliotheque manette temps de jeu games gaming gamepad library juegos mando biblioteca Spiele Controller Bibliothek"),
     (30, "Assistant IA", "assistant ia intelligence artificielle claude chatgpt ai assistant asistente ia KI Assistent"),
     (31, "Récupération", "recuperation reinitialiser restaurer recovery reset restore recuperacion restablecer restaurar Wiederherstellung zurucksetzen"),
+    (43, "Notifications", "notifications ne pas deranger bulles son des applications notifications do not disturb banners app notifications notificaciones no molestar avisos Benachrichtigungen nicht storen Banner"),
     (32, "Presse-papiers", "presse papiers historique copier coller clipboard history portapapeles historial Zwischenablage Verlauf"),
     (33, "Comptes", "comptes compte utilisateur utilisateurs mot de passe connexion famille accounts account user password sign in cuentas cuenta usuario contrasena Konten Konto Benutzer Kennwort Anmeldung"),
     (34, "Matériel et pilotes", "materiel pilotes peripheriques gestionnaire de peripheriques hardware drivers devices device manager controladores hardware administrador de dispositivos Treiber Hardware Gerate-Manager"),
@@ -308,8 +325,12 @@ def category(app):
     for key, label in [("Settings", _t("Paramètres")), ("Network", "Internet"),
                        ("Office", _t("Bureautique")), ("Graphics", _t("Graphisme")),
                        ("AudioVideo", _t("Audio et vidéo")), ("Game", _t("Jeux")),
-                       ("Development", _t("Développement")), ("System", _t("Système")),
-                       ("Utility", _t("Accessoires"))]:
+                       ("Development", _t("Développement")),
+                       # Catégorie « Outils » comme « Utilitaires et outils » de
+                       # Windows 11 (#3048) : le terminal y est rangé avant que
+                       # « System » ne l'envoie dans Système.
+                       ("TerminalEmulator", _t("Outils")), ("System", _t("Système")),
+                       ("Utility", _t("Outils"))]:
         if key in categories: return label
     return _t("Autres applications")
 
@@ -349,6 +370,7 @@ MENU_CSS = Template("""
   #winlux-start .app-name { font-size: 9pt; }
   #winlux-start button.tile { padding: 7px 2px; }
   #winlux-start label.dim { color: $dim; font-size: 8.5pt; }
+  #winlux-start label.search-hint { color: $dim; }
   #winlux-start label.accent { color: $accent; font-weight: bold; }
   #winlux-start button.pin-target { background: $chip; box-shadow: inset 0 0 0 2px $accent; border-radius: 8px; }
   #winlux-start button.pin-dragged { opacity: 0.4; }
@@ -482,10 +504,9 @@ class Start(Gtk.Application):
         self.state["pins"] = migrate_pins(self.state.get("pins", DEFAULTS))
 
     def save(self):
+        # Programmes récents : privés au compte (#3082).
         STATE.parent.mkdir(parents=True, exist_ok=True)
-        temporary = STATE.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self.state, ensure_ascii=False))
-        temporary.replace(STATE)
+        write_private_text(STATE, json.dumps(self.state, ensure_ascii=False))
 
     def do_activate(self):
         if self.preloading:
@@ -530,6 +551,7 @@ class Start(Gtk.Application):
         # milieu. Deviner d'après le pointeur ramenait le menu au centre dès
         # que le clic tombait dans la zone de travail (#732).
         self.menu_left = taskbar_on_left()
+        self.menu_side = taskbar_side()
         self.opened_at = time.monotonic()
         self.place(keyboard_shown)
         self.window.show_all()
@@ -627,8 +649,18 @@ class Start(Gtk.Application):
         self.window.set_default_size(width, height)
         self.window.set_size_request(width, height)
         self.window.resize(width, height)
-        x = area.x + 12 if getattr(self, "menu_left", False) else area.x + (area.width - width) // 2
-        self.window.move(x, area.y + area.height - height - 10)
+        side = getattr(self, "menu_side", "bottom")
+        if side in ("left", "right"):
+            # Barre verticale (#110) : le menu se pose contre elle (la zone de
+            # travail commence ou s'arrête à son bord), en haut si Démarrer y
+            # est, au milieu de la hauteur si la barre est centrée.
+            x = area.x + 12 if side == "left" else area.x + area.width - width - 12
+            y = area.y + 12 if getattr(self, "menu_left", False) else area.y + (area.height - height) // 2
+            self.window.move(x, y)
+        else:
+            x = area.x + 12 if getattr(self, "menu_left", False) else area.x + (area.width - width) // 2
+            # Barre en haut : le menu descend juste sous elle.
+            self.window.move(x, area.y + 10 if side == "top" else area.y + area.height - height - 10)
         self.render()
 
     # ── Clavier tactile intégré (tablette sans clavier) ──
@@ -699,7 +731,9 @@ class Start(Gtk.Application):
         # Deux volets (#685) : le menu à gauche, « Pour vous » à droite.
         panes = Gtk.Box(spacing=0)
         outer.pack_start(panes, True, True, 0)
-        self.left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        # Largeur fixe comme « Pour vous » : le menu ne bouge plus quand on
+        # passe d'Épinglé à Catégories ou à la Liste A-Z (#771).
+        self.left = FixedWidthBox(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         panes.pack_start(self.left, True, True, 0)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_start=26, margin_end=26)
         self.body = body
@@ -708,7 +742,20 @@ class Start(Gtk.Application):
         self.search_changed = self.search.connect("search-changed", lambda *_: self.render())
         self.search.connect("activate", self.first_result)
         search_row = Gtk.Box(spacing=8)
-        search_row.pack_start(self.search, True, True, 0)
+        # GTK 3 cache le texte indicatif dès que le champ a le clavier, donc
+        # toujours dans Épinglé, qui ouvre la recherche prête à taper (#771).
+        # Une étiquette posée par-dessus le garde affiché tant que le champ est vide.
+        self.search.set_placeholder_text("")
+        overlay = Gtk.Overlay()
+        overlay.add(self.search)
+        self.search_hint = Gtk.Label(label=_t("Applications, fichiers et paramètres"), xalign=0)
+        self.search_hint.get_style_context().add_class("search-hint")
+        self.search_hint.set_halign(Gtk.Align.START)
+        self.search_hint.set_margin_start(36)
+        overlay.add_overlay(self.search_hint)
+        overlay.set_overlay_pass_through(self.search_hint, True)
+        self.search.connect("changed", lambda entry: self.search_hint.set_visible(not entry.get_text()))
+        search_row.pack_start(overlay, True, True, 0)
         body.pack_start(search_row, False, False, 0)
         self.osk = osk_module()
         self.osk_widget, self.osk_height = None, 0
@@ -756,8 +803,11 @@ class Start(Gtk.Application):
         # Visible seulement dans « Toutes les applications » (render()) :
         # no_show_all, ses boutons sont donc montrés ci-dessus.
         self.views.set_no_show_all(True)
-        header.pack_end(self.views, False, False, 0)
         body.pack_start(header, False, False, 0)
+        # Sur sa propre ligne : à côté du titre, il le coupait en
+        # « Toutes les appli… » dans la largeur fixe du menu (#771).
+        self.views.set_halign(Gtk.Align.START)
+        body.pack_start(self.views, False, False, 0)
         scroll = self.scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -1629,7 +1679,11 @@ class Start(Gtk.Application):
 
 # Anciennes épingles par défaut remplacées : l'épingle Edge des premières
 # versions devient le « Navigateur » générique (aucune marque imposée).
-RENAMED_PINS = {"winlux-browser-edge.desktop": "winlux-browser.desktop"}
+# Mousepad et Ristretto retirés (#799) : leurs épingles vont au Bloc-notes et à
+# la Visionneuse d'images de Winlux.
+RENAMED_PINS = {"winlux-browser-edge.desktop": "winlux-browser.desktop",
+                "org.xfce.mousepad.desktop": "winlux-notepad.desktop",
+                "org.xfce.ristretto.desktop": "winlux-photos.desktop"}
 
 # Durée d'une tranche du parcours des fichiers sur la boucle principale (ms).
 FILE_SLICE_MS = 3
@@ -1909,21 +1963,34 @@ INSTALLER_WORDS = ("setup", "install", "installer", "installeur", "instalador", 
 
 
 def taskbar_on_left():
-    """Barre alignée à gauche (préférence système) et pas en capsule flottante (#732)."""
+    """Barre alignée à gauche (#732), classique ou en capsule flottante : elle
+    commence alors en bas à gauche et le menu s'ouvre au-dessus (#54).
+    L'alignement du compte (ALIGN de taskbar.conf, #32) passe avant celui du
+    système."""
     align = "left"
     try:
         for line in Path(os.environ.get("WINLUX_PREFERENCES", "/etc/winlux/preferences.conf")).read_text(encoding="utf-8").splitlines():
             if line.startswith("TASKBAR_ALIGN="): align = line.split("=", 1)[1].strip()
     except (OSError, UnicodeDecodeError):
         pass
-    style = "classic"
     try:
         conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
         for line in conf.read_text(encoding="utf-8").splitlines():
-            if line.startswith("STYLE="): style = line.split("=", 1)[1].strip()
+            if line.startswith("ALIGN=") and line[6:].strip() in ("left", "center"): align = line[6:].strip()
     except (OSError, UnicodeDecodeError):
         pass
-    return align == "left" and style != "floating"
+    return align == "left"
+
+
+def taskbar_side():
+    """Position de la barre du compte : bottom, top, left ou right (#110)."""
+    try:
+        conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
+        for line in conf.read_text(encoding="utf-8").splitlines():
+            if line.startswith("POSITION=") and line[9:].strip() in ("top", "left", "right"): return line[9:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
+    return "bottom"
 
 
 def for_you_enabled(state):
@@ -2185,7 +2252,7 @@ def todo_items(downloads, opened, dismissed, now, update=None, limit=3, done=fro
 VIEWS = (("categories", "Catégories"), ("grid", "Grille"), ("list", "Liste A–Z"))
 # Ordre des cartes de « Toutes les applications » ; les autres catégories suivent.
 CATEGORY_ORDER = ("Bureautique", "Internet", "Programmes Windows", "Audio et vidéo", "Graphisme", "Jeux",
-                  "Accessoires", "Développement", "Système", "Paramètres", "Autres applications")
+                  "Outils", "Développement", "Système", "Paramètres", "Autres applications")
 NEW_APP_DAYS = 7
 
 

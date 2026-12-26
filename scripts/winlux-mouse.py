@@ -159,20 +159,19 @@ def apply_devices(values):
 
 # ── Double-clic : GTK (xsettings) et Openbox ────────────────────────────────
 
-def xfconf_set(channel, prop, kind, value):
-    if not shutil.which("xfconf-query"):
+def xsettings_set(prop, kind, value):
+    """Réglage XSETTINGS du compte, servi par xsettingsd (winlux-xsettings)."""
+    if not shutil.which("winlux-xsettings"):
         return False
-    base = ["xfconf-query", "-c", channel, "-p", prop]
     try:
-        exists = subprocess.run(base, capture_output=True, timeout=3).returncode == 0
-        args = base + ([] if exists else ["-n", "-t", kind]) + ["-s", str(value)]
-        return subprocess.run(args, capture_output=True, timeout=3).returncode == 0
+        return subprocess.run(["winlux-xsettings", "set", prop, kind, str(value)],
+                              capture_output=True, timeout=10).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
 
 def apply_double_click(milliseconds):
-    xfconf_set("xsettings", "/Net/DoubleClickTime", "int", milliseconds)
+    xsettings_set("/Net/DoubleClickTime", "int", milliseconds)
     try:
         text = OPENBOX_RC.read_text(encoding="utf-8")
     except OSError:
@@ -303,7 +302,7 @@ def apply_color(color):
     theme = base_theme() if color == "default" else build_theme(color)
     if theme is None:
         return False
-    xfconf_set("xsettings", "/Gtk/CursorThemeName", "string", theme)
+    xsettings_set("/Gtk/CursorThemeName", "string", theme)
     # Programmes X sans xsettings (Openbox, fenêtres X11) au prochain démarrage.
     write_atomic(HOME / ".icons/default/index.theme",
                  f"[Icon Theme]\nInherits={theme if color != 'default' else base_theme()}\n")

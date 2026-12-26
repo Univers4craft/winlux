@@ -60,6 +60,24 @@ pub fn hold(path: &Path) {
     }
 }
 
+/// Lâche le verrou posé par `hold` sur `path` : image projetée puis
+/// refusée (import introuvable, protection impossible). Fermer le
+/// descripteur lève le verrou.
+pub fn release(path: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(cible) = std::fs::metadata(path) else {
+        return;
+    };
+    if let Ok(mut held) = HELD.lock() {
+        if let Some(i) = held.iter().position(|f| {
+            f.metadata()
+                .is_ok_and(|m| m.dev() == cible.dev() && m.ino() == cible.ino())
+        }) {
+            held.remove(i);
+        }
+    }
+}
+
 /// `path` est-il chargé comme image par un processus vivant ?
 pub fn in_use(path: &Path) -> bool {
     if !is_image_name(path) {

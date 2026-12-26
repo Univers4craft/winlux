@@ -6,6 +6,7 @@ globale est celle du composant le plus lent. Lancé en processus séparé par
 l'installateur : `--json-lines` émet une ligne JSON par étape terminée.
 """
 import argparse
+from pathlib import Path
 import hashlib
 import json
 import math
@@ -39,7 +40,9 @@ _TR = {
     'aucun adaptateur graphique détecté': ('no graphics adapter found', 'kein Grafikadapter erkannt', 'no se detectó ningún adaptador gráfico', 'nessun adattatore grafico rilevato', 'nenhum adaptador gráfico detectado'),
     ' · {vram} Go VRAM': (' · {vram} GB VRAM', ' · {vram} GB VRAM', ' · {vram} GB VRAM', ' · {vram} GB VRAM', ' · {vram} GB VRAM'),
     '{name} · {kind}{vram} (estimation)': ('{name} · {kind}{vram} (estimate)', '{name} · {kind}{vram} (Schätzung)', '{name} · {kind}{vram} (estimación)', '{name} · {kind}{vram} (stima)', '{name} · {kind}{vram} (estimativa)'),
-    'Mémoire faible : compression zram activée et effets visuels réduits conseillés.': ('Low memory: zram compression enabled and reduced visual effects recommended.', 'Wenig Arbeitsspeicher: zram-Komprimierung aktiviert, reduzierte visuelle Effekte empfohlen.', 'Poca memoria: compresión zram activada y se recomiendan efectos visuales reducidos.', 'Memoria ridotta: compressione zram attivata, effetti visivi ridotti consigliati.', 'Pouca memória: compressão zram ativada e efeitos visuais reduzidos recomendados.'),
+    'Mémoire faible : effets visuels réduits conseillés.': ('Low memory: reduced visual effects recommended.', 'Wenig Arbeitsspeicher: reduzierte visuelle Effekte empfohlen.', 'Poca memoria: se recomiendan efectos visuales reducidos.', 'Memoria ridotta: effetti visivi ridotti consigliati.', 'Pouca memória: efeitos visuais reduzidos recomendados.'),
+    'Mémoire faible : compression de la mémoire (zram) active, effets visuels réduits conseillés.': ('Low memory: memory compression (zram) is on; reduced visual effects recommended.', 'Wenig Arbeitsspeicher: Speicherkomprimierung (zram) ist aktiv, reduzierte visuelle Effekte empfohlen.', 'Poca memoria: la compresión de memoria (zram) está activa; se recomiendan efectos visuales reducidos.', 'Memoria ridotta: compressione della memoria (zram) attiva, effetti visivi ridotti consigliati.', 'Pouca memória: compressão de memória (zram) ativa; efeitos visuais reduzidos recomendados.'),
+    "Mémoire faible et aucun espace d'échange : fermez les applications inutilisées, sinon le système en ferme une quand la mémoire manque. Effets visuels réduits conseillés.": ('Low memory and no swap space: close the apps you are not using, otherwise the system closes one when memory runs out. Reduced visual effects recommended.', 'Wenig Arbeitsspeicher und kein Auslagerungsbereich: Schließen Sie ungenutzte Apps, sonst beendet das System eine, wenn der Speicher knapp wird. Reduzierte visuelle Effekte empfohlen.', 'Poca memoria y sin espacio de intercambio: cierre las aplicaciones que no use; si no, el sistema cerrará una cuando falte memoria. Se recomiendan efectos visuales reducidos.', "Memoria ridotta e nessuno spazio di swap: chiudete le app che non usate, altrimenti il sistema ne chiude una quando la memoria finisce. Effetti visivi ridotti consigliati.", 'Pouca memória e nenhum espaço de troca: feche os aplicativos que não usa; caso contrário, o sistema fecha um quando faltar memória. Efeitos visuais reduzidos recomendados.'),
     'Mémoire abondante : swappiness basse (10) pour garder les applications en RAM.': ('Plenty of memory: low swappiness (10) to keep apps in RAM.', 'Viel Arbeitsspeicher: niedrige swappiness (10), damit Apps im RAM bleiben.', 'Memoria abundante: swappiness baja (10) para mantener las aplicaciones en RAM.', 'Memoria abbondante: swappiness bassa (10) per tenere le app in RAM.', 'Memória abundante: swappiness baixa (10) para manter os aplicativos na RAM.'),
     "Disque mécanique : ordonnanceur d'E/S BFQ pour garder le bureau réactif.": ('Hard disk: BFQ I/O scheduler to keep the desktop responsive.', 'Festplatte: E/A-Scheduler BFQ, damit der Desktop reaktionsschnell bleibt.', 'Disco mecánico: planificador de E/S BFQ para que el escritorio responda bien.', 'Disco meccanico: scheduler I/O BFQ per mantenere reattivo il desktop.', 'Disco mecânico: escalonador de E/S BFQ para manter a área de trabalho responsiva.'),
     "SSD NVMe : ordonnanceur d'E/S « none » pour une latence minimale.": ('NVMe SSD: “none” I/O scheduler for minimal latency.', 'NVMe-SSD: E/A-Scheduler „none“ für minimale Latenz.', 'SSD NVMe: planificador de E/S «none» para una latencia mínima.', 'SSD NVMe: scheduler I/O «none» per una latenza minima.', 'SSD NVMe: escalonador de E/S “none” para latência mínima.'),
@@ -498,6 +501,15 @@ def bench_gpu(sysfs="/sys"):
     }
 
 
+def active_swaps(path="/proc/swaps"):
+    """Espaces d'échange actifs (fichier, partition ou /dev/zramN)."""
+    try:
+        lines = Path(path).read_text().splitlines()[1:]
+    except OSError:
+        return []
+    return [line.split()[0] for line in lines if line.split()]
+
+
 def recommend(results):
     """Conseils et profil suggéré à partir des mesures."""
     tips = []
@@ -507,7 +519,15 @@ def recommend(results):
     gpu = results.get("gpu", {})
     total = ram.get("total_bytes", 0)
     if total and total < 4 * GiB:
-        tips.append(_t("Mémoire faible : compression zram activée et effets visuels réduits conseillés."))
+        # Dire ce qui est vrai sur cette machine (#241) : le conseil annonçait
+        # une compression zram que rien n'active.
+        swaps = active_swaps()
+        if any(name.startswith("/dev/zram") for name in swaps):
+            tips.append(_t("Mémoire faible : compression de la mémoire (zram) active, effets visuels réduits conseillés."))
+        elif not swaps:
+            tips.append(_t("Mémoire faible et aucun espace d'échange : fermez les applications inutilisées, sinon le système en ferme une quand la mémoire manque. Effets visuels réduits conseillés."))
+        else:
+            tips.append(_t("Mémoire faible : effets visuels réduits conseillés."))
     elif total >= 16 * GiB:
         tips.append(_t("Mémoire abondante : swappiness basse (10) pour garder les applications en RAM."))
     if disk.get("type") == "HDD":

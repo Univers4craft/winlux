@@ -1406,9 +1406,35 @@ unsafe extern "win64" fn SHGetViewStatePropertyBag(
     E_NOTIMPL
 }
 
+/// StrRetToBufW : comme StrRetToStrW, mais dans le tampon de l'appelant,
+/// tronqué et toujours terminé (Double Commander, #593).
+unsafe extern "win64" fn StrRetToBufW(
+    sr: *mut u8,
+    pidl: *const u8,
+    buf: *mut u16,
+    cch: u32,
+) -> i32 {
+    if buf.is_null() || cch == 0 {
+        return E_INVALIDARG;
+    }
+    *buf = 0;
+    let mut text = 0usize;
+    let hr = StrRetToStrW(sr, pidl, &mut text as *mut usize as usize);
+    if hr != 0 {
+        return hr;
+    }
+    let p = text as *mut u16;
+    let n = crate::printf::wide_len(p).min(cch as usize - 1);
+    std::ptr::copy_nonoverlapping(p, buf, n);
+    *buf.add(n) = 0;
+    crate::dlls::ole32::co_task_mem_free(p as *mut c_void);
+    0
+}
+
 pub fn shlwapi_exports() -> crate::dlls::Exports {
     crate::exports! {
         "StrTrimW" => fn StrTrimW,
+        "StrRetToBufW" => fn StrRetToBufW,
         "StrRetToStrW" => fn StrRetToStrW,
         "AssocCreate" => fn AssocCreate,
         "SHGetViewStatePropertyBag" => fn SHGetViewStatePropertyBag,
@@ -1509,6 +1535,25 @@ pub fn all() -> Vec<(&'static str, crate::dlls::Exports)> {
     ];
     v.extend(cef_exports());
     v
+}
+
+#[cfg(test)]
+mod tests_strret_buf {
+    use super::*;
+
+    /// #593 : StrRetToBufW copie un STRRET_CSTR (2) en le tronquant.
+    #[test]
+    fn str_ret_to_buf_w_tronque_et_termine() {
+        let mut sr = [0u8; 272];
+        sr[0] = 2; // STRRET_CSTR, texte en 4
+        sr[4..11].copy_from_slice(b"dossier");
+        let mut buf = [0xFFFFu16; 4];
+        let hr = unsafe { StrRetToBufW(sr.as_mut_ptr(), std::ptr::null(), buf.as_mut_ptr(), 4) };
+        assert_eq!(hr, 0);
+        assert_eq!(String::from_utf16_lossy(&buf[..3]), "dos");
+        assert_eq!(buf[3], 0);
+        assert!(shlwapi_exports().contains_key("StrRetToBufW"));
+    }
 }
 
 #[cfg(test)]

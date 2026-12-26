@@ -83,6 +83,7 @@ def parse_clipboard(text):
 def read_clipboard():
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, Gtk
     clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
     for target in ("x-special/gnome-copied-files", "text/uri-list"):
