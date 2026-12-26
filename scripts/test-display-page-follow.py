@@ -39,7 +39,7 @@ settings = runpy.run_path(str(HERE / "winlux-settings.py"), run_name="display_pa
 # que voient vraiment les méthodes de la fenêtre.
 module_globals = settings["Settings"].poll.__globals__
 real_read = module_globals["read"]
-module_globals["read"] = lambda path, *a, **k: published["text"] if str(path) == "/run/winlux/control.txt" else real_read(path, *a, **k)
+module_globals["read"] = lambda path, *a, **k: published["text"] if str(path) == module_globals["status_file"]() else real_read(path, *a, **k)
 Gtk = settings["Gtk"]
 
 
