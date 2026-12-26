@@ -113,6 +113,16 @@ if test -n "$root_device"; then
         # Sans lui (ancienne installation), la console demande winlux.debug=1
         # (#235) : elle donnait root sur le disque installé à qui était devant.
         trap '' INT QUIT TSTP
+        # Le menu se lit et se tape à l'écran (#1391) : avec console=ttyS0 en
+        # dernier, /dev/console est le port série, et l'écran ne montrait que
+        # le journal du noyau, menu invisible et clavier sans effet, sur tout
+        # PC qui a un port série (et en VM). Le port série garde un mot.
+        tty=/dev/console
+        if test -c /dev/tty1; then
+            tty=/dev/tty1
+            echo 'Winlux : menu de secours affiché sur l’écran (tty1).' >/dev/console 2>/dev/null
+        fi
+        exec <"$tty" >"$tty" 2>&1
         if test -f /newroot/usr/share/winlux/winlux-recovery.sh; then
             "$B" chroot /newroot /bin/sh /usr/share/winlux/winlux-recovery.sh
             "$B" sync
