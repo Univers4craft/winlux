@@ -756,7 +756,7 @@ fn locale_info(l: &Locale, lctype: u32) -> Option<Info> {
         0x7B => T(l.name.into()),            // LOCALE_SSORTLOCALE
         0x1001 => T(lang.english.into()),    // LOCALE_SENGLISHLANGUAGENAME
         0x1002 => T(l.country_english.into()), // LOCALE_SENGLISHCOUNTRYNAME
-        0x1003 => T(String::new()),          // LOCALE_STIMEMARKERPOSN… non utilisé
+        0x1003 => T(l.time_format.into()),   // LOCALE_STIMEFORMAT (#851)
         0x1004 => N(l.ansi_cp),              // LOCALE_IDEFAULTANSICODEPAGE
         0x1005 => N(0),                      // LOCALE_ITIMEMARKPOSN
         0x1006 => T(l.year_month.into()),    // LOCALE_SYEARMONTH
@@ -766,7 +766,7 @@ fn locale_info(l: &Locale, lctype: u32) -> Option<Info> {
         0x100B => N(0),                      // LOCALE_IOPTIONALCALENDAR
         0x100C => N(l.first_day),            // LOCALE_IFIRSTDAYOFWEEK
         0x100D => N(if l.first_day == 0 { 2 } else { 0 }), // LOCALE_IFIRSTWEEKOFYEAR
-        0x1010 => N(1),                      // LOCALE_IDIGITSUBSTITUTION
+        0x1010 => N(1),                      // LOCALE_INEGNUMBER : « -1,1 »
         0x1011 => N(10000),                  // LOCALE_IDEFAULTMACCODEPAGE
         0x1012 => N(500),                    // LOCALE_IDEFAULTEBCDICCODEPAGE
         0x1013 => T(String::new()),          // LOCALE_SSORTNAME
@@ -1968,6 +1968,7 @@ mod tests {
         assert_eq!(text(fr, 0x1004), "1252");
         assert_eq!(text(fr, 0x0B), "850");
         assert_eq!(text(fr, 0x03), "FRA");
+        assert_eq!(text(fr, 0x1003), "HH:mm:ss", "LOCALE_STIMEFORMAT (#851)");
         let us = locale::from_tag("en-US").unwrap();
         assert_eq!(text(us, 0x23), "0");
         assert_eq!(text(us, 0x21), "0");

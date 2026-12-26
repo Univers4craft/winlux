@@ -1,5 +1,0 @@
-Command=/usr/bin/winlux-tray balance
-UseLabel=0
-Text=
-UpdatePeriod=60000
-Font=DejaVu Sans 10
