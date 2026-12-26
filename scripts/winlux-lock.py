@@ -27,6 +27,7 @@ import ctypes
 import ctypes.util
 import hmac
 import os
+import json
 import signal
 import subprocess
 import sys
@@ -590,14 +591,13 @@ def status():
 # ── Interface ───────────────────────────────────────────────────────────────
 
 def wallpaper_file():
+    # Fond du bureau (#799) : wallpaper.json, écrit par Personnalisation.
     try:
-        out = subprocess.run(["xfconf-query", "-c", "xfce4-desktop", "-l", "-v"], capture_output=True,
-                             text=True, timeout=2).stdout
-        for line in out.splitlines():
-            key, _, value = line.partition(" ")
-            if key.endswith("/last-image") and Path(value.strip()).is_file():
-                return value.strip()
-    except (OSError, subprocess.SubprocessError):
+        home = Path(os.environ.get("HOME") or Path.home())
+        value = json.loads((home / ".config/winlux/wallpaper.json").read_text(encoding="utf-8")).get("default")
+        if isinstance(value, str) and Path(value).is_file():
+            return value
+    except (OSError, ValueError, AttributeError):
         pass
     for candidate in ("/usr/share/winlux/wallpaper.bmp", "/usr/share/winlux/wallpaper.png"):
         if path(candidate).is_file():

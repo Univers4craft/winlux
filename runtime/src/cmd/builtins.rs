@@ -268,7 +268,7 @@ pub fn run(sh: &mut Shell, name: &str, rest: &str, io: &Io, out: &mut dyn Write)
             if args.has("t") {
                 // `/t` : sans les secondes pour l'heure.
                 let shown = if name == "time" {
-                    value.get(..5).unwrap_or(&value).to_string()
+                    time_short(&value)
                 } else {
                     value
                 };
@@ -1168,5 +1168,26 @@ fn start_target(line: &str, wait: bool, io: &Io, out: &mut dyn Write) -> i32 {
             );
             9009
         }
+    }
+}
+
+/// `time /t` : heure et minutes sur deux chiffres (« 00:33 »). %TIME% garde
+/// une espace devant une heure à un chiffre (« 0:33:12,45 »), pas la forme
+/// courte (#1428).
+fn time_short(value: &str) -> String {
+    let short = value.get(..5).unwrap_or(value);
+    match short.strip_prefix(' ') {
+        Some(rest) => format!("0{rest}"),
+        None => short.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests_time_short {
+    #[test]
+    fn heure_a_un_chiffre_completee_par_un_zero() {
+        assert_eq!(super::time_short(" 0:33:12,45"), "00:33");
+        assert_eq!(super::time_short(" 9:05:00.00"), "09:05");
+        assert_eq!(super::time_short("14:07:59,99"), "14:07");
     }
 }

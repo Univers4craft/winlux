@@ -1924,6 +1924,27 @@ fn clic_droit_menu_contextuel_et_renommage_dans_une_liste() {
     let mut r = [0i32; 4];
     assert_eq!(sendw(lv, 0x100E, 1, r.as_mut_ptr() as isize), 1);
     assert!(r[1] <= y && y < r[3] && r[2] > r[0], "{r:?}");
+    // LVM_GETSUBITEMRECT : cellule de la deuxième colonne, à droite de la
+    // première, sur la même ligne (champ d'édition d'une grille).
+    col.cx = 80;
+    sendw(lv, 0x1061, 1, &mut col as *mut LvColumnW as isize);
+    let mut c = [0i32, 1, 0, 0];
+    assert_eq!(sendw(lv, 0x1038, 1, c.as_mut_ptr() as isize), 1);
+    assert_eq!(c, [200, r[1], 280, r[3]]);
+    // LVM_SUBITEMHITTEST : la colonne sous le point (#868).
+    let mut hit = [230i32, (r[1] + r[3]) / 2, 0, 0, 0, 0];
+    assert_eq!(sendw(lv, 0x1039, 0, hit.as_mut_ptr() as isize), 1);
+    assert_eq!((hit[3], hit[4]), (1, 1), "ligne 1, colonne 1");
+    let mut hit = [20i32, (r[1] + r[3]) / 2, 0, 0, 0, 0];
+    sendw(lv, 0x1039, 0, hit.as_mut_ptr() as isize);
+    assert_eq!(hit[4], 0);
+    let mut c = [0i32, 5, 0, 0];
+    assert_eq!(
+        sendw(lv, 0x1038, 1, c.as_mut_ptr() as isize),
+        0,
+        "colonne absente"
+    );
+    sendw(lv, 0x101C, 1, 0);
     // Touche Applications : WM_CONTEXTMENU au clavier (lParam = -1),
     // remonté au parent par DefWindowProc.
     sendw(lv, 0x0101, 0x5D, 0);
@@ -2310,6 +2331,72 @@ fn saisie_et_creation_de_fenetres_sur_deux_fils_sans_verrou_mort() {
     }
 }
 
+#[test]
+fn bouton_image_et_bouton_poussoir_a_cocher() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    // BM_SETIMAGE / BM_GETIMAGE (#848) : l'image reste au bouton, par type.
+    let b = child(p, "BUTTON", "", 0x80, 1, (10, 10, 30, 30)); // BS_BITMAP
+                                                               // Un handle quelconque : le bouton le garde et le rend sans le lire
+                                                               // (inconnu, il n'est pas dessiné).
+    let bmp: usize = 0x00AB_CD00;
+    assert_eq!(sendw(b, 0x00F7, 0, bmp as isize), 0);
+    assert_eq!(sendw(b, 0x00F6, 0, 0), bmp as isize);
+    assert_eq!(sendw(b, 0x00F6, 1, 0), 0, "pas d'icône posée");
+    assert_eq!(
+        sendw(b, 0x00F7, 0, 0),
+        bmp as isize,
+        "rend l'ancienne image"
+    );
+    assert_eq!(sendw(b, 0x00F6, 0, 0), 0);
+    // BS_AUTOCHECKBOX | BS_PUSHLIKE (#847) : toujours une case à cocher.
+    let t = child(p, "BUTTON", "Voir", 0x3 | 0x1000, 2, (10, 50, 60, 24));
+    sendw(t, 0x00F5, 0, 0);
+    assert_eq!(sendw(t, 0x00F0, 0, 0), 1);
+    unsafe { user32::update_window(t) };
+    gui::destroy_window(p);
+}
+
+#[test]
+fn selecteur_de_date_valeur_bornes_et_format() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let d = child(p, "SysDateTimePick32", "", 0x2, 1, (10, 10, 200, 24)); // DTS_SHOWNONE
+    let st = |y: u16, m: u16, j: u16| crate::dlls::kernel32::SystemTime {
+        year: y,
+        month: m,
+        day_of_week: 0,
+        day: j,
+        hour: 8,
+        minute: 5,
+        second: 0,
+        milliseconds: 0,
+    };
+    let mut v = st(2030, 6, 15);
+    assert_eq!(sendw(d, 0x1002, 0, &mut v as *mut _ as isize), 1); // DTM_SETSYSTEMTIME
+    let fmt: Vec<u16> = "dd/MM/yyyy HH:mm\0".encode_utf16().collect();
+    sendw(d, 0x1032, 0, fmt.as_ptr() as isize); // DTM_SETFORMATW
+    assert_eq!(text_of(d), "15/06/2030 08:05");
+    let mut out = st(0, 0, 0);
+    assert_eq!(sendw(d, 0x1001, 0, &mut out as *mut _ as isize), 0); // GDT_VALID
+    assert_eq!(
+        (out.year, out.month, out.day, out.day_of_week),
+        (2030, 6, 15, 6)
+    );
+    // Bornes : la valeur est ramenée dans [min, max].
+    let mut range = [st(2020, 1, 1), st(2030, 6, 10)];
+    sendw(d, 0x1004, 3, range.as_mut_ptr() as isize); // DTM_SETRANGE
+    sendw(d, 0x1001, 0, &mut out as *mut _ as isize);
+    assert_eq!(out.day, 10);
+    // Flèche haut sur le jour (premier champ) : bornée au maximum.
+    sendw(d, WM_KEYDOWN, 0x26, 0);
+    sendw(d, 0x1001, 0, &mut out as *mut _ as isize);
+    assert_eq!((out.month, out.day), (6, 10));
+    // Aucune date (DTS_SHOWNONE).
+    sendw(d, 0x1002, 1, 0);
+    assert_eq!(sendw(d, 0x1001, 0, &mut out as *mut _ as isize), 1); // GDT_NONE
+    gui::destroy_window(p);
+}
 /// BCM_GETIDEALSIZE  : la taille idéale contient le libellé ; les
 /// programmes qui en déduisent la place de leurs boutons (installateur de
 /// SumatraPDF) ne les écrasent plus à quelques pixels.

@@ -419,7 +419,7 @@ def run_view():
             return False
 
         def listed(self, current):
-            shown = [item for item in on_desktop(windows(), current) if item[2] not in ("xfce4-panel", "xfdesktop")]
+            shown = [item for item in on_desktop(windows(), current) if item[2] not in ("winlux-taskbar", "winlux-desktop")]
             return [item for item in shown if int(item[0], 16) != self.own_id()]
 
         def refresh(self):
