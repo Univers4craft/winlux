@@ -507,9 +507,11 @@ unsafe fn create_window_inner(
             // Win32 : un nouvel enfant passe derrière ses voisins (le premier
             // créé reste devant). Les contrôles de fond (cadres de groupe,
             // onglets), transparents sous Windows mais opaques en X11,
-            // restent tout au fond pour ne jamais masquer leur contenu.
+            // restent tout au fond pour ne jamais masquer leur contenu ;
+            // entre eux, le dernier créé devant, comme Windows les peint
+            // (filet puis bandeau des boîtes de Rufus, #613).
             b.lower_window(hwnd);
-            for sibling in gui::child_windows(parent) {
+            for sibling in gui::child_windows(parent).into_iter().rev() {
                 if sibling != hwnd && super::controls::is_backdrop(sibling) {
                     b.lower_window(sibling);
                 }
@@ -869,6 +871,7 @@ unsafe fn click_activate(m: &Msg) {
 
 unsafe fn get_message_inner(out: *mut Msg, hwnd: usize, min: u32, max: u32) -> i32 {
     loop {
+        note_pump();
         gui::deliver_sent();
         gui::pump_backend();
         super::chromium_win32::deliver_win_events();
@@ -960,7 +963,64 @@ pub unsafe extern "win64" fn peek_message_a(
     r
 }
 
+/// Fichier dont la date dit que le programme relève encore ses messages :
+/// `$XDG_RUNTIME_DIR/winlux/pump-<pid>`, lu par winlux-close-watch (#513).
+/// Seulement sous le dossier privé de la session : jamais de repli dans un
+/// /tmp partagé.
+pub fn pump_path(pid: u32) -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty())?;
+    Some(
+        std::path::PathBuf::from(base)
+            .join("winlux")
+            .join(format!("pump-{pid}")),
+    )
+}
+
+/// Comme Windows, qui juge une fenêtre « sans réponse » quand son fil n'a
+/// relevé aucun message depuis 5 s : chaque GetMessage ou PeekMessage
+/// rafraîchit la date du fichier, au plus une fois par seconde. Une
+/// question posée dans la fenêtre même (OpenTTD : « Quitter ? ») ne passe
+/// ainsi plus pour un blocage après un clic sur la croix (#513).
+fn note_pump() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if LAST.swap(now, Ordering::Relaxed) == now {
+        return;
+    }
+    let mut file = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    if file.is_none() {
+        let Some(path) = pump_path(std::process::id()) else {
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            use std::os::unix::fs::DirBuilderExt;
+            let _ = std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir);
+        }
+        // Seule la date compte : pas de troncature, et jamais à travers un
+        // lien symbolique.
+        use std::os::unix::fs::OpenOptionsExt;
+        *file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+            .ok();
+    }
+    if let Some(f) = file.as_ref() {
+        let _ = f.set_modified(std::time::SystemTime::now());
+    }
+}
+
 unsafe fn peek_message_inner(out: *mut Msg, hwnd: usize, min: u32, max: u32, remove: u32) -> i32 {
+    note_pump();
     gui::deliver_sent();
     gui::pump_backend();
     super::chromium_win32::deliver_win_events();
@@ -1448,8 +1508,23 @@ fn sync_frame(hwnd: usize) {
     }
     let mut frame = None;
     with_backend(|b| frame = b.frame_extents(hwnd));
-    if let Some(frame) = frame.filter(|f| *f != gui::frame_of(hwnd)) {
-        gui::set_frame_keep_outer(hwnd, frame);
+    let Some(frame) = frame.filter(|f| *f != gui::frame_of(hwnd)) else {
+        return;
+    };
+    match super::dialogs::assumed_frame(hwnd) {
+        // Boîte de dialogue d'après un modèle : sa zone client est celle du
+        // modèle. Son rectangle l'entourait du cadre supposé à la création
+        // (nul si le gestionnaire n'a pas répondu à la sonde) ; il
+        // l'entoure maintenant du vrai cadre, sinon le bas de la boîte,
+        // boutons compris, sort de la fenêtre (TrackMania, #1149).
+        Some(assumed) if assumed != frame => {
+            gui::set_frame_keep_outer(hwnd, assumed);
+            gui::set_frame_keep_client(hwnd, frame);
+            if let Some(rect) = gui::window_rect(hwnd) {
+                with_backend(|b| b.set_window_rect(hwnd, rect));
+            }
+        }
+        _ => gui::set_frame_keep_outer(hwnd, frame),
     }
 }
 
@@ -1726,13 +1801,23 @@ pub unsafe extern "win64" fn set_focus(hwnd: usize) -> usize {
     old
 }
 
+/// Rectangle de la fenêtre du Bureau : l'écran principal.
+fn desktop_rect() -> Rect {
+    crate::dlls::monitors::list()[0].rect
+}
+
 pub unsafe extern "win64" fn get_window_rect(hwnd: usize, out: *mut Rect) -> i32 {
     if out.is_null() {
         crate::process::set_last_error(87);
         return 0;
     }
-    // Fenêtre d'un autre processus : lue sur le serveur X (#2046).
-    match gui::screen_rect(hwnd).or_else(|| gui::foreign_screen_rect(hwnd)) {
+    // Fenêtre d'un autre processus : lue sur le serveur X (#2046). La
+    // fenêtre du Bureau couvre l'écran principal (Rufus, #608).
+    let desktop = (hwnd == gui::DESKTOP_HWND).then(desktop_rect);
+    match desktop
+        .or_else(|| gui::screen_rect(hwnd))
+        .or_else(|| gui::foreign_screen_rect(hwnd))
+    {
         Some(r) => {
             std::ptr::write_unaligned(out, r);
             1
@@ -1746,7 +1831,19 @@ pub unsafe extern "win64" fn get_client_rect(hwnd: usize, out: *mut Rect) -> i32
         crate::process::set_last_error(87);
         return 0;
     }
-    match gui::window_client_rect(hwnd).or_else(|| gui::foreign_client_rect(hwnd)) {
+    let desktop = (hwnd == gui::DESKTOP_HWND).then(|| {
+        let r = desktop_rect();
+        Rect {
+            left: 0,
+            top: 0,
+            right: r.right - r.left,
+            bottom: r.bottom - r.top,
+        }
+    });
+    match desktop
+        .or_else(|| gui::window_client_rect(hwnd))
+        .or_else(|| gui::foreign_client_rect(hwnd))
+    {
         Some(r) => {
             std::ptr::write_unaligned(out, r);
             1
@@ -2437,10 +2534,13 @@ pub unsafe extern "win64" fn end_paint(hwnd: usize, ps: *const PaintStruct) -> i
 
 // ---------- DC et primitives de dessin ----------
 
-/// DC ciblant une fenêtre (le `hwnd` 0 désigne le bureau, sans rendu).
-/// Une fenêtre d'un autre processus du compte est valable aussi : le
-/// processus GPU de Chromium peint ainsi les surgissants (#1345).
+/// DC ciblant une fenêtre (le `hwnd` 0 et `GetDesktopWindow()` désignent
+/// le bureau, sans rendu : MFC ouvre un `CWindowDC` sur le bureau au
+/// démarrage de WinMerge et s'arrête si GetDC échoue). Une fenêtre d'un
+/// autre processus du compte est valable aussi : le processus GPU de
+/// Chromium peint ainsi les surgissants (#1345).
 pub extern "win64" fn get_dc(hwnd: usize) -> usize {
+    let hwnd = if hwnd == gui::DESKTOP_HWND { 0 } else { hwnd };
     if hwnd != 0 && gui::wnd_proc_of(hwnd).is_none() && gui::foreign_window(hwnd).is_none() {
         crate::process::set_last_error(1400); // ERROR_INVALID_WINDOW_HANDLE
         return 0;
@@ -2566,6 +2666,13 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         // cocher et boutons radio à 96 ppp. wxWidgets l'ajoute à la largeur
         // du libellé ; à 0, ses libellés finissaient en « … » (#842).
         71 | 72 => 15,
+        // SM_CYMENU : hauteur de notre barre de menus. SM_CXMENUSIZE et
+        // SM_CYMENUSIZE : taille des boutons de la barre, 19 à 96 ppp
+        // (Learn, GetSystemMetrics). La LCL donne à ses séparateurs de menu
+        // la moitié de SM_CYMENUSIZE : à 0, Double Commander les mesurait
+        // nuls et ils prenaient la hauteur d'un élément entier (#631).
+        15 => crate::dlls::menus::BAR_HEIGHT,
+        54 | 55 => 19,
         // SM_CONVERTIBLESLATEMODE : 0 en mode tablette, non nul sinon
         // (Learn, GetSystemMetrics). Un PC sans interrupteur mode tablette
         // n'est jamais en mode tablette (#1933).
@@ -3099,12 +3206,11 @@ pub unsafe extern "win64" fn adjust_window_rect_ex(
         }
         return 1;
     }
-    let border = if style & 0x0080_0000 != 0 { 8 } else { 0 }; // WS_BORDER
-    let caption = if style & 0x00C0_0000 != 0 { 31 } else { 0 }; // WS_CAPTION
-    (*rect).left -= border;
-    (*rect).top -= border + caption;
-    (*rect).right += border;
-    (*rect).bottom += border;
+    // Fenêtre enfant : Winlux dessine sa bordure à l'intérieur, et
+    // GetClientRect en rend toute la surface. Le rectangle ne change donc
+    // pas : un programme qui recompose la taille par GetClientRect +
+    // AdjustWindowRectEx (ResizeMoveCtrl de Rufus) garde la même taille,
+    // au lieu de grandir de 16 × 47 pixels à chaque déplacement (#621).
     1
 }
 
@@ -4286,7 +4392,7 @@ fn draw_text_impl(hdc: usize, text: &str, rect: &mut Rect, format: u32) -> i32 {
 }
 
 pub extern "win64" fn get_window_dc(hwnd: usize) -> usize {
-    if hwnd == 0 {
+    if hwnd == 0 || hwnd == gui::DESKTOP_HWND {
         return gui::create_screen_dc();
     }
     gui::create_dc(hwnd)
@@ -5693,7 +5799,7 @@ pub unsafe extern "win64" fn unregister_class_w(name: *const u16, instance: usiz
 }
 
 pub extern "win64" fn get_dc_ex(hwnd: usize, _rgn: usize, _flags: u32) -> usize {
-    if hwnd == 0 {
+    if hwnd == 0 || hwnd == gui::DESKTOP_HWND {
         return gui::create_screen_dc();
     }
     gui::create_dc(hwnd)
@@ -6099,6 +6205,7 @@ fn frame_kind(style: u32, ex_style: u32) -> Option<u8> {
     match popup_decorations(style) {
         Some(0) => None,
         Some(_) => Some(gui::FRAME_BORDER),
+
         // Palette fixe : la vraie fenêtre perd sa poignée, comme FRAME_FIXED.
         None if captioned_tool_window(style, ex_style) && fixed_size_frame(style) => {
             Some(gui::FRAME_TOOL_FIXED)
@@ -6194,6 +6301,22 @@ mod tests {
         assert_eq!(caption_buttons(0x40CF_0000), None);
     }
 
+    /// La relève des messages laisse une trace datée pour winlux-close-watch.
+    #[test]
+    fn releve_des_messages_datee() {
+        let Some(path) = pump_path(std::process::id()) else {
+            return; // pas de session : rien n'est écrit
+        };
+        note_pump();
+        let age = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .expect("fichier de relève absent");
+        assert!(age.as_secs() < 3, "{age:?}");
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// #3011 : une boîte de message ou un dialogue fixe n'est pas
     /// redimensionnable ; une fenêtre principale, une fenêtre avec Agrandir,
     /// une fenêtre sans barre de titre ou un enfant gardent leur cadre.
@@ -6230,6 +6353,8 @@ mod tests {
         assert_eq!(frame_kind(0x00C9_0000, 0), Some(gui::FRAME_NORMAL));
         // Palette flottante : reste une fenêtre outil.
         assert_eq!(frame_kind(0x02CC_0000, 0x0001_0180), Some(gui::FRAME_TOOL));
+        // Palette sans WS_THICKFRAME (palette_suite) : outil, sans poignée (#2984).
+
         // Palette sans WS_THICKFRAME (palette_suite « outil ») : pas de poignée.
         assert_eq!(
             frame_kind(0x00C8_0000, 0x0000_0080),
@@ -6287,6 +6412,35 @@ mod tests {
         }
     }
     use super::*;
+
+    /// #608 : le Bureau a pour rectangle l'écran principal.
+    #[test]
+    fn rectangle_du_bureau() {
+        let mut r = Rect {
+            left: -1,
+            top: -1,
+            right: -1,
+            bottom: -1,
+        };
+        unsafe {
+            assert_eq!(get_window_rect(get_desktop_window(), &mut r), 1);
+        }
+        assert_eq!(r.right - r.left, get_system_metrics(0));
+        assert_eq!(r.bottom - r.top, get_system_metrics(1));
+        let mut c = Rect {
+            left: -1,
+            top: -1,
+            right: -1,
+            bottom: -1,
+        };
+        unsafe {
+            assert_eq!(get_client_rect(get_desktop_window(), &mut c), 1);
+        }
+        assert_eq!(
+            (c.left, c.top, c.right, c.bottom),
+            (0, 0, get_system_metrics(0), get_system_metrics(1))
+        );
+    }
 
     /// GetWindowPlacement : 44 octets, showCmd selon l'état, rectangle courant.
     #[test]
@@ -6409,6 +6563,9 @@ mod tests {
     #[test]
     fn taille_des_cases_a_cocher() {
         assert_eq!(get_system_metrics(71), 15);
+        // #631 : mesures des menus non nulles.
+        assert_eq!(get_system_metrics(15), crate::dlls::menus::BAR_HEIGHT);
+        assert_eq!((get_system_metrics(54), get_system_metrics(55)), (19, 19));
         assert_eq!(get_system_metrics(72), 15);
     }
 
@@ -6485,9 +6642,13 @@ mod tests {
         assert_eq!(r, Rect::from_size(0, 0, 884, 513));
         unsafe { adjust_window_rect_ex(&mut r, 0x00CF_0000, 1, 0) };
         assert_eq!(r.top, -crate::dlls::menus::BAR_HEIGHT);
-        let mut c = Rect::from_size(0, 0, 10, 10);
-        unsafe { adjust_window_rect_ex(&mut c, 0x4080_0000, 0, 0) }; // enfant WS_BORDER
-        assert!(c.left < 0);
+        // #621 : enfant à bordure ou à barre de titre, rectangle inchangé,
+        // comme l'écart entre ses GetWindowRect et GetClientRect.
+        for style in [0x4080_0000, 0x40C0_0000, 0x5000_0000] {
+            let mut c = Rect::from_size(0, 0, 10, 10);
+            unsafe { adjust_window_rect_ex(&mut c, style, 0, 0x200) };
+            assert_eq!(c, Rect::from_size(0, 0, 10, 10), "{style:#x}");
+        }
     }
 
     #[test]
@@ -8646,6 +8807,26 @@ mod tests_messages {
             // processus.
             assert_ne!(get_window(gui::DESKTOP_HWND, 5), 0);
             assert_ne!(get_top_window(0), 0);
+            // Les tests voisins créent et détruisent leurs fenêtres pendant
+            // la marche : GetWindow(GW_HWNDNEXT) sur une fenêtre détruite
+            // rend NULL, comme sous Windows (Learn, GetWindow, Remarques), et
+            // la marche s'arrête avant `top`. On la recommence, avec un
+            // plafond (#3135).
+            let mut walked = Vec::new();
+            for _ in 0..200 {
+                let mut h = get_window(top, 0);
+                walked.clear();
+                while h != 0 && walked.len() < 10_000 {
+                    walked.push(h);
+                    h = get_window(h, 2);
+                }
+                if walked.contains(&top) {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            assert!(walked.contains(&top), "{walked:x?}");
+
             // GW_HWNDFIRST et GW_HWNDLAST ne répondent que pour une fenêtre
             // de la fratrie : l'autre processus en fait partie. Pas de
             // parcours GW_HWNDNEXT de toute la liste : les tests parallèles
@@ -8976,5 +9157,27 @@ mod tests_winforms {
         assert_eq!(lock_set_foreground_window(1), 1);
         assert_eq!(lock_set_foreground_window(2), 1);
         assert_eq!(lock_set_foreground_window(7), 0);
+    }
+}
+
+#[cfg(test)]
+mod desktop_dc_tests {
+    use super::*;
+
+    /// GetDC(GetDesktopWindow()) : un DC d'écran, comme GetDC(NULL)
+    /// (MFC CWindowDC sur le bureau, démarrage de WinMerge 2.16).
+    #[test]
+    fn dc_du_bureau() {
+        let desktop = get_desktop_window();
+        for hdc in [
+            get_dc(desktop),
+            get_window_dc(desktop),
+            get_dc_ex(desktop, 0, 0),
+        ] {
+            assert_ne!(hdc, 0);
+            assert_eq!(unsafe { release_dc(desktop, hdc) }, 1);
+        }
+        // Une poignée inconnue reste refusée.
+        assert_eq!(get_dc(0x7777_0000), 0);
     }
 }
