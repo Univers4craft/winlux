@@ -515,7 +515,7 @@ KEYBOARDS = [
     ("br", "QWERTY — Portugais (Brésil)"),
     ("ch", "QWERTZ — Suisse"),
     ("be", "AZERTY — Belge"),
-    ("ca", "QWERTY — Canadien multilingue"),
+    ("ca", "QWERTY — Français (Canada)"),
 ]
 
 PART_COLORS = {
@@ -646,7 +646,7 @@ TRANSLATIONS = {
         "progress_extracting": "Extraction de l'ISO...",
         "progress_copying": "Copie du système (peut prendre plusieurs minutes)...",
         "progress_kernel": "Installation du noyau et initramfs...",
-        "progress_grub": "Configuration du bootloader GRUB...",
+        "progress_grub": "Configuration du chargeur de démarrage GRUB...",
         "progress_account": "Configuration du compte utilisateur...",
         "progress_firstboot": "Configuration du premier démarrage...",
         "progress_sync": "Synchronisation et démontage...",
@@ -1760,7 +1760,7 @@ EXTRA_TRANSLATIONS = {
         "keyboard_name_br": "QWERTY — Portugais (Brésil)",
         "keyboard_name_ch": "QWERTZ — Suisse",
         "keyboard_name_be": "AZERTY — Belge",
-        "keyboard_name_ca": "QWERTY — Canadien multilingue",
+        "keyboard_name_ca": "QWERTY — Français (Canada)",
         "keyboard_test_placeholder": "Tapez ici pour tester...",
         "language_keyboard": "Clavier : {kb}",
         "disk_unknown": "Disque inconnu",
@@ -1878,7 +1878,7 @@ EXTRA_TRANSLATIONS = {
         "keyboard_name_br": "QWERTY — Portuguese (Brazil)",
         "keyboard_name_ch": "QWERTZ — Swiss",
         "keyboard_name_be": "AZERTY — Belgian",
-        "keyboard_name_ca": "QWERTY — Canadian Multilingual",
+        "keyboard_name_ca": "QWERTY — French (Canada)",
         "keyboard_test_placeholder": "Type here to test...",
         "language_keyboard": "Keyboard: {kb}",
         "disk_unknown": "Unknown disk",
@@ -1996,7 +1996,7 @@ EXTRA_TRANSLATIONS = {
         "keyboard_name_br": "QWERTY — Portugiesisch (Brasilien)",
         "keyboard_name_ch": "QWERTZ — Schweiz",
         "keyboard_name_be": "AZERTY — Belgisch",
-        "keyboard_name_ca": "QWERTY — Kanadisch (mehrsprachig)",
+        "keyboard_name_ca": "QWERTY — Französisch (Kanada)",
         "keyboard_test_placeholder": "Hier tippen zum Testen...",
         "language_keyboard": "Tastatur: {kb}",
         "disk_unknown": "Unbekannter Datenträger",
@@ -2114,7 +2114,7 @@ EXTRA_TRANSLATIONS = {
         "keyboard_name_br": "QWERTY — Portugués (Brasil)",
         "keyboard_name_ch": "QWERTZ — Suizo",
         "keyboard_name_be": "AZERTY — Belga",
-        "keyboard_name_ca": "QWERTY — Canadiense multilingüe",
+        "keyboard_name_ca": "QWERTY — Francés (Canadá)",
         "keyboard_test_placeholder": "Escriba aquí para probar...",
         "language_keyboard": "Teclado: {kb}",
         "disk_unknown": "Disco desconocido",
@@ -2232,7 +2232,7 @@ EXTRA_TRANSLATIONS = {
         "keyboard_name_br": "QWERTY — Portoghese (Brasile)",
         "keyboard_name_ch": "QWERTZ — Svizzero",
         "keyboard_name_be": "AZERTY — Belga",
-        "keyboard_name_ca": "QWERTY — Canadese multilingue",
+        "keyboard_name_ca": "QWERTY — Francese (Canada)",
         "keyboard_test_placeholder": "Digita qui per provare...",
         "language_keyboard": "Tastiera: {kb}",
         "disk_unknown": "Disco sconosciuto",
@@ -2350,7 +2350,7 @@ EXTRA_TRANSLATIONS = {
         "keyboard_name_br": "QWERTY — Português (Brasil)",
         "keyboard_name_ch": "QWERTZ — Suíço",
         "keyboard_name_be": "AZERTY — Belga",
-        "keyboard_name_ca": "QWERTY — Canadense multilíngue",
+        "keyboard_name_ca": "QWERTY — Francês (Canadá)",
         "keyboard_test_placeholder": "Digite aqui para testar...",
         "language_keyboard": "Teclado: {kb}",
         "disk_unknown": "Disco desconhecido",
@@ -3750,6 +3750,28 @@ TIMEZONE_BY_LANGUAGE = {"fr": "Europe/Paris", "de": "Europe/Berlin", "es": "Euro
 ZONEINFO = "/usr/share/zoneinfo"
 
 
+def apply_live_timezone(zone, live_root="/run/winlux/live/lower", etc="/etc",
+                        zoneinfo="/usr/share/zoneinfo"):
+    """Live session: the clock follows the time zone picked in the installer (#1220)."""
+    path = os.path.join(zoneinfo, zone or "")
+    if not zone or not os.path.isdir(live_root) or not os.path.isfile(path):
+        return False
+    try:
+        tmp = os.path.join(etc, ".localtime.winlux")
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        os.symlink(path, tmp)
+        os.replace(tmp, os.path.join(etc, "localtime"))
+        with open(os.path.join(etc, "timezone"), "w") as f:
+            f.write(zone + "\n")
+    except OSError as error:
+        print("Fuseau de la session live non appliqué :", error, file=sys.stderr)
+        return False
+    os.environ["TZ"] = zone
+    time.tzset()
+    return True
+
+
 def default_timezone(language):
     """Fuseau proposé d'après la langue choisie (fr_FR → Europe/Paris)."""
     language = (language or "").split(".")[0]
@@ -4851,6 +4873,7 @@ class InstallerApp(Gtk.Application):
     def apply_time_choice(self):
         """En quittant la page Réseau : fuseau retenu, heure saisie appliquée."""
         self.config["timezone"] = self.tz_combo.get_active_id() or default_timezone(self.config.get("language"))
+        apply_live_timezone(self.config["timezone"])
         if self.time_manual.get_active():
             values = {key: int(button.get_value()) for key, button in self.time_spins.items()}
             try:
@@ -6066,7 +6089,7 @@ class InstallerApp(Gtk.Application):
         lines.append(f"{tr('summary_browser')} : {browser or tr('summary_browser_none')}")
         stores = [name for ident, name, _ in store_catalog_choices() if ident in self.config.get("store_catalogs", [])]
         lines.append(f"{tr('summary_store')} : {', '.join(stores) or tr('summary_store_none')}")
-        if (browser or stores) and not has_default_route():
+        if (browser or stores or self.config["install_apps"]) and not has_default_route():
             # Pas une erreur : l'init les installe au premier démarrage connecté.
             lines.append(tr("summary_offline_later"))
         # Seulement une mesure complète : une note partielle (page passée trop
@@ -6598,10 +6621,14 @@ class InstallerApp(Gtk.Application):
                 "bios": False, "own_esp": False}
 
     def format_layout(self, layout):
+        # No discard while formatting: on an SD card, some eMMC and USB disks,
+        # erasing every block first takes far longer than mkfs's own limit
+        # (QEMU SD card: 0 of 8 million blocks after 5 minutes). The installed
+        # system does not trim either for now (no fstrim timer, #1219).
         if layout["format_esp"]:
             subprocess.run(["mkfs.fat", "-F32", "-n", "EFI", layout["esp"]], check=True, timeout=60)
         if layout["boot"]:
-            subprocess.run(["mkfs.ext4", "-F", "-L", "WINLUX_BOOT", layout["boot"]], check=True, timeout=120)
+            subprocess.run(["mkfs.ext4", "-F", "-E", "nodiscard", "-L", "WINLUX_BOOT", layout["boot"]], check=True, timeout=120)
         layout["root_fs"] = layout["root"]
         if self.config["luks_enabled"]:
             self.set_progress(0.14, tr("progress_luks_setup"))
@@ -6620,7 +6647,7 @@ class InstallerApp(Gtk.Application):
                 os.unlink(keyfile)
             self._luks_open = True
             layout["root_fs"] = f"/dev/mapper/{LUKS_NAME}"
-        subprocess.run(["mkfs.ext4", "-F", "-L", "WINLUX_ROOT", layout["root_fs"]], check=True, timeout=600)
+        subprocess.run(["mkfs.ext4", "-F", "-E", "nodiscard", "-L", "WINLUX_ROOT", layout["root_fs"]], check=True, timeout=600)
 
     def mount_target(self, layout, target):
         subprocess.run(["mount", layout["root_fs"], target], check=True, timeout=30)
@@ -6902,8 +6929,10 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
         uid = 1000
         gid = 1000
         passwd_line = f"{username}:x:{uid}:{gid}:{fullname}:/home/{username}:/bin/bash\n"
-        groups_to_join = ["sudo", "audio", "video", "plugdev", "netdev", "bluetooth",
-                          "input", "dialout", "cdrom", "floppy"]
+        # Pas de groupe input (#230), ni audio ni video (#336) : le siège
+        # (winlux-seat) s'en charge.
+        groups_to_join = ["sudo", "plugdev", "netdev", "bluetooth",
+                          "dialout", "cdrom", "floppy"]
         # Comptes écrits par fichier temporaire + fsync + rename, avec leur
         # copie de sauvegarde (passwd-…) : une coupure juste après
         # l'installation laissait des octets nuls à la place du compte.
@@ -7052,10 +7081,12 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
                 if os.path.lexists(localtime):
                     os.remove(localtime)
                 os.symlink(f"/usr/share/zoneinfo/{timezone}", localtime)
-        if self.config.get("packages"):
-            # Installés par l'init du système au premier démarrage avec réseau.
+        first_boot = winlux_profiles.first_boot_packages(self.config.get("packages", []), profile)
+        if first_boot:
+            # Installés par l'init du système au premier démarrage avec réseau :
+            # ceux du fichier de réponse et les applications du profil (#1441).
             with open(f"{etc}/first-boot-packages", "w") as f:
-                f.write("\n".join(self.config["packages"]) + "\n")
+                f.write("\n".join(first_boot) + "\n")
         if self.config.get("browser") in dict(BROWSER_CHOICES):
             # Téléchargé chez l'éditeur et installé par l'init au premier
             # démarrage avec réseau (winlux-browsers --default), jamais fourni.
