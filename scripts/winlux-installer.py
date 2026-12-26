@@ -5505,7 +5505,7 @@ class InstallerApp(Gtk.Application):
         lines.append(f"{tr('summary_browser')} : {browser or tr('summary_browser_none')}")
         stores = [name for ident, name, _ in store_catalog_choices() if ident in self.config.get("store_catalogs", [])]
         lines.append(f"{tr('summary_store')} : {', '.join(stores) or tr('summary_store_none')}")
-        if (browser or stores) and not has_default_route():
+        if (browser or stores or self.config["install_apps"]) and not has_default_route():
             # Pas une erreur : l'init les installe au premier démarrage connecté.
             lines.append(tr("summary_offline_later"))
         # Seulement une mesure complète : une note partielle (page passée trop
@@ -6432,10 +6432,12 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
                 if os.path.lexists(localtime):
                     os.remove(localtime)
                 os.symlink(f"/usr/share/zoneinfo/{timezone}", localtime)
-        if self.config.get("packages"):
-            # Installés par l'init du système au premier démarrage avec réseau.
+        first_boot = winlux_profiles.first_boot_packages(self.config.get("packages", []), profile)
+        if first_boot:
+            # Installés par l'init du système au premier démarrage avec réseau :
+            # ceux du fichier de réponse et les applications du profil (#1441).
             with open(f"{etc}/first-boot-packages", "w") as f:
-                f.write("\n".join(self.config["packages"]) + "\n")
+                f.write("\n".join(first_boot) + "\n")
         if self.config.get("browser") in dict(BROWSER_CHOICES):
             # Téléchargé chez l'éditeur et installé par l'init au premier
             # démarrage avec réseau (winlux-browsers --default), jamais fourni.
