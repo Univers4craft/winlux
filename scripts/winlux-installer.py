@@ -492,6 +492,14 @@ entry.input-field, combobox button {
     background-color: @bg_surface;
     color: @fg_primary;
 }
+entry.input-field:disabled {
+    background-color: alpha(@bg_surface, 0.35);
+    color: alpha(@fg_secondary, 0.5);
+    border-color: alpha(@fg_secondary, 0.3);
+}
+label.input-label:disabled {
+    color: alpha(@fg_secondary, 0.5);
+}
 """
 
 LANGUAGES = [
@@ -586,6 +594,11 @@ TRANSLATIONS = {
         "field_password": "Mot de passe :",
         "field_password_confirm": "Confirmer le mot de passe :",
         "autologin": "Connexion automatique (sans mot de passe au démarrage)",
+        "field_admin_password": "Mot de passe administrateur :",
+        "field_admin_password_confirm": "Confirmer le mot de passe administrateur :",
+        "admin_password_hint": "Sans mot de passe de connexion, votre compte est un compte standard. Ce mot de passe administrateur sera demandé pour installer des logiciels ou modifier le système.",
+        "summary_admin": "Administrateur",
+        "summary_admin_separate": "mot de passe distinct, compte standard",
         "crash_reports": "Envoyer automatiquement les rapports de plantage anonymisés aux développeurs de Winlux (modifiable dans Paramètres)",
         "password_mismatch": "Les mots de passe ne correspondent pas.",
         "username_invalid": "Nom d'utilisateur : minuscules, chiffres, - ou _ uniquement.",
@@ -781,6 +794,11 @@ TRANSLATIONS = {
         "field_password": "Password:",
         "field_password_confirm": "Confirm password:",
         "autologin": "Automatic login (no password at startup)",
+        "field_admin_password": "Administrator password:",
+        "field_admin_password_confirm": "Confirm administrator password:",
+        "admin_password_hint": "Without a sign-in password, your account is a standard account. This administrator password will be asked to install software or change system settings.",
+        "summary_admin": "Administrator",
+        "summary_admin_separate": "separate password, standard account",
         "crash_reports": "Automatically send anonymised crash reports to the Winlux developers (can be changed in Settings)",
         "password_mismatch": "Passwords do not match.",
         "username_invalid": "Username: lowercase letters, digits, - or _ only.",
@@ -976,6 +994,11 @@ TRANSLATIONS = {
         "field_password": "Passwort:",
         "field_password_confirm": "Passwort bestätigen:",
         "autologin": "Automatische Anmeldung (kein Passwort beim Start)",
+        "field_admin_password": "Administratorpasswort:",
+        "field_admin_password_confirm": "Administratorpasswort bestätigen:",
+        "admin_password_hint": "Ohne Anmeldepasswort ist Ihr Konto ein Standardkonto. Dieses Administratorpasswort wird zum Installieren von Software und für Systemänderungen abgefragt.",
+        "summary_admin": "Administrator",
+        "summary_admin_separate": "eigenes Passwort, Standardkonto",
         "crash_reports": "Anonymisierte Absturzberichte automatisch an die Winlux-Entwickler senden (in den Einstellungen änderbar)",
         "password_mismatch": "Passwörter stimmen nicht überein.",
         "username_invalid": "Benutzername: nur Kleinbuchstaben, Ziffern, - oder _.",
@@ -1171,6 +1194,11 @@ TRANSLATIONS = {
         "field_password": "Contraseña:",
         "field_password_confirm": "Confirmar contraseña:",
         "autologin": "Inicio de sesión automático (sin contraseña al arrancar)",
+        "field_admin_password": "Contraseña de administrador:",
+        "field_admin_password_confirm": "Confirmar contraseña de administrador:",
+        "admin_password_hint": "Sin contraseña de inicio de sesión, su cuenta es estándar. Esta contraseña de administrador se pedirá para instalar programas o cambiar el sistema.",
+        "summary_admin": "Administrador",
+        "summary_admin_separate": "contraseña aparte, cuenta estándar",
         "crash_reports": "Enviar automáticamente informes de bloqueo anónimos a los desarrolladores de Winlux (modificable en Configuración)",
         "password_mismatch": "Las contraseñas no coinciden.",
         "username_invalid": "Nombre de usuario: solo minúsculas, dígitos, - o _.",
@@ -1366,6 +1394,11 @@ TRANSLATIONS = {
         "field_password": "Password:",
         "field_password_confirm": "Conferma password:",
         "autologin": "Accesso automatico (senza password all'avvio)",
+        "field_admin_password": "Password amministratore:",
+        "field_admin_password_confirm": "Conferma password amministratore:",
+        "admin_password_hint": "Senza password di accesso, il tuo account è standard. Questa password amministratore verrà chiesta per installare programmi o modificare il sistema.",
+        "summary_admin": "Amministratore",
+        "summary_admin_separate": "password separata, account standard",
         "crash_reports": "Invia automaticamente rapporti anonimi sugli arresti anomali agli sviluppatori di Winlux (modificabile nelle Impostazioni)",
         "password_mismatch": "Le password non corrispondono.",
         "username_invalid": "Nome utente: solo lettere minuscole, cifre, - o _.",
@@ -1561,6 +1594,11 @@ TRANSLATIONS = {
         "field_password": "Senha:",
         "field_password_confirm": "Confirmar senha:",
         "autologin": "Login automático (sem senha na inicialização)",
+        "field_admin_password": "Senha de administrador:",
+        "field_admin_password_confirm": "Confirmar senha de administrador:",
+        "admin_password_hint": "Sem senha de login, sua conta é padrão. Esta senha de administrador será pedida para instalar programas ou alterar o sistema.",
+        "summary_admin": "Administrador",
+        "summary_admin_separate": "senha separada, conta padrão",
         "crash_reports": "Enviar automaticamente relatórios de falha anônimos aos desenvolvedores do Winlux (alterável nas Configurações)",
         "password_mismatch": "As senhas não coincidem.",
         "username_invalid": "Nome de usuário: apenas letras minúsculas, dígitos, - ou _.",
@@ -3398,6 +3436,7 @@ class InstallerApp(Gtk.Application):
             "fullname": "",
             "password": "",
             "autologin": False,
+            "admin_password": "",
             # Envoi automatique des plantages (#438) : proposé coché.
             "crash_reports": True,
             "password_hash": "",
@@ -3859,8 +3898,16 @@ class InstallerApp(Gtk.Application):
             else:
                 ok = True
         elif key == "account":
+            # Connexion automatique : pas de mot de passe de connexion, mais un
+            # mot de passe administrateur obligatoire (#1200). Sinon, mot de
+            # passe du compte. Toujours non vide et identique à sa confirmation.
+            entries = getattr(self, "account_entries", {})
+            key = "admin_password" if self.config.get("autologin") else "password"
+            value = self.config.get(key, "")
+            confirm = entries[key + "_confirm"].get_text() if key + "_confirm" in entries else value
+            password_ok = len(value) >= 1 and value == confirm
             ok = (len(self.config["username"]) >= 2
-                  and len(self.config["password"]) >= 1
+                  and password_ok
                   and re.match(r'^[a-z_][a-z0-9_-]*$', self.config["username"]) is not None)
         elif key == "migration":
             ok = self.migration.ready()
@@ -5358,12 +5405,20 @@ class InstallerApp(Gtk.Application):
             (tr("field_password"), "password", "", True),
             (tr("field_password_confirm"), "password_confirm", "", True),
         ]
+        # Mot de passe administrateur (#1200) : affiché seulement avec la
+        # connexion automatique, qui laisse le compte sans mot de passe.
+        admin_fields = [
+            (tr("field_admin_password"), "admin_password", "", True),
+            (tr("field_admin_password_confirm"), "admin_password_confirm", "", True),
+        ]
         self.account_entries = {}
+        self.account_labels = {}
         self.account_error = Gtk.Label(label="", xalign=0)
         for i, (label_text, key, placeholder, is_password) in enumerate(fields):
             lbl = Gtk.Label(label=label_text, xalign=1)
             lbl.get_style_context().add_class("input-label")
             grid.attach(lbl, 0, i, 1, 1)
+            self.account_labels[key] = lbl
             entry = Gtk.Entry()
             entry.get_style_context().add_class("input-field")
             entry.set_placeholder_text(placeholder)
@@ -5377,15 +5432,46 @@ class InstallerApp(Gtk.Application):
             grid.attach(entry, 1, i, 1, 1)
             self.account_entries[key] = entry
         box.pack_start(grid, False, False, 0)
+        self.admin_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.admin_box.set_no_show_all(True)
+        admin_hint = Gtk.Label(label=tr("admin_password_hint"), xalign=0)
+        admin_hint.get_style_context().add_class("page-subtitle")
+        admin_hint.set_line_wrap(True)
+        admin_hint.set_margin_top(8)
+        admin_hint.show()
+        self.admin_box.pack_start(admin_hint, False, False, 0)
+        admin_grid = Gtk.Grid(column_spacing=16, row_spacing=12)
+        for i, (label_text, key, placeholder, _secret) in enumerate(admin_fields):
+            lbl = Gtk.Label(label=label_text, xalign=1)
+            lbl.get_style_context().add_class("input-label")
+            admin_grid.attach(lbl, 0, i, 1, 1)
+            self.account_labels[key] = lbl
+            entry = Gtk.Entry()
+            entry.get_style_context().add_class("input-field")
+            entry.set_hexpand(True)
+            entry.set_visibility(False)
+            entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+            entry.connect("changed", self.on_account_changed, key)
+            admin_grid.attach(entry, 1, i, 1, 1)
+            self.account_entries[key] = entry
+        admin_grid.show_all()
+        self.admin_box.pack_start(admin_grid, False, False, 0)
+        # Les libellés des deux grilles gardent la même largeur.
+        widths = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        for lbl in self.account_labels.values():
+            widths.add_widget(lbl)
+        self.account_label_widths = widths
         self.account_error.get_style_context().add_class("warning-text")
         self.account_error.set_margin_top(8)
         box.pack_start(self.account_error, False, False, 0)
         autologin = Gtk.CheckButton(label=tr("autologin"))
         # Mot de passe demandé par défaut, comme sous Windows (#2134).
         autologin.set_active(False)
-        autologin.connect("toggled", lambda b: self.config.update({"autologin": b.get_active()}))
+        autologin.connect("toggled", self.on_autologin_toggled)
+        self.autologin_check = autologin
         autologin.set_margin_top(8)
         box.pack_start(autologin, False, False, 0)
+        box.pack_start(self.admin_box, False, False, 0)
         crash_reports = Gtk.CheckButton(label=tr("crash_reports"))
         crash_reports.set_active(bool(self.config.get("crash_reports", True)))
         crash_reports.get_child().set_line_wrap(True)
@@ -5393,13 +5479,62 @@ class InstallerApp(Gtk.Application):
         box.pack_start(crash_reports, False, False, 0)
         self.pages.add_named(box, page_name("account"))
 
-    def on_account_changed(self, entry, key):
-        if key == "password_confirm":
-            pass
+    def on_autologin_toggled(self, button):
+        """Connexion automatique : le mot de passe ne sert plus au démarrage.
+        Les deux champs sont vidés, grisés et sortis de la validation ; ils
+        redeviennent actifs si la case est décochée."""
+        active = button.get_active()
+        self.config["autologin"] = active
+        for key in ("password", "password_confirm"):
+            entry = self.account_entries.get(key)
+            if entry is None:
+                continue
+            if active:
+                entry.set_text("")
+            entry.set_sensitive(not active)
+            label = self.account_labels.get(key)
+            if label is not None:
+                label.set_sensitive(not active)
+        if active:
+            self.config["password"] = ""
         else:
+            # Plus de compte sans mot de passe : le compte redevient
+            # administrateur avec son propre mot de passe.
+            for key in ("admin_password", "admin_password_confirm"):
+                if key in self.account_entries:
+                    self.account_entries[key].set_text("")
+            self.config["admin_password"] = ""
+        if hasattr(self, "admin_box"):
+            self.admin_box.set_visible(active)
+            if active:
+                GLib.idle_add(self.reveal_admin_box)
+        self.on_account_changed(None, "autologin")
+
+    def reveal_admin_box(self):
+        """Fait défiler la page jusqu'au mot de passe administrateur tout juste
+        affiché (sur 768 lignes, sa confirmation passe sous les boutons)."""
+        scroll = self.admin_box.get_ancestor(Gtk.ScrolledWindow)
+        if scroll is not None and self.admin_box.get_mapped():
+            child = scroll.get_child()
+            pos = self.admin_box.translate_coordinates(child, 0, 0) if child is not None else None
+            if pos is not None:
+                adj = scroll.get_vadjustment()
+                bottom = pos[1] + self.admin_box.get_allocated_height()
+                if bottom > adj.get_value() + adj.get_page_size():
+                    adj.set_value(min(bottom - adj.get_page_size(), adj.get_upper() - adj.get_page_size()))
+        entry = self.account_entries.get("admin_password")
+        if entry is not None and not entry.get_text():
+            entry.grab_focus()
+        return False
+
+    def on_account_changed(self, entry, key):
+        if entry is not None and key not in ("password_confirm", "admin_password_confirm"):
             self.config[key] = entry.get_text()
         pw = self.account_entries.get("password")
         pw_confirm = self.account_entries.get("password_confirm")
+        if self.config.get("autologin"):
+            pw = self.account_entries.get("admin_password")
+            pw_confirm = self.account_entries.get("admin_password_confirm")
         if pw and pw_confirm and pw.get_text() and pw_confirm.get_text():
             if pw.get_text() != pw_confirm.get_text():
                 self.account_error.set_text(tr("password_mismatch"))
@@ -5478,6 +5613,7 @@ class InstallerApp(Gtk.Application):
             f"{tr('summary_hostname')} : {self.config['hostname']}",
             f"{tr('summary_user')} : {self.config['fullname']} ({self.config['username']})",
             f"{tr('summary_autologin')} : {tr('summary_yes') if self.config['autologin'] else tr('summary_no')}",
+            *([f"{tr('summary_admin')} : {tr('summary_admin_separate')}"] if self.config.get("admin_password") else []),
         ]
         if self.wifi_connected_ssid:
             net = tr("summary_network_wifi", ssid=self.wifi_connected_ssid)
@@ -6284,6 +6420,14 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
         # (winlux-seat) s'en charge.
         groups_to_join = ["sudo", "plugdev", "netdev", "bluetooth",
                           "dialout", "cdrom", "floppy"]
+        # Connexion automatique sans mot de passe (#1200) : compte standard,
+        # l'administration passe par root et son mot de passe à part. Un
+        # compte administrateur sans mot de passe laisserait tout programme
+        # lancé par lui devenir root sans rien demander.
+        admin_password = self.config.get("admin_password") or ""
+        standard = bool(self.config.get("autologin")) and not password and not self.config.get("password_hash")
+        if standard:
+            groups_to_join.remove("sudo")
         # Comptes écrits par fichier temporaire + fsync + rename, avec leur
         # copie de sauvegarde (passwd-…) : une coupure juste après
         # l'installation laissait des octets nuls à la place du compte.
@@ -6311,6 +6455,9 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
                 group_lines[index] = ":".join(parts)
             elif parts[0] == username:
                 user_group_found = True
+            if standard and len(parts) >= 4 and parts[0] in ("sudo", "wheel", "admin"):
+                parts[3] = ",".join(m for m in parts[3].split(",") if m and m != username)
+                group_lines[index] = ":".join(parts)
         if not user_group_found:
             group_lines.append(f"{username}:x:{gid}:")
         hashed = self.config.get("password_hash") or ""
@@ -6324,10 +6471,30 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
                 hashed = "!"
         write_account_file(passwd_path, passwd_lines, 0o644)
         write_account_file(group_path, group_lines, 0o644)
-        if hashed:
+        # Connexion automatique sans mot de passe : champ vide dans
+        # /etc/shadow (compte sans mot de passe, accepté par le verrou et le
+        # relais root avec une saisie vide). Sans ligne, le compte restait
+        # impossible à déverrouiller.
+        if hashed or self.config.get("autologin"):
             shadow_lines = read_lines(shadow_path) or ["root:!:19000:0:99999:7:::"]
             shadow_lines = [line for line in shadow_lines if line.split(":")[0] != username]
             shadow_lines.append(f"{username}:{hashed}:19000:0:99999:7:::")
+            if standard:
+                root_hash = "!"
+                if admin_password:
+                    try:
+                        root_hash = subprocess.run(
+                            ["openssl", "passwd", "-6", "-stdin"], input=admin_password + "\n",
+                            capture_output=True, text=True, timeout=10, check=True
+                        ).stdout.strip() or "!"
+                    except Exception:
+                        root_hash = "!"
+                shadow_lines = [line for line in shadow_lines if line.split(":")[0] != "root"]
+                shadow_lines.insert(0, f"root:{root_hash}:19000:0:99999:7:::")
+                # « su » garde son sens habituel avec ce mot de passe root.
+                os.makedirs(f"{etc}/winlux", exist_ok=True)
+                if root_hash != "!":
+                    open(f"{etc}/winlux/root-enabled", "w").close()
             write_account_file(shadow_path, shadow_lines, 0o640)
         gshadow_path = f"{etc}/gshadow"
         if os.path.exists(gshadow_path):
@@ -6339,7 +6506,13 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
                   "Téléchargements", "Images", "Musique", "Vidéos"]:
             os.makedirs(f"{home}/{d}", exist_ok=True)
         subprocess.run(["chown", "-R", f"{uid}:{gid}", home], timeout=30)
-        if os.path.exists(f"{root_path}/etc/sudoers.d"):
+        if standard:
+            # Compte standard : aucune règle sudo (y compris une ancienne).
+            try:
+                os.remove(f"{root_path}/etc/sudoers.d/{username}")
+            except OSError:
+                pass
+        elif os.path.exists(f"{root_path}/etc/sudoers.d"):
             sudoers_file = f"{root_path}/etc/sudoers.d/{username}"
             with open(sudoers_file, "w") as f:
                 f.write(f"{username} ALL=(ALL:ALL) ALL\n")
