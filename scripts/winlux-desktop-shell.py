@@ -66,6 +66,7 @@ CELL = (100, 112)    # case de la grille : largeur, hauteur
 MARGIN = 10          # marge de la grille dans la zone de travail
 SYSTEM_DEFAULTS = {"trash": True, "filesystem": False, "home": False, "removable": False}
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".tif", ".tiff", ".ico"}
+SANDBOX_TYPES = {".exe", ".msi"}
 ARCHIVES = (".zip", ".7z", ".rar", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".tbz2", ".txz", ".cab", ".iso")
 THUMB_MAX = 40 * 1024 * 1024
 LAUNCHER_MAX = 1024 * 1024    # un lanceur plus gros n'est pas lu
@@ -100,6 +101,7 @@ TEXTS = {
     "Supprimer": ("Delete", "Eliminar", "Löschen"),
     "Propriétés": ("Properties", "Propiedades", "Eigenschaften"),
     "Extraire tout…": ("Extract all…", "Extraer todo…", "Alle extrahieren…"),
+    "Ouvrir dans un bac à sable": ("Open in a sandbox", "Abrir en un espacio aislado", "In einer Sandbox öffnen"),
     "Copier le texte de l’image": ("Copy text from image", "Copiar el texto de la imagen", "Text aus Bild kopieren"),
     "Renommer plusieurs fichiers…": ("Rename several files…", "Cambiar el nombre de varios archivos…",
                                      "Mehrere Dateien umbenennen…"),
@@ -1661,6 +1663,9 @@ class DesktopShell:
             add(_t("Ouvrir avec…"), lambda: spawn(program("winlux-open-with") + [str(first.path)]))
         if len(entries) == 1 and first.kind == "file" and first.path.name.lower().endswith(ARCHIVES) and program("winlux-shell-app"):
             add(_t("Extraire tout…"), lambda: spawn(program("winlux-shell-app") + ["explorer", "--extraire", str(first.path)]))
+        # Programme inconnu (#3474) : profil jetable, sans réseau ni dossier personnel.
+        if len(entries) == 1 and first.kind == "file" and first.path.suffix.lower() in SANDBOX_TYPES and program("winlux-sandbox"):
+            add(_t("Ouvrir dans un bac à sable"), lambda: spawn(program("winlux-sandbox") + [str(first.path)]))
         if len(entries) == 1 and first.kind == "file" and first.path.suffix.lower() in IMAGE_TYPES and program("winlux-ocr"):
             add(_t("Copier le texte de l’image"), lambda: spawn(program("winlux-ocr") + [str(first.path)]))
         if first.kind == "trash":
