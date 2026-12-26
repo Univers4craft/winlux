@@ -2909,7 +2909,12 @@ pub unsafe fn on_key(vk: u32, ch: u16) -> bool {
             }
             return true;
         }
-        if ch == 13 || vk == 0x0D {
+        // Entrée arrive deux fois : WM_KEYDOWN (VK_RETURN) puis le WM_CHAR 13
+        // de TranslateMessage. On n'agit que sur la touche.
+        if ch == 13 && vk != 0x0D {
+            return true;
+        }
+        if vk == 0x0D {
             run_submit();
             return true;
         }

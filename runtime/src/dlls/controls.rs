@@ -334,6 +334,7 @@ pub fn builtin_class(name: &str) -> Option<usize> {
             "mdiclient" => super::mdi::mdiclient_proc,
             n if richedit::is_rich_class(n) => richedit::rich_edit_proc,
             n if syslink::is_link_class(n) => syslink::syslink_proc,
+            n if datetime::is_dtp_class(n) => datetime::dtp_proc,
             _ => match comctl::class_kind(&lower).or_else(|| bars::class_kind(&lower))? {
                 Kind::TreeView => treeview_proc,
                 Kind::ListView => listview_proc,
@@ -368,6 +369,7 @@ pub fn builtin_class_of_proc(proc_: usize) -> Option<&'static str> {
         "msctls_progress32",
         "msctls_trackbar32",
         "msctls_updown32",
+        "sysdatetimepick32",
     ];
     if proc_ == 0 {
         return None;
@@ -523,6 +525,23 @@ fn expand_tabs(text: &str) -> String {
         }
     }
     out
+}
+
+/// Le texte, raccourci par la fin avec « … » pour tenir dans `width`.
+fn ellipsize(font: usize, text: &str, width: i32) -> String {
+    if measure(font, text).0 <= width {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut n = chars.len();
+    while n > 0 {
+        n -= 1;
+        let s: String = chars[..n].iter().collect::<String>() + "…";
+        if measure(font, &s).0 <= width {
+            return s;
+        }
+    }
+    "…".to_string()
 }
 
 fn wrap(font: usize, text: &str, width: i32) -> Vec<String> {
@@ -884,6 +903,9 @@ const BS_GROUPBOX: u32 = 0x7;
 const BS_AUTORADIOBUTTON: u32 = 0x9;
 const BS_OWNERDRAW: u32 = 0xB;
 const BS_LEFTTEXT: u32 = 0x20;
+const BS_ICON: u32 = 0x40;
+const BS_BITMAP: u32 = 0x80;
+const BS_PUSHLIKE: u32 = 0x1000;
 const BS_LEFT: u32 = 0x100;
 const BS_RIGHT: u32 = 0x200;
 const BS_MULTILINE: u32 = 0x2000;
@@ -928,7 +950,13 @@ pub fn is_backdrop(hwnd: usize) -> bool {
         // SS_OWNERDRAW aussi : le logo de « À propos » de Notepad++ occupe
         // 192 × 192 pixels mais n'en dessine que 80 ; devant, il masquerait
         // le numéro de version et le lien posés à côté.
-        Some(Kind::Static) => matches!(style(hwnd) & 0x1F, 0x4..=0x9 | 0x0D | 0x10..=0x12),
+        Some(Kind::Static) => match style(hwnd) & 0x1F {
+            0x4..=0x9 | 0x0D | 0x10..=0x12 => true,
+            // Texte vide : un simple fond (bandeau blanc et filet des boîtes
+            // de Rufus, qui recouvrent l'icône et le message, #613).
+            0x0..=0x2 | 0x0B | 0x0C => title(hwnd).is_empty(),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -998,7 +1026,8 @@ fn paint_button(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
         }
         return;
     }
-    if is_check_like(t) || is_radio(t) {
+    let pushlike = style(hwnd) & BS_PUSHLIKE != 0;
+    if (is_check_like(t) || is_radio(t)) && !pushlike {
         let text_color = background(hwnd, p.hdc, WM_CTLCOLORSTATIC, face_color(), p, r);
         // Case de 13 px collée au bord, libellé 3 px plus loin, comme le
         // thème de Windows à 96 ppp : wxWidgets ne réserve que largeur du
@@ -1055,11 +1084,15 @@ fn paint_button(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
         }
         return;
     }
-    // Bouton poussoir.
+    // Bouton poussoir, ou case et bouton radio BS_PUSHLIKE : enfoncé tant
+    // qu'il est coché.
     background(hwnd, p.hdc, WM_CTLCOLORBTN, face_color(), p, r);
     let default = t == BS_DEFPUSHBUTTON;
+    let checked = pushlike && c.check != 0;
     let (fill, border, text) = if !on {
         (CONTROL_PRESSED, CONTROL_BORDER, TEXT_DISABLED)
+    } else if checked {
+        (CONTROL_PRESSED, ACCENT, TEXT)
     } else if default {
         (if c.pressed { 0x00A0_5A00 } else { ACCENT }, ACCENT, FIELD)
     } else if c.pressed {
@@ -1119,7 +1152,30 @@ fn paint_button(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
         }
         return;
     }
-    p.text(r, &label, text, 1);
+    // Image de BM_SETIMAGE : seule et centrée avec BS_BITMAP/BS_ICON ou
+    // sans texte, sinon à gauche du texte, l'ensemble centré.
+    let image = button_image(hwnd).and_then(|(h, icon)| image_size(h, icon).map(|s| (h, icon, s)));
+    match image {
+        Some((h, icon, (w, ih))) => {
+            let only = style(hwnd) & (BS_BITMAP | BS_ICON) != 0 || label.is_empty();
+            let tw = if only {
+                0
+            } else {
+                measure(p.font, &label).0 + 4
+            };
+            let x = r.left + (r.width() - w - tw) / 2;
+            let y = r.top + (r.height() - ih) / 2;
+            draw_image(p, h, icon, x, y, w, ih);
+            if !only {
+                let tr = Rect {
+                    left: x + w + 4,
+                    ..r
+                };
+                p.text(tr, &label, text, 0);
+            }
+        }
+        None => p.text(r, &label, text, 1),
+    }
 }
 
 /// Taille idéale d'un bouton (BCM_GETIDEALSIZE) : celle qui contient son
@@ -1246,7 +1302,32 @@ unsafe fn button_proc_impl(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Optio
             }
             Some(0)
         }
-        0x00F6 | 0x00F7 => Some(0), // BM_GETIMAGE / BM_SETIMAGE
+        0x00F6 => {
+            // BM_GETIMAGE : wParam dit le type voulu (IMAGE_BITMAP 0,
+            // IMAGE_ICON 1).
+            Some(match button_image(hwnd) {
+                Some((h, icon)) if icon == (wp == 1) => h as isize,
+                _ => 0,
+            })
+        }
+        0x00F7 => {
+            // BM_SETIMAGE : rend l'image précédente du même type.
+            let icon = match wp {
+                0 => false,
+                1 | 2 => true, // IMAGE_ICON, IMAGE_CURSOR
+                _ => return Some(0),
+            };
+            let old = if lp == 0 {
+                lock(button_images()).remove(&hwnd)
+            } else {
+                lock(button_images()).insert(hwnd, (lp as usize, icon))
+            };
+            invalidate(hwnd);
+            Some(match old {
+                Some((h, i)) if i == icon => h as isize,
+                _ => 0,
+            })
+        }
         BCM_GETIDEALSIZE => {
             // lParam : SIZE*. Rend TRUE.
             if lp == 0 {
@@ -1388,6 +1469,12 @@ fn paint_static(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
                     .split('\n')
                     .map(|l| l.trim_end_matches('\r').to_string())
                     .collect(),
+                // SS_ENDELLIPSIS, SS_PATHELLIPSIS, SS_WORDELLIPSIS : une
+                // ligne, raccourcie par « … » si elle ne tient pas.
+                _ if s & 0xC000 != 0 => {
+                    let first = text.lines().next().unwrap_or("").to_string();
+                    vec![ellipsize(p.font, &first, r.width())]
+                }
                 _ => wrap(p.font, &text, r.width()),
             };
             let total = lh * lines.len() as i32;
@@ -1459,35 +1546,96 @@ fn set_static_image(hwnd: usize, image: usize) -> usize {
 /// SS_CENTERIMAGE, à sa taille réelle.
 fn paint_static_image(hwnd: usize, p: &Painter, r: Rect, icon: bool, style: u32) {
     let image = static_image(hwnd);
-    if image == 0 {
+    let Some((w, h)) = image_size(image, icon) else {
         return;
-    }
-    let (w, h) = if icon {
-        super::icons::icon_image(image)
-            .map(|i| (i.w as i32, i.h as i32))
-            .unwrap_or((32, 32))
-    } else {
-        let mut bm = [0u8; 32];
-        if unsafe { gdi32::get_object_w(image, 32, bm.as_mut_ptr() as *mut _) } == 0 {
-            return;
-        }
-        let at = |o: usize| i32::from_le_bytes(bm[o..o + 4].try_into().unwrap());
-        (at(4), at(8).abs())
     };
     let (x, y) = if style & 0x200 != 0 {
         (r.left + (r.width() - w) / 2, r.top + (r.height() - h) / 2)
     } else {
         (r.left, r.top)
     };
+    draw_image(p, image, icon, x, y, w, h);
+}
+
+/// Taille d'une icône (HICON) ou d'une image (HBITMAP) ; `None` pour un
+/// handle nul ou inconnu.
+fn image_size(image: usize, icon: bool) -> Option<(i32, i32)> {
+    if image == 0 {
+        return None;
+    }
+    if icon {
+        return Some(
+            super::icons::icon_image(image)
+                .map(|i| (i.w as i32, i.h as i32))
+                .unwrap_or((32, 32)),
+        );
+    }
+    let mut bm = [0u8; 32];
+    if unsafe { gdi32::get_object_w(image, 32, bm.as_mut_ptr() as *mut _) } == 0 {
+        return None;
+    }
+    let at = |o: usize| i32::from_le_bytes(bm[o..o + 4].try_into().unwrap());
+    Some((at(4), at(8).abs()))
+}
+
+fn draw_image(p: &Painter, image: usize, icon: bool, x: i32, y: i32, w: i32, h: i32) {
     if icon {
         super::icons::draw_icon_ex(p.hdc, x, y, image, 0, 0, 0, 0, 3);
     } else {
         let mem = gdi32::create_compatible_dc(p.hdc);
         let old = gdi32::select_object(mem, image);
-        gdi32::bit_blt(p.hdc, x, y, w, h, mem, 0, 0, 0x00CC_0020);
+        let blend = has_alpha_pixels(image)
+            .then(|| super::lookup("msimg32", "AlphaBlend"))
+            .flatten();
+        match blend {
+            // Learn (STM_SETIMAGE) : une bitmap dont des pixels ont un alpha
+            // non nul est traitée à part par le statique ; elle est posée
+            // en tenant compte de sa transparence, le fond reste visible.
+            // Le logo de l'installeur de OneDrive l'est ainsi (#3479).
+            Some(f) => {
+                type Blend = unsafe extern "win64" fn(
+                    usize,
+                    i32,
+                    i32,
+                    i32,
+                    i32,
+                    usize,
+                    i32,
+                    i32,
+                    i32,
+                    i32,
+                    u32,
+                ) -> i32;
+                // SAFETY : adresse d'AlphaBlend (msimg32), même signature.
+                unsafe {
+                    let f: Blend = std::mem::transmute(f);
+                    // AC_SRC_OVER, opacité 255, AC_SRC_ALPHA.
+                    f(p.hdc, x, y, w, h, mem, 0, 0, w, h, 0x01FF_0000);
+                }
+            }
+            None => {
+                gdi32::bit_blt(p.hdc, x, y, w, h, mem, 0, 0, 0x00CC_0020);
+            }
+        }
         gdi32::select_object(mem, old);
         gdi32::delete_dc(mem);
     }
+}
+
+/// Images des boutons (BM_SETIMAGE) : handle et vrai pour une icône.
+fn button_images() -> &'static Mutex<HashMap<usize, (usize, bool)>> {
+    static I: OnceLock<Mutex<HashMap<usize, (usize, bool)>>> = OnceLock::new();
+    I.get_or_init(Default::default)
+}
+
+fn button_image(hwnd: usize) -> Option<(usize, bool)> {
+    lock(button_images()).get(&hwnd).copied()
+}
+
+/// Bitmap DIB 32 bits dont au moins un pixel a un alpha non nul.
+fn has_alpha_pixels(image: usize) -> bool {
+    gui::bitmap_pixels(image)
+        .is_some_and(|(_, _, px, alpha)| alpha && px.iter().any(|c| c >> 24 != 0))
 }
 
 // ---------- EDIT (et partie éditable d'une COMBOBOX) ----------
@@ -3794,6 +3942,7 @@ unsafe fn control_proc_impl(kind: Kind, hwnd: usize, msg: u32, wp: usize, lp: is
         WM_NCDESTROY => {
             lock(state()).remove(&hwnd);
             lock(static_images()).remove(&hwnd);
+            lock(button_images()).remove(&hwnd);
             comctl::forget(hwnd);
             bars::forget(hwnd);
             return 0;
@@ -3943,6 +4092,7 @@ pub fn user32_overrides() -> Exports {
 
 mod bars;
 mod comctl;
+mod datetime;
 pub(crate) mod popup;
 mod richedit;
 mod syslink;

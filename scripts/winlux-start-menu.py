@@ -108,6 +108,7 @@ _TR = {
     'Système Linux': ('Linux system', 'Sistema Linux', 'Linux-System'),
     'Applications installées': ('Installed apps', 'Aplicaciones instaladas', 'Installierte Apps'),
     'Contrôle parental': ('Parental controls', 'Control parental', 'Jugendschutz'),
+    'Notifications': ('Notifications', 'Notificaciones', 'Benachrichtigungen'),
     'Stockage': ('Storage', 'Almacenamiento', 'Speicher'),
     'Gérer les applications': ('Manage apps', 'Administrar aplicaciones', 'Apps verwalten'),
     'Réseau': ('Network', 'Red', 'Netzwerk'),
@@ -241,7 +242,22 @@ def _t(text):
 
 
 STATE = Path.home() / ".config/winlux/start.json"
-DEFAULTS = ["winlux-explorer.desktop", "winlux-browser.desktop", "winlux-store.desktop", "org.xfce.mousepad.desktop",
+
+def write_private_text(path, text):
+    """Fichier né en 0600 (#3082), jamais lisible par un autre compte, puis
+    substitué d'un bloc."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out: out.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try: tmp.unlink()
+        except OSError: pass
+        raise
+
+DEFAULTS = ["winlux-explorer.desktop", "winlux-browser.desktop", "winlux-store.desktop", "winlux-notepad.desktop",
             "winlux-settings.desktop", "winlux-terminal.desktop", "winlux-updates.desktop"]
 # Pages des Paramètres trouvées par la recherche (#461) : titre de la page et
 # mots-clés dans les quatre langues, quelle que soit la langue du bureau
@@ -278,6 +294,7 @@ SETTINGS_INDEX = [
     (29, "Jeux", "jeux bibliotheque manette temps de jeu games gaming gamepad library juegos mando biblioteca Spiele Controller Bibliothek"),
     (30, "Assistant IA", "assistant ia intelligence artificielle claude chatgpt ai assistant asistente ia KI Assistent"),
     (31, "Récupération", "recuperation reinitialiser restaurer recovery reset restore recuperacion restablecer restaurar Wiederherstellung zurucksetzen"),
+    (43, "Notifications", "notifications ne pas deranger bulles son des applications notifications do not disturb banners app notifications notificaciones no molestar avisos Benachrichtigungen nicht storen Banner"),
     (32, "Presse-papiers", "presse papiers historique copier coller clipboard history portapapeles historial Zwischenablage Verlauf"),
     (33, "Comptes", "comptes compte utilisateur utilisateurs mot de passe connexion famille accounts account user password sign in cuentas cuenta usuario contrasena Konten Konto Benutzer Kennwort Anmeldung"),
     (34, "Matériel et pilotes", "materiel pilotes peripheriques gestionnaire de peripheriques hardware drivers devices device manager controladores hardware administrador de dispositivos Treiber Hardware Gerate-Manager"),
@@ -288,7 +305,7 @@ SETTINGS_INDEX = [
     (37, "Appareils mobiles", "appareils mobiles telephone smartphone android mobile devices phone dispositivos moviles telefono movil Mobilgerate Telefon Handy Smartphone"),
     (38, "Sauvegarde", "sauvegarde sauvegarder documents copie de securite disque externe restaurer backup back up external drive restore copia de seguridad disco externo restaurar Sicherung sichern externe Festplatte wiederherstellen"),
     (42, "Contrôle parental", "controle parental famille enfant temps d ecran limite horaires bloquer sites applications parental controls family child screen time limit block control parental familia nino tiempo de pantalla Jugendschutz Familie Kind Bildschirmzeit sperren"),
-    (43, "Stockage", "stockage disque espace libre nettoyage automatique nettoyer fichiers temporaires corbeille telechargements storage disk free space automatic cleanup clean temporary files recycle bin downloads almacenamiento disco espacio libre limpieza automatica papelera descargas Speicher Datentrager Speicherplatz automatische Bereinigung Papierkorb"),
+    (44, "Stockage", "stockage disque espace libre nettoyage automatique nettoyer fichiers temporaires corbeille telechargements storage disk free space automatic cleanup clean temporary files recycle bin downloads almacenamiento disco espacio libre limpieza automatica papelera descargas Speicher Datentrager Speicherplatz automatische Bereinigung Papierkorb"),
 ]
 SETTINGS = [(_t(label), page) for page, label, _ in SETTINGS_INDEX]
 # Une seule application Paramètres : les panneaux de réglages du bureau XFCE et
@@ -489,10 +506,9 @@ class Start(Gtk.Application):
         self.state["pins"] = migrate_pins(self.state.get("pins", DEFAULTS))
 
     def save(self):
+        # Programmes récents : privés au compte (#3082).
         STATE.parent.mkdir(parents=True, exist_ok=True)
-        temporary = STATE.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self.state, ensure_ascii=False))
-        temporary.replace(STATE)
+        write_private_text(STATE, json.dumps(self.state, ensure_ascii=False))
 
     def do_activate(self):
         if self.preloading:
@@ -537,6 +553,7 @@ class Start(Gtk.Application):
         # milieu. Deviner d'après le pointeur ramenait le menu au centre dès
         # que le clic tombait dans la zone de travail (#732).
         self.menu_left = taskbar_on_left()
+        self.menu_side = taskbar_side()
         self.opened_at = time.monotonic()
         self.place(keyboard_shown)
         self.window.show_all()
@@ -634,8 +651,18 @@ class Start(Gtk.Application):
         self.window.set_default_size(width, height)
         self.window.set_size_request(width, height)
         self.window.resize(width, height)
-        x = area.x + 12 if getattr(self, "menu_left", False) else area.x + (area.width - width) // 2
-        self.window.move(x, area.y + area.height - height - 10)
+        side = getattr(self, "menu_side", "bottom")
+        if side in ("left", "right"):
+            # Barre verticale (#110) : le menu se pose contre elle (la zone de
+            # travail commence ou s'arrête à son bord), en haut si Démarrer y
+            # est, au milieu de la hauteur si la barre est centrée.
+            x = area.x + 12 if side == "left" else area.x + area.width - width - 12
+            y = area.y + 12 if getattr(self, "menu_left", False) else area.y + (area.height - height) // 2
+            self.window.move(x, y)
+        else:
+            x = area.x + 12 if getattr(self, "menu_left", False) else area.x + (area.width - width) // 2
+            # Barre en haut : le menu descend juste sous elle.
+            self.window.move(x, area.y + 10 if side == "top" else area.y + area.height - height - 10)
         self.render()
 
     # ── Clavier tactile intégré (tablette sans clavier) ──
@@ -1654,7 +1681,11 @@ class Start(Gtk.Application):
 
 # Anciennes épingles par défaut remplacées : l'épingle Edge des premières
 # versions devient le « Navigateur » générique (aucune marque imposée).
-RENAMED_PINS = {"winlux-browser-edge.desktop": "winlux-browser.desktop"}
+# Mousepad et Ristretto retirés (#799) : leurs épingles vont au Bloc-notes et à
+# la Visionneuse d'images de Winlux.
+RENAMED_PINS = {"winlux-browser-edge.desktop": "winlux-browser.desktop",
+                "org.xfce.mousepad.desktop": "winlux-notepad.desktop",
+                "org.xfce.ristretto.desktop": "winlux-photos.desktop"}
 
 # Durée d'une tranche du parcours des fichiers sur la boucle principale (ms).
 FILE_SLICE_MS = 3
@@ -1715,7 +1746,7 @@ def words(text):
 
 # Textes du menu (noms, mots-clés des applications, pages des Paramètres)
 # déjà repliés : chaque frappe repliait de nouveau tous les noms, ~10 ms par
-# frappe sous Xvfb pour 150 applications et 43 pages (#3040). Borné : vidé
+# frappe sous Xvfb pour 150 applications et 44 pages (#3040). Borné : vidé
 # au-delà de 20 000 textes. Les noms de fichiers n'y passent pas (cache=False).
 _INDEX = {}
 _QUERY = [(None, [])]
@@ -1951,6 +1982,17 @@ def taskbar_on_left():
     except (OSError, UnicodeDecodeError):
         pass
     return align == "left"
+
+
+def taskbar_side():
+    """Position de la barre du compte : bottom, top, left ou right (#110)."""
+    try:
+        conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
+        for line in conf.read_text(encoding="utf-8").splitlines():
+            if line.startswith("POSITION=") and line[9:].strip() in ("top", "left", "right"): return line[9:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
+    return "bottom"
 
 
 def for_you_enabled(state):
