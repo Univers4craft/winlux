@@ -143,12 +143,13 @@ chmod 755 "$stage/usr/bin/winlux-prime-run"
 # Historique des fichiers, sessions multi-utilisateur, bureau à distance
 cp "$root/scripts/winlux-backup.sh" "$stage/usr/bin/winlux-backup"
 cp "$root/scripts/winlux-sessions.sh" "$stage/usr/bin/winlux-sessions"
+cp "$root/scripts/winlux-xcookie.sh" "$stage/usr/bin/winlux-xcookie"
 cp "$root/scripts/winlux-seat.py" "$stage/usr/bin/winlux-seat"
 cp "$root/scripts/winlux-remote-config.sh" "$stage/usr/bin/winlux-remote-config"
 cp "$root/target/release/winlux-remote" "$stage/usr/bin/winlux-remote"
 cp "$root/target/release/winlux-fond-anime" "$stage/usr/bin/winlux-fond-anime"
 chmod 755 "$stage/usr/bin/winlux-fond-anime"
-chmod 755 "$stage/usr/bin/winlux-backup" "$stage/usr/bin/winlux-seat" "$stage/usr/bin/winlux-sessions" "$stage/usr/bin/winlux-remote-config" "$stage/usr/bin/winlux-remote"
+chmod 755 "$stage/usr/bin/winlux-backup" "$stage/usr/bin/winlux-seat" "$stage/usr/bin/winlux-sessions" "$stage/usr/bin/winlux-xcookie" "$stage/usr/bin/winlux-remote-config" "$stage/usr/bin/winlux-remote"
 # Partage de dossiers (Samba si présent) et transfert des réglages par fichier.
 cp "$root/scripts/winlux-share.sh" "$stage/usr/bin/winlux-share"
 cp "$root/scripts/winlux-transfer.sh" "$stage/usr/bin/winlux-transfer"
@@ -1428,6 +1429,15 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline; then
         /usr/bin/dbus-daemon --system --fork >/run/winlux/system-bus.log 2>&1 || true
     fi
     xorg_args=':0 -background none -noreset -nolisten tcp -logfile /tmp/Xorg.0.log'
+    # Écran protégé par un jeton (#71) : sans -auth, Xorg acceptait tout
+    # processus local, et un compte d'une autre session pouvait voir les
+    # fenêtres de :0 et lire ce qui s'y tapait. Le jeton reste à root ; root
+    # s'autorise ensuite par son identité (xhost +si:localuser:root), le
+    # compte du bureau aussi, et personne d'autre.
+    if test -x /usr/bin/winlux-xcookie && /usr/bin/winlux-xcookie /run/winlux-x/X0.auth; then
+        xorg_args="$xorg_args -auth /run/winlux-x/X0.auth"
+        export XAUTHORITY=/run/winlux-x/X0.auth
+    fi
     xorg_start() {
         if command -v setsid >/dev/null 2>&1; then
             # Xorg est épargné par le tueur du noyau (#2132) : seul Xorg, car un
@@ -1542,6 +1552,9 @@ Journal : /run/winlux/xorg-secours" ;;
     echo "$!" >/run/winlux/session-early.pid
     xorg_wait
     boot_mark xorg
+    # Root autorisé par son identité : ses services et relais joignent :0
+    # même lancés sans XAUTHORITY.
+    DISPLAY=:0 /usr/bin/xhost +si:localuser:root >/dev/null 2>&1 || true
     echo "Winlux Xorg input probe:"
     /bin/busybox grep -Ei 'libinput|input device|mouse|keyboard|error|cursor|config' /tmp/Xorg.0.log 2>/dev/null || true
     if ! /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
@@ -1655,7 +1668,7 @@ Journal : /run/winlux/xorg-secours" ;;
             # prlimit : priorité temps réel (20) et nice jusqu'à -11 pour
             # PipeWire, sans RTKit (pas de systemd) : le son ne grésille plus
             # sous charge et « RTKit error » ne remplit plus les journaux.
-            setsid /usr/bin/env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR -u MAIL \
+            setsid /usr/bin/env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR -u MAIL -u XAUTHORITY \
                 HOME="$user_home" USER="$desktop_user" LOGNAME="$desktop_user" SHELL=/bin/bash \
                 XDG_RUNTIME_DIR="/run/user/$user_uid" WINLUX_SESSION_USER="$desktop_user" \
                 WINLUX_PRIMARY_SESSION=1 WINLUX_LOCK_AT_START="$lock_at_start" \
