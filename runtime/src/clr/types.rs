@@ -166,6 +166,9 @@ pub struct MethodInfo {
     /// Types des paramètres, pour départager deux surcharges de même
     /// arité (Equals(object) et Equals(int), #1956).
     pub params: Vec<super::metadata::ElementType>,
+    /// Même liste, sous forme de noms (« System.IO.Stream ») : deux jetons
+    /// de classe ne se comparent qu'ainsi d'une assembly à l'autre (#751).
+    pub param_keys: Vec<String>,
 }
 
 /// Deux types de paramètre peuvent-ils désigner le même type ? Les types
@@ -206,11 +209,36 @@ fn same_param(a: &super::metadata::ElementType, b: &super::metadata::ElementType
     }
 }
 
+/// Comme `same_param`, avec les noms des deux types quand on les a : deux
+/// classes différentes (Save(Stream) et Save(TextWriter)) ne se confondent
+/// plus (#751). Un paramètre générique ou un TypeSpec reste accepté.
+fn same_param_key(
+    a: &super::metadata::ElementType,
+    ka: Option<&String>,
+    b: &super::metadata::ElementType,
+    kb: Option<&String>,
+) -> bool {
+    if !same_param(a, b) {
+        return false;
+    }
+    match (ka, kb) {
+        (Some(x), Some(y)) => {
+            let vague = |k: &str| k.contains("Var(") || k.contains("spec");
+            vague(x) || vague(y) || x == y
+        }
+        _ => true,
+    }
+}
+
 pub struct TypeRegistry {
     types: HashMap<TypeId, TypeInfo>,
     name_map: HashMap<String, TypeId>,
     instances: HashMap<(TypeId, Vec<TypeId>), TypeId>,
     next_id: TypeId,
+    /// Types tableau à une dimension vus par la réflexion (#733) : élément
+    /// → tableau, et l'inverse. Les objets tableau gardent TYPE_ARRAY.
+    arrays: HashMap<TypeId, TypeId>,
+    array_elems: HashMap<TypeId, TypeId>,
     /// Champs statiques de chaque type, alloués une fois pour toutes : une
     /// adresse prise par `ldsflda` reste valable.
     pub static_data: HashMap<TypeId, Box<[u64]>>,
@@ -227,6 +255,8 @@ impl TypeRegistry {
             name_map: HashMap::new(),
             instances: HashMap::new(),
             next_id: FIRST_USER_TYPE,
+            arrays: HashMap::new(),
+            array_elems: HashMap::new(),
             static_data: HashMap::new(),
             implements: HashMap::new(),
         };
@@ -306,6 +336,40 @@ impl TypeRegistry {
         self.types.insert(id, info);
         self.instances.insert((def, args), id);
         id
+    }
+
+    /// Type `elem[]` pour la réflexion (typeof(string[]), PropertyType…),
+    /// fils de System.Array.
+    pub fn ensure_array(&mut self, elem: TypeId) -> TypeId {
+        if let Some(&id) = self.arrays.get(&elem) {
+            return id;
+        }
+        let (name, namespace) = self
+            .get(elem)
+            .map_or(("Object".to_string(), "System".to_string()), |t| {
+                (t.name.clone(), t.namespace.clone())
+            });
+        let id = self.next_id;
+        self.next_id += 1;
+        self.types.insert(
+            id,
+            TypeInfo {
+                name: format!("{name}[]"),
+                namespace,
+                parent: TYPE_ARRAY,
+                instance_size: 8,
+                laid_out: true,
+                ..TypeInfo::default()
+            },
+        );
+        self.arrays.insert(elem, id);
+        self.array_elems.insert(id, elem);
+        id
+    }
+
+    /// Type des éléments d'un type tableau de la réflexion.
+    pub fn array_elem(&self, id: TypeId) -> Option<TypeId> {
+        self.array_elems.get(&id).copied()
     }
 
     pub fn ensure_external(&mut self, namespace: &str, name: &str) -> TypeId {
@@ -395,7 +459,7 @@ impl TypeRegistry {
         name: &str,
         param_count: usize,
     ) -> Option<(usize, u32, TypeId)> {
-        self.find_override_of(type_id, name, param_count, None, &[])
+        self.find_override_of(type_id, name, param_count, None, &[], &[])
     }
 
     /// Comme `find_override`, pour une méthode de l'interface `iface`
@@ -409,6 +473,7 @@ impl TypeRegistry {
         param_count: usize,
         iface: Option<&str>,
         params: &[super::metadata::ElementType],
+        keys: &[String],
     ) -> Option<(usize, u32, TypeId)> {
         let explicit = iface.map(|i| format!("{i}.{name}"));
         let mut current = type_id;
@@ -429,7 +494,14 @@ impl TypeRegistry {
                             && m.name == name
                             && m.param_count == param_count
                             && (params.len() != m.params.len()
-                                || params.iter().zip(&m.params).all(|(a, b)| same_param(a, b)))
+                                || params.iter().enumerate().all(|(i, a)| {
+                                    same_param_key(
+                                        a,
+                                        keys.get(i),
+                                        &m.params[i],
+                                        m.param_keys.get(i),
+                                    )
+                                }))
                     })
                 });
             if let Some(m) = found {

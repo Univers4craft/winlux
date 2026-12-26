@@ -3,7 +3,8 @@
 //! Les classes (SysTreeView32, SysListView32, SysTabControl32,
 //! msctls_statusbar32, msctls_progress32, msctls_trackbar32,
 //! msctls_updown32, tooltips_class32) sont dessinées par
-//! `controls::comctl` ; ce module fournit les fonctions exportées.
+//! `controls::comctl`, SysDateTimePick32 par `controls::datetime` ; ce
+//! module fournit les fonctions exportées.
 //! Barre d'outils, listes d'images et feuilles de propriétés restent
 //! sommaires.
 
