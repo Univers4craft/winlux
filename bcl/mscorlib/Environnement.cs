@@ -140,6 +140,42 @@ namespace System
         public static extern string CurrentDirectory { [MethodImpl(MethodImplOptions.InternalCall)] get; }
         public static extern string MachineName { [MethodImpl(MethodImplOptions.InternalCall)] get; }
         public static extern string UserName { [MethodImpl(MethodImplOptions.InternalCall)] get; }
+
+        // Learn « UserDomainName » : hors domaine, le nom de la machine
+        // (#733, KeePass).
+        public static string UserDomainName { get { return MachineName; } }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern IntPtr GetCommandLineW();
+
+        // Learn « CommandLine » : la ligne de commande du processus, telle que
+        // GetCommandLineW la donne.
+        public static string CommandLine
+        {
+            get { return System.Runtime.InteropServices.Marshal.PtrToStringUni(GetCommandLineW()); }
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern bool K32GetProcessMemoryInfo(IntPtr process, IntPtr counters, int size);
+
+        // Learn « WorkingSet » : la mémoire physique du processus
+        // (PROCESS_MEMORY_COUNTERS.WorkingSetSize, à 16 octets en 64 bits).
+        public static long WorkingSet
+        {
+            get
+            {
+                IntPtr c = System.Runtime.InteropServices.Marshal.AllocHGlobal(72);
+                try
+                {
+                    System.Runtime.InteropServices.Marshal.WriteInt32(c, 0, 72);
+                    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), c, 72)) return 0;
+                    return System.Runtime.InteropServices.Marshal.ReadInt64(c, 16);
+                }
+                finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(c); }
+            }
+        }
         public static extern string NewLine { [MethodImpl(MethodImplOptions.InternalCall)] get; }
         public static extern int TickCount { [MethodImpl(MethodImplOptions.InternalCall)] get; }
         public static extern long TickCount64 { [MethodImpl(MethodImplOptions.InternalCall)] get; }
