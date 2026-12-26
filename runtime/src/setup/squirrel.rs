@@ -55,7 +55,10 @@ pub fn find_resource(data: &[u8], type_name: &str, id: u32) -> Option<(usize, us
             let va = rd32(data, s + 12)? as usize;
             let vsize = (rd32(data, s + 8)? as usize).max(rd32(data, s + 16)? as usize);
             let raw = rd32(data, s + 20)? as usize;
-            (rva >= va && rva < va + vsize).then_some(raw + rva - va)
+            // `then` et non `then_some` : l'argument de `then_some` est
+            // calculé même quand la section ne contient pas `rva`, et
+            // `rva - va` déborde alors (panique en debug).
+            (rva >= va && rva < va + vsize).then(|| raw + rva - va)
         })
     };
     let root = to_file(rsrc_rva)?;
@@ -551,6 +554,17 @@ pub mod tests {
         let (at, _) = find_package(&s).expect("archive DATA/131");
         assert_eq!(&s[at..at + 4], b"PK\x03\x04");
         assert!(find_resource(&s, "DATA", 132).is_none());
+        // Ressources dont la RVA précède toutes les sections : aucune
+        // section ne la contient, sans débordement de `rva - va`.
+        let mut t = s.clone();
+        let pe = u32::from_le_bytes(t[0x3c..0x40].try_into().unwrap()) as usize;
+        let opt = pe + 24;
+        let dirs = match u16::from_le_bytes([t[opt], t[opt + 1]]) {
+            0x10b => opt + 96,
+            _ => opt + 112,
+        };
+        t[dirs + 16..dirs + 20].copy_from_slice(&0x10u32.to_le_bytes());
+        assert!(find_resource(&t, "DATA", RESOURCE_ID).is_none());
         assert_eq!(super::super::detect(&s), Some(super::super::Kind::Squirrel));
     }
 

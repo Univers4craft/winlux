@@ -22,7 +22,7 @@ esac
 MOCK
 cat > "$work/bin/wpctl" <<'MOCK'
 #!/bin/sh
-case "$1" in get-volume) echo 'Volume: 0.45' ;; *) printf 'wpctl %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG" ;; esac
+case "$1" in get-volume) echo 'Volume: 0.45' ;; inspect) printf '%b' "${WINLUX_TEST_SOURCE:-}" ;; *) printf 'wpctl %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG" ;; esac
 MOCK
 cat > "$work/bin/setxkbmap" <<'MOCK'
 #!/bin/sh
@@ -60,7 +60,12 @@ case "$*" in
   show) printf 'Controller 00:11:22:33:44:55 (public)\n\tAlias: winlux-vm\n\tPowered: %s\n\tDiscovering: no\n' "$(cat "$state" 2>/dev/null || echo no)" ;;
   devices) printf 'Device AA:BB:CC:DD:EE:01 Casque|Test\nDevice AA:BB:CC:DD:EE:02 Souris\n' ;;
   'info AA:BB:CC:DD:EE:01') printf '\tName: Casque|Test\n\tIcon: audio-headset\n\tPaired: yes\n\tConnected: yes\n' ;;
-  'info AA:BB:CC:DD:EE:02') printf '\tName: Souris\n\tIcon: input-mouse\n\tPaired: no\n\tConnected: no\n' ;;
+  'info AA:BB:CC:DD:EE:02') printf '\tName: Souris\n\tIcon: input-mouse\n\tPaired: %s\n\tConnected: %s\n' \
+      "$(test -e "$WINLUX_CONTROL_ROOT/bt-paired-02" && echo yes || echo no)" \
+      "$(test -e "$WINLUX_CONTROL_ROOT/bt-connected-02" && echo yes || echo no)" ;;
+  'info AA:BB:CC:DD:EE:03') printf '\tName: Clavier\n\tIcon: input-keyboard\n\tPaired: no\n\tConnected: no\n' ;;
+  *'pair AA:BB:CC:DD:EE:02') : > "$WINLUX_CONTROL_ROOT/bt-paired-02"; printf 'bluetoothctl %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG" ;;
+  *'connect AA:BB:CC:DD:EE:02') : > "$WINLUX_CONTROL_ROOT/bt-connected-02"; printf 'bluetoothctl %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG" ;;
   'power on') echo yes > "$state" ;;
   'power off') echo no > "$state" ;;
   *) printf 'bluetoothctl %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG" ;;
@@ -87,6 +92,11 @@ printf 'rootfs / rootfs rw 0 0\n' > "$work/root/proc/mounts"
 control status
 grep -q '^persistent=0$' "$work/root/run/winlux/control.txt"
 grep -q '^audio=Volume: 0.45$' "$work/root/run/winlux/control.txt"
+# Micro par défaut (#783) : le moniteur de la sortie factice n'est pas un micro.
+WINLUX_TEST_SOURCE='id 34, type PipeWire:Interface:Node\n  * media.class = "Audio/Sink"\n  * node.description = "Dummy Output"\n' control status
+grep -qx 'microphone=Aucun micro détecté' "$work/root/run/winlux/control.txt"
+WINLUX_TEST_SOURCE='id 51, type PipeWire:Interface:Node\n  * media.class = "Audio/Source"\n  * node.description = "Micro USB"\n' control status
+grep -qx 'microphone=Micro USB' "$work/root/run/winlux/control.txt"
 control keyboard-us
 control mouse-fast
 grep -qx 'MOUSE_SPEED=75' "$work/root/etc/winlux/input.conf"
@@ -98,6 +108,13 @@ grep -q '^XKB_LAYOUT=us$' "$work/root/etc/winlux/input.conf"
 grep -q '^setxkbmap -layout us$' "$work/commands"
 if WINLUX_TEST_KEYBOARD_FAIL=1 control keyboard-fr; then echo 'ERROR: failed-layout accepted' >&2; exit 1; fi
 grep -q '^XKB_LAYOUT=us$' "$work/root/etc/winlux/input.conf"
+# Claviers proposés par l'installeur (#480) : acceptés aussi ensuite.
+for layout in ch ca br; do
+    control "keyboard-$layout"
+    grep -q "^XKB_LAYOUT=$layout$" "$work/root/etc/winlux/input.conf"
+    grep -q "^setxkbmap -layout $layout$" "$work/commands"
+done
+control keyboard-us
 control tap-on
 grep -q '^TAP_TO_CLICK=1$' "$work/root/etc/winlux/input.conf"
 cat > "$work/bin/xfconf-query" <<'MOCK'
@@ -106,13 +123,27 @@ printf 'xfconf %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG"
 case " $* " in *' -s '*) exit 0 ;; *) exit 1 ;; esac
 MOCK
 chmod 755 "$work/bin/xfconf-query"
+# Alignement propre au compte (#32) : taskbar.conf du compte, jamais celui de
+# la machine qui lance le test.
+export XDG_CONFIG_HOME="$work/config"
 control align-center
+grep -qx 'ALIGN=center' "$work/config/winlux/taskbar.conf"
 grep -qx 'TASKBAR_ALIGN=center' "$work/root/etc/winlux/preferences.conf"
-grep -q 'xfconf -c xfce4-panel -p /plugins/plugin-3/expand -s true' "$work/commands"
 control align-left
-grep -q 'xfconf -c xfce4-panel -p /plugins/plugin-3/expand -s false' "$work/commands"
+# La barre de Winlux (#799) relit taskbar.conf : plus rien n'est écrit dans xfconf.
+if grep -q 'xfconf -c xfce4-panel' "$work/commands"; then echo 'ERROR: xfce4-panel still configured' >&2; exit 1; fi
+grep -qx 'ALIGN=left' "$work/config/winlux/taskbar.conf"
 control theme-light
 grep -q '^TASKBAR_ALIGN=left$' "$work/root/etc/winlux/preferences.conf"
+# Ouverture de session (WINLUX_ALIGN_RESTORE) : le choix du compte revient
+# sans réécrire le réglage système, qui reste celui d'un autre compte.
+printf 'STYLE=classic\nALIGN=center\nSEARCH=box\n' > "$work/config/winlux/taskbar.conf"
+WINLUX_ALIGN_RESTORE=1 control align-center
+grep -q '^TASKBAR_ALIGN=left$' "$work/root/etc/winlux/preferences.conf"
+grep -qx 'ALIGN=center' "$work/config/winlux/taskbar.conf"
+grep -qx 'STYLE=classic' "$work/config/winlux/taskbar.conf"
+control status
+grep -qx 'align=center' "$work/root/run/winlux/control.txt"
 grep -q '^THEME=light$' "$work/root/etc/winlux/preferences.conf"
 control network-renew
 grep -q '^network restart$' "$work/commands"
@@ -137,6 +168,16 @@ grep -qx 'privacy_location_history=off' "$work/root/run/winlux/control.txt"
 control privacy-microphone-deny
 grep -qx 'MICROPHONE=deny' "$work/root/etc/winlux/privacy.conf"
 grep -qx 'privacy_microphone=deny' "$work/root/run/winlux/control.txt"
+# Contrôle de compte annulé (#786) : code 199 transmis, aucun message d'échec.
+cat > "$work/bin/winlux-accounts" <<'MOCK'
+#!/bin/sh
+echo "Opération annulée : confirmation d'un administrateur refusée." >&2
+exit 199
+MOCK
+chmod +x "$work/bin/winlux-accounts"
+set +e; control account-role alice admin < /dev/null; code=$?; set -e
+test "$code" = 199
+test -z "$(cat "$work/root/run/winlux/action.txt")"
 # Verrouillage de l'ecran : etat reel de winlux-lock, delai, reveil, Windows+L.
 printf 'root:root:winlux\n' > "$work/root/etc/winlux/users.conf"
 cat > "$work/bin/winlux-lock" <<MOCK
@@ -259,6 +300,11 @@ grep -qx 'device=AA:BB:CC:DD:EE:02|Souris|souris|0|0' "$work/root/run/winlux/blu
 control bluetooth-pair AA:BB:CC:DD:EE:02
 grep -q 'pair AA:BB:CC:DD:EE:02' "$work/commands"
 grep -qx 'bluetoothctl trust AA:BB:CC:DD:EE:02' "$work/commands"
+# Un appairage qui n'aboutit pas (délai dépassé, appareil hors de portée) :
+# bluetoothctl sort avec 0, l'échec doit pourtant remonter (Forgejo #170).
+if control bluetooth-pair AA:BB:CC:DD:EE:03; then echo 'ERROR: failed pairing reported as success' >&2; exit 1; fi
+grep -q "appairage n'a pas abouti" "$work/root/run/winlux/action.log"
+grep -qx 'Échec de l’opération. Le journal indique la cause.' "$work/root/run/winlux/action.txt"
 control bluetooth-disconnect AA:BB:CC:DD:EE:01
 grep -qx 'bluetoothctl disconnect AA:BB:CC:DD:EE:01' "$work/commands"
 if control bluetooth-remove 'AA;reboot'; then echo 'ERROR: invalid Bluetooth address accepted' >&2; exit 1; fi
@@ -328,6 +374,33 @@ grep -qx 'overlay_hotkey=alt-f12' "$work/root/run/winlux/control.txt"
 control overlay-off
 grep -qx 'OVERLAY_ENABLED=0' "$work/root/etc/winlux/overlay.conf"
 if control overlay-key-f13; then echo 'ERROR: unknown overlay hotkey accepted' >&2; exit 1; fi
+# Relevés en lecture seule ouverts par les pages des Paramètres (#780) :
+# ni « Opération terminée. » ni journal d'action écrasé, même en échec.
+cat > "$work/bin/winlux-share" <<'MOCK'
+#!/bin/sh
+echo "share $*"
+test "${WINLUX_TEST_SHARE_FAIL:-0}" != 1
+MOCK
+chmod +x "$work/bin/winlux-share"
+control overlay-off
+test "$(cat "$work/root/run/winlux/action.txt")" = 'Opération terminée.'
+printf 'dernier journal\n' > "$work/root/run/winlux/action.log"
+printf 'avant\n' > "$work/root/run/winlux/action.txt"
+control share-status
+test "$(cat "$work/root/run/winlux/action.txt")" = avant
+grep -qx 'dernier journal' "$work/root/run/winlux/action.log"
+grep -qx 'share status' "$work/root/run/winlux/probe.log"
+if WINLUX_TEST_SHARE_FAIL=1 control share-status; then echo 'ERROR: failed probe reported success' >&2; exit 1; fi
+test "$(cat "$work/root/run/winlux/action.txt")" = avant
+# Page Sauvegarde : le relevé des disques (backup-drives) est muet lui aussi.
+cat > "$work/bin/winlux-backup" <<'MOCK'
+#!/bin/sh
+echo "backup $*"
+MOCK
+chmod +x "$work/bin/winlux-backup"
+control backup-drives
+test "$(cat "$work/root/run/winlux/action.txt")" = avant
+grep -qx 'backup drives' "$work/root/run/winlux/probe.log"
 # winlux-prime-run : exporte uniquement des variables sûres, puis exécute.
 cat > "$work/bin/winlux" <<'MOCK'
 #!/bin/sh

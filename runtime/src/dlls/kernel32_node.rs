@@ -94,6 +94,41 @@ pub unsafe extern "win64" fn WaitOnAddress(
     if !same_value(addr, compare, size) {
         return 1;
     }
+    // Trace des fils : une attente sans délai sur WaitOnAddress est d'abord
+    // bornée à 5 s, notée si elle dure, puis reprise sans délai (#430). Un
+    // réveil sans changement est permis à l'appelant, qui revérifie.
+    if ms == u32::MAX && crate::dlls::fil_trace::active() {
+        let limit = crate::dlls::fil_trace::LONG_WAIT;
+        let ts = libc::timespec {
+            tv_sec: limit.as_secs() as libc::time_t,
+            tv_nsec: 0,
+        };
+        let start = std::time::Instant::now();
+        let rc = libc::syscall(
+            libc::SYS_futex,
+            word as *const u32,
+            libc::FUTEX_WAIT | libc::FUTEX_PRIVATE_FLAG,
+            current,
+            &ts as *const libc::timespec,
+        );
+        if !(rc != 0 && *libc::__errno_location() == libc::ETIMEDOUT) {
+            return 1;
+        }
+        let what = format!("WaitOnAddress 0x{addr:x} ({size} octets)");
+        crate::dlls::fil_trace::note_long_wait(&what);
+        let current = (*(word as *const AtomicU32)).load(Ordering::SeqCst);
+        if same_value(addr, compare, size) {
+            libc::syscall(
+                libc::SYS_futex,
+                word as *const u32,
+                libc::FUTEX_WAIT | libc::FUTEX_PRIVATE_FLAG,
+                current,
+                std::ptr::null::<libc::timespec>(),
+            );
+        }
+        crate::dlls::fil_trace::note_long_wait_end(&what, start.elapsed());
+        return 1;
+    }
     let ts;
     let tsp = if ms == u32::MAX {
         std::ptr::null()
@@ -348,7 +383,24 @@ pub unsafe extern "win64" fn SetFileCompletionNotificationModes(h: usize, flags:
     0
 }
 
-pub unsafe extern "win64" fn CancelSynchronousIo(_thread: usize) -> i32 {
+/// CancelSynchronousIo : interrompt la lecture synchrone de tube en attente
+/// dans le fil désigné, qui échoue avec ERROR_OPERATION_ABORTED ; sans
+/// lecture en attente, ERROR_NOT_FOUND (#644).
+pub unsafe extern "win64" fn CancelSynchronousIo(thread: usize) -> i32 {
+    let tid = if thread == usize::MAX - 1 {
+        crate::dlls::kernel32::get_current_thread_id()
+    } else {
+        match crate::dlls::kernel32::thread_id_of_handle(thread) {
+            Some(t) => t,
+            None => {
+                crate::process::set_last_error(6);
+                return 0;
+            }
+        }
+    };
+    if crate::dlls::kernel32::cancel_sync_pipe_wait(tid) {
+        return 1;
+    }
     crate::process::set_last_error(1168); // ERROR_NOT_FOUND
     0
 }
@@ -543,6 +595,24 @@ struct WaitState {
     /// Un rappel est en cours sur le thread d'attente.
     running: bool,
     thread: Option<std::thread::ThreadId>,
+    /// Objet attendu (trace des longues attentes, #430).
+    object: usize,
+}
+
+/// Attentes inscrites par RegisterWaitForSingleObject encore actives :
+/// (identifiant, objet attendu). Pour la trace des longues attentes (#430).
+pub(crate) fn registered_wait_objects() -> Vec<(usize, usize)> {
+    let waits = crate::dlls::lock(&WAITS);
+    let mut out: Vec<(usize, usize)> = waits
+        .iter()
+        .flat_map(|m| m.iter())
+        .filter_map(|(id, w)| {
+            let s = crate::dlls::lock(&w.state);
+            (!s.cancelled).then_some((*id, s.object))
+        })
+        .collect();
+    out.sort_unstable();
+    out
 }
 
 #[derive(Default)]
@@ -608,6 +678,7 @@ pub unsafe extern "win64" fn RegisterWaitForSingleObject(
     }
     let id = NEXT_WAIT.fetch_add(4, Ordering::Relaxed);
     let w = std::sync::Arc::new(RegisteredWait::default());
+    crate::dlls::lock(&w.state).object = object;
     crate::dlls::lock(&WAITS)
         .get_or_insert_with(std::collections::HashMap::new)
         .insert(id, w.clone());
@@ -638,6 +709,9 @@ pub unsafe extern "win64" fn RegisterWaitForSingleObject(
             };
             let Some(r) = result else { break };
             if r == u32::MAX {
+                crate::dlls::fil_trace::note_iocp(format_args!(
+                    "attente inscrite 0x{id:x} sur 0x{object:x} : attente en échec, rappel jamais appelé"
+                ));
                 break;
             }
             {
@@ -647,6 +721,11 @@ pub unsafe extern "win64" fn RegisterWaitForSingleObject(
                 }
                 s.running = true;
             }
+            crate::dlls::fil_trace::note_iocp(format_args!(
+                "attente inscrite 0x{id:x} sur 0x{object:x} ({}) : rappel{}",
+                crate::dlls::kernel32::describe_handle(object),
+                if r == 0x102 { " (délai écoulé)" } else { "" }
+            ));
             cb(context, (r == 0x102) as u8);
             let cancelled = {
                 let mut s = crate::dlls::lock(&w.state);
@@ -1381,11 +1460,6 @@ pub unsafe extern "win64" fn RtlCompareMemory(a: *const u8, b: *const u8, len: u
     (0..len).take_while(|&i| *a.add(i) == *b.add(i)).count()
 }
 
-/// `RtlExitUserProcess(code)`.
-pub extern "win64" fn RtlExitUserProcess(code: u32) -> ! {
-    crate::dlls::kernel32::flush_and_exit(code as i32)
-}
-
 /// `RtlCaptureStackBackTrace` : pas de pile remontée (0 trame), ce que
 /// les appelants (diagnostics) acceptent.
 pub unsafe extern "win64" fn RtlCaptureStackBackTrace(
@@ -1464,6 +1538,15 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "FindFirstVolumeW" => fn fail_no_more_files,
         "FindNextVolumeW" => fn fail_not_supported,
         "FindVolumeClose" => fn find_volume_close,
+        // Variantes ANSI et points de montage : aucun volume à parcourir
+        // (Rufus les demande toutes au démarrage, #1059).
+        "FindFirstVolumeA" => fn fail_no_more_files,
+        "FindNextVolumeA" => fn fail_not_supported,
+        "FindFirstVolumeMountPointA" => fn fail_no_more_files,
+        "FindFirstVolumeMountPointW" => fn fail_no_more_files,
+        "FindNextVolumeMountPointA" => fn fail_not_supported,
+        "FindNextVolumeMountPointW" => fn fail_not_supported,
+        "FindVolumeMountPointClose" => fn find_volume_close,
         "QueryDosDeviceW" => fn fail_not_supported,
         "WaitNamedPipeW" => fn crate::dlls::named_pipes::wait_named_pipe_w,
         "Thread32First" => fn fail_not_supported,
@@ -1487,8 +1570,25 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
     }
 }
 
+/// NtAdjustPrivilegesToken : comme AdjustTokenPrivileges, tous les
+/// privilèges demandés sont accordés (STATUS_SUCCESS) (#1059, Rufus).
+pub unsafe extern "win64" fn NtAdjustPrivilegesToken(
+    _token: usize,
+    _disable_all: u8,
+    _new: usize,
+    _len: u32,
+    _prev: usize,
+    ret: *mut u32,
+) -> i32 {
+    if !ret.is_null() {
+        *ret = 0;
+    }
+    0
+}
+
 pub fn ntdll_exports() -> crate::dlls::Exports {
     crate::exports! {
+        "NtAdjustPrivilegesToken" => fn NtAdjustPrivilegesToken,
         "RtlWaitOnAddress" => fn RtlWaitOnAddress,
         "RtlWakeAddressSingle" => fn WakeByAddressSingle,
         "RtlWakeAddressAll" => fn WakeByAddressAll,
@@ -1499,7 +1599,8 @@ pub fn ntdll_exports() -> crate::dlls::Exports {
         "RtlCopyMemory" => fn RtlCopyMemory,
         "RtlMoveMemory" => fn RtlMoveMemory,
         "RtlCompareMemory" => fn RtlCompareMemory,
-        "RtlExitUserProcess" => fn RtlExitUserProcess,
+        // Même chemin qu'ExitProcess, qui réaligne la pile (#1059).
+        "RtlExitUserProcess" => fn crate::dlls::kernel32::exit_process,
         "RtlCaptureStackBackTrace" => fn RtlCaptureStackBackTrace,
         "NtQuerySecurityObject" => fn nt_not_supported,
         "NtSetSecurityObject" => fn nt_not_supported,
@@ -1560,15 +1661,33 @@ mod fils_windows_tests {
     fn thread_de_reserve_libere_son_teb() {
         let (tx, rx) = std::sync::mpsc::channel();
         assert!(super::spawn_windows_thread(move || {
-            tx.send(crate::process::teb()).unwrap();
+            let tid = unsafe { libc::gettid() };
+            let teb = crate::process::teb();
+            tx.send((teb, tid, crate::process::teb_of_tid(tid) == Some(teb)))
+                .unwrap();
         }));
-        let teb = rx.recv().unwrap();
+        let (teb, tid, annuaire) = rx.recv().unwrap();
         assert_ne!(teb, 0);
+        // Une fois libérée, l'adresse peut resservir aussitôt au TEB d'un
+        // fil d'un autre test lancé en parallèle : on retient le premier
+        // instant où elle n'est plus connue, sans la relire après (#1024).
         let fin = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while crate::process::teb_known(teb) && std::time::Instant::now() < fin {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let mut libere = false;
+        while std::time::Instant::now() < fin {
+            // L'annuaire relie le TEB à l'identifiant du fil : une adresse
+            // reprise aussitôt par un autre fil n'y porte plus ce tid.
+            let parti = if annuaire {
+                crate::process::teb_of_tid(tid) != Some(teb)
+            } else {
+                !crate::process::teb_known(teb)
+            };
+            if parti {
+                libere = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(!crate::process::teb_known(teb), "TEB jamais libéré");
+        assert!(libere, "TEB jamais libéré");
     }
 }
 
@@ -1631,5 +1750,26 @@ mod pid_client_tube_tests {
         assert_eq!(pid, std::process::id());
         let _ = listener.as_raw_fd();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tests_attentes_inscrites_430 {
+    unsafe extern "win64" fn rien(_: usize, _: u8) {}
+
+    /// Une attente inscrite apparaît avec son objet, puis disparaît une fois
+    /// retirée.
+    #[test]
+    fn attente_inscrite_listee_avec_son_objet() {
+        let ev = unsafe { crate::dlls::kernel32::create_event_w(0, 1, 0, std::ptr::null()) };
+        let mut id = 0usize;
+        let ok = unsafe {
+            super::RegisterWaitForSingleObject(&mut id, ev, rien as usize, 0, u32::MAX, 8)
+        };
+        assert_eq!(ok, 1);
+        assert!(super::registered_wait_objects().contains(&(id, ev)));
+        assert_eq!(unsafe { super::UnregisterWaitEx(id, usize::MAX) }, 1);
+        assert!(!super::registered_wait_objects().contains(&(id, ev)));
+        crate::dlls::kernel32::close_handle(ev);
     }
 }

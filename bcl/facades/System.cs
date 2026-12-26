@@ -46,6 +46,8 @@ namespace System
         public int Port { get { throw new InvalidOperationException("façade"); } }
         public string PathAndQuery { get { throw new InvalidOperationException("façade"); } }
         public string AbsoluteUri { get { throw new InvalidOperationException("façade"); } }
+        public bool IsFile { get { throw new InvalidOperationException("façade"); } }
+        public string LocalPath { get { throw new InvalidOperationException("façade"); } }
         public Uri(string uriString, UriKind uriKind) { throw new InvalidOperationException("façade"); }
         public Uri(Uri baseUri, string relativeUri) { throw new InvalidOperationException("façade"); }
         public Uri(Uri baseUri, Uri relativeUri) { throw new InvalidOperationException("façade"); }
@@ -102,6 +104,16 @@ namespace System.Net
         public virtual System.IO.Stream GetResponseStream() { throw new InvalidOperationException("façade"); }
         public virtual void Close() { throw new InvalidOperationException("façade"); }
         public void Dispose() { throw new InvalidOperationException("façade"); }
+    }
+
+    [Flags]
+    public enum SecurityProtocolType { SystemDefault = 0, Ssl3 = 48, Tls = 192, Tls11 = 768, Tls12 = 3072, Tls13 = 12288 }
+
+    public static class ServicePointManager
+    {
+        public static SecurityProtocolType SecurityProtocol { get { throw new InvalidOperationException("façade"); } set { throw new InvalidOperationException("façade"); } }
+        public static int DefaultConnectionLimit { get { throw new InvalidOperationException("façade"); } set { throw new InvalidOperationException("façade"); } }
+        public static bool Expect100Continue { get { throw new InvalidOperationException("façade"); } set { throw new InvalidOperationException("façade"); } }
     }
 
     public abstract class WebRequest

@@ -11,7 +11,7 @@
 //!
 //! Ne sont jamais lancés : les programmes Linux (un `timeout` ou un `net` du
 //! `PATH` n'est pas l'outil Windows du même nom), les outils système Windows
-//! que Winlux ne fournit pas (`cmd`, `powershell`, `netsh`, `sc`,
+//! que Winlux ne fournit pas (`powershell`, `netsh`, `sc`,
 //! `schtasks`…), les documents et adresses web ouverts « pour voir » à la
 //! fin de l'installation. Ils restent notés dans le journal, et le script
 //! continue comme si la commande avait réussi.
@@ -32,7 +32,8 @@ const MAX_DEPTH: u32 = 3;
 pub enum Target {
     /// Programme Windows sur le disque, exécuté par Winlux.
     Pe(PathBuf),
-    /// Programme intégré au runtime (`msiexec.exe`, `reg.exe`, `regedit.exe`).
+    /// Programme intégré au runtime (`msiexec.exe`, `reg.exe`, `regedit.exe`,
+    /// `regsvr32.exe`).
     Builtin(&'static str),
 }
 
@@ -65,7 +66,6 @@ const SYSTEM_TOOLS: &[&str] = &[
     "bcdedit",
     "cacls",
     "certutil",
-    "cmd",
     "cscript",
     "dism",
     "explorer",
@@ -76,7 +76,6 @@ const SYSTEM_TOOLS: &[&str] = &[
     "ngen",
     "powershell",
     "pwsh",
-    "regsvr32",
     "rundll32",
     "sc",
     "schtasks",
@@ -188,6 +187,12 @@ pub fn resolve(program: &str, workdir: &str) -> Result<Target, String> {
     if base == "reg" {
         return Ok(Target::Builtin("reg.exe"));
     }
+    if base == "cmd" {
+        return Ok(Target::Builtin("cmd.exe"));
+    }
+    if base == "regsvr32" {
+        return Ok(Target::Builtin("regsvr32.exe"));
+    }
     if base == "regedit" || base == "regedt32" {
         return Ok(Target::Builtin("regedit.exe"));
     }
@@ -227,7 +232,18 @@ pub fn resolve_shell(file: &str, params: &str, workdir: &str) -> Result<(Target,
         return Err(format!("document non ouvert : {file}"));
     }
     if matches!(ext, "bat" | "cmd") {
-        return Err(format!("script de commandes non lancé : {file}"));
+        // Fichier de commandes : exécuté par le cmd.exe intégré (#684).
+        let dir = (!workdir.is_empty()).then(|| crate::paths::to_linux(workdir));
+        let path = crate::launch::find_program(file, dir.as_deref())
+            .ok_or_else(|| format!("fichier de commandes introuvable : {file}"))?;
+        let win = crate::paths::to_windows(&path);
+        let params = params.trim();
+        let tail = if params.is_empty() {
+            format!("/c \"\"{win}\"\"")
+        } else {
+            format!("/c \"\"{win}\" {params}\"")
+        };
+        return Ok((Target::Builtin("cmd.exe"), tail));
     }
     Ok((resolve(file, workdir)?, params.to_string()))
 }
@@ -462,8 +478,8 @@ mod tests {
             Ok(Target::Builtin("msiexec.exe"))
         );
         assert_eq!(resolve("REG", ""), Ok(Target::Builtin("reg.exe")));
+        assert_eq!(resolve("cmd.exe", ""), Ok(Target::Builtin("cmd.exe")));
         for tool in [
-            "cmd.exe",
             "C:\\Windows\\System32\\taskkill.exe",
             "timeout",
             "net",
@@ -492,6 +508,13 @@ mod tests {
         assert!(resolve_shell(&script.to_string_lossy(), "", "").is_err());
         assert!(resolve_shell("https://exemple.org/merci", "", "").is_err());
         assert!(resolve("C:\\nulle-part\\absent.exe", "").is_err());
+        // Fichier de commandes : confié au cmd.exe intégré (#684).
+        let bat = dir.join("prepare.bat");
+        std::fs::write(&bat, b"@echo off\r\n").unwrap();
+        let (target, params) = resolve_shell(&bat.to_string_lossy(), "/q \"a b\"", "").unwrap();
+        assert_eq!(target, Target::Builtin("cmd.exe"));
+        let win = crate::paths::to_windows(&bat);
+        assert_eq!(params, format!("/c \"\"{win}\" /q \"a b\"\""));
         let _ = std::fs::remove_dir_all(dir);
     }
 

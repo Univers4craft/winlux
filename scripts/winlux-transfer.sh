@@ -174,9 +174,12 @@ for key, name, pattern in checks:
     if isinstance(value, (str, int)) and re.fullmatch(pattern, str(value)):
         print(f"{key}={value}")
 PY
-    if ! grep -q '^WALLPAPER=' "$dir/apparence.conf" 2>/dev/null && command -v xfconf-query >/dev/null 2>&1; then
-        prop=$(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep '/last-image$' | head -n 1)
-        wall=$(test -z "$prop" || xfconf-query -c xfce4-desktop -p "$prop" 2>/dev/null | head -n 1)
+    if ! grep -q '^WALLPAPER=' "$dir/apparence.conf" 2>/dev/null; then
+        # Fond du bureau (#799) : wallpaper.json, écrit par Personnalisation.
+        wall=$(python3 -I -c 'import json,sys
+try: v=json.load(open(sys.argv[1])).get("default")
+except Exception: v=None
+print(v if isinstance(v,str) else "")' "$HOME/.config/winlux/wallpaper.json" 2>/dev/null | head -n 1)
         case "$wall" in /*) printf 'WALLPAPER=%s\n' "$wall" | tr -d '\r' >> "$dir/apparence.conf" ;; esac
     fi
     wall=$(sed -n 's/^WALLPAPER=//p' "$dir/apparence.conf" | head -n 1)

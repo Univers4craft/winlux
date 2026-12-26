@@ -8,17 +8,23 @@
 //! public). Le PNG est produit par la caisse `png` en RVBA 8 bits, ou en
 //! couleurs indexées (1, 2, 4 ou 8 bits par pixel) avec la palette donnée
 //! par SetPalette ou par la source (#2938).
+//!
+//! BMP, JPEG, GIF et TIFF (#3457) passent par les mêmes objets ; l'image
+//! validée est écrite par `crate::imaging::encode`. Le JPEG lit les
+//! options ImageQuality et JpegYCrCbSubsampling du sac de propriétés
+//! (Learn, « JPEG Format Overview » et « Encoder Options »).
 
 use super::{
-    add_ref, clip, method, qi_list, read_source, release, Pix, WicRect, CONTAINER_PNG, FMT_BGR24,
-    FMT_BGRA32, FMT_GRAY8, FMT_RGB24, FMT_RGBA32, WINCODEC_ERR_COMPONENTNOTFOUND,
-    WINCODEC_ERR_NOTINITIALIZED, WINCODEC_ERR_PALETTEUNAVAILABLE,
-    WINCODEC_ERR_UNSUPPORTEDOPERATION,
+    add_ref, clip, method, qi_list, read_source, release, Pix, WicRect, CONTAINER_BMP,
+    CONTAINER_GIF, CONTAINER_JPEG, CONTAINER_PNG, CONTAINER_TIFF, FMT_BGR24, FMT_BGRA32, FMT_GRAY8,
+    FMT_RGB24, FMT_RGBA32, WINCODEC_ERR_COMPONENTNOTFOUND, WINCODEC_ERR_NOTINITIALIZED,
+    WINCODEC_ERR_PALETTEUNAVAILABLE, WINCODEC_ERR_UNSUPPORTEDOPERATION,
 };
 use crate::dlls::audio_com::{guid, put, Com, VTable, E_INVALIDARG, E_POINTER, S_OK};
 use crate::dlls::ole32::Guid;
+use crate::imaging::encode::{self, Pixels, Subsampling};
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// WINCODEC_ERR_WRONGSTATE (winerror.h).
 const WINCODEC_ERR_WRONGSTATE: i32 = 0x8898_2F04u32 as i32;
@@ -54,14 +60,34 @@ struct EncoderState {
     /// Palette donnée à l'encodeur (IWICBitmapEncoder::SetPalette), en
     /// WICColor 0xAARRGGBB : celle des images qui n'en ont pas reçu.
     palette: Option<Vec<u32>>,
-    /// PNG de l'image validée par son Commit.
-    png: Option<Vec<u8>>,
+    /// Fichier de l'image validée par son Commit.
+    image: Option<Vec<u8>>,
     frame_created: bool,
     committed: bool,
 }
 
 struct Encoder {
+    /// Format de conteneur (GUID_ContainerFormat*) de cet encodeur.
+    container: Guid,
     state: Mutex<EncoderState>,
+}
+
+/// Options d'encodage écrites dans le sac de propriétés de l'image.
+struct Options {
+    /// ImageQuality, de 0 à 1 ; 0,9 par défaut pour le JPEG (Learn).
+    quality: f32,
+    /// JpegYCrCbSubsampling : 0 par défaut (4:2:0), 1 4:2:0, 2 4:2:2,
+    /// 3 4:4:4, 4 4:4:0.
+    subsampling: u8,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            quality: 0.9,
+            subsampling: 0,
+        }
+    }
 }
 
 impl Drop for Encoder {
@@ -94,6 +120,7 @@ struct FrameState {
 struct Frame {
     encoder: *mut EncoderObj,
     state: Mutex<FrameState>,
+    opts: Arc<Mutex<Options>>,
 }
 unsafe impl Send for Frame {}
 unsafe impl Sync for Frame {}
@@ -192,7 +219,41 @@ fn to_indices(rgba: &[u8], w: u32, bits: u8, palette: &[u32]) -> Vec<u8> {
     out
 }
 
-/// CreateEncoder : seul le conteneur PNG est pris en charge.
+/// Format rendu par SetPixelFormat : celui demandé s'il est écrit tel
+/// quel dans le conteneur, sinon le plus proche que l'encodeur WIC du
+/// même conteneur accepte (Learn, « Native Pixel Formats Overview »).
+fn negotiate(container: &Guid, fmt: &Guid) -> Guid {
+    let indexed = |bits: u8| {
+        let mut g = super::FMT_GRAY8;
+        g.data4[7] = match bits {
+            1 => 1,
+            2 => 2,
+            4 => 3,
+            _ => 4,
+        };
+        g
+    };
+    match *container {
+        c if c == CONTAINER_JPEG => {
+            if *fmt == FMT_GRAY8 {
+                FMT_GRAY8
+            } else {
+                FMT_BGR24
+            }
+        }
+        c if c == CONTAINER_GIF => indexed(index_bits(fmt).unwrap_or(8)),
+        c if c == CONTAINER_BMP => match index_bits(fmt) {
+            Some(b @ (1 | 4 | 8)) => indexed(b),
+            Some(_) => indexed(8),
+            None if *fmt == FMT_BGR24 => FMT_BGR24,
+            None => FMT_BGRA32,
+        },
+        _ if native(fmt) => *fmt,
+        _ => FMT_BGRA32,
+    }
+}
+
+/// CreateEncoder : PNG (#1868), BMP, JPEG, GIF et TIFF (#3457).
 pub(super) unsafe extern "win64" fn create_encoder(
     _this: *mut c_void,
     container: *const Guid,
@@ -206,10 +267,13 @@ pub(super) unsafe extern "win64" fn create_encoder(
     if container.is_null() {
         return E_INVALIDARG;
     }
-    if *container != CONTAINER_PNG {
+    if !super::ENCODER_CODECS
+        .iter()
+        .any(|c| c.container == *container)
+    {
         crate::log_warn!(
             "windowscodecs",
-            "CreateEncoder : conteneur {:?} non pris en charge (PNG seulement)",
+            "CreateEncoder : conteneur {:?} non pris en charge",
             *container
         );
         return WINCODEC_ERR_COMPONENTNOTFOUND;
@@ -219,6 +283,7 @@ pub(super) unsafe extern "win64" fn create_encoder(
         Com::create(
             ENCODER_VT.ptr(),
             Encoder {
+                container: *container,
                 state: Mutex::new(EncoderState::default()),
             },
         ),
@@ -250,21 +315,21 @@ unsafe extern "win64" fn encoder_initialize(
     S_OK
 }
 
-unsafe extern "win64" fn encoder_container(_this: *mut EncoderObj, out: *mut Guid) -> i32 {
+unsafe extern "win64" fn encoder_container(this: *mut EncoderObj, out: *mut Guid) -> i32 {
     if out.is_null() {
         return E_INVALIDARG;
     }
-    *out = CONTAINER_PNG;
+    *out = Com::get(this).container;
     S_OK
 }
 
-unsafe extern "win64" fn encoder_info(_this: *mut EncoderObj, out: *mut *mut c_void) -> i32 {
+unsafe extern "win64" fn encoder_info(this: *mut EncoderObj, out: *mut *mut c_void) -> i32 {
     if out.is_null() {
         return E_INVALIDARG;
     }
     // Des informations d'encodeur (IWICBitmapEncoderInfo), pas celles du
     // décodeur : Paint.NET les exige pour copier (#1868).
-    super::encoder_info_for_container(&CONTAINER_PNG, out)
+    super::encoder_info_for_container(&Com::get(this).container, out)
 }
 
 /// SetColorContexts : sans effet.
@@ -314,13 +379,14 @@ unsafe extern "win64" fn encoder_new_frame(
         if s.stream.is_none() {
             return WINCODEC_ERR_NOTINITIALIZED;
         }
-        // Un PNG n'a qu'une image.
+        // Une seule image par fichier.
         if s.frame_created || s.committed {
             return WINCODEC_ERR_WRONGSTATE;
         }
         s.frame_created = true;
     }
     Com::add_ref(this);
+    let opts = Arc::new(Mutex::new(Options::default()));
     let f = Com::create(
         FRAME_VT.ptr(),
         Frame {
@@ -329,10 +395,11 @@ unsafe extern "win64" fn encoder_new_frame(
                 dpi: (96.0, 96.0),
                 ..FrameState::default()
             }),
+            opts: opts.clone(),
         },
     );
     if !bag.is_null() {
-        put(bag, Com::create(BAG_VT.ptr(), PropertyBag));
+        put(bag, Com::create(BAG_VT.ptr(), PropertyBag { opts }));
     }
     put(frame, f)
 }
@@ -342,10 +409,10 @@ unsafe extern "win64" fn encoder_commit(this: *mut EncoderObj) -> i32 {
     if s.committed {
         return WINCODEC_ERR_WRONGSTATE;
     }
-    let (Some(stream), Some(png)) = (s.stream, s.png.as_ref()) else {
+    let (Some(stream), Some(image)) = (s.stream, s.image.as_ref()) else {
         return WINCODEC_ERR_WRONGSTATE;
     };
-    let hr = write_stream(stream as _, png);
+    let hr = write_stream(stream as _, image);
     if hr < 0 {
         return hr;
     }
@@ -445,9 +512,7 @@ unsafe extern "win64" fn frame_set_format(this: *mut FrameObj, fmt: *mut Guid) -
     if !f.initialized || f.rows > 0 {
         return WINCODEC_ERR_WRONGSTATE;
     }
-    if !native(&*fmt) {
-        *fmt = FMT_BGRA32;
-    }
+    *fmt = negotiate(&Com::get(Com::get(this).encoder).container, &*fmt);
     f.fmt = Some(*fmt);
     S_OK
 }
@@ -598,7 +663,8 @@ unsafe extern "win64" fn frame_write_source(
                 (f.w, f.h) = (w, h);
             }
             if f.fmt.is_none() {
-                f.fmt = Some(sfmt);
+                let container = Com::get(Com::get(this).encoder).container;
+                f.fmt = Some(negotiate(&container, &sfmt));
             }
             if f.fmt == Some(sfmt) {
                 if w != f.w {
@@ -637,11 +703,8 @@ unsafe extern "win64" fn frame_write_source(
         (f.w, f.h) = (pix.w, pix.h);
     }
     if f.fmt.is_none() {
-        f.fmt = Some(if native(&pix.fmt) {
-            pix.fmt
-        } else {
-            FMT_BGRA32
-        });
+        let container = Com::get(Com::get(this).encoder).container;
+        f.fmt = Some(negotiate(&container, &pix.fmt));
     }
     if pix.w != f.w {
         return E_INVALIDARG;
@@ -671,8 +734,13 @@ unsafe extern "win64" fn frame_write_source(
 
 unsafe extern "win64" fn frame_commit(this: *mut FrameObj) -> i32 {
     let enc_obj = Com::get(this).encoder;
+    let container = Com::get(enc_obj).container;
     let enc_palette = crate::dlls::lock(&Com::get(enc_obj).state).palette.clone();
-    let png = {
+    let (quality, subsampling) = {
+        let o = crate::dlls::lock(&Com::get(this).opts);
+        (o.quality, o.subsampling)
+    };
+    let image = {
         let mut f = frame(this);
         if f.committed || f.w == 0 || f.rows < f.h {
             return WINCODEC_ERR_WRONGSTATE;
@@ -682,10 +750,57 @@ unsafe extern "win64" fn frame_commit(this: *mut FrameObj) -> i32 {
         if bits.is_some() && palette.is_none() {
             return WINCODEC_ERR_PALETTEUNAVAILABLE;
         }
-        let mut out = Vec::new();
-        {
-            let mut enc = png::Encoder::new(&mut out, f.w, f.h);
-            if let (Some(bits), Some(colors)) = (bits, palette.as_ref()) {
+        let px = match (bits, palette.as_ref()) {
+            (Some(bits), Some(colors)) => Pixels::Indexed {
+                bits,
+                data: &f.rgba,
+                palette: colors,
+            },
+            _ => Pixels::Rgba(&f.rgba),
+        };
+        let out = if container == CONTAINER_PNG {
+            match encode_png(f.w, f.h, f.dpi, &px) {
+                Some(out) => out,
+                None => return E_INVALIDARG,
+            }
+        } else if container == CONTAINER_JPEG {
+            let sub = match subsampling {
+                2 => Subsampling::S422,
+                3 => Subsampling::S444,
+                4 => Subsampling::S440,
+                _ => Subsampling::S420,
+            };
+            let q = (quality.clamp(0.0, 1.0) * 100.0).round() as u32;
+            let gray = f.fmt == Some(FMT_GRAY8);
+            encode::jpeg(f.w, f.h, f.dpi, &px, q, sub, gray)
+        } else if container == CONTAINER_BMP {
+            encode::bmp(f.w, f.h, f.dpi, &px)
+        } else if container == CONTAINER_GIF {
+            encode::gif(f.w, f.h, &px)
+        } else if container == CONTAINER_TIFF {
+            encode::tiff(f.w, f.h, f.dpi, &px)
+        } else {
+            return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+        };
+        f.committed = true;
+        f.rgba = Vec::new();
+        out
+    };
+    crate::dlls::lock(&Com::get(enc_obj).state).image = Some(image);
+    S_OK
+}
+
+/// PNG par la caisse `png` : RVBA 8 bits, ou index avec PLTE et tRNS.
+fn encode_png(w: u32, h: u32, dpi: (f64, f64), px: &Pixels) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, w, h);
+        let data = match px {
+            Pixels::Indexed {
+                bits,
+                data,
+                palette: colors,
+            } => {
                 // PLTE en RVB, tRNS pour l'alpha s'il n'est pas opaque.
                 enc.set_color(png::ColorType::Indexed);
                 enc.set_depth(match bits {
@@ -704,30 +819,25 @@ unsafe extern "win64" fn frame_commit(this: *mut FrameObj) -> i32 {
                 if let Some(last) = alpha.iter().rposition(|&a| a != 255) {
                     enc.set_trns(alpha[..=last].to_vec());
                 }
-            } else {
+                data
+            }
+            Pixels::Rgba(data) => {
                 enc.set_color(png::ColorType::Rgba);
                 enc.set_depth(png::BitDepth::Eight);
+                data
             }
-            // Résolution : pHYs en pixels par mètre.
-            let ppm = |d: f64| (d.max(1.0) / 0.0254).round() as u32;
-            enc.set_pixel_dims(Some(png::PixelDimensions {
-                xppu: ppm(f.dpi.0),
-                yppu: ppm(f.dpi.1),
-                unit: png::Unit::Meter,
-            }));
-            let Ok(mut w) = enc.write_header() else {
-                return E_INVALIDARG;
-            };
-            if w.write_image_data(&f.rgba).is_err() {
-                return E_INVALIDARG;
-            }
-        }
-        f.committed = true;
-        f.rgba = Vec::new();
-        out
-    };
-    crate::dlls::lock(&Com::get(enc_obj).state).png = Some(png);
-    S_OK
+        };
+        // Résolution : pHYs en pixels par mètre.
+        let ppm = |d: f64| (d.max(1.0) / 0.0254).round() as u32;
+        enc.set_pixel_dims(Some(png::PixelDimensions {
+            xppu: ppm(dpi.0),
+            yppu: ppm(dpi.1),
+            unit: png::Unit::Meter,
+        }));
+        let mut w = enc.write_header().ok()?;
+        w.write_image_data(data).ok()?;
+    }
+    Some(out)
 }
 
 static FRAME_VT: VTable<14> = VTable([
@@ -749,9 +859,11 @@ static FRAME_VT: VTable<14> = VTable([
 
 // --- Options d'encodage ------------------------------------------------------------
 
-/// IPropertyBag2 des options : accepte tout, n'en retient rien (PNG RVBA
-/// sans entrelacement).
-struct PropertyBag;
+/// IPropertyBag2 des options : retient ImageQuality et
+/// JpegYCrCbSubsampling (#3457), accepte les autres sans effet.
+struct PropertyBag {
+    opts: Arc<Mutex<Options>>,
+}
 
 unsafe extern "win64" fn bag_qi(
     this: *mut Com<PropertyBag>,
@@ -770,12 +882,38 @@ unsafe extern "win64" fn bag_read(
 ) -> i32 {
     0x8000_4005u32 as i32 // E_FAIL : aucune option lisible
 }
+/// PROPBAG2 (ocidl.h) : pstrName à l'octet 16, 40 octets en tout ;
+/// VARIANT : vt à l'octet 0, valeur à l'octet 8, 24 octets en tout.
 unsafe extern "win64" fn bag_write(
-    _this: *mut c_void,
-    _n: u32,
-    _props: *const c_void,
-    _values: *const c_void,
+    this: *mut Com<PropertyBag>,
+    n: u32,
+    props: *const u8,
+    values: *const u8,
 ) -> i32 {
+    if n > 0 && (props.is_null() || values.is_null()) {
+        return E_INVALIDARG;
+    }
+    let mut o = crate::dlls::lock(&Com::get(this).opts);
+    for i in 0..n as usize {
+        let name = (props.add(i * 40 + 16) as *const *const u16).read_unaligned();
+        if name.is_null() {
+            continue;
+        }
+        let name = crate::dlls::wstr(name);
+        let v = values.add(i * 24);
+        let vt = (v as *const u16).read_unaligned();
+        let num = match vt {
+            4 => (v.add(8) as *const f32).read_unaligned() as f64, // VT_R4
+            5 => (v.add(8) as *const f64).read_unaligned(),        // VT_R8
+            17 => *v.add(8) as f64,                                // VT_UI1
+            _ => continue,
+        };
+        match name.as_str() {
+            "ImageQuality" if (0.0..=1.0).contains(&num) => o.quality = num as f32,
+            "JpegYCrCbSubsampling" if num <= 4.0 => o.subsampling = num as u8,
+            _ => {}
+        }
+    }
     S_OK
 }
 unsafe extern "win64" fn bag_count(_this: *mut c_void, out: *mut u32) -> i32 {
@@ -880,7 +1018,10 @@ mod tests {
             let (mut fr, mut bag) = (std::ptr::null_mut(), std::ptr::null_mut());
             assert_eq!(encoder_new_frame(enc, &mut fr, &mut bag), S_OK);
             assert!(!bag.is_null());
-            assert_eq!(bag_write(bag, 0, std::ptr::null(), std::ptr::null()), S_OK);
+            assert_eq!(
+                bag_write(bag.cast(), 0, std::ptr::null(), std::ptr::null()),
+                S_OK
+            );
             let fr = fr as *mut FrameObj;
             // Deuxième image refusée : un PNG n'en a qu'une.
             let mut autre = std::ptr::null_mut();
@@ -1008,18 +1149,130 @@ mod tests {
     /// Un autre conteneur que PNG est refusé proprement.
     #[test]
     fn encodeur_autre_conteneur_refuse() {
+        // WebP n'a pas d'encodeur WIC natif.
         unsafe {
             let mut enc = std::ptr::null_mut();
             assert_eq!(
                 create_encoder(
                     std::ptr::null_mut(),
-                    &super::super::CONTAINER_JPEG,
+                    &super::super::CONTAINER_WEBP,
                     std::ptr::null(),
                     &mut enc
                 ),
                 WINCODEC_ERR_COMPONENTNOTFOUND
             );
             assert!(enc.is_null());
+        }
+    }
+
+    /// #3457 : BMP, JPEG, GIF et TIFF par CreateEncoder, comme Paint.NET :
+    /// SetPixelFormat ramené au format natif du conteneur, ImageQuality lu
+    /// dans le sac de propriétés, fichier relu par nos décodeurs.
+    #[test]
+    fn encodeurs_bmp_jpeg_gif_tiff_3457() {
+        unsafe {
+            let encode = |container: &Guid, quality: Option<f32>| -> (Guid, Guid, Vec<u8>) {
+                let flux = Com::create(
+                    flux::VT.ptr(),
+                    flux::Flux {
+                        data: Mutex::new(Vec::new()),
+                    },
+                );
+                let mut enc = std::ptr::null_mut();
+                assert_eq!(
+                    create_encoder(std::ptr::null_mut(), container, std::ptr::null(), &mut enc),
+                    S_OK
+                );
+                let enc = enc as *mut EncoderObj;
+                let mut cont = Guid::default();
+                assert_eq!(encoder_container(enc, &mut cont), S_OK);
+                assert_eq!(cont, *container);
+                assert_eq!(encoder_initialize(enc, flux.cast(), 2), S_OK);
+                let (mut fr, mut bag) = (std::ptr::null_mut(), std::ptr::null_mut());
+                assert_eq!(encoder_new_frame(enc, &mut fr, &mut bag), S_OK);
+                if let Some(q) = quality {
+                    let name: Vec<u16> = "ImageQuality\0".encode_utf16().collect();
+                    let mut prop = [0u8; 40];
+                    prop[16..24].copy_from_slice(&(name.as_ptr() as usize).to_le_bytes());
+                    let mut var = [0u8; 24];
+                    var[0] = 4; // VT_R4
+                    var[8..12].copy_from_slice(&q.to_le_bytes());
+                    assert_eq!(bag_write(bag.cast(), 1, prop.as_ptr(), var.as_ptr()), S_OK);
+                }
+                let fr = fr as *mut FrameObj;
+                assert_eq!(frame_initialize(fr, bag), S_OK);
+                assert_eq!(frame_set_size(fr, 16, 16), S_OK);
+                let mut fmt = FMT_BGRA32;
+                assert_eq!(frame_set_format(fr, &mut fmt), S_OK);
+                let negocie = fmt;
+                let bpp = super::super::bytes_per_pixel(&fmt).unwrap_or(1) as usize;
+                let indexed = index_bits(&fmt).is_some();
+                if indexed {
+                    let pal = [0xFF00_0000u32, 0xFFFF_FFFF];
+                    let mut p = std::ptr::null_mut();
+                    assert!(super::super::new_palette(&mut p) >= 0);
+                    type Init = unsafe extern "win64" fn(*mut c_void, *const u32, u32) -> i32;
+                    assert_eq!(method::<Init>(p, 4)(p, pal.as_ptr(), 2), S_OK);
+                    assert_eq!(frame_set_palette(fr, p), S_OK);
+                    method::<unsafe extern "win64" fn(*mut c_void) -> u32>(p, 2)(p);
+                }
+                // Moitié gauche noire, moitié droite blanche.
+                let mut px = Vec::new();
+                for _ in 0..16 {
+                    for x in 0..16 {
+                        let v = if x < 8 { 0u8 } else { 255 };
+                        if indexed {
+                            px.push((x >= 8) as u8);
+                        } else {
+                            px.extend(std::iter::repeat_n(v, bpp));
+                        }
+                    }
+                }
+                let stride = (px.len() / 16) as u32;
+                assert_eq!(
+                    frame_write_pixels(fr, 16, stride, px.len() as u32, px.as_ptr()),
+                    S_OK
+                );
+                assert_eq!(frame_commit(fr), S_OK);
+                assert_eq!(encoder_commit(enc), S_OK);
+                let data = crate::dlls::lock(&Com::get(flux).data).clone();
+                Com::release(fr);
+                Com::release(bag as *mut Com<PropertyBag>);
+                Com::release(enc);
+                Com::release(flux);
+                (cont, negocie, data)
+            };
+            let relu = |d: &[u8], ext: &str| {
+                let r = crate::imaging::decode_bytes(d, ext)
+                    .unwrap()
+                    .pages
+                    .remove(0)
+                    .into_raster();
+                assert_eq!((r.w, r.h), (16, 16), "{ext}");
+                assert!(r.get(2, 3)[0] < 20 && r.get(13, 3)[0] > 235, "{ext}");
+            };
+            let (_, f, d) = encode(&CONTAINER_BMP, None);
+            assert_eq!(f, FMT_BGRA32);
+            assert!(d.starts_with(b"BM"));
+            relu(&d, "bmp");
+            let (_, f, d) = encode(&CONTAINER_JPEG, None);
+            assert_eq!(f, FMT_BGR24, "JPEG : BGRA ramené à BGR 24 bits");
+            assert!(d.starts_with(&[0xFF, 0xD8, 0xFF]));
+            relu(&d, "jpg");
+            let (_, _, basse) = encode(&CONTAINER_JPEG, Some(0.05));
+            assert!(
+                basse.len() < d.len(),
+                "ImageQuality 0,05 donne un fichier plus petit"
+            );
+            relu(&basse, "jpg");
+            let (_, f, d) = encode(&CONTAINER_GIF, None);
+            assert_eq!(index_bits(&f), Some(8), "GIF : 8bppIndexed");
+            assert!(d.starts_with(b"GIF89a"));
+            relu(&d, "gif");
+            let (_, f, d) = encode(&CONTAINER_TIFF, None);
+            assert_eq!(f, FMT_BGRA32);
+            assert!(d.starts_with(b"II*\0"));
+            relu(&d, "tif");
         }
     }
 

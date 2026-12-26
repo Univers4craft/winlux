@@ -1790,10 +1790,10 @@ pub fn process_started() {
     }
 }
 
-unsafe extern "win64" fn op_new(n: usize) -> *mut c_void {
+pub(crate) unsafe extern "win64" fn op_new(n: usize) -> *mut c_void {
     libc::malloc(n.max(1))
 }
-unsafe extern "win64" fn op_delete(p: *mut c_void) {
+pub(crate) unsafe extern "win64" fn op_delete(p: *mut c_void) {
     libc::free(p)
 }
 
