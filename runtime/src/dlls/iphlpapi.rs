@@ -43,8 +43,7 @@ fn sys_net(name: &str, file: &str) -> Option<String> {
 }
 
 /// Passerelles IPv4 par défaut, par interface (/proc/net/route).
-fn ipv4_gateways() -> Vec<(String, std::net::Ipv4Addr)> {
-    let text = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
+fn ipv4_gateways(text: &str) -> Vec<(String, std::net::Ipv4Addr)> {
     text.lines()
         .skip(1)
         .filter_map(|l| {
@@ -95,8 +94,53 @@ fn prefix_len(mask: *const libc::sockaddr) -> u8 {
     }
 }
 
-/// Interfaces de la machine (getifaddrs + /sys/class/net).
+/// Durée de vie de l'instantané réseau (#1063). Steam demande la meilleure
+/// interface et la liste des interfaces une vingtaine de fois par seconde,
+/// même au repos : relire getifaddrs (un vidage netlink), /proc/net/route et
+/// /sys/class/net à chaque appel lui coûtait plus de 5 % d'un cœur. Une
+/// demi-seconde de retard sur un changement de réseau reste sans effet.
+const SNAPSHOT_TTL: std::time::Duration = std::time::Duration::from_millis(500);
+
+type Slot<T> = std::sync::Mutex<Option<(std::time::Instant, T)>>;
+
+/// Valeur de `slot` si elle a moins de `ttl`, sinon recalculée par `make`.
+/// Le verrou est gardé pendant le calcul : une rafale d'appels simultanés ne
+/// relit le système qu'une fois.
+fn cached<T: Clone>(slot: &Slot<T>, ttl: std::time::Duration, make: impl FnOnce() -> T) -> T {
+    let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, v)) = g.as_ref() {
+        if at.elapsed() < ttl {
+            return v.clone();
+        }
+    }
+    let v = make();
+    *g = Some((std::time::Instant::now(), v.clone()));
+    v
+}
+
+/// Interfaces de la machine, relues au plus toutes les `SNAPSHOT_TTL`.
 pub fn adapters() -> Vec<Adapter> {
+    static SLOT: Slot<Vec<Adapter>> = std::sync::Mutex::new(None);
+    cached(&SLOT, SNAPSHOT_TTL, read_adapters)
+}
+
+/// Texte de /proc/net/route ou /proc/net/ipv6_route, relu au plus toutes les
+/// `SNAPSHOT_TTL`.
+fn route_table(ipv6: bool) -> String {
+    static V4: Slot<String> = std::sync::Mutex::new(None);
+    static V6: Slot<String> = std::sync::Mutex::new(None);
+    let (slot, path) = if ipv6 {
+        (&V6, "/proc/net/ipv6_route")
+    } else {
+        (&V4, "/proc/net/route")
+    };
+    cached(slot, SNAPSHOT_TTL, || {
+        std::fs::read_to_string(path).unwrap_or_default()
+    })
+}
+
+/// Interfaces de la machine (getifaddrs + /sys/class/net).
+fn read_adapters() -> Vec<Adapter> {
     let mut out: Vec<Adapter> = Vec::new();
     unsafe {
         let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
@@ -149,7 +193,7 @@ pub fn adapters() -> Vec<Adapter> {
         }
         libc::freeifaddrs(list);
     }
-    let gateways = ipv4_gateways();
+    let gateways = ipv4_gateways(&route_table(false));
     for a in &mut out {
         a.mtu = sys_net(&a.name, "mtu")
             .and_then(|m| m.parse().ok())
@@ -727,9 +771,9 @@ fn best_route(
 
 fn system_best_route(dest: std::net::IpAddr) -> Option<(Route, u32)> {
     let routes = if dest.is_ipv4() {
-        ipv4_routes(&std::fs::read_to_string("/proc/net/route").unwrap_or_default())
+        ipv4_routes(&route_table(false))
     } else {
-        ipv6_routes(&std::fs::read_to_string("/proc/net/ipv6_route").unwrap_or_default())
+        ipv6_routes(&route_table(true))
     };
     let local: Vec<(String, std::net::IpAddr)> = adapters()
         .into_iter()
@@ -921,6 +965,36 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1063 : une rafale d'appels ne relit le système qu'une fois, et la
+    /// valeur est recalculée une fois la durée de vie passée.
+    #[test]
+    fn instantane_reseau_reutilise_puis_relu() {
+        let slot: Slot<u32> = std::sync::Mutex::new(None);
+        let mut lectures = 0;
+        let ttl = std::time::Duration::from_millis(50);
+        for _ in 0..20 {
+            assert_eq!(
+                cached(&slot, ttl, || {
+                    lectures += 1;
+                    7
+                }),
+                7
+            );
+        }
+        assert_eq!(lectures, 1);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        assert_eq!(
+            cached(&slot, ttl, || {
+                lectures += 1;
+                8
+            }),
+            8
+        );
+        assert_eq!(lectures, 2);
+        // La liste réelle est la même d'un appel à l'autre.
+        assert_eq!(adapters().len(), adapters().len());
+    }
 
     /// Steam (#1876) : plus long préfixe, puis métrique ; adresses locales
     /// et boucle locale par leur interface.

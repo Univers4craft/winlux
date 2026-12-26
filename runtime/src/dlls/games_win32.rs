@@ -471,6 +471,22 @@ unsafe extern "win64" fn CopyFileExW(
     }
     crate::dlls::kernel32::copy_file_w(src, dst, (flags & 1) as i32)
 }
+/// Version ANSI : mêmes règles que CopyFileExW (Luanti l'appelle en
+/// installant un jeu depuis ContentDB).
+unsafe extern "win64" fn CopyFileExA(
+    src: *const u8,
+    dst: *const u8,
+    _progress: usize,
+    _data: usize,
+    cancel: *const i32,
+    flags: u32,
+) -> i32 {
+    if !cancel.is_null() && *cancel != 0 {
+        set_error(1235); // ERROR_REQUEST_ABORTED
+        return 0;
+    }
+    crate::dlls::kernel32::copy_file_a(src, dst, (flags & 1) as i32)
+}
 unsafe extern "win64" fn GetProcessShutdownParameters(level: *mut u32, flags: *mut u32) -> i32 {
     if !level.is_null() {
         *level = 0x280;
@@ -512,7 +528,7 @@ pub fn kernel32_exports() -> Exports {
         "SetConsoleScreenBufferSize" => fn ok1,
         "VirtualAllocEx" => fn VirtualAllocEx, "VirtualProtectEx" => fn VirtualProtectEx,
         "VirtualLock" => fn VirtualLock, "VirtualUnlock" => fn VirtualUnlock,
-        "CopyFileExW" => fn CopyFileExW,
+        "CopyFileExW" => fn CopyFileExW, "CopyFileExA" => fn CopyFileExA,
         "SetProcessShutdownParameters" => fn ok1, "GetProcessShutdownParameters" => fn GetProcessShutdownParameters,
         "Wow64GetThreadContext" => fn not_supported, "Wow64SetThreadContext" => fn not_supported,
         "SetThreadContext" => fn crate::dlls::kernel32::set_thread_context,
@@ -1983,6 +1999,30 @@ pub fn rpcrt4_exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Luanti (#201) : CopyFileExA copie, refuse d'écraser avec
+    /// COPY_FILE_FAIL_IF_EXISTS et s'arrête si l'annulation est demandée.
+    #[test]
+    fn copy_file_ex_a_copie_et_respecte_les_drapeaux() {
+        let dir = std::env::temp_dir().join(format!("wlx-cfea-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("a.txt");
+        let dst = dir.join("b.txt");
+        std::fs::write(&src, b"luanti").unwrap();
+        let c = |p: &std::path::Path| std::ffi::CString::new(p.to_str().unwrap()).unwrap();
+        let (s, d) = (c(&src), c(&dst));
+        unsafe {
+            let p = |x: &std::ffi::CString| x.as_ptr() as *const u8;
+            assert_eq!(CopyFileExA(p(&s), p(&d), 0, 0, std::ptr::null(), 0), 1);
+            assert_eq!(std::fs::read(&dst).unwrap(), b"luanti");
+            assert_eq!(CopyFileExA(p(&s), p(&d), 0, 0, std::ptr::null(), 1), 0);
+            let annule = 1i32;
+            std::fs::remove_file(&dst).unwrap();
+            assert_eq!(CopyFileExA(p(&s), p(&d), 0, 0, &annule, 0), 0);
+            assert!(!dst.exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Acrobat (#2042) : PathAppendW canonique, refus au-delà de MAX_PATH.
     #[test]

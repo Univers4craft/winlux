@@ -75,6 +75,9 @@ T = {
   "auto_desc": "Rapport envoyé automatiquement par Winlux au démarrage suivant, données personnelles masquées.",
   "auto_count": "Occurrences depuis le dernier envoi : {count}.",
   "window": "Signaler un problème", "crashed": "« {exe} » a cessé de fonctionner.",
+  "crashed_linux": "« {exe} » s'est fermé de façon inattendue.",
+  "c_linux": "L'application Linux « {exe} » a été arrêtée par le signal {sig} ({what}). Ce n'est pas un programme Windows : le défaut vient de l'application elle-même ou d'une bibliothèque du système. Vos autres applications ne sont pas touchées.",
+  "sig_SIGSEGV": "accès à une adresse mémoire interdite", "sig_SIGABRT": "l'application s'est arrêtée elle-même après une erreur", "sig_SIGBUS": "accès mémoire invalide", "sig_SIGFPE": "erreur de calcul, division par zéro", "sig_SIGILL": "instruction inconnue du processeur", "sig_SIGTRAP": "point d'arrêt", "sig_other": "arrêt anormal",
   "component_failed": "Le composant Winlux « {exe} » a rencontré une erreur.",
   "manual": "Décrivez le problème : le rapport complet s'affiche ci-dessous et rien n'est envoyé sans votre accord.",
   "cause": "Cause probable", "summary": "Résumé en une ligne",
@@ -216,6 +219,9 @@ T = {
   "auto_desc": "Report sent automatically by Winlux at the next startup, personal data hidden.",
   "auto_count": "Occurrences since the last report: {count}.",
   "window": "Report a problem", "crashed": "\"{exe}\" stopped working.",
+  "crashed_linux": "\"{exe}\" closed unexpectedly.",
+  "c_linux": "The Linux application \"{exe}\" was stopped by signal {sig} ({what}). This is not a Windows program: the fault lies in the application itself or in a system library. Your other applications are not affected.",
+  "sig_SIGSEGV": "access to a forbidden memory address", "sig_SIGABRT": "the application stopped itself after an error", "sig_SIGBUS": "invalid memory access", "sig_SIGFPE": "arithmetic error, division by zero", "sig_SIGILL": "instruction unknown to the processor", "sig_SIGTRAP": "breakpoint", "sig_other": "abnormal termination",
   "component_failed": "The Winlux component \"{exe}\" ran into an error.",
   "manual": "Describe the problem: the full report is shown below and nothing is sent without your consent.",
   "cause": "Probable cause", "summary": "One-line summary",
@@ -357,6 +363,9 @@ T = {
   "auto_desc": "Informe enviado automáticamente por Winlux en el siguiente arranque, datos personales ocultos.",
   "auto_count": "Apariciones desde el último envío: {count}.",
   "window": "Informar de un problema", "crashed": "«{exe}» ha dejado de funcionar.",
+  "crashed_linux": "«{exe}» se ha cerrado de forma inesperada.",
+  "c_linux": "La aplicación Linux «{exe}» fue detenida por la señal {sig} ({what}). No es un programa de Windows: el fallo viene de la propia aplicación o de una biblioteca del sistema. Sus demás aplicaciones no se ven afectadas.",
+  "sig_SIGSEGV": "acceso a una dirección de memoria prohibida", "sig_SIGABRT": "la aplicación se detuvo sola tras un error", "sig_SIGBUS": "acceso a memoria no válido", "sig_SIGFPE": "error de cálculo, división por cero", "sig_SIGILL": "instrucción desconocida para el procesador", "sig_SIGTRAP": "punto de interrupción", "sig_other": "terminación anómala",
   "component_failed": "El componente de Winlux «{exe}» ha sufrido un error.",
   "manual": "Describa el problema: el informe completo se muestra abajo y no se envía nada sin su permiso.",
   "cause": "Causa probable", "summary": "Resumen en una línea",
@@ -498,6 +507,9 @@ T = {
   "auto_desc": "Bericht automatisch von Winlux beim nächsten Start gesendet, persönliche Daten ausgeblendet.",
   "auto_count": "Vorkommen seit dem letzten Bericht: {count}.",
   "window": "Problem melden", "crashed": "„{exe}“ funktioniert nicht mehr.",
+  "crashed_linux": "„{exe}“ wurde unerwartet geschlossen.",
+  "c_linux": "Die Linux-Anwendung „{exe}“ wurde durch das Signal {sig} beendet ({what}). Es ist kein Windows-Programm: Der Fehler liegt in der Anwendung selbst oder in einer Systembibliothek. Ihre anderen Anwendungen sind nicht betroffen.",
+  "sig_SIGSEGV": "Zugriff auf eine verbotene Speicheradresse", "sig_SIGABRT": "die Anwendung hat sich nach einem Fehler selbst beendet", "sig_SIGBUS": "ungültiger Speicherzugriff", "sig_SIGFPE": "Rechenfehler, Division durch null", "sig_SIGILL": "dem Prozessor unbekannter Befehl", "sig_SIGTRAP": "Haltepunkt", "sig_other": "abnormales Ende",
   "component_failed": "Die Winlux-Komponente „{exe}“ hat einen Fehler festgestellt.",
   "manual": "Beschreiben Sie das Problem: Der vollständige Bericht wird unten angezeigt, nichts wird ohne Ihre Zustimmung gesendet.",
   "cause": "Wahrscheinliche Ursache", "summary": "Zusammenfassung in einer Zeile",
@@ -1077,6 +1089,18 @@ def missing_functions(lines, crash=None):
     return found[:5]
 
 
+LINUX_SIGNALS = ("SIGSEGV", "SIGABRT", "SIGBUS", "SIGFPE", "SIGILL", "SIGTRAP")
+
+
+def linux_detail(crash, key):
+    """« signal=SIGSEGV », « app=Mousepad » d'une entrée de winlux-core."""
+    for detail in (crash or {}).get("details", []):
+        name, sep, value = detail.partition("=")
+        if sep and name == key:
+            return value
+    return ""
+
+
 def probable_cause(crash, lines, language=None, cpu_flags=None):
     if not crash:
         return tr("c_manual", language)
@@ -1089,6 +1113,11 @@ def probable_cause(crash, lines, language=None, cpu_flags=None):
     if exc == "WINLUX_INTERNAL_ERROR":
         detail = (crash.get("details") or ["?"])[0]
         return tr("c_internal", language, detail=detail)
+    if exc == "LINUX_SIGNAL":
+        # Application Linux plantée, notée par winlux-core (#57).
+        sig = linux_detail(crash, "signal") or "?"
+        what = tr("sig_" + sig, language) if sig in LINUX_SIGNALS else tr("sig_other", language)
+        return tr("c_linux", language, exe=linux_detail(crash, "app") or crash.get("exe", "?"), sig=sig, what=what)
     addr = crash.get("regs", {}).get("addr", "0").removeprefix("0x").lstrip("0") or "0"
     if exc == "EXCEPTION_ACCESS_VIOLATION":
         if int(addr, 16) < 0x10000:
@@ -1610,7 +1639,7 @@ IPV4 = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1
 TOKEN = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|[A-Za-z0-9_-]{40,})")
 SECRET = re.compile(r"(?i)\b(pass(?:word|wd|phrase)?|pwd|mot[ _-]de[ _-]passe|psk|wpa[_-]?psk|secret|"
                     r"api[_-]?key|token|authorization|bearer)(\s*[=:]\s*|\s+)(\"[^\"]*\"|'[^']*'|\S+)")
-HOME_PATH = re.compile(r"(?:/home/[^/\s`]+|/root|/media/[^/\s`]+/[^/\s`]+|/run/media/[^/\s`]+/[^/\s`]+|"
+HOME_PATH = re.compile(r"(?:/home/[^/\s`]+|/root|(?<![\w/.~-])~(?=/)|/media/[^/\s`]+/[^/\s`]+|/run/media/[^/\s`]+/[^/\s`]+|"
                        r"[A-Za-z]:\\\\?(?:[Uu]sers|home)\\\\?[^\\\s`]+)((?:[/\\][^\s\"'`<>|]*"
                        r"(?:\s(?=[^\s\"'`<>|/\\]*\.\w{1,6}\b)[^\s\"'`<>|]*)*)?)")
 
@@ -1802,6 +1831,8 @@ class Report:
             return tr("system_crashed", self.language)
         if self.component:
             return tr("component_failed", self.language, exe=self.component)
+        if self.crash and self.crash.get("exception") == "LINUX_SIGNAL":
+            return tr("crashed_linux", self.language, exe=linux_detail(self.crash, "app") or self.exe_name or "?")
         if self.crash:
             return tr("crashed", self.language, exe=self.exe_name or "?")
         return tr("manual", self.language)
@@ -1820,6 +1851,8 @@ class Report:
             first = next((l for l in self.system["lines"] if re.search(r"panic|bug|error|fault|oops", l, re.I)),
                          self.system["lines"][0])
             title = "[Arrêt du système] " + re.sub(r"^\S+ \S+ ", "", first.strip())[:90]
+        elif kind == "crash" and c.get("exception") == "LINUX_SIGNAL":
+            title = f"[Plantage Linux] {linux_detail(c, 'app') or exe} : {linux_detail(c, 'signal') or '?'}"
         elif kind == "crash":
             title = f"[Plantage] {exe} : {c.get('exception', '?')} dans {c.get('module', '?').split('+')[0]}"
         else:
@@ -2087,6 +2120,32 @@ def save_report(title, body):
     return path
 
 
+_window_lock = None
+
+
+def hold_window():
+    """Une seule fenêtre « Signaler un problème » ouverte à la fois par
+    compte (#243). Le verrou vit autant que la fenêtre : le noyau le rend
+    quand elle se ferme, même sur un arrêt brutal. Faux si une autre fenêtre
+    le tient déjà ; vrai aussi quand le verrou ne peut pas être créé (une
+    boîte de trop vaut mieux qu'aucune)."""
+    global _window_lock
+    import fcntl
+    try:
+        JOURNAL.mkdir(parents=True, exist_ok=True)
+        fd = os.open(JOURNAL / "report-window.lock",
+                     os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError:
+        return True
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return False
+    _window_lock = fd
+    return True
+
+
 def mark_offered(crash):
     """Une seule proposition par plantage, même si le bureau et le lanceur
     réagissent tous les deux."""
@@ -2201,8 +2260,9 @@ def urgency(kind):
 
 # Échecs logiciels d'un programme Windows lancé par la personne (#3183) :
 # exception non gérée, exception C++ jamais rattrapée, échec immédiat
-# (__fastfail, tâche PPL). Ils ne partent jamais d'eux-mêmes.
-NEVER_AUTO = frozenset({"UNHANDLED_EXCEPTION", "CXX_EXCEPTION", "FAST_FAIL"})
+# (__fastfail, tâche PPL). Ils ne partent jamais d'eux-mêmes. De même
+# pour une application Linux du bureau arrêtée par un signal (#57).
+NEVER_AUTO = frozenset({"UNHANDLED_EXCEPTION", "CXX_EXCEPTION", "FAST_FAIL", "LINUX_SIGNAL"})
 
 
 def auto_sendable(crash):
@@ -3248,6 +3308,11 @@ def main(argv):
                 return 4
             if not mark_offered(crash):
                 return 0
+            # Plusieurs programmes plantés en même temps (manque de mémoire) :
+            # une seule fenêtre, les autres plantages restent dans le journal
+            # (Observateur d'événements, Paramètres › Dernier plantage).
+            if not hold_window():
+                return 0
     report = Report(crash, option("--component"), system=system)
     if "--attach" in args:
         wanted = (option("--attach", "") or "").split(",")
@@ -3259,6 +3324,7 @@ def main(argv):
         print()
         print(report.body("", redacted))
         return 0
+    hold_window()
     gui(report, conf)
     return 0
 

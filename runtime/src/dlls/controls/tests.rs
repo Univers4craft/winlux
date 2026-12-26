@@ -1452,6 +1452,21 @@ fn defer_window_pos_place_les_enfants() {
     unsafe { user32::destroy_window(parent) };
 }
 
+/// #613 : un statique de texte vide est un simple fond, placé derrière ses
+/// voisins ; avec du texte, il reste un contrôle ordinaire.
+#[test]
+fn statique_vide_est_un_fond() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let fond = child(p, "Static", "", 0x0, 41, (0, 0, 263, 34));
+    let texte = child(p, "Static", "Message", 0x0, 42, (35, 6, 219, 20));
+    let icone = child(p, "Static", "", 0x3, 43, (6, 6, 20, 20));
+    assert!(is_backdrop(fond));
+    assert!(!is_backdrop(texte));
+    assert!(!is_backdrop(icone), "SS_ICON");
+    unsafe { user32::destroy_window(p) };
+}
+
 /// « À propos » de Notepad++ (#505) : un STATIC SS_OWNERDRAW est dessiné
 /// par le parent (WM_DRAWITEM, ODT_STATIC) sans fond qui masquerait ses
 /// voisins, et le texte d'un champ multiligne en lecture seule revient à la
@@ -1679,6 +1694,59 @@ fn statique_ss_icon_garde_et_dessine_son_icone() {
         user32::destroy_window(parent);
     }
     assert_eq!(static_image(st), 0);
+}
+
+/// #3479 : bitmap 32 bits à alpha (logo PNG de l'installeur de OneDrive)
+/// posée par STM_SETIMAGE sur un statique SS_BITMAP : les pixels
+/// transparents laissent voir le fond au lieu d'un rectangle noir.
+#[test]
+fn statique_ss_bitmap_respecte_la_transparence() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let parent = parent_window();
+    let st = child(parent, "STATIC", "", 0x0E, 51, (10, 10, 4, 1));
+    let image = unsafe {
+        let mut info = [0u8; 40];
+        info[0] = 40;
+        info[4] = 4; // largeur
+        info[8..12].copy_from_slice(&(-1i32).to_le_bytes()); // haut-bas
+        info[12] = 1;
+        info[14] = 32;
+        let mut bits = std::ptr::null_mut::<std::ffi::c_void>();
+        let bmp = gdi32::create_dib_section(0, info.as_ptr().cast(), 0, &mut bits, 0, 0);
+        assert!(bmp != 0 && !bits.is_null());
+        // BGRA prémultiplié : 2 pixels transparents, 2 rouges opaques.
+        let px = std::slice::from_raw_parts_mut(bits as *mut u32, 4);
+        px.copy_from_slice(&[0, 0, 0xFFFF_0000, 0xFFFF_0000]);
+        user32::send_message_w(st, 0x0172, 0, bmp as isize);
+        bmp
+    };
+    let dc = gui::create_dc(0);
+    let bmp = gui::create_compatible_bitmap(4, 1).unwrap();
+    gui::select_object(dc, bmp);
+    gui::record(
+        dc,
+        gui::DrawCmd::FillRect {
+            rect: Rect::from_size(0, 0, 4, 1),
+            color: 0x00FF_FFFF,
+        },
+    );
+    let p = Painter { hdc: dc, font: 0 };
+    paint_static_image(st, &p, Rect::from_size(0, 0, 4, 1), false, 0);
+    let snap = gui::bitmap_snapshot(dc, Rect::from_size(0, 0, 4, 1)).unwrap();
+    let rgb: Vec<u32> = snap.pixels.iter().map(|c| c & 0x00FF_FFFF).collect();
+    assert_eq!(
+        rgb[0], 0x00FF_FFFF,
+        "pixel transparent devenu {:#x}",
+        rgb[0]
+    );
+    assert_ne!(rgb[3], 0x00FF_FFFF, "pixel opaque non dessiné");
+    gui::select_object(dc, gui::DEFAULT_BITMAP);
+    gui::delete_object(bmp);
+    gui::free_dc(dc);
+    unsafe {
+        user32::destroy_window(parent);
+        gdi32::delete_object(image);
+    }
 }
 
 #[test]

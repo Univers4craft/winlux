@@ -1,10 +1,10 @@
 #!/bin/sh
-# Native window management, panel, maintained editor and real GL pipes saver.
+# Native window management, Winlux desktop components and real GL pipes saver.
 set -eu
 stage=${1:?stage required}
 project=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 components=${WINLUX_DESKTOP_COMPONENTS:-"$project/build/desktop-components/root"}
-for program in openbox xfdesktop xfce4-panel mousepad Thunar xscreensaver xscreensaver-command wmctrl xdotool dbus-daemon python3; do
+for program in openbox xscreensaver xscreensaver-command wmctrl xdotool dbus-daemon python3; do
     test -x "$components/usr/bin/$program" || { echo "Composant natif absent : $program ; préparez les paquets du bureau." >&2; exit 1; }
 done
 # Never follow a pre-existing BusyBox applet link while copying a real tool.
@@ -61,7 +61,7 @@ if test -f "$project/integration/native/keys/update-signing.pub"; then
     mkdir -p "$stage/usr/share/winlux"
     install -m 644 "$project/integration/native/keys/update-signing.pub" "$stage/usr/share/winlux/update-signing.pub"
 fi
-for name in winlux-ab winlux-deb-install winlux-system-tools winlux-assistant winlux-notifications winlux-personalize winlux-session-startup winlux-popup winlux-widgets winlux-update-apt winlux-update-progress winlux-signature winlux-power winlux-trust-shortcuts winlux-welcome winlux-report winlux-lock winlux-keyring winlux-permission winlux-uac winlux-signin winlux-root winlux-wifi winlux-vpn winlux-hotspot winlux-brightness winlux-volume winlux-certificates winlux-force-close winlux-close-watch winlux-maximized-watch winlux-phone winlux-parental winlux-webview winlux-screensaver-inhibit; do
+for name in winlux-ab winlux-kernel-sets winlux-deb-install winlux-system-tools winlux-assistant winlux-notifications winlux-personalize winlux-session-startup winlux-popup winlux-widgets winlux-update-apt winlux-update-progress winlux-signature winlux-power winlux-trust-shortcuts winlux-welcome winlux-report winlux-lock winlux-keyring winlux-permission winlux-uac winlux-signin winlux-root winlux-wifi winlux-vpn winlux-hotspot winlux-brightness winlux-volume winlux-certificates winlux-force-close winlux-close-watch winlux-maximized-watch winlux-phone winlux-parental winlux-webview winlux-screensaver-inhibit; do
     cp --remove-destination "$project/scripts/$name.py" "$stage/usr/bin/$name"
     chmod 755 "$stage/usr/bin/$name"
 done
@@ -87,7 +87,7 @@ grep -l '^Name=org.freedesktop.FileManager1$' "$stage"/usr/share/dbus-1/services
     rm -f "$other"
 done
 cp "$project/integration/native/dbus/org.freedesktop.FileManager1.service" "$stage/usr/share/dbus-1/services/"
-mkdir -p "$stage/usr/share/themes" "$stage/usr/share/xfce4/helpers"
+mkdir -p "$stage/usr/share/themes"
 cp -a "$project/integration/native/themes/." "$stage/usr/share/themes/"
 # Identité Winlux : icônes Prisme claires (Winlux) et sombres (Winlux-Sombre,
 # hérite de Winlux), complétées par Adwaita, et sons système.
@@ -97,12 +97,7 @@ for icon_theme in Winlux Winlux-Sombre; do
     cp -a "$project/integration/native/icons/$icon_theme" "$stage/usr/share/icons/$icon_theme"
 done
 cp "$project"/assets/sounds/*.wav "$stage/usr/share/winlux/sounds/"
-cp -a "$project/integration/native/helpers/." "$stage/usr/share/xfce4/helpers/"
 cp -a "$project/integration/native/applications/." "$stage/usr/share/applications/"
-# « Gestionnaire de fichiers » (exo) n'ouvrait que l'Explorateur Winlux :
-# doublon retiré du menu (#721). exo-open --launch FileManager reste réglé
-# sur l'Explorateur par helpers.rc.
-rm -f "$stage/usr/share/applications/xfce4-file-manager.desktop"
 # Archives (zip, 7z, rar, tar…) : double-clic = Explorer, qui les ouvre comme
 # un dossier avec « Extraire tout », comme sous Windows 11. Un choix de
 # l'utilisateur (~/.config/mimeapps.list) reste prioritaire.
@@ -118,8 +113,7 @@ while IFS= read -r type; do
 done
 # Textes et images : Bloc-notes et Visionneuse d'images de Winlux (Mousepad
 # et Ristretto retirés, #799). Un choix de l'utilisateur reste prioritaire.
-# Aussi dans la liste propre à XFCE, lue avant tant que la session s'annonce XFCE.
-for list in "$mimeapps" "$stage/etc/xdg/xfce-mimeapps.list" "$stage/usr/share/applications/xfce-mimeapps.list"; do
+for list in "$mimeapps"; do
     test -f "$list" || continue
     grep -q '^\[Default Applications\]' "$list" || printf '[Default Applications]\n' >>"$list"
     for handler in winlux-notepad winlux-photos; do
@@ -132,14 +126,14 @@ for list in "$mimeapps" "$stage/etc/xdg/xfce-mimeapps.list" "$stage/usr/share/ap
     done
 done
 # Dossiers : toujours l'Explorateur (xdg-open, GIO, liens des navigateurs et
-# des .exe), y compris dans la liste propre à XFCE, qui passe avant.
-for list in "$mimeapps" "$stage/etc/xdg/xfce-mimeapps.list" "$stage/usr/share/applications/xfce-mimeapps.list"; do
+# des .exe).
+for list in "$mimeapps"; do
     test -f "$list" || continue
     sed -i '/^inode\/directory=/d' "$list"
     grep -q '^\[Default Applications\]' "$list" || printf '[Default Applications]\n' >>"$list"
     sed -i '/^\[Default Applications\]/a inode/directory=winlux-explorer.desktop;' "$list"
 done
-# Icônes des .exe et des raccourcis .lnk (Bureau, Explorateur, Thunar) via tumbler.
+# Icônes des .exe et des raccourcis .lnk (Bureau, Explorateur) : vignetteur livré.
 mkdir -p "$stage/usr/share/thumbnailers"
 cp "$project/integration/native/thumbnailers/winlux-windows.thumbnailer" "$stage/usr/share/thumbnailers/"
 cp --remove-destination "$components/usr/libexec/xscreensaver/xscreensaver-gfx" "$stage/usr/libexec/xscreensaver/xscreensaver-gfx.real"
@@ -155,13 +149,20 @@ cp --remove-destination "$project/scripts/winlux-apt-service-hook.sh" "$stage/us
 chmod 755 "$stage/usr/share/winlux/apt-service-hook"
 cp --remove-destination "$project/scripts/winlux-boot-menu.sh" "$stage/usr/share/winlux/boot-menu"
 chmod 755 "$stage/usr/share/winlux/boot-menu"
-for pair in 'winlux-native-session.sh:winlux-native-session' 'winlux-user-session.sh:winlux-user-session' 'winlux-wm-reveil.sh:winlux-wm-reveil' 'winlux-system-services.sh:winlux-system-services' 'winlux-network-watch.sh:winlux-network-watch' 'winlux-network-perms.sh:winlux-network-perms' 'winlux-native-config.py:winlux-native-config' 'winlux-shell-app.sh:winlux-shell-app' 'winlux-settings.py:winlux-settings' 'winlux-settings-pages.py:winlux-settings-pages' 'winlux-update-page.py:winlux-update-page' 'winlux-reset-page.py:winlux-reset-page' 'winlux-hardware-page.py:winlux-hardware-page' 'winlux-osk.py:winlux-osk' 'winlux-mouse.py:winlux-mouse' 'winlux-xsettings.py:winlux-xsettings' 'winlux-input-watch.sh:winlux-input-watch' 'winlux-desktop-action.sh:winlux-desktop-action' 'winlux-desktop-paste.py:winlux-desktop-paste' 'winlux-tray-read.sh:winlux-tray' 'winlux-applications.py:winlux-applications' 'winlux-launch-exe.sh:winlux-launch-exe' 'winlux-start-menu.sh:winlux-start-menu' 'winlux-default-apps.py:winlux-default-apps' 'winlux-installed-apps.py:winlux-installed-apps' 'winlux-notify-icon.py:winlux-notify-icon' 'winlux-open-with.py:winlux-open-with' 'winlux-browser-choice.py:winlux-browser-choice' 'winlux-clock.sh:winlux-clock' 'winlux-taskbar.py:winlux-taskbar' 'winlux-desktop-shell.py:winlux-desktop-shell' 'winlux-power-modes.py:winlux-power-modes' 'winlux-ambiance.py:winlux-ambiance' 'winlux-emoji.py:winlux-emoji' 'winlux-clipboard.py:winlux-clipboard' 'winlux-snap.py:winlux-snap' 'winlux-super-key.py:winlux-super-key' 'winlux-run.py:winlux-run' 'winlux-taskview.py:winlux-taskview' 'winlux-alarms.py:winlux-alarms' 'winlux-colorpicker.py:winlux-colorpicker' 'winlux-rename.py:winlux-rename' 'winlux-ocr.py:winlux-ocr' 'winlux-speech.py:winlux-speech' 'winlux-first-boot-notice.sh:winlux-first-boot-notice' 'winlux-accounts.py:winlux-accounts' 'winlux-setup-wizard.py:winlux-setup-wizard'; do
+for pair in 'winlux-native-session.sh:winlux-native-session' 'winlux-user-session.sh:winlux-user-session' 'winlux-wm-reveil.sh:winlux-wm-reveil' 'winlux-system-services.sh:winlux-system-services' 'winlux-network-watch.sh:winlux-network-watch' 'winlux-network-perms.sh:winlux-network-perms' 'winlux-native-config.py:winlux-native-config' 'winlux-shell-app.sh:winlux-shell-app' 'winlux-settings.py:winlux-settings' 'winlux-settings-pages.py:winlux-settings-pages' 'winlux-update-page.py:winlux-update-page' 'winlux-reset-page.py:winlux-reset-page' 'winlux-hardware-page.py:winlux-hardware-page' 'winlux-osk.py:winlux-osk' 'winlux-mouse.py:winlux-mouse' 'winlux-xsettings.py:winlux-xsettings' 'winlux-input-watch.sh:winlux-input-watch' 'winlux-desktop-action.sh:winlux-desktop-action' 'winlux-desktop-paste.py:winlux-desktop-paste' 'winlux-tray-read.sh:winlux-tray' 'winlux-applications.py:winlux-applications' 'winlux-launch-exe.sh:winlux-launch-exe' 'winlux-start-menu.sh:winlux-start-menu' 'winlux-default-apps.py:winlux-default-apps' 'winlux-installed-apps.py:winlux-installed-apps' 'winlux-notify-icon.py:winlux-notify-icon' 'winlux-open-with.py:winlux-open-with' 'winlux-browser-choice.py:winlux-browser-choice' 'winlux-clock.sh:winlux-clock' 'winlux-taskbar.py:winlux-taskbar' 'winlux-desktop-shell.py:winlux-desktop-shell' 'winlux-power-modes.py:winlux-power-modes' 'winlux-ambiance.py:winlux-ambiance' 'winlux-emoji.py:winlux-emoji' 'winlux-clipboard.py:winlux-clipboard' 'winlux-snap.py:winlux-snap' 'winlux-super-key.py:winlux-super-key' 'winlux-run.py:winlux-run' 'winlux-taskview.py:winlux-taskview' 'winlux-alarms.py:winlux-alarms' 'winlux-colorpicker.py:winlux-colorpicker' 'winlux-rename.py:winlux-rename' 'winlux-ocr.py:winlux-ocr' 'winlux-speech.py:winlux-speech' 'winlux-first-boot-notice.sh:winlux-first-boot-notice' 'winlux-accounts.py:winlux-accounts' 'winlux-setup-wizard.py:winlux-setup-wizard' 'winlux-menu.py:winlux-menu'; do
     source=${pair%:*}; destination=${pair#*:}
     cp --remove-destination "$project/scripts/$source" "$stage/usr/bin/$destination"
     chmod 755 "$stage/usr/bin/$destination"
 done
-# Barre des tâches : /usr/bin/winlux-tray lit les sorties du service résident
-# (winlux-tray-read.sh), le calcul en Python est installé ici.
+# Plantage d'un outil Winlux en Python : pile au journal et proposition de
+# signalement, d'eux-mêmes (le .pth charge le crochet dans chaque Python, qui
+# ne s'active que pour nos programmes).
+mkdir -p "$stage/usr/lib/python3/dist-packages"
+cp --remove-destination "$project/scripts/winlux_crashhook.py" "$stage/usr/lib/python3/dist-packages/winlux_crashhook.py"
+cp --remove-destination "$project/integration/winlux-crashhook.pth" "$stage/usr/lib/python3/dist-packages/winlux-crashhook.pth"
+chmod 644 "$stage/usr/lib/python3/dist-packages/winlux_crashhook.py" "$stage/usr/lib/python3/dist-packages/winlux-crashhook.pth"
+# Barre des tâches : /usr/bin/winlux-tray (winlux-tray-read.sh) appelle le
+# calcul en Python, installé ici.
 mkdir -p "$stage/usr/lib/winlux"
 cp --remove-destination "$project/scripts/winlux-tray.py" "$stage/usr/lib/winlux/winlux-tray"
 chmod 755 "$stage/usr/lib/winlux/winlux-tray"
@@ -174,6 +175,9 @@ chmod 755 "$stage/usr/lib/winlux/mesure-barre-taches.sh"
 # (winlux-start-menu.sh), le menu en Python est installé ici.
 cp --remove-destination "$project/scripts/winlux-start-menu.py" "$stage/usr/lib/winlux/winlux-start-menu"
 chmod 755 "$stage/usr/lib/winlux/winlux-start-menu"
+# Plantages des applications Linux (#57), appelé par le noyau (core_pattern).
+cp --remove-destination "$project/scripts/winlux-core.py" "$stage/usr/lib/winlux/winlux-core"
+chmod 755 "$stage/usr/lib/winlux/winlux-core"
 # Valeurs par défaut GSettings de Winlux pour des logiciels de la Boutique
 # (#2190) : prises en compte quand dpkg recompile les schémas à leur
 # installation ; une surcharge sans son schéma est ignorée.

@@ -37,7 +37,7 @@ def winlux_path(relative):
     if relative == "usr/share/winlux/kernel-version": return False
     return (relative.startswith(("usr/bin/winlux", "usr/share/winlux/", "usr/lib/winlux/", "opt/winlux/",
                                 "usr/share/themes/Winlux/", "usr/share/icons/Winlux/", "usr/share/icons/Winlux-Sombre/",
-                                "usr/share/xfce4/helpers/winlux", "usr/share/thumbnailers/winlux",
+                                "usr/share/thumbnailers/winlux",
                                 "usr/share/doc/winlux-desktop/"))
             or relative.startswith("usr/share/applications/winlux")
             # Xorg : seuls les fichiers Winlux (20-winlux-display.conf), jamais 40-libinput.conf.
@@ -48,6 +48,8 @@ def winlux_path(relative):
             or relative == "usr/share/thumbnailers/winlux-windows.thumbnailer"
             or relative == "usr/share/dbus-1/services/org.freedesktop.Notifications.service"
             or relative == "usr/share/dbus-1/services/org.freedesktop.ScreenSaver.service"
+            # Sans Thunar, l'Explorateur Winlux sert seul FileManager1 (#799).
+            or relative == "usr/share/dbus-1/services/org.freedesktop.FileManager1.service"
             or relative == "usr/lib/NetworkManager/conf.d/90-winlux.conf"
             or relative == "usr/bin/systemctl"
             or relative in DIVERTED
@@ -99,9 +101,15 @@ def build(stage, base, output):
             if source.is_dir(): shutil.copytree(source, target, symlinks=True)
             else: shutil.copy2(source, target)
         release = (stage / "usr/share/winlux/kernel-version").read_text().strip()
-        subprocess.run(["dpkg", "--validate-version", release], check=True)
+        # Le noyau voyage aussi sous /usr/lib/modules/<release>/vmlinuz : c'est là
+        # que winlux-ab le prend pour une mise à jour (#182), /boot n'étant jamais
+        # écrit par dpkg dans l'emplacement B. La version suit celle de Winlux,
+        # pour qu'un même noyau avec un autre initramfs monte aussi.
+        shutil.copy2(stage / "boot/vmlinuz", kernel / f"usr/lib/modules/{release}/vmlinuz")
+        package_version = f"{release}+{version}"
+        subprocess.run(["dpkg", "--validate-version", package_version], check=True)
         (kernel / "DEBIAN/control").write_text(
-            f"Package: winlux-kernel\nVersion: {release}\nArchitecture: amd64\n"
+            f"Package: winlux-kernel\nVersion: {package_version}\nArchitecture: amd64\n"
             "Maintainer: Winlux <winlux@localhost>\nEssential: yes\nProtected: yes\n"
             # Le pilote NVIDIA signé d'Ubuntu dépend de « linux-image-<version> » :
             # c'est ce noyau-ci. Sans cela, APT installerait le paquet Ubuntu, dont
@@ -141,7 +149,9 @@ def build(stage, base, output):
         hooks = package / "etc/apt/apt.conf.d"; hooks.mkdir(parents=True)
         (hooks / "90winlux-desktop").write_text(
             'DPkg::Post-Invoke { "if test -x /usr/bin/winlux-applications; then /usr/bin/winlux-applications refresh; fi"; };\n'
-            'DPkg::Post-Invoke { "if test -x /usr/share/winlux/apt-service-hook; then /usr/share/winlux/apt-service-hook; fi"; };\n')
+            'DPkg::Post-Invoke { "if test -x /usr/share/winlux/apt-service-hook; then /usr/share/winlux/apt-service-hook; fi"; };\n'
+            # Mise à jour préparée : refaite si un logiciel est installé avant le redémarrage (#1347).
+            'DPkg::Post-Invoke { "if test -x /usr/bin/winlux-ab; then /usr/bin/winlux-ab refresh-later || true; fi"; };\n')
         # Fiches AppStream (DEP-11) des dépôts, lues par la Boutique : icônes et
         # liste complète (#2185). Dans le paquet, pour arriver aussi par mise à jour.
         shutil.copy2(Path(__file__).resolve().parent.parent / "integration/apt/50winlux-appstream",
@@ -156,13 +166,15 @@ def build(stage, base, output):
             raise ValueError("winlux-desktop contient des fichiers exclus par dpkg (dpkg.cfg.d) : "
                              + ", ".join(filtered[:20]))
         metadata = package / "DEBIAN"; metadata.mkdir()
+        base = runpy.run_path(str(Path(__file__).with_name("prepare-apt-base.py")))
         installed_kib = (sum(path.lstat().st_size for path in package.rglob("*") if path.is_file() and not path.is_symlink()) + 1023) // 1024
         (metadata / "control").write_text(
             f"Package: winlux-desktop\nVersion: {version}\nArchitecture: amd64\n"
             f"Installed-Size: {installed_kib}\n"
             "Maintainer: Winlux <winlux@localhost>\nSection: metapackages\nPriority: required\n"
             "Essential: yes\nProtected: yes\n"
-            "Depends: " + ", ".join(runpy.run_path(str(Path(__file__).with_name("prepare-apt-base.py")))["DESKTOP_REQUIRED"]) + "\n"
+            "Depends: " + ", ".join(base["DESKTOP_REQUIRED"]) + "\n"
+            "Conflicts: " + ", ".join(base["XFCE_CONFLICTS"]) + "\n"
             "Description: Winlux desktop and runtime integration on native APT\n")
         (metadata / "preinst").write_text('#!/bin/sh\nset -e\n' + ''.join(
             'dpkg-divert --root="${DPKG_ROOT:-/}" --package winlux-desktop --add --rename '

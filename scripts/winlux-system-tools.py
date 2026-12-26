@@ -1215,18 +1215,12 @@ class Tools(Gtk.Window):
     # ── Personnalisation ─────────────────────────────────────────────────
 
     def current_wallpaper(self):
-        """Fond actuel : xfconf (bureau), sinon la préférence, sinon Aurore."""
-        if shutil.which("xfconf-query"):
-            try:
-                props = subprocess.run(["xfconf-query", "-c", "xfce4-desktop", "-l"], capture_output=True,
-                                       text=True, timeout=3).stdout.split()
-                for prop in props:
-                    if prop.endswith("/last-image"):
-                        value = subprocess.run(["xfconf-query", "-c", "xfce4-desktop", "-p", prop], capture_output=True,
-                                               text=True, timeout=3).stdout.strip()
-                        if value and Path(value).is_file(): return Path(value)
-            except (OSError, subprocess.SubprocessError):
-                pass
+        """Fond actuel : wallpaper.json (bureau), sinon la préférence, sinon Aurore."""
+        try:
+            value = json.loads((HOME / ".config/winlux/wallpaper.json").read_text(encoding="utf-8")).get("default")
+            if isinstance(value, str) and Path(value).is_file(): return Path(value)
+        except (OSError, ValueError, AttributeError):
+            pass
         for candidate in (appearance_state().get("wallpaper"), WALLPAPER,
                           Path(__file__).resolve().parent.parent / "assets/wallpapers/winlux-prisme-aurore.png"):
             if candidate and Path(candidate).is_file(): return Path(candidate)
@@ -1365,10 +1359,6 @@ class Tools(Gtk.Window):
         sizes.connect("changed", lambda widget: self.command(["winlux-personalize", "panel-size", widget.get_active_id()]))
         self.row(rows, "view-continuous-symbolic", _t("Taille de la barre des tâches"),
                  _t("Hauteur de la barre et de ses icônes."), sizes)
-        if shutil.which("xfce4-panel"):
-            self.row(rows, "preferences-other-symbolic", _t("Options avancées de la barre des tâches"),
-                     _t("Éléments, comportement et position de la barre."),
-                     activate=lambda: self.command(["xfce4-panel", "--preferences"]))
         self.row(rows, ("preferences-desktop-appearance-symbolic", "emblem-system-symbolic"), _t("Plus de personnalisation"),
                  _t("Effets visuels, écran de veille, transparence…"), activate=lambda: self.open_settings("21"))
         reset = self.card()

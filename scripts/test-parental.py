@@ -488,7 +488,7 @@ check(frozen[-1] == (1002, signal.SIGCONT) and ("bob", ":7") not in daemon.scree
 # ── Paramètres : page 42 branchée ──────────────────────────────────────────
 settings = (HERE / "winlux-settings.py").read_text(encoding="utf-8")
 pages = (HERE / "winlux-settings-pages.py").read_text(encoding="utf-8")
-check('_t("Contrôle parental")]' in settings and '(_t("Comptes"), [33, 38, 42])' in settings
+check('_t("Contrôle parental")' in settings and '(_t("Comptes"), [33, 38, 42])' in settings
       and '"family-group": 42' in settings, "Paramètres : page 42 dans Comptes, ms-settings:family-group")
 check('(42, "Contrôle parental"' in (HERE / "winlux-start-menu.py").read_text(), "recherche du menu Démarrer")
 check("PAGE_PARENTAL = 42" in pages and 'PAGE_PARENTAL: "page_parental"' in pages, "page branchée sur winlux-parental")

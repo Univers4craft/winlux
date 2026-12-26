@@ -162,7 +162,11 @@ impl VkContext {
                 ppEnabledExtensionNames: exts.as_ptr(),
             };
             let mut instance = std::ptr::null_mut();
-            if (global.create_instance)(&info, std::ptr::null(), &mut instance) != VK_SUCCESS {
+            if {
+                let _verrou = super::vk_bindings::loader_lock();
+                (global.create_instance)(&info, std::ptr::null(), &mut instance)
+            } != VK_SUCCESS
+            {
                 log_warn!("vulkan", "vkCreateInstance a échoué");
                 return None;
             }
@@ -174,7 +178,10 @@ impl VkContext {
             let mut pds = vec![std::ptr::null_mut(); n as usize];
             (inst.enumerate_physical_devices)(instance, &mut n, pds.as_mut_ptr());
             let Some(&physical) = pds.get(chosen.index) else {
-                (inst.destroy_instance)(instance, std::ptr::null());
+                {
+                    let _verrou = super::vk_bindings::loader_lock();
+                    (inst.destroy_instance)(instance, std::ptr::null());
+                }
                 return None;
             };
             let mut qn = 0u32;
@@ -190,7 +197,10 @@ impl VkContext {
                 .position(|q| q.queueFlags & VK_QUEUE_GRAPHICS_BIT != 0)
                 .map(|f| f as u32)
             else {
-                (inst.destroy_instance)(instance, std::ptr::null());
+                {
+                    let _verrou = super::vk_bindings::loader_lock();
+                    (inst.destroy_instance)(instance, std::ptr::null());
+                }
                 return None;
             };
             let prio = 1.0f32;
@@ -228,7 +238,10 @@ impl VkContext {
             let mut device = std::ptr::null_mut();
             if (inst.create_device)(physical, &dinfo, std::ptr::null(), &mut device) != VK_SUCCESS {
                 log_warn!("vulkan", "vkCreateDevice a échoué, repli OpenGL");
-                (inst.destroy_instance)(instance, std::ptr::null());
+                {
+                    let _verrou = super::vk_bindings::loader_lock();
+                    (inst.destroy_instance)(instance, std::ptr::null());
+                }
                 return None;
             }
             let gdpa = inst.get_device_proc_addr;
@@ -237,7 +250,10 @@ impl VkContext {
                 VkDevice13Fns::load(device, &|d, n| gdpa(d, n)),
             ) else {
                 log_warn!("vulkan", "fonctions Vulkan 1.3 manquantes, repli OpenGL");
-                (inst.destroy_instance)(instance, std::ptr::null());
+                {
+                    let _verrou = super::vk_bindings::loader_lock();
+                    (inst.destroy_instance)(instance, std::ptr::null());
+                }
                 return None;
             };
             let swap = VkSwapchainFns::load(device, &|d, n| gdpa(d, n));
@@ -272,7 +288,10 @@ impl VkContext {
             (dev.create_fence)(device, &finfo, std::ptr::null(), &mut fence);
             if pool == 0 || cmd.is_null() || fence == 0 {
                 (dev.destroy_device)(device, std::ptr::null());
-                (inst.destroy_instance)(instance, std::ptr::null());
+                {
+                    let _verrou = super::vk_bindings::loader_lock();
+                    (inst.destroy_instance)(instance, std::ptr::null());
+                }
                 return None;
             }
             let layout_info = VkPipelineLayoutCreateInfo {
@@ -1126,7 +1145,10 @@ impl Drop for VkContext {
             (self.dev.free_command_buffers)(self.device, self.pool, 1, &self.cmd);
             (self.dev.destroy_command_pool)(self.device, self.pool, std::ptr::null());
             (self.dev.destroy_device)(self.device, std::ptr::null());
-            (self.inst.destroy_instance)(self.instance, std::ptr::null());
+            {
+                let _verrou = super::vk_bindings::loader_lock();
+                (self.inst.destroy_instance)(self.instance, std::ptr::null());
+            }
         }
     }
 }

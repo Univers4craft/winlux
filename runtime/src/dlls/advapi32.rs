@@ -56,6 +56,15 @@ fn sub_path_view(root: usize, sub: &str, access: u32) -> Result<String, i32> {
     if access & 0x0300 == 0 && !crate::wow32::active() {
         return Ok(path);
     }
+    // Programme 64 bits qui demande explicitement la vue 32 bits pour y
+    // écrire ou y supprimer (OneDriveSetup.exe nettoie ainsi l'installation
+    // x86) : la vue 32 bits, même vide, jamais le repli sur la vue 64 bits,
+    // qui lui ferait effacer sa propre installation (#3476).
+    const KEY_WOW64_32KEY: u32 = 0x0200;
+    const WRITE_INTENT: u32 = 0x0002 | 0x0004 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000;
+    if access & KEY_WOW64_32KEY != 0 && access & WRITE_INTENT != 0 && !crate::wow32::active() {
+        return Ok(crate::wow32::wow_path(&path).unwrap_or(path));
+    }
     let exists = |p: &str| reg::read(|d| Ok(d.exists(p))).unwrap_or(false);
     Ok(crate::wow32::registry_view(&path, access, &exists))
 }
@@ -280,6 +289,10 @@ pub extern "win64" fn reg_success_stub() -> i32 {
 // ── Valeurs ────────────────────────────────────────────────────────
 
 fn set_impl(path: &str, name: &str, kind: u32, bytes: Vec<u8>) -> i32 {
+    crate::trace!(
+        "RegSetValueEx({path:?}, {name:?}, type {kind}, {} octets)",
+        bytes.len()
+    );
     status(reg::write(|d| {
         if !d.exists(path) {
             return Err(ERROR_FILE_NOT_FOUND);
@@ -673,6 +686,7 @@ pub unsafe extern "win64" fn reg_load_mui_string_w(
 const ERROR_INVALID_DATA_TYPE: i32 = 1630;
 
 fn delete_value_impl(path: &str, name: &str) -> i32 {
+    crate::trace!("RegDeleteValue({path:?}, {name:?})");
     status(reg::write(|d| {
         if !d.exists(path) {
             return Err(ERROR_FILE_NOT_FOUND);
@@ -736,13 +750,25 @@ pub unsafe extern "win64" fn reg_query_reflection_key(_key: usize, disabled: *mu
 
 /// RegDeleteKey : la clé doit exister et ne plus avoir de sous-clé.
 fn delete_key_impl(root: usize, sub: &str) -> i32 {
+    delete_key_view(root, sub, 0)
+}
+
+/// RegDeleteKeyEx : `sam` choisit la vue (KEY_WOW64_32KEY ou 64KEY) ;
+/// DELETE y est ajouté, c'est une suppression (#3476).
+fn delete_key_view(root: usize, sub: &str, sam: u32) -> i32 {
     if sub.trim_matches('\\').is_empty() {
         return ERROR_ACCESS_DENIED;
     }
-    let path = match sub_path(root, sub) {
+    let view = if sam & 0x0300 != 0 {
+        sam | 0x0001_0000
+    } else {
+        0
+    };
+    let path = match sub_path_view(root, sub, view) {
         Ok(p) => p,
         Err(e) => return e,
     };
+    crate::trace!("RegDeleteKey({path:?})");
     status(reg::write(|d| {
         if !d.exists(&path) {
             return Err(ERROR_FILE_NOT_FOUND);
@@ -766,18 +792,18 @@ pub unsafe extern "win64" fn reg_delete_key_w(root: usize, sub: *const u16) -> i
 pub unsafe extern "win64" fn reg_delete_key_ex_a(
     root: usize,
     sub: *const u8,
-    _sam: u32,
+    sam: u32,
     _reserved: u32,
 ) -> i32 {
-    delete_key_impl(root, &text_a(sub))
+    delete_key_view(root, &text_a(sub), sam)
 }
 pub unsafe extern "win64" fn reg_delete_key_ex_w(
     root: usize,
     sub: *const u16,
-    _sam: u32,
+    sam: u32,
     _reserved: u32,
 ) -> i32 {
-    delete_key_impl(root, &text_w(sub))
+    delete_key_view(root, &text_w(sub), sam)
 }
 
 /// RegDeleteTree : sans sous-clé, vide la clé (valeurs et sous-clés) sans
@@ -788,6 +814,7 @@ fn delete_tree_impl(root: usize, sub: &str) -> i32 {
         Err(e) => return e,
     };
     let whole = !sub.trim_matches('\\').is_empty();
+    crate::trace!("RegDeleteTree({path:?}, clé entière : {whole})");
     status(reg::write(|d| {
         if !d.exists(&path) {
             return Err(ERROR_FILE_NOT_FOUND);
@@ -922,6 +949,11 @@ fn watch_key(key: usize, event: usize) -> bool {
 /// RegNotifyChangeKeyValue : prévient quand une appli modifie le registre.
 /// Le suivi porte sur tout le fichier partagé (plus large que la clé
 /// demandée, ce qui est permis : l'appli relit alors ses valeurs).
+/// Vrai si `handle` désigne une clé ouverte (NtNotifyChangeKey, ntdll).
+pub(crate) fn key_handle_valid(handle: usize) -> bool {
+    reg::handle_path(handle).is_ok()
+}
+
 pub unsafe extern "win64" fn reg_notify_change_key_value(
     handle: usize,
     _subtree: i32,

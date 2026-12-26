@@ -811,3 +811,27 @@ fn noms_de_privileges_ansi_2902() {
         );
     }
 }
+
+/// #3465 : IsWellKnownSid reconnaît le SID de CreateWellKnownSid et lui seul.
+#[test]
+fn sid_bien_connu_reconnu() {
+    let mut sid = [0u8; 68];
+    let mut size = sid.len() as u32;
+    // WinBuiltinAdministratorsSid (26).
+    assert_eq!(
+        unsafe { CreateWellKnownSid(26, std::ptr::null(), sid.as_mut_ptr(), &mut size) },
+        1
+    );
+    unsafe {
+        assert_eq!(IsWellKnownSid(sid.as_ptr(), 26), 1);
+        assert_eq!(IsWellKnownSid(sid.as_ptr(), 27), 0);
+        assert_eq!(IsWellKnownSid(sid.as_ptr(), 9999), 0);
+        assert_eq!(IsWellKnownSid(std::ptr::null(), 26), 0);
+    }
+    assert!(crate::dlls::lookup("advapi32", "IsWellKnownSid").is_some());
+    assert!(crate::dlls::lookup("shell32", "SHLoadNonloadedIconOverlayIdentifiers").is_some());
+    assert_eq!(
+        crate::dlls::shell32::sh_load_nonloaded_icon_overlay_identifiers(),
+        0
+    );
+}

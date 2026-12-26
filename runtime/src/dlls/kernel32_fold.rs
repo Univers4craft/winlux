@@ -217,9 +217,81 @@ pub unsafe extern "win64" fn fold_string_w(
     out.len() as i32
 }
 
+/// Drapeaux de `fold` pour une forme de normalisation (NORM_FORM) :
+/// NormalizationC (1), D (2), KC (5), KD (6). Mêmes limites que FoldStringW :
+/// composition et décomposition des lettres latines accentuées de Latin-1,
+/// repli de la zone de compatibilité pour KC et KD.
+fn norm_flags(form: u32) -> Option<u32> {
+    match form {
+        1 => Some(MAP_PRECOMPOSED),
+        2 => Some(MAP_COMPOSITE),
+        5 => Some(MAP_FOLDCZONE | MAP_PRECOMPOSED),
+        6 => Some(MAP_FOLDCZONE | MAP_COMPOSITE),
+        _ => None,
+    }
+}
+
+unsafe fn source<'a>(src: *const u16, src_len: i32) -> Option<&'a [u16]> {
+    if src.is_null() || src_len < -1 {
+        return None;
+    }
+    let n = if src_len == -1 {
+        (0..).take_while(|&i| *src.add(i) != 0).count() + 1
+    } else {
+        src_len as usize
+    };
+    Some(std::slice::from_raw_parts(src, n))
+}
+
+/// NormalizeString (Forgejo #15) : OneDrive l'appelle sur ses chemins.
+pub unsafe extern "win64" fn normalize_string(
+    form: u32,
+    src: *const u16,
+    src_len: i32,
+    dst: *mut u16,
+    dst_len: i32,
+) -> i32 {
+    let Some(flags) = norm_flags(form) else {
+        crate::process::set_last_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    };
+    let Some(text) = source(src, src_len) else {
+        crate::process::set_last_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    };
+    if dst_len < 0 || (dst_len > 0 && dst.is_null()) {
+        crate::process::set_last_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    let out = fold(flags, text);
+    crate::process::set_last_error(0);
+    if dst_len == 0 {
+        return out.len() as i32;
+    }
+    if out.len() > dst_len as usize {
+        crate::process::set_last_error(ERROR_INSUFFICIENT_BUFFER);
+        // Estimation de la taille nécessaire, en négatif.
+        return -(out.len() as i32);
+    }
+    std::ptr::copy_nonoverlapping(out.as_ptr(), dst, out.len());
+    out.len() as i32
+}
+
+/// IsNormalizedString : la chaîne est-elle déjà sous cette forme ?
+pub unsafe extern "win64" fn is_normalized_string(form: u32, src: *const u16, src_len: i32) -> i32 {
+    let (Some(flags), Some(text)) = (norm_flags(form), source(src, src_len)) else {
+        crate::process::set_last_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    };
+    crate::process::set_last_error(0);
+    (fold(flags, text) == text) as i32
+}
+
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "FoldStringW" => fn fold_string_w,
+        "NormalizeString" => fn normalize_string,
+        "IsNormalizedString" => fn is_normalized_string,
     }
 }
 
@@ -229,6 +301,26 @@ mod tests {
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
+    }
+
+    #[test]
+    fn normalisation_c_et_d() {
+        unsafe {
+            let src = w("e\u{301}t\u{E9}\0");
+            let mut out = [0u16; 16];
+            let n = normalize_string(1, src.as_ptr(), -1, out.as_mut_ptr(), 16);
+            assert_eq!(&out[..n as usize], &w("\u{E9}t\u{E9}\0")[..]);
+            let n = normalize_string(2, src.as_ptr(), 4, std::ptr::null_mut(), 0);
+            assert_eq!(n, 5);
+            assert!(normalize_string(2, src.as_ptr(), 4, out.as_mut_ptr(), 2) < 0);
+            assert_eq!(
+                normalize_string(3, src.as_ptr(), 4, out.as_mut_ptr(), 16),
+                0
+            );
+            let ok = w("chemin\\fichier.txt");
+            assert_eq!(is_normalized_string(1, ok.as_ptr(), ok.len() as i32), 1);
+            assert_eq!(is_normalized_string(1, src.as_ptr(), 4), 0);
+        }
     }
 
     #[test]

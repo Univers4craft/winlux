@@ -5,6 +5,7 @@ change pas), refuse un paquet qui demande un paquet Ubuntu absent, puis
 `winlux --ab-boot` échange les emplacements et la réserve revient sur demande."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -97,6 +98,21 @@ with tempfile.TemporaryDirectory() as temp:
        and status.get("previous_version") == "v0.3.0", f"état préparé ({status})")
     ok(oct((root / ".winlux-ab").stat().st_mode & 0o777) == "0o700", "dossier A/B réservé à root")
 
+    # #1347 : un logiciel installé avant le redémarrage ne périme plus la mise à jour.
+    import time
+    time.sleep(0.02)
+    with (admin / "status").open("a") as handle: handle.write("\n")
+    (root / "var/cache/winlux").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(deb(work, "0.3.1"), root / "var/cache/winlux/installed.deb")
+    stamp = lambda: "%d.%d" % (int((admin / "status").stat().st_mtime), (admin / "status").stat().st_mtime_ns % 1_000_000_000)
+    stale = dict(line.split("=", 1) for line in (root / ".winlux-ab/state").read_text().splitlines())["dpkg_status"]
+    refreshed = ab(root, "refresh")
+    state = dict(line.split("=", 1) for line in (root / ".winlux-ab/state").read_text().splitlines())
+    ok(refreshed.returncode == 0 and stale != stamp() and state["dpkg_status"] == stamp() and state["state"] == "prepared"
+       and read(root / ".winlux-ab/b/usr/share/winlux/version") == "v0.3.1",
+       f"paquets changés après la préparation : préparée de nouveau ({refreshed.stderr.strip()[-200:]})")
+    ok(not (root / "run/winlux/update-inhibit").exists(), "drapeau « occupé » retiré après la nouvelle préparation")
+
     binary = next((p for p in (project / "target/release/winlux", project / "target/debug/winlux") if p.is_file()), None)
     if binary is None:
         print("saut  bascule : binaire winlux absent (cargo build)")
@@ -120,6 +136,11 @@ ok("prepared = ab_prepare(package" in client and "if not prepared:\n            
    "client : A/B d'abord, APT sur place en repli, pas de second compteur d'essai")
 ok('ab("rollback"' in client and "ab_rolled_back()" in client and 'ab("confirm")' in client,
    "client : retour, échec du bureau et validation passent par winlux-ab")
+# #1265 : le raccourci shell de --boot ne saute jamais un retour A/B pas encore noté.
+wrapper = (project / "scripts/winlux-update.sh").read_text()
+fast = wrapper[wrapper.index("ab_quiet=1"):wrapper.index("exit 0\n    fi")]
+ok("rolled-back)" in fast and "ab-recorded" in fast and 'test "$ab_quiet" = 1' in fast,
+   "raccourci --boot : retour A/B non noté => moteur APT (version écartée, historique)")
 for name, needle in ((project / "scripts/build-live-iso.sh", "--ab-boot"),
                      (project / "scripts/stage-desktop-components.sh", "winlux-ab")):
     ok(needle in name.read_text(), f"{name.name} appelle {needle}")
