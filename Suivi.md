@@ -268,6 +268,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Lock screen never greets the web sandbox account (winlux-web) or the screensaver account: session_account() skips them, in the live session as on an installed system. Test: test-lock-compte-service.py (#1307)
 - [x] Reset "Tout supprimer": the new account no longer inherits automatic login from the old installation, so the PC asks for its password (restoration bench, #1394).
 - [x] Display: `winlux-display status` reads the known X state (`xrandr --current`) instead of probing the screens; with the PE taskbar it ran every 3 s, re-read the EDID and grew /tmp/Xorg.0.log by ~75 MB a day (endurance bench, #1370).
+- [x] Reset: packages of the image still waiting for their dpkg triggers count as present, so "Applications supprimées.txt" no longer lists system packages that are still installed (restoration bench, #1396).
 - [x] Modal dialogs without a display wait up to 5 s for the thread's timers before being cancelled (#1436).
 - [x] Update: systems installed with XFCE (v0.2.22) can update again; winlux-desktop keeps XFCE out of APT with a pin (priority -1) instead of a Conflicts that dpkg refused, and the XFCE programs left after that update are purged in the background at boot (#1443, #1445).
 - [x] Notepad and the other shell apps act on Enter once: the WM_CHAR 13 that follows the VK_RETURN key-down no longer adds a second line break or a second submit (#1437).
