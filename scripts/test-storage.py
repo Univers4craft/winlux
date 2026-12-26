@@ -181,12 +181,12 @@ with tempfile.TemporaryDirectory() as scratch:
         ok('"auto": true' in line, f"{name} : veille lancée seulement si activée")
     ok("'winlux-storage.py:winlux-storage'" in (HERE / "stage-desktop-components.sh").read_text(), "installé dans /usr/bin")
 
-    # ── Paramètres : page 43, Système, nom ms-settings ──
+    # ── Paramètres : page 44, Système, nom ms-settings ──
     settings = (HERE / "winlux-settings.py").read_text(encoding="utf-8")
     pages = (HERE / "winlux-settings-pages.py").read_text(encoding="utf-8")
-    ok('_t("Stockage")]' in settings and "[8, 16, 23, 43," in settings and '"storagesense": 43' in settings,
-       "Paramètres : page Stockage (43) dans Système, ms-settings:storagesense")
-    ok("PAGE_STORAGE = 43" in pages and 'PAGE_STORAGE: "page_storage"' in pages, "page branchée dans winlux-settings-pages")
+    ok('_t("Stockage")]' in settings and "[8, 16, 43, 23, 44," in settings and '"storagesense": 44' in settings,
+       "Paramètres : page Stockage (44) dans Système, ms-settings:storagesense")
+    ok("PAGE_STORAGE = 44" in pages and 'PAGE_STORAGE: "page_storage"' in pages, "page branchée dans winlux-settings-pages")
 
     # ── Traductions : chaque texte affiché a ses trois langues ──
     missing = [k for k, v in tool["_TR"].items() if len(v) != 3 or not all(v)]

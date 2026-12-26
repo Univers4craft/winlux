@@ -134,6 +134,26 @@ namespace System
                 || comparisonType == StringComparison.OrdinalIgnoreCase;
         }
 
+        public static int CompareOrdinal(string strA, int indexA, string strB, int indexB, int length)
+        {
+            if ((object)strA == null || (object)strB == null)
+                return (object)strA == null ? ((object)strB == null ? 0 : -1) : 1;
+            if (length < 0 || indexA < 0 || indexB < 0)
+                throw new ArgumentOutOfRangeException(length < 0 ? "length" : indexA < 0 ? "indexA" : "indexB");
+            int la = Math.Min(length, strA.Length - indexA);
+            int lb = Math.Min(length, strB.Length - indexB);
+            if (la < 0 || lb < 0)
+                throw new ArgumentOutOfRangeException(la < 0 ? "indexA" : "indexB");
+            int n = Math.Min(la, lb);
+            for (int i = 0; i < n; i++)
+            {
+                int d = strA[indexA + i] - strB[indexB + i];
+                if (d != 0)
+                    return d;
+            }
+            return la - lb;
+        }
+
         public static int CompareOrdinal(string strA, string strB)
         {
             if ((object)strA == null)
@@ -878,6 +898,14 @@ namespace System.Text
                     _chars[i] = '\0';
                 _length = value;
             }
+        }
+
+        public void CopyTo(int sourceIndex, char[] destination, int destinationIndex, int count)
+        {
+            if (destination == null) throw new ArgumentNullException("destination");
+            if (sourceIndex < 0 || count < 0 || destinationIndex < 0 || sourceIndex + count > _length || destinationIndex + count > destination.Length)
+                throw new ArgumentOutOfRangeException(sourceIndex < 0 ? "sourceIndex" : count < 0 ? "count" : "destinationIndex");
+            Array.Copy(_chars, sourceIndex, destination, destinationIndex, count);
         }
 
         public int Capacity

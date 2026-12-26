@@ -11,7 +11,6 @@ from pathlib import Path
 import re
 import runpy
 import tempfile
-import xml.etree.ElementTree as ET
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -59,7 +58,7 @@ for page, label, keywords in index:
 expected = {"wifi": 35, "wi fi": 35, "WLAN": 35, "comptes": 33, "mot de passe": 33, "imprimante": 26, "printer": 26,
             "Drucker": 26, "impresora": 26, "vpn": 40, "wireguard": 40, "hotspot": 41, "partage de connexion": 41,
             "Mobiler Hotspot": 41, "telephone": 37, "téléphone": 37, "langue": 14, "accessibilite": 12,
-            "loupe": 12, "confidentialite": 18, "fond ecran": 21, "écran fond": 21, "theme sombre": 21, "stockage": 43, "nettoyage automatique": 43,
+            "loupe": 12, "confidentialite": 18, "fond ecran": 21, "écran fond": 21, "theme sombre": 21, "stockage": 44, "nettoyage automatique": 44,
             "son": 16, "volume": 16, "Lautstärke": 16, "bluetooth": 22, "batterie": 23, "veille": 23, "pilotes": 34,
             "gestionnaire de périphériques": 34, "certificat": 36, "presse-papiers": 32, "heure": 14, "resolution": 8}
 for query, page in expected.items():
@@ -163,12 +162,9 @@ if problems: raise problems[0]
 desktop = (ROOT / "integration/native/applications/winlux-search.desktop").read_text(encoding="utf-8")
 assert "Exec=/usr/bin/winlux-start-menu\n" in desktop and all(f"Name[{lang}]=" in desktop for lang in ("en", "es", "de"))
 assert (ROOT / "integration/native/search.svg").is_file()
-panel = ET.parse(ROOT / "integration/native/config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml").getroot()
-order = [value.get("value") for value in panel.find(".//property[@name='plugin-ids']")]
-search = order[order.index("1") + 1]
-# Depuis #703 : genmon `winlux-tray search` (zone « Rechercher » ou loupe), même commande au clic.
-assert panel.find(f".//property[@name='plugin-{search}']").get("value") == "genmon"
-rc = ROOT / f"integration/native/config/xfce4/panel/genmon-{search}.rc"
-assert "Command=/usr/bin/winlux-tray search" in rc.read_text(encoding="utf-8")
+# Depuis #703 : `winlux-tray search` (zone « Rechercher » ou loupe), servi à la
+# barre de Winlux juste après Démarrer (#799), même commande au clic.
+taskbar = (ROOT / "scripts/winlux-taskbar.py").read_text(encoding="utf-8")
+assert taskbar.index('Launcher("start"') < taskbar.index('Served("search"') < taskbar.index('Launcher("taskview"')
 assert "<click>/usr/bin/winlux-start-menu</click>" in (ROOT / "scripts/winlux-tray.py").read_text(encoding="utf-8")
 print("OK: recherche du menu Démarrer (pages des Paramètres en 4 langues, groupes, fichiers, bouton Rechercher)")

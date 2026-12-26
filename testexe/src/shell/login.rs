@@ -1182,7 +1182,12 @@ pub unsafe fn on_key(hwnd: Handle, vk: u32, ch: u16) {
         return;
     }
     // Enter = valider.
-    if vk == 0x0D || ch == 13 {
+    // Entrée arrive deux fois : WM_KEYDOWN (VK_RETURN) puis le WM_CHAR 13
+    // de TranslateMessage. On n'agit que sur la touche.
+    if ch == 13 && vk != 0x0D {
+        return;
+    }
+    if vk == 0x0D {
         try_login();
         InvalidateRect(hwnd, core::ptr::null(), 0);
         return;
@@ -1572,7 +1577,12 @@ pub unsafe fn uac_on_key(vk: u32, ch: u16) {
     if !UAC_VISIBLE {
         return;
     }
-    if vk == 0x0D || ch == 13 {
+    // Entrée arrive deux fois : WM_KEYDOWN (VK_RETURN) puis le WM_CHAR 13
+    // de TranslateMessage. On n'agit que sur la touche.
+    if ch == 13 && vk != 0x0D {
+        return;
+    }
+    if vk == 0x0D {
         if check_root_password(&UAC_PASSWORD[..UAC_PASSWORD_LEN]) {
             UAC_RESULT = 1;
             UAC_VISIBLE = false;

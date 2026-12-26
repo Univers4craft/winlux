@@ -46,6 +46,8 @@ namespace System
         // Référence relative (Learn « Uri.IsAbsoluteUri ») : seul le texte
         // d'origine est gardé (#2844).
         private bool _relative;
+        // Forme « schéma:chemin » sans autorité (about:blank, mailto:…).
+        private bool _opaque;
 
         public static readonly string UriSchemeHttp = "http";
         public static readonly string UriSchemeHttps = "https";
@@ -109,8 +111,31 @@ namespace System
         private string Analyser(string uriString, UriKind uriKind)
         {
             string s = uriString.Trim();
+            // Chemins de fichier Windows (Learn « Uri(String) » : un chemin
+            // absolu devient une URI file:) : « C:\x » et « \\serveur\x ».
+            if (uriKind != UriKind.Relative && s.Length >= 2 && char.IsLetter(s[0]) && s[1] == ':' && (s.Length == 2 || s[2] == '\\' || s[2] == '/'))
+                s = "file:///" + s.Replace('\\', '/');
+            else if (uriKind != UriKind.Relative && s.StartsWith("\\\\", StringComparison.Ordinal))
+                s = "file:" + s.Replace('\\', '/');
             int sep = s.IndexOf("://", StringComparison.Ordinal);
             bool absolue = sep > 0 && SchemaValide(s.Substring(0, sep));
+            int dp = s.IndexOf(':');
+            if (!absolue && uriKind != UriKind.Relative && dp > 1 && SchemaValide(s.Substring(0, dp)) && (sep < 0 || sep > dp))
+            {
+                _original = uriString;
+                _opaque = true;
+                _schema = s.Substring(0, dp).ToLowerInvariant();
+                _hote = _utilisateur = "";
+                _port = -1;
+                string r = s.Substring(dp + 1);
+                int d = r.IndexOf('#');
+                _fragment = d >= 0 ? r.Substring(d) : "";
+                if (d >= 0) r = r.Substring(0, d);
+                int q = r.IndexOf('?');
+                _requete = q >= 0 ? r.Substring(q) : "";
+                _chemin = (q >= 0 ? r.Substring(0, q) : r).Replace(" ", "%20");
+                return null;
+            }
             if (!absolue)
             {
                 if (uriKind == UriKind.Absolute || s.IndexOf("://", StringComparison.Ordinal) == 0)
@@ -264,7 +289,19 @@ namespace System
         public bool IsAbsoluteUri { get { return !_relative; } }
         public bool IsFile { get { Absolue(); return _schema == "file"; } }
         public bool IsLoopback { get { Absolue(); return _hote == "localhost" || _hote == "127.0.0.1" || _hote == "[::1]"; } }
-        public string LocalPath { get { Absolue(); return IsFile ? Uri.UnescapeDataString(_chemin) : _chemin; } }
+        public string LocalPath
+        {
+            get
+            {
+                Absolue();
+                if (!IsFile) return _chemin;
+                string c = Uri.UnescapeDataString(_chemin);
+                // file:///C:/x → C:\x ; file://serveur/x → \\serveur\x.
+                if (c.Length >= 3 && c[0] == '/' && char.IsLetter(c[1]) && c[2] == ':') return c.Substring(1).Replace('/', '\\');
+                if (_hote.Length > 0) return "\\\\" + _hote + c.Replace('/', '\\');
+                return c;
+            }
+        }
 
         public string Authority
         {
@@ -273,7 +310,7 @@ namespace System
 
         public string AbsoluteUri
         {
-            get { Absolue(); return _schema + "://" + (_utilisateur.Length > 0 ? _utilisateur + "@" : "") + Authority + _chemin + _requete + _fragment; }
+            get { Absolue(); if (_opaque) return _schema + ":" + _chemin + _requete + _fragment; return _schema + "://" + (_utilisateur.Length > 0 ? _utilisateur + "@" : "") + Authority + _chemin + _requete + _fragment; }
         }
 
         public string[] Segments
@@ -290,6 +327,51 @@ namespace System
                 if (debut < _chemin.Length) l.Add(_chemin.Substring(debut));
                 return l.ToArray();
             }
+        }
+
+        public static bool IsHexDigit(char character)
+        {
+            return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f') || (character >= 'A' && character <= 'F');
+        }
+
+        public static int FromHex(char digit)
+        {
+            if (digit >= '0' && digit <= '9') return digit - '0';
+            if (digit >= 'a' && digit <= 'f') return digit - 'a' + 10;
+            if (digit >= 'A' && digit <= 'F') return digit - 'A' + 10;
+            throw new ArgumentException("digit");
+        }
+
+        // Learn « Uri.EscapeDataString » : tout sauf les caractères non
+        // réservés de la RFC 3986 (lettres, chiffres, - _ . ~) est codé en
+        // %XX sur l'UTF-8.
+        public static string EscapeDataString(string stringToEscape)
+        {
+            if (stringToEscape == null) throw new ArgumentNullException("stringToEscape");
+            return Echapper(stringToEscape, "");
+        }
+
+        // Learn « Uri.EscapeUriString » : garde aussi les caractères réservés.
+        public static string EscapeUriString(string stringToEscape)
+        {
+            if (stringToEscape == null) throw new ArgumentNullException("stringToEscape");
+            return Echapper(stringToEscape, ":/?#[]@!$&'()*+,;=");
+        }
+
+        private static string Echapper(string s, string gardes)
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(s.Length);
+            byte[] octets = System.Text.Encoding.UTF8.GetBytes(s);
+            const string hex = "0123456789ABCDEF";
+            for (int i = 0; i < octets.Length; i++)
+            {
+                char c = (char)octets[i];
+                if (octets[i] < 128 && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' || gardes.IndexOf(c) >= 0))
+                    sb.Append(c);
+                else
+                    sb.Append('%').Append(hex[octets[i] >> 4]).Append(hex[octets[i] & 15]);
+            }
+            return sb.ToString();
         }
 
         public static string UnescapeDataString(string stringToUnescape)
@@ -372,6 +454,10 @@ namespace System.Net
         static bool useNagleAlgorithm = true;
         static bool checkCertificateRevocationList;
         static bool enableDnsRoundRobin;
+
+        // Rappel de validation de certificat : gardé ; notre WinHTTP vérifie
+        // la chaîne lui-même et refuse un certificat non valide.
+        public static System.Net.Security.RemoteCertificateValidationCallback ServerCertificateValidationCallback { get; set; }
 
         public static SecurityProtocolType SecurityProtocol
         {
@@ -561,6 +647,8 @@ namespace System.Net
         public virtual string ContentType { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
         public virtual Uri ResponseUri { get { throw new NotImplementedException(); } }
         public virtual Stream GetResponseStream() { throw new NotImplementedException(); }
+        public virtual WebHeaderCollection Headers { get { throw new NotImplementedException(); } }
+        public virtual bool IsFromCache { get { return false; } }
         public virtual void Close() { }
         public void Dispose() { Close(); }
     }
@@ -583,6 +671,8 @@ namespace System.Net
         {
             if (requestUri == null) throw new ArgumentNullException("requestUri");
             if (requestUri.Scheme == "http" || requestUri.Scheme == "https") return new HttpWebRequest(requestUri);
+            if (requestUri.Scheme == "file") return new FileWebRequest(requestUri);
+            if (requestUri.Scheme == "ftp") return new FtpWebRequest(requestUri);
             throw new NotSupportedException("The URI prefix is not recognized.");
         }
 
@@ -602,6 +692,18 @@ namespace System.Net
         public virtual string ContentType { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
         public virtual WebResponse GetResponse() { throw new NotImplementedException(); }
         public virtual void Abort() { throw new NotImplementedException(); }
+        public virtual WebHeaderCollection Headers { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
+        public virtual long ContentLength { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
+        public virtual bool PreAuthenticate { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
+        public virtual string ConnectionGroupName { get; set; }
+        public virtual Stream GetRequestStream() { throw new NotImplementedException(); }
+        public virtual System.Net.Cache.RequestCachePolicy CachePolicy { get; set; }
+        public static System.Net.Cache.RequestCachePolicy DefaultCachePolicy { get; set; }
+        public System.Net.Security.AuthenticationLevel AuthenticationLevel { get; set; }
+
+        // Learn : le mandataire configuré pour la session ; notre WinHTTP
+        // l'applique de lui-même, l'objet rendu ne nomme donc aucune adresse.
+        public static IWebProxy GetSystemWebProxy() { return new WebProxy(); }
     }
 
     internal static class WinHttp
@@ -631,6 +733,8 @@ namespace System.Net
         public static extern bool WinHttpSetCredentials(IntPtr request, int targets, int scheme, IntPtr user, IntPtr password, IntPtr param);
         [DllImport("winhttp.dll")]
         public static extern bool WinHttpCloseHandle(IntPtr handle);
+        [DllImport("winhttp.dll", SetLastError = true)]
+        public static extern bool WinHttpSetOption(IntPtr handle, int option, IntPtr buffer, int length);
 
         public const int QUERY_CONTENT_TYPE = 1, QUERY_CONTENT_LENGTH = 5, QUERY_STATUS_CODE = 19,
             QUERY_STATUS_TEXT = 20, QUERY_CUSTOM = 65535, QUERY_FLAG_NUMBER = 0x20000000;
@@ -677,6 +781,8 @@ namespace System.Net
     public class HttpWebRequest : WebRequest
     {
         private readonly Uri _uri;
+        // Adresse visée : celle de la demande, puis celle de chaque redirection.
+        private Uri _adresse;
         private string _methode = "GET";
         private int _delai = 100000, _delaiLecture = 300000;
         private IWebProxy _mandataire;
@@ -685,10 +791,14 @@ namespace System.Net
         private string _plage;
         private readonly System.Collections.Generic.List<string> _entetes = new System.Collections.Generic.List<string>();
         private IntPtr _session, _connexion, _requete;
+        private WebHeaderCollection _enTetes = new WebHeaderCollection();
+        private long _longueur = -1;
+        private MemoryStream _corps;
 
         internal HttpWebRequest(Uri uri)
         {
             _uri = uri;
+            _adresse = uri;
             UserAgent = null;
             AllowAutoRedirect = true;
             KeepAlive = true;
@@ -696,7 +806,7 @@ namespace System.Net
         }
 
         public override Uri RequestUri { get { return _uri; } }
-        public Uri Address { get { return _uri; } }
+        public Uri Address { get { return _adresse; } }
 
         public override string Method
         {
@@ -766,6 +876,68 @@ namespace System.Net
 
         public void AddHeader(string nom, string valeur) { _entetes.Add(nom + ": " + valeur); }
 
+        public override WebHeaderCollection Headers
+        {
+            get { return _enTetes; }
+            set { if (_session != IntPtr.Zero) throw new InvalidOperationException("This property cannot be set after writing has started."); _enTetes = value ?? new WebHeaderCollection(); }
+        }
+
+        public override long ContentLength
+        {
+            get { return _longueur; }
+            set { if (value < 0) throw new ArgumentOutOfRangeException("value"); _longueur = value; }
+        }
+
+        public override bool PreAuthenticate { get; set; }
+        public CookieContainer CookieContainer { get; set; }
+        public bool SendChunked { get; set; }
+        public string TransferEncoding { get; set; }
+        public string Connection { get; set; }
+        public string Expect { get; set; }
+        public DateTime IfModifiedSince { get; set; }
+        public Version ProtocolVersion { get; set; }
+        public string Host { get { return _uri.Authority; } set { } }
+        public bool AllowWriteStreamBuffering { get; set; }
+        public DecompressionMethods AutomaticDecompression { get; set; }
+        public System.Security.Cryptography.X509Certificates.X509CertificateCollection ClientCertificates { get; set; }
+        public System.Net.Security.RemoteCertificateValidationCallback ServerCertificateValidationCallback { get; set; }
+
+        // Learn : le corps est gardé jusqu'à GetResponse, qui l'envoie.
+        public override Stream GetRequestStream()
+        {
+            if (_methode == "GET" || _methode == "HEAD") throw new ProtocolViolationException("Cannot send a content-body with this verb-type.");
+            if (_session != IntPtr.Zero) throw new InvalidOperationException("This operation cannot be performed after the request has been submitted.");
+            if (_corps == null) _corps = new MemoryStream();
+            return new FluxCorps(_corps);
+        }
+
+        // Flux d'écriture : le fermer ne libère pas le tampon envoyé ensuite.
+        private sealed class FluxCorps : Stream
+        {
+            private readonly MemoryStream _m;
+            public FluxCorps(MemoryStream m) { _m = m; }
+            public override bool CanRead { get { return false; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return true; } }
+            public override long Length { get { return _m.Length; } }
+            public override long Position { get { return _m.Position; } set { throw new NotSupportedException(); } }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer, int offset, int count) { _m.Write(buffer, offset, count); }
+        }
+
+        // Authentification Basic (RFC 7617) : envoyée d'emblée avec
+        // PreAuthenticate, sinon après un défi 401 « Basic ».
+        private string Autorisation()
+        {
+            NetworkCredential c = _identifiants == null ? null : _identifiants.GetCredential(_uri, "Basic");
+            if (c == null || string.IsNullOrEmpty(c.UserName)) return null;
+            string u = string.IsNullOrEmpty(c.Domain) ? c.UserName : c.Domain + "\\" + c.UserName;
+            return "Basic " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(u + ":" + c.Password));
+        }
+
         public override void Abort()
         {
             Fermer();
@@ -782,6 +954,73 @@ namespace System.Net
         public override WebResponse GetResponse()
         {
             if (_session != IntPtr.Zero) throw new InvalidOperationException("This operation cannot be performed after the request has been submitted.");
+            HttpWebResponse r;
+            int sauts = 0;
+            while (true)
+            {
+                // Les identifiants ne partent que vers l'hôte de la demande.
+                bool memeHote = string.Equals(_adresse.Host, _uri.Host, StringComparison.OrdinalIgnoreCase) && _adresse.Port == _uri.Port && _adresse.Scheme == _uri.Scheme;
+                string auth = PreAuthenticate && memeHote ? Autorisation() : null;
+                r = Envoyer(auth, memeHote);
+                if (r.StatusCode == HttpStatusCode.Unauthorized && auth == null && memeHote && Autorisation() != null
+                    && r.GetResponseHeader("WWW-Authenticate").StartsWith("Basic", StringComparison.OrdinalIgnoreCase))
+                {
+                    r.Close();
+                    r = Envoyer(Autorisation(), true);
+                }
+                // Témoins de chaque réponse rangés pour l'adresse qui les a posés.
+                if (CookieContainer != null)
+                    foreach (string c in r.LignesEntete("Set-Cookie"))
+                    {
+                        try { CookieContainer.SetCookies(_adresse, c); } catch (CookieException) { }
+                    }
+                // Redirections suivies ici (WinHTTP ne les suit pas), une à une.
+                int code = (int)r.StatusCode;
+                string cible = r.GetResponseHeader("Location");
+                if (!AllowAutoRedirect || (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) || cible.Length == 0) break;
+                Uri suivante;
+                if (!Uri.TryCreate(_adresse, cible, out suivante) || (suivante.Scheme != "http" && suivante.Scheme != "https")) break;
+                // Pas de passage de https à http (le contenu chiffré resterait sur un canal clair).
+                if (_adresse.Scheme == "https" && suivante.Scheme == "http") break;
+                // 307 et 308 renverraient le corps : seulement vers la même origine.
+                bool autreOrigine = !string.Equals(suivante.Host, _uri.Host, StringComparison.OrdinalIgnoreCase) || suivante.Port != _uri.Port || suivante.Scheme != _uri.Scheme;
+                if ((code == 307 || code == 308) && _corps != null && autreOrigine) break;
+                if (++sauts > MaximumAutomaticRedirections)
+                {
+                    r.Close();
+                    throw new WebException("Too many automatic redirections were attempted.", WebExceptionStatus.ProtocolError);
+                }
+                r.Close();
+                _adresse = suivante;
+                if (code == 303 || ((code == 301 || code == 302) && _methode == "POST")) { _methode = "GET"; _corps = null; }
+            }
+            if ((int)r.StatusCode >= 400)
+            {
+                throw new WebException("The remote server returned an error: (" + (int)r.StatusCode + ") " + r.StatusDescription + ".",
+                    null, WebExceptionStatus.ProtocolError, r);
+            }
+            return r;
+        }
+
+        // Une valeur d'en-tête sans CR, LF ni NUL : sinon elle glisserait un
+        // en-tête de plus dans la requête.
+        private static string Propre(string v)
+        {
+            if (v.IndexOfAny(new char[] { '\r', '\n', '\0' }) >= 0)
+                throw new ArgumentException("Specified value has invalid CRLF characters.");
+            return v;
+        }
+
+        private static bool Sensible(string nom)
+        {
+            string n = nom.Trim();
+            return string.Equals(n, "Authorization", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(n, "Proxy-Authorization", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(n, "Cookie", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private HttpWebResponse Envoyer(string autorisation, bool memeHote)
+        {
             // Mandataire : par défaut celui du système ; une WebProxy sans
             // adresse ou contournée : aucun ; sinon le mandataire nommé.
             int acces = 0;
@@ -789,41 +1028,63 @@ namespace System.Net
             IWebProxy m = Proxy;
             if (_mandatairePose || m != WebRequest.DefaultWebProxy)
             {
-                Uri via = m == null || m.IsBypassed(_uri) ? null : m.GetProxy(_uri);
-                if (via == null || via == _uri) acces = 1; // WINHTTP_ACCESS_TYPE_NO_PROXY
+                Uri via = m == null || m.IsBypassed(_adresse) ? null : m.GetProxy(_adresse);
+                if (via == null || via == _adresse) acces = 1; // WINHTTP_ACCESS_TYPE_NO_PROXY
                 else { acces = 3; nomMandataire = via.Host + ":" + via.Port; }
             }
             string agent = string.IsNullOrEmpty(UserAgent) ? "Mozilla/4.0 (compatible; MSIE 6.0; MS Web Services Client Protocol)" : UserAgent;
+            Propre(agent);
+            if (Referer != null) Propre(Referer);
             _session = WinHttp.WinHttpOpen(agent, acces, nomMandataire, null, 0);
             if (_session == IntPtr.Zero) throw WinHttp.Echec(Marshal.GetLastWin32Error());
             int delai = _delai < 0 ? 0 : _delai, lecture = _delaiLecture < 0 ? 0 : _delaiLecture;
             WinHttp.WinHttpSetTimeouts(_session, delai, delai, delai, Math.Max(delai, lecture));
-            _connexion = WinHttp.WinHttpConnect(_session, _uri.DnsSafeHost, _uri.Port, 0);
+            _connexion = WinHttp.WinHttpConnect(_session, _adresse.DnsSafeHost, _adresse.Port, 0);
             if (_connexion == IntPtr.Zero) { int e = Marshal.GetLastWin32Error(); Fermer(); throw WinHttp.Echec(e); }
-            int drapeaux = _uri.Scheme == "https" ? 0x00800000 : 0; // WINHTTP_FLAG_SECURE
-            _requete = WinHttp.WinHttpOpenRequest(_connexion, _methode, _uri.PathAndQuery, null, Referer, IntPtr.Zero, drapeaux);
+            int drapeaux = _adresse.Scheme == "https" ? 0x00800000 : 0; // WINHTTP_FLAG_SECURE
+            _requete = WinHttp.WinHttpOpenRequest(_connexion, _methode, _adresse.PathAndQuery, null, Referer, IntPtr.Zero, drapeaux);
             if (_requete == IntPtr.Zero) { int e = Marshal.GetLastWin32Error(); Fermer(); throw WinHttp.Echec(e); }
+            IntPtr jamais = Marshal.AllocHGlobal(4);
+            try { Marshal.WriteInt32(jamais, 0); WinHttp.WinHttpSetOption(_requete, 88, jamais, 4); } // WINHTTP_OPTION_REDIRECT_POLICY : jamais
+            finally { Marshal.FreeHGlobal(jamais); }
             System.Text.StringBuilder h = new System.Text.StringBuilder();
             if (_plage != null) h.Append("Range: ").Append(_plage).Append("\r\n");
-            if (!string.IsNullOrEmpty(Accept)) h.Append("Accept: ").Append(Accept).Append("\r\n");
-            if (!string.IsNullOrEmpty(ContentType)) h.Append("Content-Type: ").Append(ContentType).Append("\r\n");
-            foreach (string e in _entetes) h.Append(e).Append("\r\n");
+            if (!string.IsNullOrEmpty(Accept)) h.Append("Accept: ").Append(Propre(Accept)).Append("\r\n");
+            if (!string.IsNullOrEmpty(ContentType)) h.Append("Content-Type: ").Append(Propre(ContentType)).Append("\r\n");
+            // Vers un autre hôte (après une redirection), les en-têtes
+            // d'identité posés par l'appelant ne suivent pas.
+            foreach (string e in _entetes)
+                if (memeHote || !Sensible(e.Split(':')[0])) h.Append(Propre(e)).Append("\r\n");
+            for (int i = 0; i < _enTetes.Count; i++)
+            {
+                if (!memeHote && Sensible(_enTetes.GetKey(i))) continue;
+                foreach (string v in _enTetes.GetValues(i) ?? new string[0]) h.Append(Propre(_enTetes.GetKey(i))).Append(": ").Append(Propre(v)).Append("\r\n");
+            }
+            if (autorisation != null) h.Append("Authorization: ").Append(autorisation).Append("\r\n");
+            if (CookieContainer != null)
+            {
+                string c = CookieContainer.GetCookieHeader(_adresse);
+                if (c.Length > 0) h.Append("Cookie: ").Append(c).Append("\r\n");
+            }
             if (h.Length > 0) WinHttp.WinHttpAddRequestHeaders(_requete, h.ToString(), -1, 0x20000000); // WINHTTP_ADDREQ_FLAG_ADD
-            if (!WinHttp.WinHttpSendRequest(_requete, IntPtr.Zero, 0, IntPtr.Zero, 0, 0, IntPtr.Zero)
-                || !WinHttp.WinHttpReceiveResponse(_requete, IntPtr.Zero))
+            byte[] corps = _corps == null ? new byte[0] : _corps.ToArray();
+            IntPtr donnees = corps.Length == 0 ? IntPtr.Zero : Marshal.AllocHGlobal(corps.Length);
+            bool envoye;
+            try
+            {
+                if (corps.Length > 0) Marshal.Copy(corps, 0, donnees, corps.Length);
+                envoye = WinHttp.WinHttpSendRequest(_requete, IntPtr.Zero, 0, donnees, corps.Length, corps.Length, IntPtr.Zero)
+                    && WinHttp.WinHttpReceiveResponse(_requete, IntPtr.Zero);
+            }
+            finally { if (donnees != IntPtr.Zero) Marshal.FreeHGlobal(donnees); }
+            if (!envoye)
             {
                 int e = Marshal.GetLastWin32Error();
                 Fermer();
                 throw WinHttp.Echec(e);
             }
-            HttpWebResponse r = new HttpWebResponse(this, _requete, _uri, _methode);
             // La réponse garde les poignées ; elle les fermera.
-            if ((int)r.StatusCode >= 400)
-            {
-                throw new WebException("The remote server returned an error: (" + (int)r.StatusCode + ") " + r.StatusDescription + ".",
-                    null, WebExceptionStatus.ProtocolError, r);
-            }
-            return r;
+            return new HttpWebResponse(this, _requete, _adresse, _methode);
         }
     }
 
@@ -861,6 +1122,64 @@ namespace System.Net
         public override long ContentLength { get { return _longueur; } set { throw new NotSupportedException(); } }
         public override string ContentType { get { return GetResponseHeader("Content-Type"); } set { throw new NotSupportedException(); } }
         public string Server { get { return GetResponseHeader("Server"); } }
+
+        // En-têtes bruts (WINHTTP_QUERY_RAW_HEADERS_CRLF) : la ligne d'état
+        // puis une ligne par en-tête.
+        private string[] Lignes()
+        {
+            string brut = WinHttp.Entete(_requete, 22, null) ?? "";
+            return brut.Split(new string[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        internal System.Collections.Generic.List<string> LignesEntete(string nom)
+        {
+            System.Collections.Generic.List<string> l = new System.Collections.Generic.List<string>();
+            string[] lignes = Lignes();
+            for (int i = 1; i < lignes.Length; i++)
+            {
+                int dp = lignes[i].IndexOf(':');
+                if (dp > 0 && string.Equals(lignes[i].Substring(0, dp).Trim(), nom, StringComparison.OrdinalIgnoreCase)) l.Add(lignes[i].Substring(dp + 1).Trim());
+            }
+            return l;
+        }
+
+        private WebHeaderCollection _enTetes;
+
+        public override WebHeaderCollection Headers
+        {
+            get
+            {
+                if (_enTetes != null) return _enTetes;
+                WebHeaderCollection h = new WebHeaderCollection();
+                string[] lignes = Lignes();
+                for (int i = 1; i < lignes.Length; i++)
+                {
+                    int dp = lignes[i].IndexOf(':');
+                    if (dp > 0) h.Add(lignes[i].Substring(0, dp).Trim(), lignes[i].Substring(dp + 1).Trim());
+                }
+                return _enTetes = h;
+            }
+        }
+
+        public CookieCollection Cookies
+        {
+            get
+            {
+                CookieContainer c = new CookieContainer();
+                foreach (string v in LignesEntete("Set-Cookie")) c.SetCookies(_uri, v);
+                return c.GetCookies(_uri);
+            }
+        }
+
+        public DateTime LastModified
+        {
+            get
+            {
+                DateTime d;
+                string v = GetResponseHeader("Last-Modified");
+                return v.Length > 0 && DateTime.TryParse(v, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal, out d) ? d.ToLocalTime() : DateTime.Now;
+            }
+        }
 
         // Learn : la valeur de l'en-tête, ou une chaîne vide s'il manque.
         public string GetResponseHeader(string headerName)

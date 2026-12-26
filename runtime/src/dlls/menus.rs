@@ -136,6 +136,22 @@ pub fn append(menu: usize, flags: u32, id: usize, text: Option<String>) -> bool 
     }
 }
 
+/// Ajoute un sous-menu dont l'élément porte un identifiant, comme le
+/// permet un modèle MENUEX : 7-Zip retrouve ainsi ses menus de premier
+/// niveau pour les traduire (GetMenuItemInfoW, MIIM_ID).
+pub fn append_popup(menu: usize, flags: u32, sub: usize, text: String, id: u32) -> bool {
+    let mut m = lock(menus());
+    match m.menus.get_mut(&menu) {
+        Some(list) => {
+            let mut item = make_item(flags | MF_POPUP, sub, Some(text));
+            item.id = id;
+            list.push(item);
+            true
+        }
+        None => false,
+    }
+}
+
 pub fn insert(menu: usize, pos: u32, flags: u32, id: usize, text: Option<String>) -> bool {
     let mut m = lock(menus());
     let by_pos = flags & MF_BYPOSITION != 0;
