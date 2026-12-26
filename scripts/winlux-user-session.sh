@@ -536,15 +536,18 @@ gtk_scale() {
 # Le bureau (fond d'écran, icônes) est relancé s'il s'arrête ; la session
 # vit tant que son gestionnaire de fenêtres vit.
 while kill -0 "$wm_pid" 2>/dev/null; do
+    # Clavier, pavé tactile et souris appliqués pendant que le bureau se
+    # dessine, dans CHAQUE session : un compte ouvert par « Changer
+    # d'utilisateur » a son propre serveur X, qui ne reçoit rien d'autre
+    # (#876 : sa vitesse du pointeur revenait à la normale à chaque ouverture).
+    keyboard_layout=$(sed -n 's/^XKB_LAYOUT=//p' /etc/winlux/input.conf 2>/dev/null || true)
+    (
+        case "$keyboard_layout" in fr|us|de|es|gb|it|pt|be|br|ch|ca) /usr/bin/setxkbmap "$keyboard_layout" 2>/dev/null || true ;; esac
+        if test -x /usr/bin/winlux-touchpad; then /usr/bin/winlux-touchpad apply 2>/dev/null || true; fi
+        # Souris : précision, défilement, gaucher, double-clic, couleur, traînée.
+        if test -x /usr/bin/winlux-mouse; then /usr/bin/winlux-mouse apply 2>/dev/null || true; fi
+    ) </dev/null >/dev/null 2>&1 &
     if test "$primary" = 1; then
-        keyboard_layout=$(sed -n 's/^XKB_LAYOUT=//p' /etc/winlux/input.conf 2>/dev/null || true)
-        # Clavier et pavé tactile appliqués pendant que le bureau se dessine.
-        (
-            case "$keyboard_layout" in fr|us|de|es|gb|it|pt|be|br|ch|ca) /usr/bin/setxkbmap "$keyboard_layout" 2>/dev/null || true ;; esac
-            if test -x /usr/bin/winlux-touchpad; then /usr/bin/winlux-touchpad apply 2>/dev/null || true; fi
-            # Souris : précision, défilement, gaucher, double-clic, couleur, traînée.
-            if test -x /usr/bin/winlux-mouse; then /usr/bin/winlux-mouse apply 2>/dev/null || true; fi
-        ) </dev/null >/dev/null 2>&1 &
         ui_scale=$(/usr/bin/winlux-display session-scale 2>/dev/null || true)
         case "$ui_scale" in 1|1.25|1.5|1.75|2|2.5|3) ;; *) ui_scale=1 ;; esac
         WINLUX_THEME=$(sed -n 's/^THEME=//p' /etc/winlux/preferences.conf 2>/dev/null || true)
