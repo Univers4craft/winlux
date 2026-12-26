@@ -95,7 +95,9 @@ ok(vtable(sets, "SET_VT") == 32 and vtable(sets, "REF_VT") == 20
 ok(vtable(fallback, "PARAMS_VT") == 11 and "IID_RENDERING_PARAMS3" in fallback
    and "E_NOTIMPL" not in fallback and vtable(fallback, "BUILDER_VT") == 6,
    "IDWriteRenderingParams3, CreateGlyphRunAnalysis et CreateFontFallbackBuilder réels")
-ok("fn raw_table" in source("sfnt.rs") and "raw_table(&tag.to_le_bytes())" in dwrite,
+# Face::table passe par raw_table et ajoute les noms Windows à « name » (#754).
+ok("fn raw_table" in source("sfnt.rs") and ("raw_table(&tag.to_le_bytes())" in dwrite
+                                            or ".table(&tag.to_le_bytes())" in dwrite and "self.font.raw_table(tag)" in dwrite),
    "TryGetFontTable rend les tables OpenType")
 
 ok("// CreateCustomFontCollection" in dwrite and "not_implemented as *const (), // CreateCustom" not in dwrite

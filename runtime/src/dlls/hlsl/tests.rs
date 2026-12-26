@@ -607,6 +607,46 @@ void main(triangle GS_INPUT input[3], inout TriangleStream<GS_OUTPUT> outStream)
     );
 }
 
+/// Geometry shader qui reçoit SV_PrimitiveID à côté de ses sommets (#745) :
+/// c'est gl_PrimitiveIDIn, pas une varying. Une entrée de geometry shader
+/// qui n'est pas un tableau ne compile pas (« inputs must be arrays »).
+#[test]
+fn geometry_shader_primitive_id() {
+    let gs_src = r#"
+struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; nointerpolation int k : TEXCOORD1; };
+[maxvertexcount(3)]
+void main(triangle V input[3], uint prim : SV_PrimitiveID, inout TriangleStream<V> s)
+{
+    uint last = (prim % 2 == 0 ? 2 : 1);
+    for (int i = 0; i < 3; ++i)
+    {
+        V o = input[i];
+        o.k = input[last].k;
+        s.Append(o);
+    }
+    s.RestartStrip();
+}
+"#;
+    let gs = build(gs_src, "main", "gs_5_0");
+    assert!(gs.glsl.contains("gl_PrimitiveIDIn"), "{}", gs.glsl);
+    for line in gs.glsl.lines() {
+        let decl = line.split(';').next().unwrap_or("");
+        let is_input =
+            decl.split_whitespace().any(|w| w == "in") && !line.starts_with("layout(triangles)");
+        assert!(
+            !is_input || decl.ends_with("[]"),
+            "entrée sans tableau : {line}\n{}",
+            gs.glsl
+        );
+    }
+    let prim = gs
+        .inputs
+        .iter()
+        .find(|e| e.name == "SV_PRIMITIVEID")
+        .unwrap();
+    assert_eq!(prim.system_value, 7);
+}
+
 /// SampleCmp sur une texture lue seulement par comparaison : sampler
 /// « shadow », la carte applique la ComparisonFunc (#523). Lue aussi
 /// normalement : comparaison à la main.

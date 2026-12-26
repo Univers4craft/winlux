@@ -1,0 +1,9 @@
+# Winlux (#336) : une carte son, une webcam ou une carte graphique branchées
+# pendant la session reviennent au seul compte à l'écran (winlux-seat, ACL
+# posée par root). Les groupes audio et video n'ont plus aucun compte : avant,
+# n'importe quel compte enregistrait le micro ou filmait par la webcam de la
+# personne à l'écran.
+ACTION=="add|change", SUBSYSTEM=="sound", KERNEL!="card[0-9]*", RUN+="/usr/bin/winlux-seat device $devnode"
+ACTION=="add|change", SUBSYSTEM=="video4linux", KERNEL=="video[0-9]*", RUN+="/usr/bin/winlux-seat device $devnode"
+ACTION=="add|change", SUBSYSTEM=="media", KERNEL=="media[0-9]*", RUN+="/usr/bin/winlux-seat device $devnode"
+ACTION=="add|change", SUBSYSTEM=="drm", KERNEL=="card[0-9]*", RUN+="/usr/bin/winlux-seat device $devnode"

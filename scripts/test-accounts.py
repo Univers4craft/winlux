@@ -53,7 +53,8 @@ check(listed.returncode == 0 and listed.stdout.splitlines() == ["alice:admin:Ali
 result = accounts("add", "chloe", "admin", "Chloé Durand", stdin="Secret-1\n")
 check(result.returncode == 0, f"ajout refusé : {result.stderr}")
 text = log.read_text()
-check("useradd -m -s /bin/bash -c Chloé Durand -G audio,video,sudo chloe" in text, f"useradd : {text}")
+# Ni audio ni video (#336) : le siège donne le son au compte à l'écran.
+check("useradd -m -s /bin/bash -c Chloé Durand -G sudo chloe" in text, f"useradd : {text}")
 check("chpasswd <mot de passe>" in text and "Secret-1" not in text, "mot de passe passé par l'entrée standard, jamais noté")
 check("chloe:root:shadow" in (root / "etc/winlux/users.conf").read_text(), "users.conf suit le nouveau compte")
 check(oct((root / "etc/winlux/users.conf").stat().st_mode)[-3:] == "644", "users.conf lisible par l'écran de verrouillage")
@@ -168,10 +169,16 @@ live.unlink()
 source = (HERE / "winlux-start-menu.py").read_text()
 check('"winlux-control", "power-suspend"' in source and '"switch"' in source, "actions du menu d'alimentation")
 check('"winlux-control", "session-logoff", current_account()' in source, "« Se déconnecter » ferme la session du compte")
-# Ordre de Windows 11 dans le menu d'alimentation.
-order = [source.index(f'_t("{word}")', source.index("def power(")) for word in
-         ("Verrouiller", "Se déconnecter", "Changer d’utilisateur", "Mettre en veille", "Redémarrer", "Arrêter")]
-check(order == sorted(order), f"ordre Windows 11 du menu d'alimentation : {order}")
+# Ordre de Windows 11 : menu du compte, puis menu d'alimentation (#829).
+account = source[source.index("    def account("):source.index("    def power(")]
+power = source[source.index("    def power("):source.index("\n\n", source.index("    def power("))]
+order = [account.index(f'_t("{word}")') for word in
+         ("Modifier les paramètres du compte", "Verrouiller", "Se déconnecter", "Changer d’utilisateur")]
+check(order == sorted(order), f"ordre Windows 11 du menu du compte : {order}")
+order = [power.index(f'_t("{word}")') for word in ("Mettre en veille", "Redémarrer", "Arrêter")]
+check(order == sorted(order) and "Verrouiller" not in power and "Se déconnecter" not in power,
+      f"menu d'alimentation : veille, redémarrer, arrêter seulement : {order}")
+check("on_click(account, lambda: self.account(account))" in source, "l'avatar et le nom ouvrent le menu du compte (#829)")
 for lang, words in (("en", ("Switch user", "Sleep", "Sign out")), ("es", ("Cambiar de usuario", "Suspender", "Cerrar sesión")),
                     ("de", ("Benutzer wechseln", "Energie sparen", "Abmelden")),
                     ("fr", ("Changer d’utilisateur", "Mettre en veille", "Se déconnecter"))):
@@ -197,5 +204,53 @@ for key in ("Votre compte", "Autres utilisateurs", "Ajouter un compte", "Changer
             "Administrateur", "Standard", "Les deux mots de passe sont différents."):
     row = pages["_TR"].get(key)
     check(row is not None and len(row) == 3 and all(row), f"traduction : {key}")
+
+# « Changer le type de compte » (#785) : une boîte de choix, le type actuel
+# coché, aucune action (donc aucune UAC) sans OK ni sans changement.
+Gtk = pages["Gtk"]
+
+
+class AccountsPage(Gtk.Window):
+    change_type = pages["ExtraPages"].change_type
+
+    def __init__(self, choose):
+        super().__init__()
+        self.choose, self.launched, self.errors = choose, [], []
+
+    def account_type_dialog(self, account, answer=None):
+        return pages["ExtraPages"].account_type_dialog(self, account, answer=self.choose)
+
+    def account_action(self, args):
+        self.launched.append(args)
+
+    def show_error(self, *args):
+        self.errors.append(args)
+
+
+def pick(target, response):
+    def answer(dialog, admin, user):
+        seen.append((dialog.get_title(), admin.get_active(), user.get_active()))
+        if target: (admin if target == "admin" else user).set_active(True)
+        return response
+    return answer
+
+
+accounts_stub = [{"name": "testeur", "admin": True, "fullname": ""}, {"name": "alice", "admin": False, "fullname": "Alice Martin"}]
+# Comptes factices pour change_type (qui lit les autres administrateurs).
+pages["ExtraPages"].change_type.__globals__["accounts_module"] = lambda: type("M", (), {"accounts": staticmethod(lambda: accounts_stub)})
+seen = []
+page = AccountsPage(pick("admin", Gtk.ResponseType.OK))
+page.change_type(accounts_stub[1])
+check(seen == [("Changer le type de compte", False, True)], f"boîte ouverte, Standard coché : {seen}")
+check(page.launched == [["account-role", "alice", "admin"]], f"OK sur Administrateur : {page.launched}")
+seen = []
+page = AccountsPage(pick("admin", Gtk.ResponseType.CANCEL))
+page.change_type(accounts_stub[1])
+check(page.launched == [], "Annuler : rien ne change, pas d'UAC")
+page = AccountsPage(pick(None, Gtk.ResponseType.OK))
+page.change_type(accounts_stub[1])
+check(page.launched == [], "OK sans changer le type : rien à faire")
+for key in ("Type de compte", "Utilisateur standard", "OK"):
+    check(all(pages["_TR"].get(key) or ()), f"traduction : {key}")
 
 print("OK: comptes, changement d'utilisateur et veille")
