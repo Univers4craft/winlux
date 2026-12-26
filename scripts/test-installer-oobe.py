@@ -52,18 +52,30 @@ with tempfile.TemporaryDirectory() as tmp:
     assert gpu["vendor"] == "0x1002" and gpu["score"] == 8.0, gpu
     _tips, rec = bench.recommend({"gpu": gpu, "ram": {"total_bytes": 16 * GiB}, "cpu": {"threads": 16}})
     assert rec == "gaming"
+    # Le conseil mémoire dépend des espaces d'échange de la machine (#241) :
+    # on fixe une zram active pour ne pas dépendre de l'hôte de la CI.
+    bench.active_swaps = lambda path="/proc/swaps": ["/dev/zram0"]
     tips, rec = bench.recommend({"gpu": {"score": 2.0, "available": True}, "ram": {"total_bytes": 2 * GiB},
                                  "cpu": {"threads": 2}, "disk": {"type": "HDD", "read_mbs": 80}})
     assert rec == "office" and any("zram" in t for t in tips) and any("BFQ" in t for t in tips)
 
 # ── Profils ──────────────────────────────────────────────────────
 assert profiles.ORDER == ["gaming", "office", "dev", "server"]
+# Une seule calculatrice : celle de l'image (#102), aucune autre dans un profil.
+assert not any("calc" in app for pid in profiles.ORDER for app in profiles.PROFILES[pid]["apps"]), \
+    "un profil installe une deuxième calculatrice"
 for pid in profiles.ORDER:
     p = profiles.PROFILES[pid]
     assert {"nvme", "ssd", "hdd"} == set(p["io"]) and p["apps"] and "vm.swappiness" in p["sysctl"]
 low = profiles.build_config("gaming", {"results": {"ram": {"total_bytes": 2 * GiB}}})
 assert low["sysctl"]["vm.swappiness"] == 60 and low["notes"]
 assert profiles.build_config("dev", None, install_apps=False)["apps"] == []
+# Les applications du profil vont à l'init du premier démarrage (#1441).
+office = profiles.build_config("office", None)
+assert profiles.first_boot_packages(["vlc", "evince"], office) == ["vlc", "evince", "libreoffice", "simple-scan"]
+assert profiles.first_boot_packages([], profiles.build_config("office", None, install_apps=False)) == []
+installer = (project / "scripts/winlux-installer.py").read_text()
+assert "winlux_profiles.first_boot_packages(" in installer and 'f"{etc}/first-boot-packages"' in installer
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp) / "target"

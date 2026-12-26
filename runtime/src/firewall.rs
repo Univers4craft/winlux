@@ -583,6 +583,29 @@ pub fn ruleset(
             }
         }
     }
+    // Découverte du réseau (imprimantes, partages, appareils annoncés en
+    // mDNS) sur les réseaux privés et de domaine : les annonces et réponses
+    // arrivent en multidiffusion de 5353 vers 5353 et ne font partie
+    // d'aucune connexion établie. Fermée sur un réseau public (Forgejo #196).
+    // Après les règles de l'utilisateur : un blocage explicite l'emporte.
+    // Limitée au lien local : mDNS envoie ses paquets avec un TTL de 255
+    // (RFC 6762), qu'un paquet venu d'un autre réseau ne peut plus avoir.
+    if PROFILES[p] != "public" {
+        input.push("ip ttl 255 udp sport 5353 udp dport 5353 accept".into());
+        input.push("ip6 hoplimit 255 udp sport 5353 udp dport 5353 accept".into());
+    }
+    // Point d'accès sans fil mobile : les téléphones connectés demandent leur
+    // adresse (DHCP) et leurs noms (DNS) au dnsmasq que NetworkManager lance
+    // sur 10.42.x.1 en mode partagé. Sans ces règles ils rejoignent le Wi-Fi
+    // sans jamais obtenir d'adresse (Forgejo #174). Placées après les règles
+    // de l'utilisateur, pour qu'un blocage explicite l'emporte, et limitées
+    // au réseau partagé (le DHCP d'un client sans adresse arrive en diffusion).
+    input
+        .push("ip daddr { 255.255.255.255, 10.42.0.0/16 } udp sport 68 udp dport 67 accept".into());
+    input.push(
+        "ip saddr 10.42.0.0/16 ip daddr 10.42.0.0/16 meta l4proto { tcp, udp } th dport 53 accept"
+            .into(),
+    );
     let policy_in = if cfg.inbound[p] == Verdict::Block {
         input.push(
             "limit rate 10/second burst 20 packets log prefix \"winlux-fw-in: \" level info".into(),
@@ -2175,6 +2198,64 @@ mod tests {
             .contains("th dport { 9000 } accept"));
         cfg.enabled[2] = false;
         assert!(ruleset(&cfg, &BTreeMap::new(), false).is_none());
+    }
+
+    #[test]
+    fn ruleset_opens_mdns_discovery_on_private_networks_only() {
+        // Forgejo #196 : imprimantes réseau découvertes en privé et en domaine.
+        let mut cfg = Config::default();
+        for (profile, open) in [(0, true), (1, true), (2, false)] {
+            cfg.profile = profile;
+            let rs = ruleset(&cfg, &BTreeMap::new(), false).unwrap();
+            assert_eq!(
+                rs.contains("ip ttl 255 udp sport 5353 udp dport 5353 accept"),
+                open,
+                "{rs}"
+            );
+            assert_eq!(
+                rs.contains("ip6 hoplimit 255 udp sport 5353 udp dport 5353 accept"),
+                open,
+                "{rs}"
+            );
+        }
+        // Un blocage de l'utilisateur sur 5353 passe avant.
+        cfg.profile = 1;
+        cfg.rules
+            .push(rule(1, Dir::In, Verdict::Block, Proto::Udp, "5353", ""));
+        let rs = ruleset(&cfg, &BTreeMap::new(), false).unwrap();
+        assert!(
+            rs.find("udp dport { 5353 } drop").unwrap()
+                < rs.find("udp sport 5353 udp dport 5353 accept").unwrap(),
+            "{rs}"
+        );
+    }
+
+    #[test]
+    fn ruleset_lets_hotspot_clients_get_an_address() {
+        // Forgejo #174 : DHCP et DNS du point d'accès (NetworkManager, mode
+        // partagé, 10.42.x.1) passent ; le DNS d'un autre réseau reste fermé.
+        let rs = ruleset(&Config::default(), &BTreeMap::new(), false).unwrap();
+        let input = &rs[..rs.find("chain output").unwrap()];
+        let dhcp = input
+            .find("ip daddr { 255.255.255.255, 10.42.0.0/16 } udp sport 68 udp dport 67 accept")
+            .expect(&rs);
+        assert!(
+            input.contains(
+                "ip saddr 10.42.0.0/16 ip daddr 10.42.0.0/16 meta l4proto { tcp, udp } th dport 53 accept"
+            ),
+            "{rs}"
+        );
+        // Un blocage choisi par l'utilisateur passe avant.
+        let mut cfg = Config::default();
+        cfg.rules
+            .push(rule(1, Dir::In, Verdict::Block, Proto::Udp, "67", ""));
+        let rs = ruleset(&cfg, &BTreeMap::new(), false).unwrap();
+        let block = rs.find("udp dport { 67 } drop").expect(&rs);
+        assert!(
+            block < rs.find("udp sport 68 udp dport 67 accept").unwrap(),
+            "{rs}"
+        );
+        let _ = dhcp;
     }
 
     #[test]

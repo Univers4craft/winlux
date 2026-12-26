@@ -264,7 +264,9 @@ fn answer(text: &str, fds: Vec<OwnedFd>) -> (String, Vec<OwnedFd>) {
                     crate::dlls::named_pipes::watch_received(h, "another process");
                     crate::thunks::api_topic(
                         TRACE_TOPIC,
-                        format_args!("DuplicateHandle: handle received from another process = {h:#x}"),
+                        format_args!(
+                            "DuplicateHandle: handle received from another process = {h:#x}"
+                        ),
                     );
                     (format!("OK {h:x}"), Vec::new())
                 }

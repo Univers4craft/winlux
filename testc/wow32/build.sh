@@ -457,6 +457,32 @@ clang --target=x86_64-pc-windows-msvc -O1 -fno-builtin -fno-stack-protector -c "
 lld-link /nologo /machine:x64 /entry:entry /subsystem:console /nodefaultlib \
     "$tmp/wasapi64/wasapi64.obj" "$tmp/wasapi64/wasapi_k32.lib" "$tmp/wasapi64/wasapi_ole32.lib" \
     /out:"$out/wasapi64.exe"
+# DirectWrite (#198) : dwrite32.exe (x86) et dwrite64.exe (x64).
+cat >"$tmp/dwrite_k32.def" <<'DEF'
+LIBRARY kernel32.dll
+EXPORTS
+GetStdHandle@4
+WriteFile@20
+ExitProcess@4
+DEF
+cat >"$tmp/dwrite_dw.def" <<'DEF'
+LIBRARY dwrite.dll
+EXPORTS
+DWriteCreateFactory@12
+DEF
+mkdir -p "$tmp/dwrite64"
+for lib in dwrite_k32 dwrite_dw; do
+    llvm-dlltool -m i386 -k -d "$tmp/$lib.def" -l "$tmp/$lib.lib"
+    sed 's/@[0-9]*$//' "$tmp/$lib.def" >"$tmp/dwrite64/$lib.def"
+    llvm-dlltool -m i386:x86-64 -d "$tmp/dwrite64/$lib.def" -l "$tmp/dwrite64/$lib.lib"
+done
+clang --target=i686-pc-windows-msvc -O1 -fno-builtin -fno-stack-protector -c "$src/dwrite32.c" -o "$tmp/dwrite32.obj"
+lld-link /nologo /machine:x86 /entry:entry /subsystem:console /nodefaultlib /safeseh:no \
+    "$tmp/dwrite32.obj" "$tmp/dwrite_k32.lib" "$tmp/dwrite_dw.lib" /out:"$out/dwrite32.exe"
+clang --target=x86_64-pc-windows-msvc -O1 -fno-builtin -fno-stack-protector -c "$src/dwrite32.c" -o "$tmp/dwrite64/dwrite64.obj"
+lld-link /nologo /machine:x64 /entry:entry /subsystem:console /nodefaultlib \
+    "$tmp/dwrite64/dwrite64.obj" "$tmp/dwrite64/dwrite_k32.lib" "$tmp/dwrite64/dwrite_dw.lib" \
+    /out:"$out/dwrite64.exe"
 # Activation audio et DllGetClassObject (#2428) : audioact32.exe (x86) et audioact64.exe (x64).
 cat >"$tmp/audioact_k32.def" <<'DEF'
 LIBRARY kernel32.dll

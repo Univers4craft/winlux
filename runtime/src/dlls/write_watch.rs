@@ -298,12 +298,33 @@ mod tests {
                 "seulement des pages engagées"
             );
             if soft_dirty() {
-                assert_eq!(got, &[p + 3 * PAGE, p + 5 * PAGE]);
-                let mut n = out.len();
-                get_write_watch(1, p, size, out.as_mut_ptr(), &mut n, &mut g);
-                let mut n = out.len();
-                get_write_watch(0, p, size, out.as_mut_ptr(), &mut n, &mut g);
-                assert_eq!(n, 0, "WRITE_WATCH_FLAG_RESET remet à zéro");
+                // Le noyau peut remarquer une page comme écrite sans écriture
+                // du programme (migration, compactage sur une machine
+                // chargée) : on recommence quelques fois avant de conclure
+                // (#860).
+                let mut vu = Vec::new();
+                let mut reste = usize::MAX;
+                for _ in 0..10 {
+                    assert_eq!(reset_write_watch(p, size), 0);
+                    *((p + 3 * PAGE) as *mut u8) = 2;
+                    *((p + 5 * PAGE) as *mut u8) = 2;
+                    let mut n = out.len();
+                    get_write_watch(0, p, size, out.as_mut_ptr(), &mut n, &mut g);
+                    vu = out[..n].to_vec();
+                    if vu != [p + 3 * PAGE, p + 5 * PAGE] {
+                        continue;
+                    }
+                    let mut n = out.len();
+                    get_write_watch(1, p, size, out.as_mut_ptr(), &mut n, &mut g);
+                    let mut n = out.len();
+                    get_write_watch(0, p, size, out.as_mut_ptr(), &mut n, &mut g);
+                    reste = n;
+                    if reste == 0 {
+                        break;
+                    }
+                }
+                assert_eq!(vu, [p + 3 * PAGE, p + 5 * PAGE]);
+                assert_eq!(reste, 0, "WRITE_WATCH_FLAG_RESET remet à zéro");
             }
             let mut n = 0usize;
             assert_eq!(

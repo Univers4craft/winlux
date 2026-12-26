@@ -2164,7 +2164,8 @@ mod tests {
     #[test]
     fn dllonexit_remplit_la_table_de_la_dll() {
         unsafe {
-            let avant = atexit_list().lock().unwrap().len();
+            // Les autres tests remplissent la même liste en parallèle : on
+            // vérifie qu'aucune de nos fonctions n'y est, pas sa longueur.
             let t = libc::malloc(4 * 8) as usize;
             let (mut debut, mut fin) = (t, t);
             for f in 1..=40usize {
@@ -2176,7 +2177,11 @@ mod tests {
                 .iter()
                 .enumerate()
                 .all(|(i, &f)| f == 0x1000 * (i + 1)));
-            assert_eq!(atexit_list().lock().unwrap().len(), avant);
+            assert!(!atexit_list()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .any(|&(f, _)| (1..=40).any(|i| f == 0x1000 * i)));
             libc::free(debut as *mut c_void);
         }
     }

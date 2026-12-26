@@ -224,9 +224,10 @@ const IID_DOWNLOAD_QUEUE: Guid = guid(
     0x4fa3,
     [0x83, 0x2e, 0xf6, 0x0d, 0x43, 0x1f, 0x7e, 0x91],
 );
+/// cfee3140-1157-47ca-8b85-31bfcf3f2d0e (dwrite_3.h).
 const IID_STRING_LIST: Guid = guid(
     0xcfee3140,
-    0x1257,
+    0x1157,
     0x47ca,
     [0x8b, 0x85, 0x31, 0xbf, 0xcf, 0x3f, 0x2d, 0x0e],
 );
@@ -1547,7 +1548,6 @@ unsafe extern "win64" fn builder_create(this: *mut BuilderObj, out: *mut *mut c_
 unsafe fn builder_add_path(this: *mut BuilderObj, path: std::path::PathBuf) -> i32 {
     let faces: Vec<FaceInfo> = super::super::gdi32_fonts::parse_font_file(&path)
         .iter()
-        .filter(|f| !f.cff)
         .map(super::info)
         .collect();
     if faces.is_empty() {
@@ -2235,6 +2235,21 @@ pub(super) unsafe extern "win64" fn face_face_names6(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// IID de dwrite_3.h (cfee3140-1157-47ca-8b85-31bfcf3f2d0e).
+    #[test]
+    fn liste_de_chaines_a_l_iid_de_dwrite_3_h() {
+        let list = Com::create(STRING_LIST_VT.ptr(), Vec::<(String, String)>::new());
+        let iid = Guid {
+            data1: 0xcfee3140,
+            data2: 0x1157,
+            data3: 0x47ca,
+            data4: [0x8b, 0x85, 0x31, 0xbf, 0xcf, 0x3f, 0x2d, 0x0e],
+        };
+        let mut out = std::ptr::null_mut();
+        assert_eq!(unsafe { string_list_qi(list, &iid, &mut out) }, 0);
+        assert_eq!(out as usize, list as usize);
+    }
 
     fn tiny() -> FaceInfo {
         let dir = std::env::temp_dir().join(format!("winlux-dwsets-{}", std::process::id()));

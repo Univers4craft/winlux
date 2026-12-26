@@ -34,6 +34,13 @@ macro_rules! seh_trace {
 }
 
 pub const CONTEXT_SIZE: usize = 1232;
+/// Partie d'un CONTEXT que Windows écrit dans un tampon du programme :
+/// jusqu'à la fin de la zone XMM (FltSave, 0x100 à 0x300). VectorRegister,
+/// VectorControl et les champs de débogage qui suivent ne sont jamais
+/// écrits. Free Pascal ne réserve que 0x478 octets pour le CONTEXT qu'il
+/// passe à RtlUnwindEx : une copie entière écrasait le cadre de son
+/// appelant (#573).
+pub const CONTEXT_WRITTEN: usize = 0x300;
 
 pub const CTX_RAX: usize = 0x78;
 pub const CTX_RSP: usize = 0x98;
@@ -963,7 +970,7 @@ pub unsafe extern "win64" fn rtl_virtual_unwind(
         &mut ctx,
         ctx_pointers.cast(),
     );
-    std::ptr::copy_nonoverlapping(ctx.0.as_ptr(), ctx_raw as *mut u8, CONTEXT_SIZE);
+    std::ptr::copy_nonoverlapping(ctx.0.as_ptr(), ctx_raw as *mut u8, CONTEXT_WRITTEN);
     if !handler_data.is_null() {
         *handler_data = data;
     }
@@ -1696,10 +1703,13 @@ pub unsafe extern "win64" fn raise_exception(
 }
 
 /// Petit code exécutable hors des modules, avec sa table de déroulement
-/// Windows (une entrée) : `code` à l'offset 0, `unwind` (UNWIND_INFO) à 0x40.
-/// Renvoie son adresse, 0 en cas d'échec.
+/// Windows (une entrée) : `code` à l'offset 0, `unwind` (UNWIND_INFO) à 0x40,
+/// ou juste après le code quand il est plus long. Renvoie son adresse, 0 en
+/// cas d'échec.
 pub(crate) fn code_stub(code: &[u8], unwind: &[u8]) -> usize {
-    assert!(code.len() <= 0x40 && unwind.len() <= 0x20);
+    let uoff = ((code.len() + 7) & !7).max(0x40);
+    let rfoff = (uoff + unwind.len() + 3) & !3;
+    assert!(unwind.len() <= 0x20 && rfoff + 12 <= 4096);
     unsafe {
         let page = libc::mmap(
             std::ptr::null_mut(),
@@ -1714,16 +1724,16 @@ pub(crate) fn code_stub(code: &[u8], unwind: &[u8]) -> usize {
         }
         let p = page as *mut u8;
         std::ptr::copy_nonoverlapping(code.as_ptr(), p, code.len());
-        std::ptr::copy_nonoverlapping(unwind.as_ptr(), p.add(0x40), unwind.len());
+        std::ptr::copy_nonoverlapping(unwind.as_ptr(), p.add(uoff), unwind.len());
         // RUNTIME_FUNCTION { début, fin, UNWIND_INFO } relatif à la page.
-        let rf = p.add(0x60) as *mut u32;
+        let rf = p.add(rfoff.max(0x60)) as *mut u32;
         rf.write(0);
         rf.add(1).write(code.len() as u32);
-        rf.add(2).write(0x40);
+        rf.add(2).write(uoff as u32);
         if libc::mprotect(page, 4096, libc::PROT_READ | libc::PROT_EXEC) != 0 {
             return 0;
         }
-        rtl_add_function_table(page as usize + 0x60, 1, page as u64);
+        rtl_add_function_table(rf as usize, 1, page as u64);
         super::pe_image::register_runtime_code(page as usize, code.len());
         page as usize
     }
@@ -1889,7 +1899,7 @@ unsafe fn unwind_ex(
     context.set(CTX_RAX, retval);
     context.set(CTX_RIP, target_ip);
     if !out_ctx.is_null() {
-        std::ptr::copy_nonoverlapping(context.0.as_ptr(), out_ctx, CONTEXT_SIZE);
+        std::ptr::copy_nonoverlapping(context.0.as_ptr(), out_ctx, CONTEXT_WRITTEN);
     }
     rtl_restore_context(context.ptr(), rec)
 }
@@ -2087,6 +2097,11 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "RemoveVectoredContinueHandler" => fn rtl_remove_vectored_continue_handler,
     };
     m.insert("RaiseException", raise_exception_export());
+    // kernel32 x64 le sert aussi (vers ntdll) : le chargeur d'UPX le résout
+    // par GetProcAddress sur kernel32 (#587).
+    if let Some(&f) = crate::dlls::cxx_eh::exports().get("__C_specific_handler") {
+        m.insert("__C_specific_handler", f);
+    }
     m
 }
 
@@ -2188,5 +2203,45 @@ mod tests {
         let xmm6 = CTX_XMM0 + 6 * 16;
         assert_eq!(ctx.get(xmm6), 0x1111_2222_3333_4444);
         assert_eq!(ctx.get(xmm6 + 8), 0x5555_6666_7777_8888);
+    }
+    /// #573 : RtlVirtualUnwind n'écrit dans le CONTEXT du programme que
+    /// jusqu'à la fin de la zone XMM ; les octets suivants (VectorRegister,
+    /// champs de débogage) restent tels quels, comme sous Windows. Free
+    /// Pascal ne réserve que 0x478 octets pour ce tampon.
+    #[test]
+    fn deroulement_n_ecrit_pas_la_fin_du_context() {
+        let mut image = vec![0u8; 0x400];
+        let base = image.as_mut_ptr() as u64;
+        image[0..4].copy_from_slice(&0x100u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x200u32.to_le_bytes());
+        image[8..12].copy_from_slice(&0x40u32.to_le_bytes());
+        // UNWIND_INFO : prologue de 4 octets, UWOP_ALLOC_SMALL de 8.
+        image[0x40..0x46].copy_from_slice(&[1, 4, 1, 0, 4, 0x02]);
+        let stack = [0u64, 0xDEAD_BEEF, 0];
+        let rsp = stack.as_ptr() as u64;
+        let mut buffer = vec![0xABu8; CONTEXT_SIZE];
+        buffer[..CONTEXT_WRITTEN].fill(0);
+        let mut ctx = Context::zeroed();
+        ctx.set(CTX_RSP, rsp);
+        ctx.set(CTX_RIP, base + 0x150);
+        unsafe {
+            std::ptr::copy_nonoverlapping(ctx.0.as_ptr(), buffer.as_mut_ptr(), CONTEXT_WRITTEN)
+        };
+        let mut frame = 0u64;
+        unsafe {
+            rtl_virtual_unwind(
+                0,
+                base,
+                base + 0x150,
+                image.as_ptr() as *const c_void,
+                buffer.as_mut_ptr() as *mut c_void,
+                std::ptr::null_mut(),
+                &mut frame,
+                std::ptr::null_mut(),
+            )
+        };
+        let rip = u64::from_le_bytes(buffer[CTX_RIP..CTX_RIP + 8].try_into().unwrap());
+        assert_eq!(rip, 0xDEAD_BEEF);
+        assert!(buffer[CONTEXT_WRITTEN..].iter().all(|&b| b == 0xAB));
     }
 }

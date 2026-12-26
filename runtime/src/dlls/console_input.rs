@@ -792,7 +792,10 @@ pub extern "win64" fn release_pseudo_console(h: usize) -> i32 {
     };
     crate::thunks::api_topic(
         "pseudoconsole",
-        format_args!("ReleasePseudoConsole({h:#x}) slave held: {}", slave.is_some()),
+        format_args!(
+            "ReleasePseudoConsole({h:#x}) slave held: {}",
+            slave.is_some()
+        ),
     );
     drop(slave);
     0
@@ -806,14 +809,23 @@ pub(crate) fn attach_pseudo_console(cmd: &mut std::process::Command, h: usize) -
     use std::os::unix::process::CommandExt;
     let consoles = crate::dlls::lock(&CONSOLES);
     let Some((_, console)) = consoles.iter().find(|(handle, _)| *handle == h) else {
-        crate::thunks::api_topic("pseudoconsole", format_args!("CreateProcess: unknown pseudo console {h:#x}"));
+        crate::thunks::api_topic(
+            "pseudoconsole",
+            format_args!("CreateProcess: unknown pseudo console {h:#x}"),
+        );
         return false;
     };
     let Some(slave) = console.slave.as_ref() else {
-        crate::thunks::api_topic("pseudoconsole", format_args!("CreateProcess: pseudo console {h:#x} already released"));
+        crate::thunks::api_topic(
+            "pseudoconsole",
+            format_args!("CreateProcess: pseudo console {h:#x} already released"),
+        );
         return false;
     };
-    crate::thunks::api_topic("pseudoconsole", format_args!("CreateProcess: attached to pseudo console {h:#x}"));
+    crate::thunks::api_topic(
+        "pseudoconsole",
+        format_args!("CreateProcess: attached to pseudo console {h:#x}"),
+    );
     let copy = |fd: i32| {
         let c = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
         (c >= 0).then(|| unsafe { std::os::fd::OwnedFd::from_raw_fd(c) })
@@ -920,7 +932,9 @@ mod tests {
         let server_out = create(&name_out, 3, 0, 1, 0);
         assert_ne!(server_in, usize::MAX);
         let mut console = 0usize;
-        let hr = unsafe { create_pseudo_console(80 | (25 << 16), server_in, server_out, 0, &mut console) };
+        let hr = unsafe {
+            create_pseudo_console(80 | (25 << 16), server_in, server_out, 0, &mut console)
+        };
         assert_eq!(hr, 0);
         // Ce que fait l'héritage des handles au lancement.
         for h in [server_in, server_out] {

@@ -1362,6 +1362,128 @@ fn children(id: &str) -> Vec<String> {
         .collect()
 }
 
+// --- CM_Get_Device_ID_List(_Size)A/W (Rufus, #604) ---
+
+const CM_GETIDLIST_FILTER_ENUMERATOR: u32 = 0x1;
+const CM_GETIDLIST_FILTER_BUSRELATIONS: u32 = 0x20;
+const CM_GETIDLIST_FILTER_CLASS: u32 = 0x200;
+const CR_INVALID_DATA: u32 = 0x1F;
+
+/// Identifiants retenus par le filtre : tous, ceux d'un énumérateur
+/// (« USB », « HID »…), les enfants d'un appareil, ou ceux d'une classe.
+/// Les autres filtres (services, relations d'éjection…) ne retiennent rien.
+fn device_id_list(filter: Option<&str>, flags: u32) -> Vec<String> {
+    let all = nodes();
+    let f = filter.unwrap_or("");
+    match flags & 0x3FF {
+        0 => all.into_iter().map(|n| n.id).collect(),
+        CM_GETIDLIST_FILTER_ENUMERATOR => {
+            let prefix = format!("{}\\", f.trim_end_matches('\\'));
+            all.into_iter()
+                .filter(|n| {
+                    n.id.len() > prefix.len() && n.id[..prefix.len()].eq_ignore_ascii_case(&prefix)
+                })
+                .map(|n| n.id)
+                .collect()
+        }
+        CM_GETIDLIST_FILTER_BUSRELATIONS => children(f),
+        CM_GETIDLIST_FILTER_CLASS => match parse_guid(f) {
+            Some(g) => all
+                .into_iter()
+                .filter(|n| n.class() == g)
+                .map(|n| n.id)
+                .collect(),
+            None => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// Liste double-zéro : chaque identifiant puis un zéro, et un zéro final.
+fn id_multi(ids: &[String]) -> String {
+    let mut s = String::new();
+    for id in ids {
+        s.push_str(id);
+        s.push('\0');
+    }
+    s.push('\0');
+    s
+}
+
+pub unsafe extern "win64" fn CM_Get_Device_ID_List_SizeW(
+    out: *mut u32,
+    filter: *const u16,
+    flags: u32,
+) -> u32 {
+    if out.is_null() {
+        return CR_INVALID_POINTER;
+    }
+    let f = (!filter.is_null()).then(|| crate::dlls::wstr(filter));
+    *out = id_multi(&device_id_list(f.as_deref(), flags))
+        .encode_utf16()
+        .count() as u32;
+    CR_SUCCESS
+}
+
+pub unsafe extern "win64" fn CM_Get_Device_ID_List_SizeA(
+    out: *mut u32,
+    filter: *const u8,
+    flags: u32,
+) -> u32 {
+    if out.is_null() {
+        return CR_INVALID_POINTER;
+    }
+    let f = (!filter.is_null()).then(|| crate::dlls::cstr(filter));
+    *out = crate::dlls::encode_ansi(&id_multi(&device_id_list(f.as_deref(), flags))).len() as u32;
+    CR_SUCCESS
+}
+
+pub unsafe extern "win64" fn CM_Get_Device_ID_ListW(
+    filter: *const u16,
+    buf: *mut u16,
+    len: u32,
+    flags: u32,
+) -> u32 {
+    if buf.is_null() || len == 0 {
+        return if buf.is_null() {
+            CR_INVALID_POINTER
+        } else {
+            CR_INVALID_DATA
+        };
+    }
+    let f = (!filter.is_null()).then(|| crate::dlls::wstr(filter));
+    let w: Vec<u16> = id_multi(&device_id_list(f.as_deref(), flags))
+        .encode_utf16()
+        .collect();
+    if w.len() > len as usize {
+        return CR_BUFFER_SMALL;
+    }
+    std::ptr::copy_nonoverlapping(w.as_ptr(), buf, w.len());
+    CR_SUCCESS
+}
+
+pub unsafe extern "win64" fn CM_Get_Device_ID_ListA(
+    filter: *const u8,
+    buf: *mut u8,
+    len: u32,
+    flags: u32,
+) -> u32 {
+    if buf.is_null() || len == 0 {
+        return if buf.is_null() {
+            CR_INVALID_POINTER
+        } else {
+            CR_INVALID_DATA
+        };
+    }
+    let f = (!filter.is_null()).then(|| crate::dlls::cstr(filter));
+    let a = crate::dlls::encode_ansi(&id_multi(&device_id_list(f.as_deref(), flags)));
+    if a.len() > len as usize {
+        return CR_BUFFER_SMALL;
+    }
+    std::ptr::copy_nonoverlapping(a.as_ptr(), buf, a.len());
+    CR_SUCCESS
+}
+
 pub unsafe extern "win64" fn CM_Get_Child(out: *mut u32, dn: u32, _flags: u32) -> u32 {
     if out.is_null() {
         return CR_INVALID_POINTER;
@@ -2042,6 +2164,10 @@ pub fn exports() -> crate::dlls::Exports {
         "CM_Get_Device_IDW" => fn CM_Get_Device_IDW,
         "CM_Get_Device_IDA" => fn CM_Get_Device_IDA,
         "CM_Get_Device_ID_Size" => fn CM_Get_Device_ID_Size,
+        "CM_Get_Device_ID_List_SizeW" => fn CM_Get_Device_ID_List_SizeW,
+        "CM_Get_Device_ID_List_SizeA" => fn CM_Get_Device_ID_List_SizeA,
+        "CM_Get_Device_ID_ListW" => fn CM_Get_Device_ID_ListW,
+        "CM_Get_Device_ID_ListA" => fn CM_Get_Device_ID_ListA,
         "CM_Get_DevNode_Status" => fn CM_Get_DevNode_Status,
         "CM_Get_DevNode_Registry_PropertyW" => fn CM_Get_DevNode_Registry_PropertyW,
         "CM_Get_Device_Interface_List_SizeW" => fn CM_Get_Device_Interface_List_SizeW,
@@ -2078,6 +2204,59 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #604 : la liste des identifiants, sa taille, et un filtre qui ne
+    /// retient rien (liste vide : un seul zéro).
+    #[test]
+    fn liste_des_identifiants_d_appareils() {
+        unsafe {
+            let mut n = 0u32;
+            assert_eq!(
+                CM_Get_Device_ID_List_SizeA(&mut n, std::ptr::null(), 0),
+                CR_SUCCESS
+            );
+            let mut buf = vec![0xFFu8; n as usize];
+            assert_eq!(
+                CM_Get_Device_ID_ListA(std::ptr::null(), buf.as_mut_ptr(), n, 0),
+                CR_SUCCESS
+            );
+            assert!(buf.starts_with(ROOT.as_bytes()));
+            assert_eq!(&buf[buf.len() - 2..], [0, 0]);
+            // Filtre par service : rien.
+            let svc = b"USBSTOR\0";
+            assert_eq!(
+                CM_Get_Device_ID_List_SizeA(&mut n, svc.as_ptr(), 2),
+                CR_SUCCESS
+            );
+            assert_eq!(n, 1);
+            let mut one = [0xFFu8; 1];
+            assert_eq!(
+                CM_Get_Device_ID_ListA(svc.as_ptr(), one.as_mut_ptr(), 1, 2),
+                CR_SUCCESS
+            );
+            assert_eq!(one, [0]);
+            let w: Vec<u16> = "USBSTOR".encode_utf16().chain([0]).collect();
+            assert_eq!(
+                CM_Get_Device_ID_List_SizeW(&mut n, w.as_ptr(), 2),
+                CR_SUCCESS
+            );
+            assert_eq!(n, 1);
+            let mut small = [0u8; 1];
+            assert_eq!(
+                CM_Get_Device_ID_ListA(std::ptr::null(), small.as_mut_ptr(), 1, 0),
+                CR_BUFFER_SMALL
+            );
+        }
+        let ex = exports();
+        for f in [
+            "CM_Get_Device_ID_ListA",
+            "CM_Get_Device_ID_List_SizeA",
+            "CM_Get_Device_ID_ListW",
+            "CM_Get_Device_ID_List_SizeW",
+        ] {
+            assert!(ex.contains_key(f), "{f}");
+        }
+    }
 
     #[test]
     fn guid_de_classe_aller_retour() {
