@@ -1718,7 +1718,25 @@ fn start_overlapped_io(
     is_write: bool,
     done_out: *mut u32,
 ) -> i32 {
+    start_overlapped_io_ex(h, buffer, len, overlapped, is_write, done_out, 0)
+}
+
+/// E/S asynchrone ; `routine` non nulle : routine d'achèvement de
+/// ReadFileEx/WriteFileEx, mise en file en APC du fil appelant, qui la
+/// reçoit à sa prochaine attente alertable. hEvent appartient alors au
+/// programme (Qt y range son lecteur de tube) : il n'est ni remis à zéro
+/// ni signalé, et rien ne part au port de complétion.
+fn start_overlapped_io_ex(
+    h: usize,
+    buffer: usize,
+    len: u32,
+    overlapped: usize,
+    is_write: bool,
+    done_out: *mut u32,
+    routine: usize,
+) -> i32 {
     const ERROR_IO_PENDING: u32 = 997;
+    let issuer = std::thread::current().id();
     const STATUS_PENDING: usize = 0x103;
     if overlapped == 0 || ov_misaligned(overlapped) || (len != 0 && buffer == 0) {
         crate::process::set_last_error(87);
@@ -1735,7 +1753,11 @@ fn start_overlapped_io(
     let offset = unsafe { ov_offset(overlapped) };
     // hEvent avec le bit 0 levé : signaler l'événement mais ne rien poster
     // au port de complétion (libuv s'en sert pour ses lectures d'essai).
-    let raw_event = unsafe { ov_event(overlapped) };
+    let raw_event = if routine != 0 {
+        1
+    } else {
+        unsafe { ov_event(overlapped) }
+    };
     let event = raw_event & !1;
     // ReadFile et WriteFile remettent l'événement de l'OVERLAPPED à non
     // signalé au début de l'E/S (documentation Learn, « Synchronization and
@@ -1793,6 +1815,9 @@ fn start_overlapped_io(
                                 error: 0,
                             },
                         );
+                    }
+                    if routine != 0 {
+                        queue_apc(issuer, Apc::Completion(routine, 0, n, overlapped));
                     }
                     crate::process::set_last_error(0);
                     return 1;
@@ -1914,6 +1939,9 @@ fn start_overlapped_io(
                     },
                 );
             }
+            if routine != 0 {
+                queue_apc(issuer, Apc::Completion(routine, error, bytes, overlapped));
+            }
         })
         .is_err()
     {
@@ -1925,8 +1953,62 @@ fn start_overlapped_io(
         crate::process::set_last_error(8);
         return 0;
     }
+    if routine != 0 {
+        // ReadFileEx/WriteFileEx : TRUE dès que l'E/S est en route.
+        crate::process::set_last_error(0);
+        return 1;
+    }
     crate::process::set_last_error(ERROR_IO_PENDING);
     0
+}
+
+/// `ReadFileEx` et `WriteFileEx` : E/S asynchrone terminée par une routine
+/// d'achèvement, appelée en APC du fil appelant pendant une attente
+/// alertable (SleepEx, MsgWaitForMultipleObjectsEx et MWMO_ALERTABLE…).
+/// Les tubes de QProcess (Qt 5) en dépendent : sans elles, le lanceur ne
+/// lisait jamais la sortie d'erreur du moteur de Hedgewars, et le moteur
+/// restait bloqué sur un tube plein.
+unsafe fn file_io_ex(h: usize, buf: usize, len: u32, ov: usize, routine: usize, write: bool) -> i32 {
+    let h = canon_std(h);
+    if ov == 0 || routine == 0 {
+        crate::process::set_last_error(87);
+        return 0;
+    }
+    if is_overlapped_handle(h) {
+        return start_overlapped_io_ex(h, buf, len, ov, write, std::ptr::null_mut(), routine);
+    }
+    // Handle synchrone : l'E/S se fait ici, la routine suit à l'attente
+    // alertable comme pour une E/S asynchrone.
+    let mut done = 0u32;
+    if sync_io_at_overlapped(h, buf, len, &mut done, ov, write) == 0 {
+        return 0;
+    }
+    queue_apc(
+        std::thread::current().id(),
+        Apc::Completion(routine, 0, done, ov),
+    );
+    crate::process::set_last_error(0);
+    1
+}
+
+pub unsafe extern "win64" fn read_file_ex(
+    h: usize,
+    buf: *mut u8,
+    len: u32,
+    ov: usize,
+    routine: usize,
+) -> i32 {
+    file_io_ex(h, buf as usize, len, ov, routine, false)
+}
+
+pub unsafe extern "win64" fn write_file_ex(
+    h: usize,
+    buf: *const u8,
+    len: u32,
+    ov: usize,
+    routine: usize,
+) -> i32 {
+    file_io_ex(h, buf as usize, len, ov, routine, true)
 }
 
 pub unsafe extern "win64" fn get_overlapped_result(
@@ -13704,7 +13786,7 @@ pub fn exports() -> crate::dlls::Exports {
      "GetLogicalDrives"=>fn get_logical_drives,"GetComputerNameA"=>fn get_computer_name_a,"GetComputerNameW"=>fn get_computer_name_w,
      "GetActiveProcessorCount"=>fn get_active_processor_count,
      "CreateWaitableTimerA"=>fn create_waitable_timer_a,"CreateWaitableTimerW"=>fn create_waitable_timer_w,"CreateWaitableTimerExW"=>fn create_waitable_timer_ex_w,"SetWaitableTimer"=>fn set_waitable_timer,"CancelWaitableTimer"=>fn cancel_waitable_timer,
-     "GetFileInformationByHandle"=>fn get_file_information_by_handle,"GetFileInformationByHandleEx"=>fn get_file_information_by_handle_ex,"ReadDirectoryChangesW"=>fn read_directory_changes_w,"ReadDirectoryChangesExW"=>fn read_directory_changes_ex_w,"FindFirstChangeNotificationW"=>fn find_first_change_notification_w,"FindFirstChangeNotificationA"=>fn find_first_change_notification_a,"FindNextChangeNotification"=>fn find_next_change_notification,"FindCloseChangeNotification"=>fn find_close_change_notification,"QueueUserAPC"=>fn queue_user_apc,"GetThreadIOPendingFlag"=>fn get_thread_io_pending_flag,
+     "GetFileInformationByHandle"=>fn get_file_information_by_handle,"GetFileInformationByHandleEx"=>fn get_file_information_by_handle_ex,"ReadDirectoryChangesW"=>fn read_directory_changes_w,"ReadDirectoryChangesExW"=>fn read_directory_changes_ex_w,"FindFirstChangeNotificationW"=>fn find_first_change_notification_w,"FindFirstChangeNotificationA"=>fn find_first_change_notification_a,"FindNextChangeNotification"=>fn find_next_change_notification,"FindCloseChangeNotification"=>fn find_close_change_notification,"QueueUserAPC"=>fn queue_user_apc,"ReadFileEx"=>fn read_file_ex,"WriteFileEx"=>fn write_file_ex,"GetThreadIOPendingFlag"=>fn get_thread_io_pending_flag,
      "CreateNamedPipeA"=>fn create_named_pipe_a,"ConnectNamedPipe"=>fn connect_named_pipe,"DisconnectNamedPipe"=>fn disconnect_named_pipe,
      "CreateFileMappingA"=>fn create_file_mapping_a,"CreateFileMappingW"=>fn create_file_mapping_w,"MapViewOfFile"=>fn map_view_of_file,"UnmapViewOfFile"=>fn unmap_view_of_file,
      "GetUserNameA"=>fn get_user_name_a,
@@ -14586,6 +14668,66 @@ mod tests {
         assert_eq!(output, payload);
         assert_eq!(close_handle(h), 1);
         assert_eq!(unsafe { delete_file_a(path_c.as_ptr() as *const u8) }, 1);
+    }
+
+    #[test]
+    fn read_file_ex_appelle_la_routine_a_l_attente_alertable() {
+        // QProcess (Qt 5) lit les tubes de ses enfants par ReadFileEx et
+        // range son lecteur dans hEvent : la routine reçoit l'OVERLAPPED
+        // intact pendant SleepEx alertable, jamais avant.
+        use std::sync::atomic::AtomicUsize;
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        static BYTES: AtomicUsize = AtomicUsize::new(0);
+        static OV: AtomicUsize = AtomicUsize::new(0);
+        extern "win64" fn done(error: u32, bytes: u32, ov: usize) {
+            assert_eq!(error, 0);
+            BYTES.store(bytes as usize, Ordering::SeqCst);
+            OV.store(ov, Ordering::SeqCst);
+            CALLS.fetch_add(1, Ordering::SeqCst);
+        }
+        init();
+        crate::process::init_thread();
+        let path = format!(
+            "Z:\\tmp\\winlux-readfileex-{}-{}.bin",
+            std::process::id(),
+            next_handle()
+        );
+        let c = CString::new(path).unwrap();
+        let h =
+            unsafe { create_file_a(c.as_ptr() as *const u8, 0xC0000000, 7, 0, 2, 0x4000_0000, 0) };
+        assert_ne!(h, usize::MAX);
+        let payload = *b"qprocess";
+        let mut ov = Overlapped {
+            internal: 0,
+            internal_high: 0,
+            offset: 0,
+            offset_high: 0,
+            event: 0x1234_5678,
+        };
+        let pov = &mut ov as *mut _ as usize;
+        let routine = done as *const () as usize;
+        assert_eq!(
+            unsafe { write_file_ex(h, payload.as_ptr(), 8, pov, routine) },
+            1
+        );
+        assert_eq!(unsafe { sleep_ex(5000, 1) }, 0xC0, "WAIT_IO_COMPLETION");
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(BYTES.load(Ordering::SeqCst), 8);
+        let mut out = [0u8; 8];
+        assert_eq!(
+            unsafe { read_file_ex(h, out.as_mut_ptr(), 8, pov, routine) },
+            1
+        );
+        // Rien ne tourne hors d'une attente alertable.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(unsafe { sleep_ex(5000, 1) }, 0xC0);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 2);
+        assert_eq!(OV.load(Ordering::SeqCst), pov);
+        assert_eq!(out, payload);
+        assert_eq!(ov.event, 0x1234_5678, "hEvent laissé au programme");
+        assert_eq!(close_handle(h), 1);
+        assert_eq!(unsafe { delete_file_a(c.as_ptr() as *const u8) }, 1);
     }
 
     #[test]
