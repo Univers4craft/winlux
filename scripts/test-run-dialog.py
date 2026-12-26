@@ -68,7 +68,7 @@ keys = {item.get("key"): item for item in ET.parse(shipped).getroot().iter(f"{na
 assert keys["W-i"].findtext(f".//{namespace}command") == "winlux-shell-app settings"
 assert keys["W-s"].findtext(f".//{namespace}command") == "winlux-start-menu"
 assert keys["W-r"].findtext(f".//{namespace}command") == "winlux-run"
-assert keys["W-x"].findtext(f".//{namespace}menu") == "winlux-quick-link"
+assert keys["W-x"].findtext(f".//{namespace}command") == "winlux-run show-menu quick"
 assert keys["W-p"].findtext(f".//{namespace}command") == "winlux-shell-app settings 8"
 shared = ET.parse(ROOT / "integration/native/config/openbox/window-menu.xml").getroot()
 assert any(menu.get("id") == "winlux-quick-link" and menu.get("execute") == "/usr/bin/winlux-run menu" for menu in shared)
@@ -98,8 +98,9 @@ with tempfile.TemporaryDirectory() as folder:
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     migrated = {item.get("key") for item in ET.parse(home / ".config/openbox/rc.xml").getroot().iter(f"{namespace}keybind")}
     assert {"W-i", "W-s", "W-r", "W-x", "W-p"} <= migrated, migrated
+    # Sans XFCE (#799), les raccourcis d'xfconf ne sont plus réécrits : ils
+    # restent tels quels, le raccourci personnel compris.
     custom = {item.get("name"): item.get("value") for item in ET.parse(channel / "xfce4-keyboard-shortcuts.xml").getroot().iter("property")}
-    assert custom["<Super>r"] == "winlux-run", custom
     assert custom["<Super>p"] == "mon-outil", "raccourci personnel conservé"
 print("raccourcis Windows et boîte Exécuter (logique) : OK")
 
