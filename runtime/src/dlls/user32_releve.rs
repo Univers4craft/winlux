@@ -364,8 +364,11 @@ unsafe fn enum_one(cb: usize, name: &str, lp: isize) -> i32 {
     f(w.as_ptr(), lp)
 }
 
-/// SetUserObjectInformationW : seul UOI_FLAGS se règle ; les drapeaux
-/// d'une station unique n'ont pas d'effet.
+/// SetUserObjectInformation(A/W) : UOI_FLAGS (1) se règle sans effet sur
+/// une station unique ; UOI_TIMERPROC_EXCEPTION_SUPPRESSION (7, Learn :
+/// un BOOL, sur le processus) est accepté : Winlux ne masque de toute façon
+/// pas les exceptions des TIMERPROC. Aucun des deux ne porte de texte, la
+/// version A est donc la même (LocalSend 1.19 l'appelle au démarrage).
 unsafe extern "win64" fn set_user_object_information_w(
     h: usize,
     index: i32,
@@ -377,6 +380,7 @@ unsafe extern "win64" fn set_user_object_information_w(
     }
     match index {
         1 if len >= 12 => 1, // UOI_FLAGS
+        7 if len >= 4 => 1,  // UOI_TIMERPROC_EXCEPTION_SUPPRESSION
         _ => fail(ERROR_INVALID_PARAMETER),
     }
 }
@@ -446,6 +450,51 @@ unsafe extern "win64" fn enum_props_ex_w(hwnd: usize, cb: usize, lp: usize) -> i
         }
     }
     last
+}
+
+/// Propriétés d'une fenêtre pour EnumPropsA/W : nom (ou atome) et valeur.
+unsafe fn enum_props(hwnd: usize, mut visit: impl FnMut(&str, Option<u16>, usize) -> i32) -> i32 {
+    let props = crate::dlls::gui::window_prop_list(hwnd);
+    if props.is_empty() {
+        return -1;
+    }
+    let mut last = -1;
+    for (key, data) in props {
+        let atom = key.strip_prefix('#').and_then(|d| d.parse::<u16>().ok());
+        last = visit(&key, atom, data);
+        if last == 0 {
+            break;
+        }
+    }
+    last
+}
+
+/// EnumPropsW : PROPENUMPROCW(hwnd, nom, valeur), sans paramètre.
+unsafe extern "win64" fn enum_props_w(hwnd: usize, cb: usize) -> i32 {
+    if cb == 0 {
+        return -1;
+    }
+    let f: unsafe extern "win64" fn(usize, *const u16, usize) -> i32 = std::mem::transmute(cb);
+    enum_props(hwnd, |key, atom, data| {
+        let text: Vec<u16> = key.encode_utf16().chain(std::iter::once(0)).collect();
+        let name = atom.map_or(text.as_ptr(), |a| a as usize as *const u16);
+        f(hwnd, name, data)
+    })
+}
+
+/// EnumPropsA : même chose, noms en page ANSI. La LCL de Free Pascal
+/// l'appelle (PeaZip, LazPaint, Double Commander, #583).
+unsafe extern "win64" fn enum_props_a(hwnd: usize, cb: usize) -> i32 {
+    if cb == 0 {
+        return -1;
+    }
+    let f: unsafe extern "win64" fn(usize, *const u8, usize) -> i32 = std::mem::transmute(cb);
+    enum_props(hwnd, |key, atom, data| {
+        let mut text = crate::dlls::encode_ansi(key);
+        text.push(0);
+        let name = atom.map_or(text.as_ptr(), |a| a as usize as *const u8);
+        f(hwnd, name, data)
+    })
 }
 
 /// SetCoalescableTimer : un minuteur ordinaire (la tolérance ne sert qu'à
@@ -1961,10 +2010,13 @@ pub fn user32_exports() -> Exports {
         "EnumDesktopsW" => fn enum_desktops_w,
         "EnumWindowStationsW" => fn enum_window_stations_w,
         "SetUserObjectInformationW" => fn set_user_object_information_w,
+        "SetUserObjectInformationA" => fn set_user_object_information_w,
         "GetUserObjectSecurity" => fn get_user_object_security,
         "SetUserObjectSecurity" => fn set_user_object_security,
         "UserHandleGrantAccess" => fn user_handle_grant_access,
         "EnumPropsExW" => fn enum_props_ex_w,
+        "EnumPropsW" => fn enum_props_w,
+        "EnumPropsA" => fn enum_props_a,
         "SetCoalescableTimer" => fn set_coalescable_timer,
         "SetDisplayAutoRotationPreferences" => fn set_display_auto_rotation_preferences,
         "IsTouchWindow" => fn is_touch_window,
@@ -2020,6 +2072,37 @@ pub fn uxtheme_exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #583 : EnumPropsA et EnumPropsW existent ; une fenêtre sans
+    /// propriété rend -1 sans appeler le rappel.
+    #[test]
+    fn enum_props_a_et_w() {
+        unsafe extern "win64" fn jamais(_: usize, _: *const u8, _: usize) -> i32 {
+            panic!("rappel inattendu")
+        }
+        let ex = user32_exports();
+        assert!(ex.contains_key("EnumPropsA") && ex.contains_key("EnumPropsW"));
+        let hwnd = crate::dlls::gui::alloc_hwnd();
+        unsafe {
+            assert_eq!(enum_props_a(hwnd, jamais as usize), -1);
+            assert_eq!(enum_props_w(hwnd, jamais as usize), -1);
+            assert_eq!(enum_props_a(hwnd, 0), -1);
+        }
+    }
+
+    #[test]
+    fn suppression_des_exceptions_de_timerproc() {
+        // LocalSend 1.19 : SetUserObjectInformationA(processus, 7, &FALSE, 4).
+        let _teb = crate::process::test_teb();
+        assert!(lookup("user32", "SetUserObjectInformationA").is_some());
+        let non: i32 = 0;
+        let p = &non as *const i32 as *const u8;
+        unsafe {
+            assert_eq!(set_user_object_information_w(usize::MAX, 7, p, 4), 1);
+            assert_eq!(set_user_object_information_w(usize::MAX, 7, p, 2), 0);
+            assert_eq!(set_user_object_information_w(usize::MAX, 5, p, 4), 0);
+        }
+    }
 
     #[test]
     fn infos_du_fil_graphique() {

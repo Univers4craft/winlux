@@ -281,8 +281,29 @@ def hardware_present():
     return sys_present("sys/class/ieee80211") or sys_present("sys/class/net", "*/wireless")
 
 
+def ap_devices():
+    """Cartes qui partagent un point d'accès (profil actif en mode « ap »)."""
+    found = set()
+    result = nm(["-t", "-f", "UUID,TYPE,DEVICE", "connection", "show", "--active"], timeout=5)
+    for line in result.stdout.splitlines():
+        fields = split_terse(line)
+        if len(fields) >= 3 and fields[1] in ("802-11-wireless", "wifi") and fields[2]:
+            mode = nm(["-g", "802-11-wireless.mode", "connection", "show", "uuid", fields[0]], timeout=5)
+            if mode.stdout.strip() == "ap":
+                found.add(fields[2])
+    return found
+
+
 def wifi_device():
+    """Carte Wi-Fi cliente : celle qui partage un point d'accès ne vient
+    qu'en dernier (#3489)."""
     result = nm(["-t", "-f", "DEVICE,TYPE,STATE", "device"], timeout=5)
+    sharing = ap_devices()
+    for line in result.stdout.splitlines():
+        fields = split_terse(line)
+        if len(fields) >= 3 and fields[1] == "wifi" and "unavailable" not in fields[2] and "unmanaged" not in fields[2] \
+                and fields[0] not in sharing:
+            return fields[0]
     for line in result.stdout.splitlines():
         fields = split_terse(line)
         if len(fields) >= 3 and fields[1] == "wifi" and "unavailable" not in fields[2] and "unmanaged" not in fields[2]:
@@ -332,8 +353,9 @@ def airplane_state():
     return AIRPLANE_MARK.exists() and not radio_on()
 
 
-def scan(rescan=False):
+def scan(rescan=False, device=""):
     args = ["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY,BSSID", "device", "wifi", "list"]
+    if device: args += ["ifname", device]
     if rescan: args += ["--rescan", "yes"]
     result = nm(args, timeout=25)
     networks = {}
@@ -363,10 +385,17 @@ def profiles():
         fields = split_terse(line)
         if len(fields) < 5 or fields[1] not in ("802-11-wireless", "wifi"):
             continue
-        ssid_result = nm(["-g", "802-11-wireless.ssid", "connection", "show", "uuid", fields[0]], timeout=5)
-        ssid = split_terse(ssid_result.stdout.rstrip("\n"))[0] if ssid_result.returncode == 0 else ""
+        ssid_result = nm(["-g", "802-11-wireless.ssid,802-11-wireless.mode", "connection", "show", "uuid", fields[0]],
+                         timeout=5)
+        lines = ssid_result.stdout.rstrip("\n").split("\n") if ssid_result.returncode == 0 else []
+        ssid = split_terse(lines[0])[0] if lines else ""
+        mode = lines[1].strip() if len(lines) > 1 else ""
+        if mode == "ap":
+            # Point d'accès partagé (page Point d'accès sans fil mobile) : ni
+            # réseau enregistré, ni réseau connecté, ni oublié par erreur (#3489).
+            continue
         found.append({"uuid": fields[0], "ssid": ssid or fields[4], "name": fields[4],
-                      "autoconnect": fields[2] == "yes", "active": fields[3] == "yes"})
+                      "autoconnect": fields[2] == "yes", "active": fields[3] == "yes", "mode": mode})
     return found
 
 
@@ -842,9 +871,12 @@ def status():
         # Le profil actif d'abord : la liste des réseaux (IN-USE) n'est mise à
         # jour qu'au balayage suivant, et l'en-tête restait « Non connecté »
         # pendant et après une connexion ou une reconnexion.
+        # Un point d'accès partagé par une autre carte (mode « ap ») est aussi
+        # un profil Wi-Fi actif : ce n'est pas le réseau auquel on est connecté
+        # (#3489). Le repli par la liste ne lit que la carte cliente.
         current = next((p["ssid"] for p in profiles() if p["active"]), "")
-        if not current:
-            for network in scan(False):
+        if not current and device not in ap_devices():
+            for network in scan(False, device):
                 if network["in_use"]:
                     current = network["ssid"]
                     break
@@ -861,9 +893,9 @@ def backend_main(argv):
     if command == "status": return status()
     if command == "list":
         rescan = "--rescan" in rest
-        networks = scan(rescan)
-        known = {p["ssid"] for p in profiles()}
         device = wifi_device()
+        networks = scan(rescan, device)
+        known = {p["ssid"] for p in profiles()}
         wps_names = wps_bsses(device) if device else None
         for network in networks:
             network["known"] = network["ssid"] in known
@@ -1027,6 +1059,7 @@ class WifiPanel:
     def __init__(self, host):
         import gi
         gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
         from gi.repository import GLib, Gtk
         self.Gtk, self.GLib = Gtk, GLib
         self.host = host

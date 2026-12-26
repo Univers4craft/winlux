@@ -13,6 +13,7 @@ AddVectoredExceptionHandler
 AllocConsole
 AllocateUserPhysicalPages
 AppPolicyGetThreadInitializationType
+AppPolicyGetWindowingModel
 AreFileApisANSI
 AssignProcessToJobObject
 AttachConsole
@@ -32,6 +33,7 @@ CallbackMayRunLong
 CancelIo
 CancelIoEx
 CancelSynchronousIo
+CancelThreadpoolIo
 CancelTimerQueueTimer
 CancelWaitableTimer
 ChangeTimerQueueTimer
@@ -45,6 +47,7 @@ ClosePseudoConsole
 CloseThreadpool
 CloseThreadpoolCleanupGroup
 CloseThreadpoolCleanupGroupMembers
+CloseThreadpoolIo
 CloseThreadpoolTimer
 CloseThreadpoolWait
 CloseThreadpoolWork
@@ -61,6 +64,7 @@ ConvertThreadToFiberEx
 CopyContext
 CopyFile2
 CopyFileA
+CopyFileExA
 CopyFileExW
 CopyFileTransactedW
 CopyFileW
@@ -81,6 +85,7 @@ CreateFiberEx
 CreateFile2
 CreateFileA
 CreateFileMappingA
+CreateFileMappingFromApp
 CreateFileMappingW
 CreateFileTransactedW
 CreateFileW
@@ -114,6 +119,7 @@ CreateSymbolicLinkW
 CreateThread
 CreateThreadpool
 CreateThreadpoolCleanupGroup
+CreateThreadpoolIo
 CreateThreadpoolTimer
 CreateThreadpoolWait
 CreateThreadpoolWork
@@ -128,7 +134,9 @@ DebugActiveProcess
 DebugActiveProcessStop
 DebugBreak
 DecodePointer
+DefineDosDeviceA
 DefineDosDeviceW
+DelayLoadFailureHook
 DeleteAtom
 DeleteBoundaryDescriptor
 DeleteCriticalSection
@@ -140,6 +148,7 @@ DeleteProcThreadAttributeList
 DeleteTimerQueue
 DeleteTimerQueueEx
 DeleteTimerQueueTimer
+DeleteVolumeMountPointA
 DeleteVolumeMountPointW
 DeviceIoControl
 DisableThreadLibraryCalls
@@ -151,6 +160,7 @@ EncodePointer
 EndUpdateResourceA
 EndUpdateResourceW
 EnterCriticalSection
+EnumCalendarInfoA
 EnumCalendarInfoExEx
 EnumCalendarInfoExW
 EnumCalendarInfoW
@@ -166,6 +176,8 @@ EnumSystemLocalesA
 EnumSystemLocalesEx
 EnumSystemLocalesW
 EnumTimeFormatsEx
+EnumUILanguagesA
+EnumUILanguagesW
 EscapeCommFunction
 ExitProcess
 ExitThread
@@ -195,6 +207,9 @@ FindFirstFileTransactedW
 FindFirstFileW
 FindFirstStreamTransactedW
 FindFirstStreamW
+FindFirstVolumeA
+FindFirstVolumeMountPointA
+FindFirstVolumeMountPointW
 FindFirstVolumeW
 FindNLSStringEx
 FindNextChangeNotification
@@ -202,6 +217,9 @@ FindNextFileA
 FindNextFileNameW
 FindNextFileW
 FindNextStreamW
+FindNextVolumeA
+FindNextVolumeMountPointA
+FindNextVolumeMountPointW
 FindNextVolumeW
 FindPackagesByPackageFamily
 FindResourceA
@@ -210,6 +228,7 @@ FindResourceExW
 FindResourceW
 FindStringOrdinal
 FindVolumeClose
+FindVolumeMountPointClose
 FlsAlloc
 FlsFree
 FlsGetValue
@@ -240,6 +259,7 @@ GetApplicationRestartSettings
 GetApplicationUserModelId
 GetAtomNameA
 GetAtomNameW
+GetBinaryTypeA
 GetBinaryTypeW
 GetCPInfo
 GetCPInfoExA
@@ -438,6 +458,7 @@ GetStringTypeA
 GetStringTypeExA
 GetStringTypeExW
 GetStringTypeW
+GetSystemCpuSetInformation
 GetSystemDefaultLCID
 GetSystemDefaultLangID
 GetSystemDefaultLocaleName
@@ -493,9 +514,11 @@ GetVersion
 GetVersionExA
 GetVersionExW
 GetVolumeInformationA
+GetVolumeInformationByHandleW
 GetVolumeInformationW
 GetVolumeNameForVolumeMountPointA
 GetVolumeNameForVolumeMountPointW
+GetVolumePathNameA
 GetVolumePathNameW
 GetVolumePathNamesForVolumeNameW
 GetWindowsDirectoryA
@@ -560,6 +583,7 @@ IsDBCSLeadByte
 IsDBCSLeadByteEx
 IsDebuggerPresent
 IsNLSDefinedString
+IsNormalizedString
 IsProcessInJob
 IsProcessorFeaturePresent
 IsSystemResumeAutomatic
@@ -622,6 +646,7 @@ LockResource
 MapUserPhysicalPages
 MapViewOfFile
 MapViewOfFileEx
+MapViewOfFileFromApp
 Module32First
 Module32FirstW
 Module32Next
@@ -635,6 +660,7 @@ MoveFileWithProgressW
 MulDiv
 MultiByteToWideChar
 NeedCurrentDirectoryForExePathW
+NormalizeString
 OOBEComplete
 OpenEventA
 OpenEventW
@@ -766,10 +792,12 @@ RemoveDirectoryW
 RemoveDllDirectory
 RemoveVectoredContinueHandler
 RemoveVectoredExceptionHandler
+ReplaceFileA
 ReplaceFileW
 ResetEvent
 ResetWriteWatch
 ResizePseudoConsole
+ResolveDelayLoadedAPI
 ResolveLocaleName
 ResumeThread
 RtlAddFunctionTable
@@ -877,7 +905,9 @@ SetThreadpoolWait
 SetTimeZoneInformation
 SetTimerQueueTimer
 SetUnhandledExceptionFilter
+SetVolumeLabelA
 SetVolumeLabelW
+SetVolumeMountPointA
 SetVolumeMountPointW
 SetWaitableTimer
 SetWaitableTimerEx
@@ -889,6 +919,7 @@ Sleep
 SleepConditionVariableCS
 SleepConditionVariableSRW
 SleepEx
+StartThreadpoolIo
 SubmitThreadpoolWork
 SuspendThread
 SwitchToFiber
@@ -946,6 +977,7 @@ WaitForMultipleObjects
 WaitForMultipleObjectsEx
 WaitForSingleObject
 WaitForSingleObjectEx
+WaitForThreadpoolIoCallbacks
 WaitForThreadpoolTimerCallbacks
 WaitForThreadpoolWaitCallbacks
 WaitForThreadpoolWorkCallbacks
@@ -1038,6 +1070,7 @@ Wow64RevertWow64FsRedirection
 Wow64SetThreadContext
 WriteConsoleA
 WriteConsoleInputW
+WriteConsoleOutputA
 WriteConsoleOutputAttribute
 WriteConsoleOutputCharacterW
 WriteConsoleOutputW
@@ -1056,6 +1089,7 @@ WriteProfileSectionW
 WriteProfileStringA
 WriteProfileStringW
 ZombifyActCtx
+__C_specific_handler
 lstrcatA
 lstrcatW
 lstrcmpA
