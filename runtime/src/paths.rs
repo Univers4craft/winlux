@@ -652,6 +652,32 @@ fn wow64_redirect(comps: &mut [String]) {
     }
 }
 
+/// `C:\Windows\System32\drivers\etc` : le dossier des fichiers réseau
+/// (hosts, services, protocol, networks), toujours présent sous Windows.
+/// Il désigne `/etc` de Linux, où vivent les mêmes fichiers. Sans lui,
+/// Chromium (VSCodium) surveillait, faute de hosts, le premier ancêtre
+/// existant, `C:\` = tout le dossier personnel, et tournait sans fin à
+/// chaque écriture (#634).
+fn network_etc(comps: &[String]) -> Option<PathBuf> {
+    let head = ["Windows", "System32", "drivers", "etc"];
+    if comps.len() < head.len()
+        || !comps
+            .iter()
+            .zip(head)
+            .all(|(c, h)| c.eq_ignore_ascii_case(h))
+    {
+        return None;
+    }
+    let mut p = PathBuf::from("/etc");
+    for c in &comps[head.len()..] {
+        if c == ".." {
+            return None;
+        }
+        p.push(linux_name(c));
+    }
+    Some(p)
+}
+
 fn to_linux_inner(w: &str, archives: bool) -> PathBuf {
     if w.trim_end_matches('\0').is_empty() {
         return PathBuf::new();
@@ -664,6 +690,9 @@ fn to_linux_inner(w: &str, archives: bool) -> PathBuf {
     };
     if on_c {
         wow64_redirect(&mut wp.comps);
+        if let Some(etc) = network_etc(&wp.comps) {
+            return etc;
+        }
     }
     let (base, segs, used): (Option<PathBuf>, Vec<String>, usize) = match &wp.root {
         Root::Device(d) => return PathBuf::from(d),
@@ -710,7 +739,88 @@ fn to_linux_inner(w: &str, archives: bool) -> PathBuf {
             return v;
         }
     }
-    fix_case(&joined).unwrap_or(joined)
+    let fixed = fix_case(&joined).unwrap_or(joined);
+    if on_c && fixed.symlink_metadata().is_err() {
+        if let Some(stub) = program_stub(&wp.comps) {
+            return stub;
+        }
+    }
+    fixed
+}
+
+/// Programmes de System32 que Winlux fournit lui-même (cmd.exe, reg.exe,
+/// find.exe…). Ils n'ont pas de fichier sous Windows chez l'utilisateur,
+/// mais des applis vérifient leur présence avant de les lancer : VSCodium
+/// ne propose « Command Prompt » que si `%windir%\System32\cmd.exe`
+/// existe (#653).
+const PROGRAM_STUBS: [&str; 14] = [
+    "cmd.exe",
+    "reg.exe",
+    "msiexec.exe",
+    "find.exe",
+    "findstr.exe",
+    "sort.exe",
+    "more.com",
+    "where.exe",
+    "timeout.exe",
+    "choice.exe",
+    "hostname.exe",
+    "whoami.exe",
+    "chcp.com",
+    "regedit.exe",
+];
+
+/// Dossier des fichiers témoins de ces programmes.
+fn stub_dir() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("system32"))
+}
+
+/// `C:\Windows\System32\cmd.exe` (ou SysWOW64, ou `C:\Windows\regedit.exe`)
+/// absent du disque : fichier témoin de Winlux, créé au besoin. Le lancer
+/// démarre l'outil intégré, qui se reconnaît à son nom.
+fn program_stub(comps: &[String]) -> Option<PathBuf> {
+    let name = match comps {
+        [w, sys, name]
+            if w.eq_ignore_ascii_case("Windows")
+                && (sys.eq_ignore_ascii_case("System32")
+                    || sys.eq_ignore_ascii_case("SysWOW64")) =>
+        {
+            name.to_ascii_lowercase()
+        }
+        [w, name]
+            if w.eq_ignore_ascii_case("Windows") && name.eq_ignore_ascii_case("regedit.exe") =>
+        {
+            "regedit.exe".to_string()
+        }
+        _ => return None,
+    };
+    if !PROGRAM_STUBS.contains(&name.as_str()) {
+        return None;
+    }
+    let dir = stub_dir()?;
+    let path = dir.join(&name);
+    if path.is_file() {
+        return Some(path);
+    }
+    std::fs::create_dir_all(&dir).ok()?;
+    // Écrit à côté puis renommé : deux programmes peuvent le créer en même
+    // temps.
+    let tmp = dir.join(format!(".{name}.{}", std::process::id()));
+    std::fs::write(
+        &tmp,
+        format!("Winlux : {name} est fourni par le runtime Winlux ; ce fichier sert seulement à le trouver.\n"),
+    )
+    .ok()?;
+    std::fs::rename(&tmp, &path).ok()?;
+    Some(path)
+}
+
+/// Le fichier est-il un témoin de programme intégré (voir `program_stub`) ?
+pub fn is_program_stub(p: &Path) -> bool {
+    stub_dir().is_some_and(|d| p.parent() == Some(d.as_path()))
+        && p.file_name().is_some_and(|n| {
+            PROGRAM_STUBS.contains(&n.to_string_lossy().to_ascii_lowercase().as_str())
+        })
 }
 
 /// Retrouve chaque composant sans tenir compte de la casse.
@@ -1060,6 +1170,8 @@ pub fn windows_env() -> Vec<(String, String)> {
             "CommonProgramFiles(x86)".into(),
             "C:\\Program Files (x86)\\Common Files".into(),
         ),
+        // cmd.exe intégré au runtime (#428).
+        ("ComSpec".into(), "C:\\Windows\\system32\\cmd.exe".into()),
         ("COMPUTERNAME".into(), host.clone()),
         ("HOMEDRIVE".into(), "C:".into()),
         ("HOMEPATH".into(), profile[2..].to_string()),
@@ -1124,6 +1236,10 @@ pub(crate) const SYSTEM_FOLDERS: &[&str] = &[
     "Program Files (x86)",
     "ProgramData",
     "ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
+    // Dossier temporaire du système (%SystemRoot%\TEMP), celui que donnent
+    // TMP et TEMP de HKLM\…\Session Manager\Environment : un installeur
+    // « tous utilisateurs » (OneDriveSetup.exe) y crée sa charge utile (#2986).
+    "Windows\\Temp",
 ];
 
 pub fn ensure_system_folders() {

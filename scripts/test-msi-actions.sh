@@ -15,7 +15,7 @@
 #     action différée planifiée par MsiDoAction avec son CustomActionData ;
 #   - écriture d'une DLL dans la base (ligne temporaire par MsiViewModify,
 #     relue par une requête) et flux de la table Binary (MsiRecordReadStream) ;
-#   - jamais lancés : un programme Linux (/bin/sh), cmd.exe ;
+#   - jamais lancés : un programme Linux (/bin/sh) ; « cmd.exe /c » passe par le cmd intégré (#428) ;
 #   - service (ServiceInstall) inscrit dans le registre puis retiré ;
 #   - paquet conservé retiré avec l'application.
 set -eu
@@ -262,7 +262,7 @@ test ! -e "$pf/Winlux Actions" || fail "RemoveFile (mode 2, jokers) : Winlux Act
 test ! -e "$pf/Outil Demo/outil.txt" || fail "type 34 à REMOVE=\"ALL\" : outil non désinstallé"
 grep -q 'Action personnalisée DLL EffaceDll (Efface) : terminée' "$work/out.txt" || fail "type 17 à REMOVE=\"ALL\" : DLL installée non appelée"
 test -f "$pf/Prerequis Demo/outil.txt" || fail "le prérequis est parti avec l'application"
-grep -q 'Action personnalisée Nettoie non lancée : outil système' "$work/out.txt" || fail "cmd.exe non signalé"
+grep -q 'Action personnalisée Nettoie : cmd.exe /c del x' "$work/out.txt" || fail "cmd.exe /c n'est pas passé par le cmd intégré"
 if run reg.exe query "$svc" >/dev/null 2>&1; then fail "service resté inscrit après désinstallation"; fi
 if ls "$work/home/.local/share/winlux/msi/"*.msi >/dev/null 2>&1; then fail "paquet conservé resté"; fi
 echo "msi-actions : DLL x86 et x64 (types 1 et 17, propriétés, CustomActionData, vue SQL, MsiViewModify, flux Binary, MsiDoAction), types 2, 18, 34 et WixQuietExec lancés (installation et REMOVE=ALL), service inscrit puis retiré, Linux et cmd refusés, paquet conservé puis retiré"
