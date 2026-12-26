@@ -1599,9 +1599,13 @@ Journal : /run/winlux/xorg-secours" ;;
                 /usr/bin/winlux --boot-time record 2>/dev/null || true
                 echo "WINLUX_BOOT_PHASES=$(/usr/bin/winlux --boot-time | /bin/busybox sed -n 's/^boot_phases=//p')"
             fi
-            while /bin/busybox kill -0 "$session_pid" 2>/dev/null; do
-                request=$(run_request session-action "$user_uid")
-                update=$(run_request update-action)
+            # Un tour par seconde, en commandes internes du shell (kill, test) :
+            # pour un bureau immobile il ne reste qu'un processus, le sleep, qui fait
+            # aussi récolter les orphelins par l'init. run_request (propriétaire du
+            # fichier vérifié) n'est appelé que si une demande existe.
+            while kill -0 "$session_pid" 2>/dev/null; do
+                request=; test -f /run/winlux/session-action && request=$(run_request session-action "$user_uid")
+                update=; test -f /run/winlux/update-action && update=$(run_request update-action)
                 # « Se déconnecter » (#1564) : la session se ferme, applications
                 # comprises, et la suivante s'ouvre sur l'écran de connexion.
                 if test "$request" = logoff-session; then
@@ -1623,7 +1627,8 @@ Journal : /run/winlux/xorg-secours" ;;
                 fi
                 # Changement de terminal (autre compte, Ctrl+Alt+Fn) : le siège
                 # suit la session au premier plan.
-                active_vt=$(/bin/busybox cat /sys/class/tty/tty0/active 2>/dev/null)
+                # Lu par read, commande interne : pas de cat à chaque tour (#3312).
+                active_vt=; read -r active_vt </sys/class/tty/tty0/active 2>/dev/null || :
                 if test "$active_vt" != "$seat_vt"; then
                     seat_vt=$active_vt
                     DISPLAY=:0 /usr/bin/winlux-sessions list >/dev/null 2>&1 || true
@@ -1697,9 +1702,13 @@ Journal : /run/winlux/xorg-secours" ;;
             /usr/bin/winlux --boot-time record 2>/dev/null || true
             echo "WINLUX_BOOT_PHASES=$(/usr/bin/winlux --boot-time | /bin/busybox sed -n 's/^boot_phases=//p')"
         fi
-        while /bin/busybox kill -0 "$desktop_pid" 2>/dev/null; do
-            request=$(run_request session-action)
-            update=$(run_request update-action)
+        # Un tour par seconde, en commandes internes du shell (kill, test) :
+        # pour un bureau immobile il ne reste qu'un processus, le sleep, qui fait
+        # aussi récolter les orphelins par l'init. run_request (propriétaire du
+        # fichier vérifié) n'est appelé que si une demande existe.
+        while kill -0 "$desktop_pid" 2>/dev/null; do
+            request=; test -f /run/winlux/session-action && request=$(run_request session-action)
+            update=; test -f /run/winlux/update-action && update=$(run_request update-action)
             if test "$request" = restart-session && ! /usr/bin/winlux-update --busy; then
                 /bin/busybox rm -f /run/winlux/session-action
                 if test "$update" = restart-session; then /bin/busybox rm -f /run/winlux/update-action; fi
