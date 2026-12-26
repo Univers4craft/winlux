@@ -284,7 +284,22 @@ def power_request_pid():
     return pid
 
 
+def own_marker(marker):
+    """Marqueur posé par ce compte : un autre compte peut créer d'avance le
+    marqueur d'un écran qui n'est pas le sien (dossier partagé), pour faire
+    croire à un verrou déjà en place (#1301)."""
+    try:
+        info = os.lstat(marker)
+    except OSError:
+        return False
+    import stat as _stat
+    # Root compte aussi : winlux-power lance le verrou en root avant la veille.
+    return _stat.S_ISREG(info.st_mode) and info.st_uid in (os.geteuid(), 0)
+
+
 def is_locked():
+    if not own_marker(active_file()):
+        return False
     try:
         pid = int(active_file().read_text().strip())
     except (OSError, ValueError):
@@ -1495,6 +1510,13 @@ def claim_marker(marker):
                 marker.unlink()
             except OSError:
                 pass
+            if os.path.lexists(marker):
+                # Marqueur inamovible sans verrou vivant derrière (d'un autre
+                # compte, ou de root avec un pid mort) : le verrou s'affiche
+                # quand même, sans marqueur (#1301). Jamais « déjà verrouillé »
+                # sans verrou vivant.
+                print(f"winlux-lock : marqueur inamovible ignoré : {marker}", file=sys.stderr)
+                return True
             continue
         except OSError:
             # /run indisponible (tests) : on verrouille sans marqueur.
@@ -1502,7 +1524,9 @@ def claim_marker(marker):
         with os.fdopen(fd, "w") as handle:
             handle.write(f"{os.getpid()}\n")
         return True
-    return False
+    # Deux essais perdus contre un autre verrou qui vient de naître : seul un
+    # verrou vivant laisse renoncer.
+    return not is_locked()
 
 
 def lock_now(start="clock"):
@@ -1517,7 +1541,8 @@ def lock_now(start="clock"):
     finally:
         for done in (shown_file(), marker):
             try:
-                done.unlink()
+                if own_marker(done):
+                    done.unlink()
             except OSError:
                 pass
     return 0
