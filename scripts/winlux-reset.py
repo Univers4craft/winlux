@@ -377,7 +377,10 @@ def add_account(new_root, user, fullname, hashed):
         data = json.loads(read_text(config) or "{}")
     except ValueError:
         data = {}
-    data.update({"username": user, "fullname": fullname, "packages": [],
+    # Nouveau compte avec mot de passe : la connexion automatique choisie à
+    # l'installation ne le suit pas (#1394). « Tout supprimer » sert souvent
+    # avant de donner le PC : il s'ouvrait sans mot de passe.
+    data.update({"username": user, "fullname": fullname, "packages": [], "autologin": False,
                  "reset_date": time.strftime("%Y-%m-%d %H:%M:%S")})
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
