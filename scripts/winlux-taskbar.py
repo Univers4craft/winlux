@@ -59,7 +59,7 @@ SWITCHES = ("off", "on")
 SIZES = (32, 40, 48, 56)
 VERTICAL_WIDTH = 76        # barre à gauche ou à droite (#110)
 STATUSBAR_HEIGHT = 40      # barre d'état du style « statusbar »
-FLOAT_RADIUS = 10          # coins visibles des capsules flottantes (#889)
+FLOAT_RADIUS = 6           # coins visibles des capsules flottantes (#889) ; 10 px faisait trop rond (#1053)
 FLOAT_MARGIN = (3, 8, 6)   # vide transparent autour d'une capsule : haut, côtés, bas
 HIDDEN_EDGE = 2            # pixels laissés à l'écran par la barre masquée
 HIDE_DELAY = 700           # ms entre la sortie du pointeur et le masquage
@@ -859,15 +859,22 @@ class Tray(Gtk.Box):
         self.arrange()
 
     def arrange(self):
+        # Jamais montrées ni proposées (#1158) : nm-applet double l'icône
+        # réseau de Winlux et ne reste lancé que pour les mots de passe Wi-Fi.
+        skip = set(getattr(TRAY, "OVERFLOW_SKIP", ())) if TRAY is not None else set()
         hidden = self.hidden_names()
-        has_hidden = any(socket.name in hidden for socket in self.icons.values())
-        unfolded = has_hidden and self.arrow.get_active()
+        icons = [socket for socket in self.icons.values() if socket.name not in skip]
         for socket in self.icons.values():
+            if socket.name in skip:
+                socket.set_visible(False)
+        has_hidden = any(socket.name in hidden for socket in icons)
+        unfolded = has_hidden and self.arrow.get_active()
+        for socket in icons:
             socket.set_visible(socket.name not in hidden or unfolded)
         self.arrow.set_visible(has_hidden)
         if has_hidden:
             self.arrow.show_all()
-        self.set_visible(bool(self.icons))
+        self.set_visible(bool(icons))
 
     def shown(self):
         return sum(1 for socket in self.icons.values() if socket.get_visible())
@@ -888,6 +895,20 @@ class Tray(Gtk.Box):
 
 
 # ── Fenêtres de la barre ────────────────────────────────────────────────────
+
+# Clic droit sur le fond de la barre (#1449) : Gestionnaire de tâches et
+# réglages de la barre (page Fond d'écran et couleurs, section Barre des
+# tâches). Texte français, puis anglais, espagnol, allemand.
+BAR_MENU = (("Gestionnaire de tâches", ("Task Manager", "Administrador de tareas", "Task-Manager"),
+             "/usr/bin/winlux-shell-app taskmgr"),
+            ("Paramètres de la barre des tâches", ("Taskbar settings", "Configuración de la barra de tareas",
+                                                    "Taskleisteneinstellungen"), "/usr/bin/winlux-settings 21"))
+
+
+def bar_text(french, others):
+    column = {"en": 0, "es": 1, "de": 2}.get(getattr(TRAY, "_LANG", ""))
+    return french if column is None else others[column]
+
 
 class BarWindow(Gtk.Window):
     def __init__(self, bar, role, shape, prefs):
@@ -919,7 +940,8 @@ class BarWindow(Gtk.Window):
         self.place = None
         self.hidden = False
         self.hide_timer = None
-        self.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK | Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.connect("button-press-event", self.on_bar_press)
         self.connect("enter-notify-event", self.on_enter)
         self.connect("leave-notify-event", self.on_leave)
         self.connect("realize", lambda *_args: self.apply_struts())
@@ -938,6 +960,21 @@ class BarWindow(Gtk.Window):
             self.content.set_margin_start(side + 2)
             self.content.set_margin_end(side + 2)
         self.add(self.content)
+
+    def on_bar_press(self, _widget, event):
+        # Le fond seulement : un bouton de fenêtre garde son propre menu.
+        if event.button != 3 or Gtk.get_event_widget(event) not in (self, self.content):
+            return False
+        menu = Gtk.Menu()
+        for french, others, command in BAR_MENU:
+            item = Gtk.MenuItem(label=bar_text(french, others))
+            item.connect("activate", lambda _item, command=command: spawn(command))
+            menu.append(item)
+        menu.show_all()
+        menu.attach_to_widget(self, None)
+        menu.popup_at_pointer(event)
+        self.bar_menu = menu  # gardé jusqu'au prochain clic, sinon le ramasse-miettes le ferme
+        return True
 
     def capsule_box(self, width, height):
         """Rectangle (x, y, w, h) et rayon de la capsule dans la fenêtre."""

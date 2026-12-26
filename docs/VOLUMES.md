@@ -16,6 +16,7 @@ pare-feu). Code : `runtime/src/volumes.rs`.
 | FAT32 / FAT16 | `vfat` | oui |
 | exFAT | `exfat` | oui |
 | ext4 | `ext4` | oui (droits Linux d'origine) ; disques amovibles seulement |
+| btrfs, XFS, F2FS | `btrfs`, `xfs`, `f2fs` | oui (droits Linux d'origine) ; disques amovibles seulement (#3483) |
 | BitLocker | — | jamais : un message explique pourquoi |
 
 Sans pilote pour un système de fichiers, ses volumes ne sont pas proposés.

@@ -2282,7 +2282,12 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
             ST.save_open = false;
             return true;
         }
-        if ch == 13 || vk == 0x0D {
+        // Entrée arrive deux fois : WM_KEYDOWN (VK_RETURN) puis le WM_CHAR 13
+        // de TranslateMessage. On n'agit que sur la touche.
+        if ch == 13 && vk != 0x0D {
+            return true;
+        }
+        if vk == 0x0D {
             save_as_confirm();
             return true;
         }
@@ -2311,7 +2316,12 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
             return true;
         }
         // Enter in find field = find next
-        if (ch == 13 || vk == 0x0D) && ST.find_focused {
+        // Entrée arrive deux fois : WM_KEYDOWN (VK_RETURN) puis le WM_CHAR 13
+        // de TranslateMessage. On n'agit que sur la touche.
+        if ch == 13 && vk != 0x0D && ST.find_focused {
+            return true;
+        }
+        if vk == 0x0D && ST.find_focused {
             if shift {
                 find_prev();
             } else {
@@ -2320,7 +2330,12 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
             return true;
         }
         // Enter in replace field = replace next
-        if (ch == 13 || vk == 0x0D) && !ST.find_focused {
+        // Entrée arrive deux fois : WM_KEYDOWN (VK_RETURN) puis le WM_CHAR 13
+        // de TranslateMessage. On n'agit que sur la touche.
+        if ch == 13 && vk != 0x0D && !ST.find_focused {
+            return true;
+        }
+        if vk == 0x0D && !ST.find_focused {
             replace_next();
             return true;
         }
@@ -2468,7 +2483,12 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
     }
 
     // Enter
-    if ch == 13 || vk == 0x0D {
+    // Entrée arrive deux fois : WM_KEYDOWN (VK_RETURN) puis le WM_CHAR 13
+    // de TranslateMessage. On n'agit que sur la touche.
+    if ch == 13 && vk != 0x0D {
+        return true;
+    }
+    if vk == 0x0D {
         insert_char(d, b'\n');
         ensure_cursor_visible(d, 400);
         return true;
@@ -2611,6 +2631,18 @@ pub unsafe fn tick(_f: &Frame) -> bool {
 /// « Enregistrer sous » range un simple nom dans C:\Documents, et un onglet
 /// modifié n'est pas fermé à la première demande.
 pub unsafe fn regression_checks() {
+    // Entrée : WM_KEYDOWN VK_RETURN puis WM_CHAR 13 ne font qu'un saut de ligne.
+    ST.tab_count = 0;
+    open_new();
+    key(0, b'a' as u16);
+    key(0x0D, 0);
+    key(0, 13);
+    key(0, b'b' as u16);
+    let d = doc();
+    check!(
+        &d.text[..d.len] == b"a\nb",
+        "Bloc-notes : Entree n'insere qu'un seul saut de ligne"
+    );
     let mut raw = [0i8; MAX_PATH];
     sprintf(
         raw.as_mut_ptr(),
