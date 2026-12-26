@@ -1247,6 +1247,22 @@ if test -s /etc/winlux/first-boot-packages && test -x /usr/bin/apt-get; then
         fi
     ) >>/var/log/winlux-first-boot-packages.log 2>&1 &
 fi
+# Programmes d'XFCE restés après la mise à jour d'un système installé avec
+# XFCE (#1443) : retirés en arrière-plan, après l'arrivée du bureau et en
+# basse priorité. Le script ne fait rien quand il n'y en a pas.
+if test -x /usr/share/winlux/purge-xfce && test -x /usr/bin/apt-get && test "${live_session:-}" != 1; then
+    /bin/busybox mkdir -p /var/log
+    (
+        for attempt in $(/bin/busybox seq 1 300); do
+            test -e /run/winlux/boot-recorded && break
+            /bin/busybox sleep 1
+        done
+        low=
+        if test -x /usr/bin/nice; then low='/usr/bin/nice -n 19'; fi
+        if test -x /usr/bin/ionice; then low="$low /usr/bin/ionice -c 3"; fi
+        $low /usr/share/winlux/purge-xfce
+    ) >>/var/log/winlux-purge-xfce.log 2>&1 &
+fi
 # Navigateur choisi à l'installation ou au premier démarrage : téléchargé sur
 # le site officiel de son éditeur, vérifié et installé dès que le réseau
 # répond, en basse priorité. Sans réseau, il est retenté au démarrage suivant
