@@ -11,6 +11,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk, Gdk, GLib, Pango
 import contextlib
+import errno
 import gzip
 import html
 import json
@@ -24,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(SCRIPT_DIR)
@@ -1747,6 +1749,13 @@ TRANSLATIONS = {
 
 EXTRA_TRANSLATIONS = {
     "fr_FR": {
+        "err_disk_gone": "Le disque ne répond plus ou a été débranché pendant l'installation. Vérifiez son câble ou sa prise, puis réessayez.",
+        "err_no_memory": "La mémoire de l'ordinateur est pleine. Fermez les autres programmes de la session live, puis réessayez.",
+        "err_permission": "L'installateur n'a pas le droit d'écrire à cet endroit. Relancez-le depuis l'icône « Installer Winlux » de la session live.",
+        "err_system": "Le système a refusé une opération de l'installation : {detail}.",
+        "err_unexpected": "Une erreur imprévue de l'installateur a interrompu l'installation.",
+        "err_log_saved": "Le détail est enregistré dans {path} : joignez ce fichier si vous signalez le problème.",
+        "err_unexpected_page": "Une erreur imprévue s'est produite sur cette page. L'installateur reste utilisable : vous pouvez continuer ou revenir en arrière.",
         "import_files_one": "1 fichier",
         "import_files_many": "{count} fichiers",
         "err_tool_missing": "Le programme « {tool} », nécessaire à l'installation, manque sur ce support. Utilisez une clé créée à partir d'une image Winlux plus récente.",
@@ -1858,6 +1867,13 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Redimensionnement de Windows (peut prendre plusieurs minutes)...",
     },
     "en_US": {
+        "err_disk_gone": "The disk stopped answering or was unplugged during the installation. Check its cable or socket, then try again.",
+        "err_no_memory": "The computer's memory is full. Close the other programs of the live session, then try again.",
+        "err_permission": "The installer is not allowed to write there. Start it again from the “Install Winlux” icon of the live session.",
+        "err_system": "The system refused an installation step: {detail}.",
+        "err_unexpected": "An unexpected installer error stopped the installation.",
+        "err_log_saved": "The details are saved in {path}: attach this file if you report the problem.",
+        "err_unexpected_page": "An unexpected error happened on this page. The installer can still be used: you can go on or go back.",
         "import_files_one": "1 file",
         "import_files_many": "{count} files",
         "err_tool_missing": "The program “{tool}”, needed by the installation, is missing from this medium. Use a key made from a newer Winlux image.",
@@ -1969,6 +1985,13 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Resizing Windows (may take several minutes)...",
     },
     "de_DE": {
+        "err_disk_gone": "Der Datenträger antwortet nicht mehr oder wurde während der Installation getrennt. Prüfen Sie Kabel oder Anschluss und versuchen Sie es erneut.",
+        "err_no_memory": "Der Arbeitsspeicher des Computers ist voll. Schließen Sie die anderen Programme der Live-Sitzung und versuchen Sie es erneut.",
+        "err_permission": "Das Installationsprogramm darf dort nicht schreiben. Starten Sie es erneut über das Symbol „Winlux installieren“ der Live-Sitzung.",
+        "err_system": "Das System hat einen Installationsschritt abgelehnt: {detail}.",
+        "err_unexpected": "Ein unerwarteter Fehler des Installationsprogramms hat die Installation unterbrochen.",
+        "err_log_saved": "Die Einzelheiten stehen in {path}: Hängen Sie diese Datei an, wenn Sie das Problem melden.",
+        "err_unexpected_page": "Auf dieser Seite ist ein unerwarteter Fehler aufgetreten. Das Installationsprogramm bleibt nutzbar: Sie können fortfahren oder zurückgehen.",
         "import_files_one": "1 Datei",
         "import_files_many": "{count} Dateien",
         "err_tool_missing": "Das für die Installation benötigte Programm „{tool}“ fehlt auf diesem Medium. Verwenden Sie einen Stick, der aus einem neueren Winlux-Image erstellt wurde.",
@@ -2080,6 +2103,13 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Windows wird verkleinert (kann einige Minuten dauern)...",
     },
     "es_ES": {
+        "err_disk_gone": "El disco dejó de responder o se desconectó durante la instalación. Compruebe su cable o conector y vuelva a intentarlo.",
+        "err_no_memory": "La memoria del ordenador está llena. Cierre los demás programas de la sesión live y vuelva a intentarlo.",
+        "err_permission": "El instalador no tiene permiso para escribir ahí. Vuelva a abrirlo desde el icono «Instalar Winlux» de la sesión live.",
+        "err_system": "El sistema rechazó un paso de la instalación: {detail}.",
+        "err_unexpected": "Un error imprevisto del instalador interrumpió la instalación.",
+        "err_log_saved": "Los detalles se guardaron en {path}: adjunte este archivo si informa del problema.",
+        "err_unexpected_page": "Se produjo un error imprevisto en esta página. El instalador sigue funcionando: puede continuar o volver atrás.",
         "import_files_one": "1 archivo",
         "import_files_many": "{count} archivos",
         "err_tool_missing": "Falta en este medio el programa «{tool}», necesario para la instalación. Use una memoria creada con una imagen de Winlux más reciente.",
@@ -2191,6 +2221,13 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Redimensionando Windows (puede tardar varios minutos)...",
     },
     "it_IT": {
+        "err_disk_gone": "Il disco ha smesso di rispondere o è stato scollegato durante l'installazione. Controlla il cavo o la presa, poi riprova.",
+        "err_no_memory": "La memoria del computer è piena. Chiudi gli altri programmi della sessione live, poi riprova.",
+        "err_permission": "Il programma di installazione non può scrivere in quel punto. Riavvialo dall'icona «Installa Winlux» della sessione live.",
+        "err_system": "Il sistema ha rifiutato un passaggio dell'installazione: {detail}.",
+        "err_unexpected": "Un errore imprevisto del programma di installazione ha interrotto l'installazione.",
+        "err_log_saved": "I dettagli sono salvati in {path}: allega questo file se segnali il problema.",
+        "err_unexpected_page": "Si è verificato un errore imprevisto in questa pagina. Il programma di installazione resta utilizzabile: puoi continuare o tornare indietro.",
         "import_files_one": "1 file",
         "import_files_many": "{count} file",
         "err_tool_missing": "Su questo supporto manca il programma «{tool}», necessario per l'installazione. Usa una chiavetta creata da un'immagine Winlux più recente.",
@@ -2302,6 +2339,13 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Ridimensionamento di Windows (potrebbe richiedere diversi minuti)...",
     },
     "pt_BR": {
+        "err_disk_gone": "O disco parou de responder ou foi desconectado durante a instalação. Verifique o cabo ou a entrada e tente novamente.",
+        "err_no_memory": "A memória do computador está cheia. Feche os outros programas da sessão live e tente novamente.",
+        "err_permission": "O instalador não tem permissão para gravar ali. Abra-o novamente pelo ícone “Instalar Winlux” da sessão live.",
+        "err_system": "O sistema recusou uma etapa da instalação: {detail}.",
+        "err_unexpected": "Um erro inesperado do instalador interrompeu a instalação.",
+        "err_log_saved": "Os detalhes foram salvos em {path}: anexe este arquivo se for relatar o problema.",
+        "err_unexpected_page": "Ocorreu um erro inesperado nesta página. O instalador continua utilizável: você pode prosseguir ou voltar.",
         "import_files_one": "1 arquivo",
         "import_files_many": "{count} arquivos",
         "err_tool_missing": "O programa “{tool}”, necessário para a instalação, não está nesta mídia. Use um pendrive criado a partir de uma imagem mais recente do Winlux.",
@@ -2871,6 +2915,71 @@ DISK_REASONS = (
 
 class DiskError(RuntimeError):
     """Partitioning failure already worded for the error page."""
+
+
+ERROR_LOG = "/var/log/winlux-installer-errors.log"
+
+# errno → sentence of the error page (#1238). The disk ones reuse the
+# partitioning hints.
+ERRNO_HINTS = {
+    errno.ENOSPC: "err_no_space_hint",
+    errno.EIO: "err_disk_io_hint",
+    errno.EROFS: "err_disk_ro_hint",
+    errno.ENODEV: "err_disk_gone",
+    errno.ENXIO: "err_disk_gone",
+    errno.ENOMEDIUM: "err_disk_gone",
+    errno.ENOMEM: "err_no_memory",
+    errno.EACCES: "err_permission",
+    errno.EPERM: "err_permission",
+    errno.EBUSY: "err_disk_in_use_hint",
+}
+
+
+def log_error(error, context=""):
+    """Full traceback for the report; never raises. Returns the log path, or None."""
+    text = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+    print(f"ERREUR ({context}) :\n{text}", file=sys.stderr, flush=True)
+    for path in (ERROR_LOG, os.path.join(tempfile.gettempdir(), "winlux-installer-errors.log")):
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {context}\n{text}\n")
+            return path
+        except OSError:
+            continue
+    return None
+
+
+def explain_error(error):
+    """Any exception, as a sentence of the error page in the installer's language.
+
+    The installer must never show a raw Python message (#1238): every kind of
+    failure gets our own sentence; the tool's or Python's text only goes under
+    « Détails techniques », and the full trace to ERROR_LOG.
+    """
+    if isinstance(error, subprocess.CalledProcessError):
+        return command_failure_text(error)
+    if isinstance(error, subprocess.TimeoutExpired):
+        return tr("err_command_timeout", command=" ".join(map(str, error.cmd or [])),
+                  seconds=int(error.timeout or 0))
+    if type(error) in (DiskError, RuntimeError) and str(error):
+        # Our own raises are already worded (raise RuntimeError(tr(...))).
+        return str(error)
+    if isinstance(error, MemoryError):
+        return tr("err_no_memory")
+    if isinstance(error, FileNotFoundError) and error.filename and os.sep not in str(error.filename):
+        # subprocess: the program itself is missing (#1229).
+        return tr("err_tool_missing", tool=os.path.basename(str(error.filename)))
+    if isinstance(error, OSError):
+        hint = ERRNO_HINTS.get(error.errno)
+        detail = f"{error.strerror or error} ({error.filename})" if error.filename else (error.strerror or str(error))
+        text = tr(hint) if hint else tr("err_system", detail=detail)
+        return text + "\n\n" + tr("err_tool_details") + "\n" + detail
+    log = log_error(error, "explain_error")
+    text = tr("err_unexpected")
+    if log:
+        text += " " + tr("err_log_saved", path=log)
+    return text + "\n\n" + tr("err_tool_details") + "\n" + f"{type(error).__name__}: {error}"[:600]
 
 
 def disk_kernel_messages(device, limit=6):
@@ -4047,14 +4156,22 @@ class InstallerApp(Gtk.Application):
         threading.Thread(target=self.bg_detect, daemon=True).start()
 
     def bg_detect(self):
-        self.disks = detect_disks()
-        self.hw_info = detect_hardware_summary()
+        # One unreadable disk or a probe that fails must not leave the disk page
+        # waiting forever (#1238): each step is caught on its own.
+        def guarded(step, default, *args):
+            try:
+                return step(*args)
+            except Exception as error:  # noqa: BLE001
+                log_error(error, f"détection : {getattr(step, '__name__', step)}")
+                return default
+        self.disks = guarded(detect_disks, [])
+        self.hw_info = guarded(detect_hardware_summary, {})
         for disk in self.disks:
-            parts = detect_partitions(disk["path"])
+            parts = guarded(detect_partitions, [], disk["path"])
             self.disk_partitions[disk["path"]] = parts
-            self.detected_os[disk["path"]] = detect_existing_os(parts)
-        self.luks_supported = self.detect_luks_support()
-        self.system_size = system_size_bytes()
+            self.detected_os[disk["path"]] = guarded(detect_existing_os, [], parts)
+        self.luks_supported = guarded(self.detect_luks_support, False)
+        self.system_size = guarded(system_size_bytes, 0)
         self.detect_done = True
         GLib.idle_add(self.refresh_partition_page)
         GLib.idle_add(self.apply_answer_disk)
@@ -6254,6 +6371,15 @@ class InstallerApp(Gtk.Application):
         self.install_thread.start()
 
     def run_installation(self):
+        """Install thread: whatever goes wrong ends on the error page, never in silence (#1238)."""
+        try:
+            self._run_installation()
+        except BaseException as error:  # noqa: BLE001 — the last net of the thread
+            log_error(error, "installation")
+            self.safe_release_target()
+            self.install_error(explain_error(error))
+
+    def _run_installation(self):
         self.disk_written = False
         disk = self.config["disk"]
         if not disk:
@@ -6339,25 +6465,14 @@ class InstallerApp(Gtk.Application):
             # « Terminée » seulement une fois tout écrit et la cible démontée :
             # couper juste après ne doit plus rien perdre (/etc/passwd…).
             self.finalize_target()
-        except subprocess.CalledProcessError as e:
-            self.release_target()
-            self.install_error(command_failure_text(e))
-            return
-        except subprocess.TimeoutExpired as e:
-            self.release_target()
-            self.install_error(tr("err_command_timeout", command=" ".join(map(str, e.cmd)),
-                                  seconds=int(e.timeout or 0)))
-            return
-        except FileNotFoundError as e:
-            # A program the installer runs is not on this medium (#1229).
-            self.release_target()
-            self.install_error(tr("err_tool_missing", tool=os.path.basename(str(e.filename or "?"))))
-            return
         except Exception as e:
-            self.release_target()
-            self.install_error(str(e))
+            # Every failure gets its own sentence in the chosen language (#1238).
+            if not isinstance(e, (DiskError, subprocess.CalledProcessError)):
+                log_error(e, "installation")
+            self.safe_release_target()
+            self.install_error(explain_error(e))
             return
-        self.release_target()
+        self.safe_release_target()
         self.post_install()
 
     def extract_boot_files(self, iso_path, work):
@@ -6633,11 +6748,26 @@ class InstallerApp(Gtk.Application):
 
     def release_target(self):
         for mountpoint in reversed(getattr(self, "_mounts", [])):
-            subprocess.run(["umount", mountpoint], timeout=60)
+            try:
+                if subprocess.run(["umount", mountpoint], timeout=60).returncode != 0:
+                    # Still busy (a process inside the target): detach it, the retry can go on.
+                    subprocess.run(["umount", "-l", mountpoint], timeout=60)
+            except (OSError, subprocess.SubprocessError) as error:
+                log_error(error, f"umount {mountpoint}")
         self._mounts = []
         if getattr(self, "_luks_open", False):
-            subprocess.run(["cryptsetup", "close", LUKS_NAME], timeout=60)
+            try:
+                subprocess.run(["cryptsetup", "close", LUKS_NAME], timeout=60)
+            except (OSError, subprocess.SubprocessError) as error:
+                log_error(error, "cryptsetup close")
             self._luks_open = False
+
+    def safe_release_target(self):
+        """Release after a failure: an error here must not hide the first one."""
+        try:
+            self.release_target()
+        except Exception as error:  # noqa: BLE001
+            log_error(error, "release_target")
 
     def add_boot_keymap(self, initramfs):
         """Append the chosen keyboard layout so the passphrase prompt matches the keyboard."""
@@ -7446,7 +7576,33 @@ def main():
         sys.exit(1)
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     app = InstallerApp()
+    install_error_hooks(app)
     app.run(sys.argv)
+
+
+def install_error_hooks(app):
+    """Last net for a bug in a page or a background thread (#1238).
+
+    During the installation the error page takes it; before, a dialog in the
+    chosen language says what happened and the installer stays usable.
+    """
+    def report(error):
+        log = log_error(error, "non rattrapée")
+        try:
+            thread = getattr(app, "install_thread", None)
+            if thread is not None and thread.is_alive() or STEP_KEYS[app.current_step] == "progress":
+                app.safe_release_target()
+                app.install_error(explain_error(error))
+                return
+            text = tr("err_unexpected_page")
+            if log:
+                text += " " + tr("err_log_saved", path=log)
+            GLib.idle_add(lambda: app.show_message(text) or False)
+        except Exception as again:  # noqa: BLE001 — never loop on our own failure
+            log_error(again, "rapport d'erreur")
+
+    sys.excepthook = lambda kind, error, tb: report(error.with_traceback(tb))
+    threading.excepthook = lambda args: report(args.exc_value) if args.exc_value is not None else None
 
 
 if __name__ == "__main__":

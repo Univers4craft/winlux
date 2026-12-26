@@ -198,7 +198,7 @@ installer.tr._lang = "it_IT"
 ok("sfdisk" in installer.tr("part_dualboot_tools", tools="sfdisk") and "Windows non verrà modificato"
    in installer.tr("part_dualboot_tools", tools="sfdisk"), "dual-boot refusé, raison en italien")
 installer.tr._lang = "fr_FR"
-ok("except FileNotFoundError as e:" in src and 'tr("err_tool_missing"' in src, "programme absent : phrase traduite")
+ok('return tr("err_tool_missing"' in src, "programme absent : phrase traduite")
 ok('"scroll-event", self._scroll_page_not_scale' in src, "la molette fait défiler la page, pas le curseur")
 
 # 4f. Import page: « 1 fichier », plural from 2 (#1234).
@@ -211,13 +211,84 @@ ok(src.count('"import_files_one" if count == 1 else "import_files_many"') == 1, 
 ok('efi_args = ["--bootloader-id=winlux", "--no-nvram"]' in src
    and "efi_boot_entry(layout[\"esp\"], shared_loader)" in src, "dual-boot : entrée UEFI « Winlux »")
 
+# 4h. Every failure gets our own sentence, never a raw Python message (#1238).
+import errno  # noqa: E402
+installer.ERROR_LOG = os.path.join(tempfile.mkdtemp(prefix="winlux-err-"), "errors.log")
+installer.tr._lang = "it_IT"
+cases = {
+    "pieno": OSError(errno.ENOSPC, "No space left on device", "/target/usr/lib/x"),
+    "scollegato": OSError(errno.ENODEV, "No such device"),
+    "sola lettura": OSError(errno.EROFS, "Read-only file system", "/target"),
+    "memoria del computer è piena": MemoryError(),
+    "manca il programma «sfdisk»": FileNotFoundError(errno.ENOENT, "No such file or directory", "sfdisk"),
+    "ha rifiutato un passaggio": FileNotFoundError(errno.ENOENT, "No such file or directory", "/target/etc/x"),
+    "errore imprevisto": KeyError("username"),
+}
+for words, error in cases.items():
+    text = installer.explain_error(error)
+    ok(words in text and not text.startswith("[Errno") and "Traceback" not in text,
+       f"{type(error).__name__} expliqué en italien ({words})")
+try:
+    {}["username"]
+except KeyError as raised:
+    text = installer.explain_error(raised)
+ok(installer.ERROR_LOG in text and "KeyError" in text and os.path.isfile(installer.ERROR_LOG)
+   and "Traceback" in open(installer.ERROR_LOG, encoding="utf-8").read(),
+   "erreur imprévue : trace complète dans le journal, chemin donné")
+ok(installer.explain_error(RuntimeError("Phrase déjà traduite.")) == "Phrase déjà traduite.",
+   "nos propres messages passent tels quels")
+installer.tr._lang = "fr_FR"
+ok("install_error(str(" not in src and "self.install_error(explain_error(e))" in src,
+   "plus aucun message Python brut vers la page d'erreur")
+
+
+class Broken:
+    """run_installation with a bug inside: the thread ends on the error page."""
+    shown = []
+
+    def _run_installation(self):
+        {}["username"]
+
+    def safe_release_target(self):
+        pass
+
+    def install_error(self, message):
+        self.shown.append(message)
+
+
+installer.InstallerApp.run_installation(Broken())
+ok(Broken.shown and "erreur imprévue" in Broken.shown[0], "bogue dans l'installation : page d'erreur, pas de silence")
+
+
+class Detect:
+    disk_partitions = {}
+    detected_os = {}
+
+    refresh_partition_page = apply_answer_disk = None
+
+    def detect_luks_support(self):
+        raise OSError(errno.EIO, "Input/output error")
+
+
+with mock.patch.object(installer, "detect_disks", return_value=[{"path": "/dev/sda"}]), \
+        mock.patch.object(installer, "detect_partitions", side_effect=ValueError("table abîmée")), \
+        mock.patch.object(installer, "detect_hardware_summary", return_value={}), \
+        mock.patch.object(installer, "system_size_bytes", return_value=0), \
+        mock.patch.object(installer.GLib, "idle_add"):
+    d = Detect()
+    installer.InstallerApp.bg_detect(d)
+ok(d.detect_done and d.disk_partitions["/dev/sda"] == [] and d.luks_supported is False,
+   "détection : un disque illisible ne bloque pas la page")
+ok("sys.excepthook = " in src and "threading.excepthook = " in src, "filet pour les pages et les fils")
+
 # 5. Translations in the 6 languages.
 for key in ("btn_retry", "err_disk_timeout", "err_disk_failed", "err_disk_busy", "err_disk_in_use_hint",
             "err_disk_kernel", "err_command_failed", "err_command_timeout", "err_tool_details",
             "err_disk_io_hint", "err_disk_ro_hint", "err_disk_too_small", "err_no_space_hint",
             "error_subtitle_untouched", "error_subtitle_written", "step_failed", "err_tool_missing",
             "error_subtitle_kept", "part_type_full_erase_os", "part_type_dualboot_recommended",
-            "import_files_one", "import_files_many"):
+            "import_files_one", "import_files_many", "err_disk_gone", "err_no_memory", "err_permission",
+            "err_system", "err_unexpected", "err_log_saved", "err_unexpected_page"):
     langs = [lang for lang, table in installer.TRANSLATIONS.items() if key in table]
     ok(len(langs) >= 6, f"{key} traduit ({len(langs)} langues)")
 
