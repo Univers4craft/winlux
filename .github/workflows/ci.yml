@@ -360,8 +360,10 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-pen-input|')
         run: python3 -B scripts/test-pen-input.py
       - name: Imprimantes du réseau (avahi-daemon lancé avant CUPS)
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-avahi-printers|')
-        run: python3 -B scripts/test-avahi-printers.py
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-avahi-printers|') || contains(env.CI_TESTS, '|test-nom-machine|')
+        run: |
+          python3 -B scripts/test-avahi-printers.py
+          python3 -B scripts/test-nom-machine.py
       - name: su et sudo (droits de la base Ubuntu, su par sudo)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-su-sudo|')
         run: python3 -B scripts/test-su-sudo.py
