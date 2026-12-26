@@ -7,6 +7,12 @@
     ci.yml portent `if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|nom|')`) ;
   - `|aucun|` : aucun test n'est concerné (documentation seule…).
 
+Paquet de test du 302 (titre « Test batch: … », #947) : CI_TESTS reste vide
+(toutes les étapes, qui s'appuient sur les paquets installés par les
+précédentes) et CI_LOT=1 saute les seuls gros blocs que la suite complète
+du 302 (tests-302.yml, scripts/test-all.sh) rejoue déjà sur ce commit :
+cargo test complet et tests runtime des PE.
+
 Suite complète dès qu'un fichier touche le noyau : le runtime et ses
 programmes de test, Cargo, la CI elle-même, l'ISO, le démarrage et la
 session. Sinon, un script de test est retenu s'il a changé, ou s'il cite
@@ -91,7 +97,16 @@ def choisir(fichiers):
     return "|" + "|".join(sorted(retenus)) + "|", f"{len(retenus)} test(s) retenu(s) sur {len(fichiers)} fichier(s) changé(s)"
 
 
+# Paquets de test du 302 (lots-302.py) : titre « [light] Test batch: … ».
+LOT = re.compile(r"^(\[light\] )?Test batch:")
+
+
 def main():
+    if LOT.match(os.environ.get("CI_TITRE", "")):
+        print("ci-selection : paquet du 302, cargo test et tests PE joués par tests-302.yml", file=sys.stderr)
+        print("CI_TESTS=")
+        print("CI_LOT=1")
+        return
     valeur, raison = choisir(changes())
     print(f"ci-selection : {raison}", file=sys.stderr)
     if valeur and valeur != "|aucun|":

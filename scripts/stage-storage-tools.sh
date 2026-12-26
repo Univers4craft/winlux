@@ -39,9 +39,10 @@ done
 
 # Modules noyau : boucle, nbd et systèmes de fichiers des images courantes.
 for driver in loop nbd isofs udf hfsplus ntfs3 exfat squashfs; do
-    modprobe -S "$kernel_release" --show-depends "$driver" 2>/dev/null | while read -r directive module rest; do
+    modprobe ${WINLUX_MODULES_ROOT:+-d "$WINLUX_MODULES_ROOT"} -S "$kernel_release" --show-depends "$driver" 2>/dev/null | while read -r directive module rest; do
         test "$directive" = insmod || continue
-        destination="$stage${module%.zst}"
+        destination="$stage${module#"${WINLUX_MODULES_ROOT:-}"}"
+        destination="${destination%.zst}"
         destination="${destination%.xz}"
         mkdir -p "$(dirname -- "$destination")"
         case "$module" in

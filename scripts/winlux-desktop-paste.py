@@ -5,8 +5,8 @@ coupés dans l'Explorateur Winlux, Thunar ou une autre application.
 Le presse-papiers X11 (« x-special/gnome-copied-files », puis
 « text/uri-list ») est le même que celui des programmes Windows grâce au pont
 `winlux --clipboard-bridge`. Couper = déplacer, comme sous Windows. La copie
-passe par Thunar (fenêtre de progression, conflits de noms) et retombe sur une
-copie locale si Thunar ne répond pas.
+est faite ici (Thunar n'est plus dans Winlux, #799) ; un nom déjà pris devient
+« nom (2) », et une grosse copie est annoncée puis signalée finie.
 """
 import os
 import shutil
@@ -43,6 +43,16 @@ _TR = {
         "Some files couldn't be pasted on the Desktop.",
         "Algunos archivos no se pudieron pegar en el Escritorio.",
         "Einige Dateien konnten nicht auf dem Desktop eingefügt werden."),
+    "Collage en cours": ("Pasting", "Pegando", "Wird eingefügt"),
+    "Collage terminé": ("Paste finished", "Pegado terminado", "Einfügen abgeschlossen"),
+    "{count} élément(s), {size} : la copie continue en arrière-plan.": (
+        "{count} item(s), {size}: copying goes on in the background.",
+        "{count} elemento(s), {size}: la copia continúa en segundo plano.",
+        "{count} Element(e), {size}: Das Kopieren läuft im Hintergrund weiter."),
+    "{count} élément(s) collé(s) sur le Bureau.": (
+        "{count} item(s) pasted on the Desktop.",
+        "{count} elemento(s) pegado(s) en el Escritorio.",
+        "{count} Element(e) auf dem Desktop eingefügt."),
 }
 
 
@@ -73,6 +83,7 @@ def parse_clipboard(text):
 def read_clipboard():
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, Gtk
     clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
     for target in ("x-special/gnome-copied-files", "text/uri-list"):
@@ -133,21 +144,36 @@ def local_paste(paths, destination, cut):
     return failed
 
 
-def thunar_paste(paths, destination, cut):
-    """Délègue à Thunar (progression, remplacement) ; faux s'il ne répond pas."""
-    method = "MoveInto" if cut else "CopyInto"
-    sources = "[" + ",".join("'" + str(p).replace("\\", "\\\\").replace("'", "\\'") + "'" for p in paths) + "]"
-    target = str(destination)
-    try:
-        result = subprocess.run(
-            ["gdbus", "call", "--session", "--dest", "org.xfce.FileManager",
-             "--object-path", "/org/xfce/FileManager",
-             "--method", f"org.xfce.FileManager.{method}",
-             target, sources, target, os.environ.get("DISPLAY", ""), ""],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-        return result.returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+LARGE = 200 * 1024 * 1024   # au-delà, la copie est annoncée
+
+
+def total_size(paths, limit=LARGE * 50):
+    """Taille à copier (arrêtée à `limit` : seule l'annonce en dépend)."""
+    total = 0
+    for path in paths:
+        if path.is_symlink() or not path.is_dir():
+            try:
+                total += path.lstat().st_size
+            except OSError:
+                pass
+            continue
+        for folder, _dirs, files in os.walk(path):
+            for name in files:
+                try:
+                    total += os.lstat(os.path.join(folder, name)).st_size
+                except OSError:
+                    pass
+            if total > limit:
+                return total
+    return total
+
+
+def human(size):
+    for unit in ("o", "Ko", "Mo", "Go"):
+        if size < 1024 or unit == "Go":
+            return f"{size:.0f} {unit}" if unit == "o" else f"{size:.1f} {unit}".replace(".", ",")
+        size /= 1024
+    return str(size)
 
 
 def notify(title, body):
@@ -186,11 +212,15 @@ def main(argv):
         paths = [p for p in paths if p.parent.resolve() != destination.resolve()]
         if not paths:
             return 0
-    if os.environ.get("WINLUX_PASTE_LOCAL") != "1" and thunar_paste(paths, destination, cut):
-        return 0
+    large = not cut and total_size(paths) > LARGE
+    if large:
+        notify(_t("Collage en cours"), _t("{count} élément(s), {size} : la copie continue en arrière-plan.")
+               .format(count=len(paths), size=human(total_size(paths))))
     if local_paste(paths, destination, cut):
         notify(_t("Collage incomplet"), _t("Certains fichiers n’ont pas pu être collés sur le Bureau."))
         return 1
+    if large:
+        notify(_t("Collage terminé"), _t("{count} élément(s) collé(s) sur le Bureau.").format(count=len(paths)))
     return 0
 
 

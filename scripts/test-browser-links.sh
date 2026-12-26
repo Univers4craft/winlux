@@ -155,12 +155,10 @@ rm -f "$log"
 WINLUX_BROWSER_CANDIDATES=autre-navigateur browser --pending
 test ! -e "$pending" && test ! -e "$log" || fail 'lien périmé ouvert'
 
-# 7. Tous les chemins mènent à winlux-browser : xdg-open (GIO et exo-open
-#    d'XFCE), $BROWSER, ShellExecute des .exe ; la session ouvre le lien gardé.
+# 7. Tous les chemins mènent à winlux-browser : xdg-open (GIO, mimeapps.list),
+#    $BROWSER, ShellExecute des .exe ; la session ouvre le lien gardé.
 grep -q 'x-scheme-handler/https=winlux-browser.desktop' "$project/scripts/winlux-native-config.py"
 grep -q '^MimeType=x-scheme-handler/http;x-scheme-handler/https;' "$project/integration/winlux-browser.desktop"
-grep -qx 'WebBrowser=winlux-browser' "$project/integration/native/config/xfce4/helpers.rc"
-grep -q '^X-XFCE-CommandsWithParameter=/usr/bin/winlux-browser "%s";' "$project/integration/native/helpers/winlux-browser.desktop"
 python3 -B - "$project/runtime/src/dlls/shell32.rs" <<'PY'
 import re, sys
 source = open(sys.argv[1], encoding="utf-8").read()
@@ -190,4 +188,22 @@ if FAUX_LANGUE=en WINLUX_BROWSERS="$work/faux-browsers" sh "$project/scripts/che
     fail 'Firefox en anglais non détecté'
 fi
 grep -q "Firefox en « en » au lieu de « fr »" "$work/langue.txt" || fail "message : $(cat "$work/langue.txt")"
+# Documents (#1439) : xdg-mime trouve leur type dans la session Winlux, par
+# leur nom d'abord. Un .exe renommé en .pdf reste un PDF, jamais lancé.
+for session in winlux-native-session.sh winlux-user-session.sh; do
+    grep -q '^export PATH="/usr/lib/winlux/xdg:' "$project/scripts/$session" || fail "$session : PATH sans winlux-mimetype"
+done
+grep -q 'export PATH="/usr/lib/winlux/xdg:$PATH"' "$project/scripts/build-live-iso.sh" || fail "session live : PATH sans winlux-mimetype"
+grep -q 'winlux-mimetype.sh" "$stage/usr/lib/winlux/xdg/mimetype"' "$project/scripts/stage-desktop-components.sh" || fail "winlux-mimetype non installé"
+if command -v gio >/dev/null 2>&1 && command -v xdg-mime >/dev/null 2>&1; then
+    mkdir -p "$work/xdg"
+    cp "$project/scripts/winlux-mimetype.sh" "$work/xdg/mimetype"
+    chmod 755 "$work/xdg/mimetype"
+    printf 'bonjour\n' > "$work/note.txt"
+    printf 'MZ\220\0\3\0\0\0\4\0\0\0\377\377' > "$work/facture.pdf"
+    type=$(PATH="$work/xdg:$PATH" XDG_CURRENT_DESKTOP=Winlux xdg-mime query filetype "$work/note.txt")
+    test "$type" = text/plain || fail "type d'un .txt : « $type »"
+    type=$(PATH="$work/xdg:$PATH" XDG_CURRENT_DESKTOP=Winlux xdg-mime query filetype "$work/facture.pdf")
+    test "$type" = application/pdf || fail "type d'un .exe renommé en .pdf : « $type »"
+fi
 echo 'OK: liens web ouverts dans le navigateur installé, choix seulement sans navigateur, lien gardé puis ouvert'

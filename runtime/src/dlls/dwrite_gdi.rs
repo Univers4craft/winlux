@@ -82,10 +82,16 @@ pub(super) fn logfont_face(name: &str, weight: u32, italic: bool) -> Option<Face
         return Some(pick(f, weight, italic));
     }
     if is_windows_font(name) {
+        // La remplaçante libre sert les faces, mais la police garde le nom
+        // Windows demandé, comme dans la collection système (#3078) :
+        // ConvertFontToLOGFONT le rend tel quel (#1435).
         return substitutes(name)
             .iter()
             .find_map(|s| find(s))
-            .map(|f| pick(f, weight, italic));
+            .map(|f| FaceInfo {
+                family: name.to_string(),
+                ..pick(f, weight, italic)
+            });
     }
     None
 }

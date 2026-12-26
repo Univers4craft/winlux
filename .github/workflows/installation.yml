@@ -45,7 +45,7 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     outputs:
       version: ${{ steps.v.outputs.version }}
       publish: ${{ steps.v.outputs.publish }}
@@ -70,7 +70,7 @@ jobs:
   linux:
     name: Linux (tests + .deb)
     needs: meta
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -202,7 +202,7 @@ jobs:
     name: Ajouter à la version publiée
     needs: [meta, linux, windows]
     if: needs.meta.outputs.publish != ''
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: write
     steps:
