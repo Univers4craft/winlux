@@ -62,6 +62,24 @@ fn entity(name: &str) -> Option<char> {
     OTHERS.iter().find(|(n, _)| *n == name).map(|&(_, c)| c)
 }
 
+/// Titre d'une page : le texte du premier élément <title>, entités
+/// décodées et blancs réduits ; vide s'il n'y en a pas.
+pub fn title_of(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let Some(open) = lower.find("<title") else {
+        return String::new();
+    };
+    let Some(gt) = lower[open..].find('>') else {
+        return String::new();
+    };
+    let start = open + gt + 1;
+    let end = lower[start..]
+        .find("</title")
+        .map_or(html.len(), |e| start + e);
+    let raw = decode_entities(&html[start..end]);
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Décode les entités de `s` ; une entité inconnue reste telle quelle.
 pub fn decode_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -262,6 +280,11 @@ mod tests {
             "été © & &inconnu; R&D"
         );
         assert_eq!(decode_entities("a&nbsp;b"), "a b");
+        assert_eq!(
+            title_of("<html><HEAD><Title id=t>\n Notes &amp;\n mots </title>"),
+            "Notes & mots"
+        );
+        assert_eq!(title_of("<p>sans titre</p>"), "");
     }
 
     #[test]

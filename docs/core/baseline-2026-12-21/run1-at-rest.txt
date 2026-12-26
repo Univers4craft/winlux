@@ -1,0 +1,137 @@
+# First run, 3 min after login. Valid: system, boot, cpu_idle, memory, processes, disk.
+# Invalid: launch and runtime (the script then used 'date +%s%3N', which the image's rust-coreutils date does not honour; fixed before run 3).
+
+## system
+date=2026-12-21T19:01:10Z
+winlux_version=v0.2.22
+kernel=7.0.0-48-generic
+apt_base=ubuntu-resolute
+cpus=4
+uptime_s=191.80
+root_mode=ext4
+
+## boot
+init 1.50
+recovery 1.93
+drivers 2.64
+hardware 2.72
+services 2.77
+xorg 4.16
+session 4.20
+desktop 4.26
+boot_total_ms=4260
+boot_phases=init:1500,recovery:430,drivers:710,hardware:80,services:50,xorg:1390,session:40,desktop:60
+boot_slowest=xorg
+boot_previous_ms=6840
+boot_best_ms=4260
+
+## cpu_idle
+window_s=60
+cpu_busy_percent=1,29
+top_cpu_processes (ticks over the window, 100 ticks = 1 CPU second):
+44 1663  winlux-tray
+16 432  Xorg
+16 1277  wrapper-2.0
+15 1435  wrapper-2.0
+13 1763  glycin-svg
+11 1521  wrapper-2.0
+9 8515  sh
+7 1904  glycin-svg
+7 1534  wrapper-2.0
+6 1526  wrapper-2.0
+5 395  winlux
+5 1873  glycin-svg
+
+## memory
+MemTotal_mib=3903
+MemFree_mib=2637
+MemAvailable_mib=3040
+Buffers_mib=30
+Cached_mib=583
+SwapTotal_mib=0
+SwapFree_mib=0
+Shmem_mib=18
+SReclaimable_mib=21
+used_mib=863   # MemTotal - MemAvailable
+               total       utilisé      libre     partagé tamp/cache   disponible
+Mem:            3903         863        2637          18         635        3040
+Échange:           0           0           0
+top_rss_processes (KiB):
+143144 root    Xorg
+88176 testeur  Thunar
+84924 testeur  xfsettingsd
+73860 testeur  winlux-start-me
+57888 testeur  winlux-snap
+57444 testeur  xfdesktop
+55448 testeur  winlux-clipboar
+49288 testeur  winlux-notifica
+39360 testeur  xfce4-panel
+37928 testeur  nm-applet
+34472 testeur  wrapper-2.0
+34252 testeur  wrapper-2.0
+34064 testeur  wrapper-2.0
+33996 testeur  wrapper-2.0
+33892 testeur  wrapper-2.0
+
+## processes
+processes_total=234
+kernel_threads=116
+user_space_processes=118
+root_processes=29
+daemons (user space, not in the desktop account):
+      5 root winlux
+      3 root init
+      3 root busybox
+      2 root sleep
+      2 root python3
+      2 avahi avahi-daemon
+      1 root wpa_supplicant
+      1 root winlux-system-s
+      1 root winlux-root
+      1 root winlux-power
+      1 root winlux-network-
+      1 root winlux-certific
+      1 root upowerd
+      1 root udisksd
+      1 root systemd-udevd
+      1 root sh
+      1 root kthreadd
+      1 root cupsd
+      1 root Xorg
+      1 root NetworkManager
+      1 polkitd polkitd
+      1 message+ dbus-daemon
+services_started_by_shim=
+
+## disk
+Sys. de fichiers Type blocs de 1M Utilisé Dispo Monté sur
+/dev/vda3        ext4       39506    3126 34342 /
+dpkg_installed_mib=2352
+dpkg_packages=911
+
+## launch
+launch_ms linux-mousepad run=1 timeout
+launch_ms linux-mousepad run=2 timeout
+launch_ms linux-mousepad run=3 timeout
+launch_ms linux-thunar run=1 timeout
+launch_ms linux-thunar run=2 timeout
+launch_ms linux-thunar run=3 timeout
+launch_ms windows-gui_demo run=1 timeout
+launch_ms windows-gui_demo run=2 timeout
+launch_ms windows-gui_demo run=3 timeout
+launch_ms windows-calc run=1 timeout
+launch_ms windows-calc run=2 timeout
+launch_ms windows-calc run=3 timeout
+
+## runtime
+run_ms windows-hello run=1 14197571 exit=0
+run_ms windows-hello run=2 13887234 exit=0
+run_ms windows-hello run=3 12910704 exit=0
+run_ms windows-hello32 run=1 23704840 exit=11
+run_ms windows-hello32 run=2 27054767 exit=11
+run_ms windows-hello32 run=3 24124894 exit=11
+run_ms windows-crt_suite run=1 16200505 exit=0
+run_ms windows-crt_suite run=2 15750151 exit=0
+run_ms windows-crt_suite run=3 13030045 exit=0
+
+measure_done=1
