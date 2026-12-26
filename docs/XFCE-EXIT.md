@@ -261,6 +261,10 @@ What we do about it (cause, not effect):
    It is already `Essential: yes` and `Protected: yes`, so apt can never
    remove it to make room for an XFCE package: XFCE cannot be reinstalled by
    a dependency, a Recommends, a user's `apt install` or a `full-upgrade`.
+   *Changed by #1443:* the `Conflicts:` became an APT pin (priority -1) with
+   the same effect for APT, because the A/B updater of v0.2.22 installs the
+   package with `dpkg --install`, which refused it on every system installed
+   with XFCE. See `docs/XFCE-PURGE.md`.
 2. The XFCE-free `winlux-desktop` is installed by `winlux-update-apt` with a
    checked removal: it simulates the install, accepts only removals from the
    XFCE list, purges them (with their configuration), refuses anything else.

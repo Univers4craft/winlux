@@ -31,11 +31,17 @@ v0.2.21 that match `XFCE_REMOVABLE` in `winlux-update-apt.py`):
 1. Package lists: the packages above are gone from `DESKTOP_REQUIRED`
    (`prepare-apt-base.py`) and `PACKAGES` (`prepare-desktop-packages.py`);
    `scripts/test-no-xfce.py` fails if one comes back.
-2. `winlux-desktop` (Essential, Protected) carries
-   `Conflicts:` on every XFCE program (`XFCE_CONFLICTS` in
-   `prepare-apt-base.py`): APT can never install one again, by hand, through a
-   dependency or with `full-upgrade`. Libraries are not listed: a third-party
-   application may need one, and they start nothing.
+2. `winlux-desktop` (Essential, Protected) ships an APT pin,
+   `/etc/apt/preferences.d/90winlux-no-xfce`, that gives every XFCE program
+   (`XFCE_BLOCKED` in `prepare-apt-base.py`) priority -1: APT can never
+   install one again, by hand, through a dependency or with `full-upgrade`.
+   Libraries are not listed: a third-party application may need one, and they
+   start nothing. There is no `Conflicts:` (nor `Breaks:`): the updater of
+   v0.2.22 and earlier installs the package with `dpkg --install`, which
+   refuses a package that conflicts with an installed one, so systems
+   installed with XFCE could not update (#1443). Their XFCE programs stay
+   installed after that update, unused: the native session starts none of
+   them (their autostart entries are `OnlyShowIn=XFCE`).
 3. Settings without xfconf:
    - wallpaper: `~/.config/winlux/wallpaper.json` (`{"default": path,
      "outputs": {output: path}}`), written by Personalisation, read by the
