@@ -45,7 +45,13 @@ fn class(c: char) -> Class {
         0x0660..=0x0669 | 0x066B | 0x066C => Class::An,
         0x06F0..=0x06F9 => Class::En,
         0x0591..=0x05BD | 0x05BF | 0x05C1 | 0x05C2 | 0x05C4 | 0x05C5 | 0x05C7 => Class::Nsm,
-        0x064B..=0x065F | 0x0670 | 0x06D6..=0x06DC | 0x06DF..=0x06E4 | 0x06E7 | 0x06E8 | 0x06EA..=0x06ED => Class::Nsm,
+        0x064B..=0x065F
+        | 0x0670
+        | 0x06D6..=0x06DC
+        | 0x06DF..=0x06E4
+        | 0x06E7
+        | 0x06E8
+        | 0x06EA..=0x06ED => Class::Nsm,
         0x0300..=0x036F => Class::Nsm,
         0x0600..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => Class::Al,
         _ if is_rtl(u) => Class::R,
@@ -206,7 +212,10 @@ fn levels(text: &[char]) -> Vec<u8> {
     }
     // W4: one separator between two numbers of the same kind.
     for i in 1..n.saturating_sub(1) {
-        if cls[i] == Class::Cs && cls[i - 1] == cls[i + 1] && matches!(cls[i - 1], Class::En | Class::An) {
+        if cls[i] == Class::Cs
+            && cls[i - 1] == cls[i + 1]
+            && matches!(cls[i - 1], Class::En | Class::An)
+        {
             if cls[i - 1] == Class::En || text[i] == ',' || text[i] == '.' || text[i] == ':' {
                 cls[i] = cls[i - 1];
             }
@@ -259,8 +268,16 @@ fn levels(text: &[char]) -> Vec<u8> {
         while i < n && strong(cls[i]).is_none() {
             i += 1;
         }
-        let before = if start == 0 { false } else { strong(cls[start - 1]).unwrap_or(false) };
-        let after = if i == n { false } else { strong(cls[i]).unwrap_or(false) };
+        let before = if start == 0 {
+            false
+        } else {
+            strong(cls[start - 1]).unwrap_or(false)
+        };
+        let after = if i == n {
+            false
+        } else {
+            strong(cls[i]).unwrap_or(false)
+        };
         let rtl = before && after;
         for c in &mut cls[start..i] {
             *c = if rtl { Class::R } else { Class::L };

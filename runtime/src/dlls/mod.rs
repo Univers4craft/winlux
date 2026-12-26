@@ -251,6 +251,7 @@ pub mod rawinput;
 pub mod redist_dlls;
 pub mod tactile;
 // msvcp140_2 (#2187), rangée avec les autres redistribuables.
+pub mod bidi_text;
 pub mod mdi;
 pub mod msvcp140_2;
 pub mod msvcp140_eptr;
@@ -312,7 +313,6 @@ pub mod user32_more;
 pub mod user32_releve;
 pub mod userenv;
 pub mod usp10;
-pub mod bidi_text;
 pub mod uxtheme;
 pub mod v4l2;
 pub mod va_bindings;
