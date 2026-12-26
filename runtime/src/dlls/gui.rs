@@ -421,7 +421,12 @@ pub fn publish_shared(hwnd: usize) {
     if top_level {
         flags |= FLAG_TOP_LEVEL;
     }
-    let tid = window_thread_id(hwnd).unwrap_or_else(|| super::kernel32::get_current_thread_id());
+    // Sans fermeture : clippy 1.101 la juge inutile, mais Rust 1.99 refuse
+    // d'y passer directement une fonction extern "win64" (#1408).
+    let tid = match window_thread_id(hwnd) {
+        Some(tid) => tid,
+        None => super::kernel32::get_current_thread_id(),
+    };
     super::gui_shared::publish(
         hwnd,
         Foreign {
@@ -3723,7 +3728,7 @@ pub trait GuiBackend: Send {
         None
     }
     /// Cadre que le gestionnaire poserait sur une fenêtre de premier niveau
-    /// du genre `kind` (FRAME_BORDER, FRAME_NORMAL, FRAME_TOOL, FRAME_FIXED), en pixels
+    /// du genre `kind` (FRAME_BORDER, FRAME_NORMAL, FRAME_TOOL, FRAME_FIXED, FRAME_TOOL_FIXED), en pixels
     /// logiques : AdjustWindowRectEx en a besoin avant que la fenêtre
     /// existe (#3016). None : pas de gestionnaire, donc pas de cadre.
     fn frame_for_kind(&mut self, _kind: u8) -> Option<[i32; 4]> {
@@ -4853,8 +4858,10 @@ pub const FRAME_TOOL: u8 = 3;
 /// (barre de titre sans WS_THICKFRAME ni WS_MAXIMIZEBOX, #3011) : le
 /// gestionnaire ne lui pose pas de poignée, son bas est plus fin (#3222).
 pub const FRAME_FIXED: u8 = 4;
-/// Palette (fenêtre outil) sans WS_THICKFRAME : barre de titre d'outil et,
-/// comme FRAME_FIXED, pas de poignée en bas.
+/// Fenêtre outil que l'utilisateur ne peut pas redimensionner (palette
+/// WS_CAPTION | WS_SYSMENU sans WS_THICKFRAME) : barre de titre d'outil et,
+/// comme FRAME_FIXED, pas de poignée en bas. Mesurée comme FRAME_TOOL, elle
+/// recevait 4 pixels de trop (#2984).
 pub const FRAME_TOOL_FIXED: u8 = 5;
 
 /// Fenêtres en cours de destruction : encore dans la table (IsWindow,
@@ -5566,6 +5573,41 @@ pub fn flush_paint_over(hwnd: usize) {
 
 // ---------- File : prise / dépôt ----------
 
+/// Contrôles frères peints dans l'ordre de création, comme Windows : un
+/// contrôle qui en recouvre un autre créé avant lui reste visible (fond
+/// blanc, icône puis texte des boîtes de Rufus, #613). Si un frère créé
+/// avant `m.hwnd` a aussi un WM_PAINT en file, c'est lui qui sort, et `m`
+/// prend sa place dans la file. Les deux verrous ne sont jamais tenus
+/// ensemble.
+fn earliest_sibling_paint(q: &Queue, m: Msg) -> Msg {
+    let earlier: Vec<usize> = {
+        let map = lock(windows());
+        let Some(parent) = map.get(&m.hwnd).filter(|w| is_child(w)).map(|w| w.parent) else {
+            return m;
+        };
+        map.iter()
+            .filter(|(h, w)| **h < m.hwnd && is_child(w) && w.parent == parent)
+            .map(|(h, _)| *h)
+            .collect()
+    };
+    if earlier.is_empty() {
+        return m;
+    }
+    let mut items = lock(&q.items);
+    let first = items
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| {
+            o.message == WM_PAINT && o.l_private == SYSTEM_PAINT && earlier.contains(&o.hwnd)
+        })
+        .min_by_key(|(_, o)| o.hwnd)
+        .map(|(i, _)| i);
+    match first {
+        Some(i) => std::mem::replace(&mut items[i], m),
+        None => m,
+    }
+}
+
 /// Retire et renvoie le premier message correspondant au filtre.
 pub fn take_message(q: &Queue, hwnd: usize, min: u32, max: u32) -> Option<Msg> {
     let taken = loop {
@@ -5573,6 +5615,11 @@ pub fn take_message(q: &Queue, hwnd: usize, min: u32, max: u32) -> Option<Msg> {
             let mut items = lock(&q.items);
             let idx = next_index(&items, hwnd, min, max)?;
             items.remove(idx)?
+        };
+        let m = if m.message == WM_PAINT && m.l_private == SYSTEM_PAINT && hwnd == 0 {
+            earliest_sibling_paint(q, m)
+        } else {
+            m
         };
         // Un WM_PAINT dont la fenêtre a déjà été peinte entre-temps (BeginPaint
         // via UpdateWindow, ValidateRect) n'existe plus sous Windows : le
@@ -5618,12 +5665,25 @@ pub fn pending_paint(hwnd: usize, min: u32, max: u32) -> Option<Msg> {
     let tid = std::thread::current().id();
     let map = lock(windows());
     let order = lock(z_order());
-    let candidates = order.iter().copied().chain(map.keys().copied());
-    let target = candidates.filter(|h| hwnd == 0 || *h == hwnd).find(|h| {
-        map.get(h).is_some_and(|w| {
-            w.owner == tid && w.visible && w.needs_paint && !w.paint_queued && !w.client_is_empty()
-        })
-    })?;
+    let due = |h: &usize| {
+        (hwnd == 0 || *h == hwnd)
+            && map.get(h).is_some_and(|w| {
+                w.owner == tid
+                    && w.visible
+                    && w.needs_paint
+                    && !w.paint_queued
+                    && !w.client_is_empty()
+            })
+    };
+    // Fenêtres de premier niveau dans l'ordre Z, puis les autres dans
+    // l'ordre de création, comme Windows peint les contrôles frères : un
+    // contrôle qui en recouvre un autre créé avant lui reste visible
+    // (fond blanc, icône puis texte des boîtes de Rufus, #613).
+    let target = order
+        .iter()
+        .copied()
+        .find(|h| due(h))
+        .or_else(|| map.keys().copied().filter(|h| due(h)).min())?;
     Some(Msg::new(target, WM_PAINT, 0, 0))
 }
 
@@ -7746,6 +7806,33 @@ pub(crate) mod tests {
         assert_eq!(screen_rect(enfant), Some(Rect::from_size(4, 159, 10, 10)));
         destroy_window(enfant);
         destroy_window(hwnd);
+    }
+
+    /// #613 : des contrôles frères sont peints dans l'ordre de création,
+    /// quel que soit l'ordre de leurs invalidations.
+    #[test]
+    fn freres_peints_dans_l_ordre_de_creation() {
+        let parent = fenetre_de_test();
+        let enfants: Vec<usize> = (0..6).map(|_| fenetre_de_test()).collect();
+        for &e in &enfants {
+            set_window_parent(e, parent);
+            set_window_style(e, 0x5000_0000); // WS_CHILD | WS_VISIBLE
+        }
+        let q = current_queue();
+        for &e in enfants.iter().rev() {
+            request_paint(e);
+        }
+        let mut vus = Vec::new();
+        while let Some(m) = take_message(&q, 0, WM_PAINT, WM_PAINT) {
+            if enfants.contains(&m.hwnd) {
+                vus.push(m.hwnd);
+            }
+            validate_window(m.hwnd);
+        }
+        assert_eq!(vus, enfants);
+        for h in enfants.into_iter().chain([parent]) {
+            destroy_window(h);
+        }
     }
 
     #[test]

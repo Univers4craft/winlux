@@ -22,7 +22,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 # Fenêtres de la session elle-même : jamais de « ne répond pas » pour elles.
-IGNORED = {"xfce4-panel", "xfdesktop", "wrapper-2.0", "winlux-force-close", "winlux-popup"}
+IGNORED = {"winlux-taskbar", "winlux-desktop", "wrapper-2.0", "winlux-force-close", "winlux-popup"}
 
 
 def xprop(*args):

@@ -1,7 +1,7 @@
-# Winlux (#1383) : chaque compte est dans le groupe input (manettes, souris
-# des jeux). Un clavier ouvert à ce groupe laisserait n'importe quel compte,
-# celui d'un enfant compris, lire tout ce qui est tapé sur la machine, mots
-# de passe des autres sessions et de l'écran de déverrouillage compris.
-# Les claviers restent donc à root (le serveur X tourne en root) ; les jeux
-# reçoivent leurs touches du serveur X, fenêtre au premier plan seulement.
+# Winlux (#1383) : un clavier ouvert à un groupe laisserait n'importe quel
+# compte, celui d'un enfant compris, lire tout ce qui est tapé sur la
+# machine, mots de passe des autres sessions et de l'écran de
+# déverrouillage compris. Les claviers sont donc à root (le serveur X tourne
+# en root) ; le siège (winlux-seat, #230) n'en donne l'accès qu'au compte à
+# l'écran, et le reprend au changement de compte.
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", ENV{ID_INPUT_JOYSTICK}!="1", GROUP="root", MODE="0600"

@@ -13,6 +13,9 @@ namespace Temoins
     {
         static int Main()
         {
+            // Formats attendus : ceux de la culture invariante, quelle que soit
+            // la langue de la session (#849).
+            System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
             DateTime d = new DateTime(2024, 2, 29, 13, 45, 30, 250);
             if (d.Year != 2024 || d.Month != 2 || d.Day != 29 || d.Hour != 13 || d.Minute != 45 || d.Second != 30 || d.Millisecond != 250) return 1;
             if (d.DayOfWeek != DayOfWeek.Thursday || d.DayOfYear != 60 || new DateTime(1, 1, 1).DayOfWeek != DayOfWeek.Monday) return 2;
