@@ -161,8 +161,8 @@ mkdir -p "$stage/usr/lib/python3/dist-packages"
 cp --remove-destination "$project/scripts/winlux_crashhook.py" "$stage/usr/lib/python3/dist-packages/winlux_crashhook.py"
 cp --remove-destination "$project/integration/winlux-crashhook.pth" "$stage/usr/lib/python3/dist-packages/winlux-crashhook.pth"
 chmod 644 "$stage/usr/lib/python3/dist-packages/winlux_crashhook.py" "$stage/usr/lib/python3/dist-packages/winlux-crashhook.pth"
-# Barre des tâches : /usr/bin/winlux-tray lit les sorties du service résident
-# (winlux-tray-read.sh), le calcul en Python est installé ici.
+# Barre des tâches : /usr/bin/winlux-tray (winlux-tray-read.sh) appelle le
+# calcul en Python, installé ici.
 mkdir -p "$stage/usr/lib/winlux"
 cp --remove-destination "$project/scripts/winlux-tray.py" "$stage/usr/lib/winlux/winlux-tray"
 chmod 755 "$stage/usr/lib/winlux/winlux-tray"
