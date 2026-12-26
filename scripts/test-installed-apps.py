@@ -218,7 +218,7 @@ check("PAGE_INSTALLED = 39" in pages_source and 'PAGE_INSTALLED: "page_installed
 start = (HERE / "winlux-start-menu.py").read_text()
 check(re.search(r'SESSION_SERVICES = \{[^}]*"xfce4-file-manager\.desktop"', start), "#721 : menu Démarrer sans xfce4-file-manager")
 base = (HERE / "prepare-apt-base.py").read_text()
-check('"exo-utils"' in base[base.index("XFCE_CONFLICTS"):], "#721 : exo-utils (et son lanceur) ne peut plus entrer dans l'image (#799)")
+check('"exo-utils"' in base[base.index("XFCE_BLOCKED"):], "#721 : exo-utils (et son lanceur) ne peut plus entrer dans l'image (#799)")
 check("self.open_installed_windows" in pages_source and 'self.installed_filter = "windows"' in pages_source,
       "#756 : Programmes Windows > Installer ou désinstaller ouvre la liste filtrée")
 shell_app = (HERE / "winlux-shell-app.sh").read_text()

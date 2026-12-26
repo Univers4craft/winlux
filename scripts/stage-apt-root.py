@@ -15,6 +15,12 @@ import subprocess
 import tarfile
 import tempfile
 
+def xfce_pin(packages):
+    """Préférence APT qui interdit les programmes d'XFCE (#799, #1443)."""
+    return ("# Winlux n'utilise plus XFCE (#799) : APT n'installe jamais ces programmes.\n"
+            "Package: " + " ".join(packages) + "\nPin: version *\nPin-Priority: -1\n")
+
+
 def canonical(path):
     parts = path.lstrip("./").split("/")
     if parts[0] in ("bin", "sbin", "lib", "lib64"): parts.insert(0, "usr")
@@ -152,6 +158,11 @@ def build(stage, base, output):
             'DPkg::Post-Invoke { "if test -x /usr/share/winlux/apt-service-hook; then /usr/share/winlux/apt-service-hook; fi"; };\n'
             # Mise à jour préparée : refaite si un logiciel est installé avant le redémarrage (#1347).
             'DPkg::Post-Invoke { "if test -x /usr/bin/winlux-ab; then /usr/bin/winlux-ab refresh-later || true; fi"; };\n')
+        # XFCE ne revient jamais par APT (#799), sans Conflicts qui bloquerait
+        # la mise à jour des systèmes installés avec XFCE (#1443).
+        preferences = package / "etc/apt/preferences.d"; preferences.mkdir(parents=True)
+        blocked = runpy.run_path(str(Path(__file__).with_name("prepare-apt-base.py")))["XFCE_BLOCKED"]
+        (preferences / "90winlux-no-xfce").write_text(xfce_pin(blocked))
         # Fiches AppStream (DEP-11) des dépôts, lues par la Boutique : icônes et
         # liste complète (#2185). Dans le paquet, pour arriver aussi par mise à jour.
         shutil.copy2(Path(__file__).resolve().parent.parent / "integration/apt/50winlux-appstream",
@@ -174,7 +185,6 @@ def build(stage, base, output):
             "Maintainer: Winlux <winlux@localhost>\nSection: metapackages\nPriority: required\n"
             "Essential: yes\nProtected: yes\n"
             "Depends: " + ", ".join(base["DESKTOP_REQUIRED"]) + "\n"
-            "Conflicts: " + ", ".join(base["XFCE_CONFLICTS"]) + "\n"
             "Description: Winlux desktop and runtime integration on native APT\n")
         (metadata / "preinst").write_text('#!/bin/sh\nset -e\n' + ''.join(
             'dpkg-divert --root="${DPKG_ROOT:-/}" --package winlux-desktop --add --rename '
@@ -193,7 +203,8 @@ def build(stage, base, output):
             '# Menu GRUB court et noyau silencieux sur les installations existantes.\n'
             'if test -x /usr/share/winlux/boot-menu; then /usr/share/winlux/boot-menu || true; fi\n')
         (metadata / "postinst").chmod(0o755)
-        (metadata / "conffiles").write_text("/etc/apt/apt.conf.d/90winlux-desktop\n/etc/apt/apt.conf.d/50winlux-appstream\n")
+        (metadata / "conffiles").write_text("/etc/apt/apt.conf.d/90winlux-desktop\n/etc/apt/apt.conf.d/50winlux-appstream\n"
+                                            "/etc/apt/preferences.d/90winlux-no-xfce\n")
         output.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(package), str(output)], check=True)
         # Our scripts explicitly honour DPKG_ROOT and do not execute programs from
