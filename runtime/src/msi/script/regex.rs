@@ -237,7 +237,7 @@ fn category(name: &str, c: char) -> bool {
         "M" | "Mn" | "Mc" | "Me" => is_mark(c),
         "N" => c.is_numeric(),
         "Nd" => {
-            c.is_numeric() && c.to_digit(10).is_some()
+            c.is_numeric() && c.is_ascii_digit()
                 || c.is_numeric()
                     && !matches!(c, '\u{b2}' | '\u{b3}' | '\u{b9}' | '\u{bc}'..='\u{be}' | '\u{2150}'..='\u{218f}' | '\u{2460}'..='\u{24ff}')
         }

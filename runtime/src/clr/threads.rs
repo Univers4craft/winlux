@@ -751,7 +751,7 @@ impl Interpreter {
                 Some(Ok(Value::I32(state)))
             }
             ("System.Threading", "Thread", "SetApartmentState" | "TrySetApartmentState") => {
-                let want = int_arg(1) as i32;
+                let want = int_arg(1);
                 let ok = with_registry(|r| {
                     let t = r.threads.entry(this as usize).or_default();
                     if t.started && t.apartment.is_some_and(|a| a != want) {

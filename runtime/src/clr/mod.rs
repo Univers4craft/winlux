@@ -172,7 +172,7 @@ fn load_types(assembly: &Assembly, asm_index: usize, info: &mut domain::AsmInfo)
                     metadata::decode_method_sig(assembly.get_blob(md.signature)).param_types;
                 let param_keys = params
                     .iter()
-                    .map(|p| resolve::type_key(&assembly, p))
+                    .map(|p| resolve::type_key(assembly, p))
                     .collect();
                 types::MethodInfo {
                     name: assembly.get_string(md.name).to_string(),

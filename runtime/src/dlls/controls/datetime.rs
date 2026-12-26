@@ -152,7 +152,7 @@ impl Moment {
 }
 
 fn leap(y: u16) -> bool {
-    y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+    y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400))
 }
 
 fn days_in_month(y: u16, m: u16) -> u16 {
@@ -1058,14 +1058,14 @@ fn key(hwnd: usize, vk: usize, alt: bool) -> bool {
             VK_ESCAPE | VK_RETURN | VK_F4 => drop_calendar(hwnd, false),
             VK_UP if alt => drop_calendar(hwnd, false),
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN => {
-                let n = match vk {
+                let n: i32 = match vk {
                     VK_LEFT => -1,
                     VK_RIGHT => 1,
                     VK_UP => -7,
                     _ => 7,
                 };
                 let mut m = d.value;
-                for _ in 0..(n as i32).unsigned_abs() {
+                for _ in 0..n.unsigned_abs() {
                     m = if n > 0 {
                         let (y, mo, da) = add_days(m.year, m.month, m.day, 1);
                         Moment {
