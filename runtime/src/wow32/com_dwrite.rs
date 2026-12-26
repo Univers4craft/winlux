@@ -56,7 +56,7 @@ pub(super) static IDWRITEFACTORY: Iface = Iface {
         m(&[In(&IDWRITEFONTFILELOADER)]),      // UnregisterFontFileLoader
         None,                                  // CreateTextFormat
         None,                                  // CreateTypography
-        None,                                  // GetGdiInterop
+        m(&[Out(&IDWRITEGDIINTEROP)]),         // GetGdiInterop
         None,                                  // CreateTextLayout
         None,                                  // CreateGdiCompatibleTextLayout
         None,                                  // CreateEllipsisTrimmingSign
@@ -65,6 +65,27 @@ pub(super) static IDWRITEFACTORY: Iface = Iface {
         // CreateGlyphRunAnalysis(run, pixelsPerDip, transform, mode,
         // measuringMode, baselineOriginX, baselineOriginY, analysis)
         m(&[GlyphRunIn, I, I, I, I, I, I, Out(&IDWRITEGLYPHRUNANALYSIS)]),
+    ],
+};
+
+/// IDWriteGdiInterop (#564) : LOGFONTW ne contient pas de pointeur, même
+/// disposition en x86 et en x64 ; le HDC est une simple poignée.
+/// CreateBitmapRenderTarget n'est pas servi, comme en x64.
+pub(super) static IDWRITEGDIINTEROP: Iface = Iface {
+    name: "IDWriteGdiInterop",
+    iid: dw(
+        0x1edd9491,
+        0x9853,
+        0x4299,
+        [0x89, 0x8f, 0x64, 0x32, 0x98, 0x3b, 0x6f, 0x3a],
+    ),
+    parent: Some(&IUNKNOWN),
+    methods: &[
+        m(&[I, Out(&IDWRITEFONT)]),     // CreateFontFromLOGFONT
+        m(&[In(&IDWRITEFONT), I, I]),   // ConvertFontToLOGFONT
+        m(&[In(&IDWRITEFONTFACE), I]),  // ConvertFontFaceToLOGFONT
+        m(&[I, Out(&IDWRITEFONTFACE)]), // CreateFontFaceFromHdc
+        None,                           // CreateBitmapRenderTarget
     ],
 };
 
@@ -846,6 +867,7 @@ pub(super) static IDWRITEFONTFACE3: Iface = Iface {
 
 pub(super) static ALL: &[&Iface] = &[
     &IDWRITEFACTORY,
+    &IDWRITEGDIINTEROP,
     &IDWRITEFONTCOLLECTION,
     &IDWRITEFONTLIST,
     &IDWRITEFONTFAMILY,
@@ -896,6 +918,7 @@ mod tests {
     fn tables_a_la_taille_de_dwrite_h() {
         for (f, n) in [
             (&IDWRITEFACTORY, 24),
+            (&IDWRITEGDIINTEROP, 8),
             (&IDWRITEFONTCOLLECTION, 7),
             (&IDWRITEFONTLIST, 6),
             (&IDWRITEFONTFAMILY, 9),
