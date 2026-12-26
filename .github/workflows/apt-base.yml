@@ -15,12 +15,17 @@ on:
 permissions:
   contents: read
 
+# Sur Forgejo (la 302, 10 Go), Release et apt-base démarrent chacune des VM
+# de 3 Go : elles partagent un seul groupe pour ne jamais tourner ensemble
+# (#1381), et la CI de PR s'en passe, puisque chaque PR est testée sur GitHub
+# dans son lot. Sur GitHub, rien ne change.
 concurrency:
-  group: apt-base-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.server_url != 'https://github.com' && 'lourd-302' || format('apt-base-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.server_url == 'https://github.com' }}
 
 jobs:
   apt-base:
+    if: github.server_url == 'https://github.com' || github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:

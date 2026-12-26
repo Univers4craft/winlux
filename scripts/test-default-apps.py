@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory() as directory:
 with tempfile.TemporaryDirectory() as directory:
     stage = Path(directory)
     (stage / "etc/xdg").mkdir(parents=True)
-    for name in ("mimeapps.list", "xfce-mimeapps.list"):
+    for name in ("mimeapps.list",):
         (stage / "etc/xdg" / name).write_text("[Default Applications]\ntext/plain=org.xfce.mousepad.desktop;\n"
                                               "application/zip=winlux-explorer.desktop;\n")
     source = (SCRIPTS / "stage-desktop-components.sh").read_text()
@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory() as directory:
     block = block[:block.index("\ndone\n", block.index("for list in")) + 6]
     subprocess.run(["sh", "-c", block], check=True, env={**os.environ, "project": str(ROOT), "stage": str(stage),
                                                        "mimeapps": str(stage / "etc/xdg/mimeapps.list")})
-    for name in ("mimeapps.list", "xfce-mimeapps.list"):
+    for name in ("mimeapps.list",):
         lines = (stage / "etc/xdg" / name).read_text().splitlines()
         ok("text/plain=winlux-notepad.desktop;" in lines and "image/jpeg=winlux-photos.desktop;" in lines
            and "application/zip=winlux-explorer.desktop;" in lines and lines.count("text/plain=winlux-notepad.desktop;") == 1,

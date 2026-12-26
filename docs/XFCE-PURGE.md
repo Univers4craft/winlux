@@ -26,24 +26,46 @@ v0.2.21 that match `XFCE_REMOVABLE` in `winlux-update-apt.py`):
 `libxfce4windowing-*`, `libxfconf-0-3`, `thunar-data`, `tumbler-common`,
 `xfce4-helpers`, `xfdesktop4-data`.
 
-## 2. Changes of the step-6 PR
+## 2. What step 6 changed
 
-1. `prepare-apt-base.py` / `prepare-desktop-packages.py`: drop the packages
-   above; empty `STILL_SHIPPED`.
-2. `stage-apt-root.py`: `winlux-desktop` gets
-   `Conflicts:` on every package of section 1 (and `Replaces:` where a file
-   moved). It is `Essential` and `Protected`, so apt can never remove it to
-   install an XFCE package.
-3. `config/xfce4`, `config/Thunar`, the xfconf migrations of
-   `winlux-native-config.py`, `/etc/xdg/xfce4` in the image: removed.
-4. `XDG_CURRENT_DESKTOP=Winlux`; the `xfce-mimeapps.list` writes of
-   `stage-desktop-components.sh` dropped.
-5. CI: the steps that start `xfce4-panel` move to `winlux-taskbar`.
-6. Update path (this PR): `winlux-update-apt` simulates the install; if APT
-   wants to remove XFCE packages only, it installs with `--purge` (their
-   configuration goes too); any other removal still stops the update. A
-   return to a version that still needs XFCE is refused, with a restore point
-   offered; the automatic return at boot keeps the current version.
+1. Package lists: the packages above are gone from `DESKTOP_REQUIRED`
+   (`prepare-apt-base.py`) and `PACKAGES` (`prepare-desktop-packages.py`);
+   `scripts/test-no-xfce.py` fails if one comes back.
+2. `winlux-desktop` (Essential, Protected) carries
+   `Conflicts:` on every XFCE program (`XFCE_CONFLICTS` in
+   `prepare-apt-base.py`): APT can never install one again, by hand, through a
+   dependency or with `full-upgrade`. Libraries are not listed: a third-party
+   application may need one, and they start nothing.
+3. Settings without xfconf:
+   - wallpaper: `~/.config/winlux/wallpaper.json` (`{"default": path,
+     "outputs": {output: path}}`), written by Personalisation, read by the
+     desktop, the animated wallpaper, the lock screen, system tools and
+     transfer;
+   - desktop icons: `desktop.json` (`"icons"`), written by Settings;
+   - taskbar size, Start icon, alignment, on-screen keyboard, assistant and
+     widgets buttons: read by `winlux-taskbar` from its own files.
+   An account set up under XFCE gets its wallpaper and desktop icons carried
+   over once by `winlux-native-config`.
+4. Sessions and the live init start `winlux-taskbar` and
+   `winlux-desktop-shell` only (no Thunar daemon, no xfconf defaults);
+   `XDG_CURRENT_DESKTOP=Winlux`, `QT_QPA_PLATFORMTHEME=gtk3` so Qt programs
+   keep the GTK theme and dialogs; OnlyShowIn/NotShowIn follow the session.
+5. Removed: `integration/native/config/xfce4`, `config/Thunar`,
+   `integration/native/helpers` (exo), the xfce4-panel migrations of
+   `winlux-native-config`, the `xfce-mimeapps.list` writes.
+6. `.exe` icons on the desktop (tumbler before): `winlux-desktop-shell`
+   asks the shipped thumbnailer (`winlux-applications thumbnail`) and keeps
+   the result in `~/.cache/thumbnails`.
+7. Tests: the tests that read the shipped xfce4-panel, Thunar or exo files
+   now check the Winlux taskbar, desktop and mimeapps instead;
+   `test-taskbar-icons`, `test-taskbar-boot-centering` and
+   `test-taskbar-live-align` only drove a real xfce4-panel and are removed
+   (the Winlux taskbar is checked under Xvfb by `test-taskbar`); CI no longer
+   installs `xfce4-panel` or `xfce4-genmon-plugin`.
+8. Update path: `winlux-update-apt` simulates the install; if APT wants to
+   remove XFCE packages only, it installs with `--purge`; any other removal
+   still stops the update. A return to a version that still needs XFCE is
+   refused, with a restore point offered.
 
 ## 3. Verification recipe (disposable VM, then the fresh ISO)
 

@@ -17,7 +17,7 @@ fenêtre où l'on tapait, par xdotool.
     winlux-osk set auto|always|never   réglage de l'icône (Paramètres)
     winlux-osk tray          sortie genmon de l'icône (greffon n° 12 ; la barre
                              la lit par `winlux-tray osk`, servie sans Python)
-    winlux-osk panel         ajoute ou retire le greffon de la barre en cours
+    winlux-osk panel         sans effet : la barre suit le réglage d'elle-même
 
 Réglage (Paramètres > Clavier, souris et pavé tactile) : OSK_ICON=auto|always|never
 dans ~/.config/winlux/osk.conf ; « auto » montre l'icône sans clavier
@@ -465,8 +465,6 @@ def run_window(start_hidden=False):
 
 # ── Icône de la barre des tâches (greffon genmon n° 12) ────────────────────
 
-PLUGIN = 12
-TRAY_READER = Path("/usr/bin/winlux-tray")  # lecteur des sorties de winlux-tray serve (#3419)
 ICON = ('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
         '<rect x="2" y="6" width="20" height="12" rx="2" fill="none" stroke="#e7ddf5" stroke-width="1.5"/>'
         '<path d="M5.5 9.5h1m2.5 0h1m2.5 0h1m2.5 0h1m2.5 0h0M5.5 12h1m2.5 0h1m2.5 0h1m2.5 0h1M8 15h8" '
@@ -496,107 +494,11 @@ def tray_output():
     return f"<img>{icon}</img><tool>{_t('Clavier tactile')}</tool><click>{command} toggle</click>"
 
 
-def _xfconf(*args):
-    try:
-        result = subprocess.run(["xfconf-query", "-c", "xfce4-panel", *args], capture_output=True, text=True, timeout=5)
-        return result.stdout if result.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def ids_with_icon(ids):
-    """Comme Windows 11 : juste avant les icônes réseau, son et batterie."""
-    ids = [value for value in ids if value != PLUGIN]
-    at = next((index for index, value in enumerate(ids) if value == 4), len(ids))
-    return ids[:at] + [PLUGIN] + ids[at:]
-
-
 def set_panel(enabled):
-    """Ajoute (réglage auto ou toujours) ou retire (jamais) le greffon de la barre."""
-    if not shutil.which("xfconf-query"):
-        return False
-    # Barre flottante (#889) : l'état et l'heure sont dans le panneau 2.
-    # L'icône va dans le panneau qui porte le réseau (4) ; retirée, elle
-    # quitte tous les panneaux.
-    panels = [int(line) for line in (_xfconf("-p", "/panels") or "").splitlines() if line.strip().isdigit()] or [1]
-    lists = {}
-    for number in panels:
-        output = _xfconf("-p", f"/panels/panel-{number}/plugin-ids") or ""
-        lists[number] = [int(line) for line in output.splitlines() if line.strip().isdigit()]
-    home = next((number for number in panels if 4 in lists[number]), 1)
-    ids = lists.get(home, [])
-    if not ids:
-        return False
-    others = [number for number in panels if number != home and PLUGIN in lists[number]]
-    if enabled:
-        # Servi par le service de la barre (winlux-tray serve) quand il est
-        # installé : un Python neuf toutes les 5 s coûtait ≈ 1 % d'un cœur (#3419).
-        if TRAY_READER.exists():
-            command = f"{TRAY_READER} osk"
-        elif Path("/usr/bin/winlux-osk").exists():
-            command = "/usr/bin/winlux-osk tray"
-        else:
-            command = f"python3 {Path(__file__).resolve()} tray"
-        for prop, kind, value in (("", "string", "genmon"), ("/command", "string", command),
-                                  ("/use-label", "bool", "false"), ("/text", "string", ""),
-                                  ("/update-period", "int", "60000")):
-            path = f"/plugins/plugin-{PLUGIN}{prop}"
-            if (_xfconf("-p", path) or "").strip() != value and _xfconf("-p", path, "-s", value) is None:
-                _xfconf("-p", path, "-n", "-t", kind, "-s", value)
-        wanted = ids_with_icon(ids)
-    else:
-        wanted = [value for value in ids if value != PLUGIN]
-    changed = wanted != ids or bool(others)
-    for number, values in [(home, wanted)] + [(other, [v for v in lists[other] if v != PLUGIN]) for other in others]:
-        if number != home or wanted != ids:
-            args = ["-p", f"/panels/panel-{number}/plugin-ids", "-a"]
-            for value in values:
-                args += ["-t", "int", "-s", str(value)]
-            _xfconf(*args)
-    if not enabled:
-        _xfconf("-p", f"/plugins/plugin-{PLUGIN}", "-r", "-R")
-    if changed and os.environ.get("WINLUX_OSK_NO_RESTART") != "1":
-        restart_panel()
+    """La barre de Winlux (#799) affiche l'icône d'elle-même : elle relit
+    toutes les 5 s la sortie `tray` (vide quand l'icône n'est pas voulue).
+    Rien à écrire ni à relancer ; gardé pour les appels existants."""
     return True
-
-
-def _panel_on_bus(wait=10.0):
-    """Vrai quand la barre tient son nom org.xfce.Panel sur le bus de session.
-    À l'ouverture de session le processus existe avant d'avoir pris ce nom :
-    « xfce4-panel -r » envoyé trop tôt affichait « Impossible d'envoyer un
-    message D-Bus » sur le bureau (Forgejo #42, #52). Attend jusqu'à `wait` s."""
-    if not shutil.which("gdbus"):
-        return True
-    deadline = time.monotonic() + wait
-    while True:
-        try:
-            out = subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
-                                  "--object-path", "/org/freedesktop/DBus",
-                                  "--method", "org.freedesktop.DBus.NameHasOwner", "--timeout", "2",
-                                  "org.xfce.Panel"], capture_output=True, text=True, timeout=5)
-            if "true" in out.stdout:
-                return True
-        except (OSError, subprocess.SubprocessError):
-            return False
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.2)
-
-
-def restart_panel():
-    """Barre déjà lancée (réglage changé dans Paramètres, clavier débranché) :
-    xfce4-panel ne charge pas un greffon ajouté à chaud, on la relance."""
-    if not shutil.which("xfce4-panel"):
-        return False
-    try:
-        running = subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "xfce4-panel"],
-                                 capture_output=True, timeout=3).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
-    if running and _panel_on_bus():
-        subprocess.Popen(["xfce4-panel", "-r"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
-    return running
 
 
 def main(argv):

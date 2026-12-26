@@ -259,6 +259,19 @@ fn choose_language(ids: &[(u16, usize)], lang: u16, thread_lang: u16) -> Option<
 }
 
 /// Manifeste d'application (RT_MANIFEST, identifiant 1) d'un module chargé.
+/// Manifeste d'une DLL : ressource RT_MANIFEST 2
+/// (ISOLATIONAWARE_MANIFEST_RESOURCE_ID) ou 3, à défaut 1 (Learn,
+/// « Using Side-by-side Assemblies as a Resource »).
+pub fn dll_manifest(base: usize) -> Option<String> {
+    let (rva, size) = [2, 3, 1]
+        .into_iter()
+        .find_map(|id| find_resource_data(base, 24, id, false, false))?;
+    // SAFETY: find_resource_data a vérifié que la section est dans l'image.
+    let bytes =
+        unsafe { std::slice::from_raw_parts((base + rva as usize) as *const u8, size as usize) };
+    Some(String::from_utf8_lossy(bytes).into_owned())
+}
+
 pub fn manifest(base: usize) -> Option<String> {
     let (rva, size) = find_resource_data(base, 24, 1, false, false)?;
     // SAFETY: find_resource_data a vérifié que la section est dans l'image.

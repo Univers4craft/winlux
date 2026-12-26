@@ -430,9 +430,9 @@ fn spawn(
 ) -> Result<Option<std::process::Child>, ()> {
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null());
-    // Le nom de service n'appartient qu'au processus lancé par le
-    // gestionnaire de services, pas à ce qu'il lance (comme CreateProcess).
-    cmd.env_remove("WINLUX_SERVICE_NAME");
+    // Comme CreateProcess : ni le nom de service (#3385) ni le mode de
+    // l'application intégrée (#89) ne passent au programme lancé.
+    crate::dlls::kernel32::forget_parent_identity(&mut cmd);
     if hidden {
         // SW_HIDE, SEE_MASK_NO_CONSOLE ou appelant sans bureau (service) :
         // un programme console ne reçoit pas de terminal visible (#1923).
@@ -741,9 +741,19 @@ pub extern "win64" fn init_network_address_control() -> i32 {
     1
 }
 
+/// SHLoadNonloadedIconOverlayIdentifiers : Learn, « signals the Shell » de
+/// recharger au prochain besoin les gestionnaires de superposition d'icônes.
+/// L'Explorateur Winlux ne charge pas de gestionnaire COM de superposition :
+/// rien à recharger, S_OK. OneDriveSetup.exe l'appelle après avoir inscrit
+/// les siens et s'arrête sans elle (#3465).
+pub extern "win64" fn sh_load_nonloaded_icon_overlay_identifiers() -> i32 {
+    0
+}
+
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "InitNetworkAddressControl"=>fn init_network_address_control,
+        "SHLoadNonloadedIconOverlayIdentifiers"=>fn sh_load_nonloaded_icon_overlay_identifiers,
         "SHAddToRecentDocs"=>fn sh_add_to_recent_docs,
         "CommandLineToArgvW"=>fn command_line_to_argv_w,
         "ShellExecuteA"=>fn shell_execute_a,"ShellExecuteW"=>fn shell_execute_w,

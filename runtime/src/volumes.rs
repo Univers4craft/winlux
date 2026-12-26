@@ -1,6 +1,7 @@
 //! Disques branchés (clés USB, disques externes, disque interne d'un Windows
 //! existant) montés automatiquement avec une lettre de lecteur, comme sous
-//! Windows : NTFS en lecture et écriture, FAT32, exFAT et ext4.
+//! Windows : NTFS en lecture et écriture, FAT32, exFAT, ext4, btrfs, XFS et
+//! F2FS (disques d'une autre distribution Linux, cartes SD d'Android).
 //!
 //! Le service `winlux --volumes daemon` (root) surveille `/sys/class/block`
 //! toutes les deux secondes :
@@ -39,6 +40,9 @@ pub enum Fs {
     Fat,
     Exfat,
     Ext,
+    Btrfs,
+    Xfs,
+    F2fs,
     /// Volume chiffré BitLocker : reconnu pour l'expliquer, jamais monté.
     BitLocker,
 }
@@ -140,7 +144,65 @@ pub fn probe(head: &[u8]) -> Option<Probe> {
             label: ascii_label(&head[1024 + 0x78..1024 + 0x88]),
         });
     }
+    // XFS : superbloc au début du volume, « XFSB », UUID à 0x20, nom à 0x6C.
+    if &head[0..4] == b"XFSB" {
+        return Some(Probe {
+            fs: Fs::Xfs,
+            serial: head[0x20..0x30]
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect(),
+            label: ascii_label(&head[0x6C..0x78]),
+        });
+    }
+    // F2FS : superbloc à 1 Kio, nombre magique 0xF2F52010.
+    if le32(head, 1024) == 0xF2F5_2010 {
+        return Some(Probe {
+            fs: Fs::F2fs,
+            serial: String::new(),
+            label: String::new(),
+        });
+    }
     None
+}
+
+/// btrfs : superbloc à 64 Kio (`sb`, lu à part), « _BHRfS_M » à 0x40,
+/// identifiant du système de fichiers à 0x20, nom à 0x12B.
+/// Dossier sysfs d'un btrfs déjà connu du noyau : une clé qui porterait le
+/// même fsid qu'un volume monté (la racine, une copie de disque) n'est pas
+/// montée, pour ne jamais la confondre avec lui.
+pub fn btrfs_known(serial: &str) -> bool {
+    if serial.len() != 32 {
+        return false;
+    }
+    let s = serial.to_ascii_lowercase();
+    let uuid = format!(
+        "{}-{}-{}-{}-{}",
+        &s[..8],
+        &s[8..12],
+        &s[12..16],
+        &s[16..20],
+        &s[20..]
+    );
+    admin::path("sys/fs/btrfs").join(uuid).exists()
+}
+
+pub fn probe_btrfs(sb: &[u8]) -> Option<Probe> {
+    if sb.len() < 0x22B || &sb[0x40..0x48] != b"_BHRfS_M" {
+        return None;
+    }
+    // Un volume réparti sur plusieurs disques n'est pas une clé qu'on monte
+    // seule : le noyau irait chercher ses autres membres par leur fsid.
+    if u64::from_le_bytes(sb[0x88..0x90].try_into().ok()?) != 1 {
+        return None;
+    }
+    let name = &sb[0x12B..0x22B];
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    Some(Probe {
+        fs: Fs::Btrfs,
+        serial: sb[0x20..0x30].iter().map(|b| format!("{b:02X}")).collect(),
+        label: String::from_utf8_lossy(&name[..end]).trim().to_string(),
+    })
 }
 
 // ---------- État d'un volume NTFS ($Volume) ----------
@@ -511,6 +573,59 @@ pub fn ntfs_volume(node: &Path, boot: &[u8]) -> Option<NtfsVolume> {
     parse_volume_record(&raw, g.bytes_per_sector)
 }
 
+// ---------- Nom d'un volume exFAT ----------
+
+/// Où chercher le nom d'un volume exFAT, d'après son secteur d'amorçage
+/// (spécification exFAT publiée par Microsoft, § 3.1) : décalage en octets du
+/// premier cluster du répertoire racine et taille d'un cluster.
+pub fn exfat_root(boot: &[u8]) -> Option<(u64, usize)> {
+    if boot.len() < 512 || &boot[3..11] != b"EXFAT   " {
+        return None;
+    }
+    let sector_shift = boot[108] as u32;
+    let cluster_shift = boot[109] as u32;
+    if !(9..=12).contains(&sector_shift) || sector_shift + cluster_shift > 25 {
+        return None;
+    }
+    let heap = le32(boot, 88) as u64;
+    let root = le32(boot, 96) as u64;
+    if root < 2 {
+        return None;
+    }
+    let cluster = 1usize << (sector_shift + cluster_shift);
+    Some((
+        (heap << sector_shift) + (root - 2) * cluster as u64,
+        cluster,
+    ))
+}
+
+/// Nom du volume dans le répertoire racine : entrée « Volume Label » (type
+/// 0x83, § 7.3), nombre de caractères puis 11 caractères UTF-16 au plus.
+/// La lecture s'arrête à la fin du répertoire (type 0x00).
+pub fn exfat_label(root: &[u8]) -> String {
+    for entry in root.as_chunks::<32>().0 {
+        match entry[0] {
+            0x00 => break,
+            0x83 => {
+                let count = (entry[1] as usize).min(11);
+                let units: Vec<u16> = (0..count).map(|i| le16(entry, 2 + 2 * i)).collect();
+                return String::from_utf16_lossy(&units).trim().to_string();
+            }
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+fn exfat_volume_label(node: &Path, boot: &[u8]) -> String {
+    let Some((offset, cluster)) = exfat_root(boot) else {
+        return String::new();
+    };
+    read_at(node, offset, cluster.min(64 * 1024))
+        .map(|root| exfat_label(&root))
+        .unwrap_or_default()
+}
+
 // ---------- Pilotes et montage ----------
 
 fn find_tool(names: &[&str]) -> Option<PathBuf> {
@@ -549,6 +664,9 @@ pub fn driver(fs: Fs) -> Option<&'static str> {
         Fs::Fat => kernel_fs("vfat").then_some("vfat"),
         Fs::Exfat => kernel_fs("exfat").then_some("exfat"),
         Fs::Ext => kernel_fs("ext4").then_some("ext4"),
+        Fs::Btrfs => kernel_fs("btrfs").then_some("btrfs"),
+        Fs::Xfs => kernel_fs("xfs").then_some("xfs"),
+        Fs::F2fs => kernel_fs("f2fs").then_some("f2fs"),
         Fs::BitLocker => None,
     }
 }
@@ -1084,7 +1202,10 @@ fn attach(d: &Device, cfg: &Config, owner: &(String, u32, u32)) -> Option<char> 
     }
     let node = dev_node(&d.name);
     let head = read_at(&node, 0, 4096)?;
-    let probe = probe(&head)?;
+    let probe = probe(&head).or_else(|| probe_btrfs(&read_at(&node, 0x10000, 4096)?))?;
+    if probe.fs == Fs::Btrfs && btrfs_known(&probe.serial) {
+        return None;
+    }
     if d.disk != d.name {
         let sector = sector_size(&d.disk);
         let disk = read_at(&dev_node(&d.disk), 0, sector * 34)?;
@@ -1109,6 +1230,9 @@ fn attach(d: &Device, cfg: &Config, owner: &(String, u32, u32)) -> Option<char> 
             label = v.label.clone();
             dirty = v.dirty;
         }
+    }
+    if probe.fs == Fs::Exfat {
+        label = exfat_volume_label(&node, &head);
     }
     if label.is_empty() {
         label = d.model.clone();
@@ -1146,7 +1270,17 @@ fn attach(d: &Device, cfg: &Config, owner: &(String, u32, u32)) -> Option<char> 
         }
     }
     let mut read_only = true;
-    if reason.is_empty() && unmount(&mp, false) {
+    // Le volume vient d'être monté : udisks ou le moniteur de volumes peut
+    // encore l'examiner (vu avec btrfs, #3483). Quelques essais avant de le
+    // laisser en lecture seule.
+    let released = reason.is_empty()
+        && (0..5).any(|i| {
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            unmount(&mp, false)
+        });
+    if released {
         match mount_volume(driver, &node, &mp, uid, gid, false) {
             Ok(()) => read_only = false,
             Err(e) => {
@@ -1525,6 +1659,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn exfat_lit_le_nom_du_volume() {
+        let mut boot = vec![0u8; 512];
+        boot[3..11].copy_from_slice(b"EXFAT   ");
+        boot[88..92].copy_from_slice(&128u32.to_le_bytes()); // tas à 128 secteurs
+        boot[96..100].copy_from_slice(&5u32.to_le_bytes()); // racine : cluster 5
+        boot[108] = 9; // 512 octets par secteur
+        boot[109] = 3; // 8 secteurs par cluster
+        assert_eq!(exfat_root(&boot), Some((128 * 512 + 3 * 4096, 4096)));
+        let mut root = vec![0u8; 4096];
+        root[0] = 0x81; // bitmap d'allocation, avant le nom
+        root[32] = 0x83;
+        let name: Vec<u16> = "Clé Été".encode_utf16().collect();
+        root[33] = name.len() as u8;
+        for (i, u) in name.iter().enumerate() {
+            root[34 + 2 * i..36 + 2 * i].copy_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(exfat_label(&root), "Clé Été");
+        root[32] = 0x03; // nom supprimé (bit « en service » à 0)
+        assert_eq!(exfat_label(&root), "");
+        boot[108] = 20;
+        assert_eq!(exfat_root(&boot), None);
+    }
+
+    #[test]
     fn gvariant_string_echappe_guillemets_et_controles() {
         assert_eq!(gvariant_string("Clé d'Anne"), "'Clé d\\'Anne'");
         assert_eq!(gvariant_string("a\\b\nc"), "'a\\\\b\\nc'");
@@ -1759,5 +1917,31 @@ mod tests {
         assert_eq!(remembered_letter("AB12"), Some('H'));
         assert_eq!(remembered_letter("CD34"), Some('G'));
         assert_eq!(remembered_letter(""), None);
+    }
+
+    #[test]
+    fn reconnait_btrfs_xfs_et_f2fs() {
+        let mut sb = vec![0u8; 4096];
+        sb[0x40..0x48].copy_from_slice(b"_BHRfS_M");
+        sb[0x20] = 0xAB;
+        sb[0x12B..0x12B + 7].copy_from_slice(b"Fedora ");
+        sb[0x88] = 2;
+        assert!(
+            probe_btrfs(&sb).is_none(),
+            "volume réparti sur deux disques"
+        );
+        sb[0x88] = 1;
+        let p = probe_btrfs(&sb).unwrap();
+        assert_eq!((p.fs, p.label.as_str()), (Fs::Btrfs, "Fedora"));
+        assert!(p.serial.starts_with("AB"));
+        assert!(probe_btrfs(&vec![0u8; 4096]).is_none());
+        let mut head = vec![0u8; 4096];
+        head[0..4].copy_from_slice(b"XFSB");
+        head[0x6C..0x6C + 4].copy_from_slice(b"Data");
+        let p = probe(&head).unwrap();
+        assert_eq!((p.fs, p.label.as_str()), (Fs::Xfs, "Data"));
+        let mut head = vec![0u8; 4096];
+        head[1024..1028].copy_from_slice(&0xF2F5_2010u32.to_le_bytes());
+        assert_eq!(probe(&head).unwrap().fs, Fs::F2fs);
     }
 }

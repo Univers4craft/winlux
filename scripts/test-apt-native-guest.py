@@ -37,7 +37,9 @@ assert "su.util-linux" in run("dpkg-divert", "--list", "/usr/bin/su")
 assert run("dpkg", "--audit").strip() == ""
 run("apt-get", "check")
 release = run("uname", "-r").strip()
-assert run("dpkg-query", "-W", "-f=${Version}", "winlux-kernel").strip() == release
+# Version du paquet : celle du noyau, suivie de celle de Winlux (#182).
+kernel_package = run("dpkg-query", "-W", "-f=${Version}", "winlux-kernel").strip()
+assert kernel_package == release or kernel_package.startswith(release + "+"), (kernel_package, release)
 assert not any(path.startswith(("/usr/lib/modules/", "/lib/modules/", "/boot/"))
                for path in run("dpkg-query", "-L", "winlux-desktop").splitlines())
 with tempfile.TemporaryDirectory(prefix="apt-probe-", dir="/var/lib/winlux") as temporary:

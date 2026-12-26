@@ -59,7 +59,7 @@ SWITCHES = ("off", "on")
 SIZES = (32, 40, 48, 56)
 VERTICAL_WIDTH = 76        # barre à gauche ou à droite (#110)
 STATUSBAR_HEIGHT = 40      # barre d'état du style « statusbar »
-FLOAT_RADIUS = 10          # coins visibles des capsules flottantes (#889)
+FLOAT_RADIUS = 6           # coins visibles des capsules flottantes (#889) ; 10 px faisait trop rond (#1053)
 FLOAT_MARGIN = (3, 8, 6)   # vide transparent autour d'une capsule : haut, côtés, bas
 HIDDEN_EDGE = 2            # pixels laissés à l'écran par la barre masquée
 HIDE_DELAY = 700           # ms entre la sortie du pointeur et le masquage
@@ -859,15 +859,22 @@ class Tray(Gtk.Box):
         self.arrange()
 
     def arrange(self):
+        # Jamais montrées ni proposées (#1158) : nm-applet double l'icône
+        # réseau de Winlux et ne reste lancé que pour les mots de passe Wi-Fi.
+        skip = set(getattr(TRAY, "OVERFLOW_SKIP", ())) if TRAY is not None else set()
         hidden = self.hidden_names()
-        has_hidden = any(socket.name in hidden for socket in self.icons.values())
-        unfolded = has_hidden and self.arrow.get_active()
+        icons = [socket for socket in self.icons.values() if socket.name not in skip]
         for socket in self.icons.values():
+            if socket.name in skip:
+                socket.set_visible(False)
+        has_hidden = any(socket.name in hidden for socket in icons)
+        unfolded = has_hidden and self.arrow.get_active()
+        for socket in icons:
             socket.set_visible(socket.name not in hidden or unfolded)
         self.arrow.set_visible(has_hidden)
         if has_hidden:
             self.arrow.show_all()
-        self.set_visible(bool(self.icons))
+        self.set_visible(bool(icons))
 
     def shown(self):
         return sum(1 for socket in self.icons.values() if socket.get_visible())

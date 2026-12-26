@@ -361,7 +361,10 @@ fn probe_vulkan() -> Option<VulkanCaps> {
             ppEnabledExtensionNames: std::ptr::null(),
         };
         let mut instance: vk::VkInstance = std::ptr::null_mut();
-        if (global.create_instance)(&info, std::ptr::null(), &mut instance) != vk::VK_SUCCESS
+        if {
+            let _verrou = vk::loader_lock();
+            (global.create_instance)(&info, std::ptr::null(), &mut instance)
+        } != vk::VK_SUCCESS
             || instance.is_null()
         {
             crate::log_info!(
@@ -400,7 +403,10 @@ fn probe_vulkan() -> Option<VulkanCaps> {
                     .any(|q| q.queueFlags & vk::VK_QUEUE_GRAPHICS_BIT != 0 && q.queueCount > 0),
             });
         }
-        (fns.destroy_instance)(instance, std::ptr::null());
+        {
+            let _verrou = vk::loader_lock();
+            (fns.destroy_instance)(instance, std::ptr::null());
+        }
         Some(VulkanCaps {
             instance_version,
             has_surface,

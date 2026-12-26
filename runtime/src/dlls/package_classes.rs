@@ -41,7 +41,8 @@ pub unsafe fn activation_factory(
     }
     let (path, source) = package_dll(name)
         .map(|p| (p, "du paquet"))
-        .or_else(|| manifest_dll(name).map(|p| (p, "du manifeste de l'exe")))?;
+        .or_else(|| manifest_dll(name).map(|p| (p, "du manifeste de l'exe")))
+        .or_else(|| module_manifest_dll(name).map(|p| (p, "du manifeste d'une DLL chargée")))?;
     let Some(module) = super::com_registry::load(&path) else {
         crate::log_warn!(
             "com",
@@ -72,7 +73,9 @@ pub unsafe fn activation_factory(
 /// Vrai si le paquet ou le manifeste de l'exe déclare la classe `name`
 /// (ApiInformation.IsTypePresent, #2297), sans charger sa DLL.
 pub(crate) fn declared(name: &str) -> bool {
-    package_dll(name).is_some() || manifest_dll(name).is_some()
+    package_dll(name).is_some()
+        || manifest_dll(name).is_some()
+        || module_manifest_dll(name).is_some()
 }
 
 /// DLL du paquet MSIX qui déclare `name` (#2657).
@@ -108,6 +111,51 @@ fn manifest_dll(name: &str) -> Option<String> {
         }
     }
     Some(file)
+}
+
+/// DLL associée à `name` par le manifeste d'une DLL déjà chargée (Forgejo
+/// #82). FileSyncRNWin32Lib.dll (OneDrive) déclare dans le sien les
+/// classes de Microsoft.UI.Xaml.dll, livrée à côté d'elle, et les active
+/// dans son propre contexte d'activation (Learn, « Activation Contexts » :
+/// une DLL crée et active le contexte de son manifeste). Winlux n'a qu'un
+/// contexte : les manifestes des DLL chargées sont lus en plus de celui de
+/// l'exe, le fichier étant cherché dans le dossier de la DLL déclarante.
+fn module_manifest_dll(name: &str) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    // Classes lues une fois par module (base, nom).
+    static SEEN: Mutex<Option<HashMap<(usize, String), Vec<(String, String)>>>> = Mutex::new(None);
+    let modules: Vec<(usize, String, std::path::PathBuf)> = crate::loader::MODULES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|m| (m.base, m.name.clone(), m.path.clone()))
+        .collect();
+    let main = crate::loader::main_module().map(|m| m.base);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = seen.get_or_insert_with(HashMap::new);
+    for (base, module, path) in modules {
+        if Some(base) == main {
+            continue;
+        }
+        let classes = seen.entry((base, module)).or_insert_with(|| {
+            super::resource::dll_manifest(base)
+                .map(|x| manifest_classes(&x))
+                .unwrap_or_default()
+        });
+        let Some((_, file)) = classes.iter().find(|(c, _)| c == name) else {
+            continue;
+        };
+        let file = file.replace('/', "\\");
+        if let Some(dir) = path.parent() {
+            let local = dir.join(file.replace('\\', "/"));
+            if local.is_file() {
+                return Some(crate::paths::to_windows(&local));
+            }
+        }
+        return Some(file);
+    }
+    None
 }
 
 /// Valeur d'un attribut d'une balise XML (sans préfixe d'espace de noms).
