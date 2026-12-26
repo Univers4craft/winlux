@@ -89,7 +89,9 @@ try:
         groups_given = useradd.split("-G ", 1)[1].split()[0].split(",") if "-G " in useradd else []
         check(result.returncode == 0, f"add {name} {kind} : {result.stderr}")
         check(("lpadmin" in groups_given) == expect, f"add {name} {kind} : groupes {groups_given}")
-        check("scanner" in groups_given and "audio" in groups_given, f"add {name} {kind} : groupes de base perdus {groups_given}")
+        check("scanner" in groups_given, f"add {name} {kind} : groupes de base perdus {groups_given}")
+        # Ni audio ni video (#336) : le siège donne le son au compte à l'écran.
+        check("audio" not in groups_given, f"add {name} {kind} : groupe audio donné {groups_given}")
 finally:
     shutil.rmtree(work)
 

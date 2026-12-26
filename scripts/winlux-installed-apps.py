@@ -281,9 +281,11 @@ def desktop_entry(path):
 def visible(fields):
     if not fields or fields.get("Type", "Application") != "Application": return False
     if fields.get("NoDisplay", "").lower() == "true" or fields.get("Hidden", "").lower() == "true": return False
+    # Bureau de la session : « Winlux » (#799), plus XFCE.
+    desktops = set(filter(None, os.environ.get("XDG_CURRENT_DESKTOP", "Winlux").split(":"))) or {"Winlux"}
     only = [name for name in fields.get("OnlyShowIn", "").split(";") if name]
-    if only and "XFCE" not in only: return False
-    return "XFCE" not in fields.get("NotShowIn", "").split(";")
+    if only and not desktops.intersection(only): return False
+    return not desktops.intersection(fields.get("NotShowIn", "").split(";"))
 
 
 def application_dirs():

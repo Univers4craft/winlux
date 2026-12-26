@@ -1202,7 +1202,25 @@ fn decode_type_depth(blob: &[u8], off: &mut usize, depth: u32) -> ElementType {
         0x16 => ElementType::TypedByRef,
         0x18 => ElementType::IntPtr,
         0x19 => ElementType::UIntPtr,
-        0x1B => ElementType::FnPtr,
+        // FNPTR est suivi de la signature de méthode du pointeur
+        // (ECMA-335 §II.23.2.12) : on la lit pour rester aligné sur la
+        // suite du blob.
+        0x1B => {
+            let rest = blob.get(*off..).unwrap_or(&[]);
+            let mut inner = 0usize;
+            let cc = rest.first().copied().unwrap_or(0);
+            inner += 1;
+            if cc & 0x10 != 0 {
+                decode_compressed_u32(rest, &mut inner);
+            }
+            let count = bounded_count(decode_compressed_u32(rest, &mut inner), rest, inner);
+            decode_type(rest, &mut inner);
+            for _ in 0..count {
+                decode_type(rest, &mut inner);
+            }
+            *off += inner;
+            ElementType::FnPtr
+        }
         0x1C => ElementType::Object,
         0x1D => {
             let inner = decode_type(blob, off);
@@ -1307,5 +1325,17 @@ mod tests {
             ElementType::Array(Box::new(ElementType::String), 2)
         );
         assert_eq!(decode_type(&blob, &mut off), ElementType::I4);
+    }
+
+    /// Variables locales `delegate* unmanaged[Stdcall]<IntPtr, int>` puis
+    /// `IntPtr` : la signature du pointeur de fonction est lue en entier,
+    /// sinon la seconde variable se lit dedans (ECMA-335 §II.23.2.12).
+    #[test]
+    fn pointeur_de_fonction_lit_sa_signature() {
+        let blob = [0x07, 0x02, 0x1B, 0x02, 0x01, 0x08, 0x18, 0x18];
+        assert_eq!(
+            decode_locals_sig(&blob),
+            vec![ElementType::FnPtr, ElementType::IntPtr]
+        );
     }
 }

@@ -98,8 +98,10 @@ unsafe extern "win64" fn p_release(this: usize) -> u32 {
 unsafe extern "win64" fn p_slot3(this: usize, a: usize, _b: u32) -> i32 {
     p(this).calls[3].fetch_add(1, Ordering::SeqCst);
     p(this).last.store(a as u64, Ordering::SeqCst);
-    if a > 0x10000 {
-        // GetClassID : pointeur de sortie.
+    if a > 0xFFFF_FFFF {
+        // GetClassID : pointeur de sortie. OnUninitialize reçoit un
+        // identifiant d'appartement tiré du numéro de thread, qui dépasse
+        // 0x10000 sur une machine allumée depuis longtemps (Forgejo #623).
         std::ptr::write_unaligned(a as *mut Guid, CLSID_PROBE);
     }
     S_OK

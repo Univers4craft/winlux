@@ -349,12 +349,25 @@ Gtk.main()
     ok(second.returncode == 0 and len(x("xdotool", "search", "--classname", "^winlux-desktop$").split()) == len(xids),
        "second lancement : il s'arrête, un seul bureau")
 
-    time.sleep(1.0)
     stat = Path(f"/proc/{shell.pid}/stat")
-    before = sum(int(value) for value in stat.read_text().split(")")[1].split()[11:13])
+    def cpu():
+        return sum(int(value) for value in stat.read_text().split(")")[1].split()[11:13]) / os.sysconf("SC_CLK_TCK")
+    # Le rangement, le second lancement et la barre déplacée laissent du
+    # travail en cours (vignettes, nouvelle mise en page), plus long sur un
+    # runner chargé (#1404) : on attend que le bureau se calme, 20 s au
+    # plus, avant de mesurer. Une boucle sans fin ne se calme jamais et
+    # échoue toujours ci-dessous.
+    settle = time.time() + 20
+    previous = cpu()
+    while time.time() < settle:
+        time.sleep(2.0)
+        now = cpu()
+        if now - previous < 0.1:
+            break
+        previous = now
+    before = cpu()
     time.sleep(8.0)
-    after = sum(int(value) for value in stat.read_text().split(")")[1].split()[11:13])
-    used = (after - before) / os.sysconf("SC_CLK_TCK")
+    used = cpu() - before
     ok(used < 0.4, f"au repos : {used:.2f} s de processeur en 8 s")
     ok(shell.poll() is None, "le bureau tourne toujours")
 finally:

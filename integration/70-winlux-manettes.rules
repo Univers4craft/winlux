@@ -1,7 +1,8 @@
 # Winlux (#271) : les jeux Windows lisent les manettes par hid.dll, que
 # Winlux sert depuis /dev/hidraw*. Ces nœuds sont réservés à root par défaut ;
-# on les ouvre au groupe input (dont fait partie chaque compte Winlux) et,
-# là où logind existe, à l'utilisateur de la session (uaccess).
+# là où logind existe, on les ouvre à l'utilisateur de la session (uaccess) ;
+# sur Winlux, le siège (72-winlux-siege.rules, winlux-seat) donne l'accès au
+# seul compte à l'écran : le groupe input n'a plus de comptes (#230).
 # Seuls les fabricants de manettes, volants et joysticks sont concernés :
 # les clés de sécurité (FIDO) et le reste des appareils HID restent fermés.
 #   045e Microsoft (Xbox)   054c Sony (PlayStation)   057e Nintendo

@@ -646,6 +646,58 @@ impl Interpreter {
                 if let Some(r) = self.marshal_call(&namespace, &class, &name, &args, Some(&gen)) {
                     return r;
                 }
+                // Constructeur d'un type défini dans une assembly chargée
+                // dont aucune surcharge n'a cette signature : il manque.
+                // Le laisser au constructeur générique de la BCL créerait un
+                // objet vide (pinceau sans handle GDI+ de KeePass, #850).
+                if name == ".ctor" && self.declares_constructors(&namespace, &class) {
+                    crate::log_warn!(
+                        "clr",
+                        "constructeur introuvable {}.{}::.ctor ({} paramètres)",
+                        namespace,
+                        class,
+                        args.len().saturating_sub(1)
+                    );
+                    return Err(exception(
+                        "MissingMethodException",
+                        &format!("Method not found: {namespace}.{class}::.ctor"),
+                    ));
+                }
+                // Culture d'un fil : notre Thread est servi par le moteur,
+                // la culture par CultureInfo de la mscorlib (#849). Les fils
+                // de Winlux partagent la culture courante du processus.
+                if namespace == "System.Threading" && class == "Thread" {
+                    let culture = match name.as_str() {
+                        "get_CurrentCulture"
+                        | "set_CurrentCulture"
+                        | "get_CurrentUICulture"
+                        | "set_CurrentUICulture" => Some(name.clone()),
+                        _ => None,
+                    };
+                    if let Some(m) = culture {
+                        let argc = usize::from(m.starts_with("set_"));
+                        let found = types::with_types(|reg| {
+                            let id = reg.find_by_name("System.Globalization", "CultureInfo")?;
+                            let t = reg.get(id)?;
+                            t.methods
+                                .iter()
+                                .find(|x| x.name == m && x.param_count == argc)
+                                .map(|x| (x.assembly, x.token))
+                        });
+                        if let Some((asm, tok)) = found {
+                            let rest: Vec<Value> = args.iter().skip(1).copied().collect();
+                            return match self.execute_in(
+                                asm,
+                                Token(tok).rid(),
+                                rest,
+                                Gen::default(),
+                            ) {
+                                ExecResult::Return(v) => Ok(v),
+                                ExecResult::Exception(e) => Err(e),
+                            };
+                        }
+                    }
+                }
                 let params = self.get_method_sig(token).param_types;
                 self.call_native(&namespace, &class, &name, args, &params)
             }
@@ -666,6 +718,10 @@ impl Interpreter {
         };
         let name = self.method_name(token);
         let params = self.get_method_sig(token).param_types;
+        let keys: Vec<String> = params
+            .iter()
+            .map(|p| super::resolve::type_key(&self.assembly, p))
+            .collect();
         let argc = params.len();
         let (iface, declared) = match target {
             Target::Managed(asm, row) => {
@@ -683,7 +739,7 @@ impl Interpreter {
         };
         let found = types::with_types(|reg| {
             let (asm, tok, decl) =
-                reg.find_override_of(type_id, &name, argc, iface.as_deref(), &params)?;
+                reg.find_override_of(type_id, &name, argc, iface.as_deref(), &params, &keys)?;
             // Une redéfinition se trouve dans le type qui déclare la méthode
             // appelée ou plus bas, jamais au-dessus : sinon une méthode
             // virtuelle de même nom d'une base (Collection<T>.Contains)
@@ -764,6 +820,9 @@ impl Interpreter {
         if let Some(r) = self.process_call(namespace, class, name, &args) {
             return r;
         }
+        if let Some(r) = self.regex_call(namespace, class, name, &args) {
+            return r;
+        }
         if let Some(r) = self.marshal_call(namespace, class, name, &args, None) {
             return r;
         }
@@ -798,26 +857,36 @@ impl Interpreter {
                 let msg = ClrException { obj_ptr: this }.message();
                 return Ok(bcl::alloc_managed_string(&msg));
             }
-            ("System", "Exception", "LireDonnees") => {
+            ("System", "Exception", name @ ("LireDonnees" | "LireSource")) => {
                 let this = args.first().map_or(std::ptr::null_mut(), |v| v.as_ref());
                 if this.is_null() {
                     return Err(ClrException::null_reference());
                 }
-                let data = unsafe { *(this.add(exceptions::DATA_SLOT) as *const *mut u8) };
+                let slot = if name == "LireSource" {
+                    exceptions::SOURCE_SLOT
+                } else {
+                    exceptions::DATA_SLOT
+                };
+                let data = unsafe { *(this.add(slot) as *const *mut u8) };
                 return Ok(if gc::type_of(data).is_some() {
                     Value::Ref(data)
                 } else {
                     Value::Null
                 });
             }
-            ("System", "Exception", "EcrireDonnees") => {
+            ("System", "Exception", name @ ("EcrireDonnees" | "EcrireSource")) => {
                 let this = args.first().map_or(std::ptr::null_mut(), |v| v.as_ref());
                 if this.is_null() {
                     return Err(ClrException::null_reference());
                 }
+                let slot = if name == "EcrireSource" {
+                    exceptions::SOURCE_SLOT
+                } else {
+                    exceptions::DATA_SLOT
+                };
                 let data = args.get(1).map_or(std::ptr::null_mut(), |v| v.as_ref());
                 unsafe {
-                    *(this.add(exceptions::DATA_SLOT) as *mut *mut u8) = data;
+                    *(this.add(slot) as *mut *mut u8) = data;
                 }
                 return Ok(Value::Null);
             }
@@ -897,6 +966,16 @@ impl Interpreter {
                 "MissingMethodException",
                 &format!("Method not found: {namespace}.{class}::{name}"),
             )
+        })
+    }
+
+    /// Le type « namespace.class » est défini dans une assembly chargée et y
+    /// déclare au moins un constructeur.
+    fn declares_constructors(&self, namespace: &str, class: &str) -> bool {
+        types::with_types(|reg| {
+            reg.find_by_name(namespace, class)
+                .and_then(|id| reg.get(id))
+                .is_some_and(|t| t.def.is_some() && t.methods.iter().any(|m| m.name == ".ctor"))
         })
     }
 
@@ -1097,6 +1176,13 @@ impl Interpreter {
         let Some(actual) = gc::type_of(obj) else {
             return true;
         };
+        // Type `elem[]` (#834) : un tableau à une dimension dont les
+        // éléments conviennent.
+        if let Some(elem) = types::with_types(|reg| reg.array_elem(target)) {
+            return actual == types::TYPE_ARRAY
+                && gc::array_bounds(obj).is_none()
+                && self.array_elements_fit(elem, obj);
+        }
         if types::with_types(|reg| reg.get(target).is_some_and(|t| t.is_interface)) {
             // Interfaces suivies par la table InterfaceImpl (#1975) ; un
             // type sans définition connue reste accepté.
@@ -1811,6 +1897,11 @@ impl Interpreter {
                         // Seule une redéfinition de la méthode appelée (même
                         // signature) compte : Int32.Equals(int) ne remplace
                         // pas Object.Equals(object) (#1956).
+                        let keys: Vec<String> = sig
+                            .param_types
+                            .iter()
+                            .map(|p| super::resolve::type_key(&self.assembly, p))
+                            .collect();
                         let own = types::with_types(|reg| {
                             let t = reg.get(ct)?;
                             let (asm, tok, decl) = reg.find_override_of(
@@ -1819,6 +1910,7 @@ impl Interpreter {
                                 argc,
                                 iface.as_deref(),
                                 &sig.param_types,
+                                &keys,
                             )?;
                             (decl == ct).then(|| (asm, tok, t.type_args.clone()))
                         });
@@ -1928,11 +2020,67 @@ impl Interpreter {
                 let v = self.invoke(token, callee, args, false)?;
                 StepResult::Return(if returns { v } else { Value::Null })
             }
+            // Appel indirect d'un pointeur de fonction non managé (C#
+            // `delegate* unmanaged[Stdcall]<…>`, ECMA-335 §III.3.20) : la
+            // mscorlib s'en sert pour appeler les méthodes d'un objet COM
+            // natif de Winlux. Convention Win64 ; arguments entiers,
+            // pointeurs et flottants.
             O::Calli => {
-                return Err(exception(
-                    "InvalidProgramException",
-                    &format!("{op:?} n'est pas encore pris en charge"),
-                ));
+                let token = tok1();
+                frame!().ip = next_ip;
+                if Token(token).table() != TableId::StandAloneSig as u8 {
+                    return Err(exception(
+                        "InvalidProgramException",
+                        "calli sans signature autonome",
+                    ));
+                }
+                let blob = self
+                    .assembly
+                    .get_standalone_sig(Token(token).rid())
+                    .signature;
+                let sig = metadata::decode_method_sig(self.assembly.get_blob(blob));
+                let conv = sig.calling_convention & 0x0F;
+                if !matches!(conv, 1..=4 | 9) {
+                    return Err(exception(
+                        "InvalidProgramException",
+                        "calli d'un pointeur de fonction managé : pas encore pris en charge",
+                    ));
+                }
+                let addr = pop!().as_i64() as usize;
+                let f = frame!();
+                let n = sig.param_types.len() + sig.has_this() as usize;
+                let split = f.eval_stack.len().saturating_sub(n);
+                let args = f.eval_stack.split_off(split);
+                if addr == 0 {
+                    return Err(ClrException::null_reference());
+                }
+                let words: Vec<u64> = args
+                    .iter()
+                    .map(|v| match v {
+                        Value::F32(x) => x.to_bits() as u64,
+                        Value::F64(x) => x.to_bits(),
+                        Value::Ref(p) => *p as u64,
+                        Value::Null => 0,
+                        other => other.as_i64() as u64,
+                    })
+                    .collect();
+                let raw = super::callbacks::with_interpreter(self, || {
+                    let depth = threads::gil_release_all();
+                    let raw = unsafe { super::pinvoke::call_win64(addr, &words) };
+                    threads::gil_restore(depth);
+                    raw
+                });
+                let gen = self.current_gen();
+                match sig.ret_type {
+                    ElementType::Void => {}
+                    ElementType::R4 => push!(Value::F32(f32::from_bits(raw.float as u32))),
+                    ElementType::R8 => push!(Value::F64(f64::from_bits(raw.float))),
+                    ref et => {
+                        let kind = self.kind_of_sig(self.current, et, &gen);
+                        push!(load(&raw.int as *const u64 as *const u8, kind));
+                    }
+                }
+                return Ok(StepResult::Continue);
             }
 
             // --- Champs ---
@@ -1984,7 +2132,13 @@ impl Interpreter {
                 if length < 0 {
                     return Err(overflow());
                 }
-                let elem = if kind == Kind::Ref { 0 } else { elem };
+                // Références : 0 pour le moteur, le type gardé pour la
+                // réflexion (`GetType()` d'un string[]).
+                let elem = if kind == Kind::Ref {
+                    gc::REF_ELEM | elem
+                } else {
+                    elem
+                };
                 let ptr =
                     gc::with_gc(|gc| gc.alloc_array_of(elem, kind.elem_size(), length as usize));
                 push!(Value::Ref(ptr));
@@ -2289,6 +2443,17 @@ impl Interpreter {
             // --- Exceptions ---
             O::Throw => match pop!() {
                 Value::Ref(p) if gc::type_of(p).is_some() => {
+                    // Journal « trace » : quelle exception part d'où, même
+                    // quand le programme la rattrape et n'en montre qu'un
+                    // message (#733).
+                    if crate::log::enabled(crate::log::Level::Trace) {
+                        let ty = gc::type_of(p)
+                            .and_then(|id| {
+                                types::with_types(|reg| reg.get(id).map(|t| t.full_name()))
+                            })
+                            .unwrap_or_default();
+                        crate::trace!("clr : {} levée par {}", ty, self.location(offset));
+                    }
                     StepResult::Throw(ClrException { obj_ptr: p })
                 }
                 _ => StepResult::Throw(ClrException::null_reference()),

@@ -12,6 +12,7 @@
 
 use super::lzma::{BcjReader, LzmaReader};
 use super::{le_u32, Folders, Info, Installer, Kind, Options};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -367,6 +368,8 @@ struct Vm<'a, 'b> {
     fs_redirect_off: bool,
     /// Fichiers ouverts par FileOpen : numéro → fichier.
     files: HashMap<i64, std::fs::File>,
+    /// Recherches FindFirst en cours : numéro → noms restants.
+    finds: HashMap<i64, std::vec::IntoIter<String>>,
     /// Installation sans interface demandée (/S) : les boîtes de message du
     /// script prennent leur réponse /SD au lieu d'être montrées (#2882).
     silent: bool,
@@ -772,6 +775,16 @@ impl<'a, 'b> Vm<'a, 'b> {
     /// Exécute une instruction ; renvoie l'adresse de saut (0 : suivante).
     fn exec(&mut self, e: &[i32; 7]) -> Result<i32, Stop> {
         let p = &e[1..];
+        // Les écritures du registre (WriteRegStr…) sont gardées en attente
+        // et appliquées d'un bloc : réécrire tout registry.tsv à chaque
+        // valeur prenait plusieurs minutes pour VLC (#157). On les applique
+        // avant toute instruction qui lit le registre ou lance du code
+        // (programme, greffon, DLL), puis à la fin de l'installation.
+        if matches!(e[0], 40 | 41 | 44 | 50 | 52 | 53) {
+            if let Some(inst) = self.inst.as_deref_mut() {
+                inst.flush_registry();
+            }
+        }
         match e[0] {
             2 => return Ok(p[0]), // EW_NOP / Goto
             3 => return Err(Stop::Abort),
@@ -1187,7 +1200,7 @@ impl<'a, 'b> Vm<'a, 'b> {
                     } else if self.in_plugins(&dll) {
                         let admin =
                             crate::uac::level_of_file(self.stub) != crate::uac::Level::AsInvoker;
-                        plugin_call(&name, &func, &mut self.stack, &lang, admin)
+                        plugin_call_with(&name, &func, &mut self.stack, &lang, admin, &self.vars)
                     } else {
                         None
                     };
@@ -1236,16 +1249,7 @@ impl<'a, 'b> Vm<'a, 'b> {
                 let from = self.string(p[0]);
                 let to = self.string(p[1]);
                 if let Some(inst) = self.inst.as_deref_mut() {
-                    let src = crate::paths::to_linux(&from);
-                    let dest = crate::paths::to_linux(&to);
-                    let target = if dest.is_dir() {
-                        dest.join(src.file_name().unwrap_or_default())
-                    } else {
-                        dest
-                    };
-                    if src.is_file() && std::fs::copy(&src, &target).is_ok() {
-                        inst.note_file(&target);
-                    } else {
+                    if !copy_files(inst, &from, &to) {
                         self.flags[F_ERROR] += 1;
                     }
                 }
@@ -1326,7 +1330,6 @@ impl<'a, 'b> Vm<'a, 'b> {
                     .insert((key.to_lowercase(), name.to_lowercase()), text);
                 if let Some(inst) = self.inst.as_deref_mut() {
                     inst.reg_set(&key, &name, kind, bytes, true);
-                    inst.flush_registry();
                 }
             }
             52 => {
@@ -1458,15 +1461,43 @@ impl<'a, 'b> Vm<'a, 'b> {
                     _ => self.error(),
                 }
             }
-            59 => {}
+            59 => {
+                // EW_FINDCLOSE : variable du numéro de recherche.
+                let h = hex_int(&self.vars.get(p[0] as usize).cloned().unwrap_or_default());
+                self.finds.remove(&h);
+            }
             60 => {
-                self.set_var(p[0], String::new());
-                self.error();
+                // EW_FINDNEXT : nom suivant (p0), numéro de recherche (p1).
+                let h = hex_int(&self.vars.get(p[1] as usize).cloned().unwrap_or_default());
+                match self.finds.get_mut(&h).and_then(|it| it.next()) {
+                    Some(name) => self.set_var(p[0], name),
+                    None => {
+                        self.set_var(p[0], String::new());
+                        self.error();
+                    }
+                }
             }
             61 => {
-                self.set_var(p[1], String::new());
-                self.set_var(p[2], String::new());
-                self.error();
+                // EW_FINDFIRST : premier nom (p0), numéro (p1), motif (p2).
+                // Les noms sont lus d'un coup, comme FindFirstFile les
+                // donnerait (« . » et « .. » compris pour un dossier).
+                let spec = self.string(p[2]);
+                let mut names = find_files(&spec).into_iter();
+                match names.next() {
+                    Some(first) => {
+                        let h = (0x5000..)
+                            .find(|h| !self.finds.contains_key(h))
+                            .unwrap_or(0x5000);
+                        self.finds.insert(h, names);
+                        self.set_var(p[0], first);
+                        self.set_var(p[1], h.to_string());
+                    }
+                    None => {
+                        self.set_var(p[0], String::new());
+                        self.set_var(p[1], "0".into());
+                        self.error();
+                    }
+                }
             }
             62 => {
                 // EW_WRITEUNINSTALLER
@@ -1967,6 +1998,7 @@ fn execute(
         skipped: Vec::new(),
         fs_redirect_off: false,
         files: HashMap::new(),
+        finds: HashMap::new(),
         silent: opts.silent,
     };
     vm.flags[F_SILENT] = 1;
@@ -2081,6 +2113,7 @@ pub fn install(
     for s in &skipped {
         inst.log.log(s);
     }
+    inst.adopt_untracked_files();
     inst.log.log(&format!("{name} {version} (NSIS) vers {dir}"));
     inst.manifest.name = name;
     inst.manifest.version = version;
@@ -2204,6 +2237,305 @@ fn fs_redirection_call(call: &str) -> Option<bool> {
     }
 }
 
+/// Opérations de System::Int64Op (comparaisons et opérateurs logiques
+/// rendent 1 ou 0 ; division par zéro : 0).
+fn int64_op(a: i64, op: &str, b: i64) -> i64 {
+    match op {
+        "+" => a.wrapping_add(b),
+        "-" => a.wrapping_sub(b),
+        "*" => a.wrapping_mul(b),
+        "/" => a.checked_div(b).unwrap_or(0),
+        "%" => a.checked_rem(b).unwrap_or(0),
+        "<<" => a.wrapping_shl(b as u32),
+        ">>" => a.wrapping_shr(b as u32),
+        ">>>" => ((a as u64).wrapping_shr(b as u32)) as i64,
+        "&" => a & b,
+        "|" => a | b,
+        "^" => a ^ b,
+        "~" => !a,
+        "!" => i64::from(a == 0),
+        "&&" => i64::from(a != 0 && b != 0),
+        "||" => i64::from(a != 0 || b != 0),
+        "<" => i64::from(a < b),
+        ">" => i64::from(a > b),
+        "=" => i64::from(a == b),
+        _ => 0,
+    }
+}
+/// Noms trouvés par FindFirstFile pour un motif Windows (« C:\dir\* »,
+/// « C:\dir\*.dll », ou un chemin exact) : « . » et « .. » d'abord quand
+/// le motif les accepte et que le dossier n'est pas une racine, puis les
+/// entrées du dossier dans l'ordre des noms.
+fn find_files(spec: &str) -> Vec<String> {
+    let (dir, pattern) = match spec.rfind('\\') {
+        Some(i) => (&spec[..i], &spec[i + 1..]),
+        None => ("", spec),
+    };
+    if pattern.is_empty() {
+        return Vec::new();
+    }
+    // « *.* » prend aussi les noms sans point, comme sous Windows.
+    let pattern = if pattern == "*.*" { "*" } else { pattern };
+    let linux = crate::paths::to_linux(if dir.is_empty() { "." } else { dir });
+    let Ok(entries) = std::fs::read_dir(&linux) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| super::wildcard(pattern, n))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    let root = dir.len() <= 2;
+    let dots = ["..", "."]
+        .into_iter()
+        .filter(|d| !root && super::wildcard(pattern, d));
+    for d in dots {
+        names.insert(0, d.to_string());
+    }
+    names
+}
+
+/// CopyFiles (SHFileOperation FO_COPY) : la source est un fichier, un
+/// dossier (copié avec son contenu) ou un motif dans un dossier
+/// (« $EXEDIR\core\* » de l'installeur de Thunderbird). Si la destination
+/// est un dossier existant, ou si la source est un motif, les éléments
+/// vont dedans ; sinon la destination est le nom de la copie. Faux si rien
+/// n'a été copié ou si une copie a échoué.
+fn copy_files(inst: &mut Installer, from: &str, to: &str) -> bool {
+    fn copy_tree(inst: &mut Installer, src: &Path, target: &Path) -> bool {
+        if src.is_dir() {
+            if inst.mkdirs(target).is_err() {
+                return false;
+            }
+            let Ok(entries) = std::fs::read_dir(src) else {
+                return false;
+            };
+            let mut ok = true;
+            for e in entries.flatten() {
+                ok &= copy_tree(inst, &e.path(), &target.join(e.file_name()));
+            }
+            ok
+        } else if std::fs::copy(src, target).is_ok() {
+            inst.note_file(target);
+            true
+        } else {
+            false
+        }
+    }
+    let (dir, pattern) = match from.rfind('\\') {
+        Some(i) if from[i + 1..].contains(['*', '?']) => (&from[..i], Some(&from[i + 1..])),
+        _ => (from, None),
+    };
+    let dest = crate::paths::to_linux(to);
+    let sources: Vec<PathBuf> = match pattern {
+        None => vec![crate::paths::to_linux(dir)],
+        Some(pat) => {
+            let mut v: Vec<PathBuf> = std::fs::read_dir(crate::paths::to_linux(dir))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| super::wildcard(pat, &e.file_name().to_string_lossy()))
+                .map(|e| e.path())
+                .collect();
+            v.sort();
+            v
+        }
+    };
+    if sources.is_empty() || !sources.iter().all(|s| s.exists()) {
+        return false;
+    }
+    let into = pattern.is_some() || dest.is_dir();
+    if into && inst.mkdirs(&dest).is_err() {
+        return false;
+    }
+    let mut ok = true;
+    for src in &sources {
+        let target = if into {
+            dest.join(src.file_name().unwrap_or_default())
+        } else {
+            dest.clone()
+        };
+        ok &= copy_tree(inst, src, &target);
+    }
+    ok
+}
+
+/// Où un System::Call range une sortie : variable ($0-$9 = 0-9,
+/// $R0-$R9 = 10-19) ou pile.
+#[derive(Debug, PartialEq)]
+enum CallDest {
+    Var(i32),
+    Stack,
+}
+
+/// Un System::Call lu : nom de la fonction (en minuscules), ou pour une
+/// opération sur une structure (« *ptr(champs) ») l'adresse donnée
+/// (`Some("")` : nouvelle structure) ; puis source et destination de
+/// chaque paramètre et destination de la valeur de retour.
+#[derive(Debug, PartialEq)]
+struct SystemCall {
+    name: String,
+    structure: Option<String>,
+    params: Vec<(Option<String>, Option<CallDest>)>,
+    ret: Option<CallDest>,
+}
+
+/// Lit « dll::Fonction(type source destination, …)type .destination ?options »
+/// (syntaxe du greffon System de NSIS). Une source « . » est absente.
+fn parse_system_call(call: &str) -> SystemCall {
+    let (head, params, ret) = match (call.find('('), call.rfind(')')) {
+        (Some(a), Some(b)) if b > a => (&call[..a], &call[a + 1..b], &call[b + 1..]),
+        _ => (call, "", ""),
+    };
+    let head = head.trim();
+    let structure = head
+        .strip_prefix('*')
+        .filter(|_| !head.contains("::"))
+        .map(|p| p.trim().to_string());
+    let name = head
+        .rsplit("::")
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let mut parts = Vec::new();
+    let (mut depth, mut quoted, mut start) = (0, None::<char>, 0);
+    for (i, c) in params.char_indices() {
+        match (quoted, c) {
+            (Some(q), _) if c == q => quoted = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'' | '`') => quoted = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => depth -= 1,
+            (None, ',') if depth == 0 => {
+                parts.push(&params[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if !params.trim().is_empty() {
+        parts.push(&params[start..]);
+    }
+    let ret = ret.split('?').next().unwrap_or("");
+    SystemCall {
+        name,
+        structure,
+        params: parts.iter().map(|p| split_call_param(p)).collect(),
+        ret: split_call_param(ret).1,
+    }
+}
+
+thread_local! {
+    /// Structures créées par « System::Call '*(…)' » : adresse fictive →
+    /// valeurs des champs. Assez pour les scripts qui remplissent une
+    /// structure, la passent à une fonction simulée puis la relisent.
+    static SYSTEM_STRUCTS: RefCell<(u64, HashMap<u64, Vec<String>>)> =
+        RefCell::new((0x10_0000, HashMap::new()));
+}
+
+/// Valeur d'une source : nombre ou texte littéral, variable ($0-$9 « r0 »,
+/// $R0-$R9 « R0 »), ou valeur retirée de la pile (« s », déjà lue).
+fn call_source(source: &str, vars: &[String], popped: &mut impl Iterator<Item = String>) -> String {
+    let var = |i: usize| vars.get(i).cloned().unwrap_or_default();
+    match source.as_bytes() {
+        [b's'] => popped.next().unwrap_or_default(),
+        [b'n'] => "0".into(),
+        [b'r', d] if d.is_ascii_digit() => var((d - b'0') as usize),
+        [b'R', d] if d.is_ascii_digit() => var((d - b'0') as usize + 10),
+        [q, .., e] if matches!(q, b'"' | b'\'' | b'`') && q == e => {
+            source[1..source.len() - 1].into()
+        }
+        _ => source.to_string(),
+    }
+}
+
+/// OSVERSIONINFOEXW d'un Windows 10 22H2 64 bits (poste de travail) :
+/// taille, version 10.0.19045, plate-forme NT, pas de service pack.
+fn os_version_info(size: &str) -> Vec<String> {
+    let size = if size.is_empty() { "284" } else { size };
+    [size, "10", "0", "19045", "2", "", "0", "0", "0", "1", "0"]
+        .map(String::from)
+        .to_vec()
+}
+
+/// Source et destination d'un paramètre : « i 10 », « ps », « *i.r0 »,
+/// « *i0s », « i .s ».
+fn split_call_param(p: &str) -> (Option<String>, Option<CallDest>) {
+    let p = p.trim();
+    let structure = p.trim_start_matches('*').starts_with('&');
+    let mut rest = p.trim_start_matches(['*', '&']);
+    // Type : une lettre (i, p, l, b, h, t, w, m, g, k), suivie d'une
+    // taille pour les types de structure (&l4, &i2…).
+    match rest.chars().next() {
+        Some(c) if c.is_ascii_alphabetic() => {
+            let end = if structure {
+                rest[1..]
+                    .find(|c: char| !c.is_ascii_digit())
+                    .map_or(rest.len(), |e| e + 1)
+            } else {
+                1
+            };
+            rest = &rest[end..];
+        }
+        _ => return (None, None),
+    }
+    let rest = rest.trim_start();
+    // Source.
+    let (source, rest) = if let Some(r) = rest.strip_prefix('.') {
+        (None, r)
+    } else if let Some(q) = rest
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '"' | '\'' | '`'))
+    {
+        let end = rest[1..].find(q).map_or(rest.len(), |e| e + 2);
+        (Some(rest[..end].to_string()), &rest[end..])
+    } else if rest.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
+        // Nombre décimal ou 0x… ; « 0s » : la destination suit, collée.
+        let end = rest
+            .char_indices()
+            .skip(1)
+            .find(|(_, c)| !(c.is_ascii_hexdigit() || *c == 'x'))
+            .map_or(rest.len(), |(i, _)| i);
+        (Some(rest[..end].to_string()), &rest[end..])
+    } else if rest.starts_with(['r', 'R']) && rest[1..].starts_with(|c: char| c.is_ascii_digit()) {
+        (Some(rest[..2].to_string()), &rest[2..])
+    } else if rest.starts_with(['s', 'n']) {
+        (Some(rest[..1].to_string()), &rest[1..])
+    } else {
+        (None, rest)
+    };
+    let d = rest.trim().trim_start_matches('.').trim();
+    let dest = if d == "s" {
+        Some(CallDest::Stack)
+    } else if d.len() == 2 && d.starts_with(['r', 'R']) {
+        d[1..]
+            .parse::<i32>()
+            .ok()
+            .map(|n| CallDest::Var(n + if d.starts_with('R') { 10 } else { 0 }))
+    } else {
+        None
+    };
+    (source, dest)
+}
+
+/// Réponses de Windows pour les tests d'environnement des installateurs :
+/// processus 32 bits sur un système x64 (x64.nsh : ${RunningX64}),
+/// processeur SSE2 (Firefox, Thunderbird). Tout le reste rend 0.
+/// Renvoie (sorties des paramètres par position, valeur de retour).
+fn system_call_results(name: &str) -> (Vec<&'static str>, &'static str) {
+    match name {
+        "getcurrentprocess" => (vec![], "-1"),
+        "iswow64process" => (vec!["0", "1"], "1"),
+        // IMAGE_FILE_MACHINE_I386 (332) dans un système AMD64 (34404).
+        "iswow64process2" => (vec!["0", "332", "34404"], "1"),
+        "isprocessorfeaturepresent" => (vec![], "1"),
+        _ => (vec![], "0"),
+    }
+}
+
 /// Lecture de FileRead : une ligne (fin de ligne comprise, au plus `max`
 /// caractères), ou avec `one` un seul octet (mot en UTF-16) rendu en
 /// nombre. `None` en fin de fichier.
@@ -2259,12 +2591,26 @@ struct PluginDone {
 /// `admin` : l'installateur demande l'élévation dans son manifeste
 /// (`RequestExecutionLevel admin`) ; Winlux l'a accordée avant de le
 /// dérouler, son jeton est donc celui d'un administrateur.
+#[cfg(test)]
 fn plugin_call(
     dll: &str,
     func: &str,
     stack: &mut Vec<String>,
     lang: &str,
     admin: bool,
+) -> Option<PluginDone> {
+    plugin_call_with(dll, func, stack, lang, admin, &[])
+}
+
+/// `plugin_call` avec les variables du script ($0-$9 puis $R0-$R9), que
+/// System::Call lit comme sources (« r0 », « R7 »).
+fn plugin_call_with(
+    dll: &str,
+    func: &str,
+    stack: &mut Vec<String>,
+    lang: &str,
+    admin: bool,
+    vars: &[String],
 ) -> Option<PluginDone> {
     let dll = dll.to_ascii_lowercase();
     let dll = dll.trim_end_matches(".dll");
@@ -2333,17 +2679,104 @@ fn plugin_call(
             push.push("603".into()); // processus absent
         }
         ("nsprocess", "_unload") => {}
-        // System::Call : seules les sorties sont simulées (0) ; « ?e »
-        // pose la dernière erreur.
+        // Greffon UAC (UAC_RunElevated : « UAC::_ 0 ») : Winlux installe
+        // pour l'utilisateur courant, sans élévation. On répond « déjà
+        // administrateur » : $0 = 0 (pas d'erreur), $1 = 0 (pas d'instance
+        // élevée lancée, on continue ici), $2 et $3 = 1 (droits suffisants).
+        // Sans réponse, FileZilla affichait « Could not elevate process »
+        // (#158). Les autres opérations restent inconnues.
+        ("uac", "_") if stack.last().is_some_and(|op| op == "0") => {
+            take(stack, 1);
+            for (var, value) in [(0, "0"), (1, "0"), (2, "1"), (3, "1")] {
+                done.vars.push((var, value.into()));
+            }
+            done.note = Some("élévation UAC demandée : déjà suffisante sous Winlux".into());
+        }
+        // System::Call : la fonction n'est pas appelée ; ses sorties sont
+        // simulées (0, ou la réponse de Windows pour quelques tests
+        // d'environnement, voir `system_call_results`), les entrées « s »
+        // sont retirées de la pile et les sorties « s » y sont posées ;
+        // « ?e » pose la dernière erreur.
         ("system", "call") => {
             let call = take(stack, 1).remove(0);
-            for (i, _) in call.match_indices(".r").chain(call.match_indices(".R")) {
-                let rest = &call[i + 2..];
-                if let Some(d) = rest.chars().next().and_then(|c| c.to_digit(10)) {
-                    let upper = call[i + 1..].starts_with('R');
-                    done.vars
-                        .push((d as i32 + if upper { 10 } else { 0 }, "0".into()));
+            let parsed = parse_system_call(&call);
+            let inputs = parsed
+                .params
+                .iter()
+                .filter(|(src, _)| src.as_deref() == Some("s"))
+                .count();
+            let mut popped = take(stack, inputs).into_iter();
+            let sources: Vec<Option<String>> = parsed
+                .params
+                .iter()
+                .map(|(src, _)| src.as_deref().map(|v| call_source(v, vars, &mut popped)))
+                .collect();
+            // Valeurs des paramètres après l'appel, et valeur de retour.
+            let (outs, ret): (Vec<String>, String) = match &parsed.structure {
+                Some(addr) => SYSTEM_STRUCTS.with(|m| {
+                    let (next, structs) = &mut *m.borrow_mut();
+                    let addr = match addr.parse::<u64>() {
+                        Ok(a) if a != 0 => a,
+                        _ => {
+                            *next += 0x1000;
+                            *next
+                        }
+                    };
+                    let fields = structs.entry(addr).or_default();
+                    if fields.len() < sources.len() {
+                        fields.resize(sources.len(), "0".into());
+                    }
+                    for (i, src) in sources.iter().enumerate() {
+                        if let Some(v) = src {
+                            fields[i] = v.clone();
+                        }
+                    }
+                    (fields.clone(), addr.to_string())
+                }),
+                None => {
+                    let (params, ret) = system_call_results(&parsed.name);
+                    let mut outs: Vec<String> = (0..sources.len())
+                        .map(|i| params.get(i).copied().unwrap_or("0").to_string())
+                        .collect();
+                    // GetVersionEx remplit la structure qu'on lui passe.
+                    if matches!(
+                        parsed.name.as_str(),
+                        "getversionexw" | "getversionexa" | "getversionex" | "rtlgetversion"
+                    ) {
+                        if let Some(addr) = sources
+                            .first()
+                            .and_then(|a| a.as_deref()?.parse::<u64>().ok())
+                        {
+                            SYSTEM_STRUCTS.with(|m| {
+                                let structs = &mut m.borrow_mut().1;
+                                let size = structs
+                                    .get(&addr)
+                                    .and_then(|f| f.first().cloned())
+                                    .unwrap_or_default();
+                                structs.insert(addr, os_version_info(&size));
+                            });
+                        }
+                        outs.clear();
+                        outs.resize(sources.len(), "0".into());
+                    }
+                    (outs, ret.to_string())
                 }
+            };
+            // Sorties : variables, et pile dans l'ordre inverse (le premier
+            // paramètre se retrouve au sommet, la valeur de retour au-dessus).
+            let mut stacked = Vec::new();
+            for (i, (_, dest)) in parsed.params.iter().enumerate() {
+                match dest {
+                    Some(CallDest::Var(n)) => done.vars.push((*n, outs[i].clone())),
+                    Some(CallDest::Stack) => stacked.push(outs[i].clone()),
+                    None => {}
+                }
+            }
+            push.extend(stacked.into_iter().rev());
+            match parsed.ret {
+                Some(CallDest::Var(n)) => done.vars.push((n, ret)),
+                Some(CallDest::Stack) => push.push(ret),
+                None => {}
             }
             if call.contains("?e") {
                 push.push("0".into());
@@ -2354,12 +2787,35 @@ fn plugin_call(
                 call.chars().take(80).collect::<String>()
             ));
         }
+        // System::Int64Op a op [b] : calcul sur 64 bits, résultat sur la
+        // pile. Sans lui, ses opérandes restaient sur la pile et le
+        // parcours de dossiers de Mozilla y reprenait « / » comme chemin.
+        ("system", "int64op") => {
+            let a = hex_int(&take(stack, 1).remove(0));
+            let op = take(stack, 1).remove(0);
+            let unary = matches!(op.as_str(), "~" | "!");
+            let b = if unary {
+                0
+            } else {
+                hex_int(&take(stack, 1).remove(0))
+            };
+            push.push(int64_op(a, &op, b).to_string());
+        }
         ("system", "alloc") => {
             take(stack, 1);
-            push.push("0".into());
+            let addr = SYSTEM_STRUCTS.with(|m| {
+                let (next, structs) = &mut *m.borrow_mut();
+                *next += 0x1000;
+                structs.insert(*next, Vec::new());
+                *next
+            });
+            push.push(addr.to_string());
         }
         ("system", "free") => {
-            take(stack, 1);
+            let addr = take(stack, 1).remove(0);
+            if let Ok(a) = addr.parse::<u64>() {
+                SYSTEM_STRUCTS.with(|m| m.borrow_mut().1.remove(&a));
+            }
         }
         // Pages personnalisées : rien n'est affiché en installation
         // automatique, chaque contrôle reçoit un identifiant.
@@ -2586,6 +3042,7 @@ mod tests {
                 skipped: Vec::new(),
                 fs_redirect_off: false,
                 files: HashMap::new(),
+                finds: HashMap::new(),
                 silent: false,
             };
             vm.string(0)
@@ -2655,6 +3112,87 @@ mod tests {
         assert_eq!(read_in_view(npp, &view, both), Some(32));
     }
 
+    /// Int64Op retire ses opérandes et pose le résultat (FileFunc.nsh,
+    /// x64.nsh, calcul de taille de Mozilla).
+    #[test]
+    fn int64op_calcule_et_vide_la_pile() {
+        let op = |args: &[&str]| {
+            let mut stack: Vec<String> = std::iter::once("bas")
+                .chain(args.iter().rev().copied())
+                .map(String::from)
+                .collect();
+            plugin_call("System.dll", "Int64Op", &mut stack, "fr", false).unwrap();
+            stack
+        };
+        assert_eq!(op(&["5000000000", "/", "1024"]), vec!["bas", "4882812"]);
+        assert_eq!(op(&["0x10", "|", "1"]), vec!["bas", "17"]);
+        assert_eq!(op(&["3", "<", "4"]), vec!["bas", "1"]);
+        assert_eq!(op(&["0", "!"]), vec!["bas", "1"]);
+        assert_eq!(op(&["7", "/", "0"]), vec!["bas", "0"]);
+    }
+
+    /// Tests d'environnement des installateurs Mozilla (x64.nsh, SSE2) :
+    /// sans réponse, Thunderbird refusait de s'installer (« nécessite
+    /// Windows 10 x64 … SSE2 »).
+    #[test]
+    fn system_call_tests_d_environnement() {
+        let call = |c: &str, stack: &mut Vec<String>| {
+            stack.push(c.to_string());
+            plugin_call("System.dll", "Call", stack, "fr", false).unwrap()
+        };
+        let mut stack = vec!["bas".to_string()];
+        call("kernel32::GetCurrentProcess()p.s", &mut stack);
+        assert_eq!(stack, vec!["bas", "-1"]);
+        let done = call("kernel32::IsWow64Process2(ps,*i.r0,*i.r1)i.s", &mut stack);
+        assert_eq!(
+            done.vars,
+            vec![(0, "332".to_string()), (1, "34404".to_string())]
+        );
+        assert_eq!(stack, vec!["bas", "1"]);
+        stack.pop();
+        call("kernel32::GetCurrentProcess()p.s", &mut stack);
+        call("kernel32::IsWow64Process(ps,*i0s)", &mut stack);
+        assert_eq!(stack, vec!["bas", "1"]);
+        stack.pop();
+        let done = call("kernel32::IsProcessorFeaturePresent(i 10)i .R7", &mut stack);
+        assert_eq!(done.vars, vec![(17, "1".to_string())]);
+        assert_eq!(stack, vec!["bas"]);
+        // Une fonction inconnue rend toujours 0.
+        let done = call("user32::GetSystemMetrics(i 80)i.r2", &mut stack);
+        assert_eq!(done.vars, vec![(2, "0".to_string())]);
+        assert_eq!(
+            parse_system_call("kernel32::GetVersionEx(p r1) i .s ? e").ret,
+            Some(CallDest::Stack)
+        );
+    }
+
+    /// WinVer.nsh (${AtLeastWin10}) : structure créée, passée à
+    /// GetVersionEx, puis relue champ par champ, le premier au sommet.
+    #[test]
+    fn system_call_structure_de_version() {
+        let mut vars = vec![String::new(); 20];
+        let mut stack = vec!["bas".to_string()];
+        let call = |c: &str, stack: &mut Vec<String>, vars: &mut Vec<String>| {
+            stack.push(c.to_string());
+            let done = plugin_call_with("System.dll", "Call", stack, "fr", false, vars).unwrap();
+            for (i, v) in done.vars {
+                vars[i as usize] = v;
+            }
+        };
+        call("*(&i284)p.r0", &mut stack, &mut vars);
+        assert_ne!(vars[0], "0");
+        let ptr = vars[0].clone();
+        call(&format!("*{ptr}(i 284)"), &mut stack, &mut vars);
+        call("kernel32::GetVersionEx(pr0)i.r3", &mut stack, &mut vars);
+        call(
+            &format!("*{ptr}(i.s,i.r1,i.r2,i.r3,i.s,&t128.s,&i2.s,&i2,&i2,&i1.s,&i1)"),
+            &mut stack,
+            &mut vars,
+        );
+        assert_eq!((&*vars[1], &*vars[2], &*vars[3]), ("10", "0", "19045"));
+        assert_eq!(stack, vec!["bas", "1", "0", "", "2", "284"]);
+    }
+
     /// FileRead / FileReadUTF16LE / FileReadByte (journal relu par les
     /// installeurs de Mozilla).
     #[test]
@@ -2691,6 +3229,80 @@ mod tests {
             Some("122")
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// CopyFiles « $EXEDIR\core\* » « $INSTDIR » (Thunderbird) : tout le
+    /// contenu, sous-dossiers compris, est copié et noté pour la
+    /// désinstallation ; un dossier seul est copié avec son contenu.
+    #[test]
+    fn copyfiles_motif_et_dossiers() {
+        let root = std::env::temp_dir().join(format!("winlux-copyfiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let core = root.join("src").join("core");
+        std::fs::create_dir_all(core.join("defaults").join("pref")).unwrap();
+        std::fs::write(core.join("thunderbird.exe"), b"exe").unwrap();
+        std::fs::write(core.join("defaults").join("pref").join("p.js"), b"js").unwrap();
+        let win = |p: &Path| crate::paths::to_windows(p);
+        let dest = root.join("Program Files").join("Mozilla Thunderbird");
+        let mut inst = Installer::new(Kind::Nsis, super::super::Logger { quiet: true });
+
+        assert!(copy_files(
+            &mut inst,
+            &format!("{}\\*", win(&core)),
+            &win(&dest)
+        ));
+        assert_eq!(std::fs::read(dest.join("thunderbird.exe")).unwrap(), b"exe");
+        assert_eq!(
+            std::fs::read(dest.join("defaults/pref/p.js")).unwrap(),
+            b"js"
+        );
+        assert!(inst
+            .manifest
+            .files
+            .contains(&dest.join("defaults/pref/p.js")));
+        assert!(inst.manifest.dirs.contains(&dest.join("defaults")));
+
+        // FindFirst/FindNext (FileFunc.nsh ${Locate}, CopyFilesFromDir de Mozilla).
+        assert_eq!(
+            find_files(&format!("{}\\*", win(&core))),
+            vec![".", "..", "defaults", "thunderbird.exe"]
+        );
+        assert_eq!(
+            find_files(&format!("{}\\*.exe", win(&core))),
+            vec!["thunderbird.exe"]
+        );
+        assert!(find_files(&format!("{}\\*.dll", win(&core))).is_empty());
+        assert_eq!(find_files(&format!("{}\\*.*", win(&core))).len(), 4);
+
+        let copie = root.join("copie");
+        assert!(copy_files(&mut inst, &win(&core), &win(&copie)));
+        assert!(copie.join("defaults/pref/p.js").is_file());
+        assert!(!copy_files(
+            &mut inst,
+            &format!("{}\\*.dll", win(&core)),
+            &win(&dest)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn greffon_uac_sans_elevation() {
+        let mut stack = vec!["avant".to_string(), "0".to_string()];
+        let done = plugin_call("UAC.dll", "_", &mut stack, "fr", false).unwrap();
+        assert_eq!(stack, vec!["avant"]);
+        assert_eq!(
+            done.vars,
+            vec![
+                (0, "0".to_string()),
+                (1, "0".to_string()),
+                (2, "1".to_string()),
+                (3, "1".to_string())
+            ]
+        );
+        // Opération inconnue : pile laissée telle quelle.
+        let mut stack = vec!["5".to_string()];
+        assert!(plugin_call("UAC.dll", "_", &mut stack, "fr", false).is_none());
+        assert_eq!(stack, vec!["5"]);
     }
 
     #[test]

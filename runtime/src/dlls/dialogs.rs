@@ -74,6 +74,11 @@ struct Dialog {
     result: isize,
     ended: bool,
     focus: usize,
+    /// Cadre supposé autour de la zone client du modèle à la création
+    /// (AdjustWindowRectEx) ; celui du gestionnaire peut différer (#1149).
+    /// Aucun pour une fenêtre créée par CreateWindow, dont le programme a
+    /// donné le rectangle extérieur.
+    frame: Option<[i32; 4]>,
 }
 
 fn dialogs() -> &'static Mutex<HashMap<usize, Dialog>> {
@@ -83,6 +88,12 @@ fn dialogs() -> &'static Mutex<HashMap<usize, Dialog>> {
 
 pub(crate) fn is_dialog(hwnd: usize) -> bool {
     lock(dialogs()).contains_key(&hwnd)
+}
+
+/// Boîte créée d'après un modèle : le cadre supposé à sa création. Sa zone
+/// client est celle du modèle, à garder quand le vrai cadre est appris.
+pub(crate) fn assumed_frame(hwnd: usize) -> Option<[i32; 4]> {
+    lock(dialogs()).get(&hwnd).and_then(|d| d.frame)
 }
 
 // ---------- Lecture des modèles ----------
@@ -365,6 +376,7 @@ unsafe fn create_from_template(
     let base = base_units(font);
     let mut rect = du_rect(base, t.x, t.y, t.cx, t.cy);
     let child = t.style & WS_CHILD != 0 || t.style & DS_CONTROL != 0;
+    let mut assumed = [0i32; 4];
     if !child {
         // Le modèle donne la zone client : les contrôles y sont placés
         // depuis son coin (0, 0). Depuis #2984, le rectangle d'une fenêtre
@@ -376,6 +388,7 @@ unsafe fn create_from_template(
         let (w, h) = (rect.width(), rect.height());
         let mut outer = Rect::from_size(0, 0, w, h);
         user32::adjust_window_rect_ex(&mut outer, t.style, 0, t.ex_style);
+        assumed = [-outer.left, outer.right - w, -outer.top, outer.bottom - h];
         rect = Rect::from_size(rect.left, rect.top, outer.width(), outer.height());
         // Centrée sur la fenêtre propriétaire, ou sur l'écran.
         let around = if parent != 0 {
@@ -447,6 +460,7 @@ unsafe fn create_from_template(
             result: 0,
             ended: false,
             focus: 0,
+            frame: (!child).then_some(assumed),
         },
     );
     user32::set_window_long_ptr_w(hwnd, DWLP_DLGPROC, proc_addr as isize);
@@ -584,6 +598,7 @@ pub unsafe fn def_dlg_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize
                     result: 0,
                     ended: false,
                     focus: 0,
+                    frame: None,
                 },
             );
         }
@@ -945,6 +960,10 @@ unsafe fn mnemonic_activate(dlg: usize, ch: u32) -> bool {
 // ---------- Boucle modale ----------
 
 /// Fait tourner la boucle de messages tant que le dialogue n'est pas fermé.
+/// Sans affichage, durée pendant laquelle une boîte modale attend encore
+/// les minuteurs du thread avant d'être annulée.
+const HEADLESS_TIMER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 unsafe fn run_modal(dlg: usize, owner: usize) -> isize {
     let owner_enabled = owner != 0 && user32::is_window_enabled(owner) != 0;
     if owner_enabled {
@@ -952,6 +971,7 @@ unsafe fn run_modal(dlg: usize, owner: usize) -> isize {
     }
     user32::show_window(dlg, 5);
     let interactive = gui::backend_is_interactive();
+    let started = std::time::Instant::now();
     let mut msg: Msg = std::mem::zeroed();
     loop {
         let ended = lock(dialogs()).get(&dlg).is_none_or(|d| d.ended);
@@ -962,6 +982,17 @@ unsafe fn run_modal(dlg: usize, owner: usize) -> isize {
             // Sans affichage, personne ne fermera la boîte : une fois les
             // messages en attente traités, elle est annulée.
             if user32::peek_message_w(&mut msg, 0, 0, 0, 1) == 0 {
+                // Un minuteur du thread peut encore fermer la boîte (un
+                // programme ou un test qui valide la boîte tout seul) : on
+                // l'attend, dans la limite de HEADLESS_TIMER_WAIT (#1436).
+                if let Some(ms) = gui::next_timer_ms(0) {
+                    if started.elapsed() < HEADLESS_TIMER_WAIT {
+                        std::thread::sleep(
+                            std::time::Duration::from_millis(ms.clamp(1, 50) as u64),
+                        );
+                        continue;
+                    }
+                }
                 if let Some(d) = lock(dialogs()).get_mut(&dlg) {
                     d.ended = true;
                     d.result = IDCANCEL as isize;

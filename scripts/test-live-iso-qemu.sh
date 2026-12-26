@@ -83,7 +83,7 @@ set +e
 ) | timeout "$timeout_seconds" "$@" >"$log" 2>&1
 qemu_status=$?
 set -e
-echo "Durée QEMU ($mode) : $(( $(date +%s) - started )) s sur $timeout_seconds s"
+echo "Démarrage QEMU $mode ($accel) : $(( $(date +%s) - started )) s sur $timeout_seconds s de budget"
 
 if [ "$qemu_status" -ne 0 ]; then
     echo "QEMU a échoué (code $qemu_status), journal : $log" >&2
@@ -105,4 +105,5 @@ do
     fi
 done
 
+grep -a "WINLUX_LIVE_TERMINAL_TIME=" "$log" || true
 echo "ISO validée sous QEMU ($mode), journal : $log"

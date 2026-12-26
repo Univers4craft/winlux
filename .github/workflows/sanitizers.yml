@@ -1,0 +1,108 @@
+name: Memory checkers
+
+# AddressSanitizer and Miri over the code that reads untrusted input (PE
+# images, resources, installer detection) and over the robustness suite
+# (runtime/src/robustesse). They find out-of-bounds accesses and
+# use-after-free before they turn into crashes. Nightly, and on pull
+# requests that touch this code; never blocking for other pull requests.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+  pull_request:
+    branches: [master]
+    paths:
+      - "runtime/src/robustesse/**"
+      - "runtime/src/pe.rs"
+      - "runtime/src/loader.rs"
+      - "runtime/src/image_lock.rs"
+      - "runtime/src/dlls/resource.rs"
+      - "runtime/src/setup/**"
+      - ".github/workflows/sanitizers.yml"
+
+# One run at a time, and Miri only after AddressSanitizer: on the 302 both
+# jobs ran side by side in containers without memory limits and filled its
+# 10 GB of RAM and 2 GB of swap, until the machine had to be restarted
+# (25/12/2026, #1426). Two compile jobs each keep the peak lower too.
+concurrency:
+  group: memory-checkers
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 2
+
+jobs:
+  asan:
+    name: AddressSanitizer
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Install Rust nightly
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-asan-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-asan-
+
+      # --target keeps the sanitizer out of build scripts; -Zbuild-std
+      # instruments the standard library too. Each robustness case runs in
+      # a forked child: an ASan report there shows up as a failed case, with
+      # the report itself above it in the log. Leak detection is off: the
+      # runtime keeps process-lifetime allocations on purpose. Huge requests
+      # must return NULL as with glibc (the boundary-value tests ask for
+      # 4 GiB and more), and ASan must leave SIGSEGV to the runtime: guard
+      # pages and the isolation self-test expect a real signal. These options
+      # are the ones the first local pass ran with (19/12/2026, clean).
+      - name: Unit tests under AddressSanitizer
+        env:
+          RUSTFLAGS: -Zsanitizer=address
+          RUSTDOCFLAGS: -Zsanitizer=address
+          ASAN_OPTIONS: detect_leaks=0:allocator_may_return_null=1:handle_segv=0:detect_stack_use_after_return=0:print_summary=1
+        run: |
+          cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p winlux --bins -- \
+            --test-threads=1 robustesse pe:: loader:: dlls::resource setup:: conformite_codes_erreur \
+            process:: dlls::kernel32::
+
+  miri:
+    name: Miri
+    needs: asan
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Install Rust nightly with Miri
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri, rust-src
+
+      # Miri interprets the code and cannot run inline assembly, mmap at a
+      # fixed address or fork: only the pure parsers run under it, with a
+      # few corrupted images each (WINLUX_PE_CAS).
+      - name: Parsers under Miri
+        env:
+          WINLUX_PE_CAS: "6"
+          MIRIFLAGS: -Zmiri-disable-isolation
+        run: |
+          cargo +nightly miri setup
+          cargo +nightly miri test -p winlux --bins -- \
+            pe::tests robustesse::pe_abime::images_abimees_lecture_seule \
+            robustesse::pe_abime::le_corpus_est_reproductible \
+            dlls::resource::tests::find_resource_code_d_erreur_par_niveau

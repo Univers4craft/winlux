@@ -108,11 +108,11 @@ LOCAL_IPV4 = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "1
 LOCAL_IPV6 = ("::1", "fe80::/10", "fc00::/7", "ff00::/8")
 
 # Programmes du bureau lui-même : jamais bloqués, jamais comptés comme application.
-PROTECTED = {"xorg", "openbox", "picom", "xfce4-panel", "xfdesktop", "xfconfd", "xfsettingsd", "dbus-daemon",
+PROTECTED = {"xorg", "openbox", "picom", "winlux-taskbar", "winlux-desktop-shell", "winlux-desktop-", "xsettingsd", "dbus-daemon",
              "dbus-run-session", "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio", "python3", "python",
              "sh", "bash", "dash", "busybox", "env", "setpriv", "prlimit", "xscreensaver", "at-spi-bus-launcher",
              "at-spi2-registryd", "gvfsd", "polkit-agent-helper-1", "xdg-desktop-portal", "ibus-daemon",
-             "notify-send", "thunar"}
+             "notify-send"}
 # Applications PE du bureau Winlux (Explorateur, Boutique, Gestionnaire des
 # tâches, Bloc-notes PE…) : toutes tournent comme ce seul programme, lancé par
 # winlux-shell-app. Le bloquer fermait le bureau entier du compte (#2293).
@@ -2335,6 +2335,7 @@ class ParentalPanel:
     def __init__(self, host):
         import gi
         gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
         from gi.repository import GLib, Gtk
         self.Gtk, self.GLib, self.host = Gtk, GLib, host
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -2447,6 +2448,7 @@ class ParentalPanel:
         label.get_style_context().add_class("section")
         self.box.pack_start(label, False, False, 0)
         standard = [account for account in answer.get("accounts", []) if not account["admin"]]
+        self.titles = {}
         if not standard:
             box = self.card()
             self.line(box, _t("Aucun compte standard sur ce PC. Créez d’abord un compte pour l’enfant dans Comptes."),
@@ -2455,6 +2457,7 @@ class ParentalPanel:
             box = self.card()
             name = account["name"]
             title = f"{account['fullname']} ({name})" if account["fullname"] and account["fullname"] != name else name
+            self.titles[name] = title
             today = account.get("today") or {}
             if account["enabled"]:
                 used = duration(today.get("used", 0))
@@ -2494,6 +2497,12 @@ class ParentalPanel:
         back = self.button(_t("‹ Tous les comptes"), self.load_accounts, "parental-back")
         back.set_halign(Gtk.Align.START)
         self.box.pack_start(back, False, False, 0)
+        # Le compte réglé, en tête de page : sans lui, rien ne disait à qui
+        # s'appliquaient les limites quand plusieurs enfants sont surveillés (#890).
+        heading = self.Gtk.Label(label=getattr(self, "titles", {}).get(self.user, self.user), xalign=0)
+        heading.get_style_context().add_class("section")
+        heading.set_name("parental-account")
+        self.box.pack_start(heading, False, False, 0)
         self.message = self.text("", "error", name="parental-message")
         self.message.set_no_show_all(True)
         self.time_section(report.get("today") or {})

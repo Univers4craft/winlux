@@ -31,7 +31,7 @@ chmod 755 "$tiny/init" "$tiny/bin/busybox"
 chmod 644 "$tiny/reset-apply.sh"
 : >"$tiny/modules-to-load"
 for driver in loop isofs squashfs overlay ext4; do
-    modprobe -S "$kernel_release" --show-depends "$driver" >/dev/null 2>&1 || {
+    modprobe ${WINLUX_MODULES_ROOT:+-d "$WINLUX_MODULES_ROOT"} -S "$kernel_release" --show-depends "$driver" >/dev/null 2>&1 || {
         echo "pilote requis pour le démarrage absent : $driver ($kernel_release)" >&2
         exit 1
     }
@@ -74,13 +74,14 @@ fi
 for driver in virtio_pci virtio_blk virtio_scsi sr_mod sd_mod ata_piix ahci nvme vmd usb_storage uas xhci_pci xhci_hcd ehci_pci ehci_hcd uhci_hcd hid usbhid hid_generic mmc_core mmc_block sdhci sdhci_pci sdhci_acpi loop isofs squashfs overlay vfat ext4 $crypt_drivers; do
     # Pas de pipeline : l'échec de modprobe (pilote absent) est visible et la
     # boucle, lue depuis un fichier, s'exécute dans le shell courant (set -e).
-    if ! modprobe -S "$kernel_release" --show-depends "$driver" >"$work/depends" 2>"$work/depends.err"; then
+    if ! modprobe ${WINLUX_MODULES_ROOT:+-d "$WINLUX_MODULES_ROOT"} -S "$kernel_release" --show-depends "$driver" >"$work/depends" 2>"$work/depends.err"; then
         echo "pilote optionnel absent du noyau $kernel_release : $driver ($(tr '\n' ' ' <"$work/depends.err"))" >&2
         continue
     fi
     while read -r directive module rest; do
         test "$directive" = insmod || continue
-        relative=${module#/}
+        relative=${module#"${WINLUX_MODULES_ROOT:-}"}
+        relative=${relative#/}
         case "$relative" in *.zst|*.xz|*.gz) relative=${relative%.*} ;; esac
         if ! grep -Fxq "$relative" "$tiny/modules-to-load"; then
             mkdir -p "$tiny/$(dirname "$relative")"

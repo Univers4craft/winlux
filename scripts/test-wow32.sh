@@ -43,6 +43,8 @@
 # Foundation en x86 et en x64 (MFTEnum*, caméras, lecteur de source
 # synchrone et asynchrone sur un WAV). Sans ffprobe, seul le refus du
 # lecteur est vérifié : la lecture n'est alors pas jouée.
+# dwrite32.exe et dwrite64.exe (#198) : DirectWrite en x86 et en x64
+# (fabrique, collection système, polices, fichiers, flux, face).
 # d3d1132.exe et d3d1164.exe (#1090) : Direct3D 11 et DXGI en x86 et en x64,
 # sous Xvfb (contexte OpenGL).
 # d3d1032.exe et d3d1064.exe (#1090, étape 2) : Direct3D 10 et 10.1 sur
@@ -56,7 +58,7 @@ out=${WINLUX_MINGW_DIR:-$root/target/mingw}
 
 test -x "$runtime" || { echo "runtime absent ($runtime) : test sauté"; exit 0; }
 stale=0
-names="hello32 seh32 wow64 cxx32 gui32 jeux32 d3d1132 d3d1032 wasapi32 audioact32 xaudio32 mf32 mfread32"
+names="hello32 seh32 wow64 cxx32 gui32 jeux32 d3d1132 d3d1032 wasapi32 audioact32 xaudio32 mf32 mfread32 dwrite32"
 command -v i686-w64-mingw32-gcc >/dev/null 2>&1 && names="$names crt32 net32 thread32 load32 fiber32 com32 dlg32 tube32"
 for name in $names; do
     if ! test -f "$out/$name.exe" || test "$root/testc/wow32/$name.c" -nt "$out/$name.exe" \
@@ -299,6 +301,22 @@ for name in wasapi32 wasapi64; do
     fi
 done
 echo "wasapi32/wasapi64 : WASAPI en x86 et en x64 (énumération, PROPVARIANT chaîne et BLOB, IAudioClient, rendu, horloge, volumes flottants)"
+
+# DirectWrite : un programme x86 (moteur Chromium du lanceur Minecraft,
+# #198) recevait la fabrique refusée.
+for name in dwrite32 dwrite64; do
+    set +e
+    WINLUX_GUI=headless timeout 60 "$runtime" "$out/$name.exe" >"$work/dwrite.txt" 2>&1
+    status=$?
+    set -e
+    if test "$status" -ne 0 || ! grep -q 'DirectWrite : tout est correct' "$work/dwrite.txt" \
+        || grep -q 'non décrite pour les programmes 32 bits' "$work/dwrite.txt"; then
+        tail -20 "$work/dwrite.txt"
+        echo "$name.exe : code $status, vérification n° $status en échec" >&2
+        exit 1
+    fi
+done
+echo "dwrite32/dwrite64 : DirectWrite en x86 et en x64 (fabrique, collection système, familles, polices, chaînes, fichiers et chargeur local, flux, face, FLOAT par valeur)"
 
 # Activation audio (#2428) : ni ActivateAudioInterfaceAsync ni DllGetClassObject
 # n'avaient de passerelle COM pour un programme x86.

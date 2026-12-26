@@ -114,6 +114,7 @@ _TR = {
     "Échec": ("Failed", "Error", "Fehlgeschlagen"),
     "Restaurée à la main": ("Restored by hand", "Restaurada manualmente", "Manuell wiederhergestellt"),
     "Restaurée automatiquement": ("Restored automatically", "Restaurada automáticamente", "Automatisch wiederhergestellt"),
+    "Abandonnée, à refaire": ("Dropped, to be done again", "Descartada, hay que repetirla", "Verworfen, erneut nötig"),
     "depuis {version}": ("from {version}", "desde {version}", "von {version}"),
     "le bureau n’a pas démarré": ("the desktop did not start", "el escritorio no arrancó", "der Desktop startete nicht"),
     "Nouveautés": ("What’s new", "Novedades", "Neuerungen"),
@@ -142,6 +143,25 @@ def _t(text):
 
 
 RUN = Path(os.environ.get("WINLUX_RUN_DIR", "/run/winlux"))
+
+def private_state_dir(folder):
+    """Dossier d'état privé au compte (#3082), comme private_state de
+    winlux-open : chaque dossier manquant naît en 0700, et le dossier winlux
+    partagé par nos outils est ramené à 0700 s'il existait plus ouvert. Le
+    premier outil lancé ne le crée plus en 0755 pour tous les autres."""
+    folder = Path(folder)
+    missing, probe = [], folder
+    while not probe.exists() and probe != probe.parent:
+        missing.append(probe); probe = probe.parent
+    for directory in reversed(missing):
+        try: os.mkdir(directory, 0o700)
+        except FileExistsError: pass
+    for directory in (folder, *folder.parents):
+        if directory.name == "winlux":
+            if directory.stat().st_mode & 0o077: directory.chmod(0o700)
+            break
+    return folder
+
 STATE_DIR = Path(os.environ.get("WINLUX_UPDATE_STATE_DIR", "/var/lib/winlux"))
 PAUSE_WEEKS = (1, 2, 3, 4, 5)
 # Étapes affichées, dans l'ordre du moteur (download → point → apt → dpkg --verify → ready).
@@ -633,7 +653,8 @@ class UpdatePanel:
             self.label(_t("Aucune mise à jour enregistrée pour l’instant."), ("dim",), box)
             self.root.pack_start(box, False, False, 0)
         names = {"installed": ("Installée", "history-ok", "✔"), "failed": ("Échec", "history-error", "✖"),
-                 "restored": ("Restaurée à la main", "history-warn", "↺"), "auto-restored": ("Restaurée automatiquement", "history-warn", "↺")}
+                 "restored": ("Restaurée à la main", "history-warn", "↺"), "auto-restored": ("Restaurée automatiquement", "history-warn", "↺"),
+                 "stale": ("Abandonnée, à refaire", "history-warn", "↻")}
         for entry in entries:
             name, style, mark = names.get(entry["result"], (entry["result"], "dim", "•"))
             box = Gtk.Box(spacing=16)
@@ -805,7 +826,9 @@ def set_text(widget, text, button=False):
 def window_status(window):
     status = getattr(window, "status", None)
     if isinstance(status, dict) and status: return status
-    return keyvals(read(RUN / "control.txt"))
+    # Relevé du compte (#74), pas celui d'un autre compte connecté.
+    uid = os.getuid()
+    return keyvals(read(RUN / f"control-{uid}" / "control.txt" if uid else RUN / "control.txt"))
 
 
 def active_hours(state):
@@ -842,7 +865,7 @@ def notify(seen_file=None):
     key = f"{notice.get('kind')}:{notice.get('version')}"
     already = read(seen_file).strip() == key
     # Toujours réécrit : la session ne relance Python que si l'avis est plus récent.
-    seen_file.parent.mkdir(parents=True, exist_ok=True)
+    private_state_dir(seen_file.parent)
     seen_file.write_text(key + "\n")
     if message is None or already: return 0
     _, GLib, _, _ = _gtk()

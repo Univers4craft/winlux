@@ -27,9 +27,10 @@ PACKAGES += ["rsync", "openssh-client"]
 # correctifs du processeur dès le premier démarrage (winlux-drivers boot
 # construit /boot/winlux-microcode.cpio depuis ces paquets).
 PACKAGES += ["intel-microcode", "amd64-microcode"]
-PACKAGES += ["xfonts-base", "libarchive-tools", "squashfs-tools", "libfaad2", "libmpg123-0",
-             "libqt5core5t64", "libqt5gui5t64", "libqt5widgets5t64",
-             "libqt6core6t64", "libqt6gui6", "libqt6widgets6"]
+# Qt 5 et Qt 6 ne sont plus dans l'image (#1430) : aucun outil de Winlux ne
+# s'en sert (57 Mo). Une application de la Boutique qui en a besoin les tire,
+# et les programmes Windows apportent leur propre Qt.
+PACKAGES += ["xfonts-base", "libarchive-tools", "squashfs-tools", "libfaad2", "libmpg123-0"]
 # Tools the graphical installer runs from the live session.
 PACKAGES += ["parted", "dosfstools", "e2fsprogs", "cryptsetup-bin", "ntfs-3g", "kbd",
              "console-setup", "grub2-common", "grub-pc-bin", "grub-efi-amd64-bin", "grub-efi-ia32-bin", "efibootmgr",
@@ -44,16 +45,28 @@ LANGUAGE_PACKS = [f"language-pack{kind}-{lang}-base"
                   for lang in ("fr", "en", "es", "de") for kind in ("", "-gnome")]
 PACKAGES += LANGUAGE_PACKS
 DESKTOP_REQUIRED = ["apt", "dpkg", "bash", "busybox-static", "curl", "ca-certificates",
-    "python3", "python3-gi", "gir1.2-gtk-3.0", "openbox", "xfdesktop4", "xfce4-panel",
-    "xfce4-genmon-plugin", "xfconf", "xfce4-settings", "dbus-x11", "wmctrl", "xdotool",
+    "python3", "python3-gi", "gir1.2-gtk-3.0", "openbox",
+    "xsettingsd", "dbus-x11", "wmctrl", "xdotool", "gir1.2-wnck-3.0", "python3-xlib",
     "x11-utils", "x11-xserver-utils", "x11-xkb-utils", "xinput", "xserver-xorg-core",
-    "xserver-xorg-input-libinput", "xterm", "fonts-dejavu-core", "util-linux", "thunar",
+    "xserver-xorg-input-libinput", "xterm", "fonts-dejavu-core", "util-linux",
     "network-manager", "network-manager-gnome", "udisks2", "gvfs", "libfaad2", "libmpg123-0",
-    "libqt5core5t64", "libqt5gui5t64", "libqt5widgets5t64",
-    "libqt6core6t64", "libqt6gui6", "libqt6widgets6", "libasound2t64", "alsa-utils",
+    "libasound2t64", "alsa-utils",
     "libx11-6", "libxft2", "libcairo2", "polkitd", "rsync", "openssh-client", "espeak-ng", "ffmpeg",
     # AppImage : libfuse.so.2, aussi sur les systèmes déjà installés (#395).
-    "libfuse2t64", "winlux-kernel"] + LANGUAGE_PACKS
+    "libfuse2t64",
+    # Cartes à puce (#3486) : pcscd lancé par winlux-system-services.sh,
+    # aussi après une mise à jour (Forgejo #1414).
+    "pcscd", "libccid", "winlux-kernel"] + LANGUAGE_PACKS
+
+# XFCE n'est plus dans Winlux (#799) : winlux-desktop, essentiel et protégé,
+# entre en conflit avec ses programmes, si bien qu'APT ne peut jamais les
+# installer (ni à la main, ni par une dépendance, ni par full-upgrade). Les
+# bibliothèques ne sont pas visées : une application tierce peut en avoir
+# besoin, elles ne lancent rien.
+XFCE_CONFLICTS = ["xfce4-panel", "xfce4-genmon-plugin", "xfce4-whiskermenu-plugin", "xfdesktop4",
+                  "xfce4-settings", "xfconf", "xfwm4", "xfce4-session", "xfce4-appfinder",
+                  "xfce4-notifyd", "xfce4-power-manager", "thunar", "thunar-volman", "tumbler",
+                  "mousepad", "ristretto", "exo-utils"]
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
@@ -129,9 +142,6 @@ def main():
         + "localedef --no-archive -i fr_FR -f UTF-8 /usr/lib/locale/fr_FR.utf8\n"
           # Le menu de l'icône réseau est traduit dans chaque langue.
           "for l in fr es de; do test -s /usr/share/locale-langpack/$l/LC_MESSAGES/nm-applet.mo; done\n"
-          # Thunar (universe) garde ses traductions dans /usr/share/locale : une
-          # exclusion de .mo laisserait l'Explorateur natif en anglais.
-          "for l in fr es de; do test -s /usr/share/locale/$l/LC_MESSAGES/thunar.mo; done\n"
           "test -z \"$(find /usr/share/help-langpack -type f 2>/dev/null)\"\n"
           "dpkg --audit > /winlux-bootstrap/audit\ntest ! -s /winlux-bootstrap/audit\n"
           "apt-get check\nhello\napt-get purge -y hello\napt-get clean\n"

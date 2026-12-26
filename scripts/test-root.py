@@ -34,6 +34,18 @@ check(control(["volume-up"]) is None, "le son reste dans la session")
 check(control(["keyboard-fr;reboot"]) is None, "action composée refusée")
 check(control(["tz-Europe/Paris\nx"]) is None, "retour à la ligne refusé")
 check(control(["anything"]) is None, "action inconnue refusée")
+# Contrôle de compte d'utilisateur : ce qui est annoncé (#790).
+subject = lib["elevation_subject"]
+saved_app = os.environ.pop("WINLUX_ROOT_APP", None)
+check(subject("control", ["theme-dark"]) == ["--app", "Paramètres Winlux"], "Paramètres pour winlux-control")
+check(subject("exec", ["winlux-wifi", "connect", "x"]) == ["--app", "Paramètres Winlux"], "outil winlux-* = Paramètres")
+check(subject("exec", ["apt-get", "install", "-y", "--", "/tmp/a b.deb"])
+      == ["--command", "apt-get install -y -- '/tmp/a b.deb'"], "commande tapée montrée telle quelle")
+os.environ["WINLUX_ROOT_APP"] = "Store Winlux"
+check(subject("exec", ["apt-get", "install", "gimp"]) == ["--app", "Store Winlux"], "outil Winlux nommé")
+os.environ.pop("WINLUX_ROOT_APP")
+if saved_app is not None:
+    os.environ["WINLUX_ROOT_APP"] = saved_app
 check(control(["transfer-import-file", "/etc/shadow"]) is None, "transfert : action locale, jamais en root")
 journal_sh = (TOOL.parent / "winlux-journal.sh").read_text(encoding="utf-8")
 control_sh = (TOOL.parent / "winlux-control.sh").read_text(encoding="utf-8")

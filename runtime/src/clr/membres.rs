@@ -270,6 +270,10 @@ impl Interpreter {
         if id == 0 || id == actual || id == types::TYPE_OBJECT {
             return true;
         }
+        // Type tableau de la réflexion : tout objet tableau du moteur.
+        if actual == types::TYPE_ARRAY && types::with_types(|reg| reg.array_elem(id).is_some()) {
+            return true;
+        }
         let ak = self.kind_of_type(actual);
         match self.kind_of_type(id) {
             Kind::Ref => {
@@ -384,6 +388,7 @@ impl Interpreter {
             .map_or(0, |s| handle(asm, s.method))
     }
 
+    /// Type d'une propriété, vu par la réflexion.
     fn property_type(&self, asm: usize, prop: u32, owner: TypeId) -> TypeId {
         let a = self.assembly_at(asm);
         let blob = a.get_blob(a.get_property(prop).typ);
@@ -501,7 +506,7 @@ impl Interpreter {
 
     /// MethodBase.Invoke : arguments encadrés convertis selon la signature,
     /// paramètres `ref`/`out` recopiés dans le tableau, résultat encadré.
-    fn invoke_member(
+    pub(super) fn invoke_member(
         &mut self,
         asm: usize,
         row: u32,
@@ -918,6 +923,17 @@ impl Interpreter {
         if target == from || target == types::TYPE_OBJECT {
             return true;
         }
+        // Tableaux : covariance des tableaux de références (string[] vers
+        // object[]) ; le TYPE_ARRAY du moteur vaut pour tout tableau.
+        let (te, fe) = types::with_types(|reg| (reg.array_elem(target), reg.array_elem(from)));
+        if let Some(te) = te {
+            return match fe {
+                Some(fe) => {
+                    te == fe || (self.kind_of_type(fe) == Kind::Ref && self.assignable(te, fe))
+                }
+                None => from == types::TYPE_ARRAY,
+            };
+        }
         let mut t = from;
         while t != 0 {
             if t == target {
@@ -1057,6 +1073,17 @@ impl Interpreter {
                 let id = self.instantiate(def, targs);
                 self.type_object(id)
             }
+            // Type des éléments d'un type tableau, ou null (#733).
+            "ElementTableau" => {
+                let id = self.owner_arg(args, 0);
+                let elem = types::with_types(|reg| reg.array_elem(id));
+                self.type_or_null(elem)
+            }
+            // Type tableau `t[]` (Type.MakeArrayType).
+            "TypeTableau" => {
+                let id = self.owner_arg(args, 0);
+                self.type_object(types::with_types(|reg| reg.ensure_array(id)))
+            }
             "Assignable" => {
                 let target = self.owner_arg(args, 0);
                 let from = self.owner_arg(args, 1);
@@ -1186,7 +1213,8 @@ impl Interpreter {
             }
             "TypeChamp" => {
                 let (asm, row) = h();
-                let id = self.field_type(asm, row, self.owner_arg(args, 1));
+                let owner = self.owner_arg(args, 1);
+                let id = self.resolve_sig(asm, &self.field_sig(asm, row), &self.gen_of(owner));
                 self.type_object(id)
             }
             "Constante" => {

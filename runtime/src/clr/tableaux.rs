@@ -180,9 +180,14 @@ impl Interpreter {
         if ty == enumerator_type() {
             return self.array_enumerator_call(this, name);
         }
+        // Array.GetEnumerator() appelé directement (#733) : même énumérateur
+        // que celui de IEnumerable.
+        let direct = namespace == "System" && class == "Array" && name == "GetEnumerator";
         if ty != super::types::TYPE_ARRAY
-            || !(namespace == "System.Collections.Generic" || namespace == "System.Collections")
-            || !ARRAY_INTERFACES.contains(&class)
+            || !direct
+                && (!(namespace == "System.Collections.Generic"
+                    || namespace == "System.Collections")
+                    || !ARRAY_INTERFACES.contains(&class))
         {
             return None;
         }
@@ -403,7 +408,9 @@ impl Interpreter {
         let target_kind = self.kind_of_type(target);
         let elem = gc::array_elem_type(obj);
         if target_kind == Kind::Ref {
-            return elem == 0;
+            // Tableau de références ; un tableau rendu par le moteur peut
+            // porter son type (string[] de Directory.GetFiles).
+            return elem == 0 || self.kind_of_type(elem) == Kind::Ref;
         }
         if elem == 0 {
             return false;
