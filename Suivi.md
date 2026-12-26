@@ -262,6 +262,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Seat: devices held from a thread's own fd table, or by a process whose main thread exited, are found and their program stopped (#1453).
 - [x] Diagnostic du matériel : un appareil USB servi par une application (téléphone ou appareil photo MTP/PTP, lecteur de cartes à puce, imprimante IPP sur USB, lecteur d'empreintes, DFU) n'est plus « sans pilote » ni ne fait proposer les pilotes complets du noyau ; quand l'application manque (pcscd, fprintd…), la raison la nomme. Mesuré en VM v0.2.21 (téléphone MTP branché à chaud, lecteur CCID) ; `test-hardware-image.py` (#3477).
 - [x] In a virtual machine, winlux --display watch no longer undoes a game's temporary resolution (ChangeDisplaySettings) while its restore guard runs; checked in a VM, 1024x768 held for 8 s then restored (#1305)
 - [x] Lock screen never greets the web sandbox account (winlux-web) or the screensaver account: session_account() skips them, in the live session as on an installed system. Test: test-lock-compte-service.py (#1307)
