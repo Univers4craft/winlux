@@ -44,6 +44,10 @@ _LANG = _interface_lang()
 _COL = {"en": 0, "es": 1, "de": 2}
 # Texte français -> (anglais, espagnol, allemand). Jamais une langue de moins.
 _TR = {
+    "Pas assez d’espace disque : {needed} nécessaires, {free} libres. Libérez de l’espace (Corbeille, Téléchargements), puis réessayez. Rien n’a été changé sur ce PC.":
+        ("Not enough disk space: {needed} needed, {free} free. Free up some space (Recycle Bin, Downloads), then try again. Nothing was changed on this PC.",
+         "No hay suficiente espacio en disco: se necesitan {needed}, hay {free} libres. Libere espacio (Papelera, Descargas) y vuelva a intentarlo. No se cambió nada en este PC.",
+         "Nicht genug Speicherplatz: {needed} benötigt, {free} frei. Geben Sie Speicherplatz frei (Papierkorb, Downloads) und versuchen Sie es erneut. Auf diesem PC wurde nichts geändert."),
     "Winlux est à jour": ("Winlux is up to date", "Winlux está actualizado", "Winlux ist auf dem neuesten Stand"),
     "Recherchez les mises à jour": ("Check for updates", "Busque actualizaciones", "Nach Updates suchen"),
     "Aucune recherche pour l’instant": ("No check yet", "Todavía no se ha buscado", "Noch nicht gesucht"),
@@ -312,7 +316,26 @@ def notes_markup(text, limit=None):
     return "\n".join(lines).strip("\n")
 
 
-def situation(state, progress, busy, failed=None, now=None):
+SPACE_ERROR = re.compile(r"Espace insuffisant[^:\n]*: (\d+) (Mio|Kio) (?:requis|nécessaires), (\d+) (Mio|Kio) (?:disponibles|libres)")
+
+
+def space_shortage(log):
+    """(nécessaire, libre) en octets si le journal dit que le disque manque de place, sinon None."""
+    found = SPACE_ERROR.findall(log or "")
+    if not found:
+        return None
+    needed, unit_needed, free, unit_free = found[-1]
+    scale = {"Mio": 1 << 20, "Kio": 1 << 10}
+    return int(needed) * scale[unit_needed], int(free) * scale[unit_free]
+
+
+def update_log():
+    """Journal de la dernière action de mise à jour (celui du compte, sinon le partagé)."""
+    mine = RUN / f"control-{os.getuid()}" / "update.log"
+    return read(mine if mine.exists() else RUN / "update.log")
+
+
+def situation(state, progress, busy, failed=None, now=None, log=""):
     """L'état que montre la carte du haut : (genre, titre, sous-titre, bouton)."""
     now = time.time() if now is None else now
     installed = state.get("installed", "")
@@ -325,6 +348,16 @@ def situation(state, progress, busy, failed=None, now=None):
             return "running", _t("Retour à la version précédente…"), "", None
         return "running", _t("Installation de Winlux {version}").format(version=available or "?"), "", None
     if failed:
+        # Disque plein (#1357) : la cause, pas seulement l'étape.
+        shortage = space_shortage(log)
+        if shortage:
+            needed, free = shortage
+            return ("error", _t("La mise à jour a échoué"),
+                    _t("Pas assez d’espace disque : {needed} nécessaires, {free} libres. Libérez de l’espace "
+                       "(Corbeille, Téléchargements), puis réessayez. Rien n’a été changé sur ce PC.").format(
+                        needed=human_size(needed) or "?",
+                        free=human_size(free) if free >= 1 << 20 else "0 " + _t("Mo")),
+                    "retry")
         stage = _t(PHASE_NAMES.get(failed, "Installation"))
         return ("error", _t("La mise à jour a échoué"),
                 _t("Étape : {stage}. Rien n’a été changé sur ce PC si l’échec a eu lieu avant l’installation.").format(stage=stage),
@@ -732,7 +765,8 @@ class UpdatePanel:
         busy = status.get("update_busy") == "1" or running
         if busy and running and getattr(self.window, "active_action", None) == "update-check" and progress.get("phase") not in ("checking",):
             progress = dict(progress, phase="checking")
-        kind, title, subtitle, action = situation(state, progress, busy, self.failed_phase)
+        kind, title, subtitle, action = situation(state, progress, busy, self.failed_phase,
+                                                 log=update_log() if self.failed_phase else "")
         self.action = action
         if kind != self.kind:
             for child in self.icon_box.get_children(): child.destroy()
