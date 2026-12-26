@@ -136,8 +136,36 @@ const E_FAIL: i32 = 0x8000_4005u32 as i32;
 
 /// D3D_SHADER_MACRO[] terminé par un nom nul.
 unsafe fn read_defines(p: *const c_void) -> Vec<(String, String)> {
+    unsafe { read_defines_as(p, crate::wow32::active()) }
+}
+
+/// D3D_SHADER_MACRO : deux pointeurs, de 4 octets chacun pour un programme
+/// x86. Lu en paires de 8 octets, le tableau x86 donnait des pointeurs
+/// faits de deux noms collés, et le processus GPU 32 bits du moteur
+/// Chromium (ANGLE) plantait dans D3DCompile.
+unsafe fn read_defines_as(p: *const c_void, x86: bool) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if p.is_null() {
+        return out;
+    }
+    if x86 {
+        let mut m = p.cast::<[u32; 2]>();
+        for _ in 0..4096 {
+            let [name, def] = unsafe { m.read_unaligned() };
+            if name == 0 {
+                break;
+            }
+            let def = if def == 0 {
+                "1".to_string()
+            } else {
+                unsafe { crate::dlls::cstr(def as usize as *const u8) }
+            };
+            out.push((
+                unsafe { crate::dlls::cstr(name as usize as *const u8) },
+                def,
+            ));
+            m = unsafe { m.add(1) };
+        }
         return out;
     }
     let mut m = p.cast::<[*const u8; 2]>();
@@ -196,6 +224,15 @@ fn include_file(
         return std::fs::read(path)
             .ok()
             .map(|b| String::from_utf8_lossy(&b).into_owned());
+    }
+    if crate::wow32::active() {
+        // ID3DInclude d'un programme x86 : son code est x86 et n'a pas de
+        // mandataire ; l'inclusion est refusée plutôt qu'appelée en 64 bits.
+        crate::log_warn!(
+            "d3dcompiler",
+            "#include « {name} » : gestionnaire d'inclusion x86 non pris en charge"
+        );
+        return None;
     }
     unsafe {
         let vt = *(include as *const *const usize);
@@ -551,6 +588,31 @@ pub fn exports() -> crate::dlls::Exports {
 
 #[cfg(test)]
 mod tests {
+    /// D3D_SHADER_MACRO d'un programme x86 : paires de pointeurs de 4 octets.
+    #[test]
+    fn macros_x86_lues_sur_4_octets() {
+        let names: [&[u8]; 3] = [b"A\0", b"B\0", b"7\0"];
+        let low = |b: &[u8]| {
+            let p = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    4096,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_32BIT,
+                    -1,
+                    0,
+                )
+            } as usize;
+            assert!(p != libc::MAP_FAILED as usize && p < 1 << 32);
+            unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), p as *mut u8, b.len()) };
+            p as u32
+        };
+        let (a, b, seven) = (low(names[0]), low(names[1]), low(names[2]));
+        let table: [u32; 6] = [a, seven, b, 0, 0, 0];
+        let defs = unsafe { super::read_defines_as(table.as_ptr().cast(), true) };
+        assert_eq!(defs, [("A".into(), "7".into()), ("B".into(), "1".into())]);
+    }
+
     use super::*;
 
     #[test]

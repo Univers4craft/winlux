@@ -223,6 +223,32 @@ pub unsafe extern "win64" fn get_volume_path_name_w(
     1
 }
 
+/// GetVolumePathNameA : même réponse que la version W (#1059, Rufus).
+pub unsafe extern "win64" fn get_volume_path_name_a(
+    path: *const u8,
+    out: *mut u8,
+    len: u32,
+) -> i32 {
+    if path.is_null() {
+        set_last_error(87);
+        return 0;
+    }
+    let wide: Vec<u16> = cstr(path).encode_utf16().chain(Some(0)).collect();
+    let mut root = [0u16; 8];
+    if get_volume_path_name_w(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) == 0 {
+        return 0;
+    }
+    let n = root.iter().position(|&c| c == 0).unwrap_or(0);
+    if out.is_null() || (len as usize) <= n {
+        set_last_error(206);
+        return 0;
+    }
+    for (i, c) in root[..=n].iter().enumerate() {
+        *out.add(i) = *c as u8;
+    }
+    1
+}
+
 /// Nom de volume `\\?\Volume{GUID}\` de la racine d'un lecteur : GUID
 /// stable, tiré de la lettre et du périphérique Linux qui porte le lecteur.
 fn volume_name_for_root(root: &str) -> Result<String, u32> {
@@ -1165,6 +1191,11 @@ pub unsafe extern "win64" fn enum_display_settings_ex_w(
 }
 
 /// EnumDisplayDevicesW : un seul adaptateur, « \\.\DISPLAY1 », actif et principal.
+/// Taille complète de DISPLAY_DEVICEW, et taille minimale acceptée
+/// (jusqu'à StateFlags compris).
+const DISPLAY_DEVICE_SIZE: usize = 840;
+const DISPLAY_DEVICE_MIN: usize = 328;
+
 pub unsafe extern "win64" fn enum_display_devices_w(
     device: *const u16,
     index: u32,
@@ -1175,11 +1206,21 @@ pub unsafe extern "win64" fn enum_display_devices_w(
         return 0;
     }
     // DISPLAY_DEVICEW : cb, DeviceName[32], DeviceString[128], StateFlags,
-    // DeviceID[128], DeviceKey[128] (840 octets).
-    std::ptr::write_bytes(out.add(4), 0, 836);
+    // DeviceID[128], DeviceKey[128] (840 octets). Learn : l'appelant met
+    // dans `cb` la taille de sa structure ; rien n'est écrit au-delà. Une
+    // structure qui n'atteint pas StateFlags est refusée.
+    let cb = (std::ptr::read_unaligned(out as *const u32) as usize).min(DISPLAY_DEVICE_SIZE);
+    if cb < DISPLAY_DEVICE_MIN {
+        return 0;
+    }
+    std::ptr::write_bytes(out.add(4), 0, cb - 4);
     let put = |off: usize, s: &str| {
-        for (i, c) in s.encode_utf16().take(127).enumerate() {
-            std::ptr::write_unaligned(out.add(off + i * 2) as *mut u16, c);
+        // Champs de 32 ou 128 caractères, zéro final gardé.
+        let cap = if off == 4 { 31 } else { 127 };
+        for (i, c) in s.encode_utf16().take(cap).enumerate() {
+            if off + i * 2 + 2 <= cb {
+                std::ptr::write_unaligned(out.add(off + i * 2) as *mut u16, c);
+            }
         }
     };
     if device.is_null() {
@@ -1955,16 +1996,21 @@ pub unsafe extern "win64" fn get_current_process_explicit_app_user_model_id(
 // ── winmm ───────────────────────────────────────────────────────────────
 
 /// timeBeginPeriod / timeEndPeriod : les minuteurs Linux ont déjà la
-/// milliseconde ; la demande est acceptée (TIMERR_NOERROR).
+/// milliseconde ; la demande est acceptée (TIMERR_NOERROR) et règle le
+/// rythme des horloges de la page KUSER_SHARED_DATA (`kuser`).
 pub extern "win64" fn time_begin_period(period: u32) -> u32 {
     if period == 0 {
-        97 // TIMERR_NOCANDO
-    } else {
-        0
+        return 97; // TIMERR_NOCANDO
     }
+    super::kuser::demande_resolution(period, true);
+    0
 }
 pub extern "win64" fn time_end_period(period: u32) -> u32 {
-    time_begin_period(period)
+    if period == 0 {
+        return 97;
+    }
+    super::kuser::demande_resolution(period, false);
+    0
 }
 
 // ── Runtime Visual C++ (vcruntime140 → ucrtbase) ───────────────────────
@@ -2084,6 +2130,7 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "GetLogicalDriveStringsA" => fn get_logical_drive_strings_a,
         "GetLogicalDriveStringsW" => fn get_logical_drive_strings_w,
         "GetVolumePathNameW" => fn get_volume_path_name_w,
+        "GetVolumePathNameA" => fn get_volume_path_name_a,
         "GetVolumeNameForVolumeMountPointW" => fn get_volume_name_for_volume_mount_point_w,
         "GetVolumeNameForVolumeMountPointA" => fn get_volume_name_for_volume_mount_point_a,
         "QueryFullProcessImageNameA" => fn query_full_process_image_name_a,
@@ -2232,7 +2279,12 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!(got, Ok(crate::paths::to_windows(&exe)));
-        if unsafe { libc::getuid() } != 0 {
+        // Le processus 1 d'un autre compte est illisible. Dans un conteneur
+        // (Docker, runner Forgejo), il appartient souvent au même compte.
+        use std::os::unix::fs::MetadataExt;
+        let pid1_a_nous =
+            std::fs::metadata("/proc/1").map(|m| m.uid()).ok() == Some(unsafe { libc::getuid() });
+        if unsafe { libc::getuid() } != 0 && !pid1_a_nous {
             assert_eq!(super::foreign_image_path(1), Err(5));
         }
     }
@@ -2443,5 +2495,47 @@ mod tests {
             unsafe { update_layered_window_indirect(0xDEAD_0000, std::ptr::null()) },
             0
         );
+    }
+}
+
+#[cfg(test)]
+mod enum_display_devices_tests {
+    use super::*;
+
+    /// #393 : une structure plus courte que DISPLAY_DEVICEW n'est remplie
+    /// que jusqu'à `cb`.
+    #[test]
+    fn rien_au_dela_de_cb() {
+        let mut buf = [0xEEu8; 900];
+        buf[..4].copy_from_slice(&424u32.to_le_bytes());
+        unsafe {
+            assert_eq!(
+                enum_display_devices_w(std::ptr::null(), 0, buf.as_mut_ptr(), 0),
+                1
+            );
+        }
+        assert!(buf[424..].iter().all(|&b| b == 0xEE), "écrit au-delà de cb");
+        assert_eq!(u16::from_le_bytes([buf[4], buf[5]]), b'\\' as u16);
+        assert_eq!(u32::from_le_bytes(buf[324..328].try_into().unwrap()), 0x5);
+        // Trop courte pour StateFlags : refusée, rien d'écrit.
+        let mut petit = [0xEEu8; 100];
+        petit[..4].copy_from_slice(&100u32.to_le_bytes());
+        unsafe {
+            assert_eq!(
+                enum_display_devices_w(std::ptr::null(), 0, petit.as_mut_ptr(), 0),
+                0
+            );
+        }
+        assert!(petit[4..].iter().all(|&b| b == 0xEE));
+        // Structure complète : 840 octets, pas un de plus.
+        let mut plein = [0xEEu8; 900];
+        plein[..4].copy_from_slice(&840u32.to_le_bytes());
+        unsafe {
+            assert_eq!(
+                enum_display_devices_w(std::ptr::null(), 0, plein.as_mut_ptr(), 0),
+                1
+            );
+        }
+        assert!(plein[840..].iter().all(|&b| b == 0xEE));
     }
 }

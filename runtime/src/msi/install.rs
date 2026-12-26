@@ -756,8 +756,10 @@ fn uninstall_key(code: &str) -> String {
 
 /// Code produit, nom et version d'un paquet.
 pub fn package_info(msi: &Path) -> Result<(String, String, String), i32> {
-    let data = std::fs::read(msi).map_err(|_| ERROR_INSTALL_PACKAGE_OPEN_FAILED)?;
-    let db = Database::parse(&data).map_err(|_| ERROR_INSTALL_PACKAGE_INVALID)?;
+    if !msi.is_file() {
+        return Err(ERROR_INSTALL_PACKAGE_OPEN_FAILED);
+    }
+    let db = Database::open_tables(msi).map_err(|_| ERROR_INSTALL_PACKAGE_INVALID)?;
     let get = |p: &str| clean(&db.property(p).unwrap_or_default());
     Ok((
         get("ProductCode"),
@@ -768,8 +770,10 @@ pub fn package_info(msi: &Path) -> Result<(String, String, String), i32> {
 
 /// Nom, version et éditeur d'un paquet (assistant d'installation).
 pub fn package_summary(msi: &Path) -> Result<(String, String, String), i32> {
-    let data = std::fs::read(msi).map_err(|_| ERROR_INSTALL_PACKAGE_OPEN_FAILED)?;
-    let db = Database::parse(&data).map_err(|_| ERROR_INSTALL_PACKAGE_INVALID)?;
+    if !msi.is_file() {
+        return Err(ERROR_INSTALL_PACKAGE_OPEN_FAILED);
+    }
+    let db = Database::open_tables(msi).map_err(|_| ERROR_INSTALL_PACKAGE_INVALID)?;
     let get = |p: &str| clean(&db.property(p).unwrap_or_default());
     Ok((
         get("ProductName"),
@@ -783,8 +787,7 @@ pub fn package_summary(msi: &Path) -> Result<(String, String, String), i32> {
 /// « Eula »…) ou à un contrôle qui règle une propriété d'acceptation
 /// (`LicenseAccepted`, `AgreeToLicense`, `ACCEPTEULA`…).
 pub fn license_text(msi: &Path) -> Option<String> {
-    let data = std::fs::read(msi).ok()?;
-    let db = Database::parse(&data).ok()?;
+    let db = Database::open_tables(msi).ok()?;
     let looks_like = |s: &str| {
         let s = s.to_ascii_lowercase();
         s.contains("licen") || s.contains("eula") || s.contains("agree")
@@ -824,18 +827,14 @@ pub fn license_text(msi: &Path) -> Option<String> {
 /// Valeur de la propriété ALLUSERS du paquet (vide si absente), pour le
 /// niveau d'élévation demandé (#2180).
 pub fn allusers(msi: &Path) -> Option<String> {
-    let data = std::fs::read(msi).ok()?;
-    let db = Database::parse(&data).ok()?;
+    let db = Database::open_tables(msi).ok()?;
     Some(db.property("ALLUSERS").unwrap_or_default())
 }
 
 /// Noms longs des fichiers que pose un paquet (table File), pour la
 /// détection des anti-triche noyau (#1720). Vide si le paquet est illisible.
 pub fn file_names(msi: &Path) -> Vec<String> {
-    let Ok(data) = std::fs::read(msi) else {
-        return Vec::new();
-    };
-    let Ok(db) = Database::parse(&data) else {
+    let Ok(db) = Database::open_tables(msi) else {
         return Vec::new();
     };
     db.rows("File")
@@ -856,14 +855,13 @@ fn ensure_installer_dir() {
 
 pub fn install(msi: &Path, opts: &Options, log: &mut Logger) -> i32 {
     ensure_installer_dir();
-    let data = match std::fs::read(msi) {
-        Ok(d) => d,
-        Err(e) => {
-            log.log(&format!("Impossible d'ouvrir {} : {e}", msi.display()));
-            return ERROR_INSTALL_PACKAGE_OPEN_FAILED;
-        }
-    };
-    let db = match Database::parse(&data) {
+    if let Err(e) = std::fs::File::open(msi) {
+        log.log(&format!("Impossible d'ouvrir {} : {e}", msi.display()));
+        return ERROR_INSTALL_PACKAGE_OPEN_FAILED;
+    }
+    // Tables et petits flux seulement : les cabinets intégrés sont lus un
+    // par un au moment de l'extraction (#178).
+    let db = match Database::open_tables(msi) {
         Ok(db) => db,
         Err(e) => {
             log.log(&format!("{} : {e}", msi.display()));
@@ -1046,41 +1044,44 @@ fn install_db(db: &Database, msi: &Path, opts: &Options, log: &mut Logger) -> Re
     let mut cabs: Vec<&String> = by_cab.keys().collect();
     cabs.sort();
     for cab in cabs {
-        let external;
-        let bytes: &[u8] = if let Some(stream) = cab.strip_prefix('#') {
-            db.streams
-                .get(stream)
-                .ok_or_else(|| format!("cabinet intégré {stream} absent"))?
+        // Le cabinet est lu à part, un seul à la fois : la base ouverte par
+        // `open_tables` laisse sur le disque les gros flux (LibreOffice :
+        // 356 Mo), et `extract_owned` le décompresse sans autre copie (#178).
+        let bytes: Vec<u8> = if let Some(stream) = cab.strip_prefix('#') {
+            match db.streams.get(stream) {
+                Some(b) => b.clone(),
+                None => super::cfb::Compound::open(msi, &|name, _| name == stream)?
+                    .streams
+                    .remove(stream)
+                    .ok_or_else(|| format!("cabinet intégré {stream} absent"))?,
+            }
         } else {
             let path = find_insensitive(&msi_dir, cab)
                 .ok_or_else(|| format!("cabinet {cab} introuvable à côté du paquet"))?;
-            external = std::fs::read(&path).map_err(|e| format!("{cab} : {e}"))?;
-            &external
+            std::fs::read(&path).map_err(|e| format!("{cab} : {e}"))?
         };
-        let cabinet = Cabinet::parse(bytes)?;
         let keys: HashSet<&String> = by_cab[cab].iter().collect();
         let mut error = None;
-        cabinet
-            .extract(&mut |name, data| {
-                if !keys.contains(&name.to_string()) {
-                    return Ok(());
-                }
-                let w = &wanted[name];
-                if let Some(parent) = w.dest.parent() {
-                    mkdirs(parent, &mut manifest.dirs).map_err(|e| e.to_string())?;
-                }
-                if let Err(e) = std::fs::write(&w.dest, data) {
-                    error = Some(format!("{} : {e}", w.dest.display()));
-                    return Err(e.to_string());
-                }
-                manifest.files.push(w.dest.clone());
-                done += 1;
-                if done.is_multiple_of(25) || done == total {
-                    log.log(&format!("Progression {}%", done * 100 / total));
-                }
-                Ok(())
-            })
-            .map_err(|e| error.take().unwrap_or(e))?;
+        Cabinet::extract_owned(bytes, &mut |name, data| {
+            if !keys.contains(&name.to_string()) {
+                return Ok(());
+            }
+            let w = &wanted[name];
+            if let Some(parent) = w.dest.parent() {
+                mkdirs(parent, &mut manifest.dirs).map_err(|e| e.to_string())?;
+            }
+            if let Err(e) = std::fs::write(&w.dest, data) {
+                error = Some(format!("{} : {e}", w.dest.display()));
+                return Err(e.to_string());
+            }
+            manifest.files.push(w.dest.clone());
+            done += 1;
+            if done.is_multiple_of(25) || done == total {
+                log.log(&format!("Progression {}%", done * 100 / total));
+            }
+            Ok(())
+        })
+        .map_err(|e| error.take().unwrap_or(e))?;
     }
     for w in wanted.values().filter(|w| !w.compressed) {
         let src = w
