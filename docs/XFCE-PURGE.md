@@ -40,8 +40,11 @@ v0.2.21 that match `XFCE_REMOVABLE` in `winlux-update-apt.py`):
    v0.2.22 and earlier installs the package with `dpkg --install`, which
    refuses a package that conflicts with an installed one, so systems
    installed with XFCE could not update (#1443). Their XFCE programs stay
-   installed after that update, unused: the native session starts none of
-   them (their autostart entries are `OnlyShowIn=XFCE`).
+   installed after that update, unused (the native session starts none of
+   them), and the pin would keep them from security updates: at each boot
+   while some are left, the init runs `/usr/share/winlux/purge-xfce`
+   (`scripts/winlux-purge-xfce.sh`) in the background, which purges them
+   once `apt-get -s purge` shows that nothing but XFCE packages would go.
 3. Settings without xfconf:
    - wallpaper: `~/.config/winlux/wallpaper.json` (`{"default": path,
      "outputs": {output: path}}`), written by Personalisation, read by the

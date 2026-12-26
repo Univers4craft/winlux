@@ -129,6 +129,44 @@ def updater_checks():
         updater.subprocess.check_output = real
 
 
+def purge_leftovers():
+    """XFCE programs left by the update of a system installed with XFCE (#1443):
+    purged by /usr/share/winlux/purge-xfce, only when APT removes XFCE alone."""
+    script = ROOT / "scripts/winlux-purge-xfce.sh"
+    stager = runpy.run_path(str(ROOT / "scripts/stage-apt-root.py"), run_name="no_xfce_test")
+    base = runpy.run_path(str(ROOT / "scripts/prepare-apt-base.py"))
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        pin = tmp / "pin"
+        pin.write_text(stager["xfce_pin"](base["XFCE_BLOCKED"]))
+        (tmp / "bin").mkdir()
+        (tmp / "bin/dpkg-query").write_text('#!/bin/sh\nprintf "%s" "$FAKE_DPKG"\n')
+        (tmp / "bin/apt-get").write_text('#!/bin/sh\necho "$*" >> "$FAKE_LOG"\n'
+                                         'case "$*" in -s*) printf "%s" "$FAKE_PLAN" ;; esac\n')
+        for tool in ("dpkg-query", "apt-get"):
+            (tmp / "bin" / tool).chmod(0o755)
+        cases = (
+            ("nothing installed", "", "", False),
+            ("XFCE alone", "thunar installed\nxfce4-panel installed\nmousepad config-files\n",
+             "Purg thunar [4.20]\nPurg xfce4-panel [4.20]\nPurg libxfce4ui-2-0 [4.20]\n", True),
+            ("another package would go", "thunar installed\n", "Purg thunar [4.20]\nPurg gvfs [1.5]\n", False),
+        )
+        for label, dpkg, plan, purged in cases:
+            log = tmp / "log"
+            log.write_text("")
+            env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", WINLUX_XFCE_PIN=str(pin),
+                       FAKE_DPKG=dpkg, FAKE_PLAN=plan, FAKE_LOG=str(log))
+            subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True)
+            calls = log.read_text().splitlines()
+            real = [call for call in calls if call.startswith("purge -y")]
+            check(bool(real) == purged and (not purged or real == ["purge -y thunar xfce4-panel"]),
+                  f"leftover XFCE purge: {label}", calls)
+    init = (ROOT / "scripts/build-live-iso.sh").read_text()
+    components = (ROOT / "scripts/stage-desktop-components.sh").read_text()
+    check("$low /usr/share/winlux/purge-xfce" in init and '"$stage/usr/share/winlux/purge-xfce"' in components,
+          "leftover XFCE purge: shipped in winlux-desktop and started by the init")
+
+
 def staged(root):
     status = Path(root, "var/lib/dpkg/status")
     package, installed = None, []
@@ -178,6 +216,7 @@ def main(argv):
     else:
         image_lists()
         updater_checks()
+        purge_leftovers()
         if "--stage" in argv:
             staged(argv[argv.index("--stage") + 1])
     if failures:
