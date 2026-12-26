@@ -1089,7 +1089,13 @@ pub fn watch(root: &Path) -> i32 {
     let mut screens: Option<Vec<rescue::Rect>> = None;
     loop {
         let sig = hardware_signature(root);
-        if sig != last || ticks == 0 || virtual_machine && ticks.is_multiple_of(2) {
+        // Un jeu a changé la définition pour un temps (ChangeDisplaySettings) :
+        // en VM, la resynchronisation périodique la défaisait en une seconde
+        // (#1305). Seul un vrai branchement d'écran fait alors resynchroniser.
+        let periodic = virtual_machine
+            && ticks.is_multiple_of(2)
+            && !crate::dlls::displaymode::temporary_mode_active();
+        if sig != last || ticks == 0 || periodic {
             let probe = sig != last || ticks.is_multiple_of(VM_PROBE);
             let result = sync_with(root, probe);
             if sig != last || matches!(result, Ok(true)) || screens.is_none() {
