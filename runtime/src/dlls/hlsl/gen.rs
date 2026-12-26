@@ -2935,6 +2935,20 @@ impl<'p> Gen<'p> {
                     sv = 7;
                     ("gl_PrimitiveID".into(), Ty::Scalar(Base::Int))
                 }
+                // Entrées par primitive d'un geometry shader : jamais des
+                // varyings, qui y sont des tableaux par sommet (#745).
+                (Stage::Geometry, "SV_PRIMITIVEID") => {
+                    sv = 7;
+                    ("gl_PrimitiveIDIn".into(), Ty::Scalar(Base::Int))
+                }
+                (Stage::Geometry, "SV_GSINSTANCEID") => {
+                    ("gl_InvocationID".into(), Ty::Scalar(Base::Int))
+                }
+                (Stage::Geometry, other) => {
+                    return Err(format!(
+                        "entrée « {other} » d'un geometry shader hors des sommets inconnue"
+                    ));
+                }
                 (Stage::Pixel, "SV_SAMPLEINDEX") => {
                     sv = 10;
                     ("gl_SampleID".into(), Ty::Scalar(Base::Int))

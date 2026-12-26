@@ -76,6 +76,7 @@ _TR = {
     "Reprise automatique le {date}.": ("They resume automatically on {date}.", "Se reanudan automáticamente el {date}.", "Sie werden am {date} automatisch fortgesetzt."),
     "Winlux {version} attend.": ("Winlux {version} is waiting.", "Winlux {version} está en espera.", "Winlux {version} wartet."),
     "Reprendre les mises à jour": ("Resume updates", "Reanudar actualizaciones", "Updates fortsetzen"),
+    "Winlux {failed} a été retiré à votre demande. Il ne s’installera plus tout seul.": ("Winlux {failed} was removed at your request. It will not install itself again.", "Winlux {failed} se retiró a petición suya. No volverá a instalarse solo.", "Winlux {failed} wurde auf Ihren Wunsch entfernt. Es wird nicht mehr automatisch installiert."),
     "Winlux {failed} a été retiré : le bureau n’a pas démarré. Il ne s’installera plus tout seul.": ("Winlux {failed} was removed: the desktop did not start. It will not install itself again.", "Winlux {failed} se retiró: el escritorio no arrancó. No volverá a instalarse solo.", "Winlux {failed} wurde entfernt: Der Desktop startete nicht. Es wird nicht mehr automatisch installiert."),
     "Nouveautés de la version {version}": ("What’s new in version {version}", "Novedades de la versión {version}", "Neu in Version {version}"),
     "Nouveautés de votre version ({version})": ("What’s new in your version ({version})", "Novedades de su versión ({version})", "Neu in Ihrer Version ({version})"),
@@ -113,6 +114,7 @@ _TR = {
     "Échec": ("Failed", "Error", "Fehlgeschlagen"),
     "Restaurée à la main": ("Restored by hand", "Restaurada manualmente", "Manuell wiederhergestellt"),
     "Restaurée automatiquement": ("Restored automatically", "Restaurada automáticamente", "Automatisch wiederhergestellt"),
+    "Abandonnée, à refaire": ("Dropped, to be done again", "Descartada, hay que repetirla", "Verworfen, erneut nötig"),
     "depuis {version}": ("from {version}", "desde {version}", "von {version}"),
     "le bureau n’a pas démarré": ("the desktop did not start", "el escritorio no arrancó", "der Desktop startete nicht"),
     "Nouveautés": ("What’s new", "Novedades", "Neuerungen"),
@@ -141,6 +143,25 @@ def _t(text):
 
 
 RUN = Path(os.environ.get("WINLUX_RUN_DIR", "/run/winlux"))
+
+def private_state_dir(folder):
+    """Dossier d'état privé au compte (#3082), comme private_state de
+    winlux-open : chaque dossier manquant naît en 0700, et le dossier winlux
+    partagé par nos outils est ramené à 0700 s'il existait plus ouvert. Le
+    premier outil lancé ne le crée plus en 0755 pour tous les autres."""
+    folder = Path(folder)
+    missing, probe = [], folder
+    while not probe.exists() and probe != probe.parent:
+        missing.append(probe); probe = probe.parent
+    for directory in reversed(missing):
+        try: os.mkdir(directory, 0o700)
+        except FileExistsError: pass
+    for directory in (folder, *folder.parents):
+        if directory.name == "winlux":
+            if directory.stat().st_mode & 0o077: directory.chmod(0o700)
+            break
+    return folder
+
 STATE_DIR = Path(os.environ.get("WINLUX_UPDATE_STATE_DIR", "/var/lib/winlux"))
 PAUSE_WEEKS = (1, 2, 3, 4, 5)
 # Étapes affichées, dans l'ordre du moteur (download → point → apt → dpkg --verify → ready).
@@ -632,7 +653,8 @@ class UpdatePanel:
             self.label(_t("Aucune mise à jour enregistrée pour l’instant."), ("dim",), box)
             self.root.pack_start(box, False, False, 0)
         names = {"installed": ("Installée", "history-ok", "✔"), "failed": ("Échec", "history-error", "✖"),
-                 "restored": ("Restaurée à la main", "history-warn", "↺"), "auto-restored": ("Restaurée automatiquement", "history-warn", "↺")}
+                 "restored": ("Restaurée à la main", "history-warn", "↺"), "auto-restored": ("Restaurée automatiquement", "history-warn", "↺"),
+                 "stale": ("Abandonnée, à refaire", "history-warn", "↻")}
         for entry in entries:
             name, style, mark = names.get(entry["result"], (entry["result"], "dim", "•"))
             box = Gtk.Box(spacing=16)
@@ -746,6 +768,9 @@ class UpdatePanel:
         # Avis sous la carte
         note = ""
         if kind == "running": note = _t("Vous pouvez continuer à travailler. L’écran reste allumé jusqu’à la fin.")
+        elif state.get("rolled_failed") and state.get("rolled_reason") == "manual" and kind in ("uptodate", "never", "available"):
+            # Retour demandé par la personne : pas un échec du bureau.
+            note = _t("Winlux {failed} a été retiré à votre demande. Il ne s’installera plus tout seul.").format(failed=state["rolled_failed"])
         elif state.get("rolled_failed") and kind in ("uptodate", "never", "available"):
             note = _t("Winlux {failed} a été retiré : le bureau n’a pas démarré. Il ne s’installera plus tout seul.").format(failed=state["rolled_failed"])
         set_text(self.note, note)
@@ -801,7 +826,9 @@ def set_text(widget, text, button=False):
 def window_status(window):
     status = getattr(window, "status", None)
     if isinstance(status, dict) and status: return status
-    return keyvals(read(RUN / "control.txt"))
+    # Relevé du compte (#74), pas celui d'un autre compte connecté.
+    uid = os.getuid()
+    return keyvals(read(RUN / f"control-{uid}" / "control.txt" if uid else RUN / "control.txt"))
 
 
 def active_hours(state):
@@ -838,7 +865,7 @@ def notify(seen_file=None):
     key = f"{notice.get('kind')}:{notice.get('version')}"
     already = read(seen_file).strip() == key
     # Toujours réécrit : la session ne relance Python que si l'avis est plus récent.
-    seen_file.parent.mkdir(parents=True, exist_ok=True)
+    private_state_dir(seen_file.parent)
     seen_file.write_text(key + "\n")
     if message is None or already: return 0
     _, GLib, _, _ = _gtk()

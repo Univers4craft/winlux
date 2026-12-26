@@ -106,7 +106,13 @@ impl PageMap {
 /// PE mappings belong to the loader, but must be visible to the Windows VM APIs.
 pub(crate) fn register_image(base: usize, protection: Vec<u32>) {
     let pages = protection.len();
-    allocs().insert(
+    let mut maps = allocs();
+    // Une image déchargée sans être retirée laisserait une entrée qui
+    // recouvre celle-ci : VirtualQuery et VirtualProtect la trouveraient
+    // d'abord (GIMP, relocations MinGW refusées).
+    let end = base + pages * 4096;
+    maps.retain(|&b, r| b + r.size <= base || b >= end);
+    maps.insert(
         base,
         VmRegion {
             size: pages * 4096,
@@ -116,6 +122,16 @@ pub(crate) fn register_image(base: usize, protection: Vec<u32>) {
         },
     );
 }
+/// Image déchargée (FreeLibrary, liaison ratée) : ses pages ne sont plus
+/// visibles de VirtualQuery et VirtualProtect. Ne touche qu'une entrée
+/// d'image, jamais une réservation de VirtualAlloc.
+pub(crate) fn unregister_image(base: usize) {
+    let mut maps = allocs();
+    if maps.get(&base).is_some_and(|r| r.kind == 0x1000000) {
+        maps.remove(&base);
+    }
+}
+
 static ALLOCS: OnceLock<Mutex<HashMap<usize, VmRegion>>> = OnceLock::new();
 
 /// Table des réservations VirtualAlloc, verrouillée : le thread qui la
@@ -302,6 +318,14 @@ impl EventObject {
         if self.shared.get().is_none() {
             let w = crate::dlls::inherit::SharedWord::create(*local)?;
             let _ = self.shared.set(w);
+            // Les attentes locales en cours repartent sur la page partagée,
+            // comme pour les mutex et les sémaphores : sans ce réveil, un fil
+            // entré dans WaitForSingleObject(INFINITE) avant le partage
+            // dormait sur `changed` et ne voyait jamais le SetEvent de
+            // l'autre processus (processus GPU de Firefox et Thunderbird).
+            self.changed.notify_all();
+            drop(local);
+            wake_multi_waiters(self);
         }
         self.shared.get().map(|w| w.fd())
     }
@@ -503,6 +527,10 @@ pub(crate) struct ThreadObject {
     /// Fil d'un autre processus ouvert par OpenThread (#2024) : PID Linux
     /// de ce processus, 0 pour un fil d'ici.
     pub(crate) foreign_pid: AtomicI32,
+    /// Fil d'un autre processus : son starttime (champ 22 de
+    /// /proc/<pid>/task/<tid>/stat) lu à l'ouverture, revérifié à chaque
+    /// appel pour qu'un tid réattribué ne soit jamais visé (#3320).
+    pub(crate) foreign_start: std::sync::atomic::AtomicU64,
 }
 
 impl ThreadObject {
@@ -523,6 +551,7 @@ impl ThreadObject {
             slot: super::thread_ctl::SuspendSlot::new(),
             rust_id: OnceLock::new(),
             foreign_pid: AtomicI32::new(0),
+            foreign_start: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -1495,6 +1524,9 @@ pub(crate) struct PendingIo {
     h: usize,
     overlapped: usize,
     op: Arc<IoOperation>,
+    /// Port lié à `h` au début de l'opération : son paquet y arrive même si
+    /// le handle est fermé entre-temps, comme sous Windows.
+    completion: Option<(Arc<CompletionPort>, usize)>,
 }
 
 /// Début d'une E/S asynchrone sur `h` : `Internal` = STATUS_PENDING et
@@ -1530,7 +1562,15 @@ pub(crate) unsafe fn begin_overlapped(h: usize, overlapped: usize) -> Option<Pen
     if event != 0 {
         let _ = reset_event(event);
     }
-    Some(PendingIo { h, overlapped, op })
+    let completion = lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+        .get(&h)
+        .cloned();
+    Some(PendingIo {
+        h,
+        overlapped,
+        op,
+        completion,
+    })
 }
 
 impl PendingIo {
@@ -1552,7 +1592,14 @@ impl PendingIo {
             );
         }
         self.op.note_result(bytes, error);
-        signal_overlapped(self.h, self.overlapped, bytes, error, Some(&self.op));
+        signal_overlapped_to(
+            self.h,
+            self.overlapped,
+            bytes,
+            error,
+            Some(&self.op),
+            self.completion,
+        );
     }
     /// Le fil n'a pas pu partir : l'opération est oubliée.
     pub(crate) fn abandon(self) {
@@ -1587,6 +1634,19 @@ fn signal_overlapped(
     error: u32,
     op: Option<&IoOperation>,
 ) {
+    signal_overlapped_to(h, overlapped, bytes, error, op, None)
+}
+
+/// Comme `signal_overlapped`, le port pouvant être celui relevé au début de
+/// l'opération (`completion`) plutôt que celui lié à `h` maintenant.
+fn signal_overlapped_to(
+    h: usize,
+    overlapped: usize,
+    bytes: u32,
+    error: u32,
+    op: Option<&IoOperation>,
+    completion: Option<(Arc<CompletionPort>, usize)>,
+) {
     unsafe {
         let raw = ov_event(overlapped);
         if raw & !1 != 0 {
@@ -1599,9 +1659,11 @@ fn signal_overlapped(
             return;
         }
     }
-    let completion = lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
-        .get(&h)
-        .cloned();
+    let completion = completion.or_else(|| {
+        lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+            .get(&h)
+            .cloned()
+    });
     if let Some((port, key)) = completion {
         post_iocp(
             &port,
@@ -1612,6 +1674,16 @@ fn signal_overlapped(
                 error,
             },
         );
+    }
+}
+
+/// Marque annulées les E/S avec OVERLAPPED encore en cours sur `h`.
+fn cancel_pending_io_of(h: usize) {
+    let ops = lock(IO_OPERATIONS.get_or_init(|| Mutex::new(HashMap::new())));
+    for op in ops.values() {
+        if op.file_handle == h && !lock(&op.state).done {
+            op.cancelled.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -1957,8 +2029,14 @@ pub unsafe extern "win64" fn cancel_io_ex(h: usize, overlapped: *mut Overlapped)
         crate::process::set_last_error(6);
         return 0;
     }
+    // Les ReadDirectoryChangesW synchrones aussi, quand aucun OVERLAPPED
+    // précis n'est désigné (#565).
+    let mut cancelled = if overlapped.is_null() {
+        cancel_sync_dir_waits(h)
+    } else {
+        0
+    };
     let ops = lock(IO_OPERATIONS.get_or_init(|| Mutex::new(HashMap::new())));
-    let mut cancelled = 0;
     for (key, op) in ops.iter() {
         if op.file_handle == h
             && (overlapped.is_null() || *key == overlapped as usize)
@@ -2000,7 +2078,7 @@ fn running_threads(active: &HashMap<ThreadId, i32>) -> usize {
 /// pas le port.
 const IOCP_CONCURRENCY_RECHECK_MS: u32 = 10;
 fn dequeue_iocp(
-    port: &CompletionPort,
+    port: &Arc<CompletionPort>,
     max_packets: usize,
     timeout: u32,
 ) -> Result<Vec<CompletionPacket>, u32> {
@@ -2011,6 +2089,7 @@ fn dequeue_iocp(
         port.changed.notify_all();
     }
     let mut noted = false;
+    let mut told = false;
     loop {
         let room = |state: &CompletionPortState| {
             state.active.len() < port.max_concurrency
@@ -2052,17 +2131,83 @@ fn dequeue_iocp(
             }
             timeout - elapsed
         };
+        // Trace des fils : une attente sans délai sur un port vide qui dure
+        // 5 s est notée une fois, avec ce qui pourrait encore y poster (#430).
+        let long = crate::dlls::fil_trace::LONG_WAIT;
+        let watch = left == u32::MAX && !gated && !told && crate::dlls::fil_trace::active();
         let wait = if gated {
             left.min(IOCP_CONCURRENCY_RECHECK_MS)
+        } else if watch {
+            long.saturating_sub(start.elapsed()).as_millis().max(1) as u32
         } else {
             left
         };
         let (next, timed) = wait_condvar(&port.changed, state, wait);
         state = next;
+        if watch && timed && state.queue.is_empty() && start.elapsed() >= long {
+            told = true;
+            let what = format!(
+                "GetQueuedCompletionStatus, port 0x{:x} vide : {}",
+                Arc::as_ptr(port) as usize,
+                iocp_pending_sources(Some(port))
+            );
+            drop(state);
+            crate::dlls::fil_trace::note_long_wait(&what);
+            state = lock(&port.state);
+            continue;
+        }
         if timed && wait == left && (state.queue.is_empty() || !room(&state)) {
             return Err(258);
         }
     }
+}
+
+/// Ce qui peut encore poster un paquet de fin : E/S avec OVERLAPPED non
+/// terminées et attentes inscrites (RegisterWaitForSingleObject), avec la
+/// nature de chaque handle. Pour la trace des longues attentes (#430).
+fn iocp_pending_sources(port: Option<&Arc<CompletionPort>>) -> String {
+    // E/S des seuls handles liés à ce port (CreateIoCompletionPort).
+    let bound: Option<std::collections::HashSet<usize>> = port.map(|port| {
+        lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+            .iter()
+            .filter(|(_, (p, _))| Arc::ptr_eq(p, port))
+            .map(|(h, _)| *h)
+            .collect()
+    });
+    let mut ops: Vec<(usize, usize, bool)> =
+        lock(IO_OPERATIONS.get_or_init(|| Mutex::new(HashMap::new())))
+            .iter()
+            .filter(|(_, op)| !lock(&op.state).done)
+            .filter(|(_, op)| bound.as_ref().is_none_or(|b| b.contains(&op.file_handle)))
+            .map(|(ov, op)| (op.file_handle, *ov, op.cancelled.load(Ordering::Acquire)))
+            .collect();
+    ops.sort_unstable();
+    let ops: Vec<String> = ops
+        .iter()
+        .map(|&(h, ov, cancelled)| {
+            format!(
+                "0x{h:x} ({}) ov 0x{ov:x}{}",
+                describe_handle(h),
+                if cancelled { " annulée" } else { "" }
+            )
+        })
+        .collect();
+    let waits: Vec<String> = crate::dlls::kernel32_node::registered_wait_objects()
+        .iter()
+        .map(|&(id, obj)| format!("0x{id:x} sur 0x{obj:x} ({})", describe_handle(obj)))
+        .collect();
+    format!(
+        "{} E/S en cours{} [{}] ; {} attentes inscrites dans le processus [{}]",
+        ops.len(),
+        if bound.is_some() {
+            " liées à ce port"
+        } else {
+            ""
+        },
+        ops.join(", "),
+        waits.len(),
+        waits.join(", ")
+    )
 }
 pub extern "win64" fn create_io_completion_port(
     file: usize,
@@ -2134,6 +2279,11 @@ pub unsafe extern "win64" fn post_queued_completion_status(
         crate::process::set_last_error(6);
         return 0;
     };
+    crate::dlls::fil_trace::note_iocp(format_args!(
+        "PostQueuedCompletionStatus(port 0x{:x}, clé 0x{key:x}, ov 0x{:x}, {bytes} octets)",
+        Arc::as_ptr(&p) as usize,
+        overlapped as usize
+    ));
     post_iocp(
         &p,
         CompletionPacket {
@@ -2144,6 +2294,19 @@ pub unsafe extern "win64" fn post_queued_completion_status(
         },
     );
     1
+}
+/// Trace des fils : paquets retirés d'un port (#430).
+fn note_dequeued(port: &Arc<CompletionPort>, packets: &[CompletionPacket]) {
+    for p in packets {
+        crate::dlls::fil_trace::note_iocp(format_args!(
+            "GetQueuedCompletionStatus(port 0x{:x}) -> clé 0x{:x}, ov 0x{:x}, {} octets, erreur {}",
+            Arc::as_ptr(port) as usize,
+            p.key,
+            p.overlapped,
+            p.bytes,
+            p.error
+        ));
+    }
 }
 pub unsafe extern "win64" fn get_queued_completion_status(
     port: usize,
@@ -2161,7 +2324,10 @@ pub unsafe extern "win64" fn get_queued_completion_status(
         return 0;
     };
     let packet = match dequeue_iocp(&p, 1, timeout) {
-        Ok(mut packets) => packets.remove(0),
+        Ok(mut packets) => {
+            note_dequeued(&p, &packets);
+            packets.remove(0)
+        }
         Err(e) => {
             *bytes = 0;
             *key = 0;
@@ -2201,7 +2367,10 @@ pub unsafe extern "win64" fn get_queued_completion_status_ex(
         return 0;
     };
     let packets = match dequeue_iocp(&p, count as usize, timeout) {
-        Ok(p) => p,
+        Ok(packets) => {
+            note_dequeued(&p, &packets);
+            packets
+        }
         Err(e) => {
             *removed = 0;
             crate::process::set_last_error(e);
@@ -2356,11 +2525,17 @@ pub unsafe extern "win64" fn read_file(
     // en boucle et `claude.exe auth login` prenait 300 Mo par seconde (#1042).
     if b.is_empty() {
         if let Some(fd) = fd_of_handle(h).filter(|&fd| fd_is_pipe(fd)) {
-            if !wait_pipe_readable(fd) {
-                crate::process::set_last_error(109);
-                return 0;
-            }
-            return 1;
+            return match wait_pipe_readable_cancellable(fd) {
+                PipeWait::Readable => 1,
+                PipeWait::Closed => {
+                    crate::process::set_last_error(109);
+                    0
+                }
+                PipeWait::Cancelled => {
+                    crate::process::set_last_error(995);
+                    0
+                }
+            };
         }
     }
     // PIPE_NOWAIT : « ReadFile, WriteFile, and ConnectNamedPipe always
@@ -2409,6 +2584,14 @@ pub unsafe extern "win64" fn read_file(
         };
         f.clone()
     };
+    // Tube : l'attente des données est annulable par CancelSynchronousIo
+    // (#644) ; la fin du tube se lit ensuite comme 0 octet.
+    if let Some(fd) = fd_of_handle(h).filter(|&fd| fd_is_pipe(fd)) {
+        if wait_pipe_readable_cancellable(fd) == PipeWait::Cancelled {
+            crate::process::set_last_error(995);
+            return 0;
+        }
+    }
     let result = { lock(&f).read(b) };
     match result {
         Ok(0) if !b.is_empty() && fd_of_handle(h).is_some_and(fd_is_pipe) => {
@@ -2577,6 +2760,14 @@ unsafe fn create_file_opened(
     }
     let p = crate::paths::to_linux(path);
     let existed = p.exists();
+    // CREATE_NEW sur un fichier existant : ERROR_FILE_EXISTS avant tout
+    // autre refus. NSIS extrait ses greffons ainsi et passe au suivant ;
+    // avec ERROR_SHARING_VIOLATION (DLL déjà chargée), il réessayait sans
+    // fin et l'installateur de 0 A.D. n'ouvrait jamais sa page (#1151).
+    if existed && creation == 1 {
+        crate::process::set_last_error(80);
+        return usize::MAX;
+    }
     // Fichier en lecture seule : refusé en écriture même pour root, comme
     // l'attribut FILE_ATTRIBUTE_READONLY de Windows.
     if want_write_access(access) {
@@ -3711,7 +3902,22 @@ pub unsafe extern "win64" fn move_file_ex_w(src: *const u16, dst: *const u16, fl
     move_file_ex_impl(&s.to_string_lossy(), &d.to_string_lossy(), flags)
 }
 
-pub extern "win64" fn exit_process(code: u32) -> ! {
+/// ExitProcess : la pile est d'abord réalignée sur 16 octets. Certains
+/// chargeurs de programmes compressés l'appellent avec une pile décalée ;
+/// le code Rust y range des registres XMM par movaps et la fin du programme
+/// devenait un plantage (Rufus 4.6 portable, #1059).
+#[unsafe(naked)]
+pub extern "win64" fn exit_process(_code: u32) -> ! {
+    core::arch::naked_asm!(
+        "and rsp, -16",
+        "sub rsp, 0x20",
+        "call {inner}",
+        "ud2",
+        inner = sym exit_process_aligned,
+    )
+}
+
+extern "win64" fn exit_process_aligned(code: u32) -> ! {
     flush_and_exit(code as i32)
 }
 pub extern "win64" fn get_command_line_a() -> usize {
@@ -3769,7 +3975,8 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
         if by_ordinal {
             let symbol = format!("#{}", name as usize);
             if let Some(a) = crate::dlls::lookup(dll, &symbol) {
-                return crate::thunks::api_trace(dll, &symbol, a);
+                crate::thunks::api_trace_lookup(dll, &symbol, true);
+                return crate::thunks::api_export(dll, &symbol, a);
             }
             crate::thunks::api_trace_missing(dll, &symbol);
             crate::process::set_last_error(127);
@@ -3784,7 +3991,10 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
             crate::dlls::lookup(dll, &symbol)
         };
         return match found {
-            Some(a) => crate::thunks::api_trace(dll, &symbol, a),
+            Some(a) => {
+                crate::thunks::api_trace_lookup(dll, &symbol, true);
+                crate::thunks::api_export(dll, &symbol, a)
+            }
             None => {
                 crate::trace!("GetProcAddress: {dll}!{symbol} non disponible");
                 crate::thunks::api_trace_missing(dll, &symbol);
@@ -3800,11 +4010,20 @@ pub unsafe extern "win64" fn get_proc_address(module: usize, name: *const u8) ->
         crate::process::set_last_error(6);
         return 0;
     };
+    let symbol = if by_ordinal {
+        format!("#{}", name as usize)
+    } else {
+        crate::dlls::cstr(name)
+    };
     let found = if by_ordinal {
         crate::loader::export_by_ordinal(&m, name as usize as u32)
     } else {
-        crate::loader::export_by_name(&m, &crate::dlls::cstr(name))
+        crate::loader::export_by_name(&m, &symbol)
     };
+    // Avec WINLUX_APITRACE : le nom demandé à une DLL du programme (pas
+    // seulement aux DLL intégrées), pour savoir ce qu'un module attend
+    // d'une autre (#653 : conpty.node et le conpty.dll de VSCodium).
+    crate::thunks::api_trace_lookup(&m.name, &symbol, found.is_some());
     found.unwrap_or_else(|| {
         crate::process::set_last_error(127);
         0
@@ -4157,7 +4376,9 @@ pub unsafe extern "win64" fn load_library_ex_w(name: *const u16, file: usize, fl
             return 0;
         }
     };
-    load_library_ex_a(name.as_ptr().cast(), file, flags)
+    let h = load_library_ex_a(name.as_ptr().cast(), file, flags);
+    crate::thunks::api_trace_load(&name.to_string_lossy(), flags, h);
+    h
 }
 pub extern "win64" fn free_library(module: usize) -> i32 {
     if module & crate::loader::DATA_HANDLE_BITS != 0 {
@@ -4461,6 +4682,82 @@ unsafe fn lfh_free(p: *mut c_void, size: usize) {
 }
 #[cfg(test)]
 mod tests_diagnostic_tas {
+
+    /// Une image déchargée ne laisse pas d'entrée périmée : GIMP chargeait
+    /// une DLL dans la place d'une autre, et VirtualProtect suivait
+    /// l'ancienne taille jusque dans un trou (ENOMEM).
+    #[test]
+    fn image_dechargee_retiree_de_la_table() {
+        let a = 0x7e10_0000_0000usize;
+        super::register_image(a, vec![0x20; 0x1c4]);
+        super::register_image(a + 0xe0000, vec![0x02; 4]);
+        {
+            let maps = super::allocs();
+            assert!(!maps.contains_key(&a), "entrée recouverte retirée");
+            assert_eq!(maps.get(&(a + 0xe0000)).map(|r| r.size), Some(0x4000));
+        }
+        super::unregister_image(a + 0xe0000);
+        assert!(!super::allocs().contains_key(&(a + 0xe0000)));
+    }
+
+    /// VirtualProtect(PAGE_EXECUTE_READWRITE) sur un bloc du tas, comme le
+    /// pont UNO de LibreOffice pour ses trampolines : le code devient
+    /// exécutable ; ôter l'écriture d'une page du tas reste refusé.
+    #[test]
+    fn virtual_protect_rend_le_tas_executable() {
+        let mut bloc = vec![0u8; 3 * 4096].into_boxed_slice();
+        let code = bloc.as_mut_ptr().wrapping_add(100);
+        let instr = [0xB8u8, 0x2A, 0, 0, 0, 0xC3]; // mov eax, 42 ; ret
+        unsafe {
+            std::ptr::copy_nonoverlapping(instr.as_ptr(), code, instr.len());
+            let mut old = 0u32;
+            assert_eq!(super::virtual_protect(code.cast(), 40, 0x40, &mut old), 1);
+            assert_eq!(old, 0x04);
+            let f: extern "win64" fn() -> u32 = std::mem::transmute(code);
+            assert_eq!(f(), 42);
+            assert_eq!(super::virtual_protect(code.cast(), 40, 0x02, &mut old), 0);
+            assert_eq!(super::virtual_protect(code.cast(), 40, 0x04, &mut old), 1);
+            assert_eq!(old, 0x40);
+        }
+    }
+
+    /// #524 : sur une page de code hors VirtualAlloc (comme le code de
+    /// Winlux), l'ancienne protection rendue est PAGE_EXECUTE_READ, et la
+    /// remettre est permis : la page reste exécutable après le correctif
+    /// posé par un intercepteur.
+    #[test]
+    fn page_de_code_garde_l_execution_524() {
+        unsafe {
+            let p = libc::mmap(
+                std::ptr::null_mut(),
+                4096,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            ) as *mut u8;
+            assert_ne!(p as isize, -1);
+            let instr = [0xB8u8, 0x2A, 0, 0, 0, 0xC3]; // mov eax, 42 ; ret
+            std::ptr::copy_nonoverlapping(instr.as_ptr(), p, instr.len());
+            assert_eq!(
+                libc::mprotect(p.cast(), 4096, libc::PROT_READ | libc::PROT_EXEC),
+                0
+            );
+            let mut old = 0u32;
+            assert_eq!(super::virtual_protect(p.cast(), 5, 0x40, &mut old), 1);
+            assert_eq!(old, 0x20, "PAGE_EXECUTE_READ, pas PAGE_READWRITE");
+            *p.add(1) = 0x2B; // mov eax, 43
+            assert_eq!(super::virtual_protect(p.cast(), 5, old, &mut old), 1);
+            assert_eq!(old, 0x40);
+            let f: extern "win64" fn() -> u32 = std::mem::transmute(p);
+            assert_eq!(f(), 43);
+            let mut again = 0u32;
+            assert_eq!(super::virtual_protect(p.cast(), 5, 0x20, &mut again), 1);
+            assert_eq!(again, 0x20);
+            libc::munmap(p.cast(), 4096);
+        }
+    }
+
     #[test]
     fn valeurs_de_winlux_heap_diag() {
         assert_eq!(super::heap_diag_parse(""), (false, false, false));
@@ -4520,12 +4817,20 @@ pub unsafe extern "win64" fn heap_alloc(_heap: usize, flags: u32, size: usize) -
         super::tas_page::alloc(size).unwrap_or_else(|| libc::malloc(size.max(1)))
     } else if heap_lfh() {
         lfh_alloc(size)
+    } else if flags & 8 != 0 {
+        // HEAP_ZERO_MEMORY : calloc rend des pages neuves déjà nulles pour
+        // un gros bloc, sans les toucher. Un memset sur 4 Go engageait
+        // toute la mémoire et prenait plusieurs secondes (#376).
+        libc::calloc(1, size.max(1))
     } else {
         libc::malloc(size.max(1))
     };
+    let deja_nul = flags & 8 != 0 && !super::tas_page::enabled() && !heap_lfh();
     if !p.is_null() {
         if flags & 8 != 0 {
-            std::ptr::write_bytes(p, 0, size);
+            if !deja_nul {
+                std::ptr::write_bytes(p, 0, size);
+            }
         } else if heap_fill() {
             heap_fill_bytes(p as *mut u8, size);
         }
@@ -4650,11 +4955,22 @@ pub(crate) fn create_global_memory(
     size: usize,
     flags: u32,
 ) -> Option<(usize, Arc<Mutex<GlobalMemory>>)> {
-    let mut bytes = Vec::new();
     // Au moins un octet de capacité : le pointeur d'un bloc GMEM_FIXED sert
-    // de handle et doit être unique même pour une taille nulle.
-    bytes.try_reserve_exact(size.max(1)).ok()?;
-    bytes.resize(size, 0);
+    // de handle et doit être unique même pour une taille nulle. Bloc obtenu
+    // déjà nul (alloc_zeroed) : remplir de zéros un gros bloc engageait
+    // toute sa mémoire (#376).
+    let capacite = size.max(1);
+    let disposition = std::alloc::Layout::array::<u8>(capacite).ok()?;
+    // SAFETY : disposition de taille non nulle ; le bloc, alloué par
+    // l'allocateur global avec cette disposition, est rendu au Vec avec la
+    // même capacité, et ses `size` premiers octets sont initialisés (nuls).
+    let bytes = unsafe {
+        let p = std::alloc::alloc_zeroed(disposition);
+        if p.is_null() {
+            return None;
+        }
+        Vec::from_raw_parts(p, size, capacite)
+    };
     // GMEM_FIXED (bit GMEM_MOVEABLE = 0x2 absent) : le handle est le
     // pointeur lui-même, utilisable directement et rendu tel quel par
     // GlobalLock. GMEM_MOVEABLE garde un numéro de handle opaque.
@@ -4786,8 +5102,15 @@ pub unsafe extern "win64" fn virtual_alloc(
     const MEM_RESERVE: u32 = 0x2000;
     const MEM_RESET: u32 = 0x80000;
     const MEM_WRITE_WATCH: u32 = 0x20_0000;
+    const MEM_TOP_DOWN: u32 = 0x10_0000;
     const PAGE: usize = 4096;
     const GRANULARITY: usize = 65536;
+    let prot = sans_drapeau_cfg(prot);
+    // MEM_TOP_DOWN : la plus haute adresse libre. mmap sans adresse place
+    // déjà ses projections du haut de l'espace vers le bas : le drapeau
+    // est accepté et n'a rien d'autre à faire. Le runtime de GHC (Pandoc)
+    // réserve ses mégablocs avec (#422).
+    let _kind = _kind & !MEM_TOP_DOWN;
     // MEM_WRITE_WATCH : seulement avec MEM_RESERVE, comme Windows (#965).
     let watch = _kind & MEM_WRITE_WATCH != 0;
     if watch && _kind & MEM_RESERVE == 0 {
@@ -5053,6 +5376,14 @@ pub unsafe extern "win64" fn virtual_free(addr: *mut c_void, size: usize, kind: 
 /// de base ; PAGE_GUARD ne s'applique pas à PAGE_NOACCESS.
 const PAGE_GUARD: u32 = 0x100;
 const PAGE_MODIFIERS: u32 = 0x100 | 0x200 | 0x400;
+/// PAGE_TARGETS_INVALID (VirtualAlloc) et PAGE_TARGETS_NO_UPDATE
+/// (VirtualProtect), même valeur : modificateurs de Control Flow Guard que
+/// V8 pose sur son espace de code (#421). Windows les accepte ; Winlux
+/// n'émule pas CFG, le drapeau est donc retiré avant tout le reste.
+const PAGE_TARGETS: u32 = 0x4000_0000;
+fn sans_drapeau_cfg(p: u32) -> u32 {
+    p & !PAGE_TARGETS
+}
 fn valid_win_prot(p: u32) -> bool {
     p & !(0xFF | PAGE_MODIFIERS) == 0
         && matches!(
@@ -5084,6 +5415,7 @@ pub unsafe extern "win64" fn virtual_protect(
     old: *mut u32,
 ) -> i32 {
     const PAGE: usize = 4096;
+    let prot = sans_drapeau_cfg(prot);
     if addr.is_null() || size == 0 || old.is_null() || !valid_win_prot(prot) {
         crate::process::set_last_error(87);
         return 0;
@@ -5115,10 +5447,16 @@ pub unsafe extern "win64" fn virtual_protect(
                 crate::process::set_last_error(code);
                 0
             }
-            None => {
-                crate::process::set_last_error(487);
-                0
-            }
+            None => match protect_other_pages(start, end, prot) {
+                Ok(previous) => {
+                    *old = previous;
+                    1
+                }
+                Err(code) => {
+                    crate::process::set_last_error(code);
+                    0
+                }
+            },
         };
     };
     let first = (start - base) / PAGE;
@@ -5136,6 +5474,94 @@ pub unsafe extern "win64" fn virtual_protect(
     r.pages.fill(first, count, prot);
     1
 }
+/// Protections posées par VirtualProtect sur des pages qui ne viennent ni
+/// de VirtualAlloc ni d'un mappage : page → (protection Windows actuelle,
+/// protection d'origine lue dans /proc/self/maps).
+static OTHER_PAGES: std::sync::Mutex<std::collections::BTreeMap<usize, (u32, u32)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Protection Windows d'une page d'après /proc/self/maps (`r-xp` →
+/// PAGE_EXECUTE_READ…), ou None si la page n'est pas mappée.
+fn mapped_win_prot(page: usize) -> Option<u32> {
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    for line in maps.lines() {
+        let mut it = line.split_whitespace();
+        let (range, perms) = (it.next()?, it.next()?);
+        let (a, b) = range.split_once('-')?;
+        let (a, b) = (
+            usize::from_str_radix(a, 16).ok()?,
+            usize::from_str_radix(b, 16).ok()?,
+        );
+        if page < a || page >= b {
+            continue;
+        }
+        let p = perms.as_bytes();
+        let (r, w, x) = (p[0] == b'r', p[1] == b'w', p[2] == b'x');
+        return Some(match (r, w, x) {
+            (_, true, true) => 0x40,
+            (_, true, false) => 0x04,
+            (true, false, true) => 0x20,
+            (false, false, true) => 0x10,
+            (true, false, false) => 0x02,
+            _ => 0x01,
+        });
+    }
+    None
+}
+
+/// VirtualProtect sur des pages du tas ou d'une autre mémoire déjà
+/// engagée : Windows l'accepte pour toute page valide. Le pont UNO de
+/// LibreOffice rend ainsi exécutables les trampolines qu'il écrit dans un
+/// bloc obtenu par malloc.
+///
+/// L'ancienne protection rendue est la vraie : celle posée par un appel
+/// précédent, sinon celle de /proc/self/maps. L'intercepteur de fonctions
+/// de Mozilla (Thunderbird, Firefox : #524) rend une page de code
+/// inscriptible, la modifie, puis remet l'ancienne protection : rendre
+/// PAGE_READWRITE pour du code de Winlux ôtait l'exécution à la page.
+///
+/// Ôter l'écriture d'une page qui était inscriptible à l'origine (le tas)
+/// casserait l'allocateur qui la partage : refusé (ERROR_INVALID_ADDRESS).
+/// Une page qui ne l'était pas (code, données en lecture seule) peut
+/// retrouver une protection sans écriture.
+unsafe fn protect_other_pages(start: usize, end: usize, prot: u32) -> Result<u32, u32> {
+    const PAGE: usize = 4096;
+    if end <= start {
+        return Err(487);
+    }
+    let writes = |p: u32| p & PAGE_GUARD == 0 && matches!(p & 0xFF, 0x04 | 0x08 | 0x40 | 0x80);
+    let mut pages = OTHER_PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = Vec::new();
+    for page in (start..end).step_by(PAGE) {
+        let s = match pages.get(&page) {
+            Some(&s) => s,
+            None => {
+                let Some(m) = mapped_win_prot(page) else {
+                    return Err(487);
+                };
+                (m, m)
+            }
+        };
+        if !writes(prot) && writes(s.1) {
+            return Err(487);
+        }
+        state.push((page, s));
+    }
+    if libc::mprotect(start as *mut c_void, end - start, win_prot(prot)) != 0 {
+        // ENOMEM : pages non mappées.
+        return Err(487);
+    }
+    let previous = state[0].1 .0;
+    for (page, (_, original)) in state {
+        if prot == original {
+            pages.remove(&page);
+        } else {
+            pages.insert(page, (prot, original));
+        }
+    }
+    Ok(previous)
+}
+
 /// Pour le gestionnaire de fautes (contexte de signal : jamais de verrou
 /// bloquant) : `Some(true)` si `addr` est dans une page VirtualAlloc
 /// exécutable (code d'un JIT), `Some(false)` si elle n'y est pas, `None` si
@@ -5785,6 +6211,35 @@ fn named_event(name: *const u8) -> Option<String> {
         }
     }
 }
+/// Attente sans délai sur `cv`. Avec la trace des fils, une attente qui
+/// dure [`fil_trace::LONG_WAIT`] depuis `start` est notée une fois (`told`),
+/// avec ce que décrit `what` (#430). L'appelant reboucle sur sa condition.
+fn wait_noting<'a, T>(
+    cv: &Condvar,
+    guard: std::sync::MutexGuard<'a, T>,
+    start: std::time::Instant,
+    told: &mut bool,
+    what: impl FnOnce(&T) -> String,
+) -> std::sync::MutexGuard<'a, T> {
+    use crate::dlls::fil_trace;
+    if *told || !fil_trace::active() {
+        return cv
+            .wait(guard)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    let left = fil_trace::LONG_WAIT.saturating_sub(start.elapsed());
+    if left.is_zero() {
+        *told = true;
+        fil_trace::note_long_wait(&what(&guard));
+        return cv
+            .wait(guard)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    cv.wait_timeout(guard, left)
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .0
+}
+
 fn wait_condvar<'a, T>(
     cv: &Condvar,
     guard: std::sync::MutexGuard<'a, T>,
@@ -5887,6 +6342,8 @@ fn time_left(start: std::time::Instant, timeout: u32) -> Option<u32> {
 fn wait_mutex(m: &MutexObject, timeout: u32) -> u32 {
     let me = std::thread::current().id();
     let start = std::time::Instant::now();
+    let mut told_flag = false;
+    let long_told = &mut told_flag;
     if let Some(w) = m.shared.get() {
         loop {
             if let Some(abandoned) = MutexObject::shared_try(w) {
@@ -5918,6 +6375,12 @@ fn wait_mutex(m: &MutexObject, timeout: u32) -> u32 {
             s.owner = Some(me);
             s.owner_os = os_thread_id();
             s.recursion = 1;
+            if *long_told {
+                crate::dlls::fil_trace::note_long_wait_end(
+                    "section critique ou mutex",
+                    start.elapsed(),
+                );
+            }
             return 0;
         }
         if timeout == 0 {
@@ -5934,7 +6397,16 @@ fn wait_mutex(m: &MutexObject, timeout: u32) -> u32 {
         };
         drop(gate);
         s.waiters += 1;
-        let (mut next, _) = wait_condvar(&m.changed, s, left);
+        let mut next = if left == u32::MAX {
+            let mut told = *long_told;
+            let next = wait_noting(&m.changed, s, start, &mut told, |s| {
+                format!("section critique ou mutex tenu par le fil {}", s.owner_os)
+            });
+            *long_told = told;
+            next
+        } else {
+            wait_condvar(&m.changed, s, left).0
+        };
         next.waiters -= 1;
         drop(next);
     }
@@ -6109,26 +6581,11 @@ fn critical_object(cs: usize) -> Option<Arc<MutexObject>> {
         .get(&cs)
         .cloned()
 }
+/// Après une prise : le fil courant tient la section.
+/// RTL_CRITICAL_SECTION x86 : 24 octets, champs de 4 octets.
 unsafe fn update_critical_fields(cs: *mut c_void, m: &MutexObject) {
-    let s = lock(&m.state);
-    let lock_count = if s.owner.is_some() { 0 } else { -1 };
-    let recursion = s.recursion.min(i32::MAX as usize) as i32;
-    let owner = s
-        .owner
-        .as_ref()
-        .map_or(0, |_| get_current_thread_id() as usize);
-    if crate::wow32::active() {
-        // RTL_CRITICAL_SECTION x86 : 24 octets, champs de 4 octets.
-        let p = cs as *mut u32;
-        p.add(1).write_unaligned(lock_count as u32);
-        p.add(2).write_unaligned(recursion as u32);
-        p.add(3).write_unaligned(owner as u32);
-        return;
-    }
-    let p = cs as *mut CriticalSection;
-    (*p).lock_count = lock_count;
-    (*p).recursion_count = recursion;
-    (*p).owning_thread = owner;
+    let depth = lock(&m.state).recursion;
+    write_critical_fields(cs, depth);
 }
 /// Remet à zéro une CRITICAL_SECTION (40 octets en 64 bits, 24 en x86 :
 /// écrire la forme 64 bits déborderait sur les données voisines).
@@ -6232,9 +6689,40 @@ pub unsafe extern "win64" fn leave_critical_section(cs: *mut c_void) {
         crate::process::set_last_error(87);
         return;
     };
-    if leave_mutex(&m) {
-        update_critical_fields(cs, &m);
+    // Les champs publics sont écrits tant que la section est encore tenue :
+    // une fois rendue, un autre fil peut la prendre, finir et réutiliser sa
+    // mémoire (souvent sur sa pile). Écrits après coup, ils écrasaient la
+    // trame qui l'occupait désormais, ici le cookie de pile de V8 (#639).
+    let depth = {
+        let s = lock(&m.state);
+        (s.owner.as_ref() == Some(&std::thread::current().id())).then_some(s.recursion)
+    };
+    if let Some(depth) = depth {
+        write_critical_fields(cs, depth.saturating_sub(1));
     }
+    let _ = leave_mutex(&m);
+}
+
+/// Champs publics d'une section tenue `depth` fois par le fil courant
+/// (0 : libre).
+unsafe fn write_critical_fields(cs: *mut c_void, depth: usize) {
+    let (lock_count, owner) = if depth == 0 {
+        (-1, 0)
+    } else {
+        (0, get_current_thread_id() as usize)
+    };
+    let recursion = depth.min(i32::MAX as usize) as i32;
+    if crate::wow32::active() {
+        let p = cs as *mut u32;
+        p.add(1).write_unaligned(lock_count as u32);
+        p.add(2).write_unaligned(recursion as u32);
+        p.add(3).write_unaligned(owner as u32);
+        return;
+    }
+    let p = cs as *mut CriticalSection;
+    (*p).lock_count = lock_count;
+    (*p).recursion_count = recursion;
+    (*p).owning_thread = owner;
 }
 pub unsafe extern "win64" fn delete_critical_section(cs: *mut c_void) {
     if cs.is_null() {
@@ -6459,9 +6947,10 @@ pub extern "win64" fn suspend_thread(h: usize) -> u32 {
         return u32::MAX;
     };
     if t.is_foreign() {
-        // Fil d'un autre processus (#2024) : refus net, jamais un faux succès.
-        crate::process::set_last_error(5);
-        return u32::MAX;
+        // Fil d'un autre processus (#2024, #3320) : accepté sans rien faire
+        // seulement si son processus est déjà arrêté (NtSuspendProcess,
+        // comme crashpad avant son instantané) ; sinon refus net.
+        return foreign_suspend_count(&t);
     }
     {
         let mut s = lock(&t.state);
@@ -6503,9 +6992,9 @@ pub unsafe extern "win64" fn get_thread_context(h: usize, ctx: *mut u8) -> i32 {
         return 0;
     };
     if t.is_foreign() {
-        // Registres d'un fil d'un autre processus : pas lus d'ici (#2024).
-        crate::process::set_last_error(5);
-        return 0;
+        // Fil d'un autre processus (#3320) : Rip et Rsp seulement, lus dans
+        // /proc par le processus appelant, sous le contrôle ptrace du noyau.
+        return foreign_get_context(&t, ctx);
     }
     if is_current(&t) {
         super::thread_ctl::get_own_context(ctx);
@@ -6586,9 +7075,12 @@ pub extern "win64" fn open_thread(_access: u32, inherit: i32, tid: u32) -> usize
 /// absent de /proc/<pid>/task).
 fn open_foreign_thread(tid: i32) -> Option<Arc<ThreadObject>> {
     let pid = foreign_thread_pid(tid)?;
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat")).ok()?;
+    let (_, start) = thread_stat_state_start(&stat)?;
     let t = ThreadObject::new(false);
     t.os_tid.store(tid, Ordering::Release);
     t.foreign_pid.store(pid, Ordering::Release);
+    t.foreign_start.store(start, Ordering::Release);
     lock(&t.state).win_tid = tid as u32;
     Some(Arc::new(t))
 }
@@ -6626,6 +7118,116 @@ fn foreign_thread_owner(status: &str, my_uid: u32, my_pid: i32) -> Option<i32> {
     let pid = field("Tgid:")? as i32;
     let uid = field("Uid:")?;
     (uid == my_uid && pid != my_pid).then_some(pid)
+}
+
+/// État (champ 3) et starttime (champ 22) d'une ligne de
+/// /proc/<pid>/task/<tid>/stat ; le nom (champ 2) peut contenir espaces et
+/// parenthèses, d'où la lecture après la dernière « ) » (proc(5)).
+fn thread_stat_state_start(stat: &str) -> Option<(char, u64)> {
+    let rest = &stat[stat.rfind(')')? + 1..];
+    let mut fields = rest.split_whitespace();
+    let state = fields.next()?.chars().next()?;
+    // Après l'état (champ 3), le starttime est le 19e champ suivant.
+    let start = fields.nth(18)?.parse().ok()?;
+    Some((state, start))
+}
+
+/// Pointeur de pile et d'instruction d'un fil, d'après
+/// /proc/<pid>/task/<tid>/syscall (proc(5)) : « nr a1 … a6 sp pc » dans un
+/// appel système, « -1 sp pc » bloqué hors appel, « running » s'il tourne
+/// (rien alors).
+fn syscall_sp_pc(text: &str) -> Option<(u64, u64)> {
+    let fields: Vec<&str> = text.split_whitespace().collect();
+    if fields.len() < 3 {
+        return None;
+    }
+    let hex = |f: &str| u64::from_str_radix(f.strip_prefix("0x")?, 16).ok();
+    Some((
+        hex(fields[fields.len() - 2])?,
+        hex(fields[fields.len() - 1])?,
+    ))
+}
+
+/// Garde-fou de #3320, refait à chaque appel : l'état du fil si son status
+/// et sa ligne stat disent toujours le même compte réel (`my_uid`), le même
+/// processus (`pid`, jamais le courant) et le même starttime qu'à
+/// l'ouverture. Un tid réattribué à un autre processus est refusé.
+fn foreign_thread_still_same(
+    status: &str,
+    stat: &str,
+    my_uid: u32,
+    my_pid: i32,
+    pid: i32,
+    start: u64,
+) -> Option<char> {
+    let owner = foreign_thread_owner(status, my_uid, my_pid)?;
+    let (state, now_start) = thread_stat_state_start(stat)?;
+    (owner == pid && now_start == start).then_some(state)
+}
+
+impl ThreadObject {
+    /// État actuel d'un fil d'un autre processus, s'il est toujours celui
+    /// ouvert par OpenThread (#3320). Lu par le processus appelant, avec
+    /// ses propres droits.
+    fn foreign_state(&self) -> Option<char> {
+        let pid = self.foreign_pid.load(Ordering::Acquire);
+        let tid = self.os_tid.load(Ordering::Acquire);
+        if pid == 0 || tid <= 0 {
+            return None;
+        }
+        let status = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/status")).ok()?;
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat")).ok()?;
+        foreign_thread_still_same(
+            &status,
+            &stat,
+            unsafe { libc::getuid() },
+            std::process::id() as i32,
+            pid,
+            self.foreign_start.load(Ordering::Acquire),
+        )
+    }
+}
+
+/// SuspendThread et ResumeThread sur un fil d'un autre processus (#3320) :
+/// 1 (« suspendu par la suspension du processus ») et rien d'autre, ni
+/// signal ni compteur, seulement si ce fil est arrêté (état T) ; sinon
+/// ERROR_ACCESS_DENIED. Crashpad suspend le processus planté avant de
+/// lire ses fils et écarte tout fil dont SuspendThread échoue.
+fn foreign_suspend_count(t: &ThreadObject) -> u32 {
+    if t.foreign_state() == Some('T') {
+        1
+    } else {
+        crate::process::set_last_error(5);
+        u32::MAX
+    }
+}
+
+/// GetThreadContext sur un fil d'un autre processus (#3320) : Rip et Rsp
+/// de /proc/<pid>/task/<tid>/syscall, que le noyau ne laisse lire qu'à un
+/// appelant autorisé à s'y attacher (ptrace, Yama). ContextFlags ne vaut
+/// que CONTEXT_AMD64 : SegCs, SegSs et EFlags ne sont pas connus, donc
+/// CONTEXT_CONTROL n'est pas annoncé ; le reste du CONTEXT est laissé tel
+/// que l'appelant l'a passé.
+unsafe fn foreign_get_context(t: &ThreadObject, ctx: *mut u8) -> i32 {
+    const CONTEXT_AMD64: u32 = 0x0010_0000;
+    let pid = t.foreign_pid.load(Ordering::Acquire);
+    let tid = t.os_tid.load(Ordering::Acquire);
+    let read = || {
+        t.foreign_state()?;
+        let text = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/syscall")).ok()?;
+        let regs = syscall_sp_pc(&text)?;
+        // Revérifié après la lecture : le fil lu est toujours celui ouvert.
+        t.foreign_state()?;
+        Some(regs)
+    };
+    let Some((sp, pc)) = read() else {
+        crate::process::set_last_error(5);
+        return 0;
+    };
+    (ctx.add(0x30) as *mut u32).write_unaligned(CONTEXT_AMD64);
+    (ctx.add(0x98) as *mut u64).write_unaligned(sp);
+    (ctx.add(0xF8) as *mut u64).write_unaligned(pc);
+    1
 }
 
 impl ThreadObject {
@@ -6898,6 +7500,106 @@ pub(crate) fn fd_of_handle(h: usize) -> Option<i32> {
 /// y signifie que l'autre bout est fermé.
 /// Attend qu'un tube ait des données à lire. Faux : tube fermé à l'autre
 /// bout sans rien à lire (ERROR_BROKEN_PIPE).
+/// Lecture synchrone d'un tube en attente dans un fil : CancelSynchronousIo
+/// la réveille par son eventfd (#644).
+struct SyncPipeWait {
+    cancelled: std::sync::atomic::AtomicBool,
+    wake: std::os::fd::OwnedFd,
+}
+
+/// Attentes de lecture synchrone en cours, par identifiant de fil Windows.
+fn sync_pipe_waits() -> &'static Mutex<HashMap<u32, Arc<SyncPipeWait>>> {
+    static W: OnceLock<Mutex<HashMap<u32, Arc<SyncPipeWait>>>> = OnceLock::new();
+    W.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Issue de l'attente d'un tube lisible.
+#[derive(Debug, PartialEq)]
+enum PipeWait {
+    Readable,
+    Closed,
+    Cancelled,
+}
+
+/// Attend qu'un tube soit lisible, comme une lecture synchrone de Windows :
+/// CancelSynchronousIo sur ce fil l'interrompt (ERROR_OPERATION_ABORTED).
+/// libuv ferme ainsi ses tubes : il annule la lecture de zéro octet de son
+/// fil de lecture et attend qu'il en sorte (#644).
+fn wait_pipe_readable_cancellable(fd: i32) -> PipeWait {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let raw = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+    if raw < 0 {
+        return if wait_pipe_readable(fd) {
+            PipeWait::Readable
+        } else {
+            PipeWait::Closed
+        };
+    }
+    let me = get_current_thread_id();
+    let wait = Arc::new(SyncPipeWait {
+        cancelled: std::sync::atomic::AtomicBool::new(false),
+        wake: unsafe { OwnedFd::from_raw_fd(raw) },
+    });
+    lock(sync_pipe_waits()).insert(me, wait.clone());
+    let outcome = loop {
+        let mut p = [
+            libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: wait.wake.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        if wait.cancelled.load(Ordering::Acquire) {
+            break PipeWait::Cancelled;
+        }
+        let r = unsafe { libc::poll(p.as_mut_ptr(), 2, -1) };
+        if r < 0 {
+            if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            break PipeWait::Closed;
+        }
+        if wait.cancelled.load(Ordering::Acquire) {
+            break PipeWait::Cancelled;
+        }
+        if p[0].revents & libc::POLLIN != 0 {
+            break PipeWait::Readable;
+        }
+        if p[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+            break PipeWait::Closed;
+        }
+    };
+    let mut waits = lock(sync_pipe_waits());
+    if waits.get(&me).is_some_and(|w| Arc::ptr_eq(w, &wait)) {
+        waits.remove(&me);
+    }
+    outcome
+}
+
+/// CancelSynchronousIo : vrai si le fil `tid` attendait une lecture
+/// synchrone de tube, désormais annulée.
+pub(crate) fn cancel_sync_pipe_wait(tid: u32) -> bool {
+    use std::os::fd::AsRawFd;
+    let Some(wait) = lock(sync_pipe_waits()).get(&tid).cloned() else {
+        return false;
+    };
+    wait.cancelled.store(true, Ordering::Release);
+    let one: u64 = 1;
+    unsafe {
+        libc::write(
+            wait.wake.as_raw_fd(),
+            (&one as *const u64).cast(),
+            std::mem::size_of::<u64>(),
+        )
+    };
+    true
+}
+
 fn wait_pipe_readable(fd: i32) -> bool {
     loop {
         let mut p = libc::pollfd {
@@ -7066,18 +7768,44 @@ unsafe fn create_process_common(
             args = argv;
         }
     }
+    // Fichier de commandes (.bat, .cmd) : exécuté par le cmd.exe intégré,
+    // avec la ligne `cmd.exe /c ""fichier" arguments"` (#684).
+    let line = if host_path.is_file()
+        && host_path.extension().is_some_and(|e| {
+            let e = e.to_string_lossy().to_ascii_lowercase();
+            e == "bat" || e == "cmd"
+        }) {
+        let win = crate::paths::to_windows(&host_path);
+        // Arguments tels que l'appelant les a écrits, guillemets compris.
+        let (_, raw) = crate::cmd::split_program_word(&line);
+        let raw = raw.trim();
+        let tail = if raw.is_empty() {
+            format!("\"\"{win}\"\"")
+        } else {
+            format!("\"\"{win}\" {raw}\"")
+        };
+        host_path = std::path::PathBuf::from("cmd.exe");
+        args = vec!["/c".to_string(), tail.clone()];
+        format!("C:\\Windows\\system32\\cmd.exe /c {tail}")
+    } else {
+        line
+    };
     // msiexec.exe, reg.exe et regedit.exe intégrés : pas de fichier sur disque.
-    let mut builtin_tool = false;
-    if !host_path.exists() && crate::msi::is_msiexec(&host_path) {
+    let mut builtin_tool = host_path.as_os_str() == "cmd.exe";
+    if (!host_path.exists() || crate::paths::is_program_stub(&host_path))
+        && crate::msi::is_msiexec(&host_path)
+    {
         // msiexec.exe est intégré au runtime : `winlux msiexec.exe …`.
         host_path = std::path::PathBuf::from("msiexec.exe");
         builtin_tool = true;
     }
-    if !host_path.exists()
+    if (!host_path.exists() || crate::paths::is_program_stub(&host_path))
         && (crate::registry::cli::is_reg(&host_path)
-            || crate::registry::cli::is_regedit(&host_path))
+            || crate::registry::cli::is_regedit(&host_path)
+            || crate::cmd::is_cmd(&host_path)
+            || crate::cmd::tools::tool_name(&host_path).is_some())
     {
-        // reg.exe et regedit.exe sont intégrés au runtime eux aussi.
+        // reg.exe, regedit.exe et cmd.exe sont intégrés au runtime eux aussi.
         let name = host_path
             .file_name()
             .map(|n| n.to_string_lossy().to_lowercase())
@@ -7263,12 +7991,7 @@ unsafe fn create_process_common(
     cmd.env_remove(crate::dlls::inherit::ENV);
     cmd.env_remove(crate::process::SUSPENDED_ENV);
     cmd.env_remove(crate::loader::SAME_BASE_ENV);
-    // Seul le processus créé par le gestionnaire de services est le service :
-    // ce qu'il lance est un processus ordinaire, qui pose ses propres
-    // questions d'autorisation et que service_process ne doit pas prendre
-    // pour le service (#3385). Avec un bloc d'environnement,
-    // linux_plumbing_env l'écartait déjà ; sans bloc, l'enfant en héritait.
-    cmd.env_remove("WINLUX_SERVICE_NAME");
+    forget_parent_identity(&mut cmd);
     if let Some(b) = same_base.as_ref() {
         cmd.env(crate::loader::SAME_BASE_ENV, b);
     }
@@ -7412,6 +8135,20 @@ unsafe fn create_process_common(
     );
     1
 }
+/// Ce qui désigne le processus lui-même et ne passe pas à ses enfants :
+/// - WINLUX_SERVICE_NAME : seul le processus créé par le gestionnaire de
+///   services est le service ; ce qu'il lance pose ses propres questions
+///   d'autorisation et service_process ne doit pas le prendre pour le
+///   service (#3385) ;
+/// - WINLUX_SHELL_APP : le mode de l'application intégrée (Explorateur,
+///   Store…) ; une image ouverte depuis l'Explorateur portait sinon sa
+///   classe de fenêtre, son icône et son nom dans le Gestionnaire des
+///   tâches (#89). winlux-shell-app le pose lui-même pour chaque mode.
+pub(crate) fn forget_parent_identity(cmd: &mut Command) {
+    cmd.env_remove("WINLUX_SERVICE_NAME");
+    cmd.env_remove("WINLUX_SHELL_APP");
+}
+
 pub unsafe extern "win64" fn create_process_a(
     application: *const u8,
     command_line: *const u8,
@@ -7723,10 +8460,7 @@ pub extern "win64" fn resume_thread(handle: usize) -> u32 {
         return u32::MAX;
     };
     match obj {
-        SyncHandle::Thread(t) if t.is_foreign() => {
-            crate::process::set_last_error(5);
-            u32::MAX
-        }
+        SyncHandle::Thread(t) if t.is_foreign() => foreign_suspend_count(&t),
         SyncHandle::Thread(t) => {
             let _gate = sync_gate();
             let mut s = lock(&t.state);
@@ -7807,6 +8541,11 @@ pub extern "win64" fn close_handle(handle: usize) -> i32 {
     if handle == crate::dlls::security::TOKEN_HANDLE {
         return 1;
     }
+    // Demande d'éveil de PowerCreateRequest (PowerSaveBlocker de Chromium,
+    // #1067).
+    if crate::dlls::powrprof::close_request(handle) {
+        return 1;
+    }
     if handle == 1
         || handle == 2
         || handle == (-10isize) as usize
@@ -7836,6 +8575,10 @@ pub extern "win64" fn close_handle(handle: usize) -> i32 {
         .remove(&handle)
         .is_some()
     {
+        // Fermer un handle annule ses E/S en attente : elles finissent sur
+        // ERROR_OPERATION_ABORTED, avec leur paquet au port. libuv ferme un
+        // tube puis attend cette fin avant de lâcher sa boucle (#430).
+        cancel_pending_io_of(handle);
         lock(IOCP_ASSOCIATIONS.get_or_init(|| Mutex::new(HashMap::new()))).remove(&handle);
         lock(overlapped_handles()).remove(&handle);
         set_pipe_nowait(handle, false);
@@ -8961,7 +9704,10 @@ pub unsafe extern "win64" fn set_current_directory_a(path: *const u8) -> i32 {
 unsafe fn set_current_directory_str(path: &str) -> i32 {
     let p = crate::paths::to_linux(path);
     match std::env::set_current_dir(&p) {
-        Ok(()) => 1,
+        Ok(()) => {
+            crate::process::publish_current_directory();
+            1
+        }
         Err(e) => {
             crate::process::set_last_error(path_error_code(&e, &p));
             0
@@ -9741,6 +10487,27 @@ pub fn crash_mark_file_init() {
     }
 }
 
+/// Remet les fichiers du code de sortie et de la marque de plantage dans
+/// l'environnement d'un exec qui continue ce même processus (relance x86 de
+/// wow32) : lus puis retirés au démarrage, ils manquaient au runtime relancé,
+/// et winlux-open prenait toute sortie volontaire d'un programme 32 bits
+/// pour un plantage (Steam et son code 42 de redémarrage, #1045).
+pub fn keep_exit_files_across_exec(cmd: &mut std::process::Command) {
+    use std::os::unix::ffi::OsStrExt;
+    if let Some(path) = EXIT_CODE_FILE.get() {
+        cmd.env(
+            "WINLUX_EXIT_CODE_FILE",
+            std::ffi::OsStr::from_bytes(path.as_bytes()),
+        );
+    }
+    if let Some(path) = CRASH_MARK_FILE.get() {
+        cmd.env(
+            "WINLUX_CRASH_MARK_FILE",
+            std::ffi::OsStr::from_bytes(path.as_bytes()),
+        );
+    }
+}
+
 /// Vrai quand un lanceur (winlux-open) attend la marque de plantage et
 /// l'affichera lui-même (#3183).
 pub fn crash_marked() -> bool {
@@ -9948,6 +10715,23 @@ mod tests_code_enfant {
         assert_eq!(linux_exit_status(3010) & 0xFF, 194);
         assert_eq!(linux_exit_status(0xC000_0005) & 0xFF, 5);
         assert_eq!(linux_exit_status(0xFFFF_FFFF) & 0xFF, 255);
+    }
+
+    /// #89 : l'image ouverte depuis l'Explorateur n'hérite pas de son mode
+    /// (WINLUX_SHELL_APP), même passé dans un bloc d'environnement explicite.
+    #[test]
+    fn enfant_sans_mode_d_application_integree() {
+        let mut cmd = Command::new("/bin/true");
+        cmd.env("WINLUX_SHELL_APP", "explorer")
+            .env("WINLUX_SHELL_PATH", "C:\\");
+        forget_parent_identity(&mut cmd);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert!(envs.contains(&(std::ffi::OsStr::new("WINLUX_SHELL_APP"), None)));
+        assert!(envs.contains(&(std::ffi::OsStr::new("WINLUX_SERVICE_NAME"), None)));
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("WINLUX_SHELL_PATH"),
+            Some(std::ffi::OsStr::new("C:\\"))
+        )));
     }
 
     const ENFANT_SERVICE: &str = "WINLUX_TEST_ENFANT_SERVICE_3385";
@@ -10330,6 +11114,8 @@ pub extern "win64" fn find_close(handle: usize) -> i32 {
 struct SrwInner {
     /// Un écrivain détient le verrou.
     exclusive: bool,
+    /// Fil Linux du dernier écrivain entré (trace des longues attentes).
+    writer_os: u32,
     /// Nombre de lecteurs qui le détiennent.
     shared: u32,
     /// Écrivains en attente : les nouveaux lecteurs patientent pour ne pas
@@ -10349,6 +11135,7 @@ pub(crate) fn get_srw(p: usize) -> Arc<SrwLockState> {
             Arc::new(SrwLockState {
                 inner: Mutex::new(SrwInner {
                     exclusive: false,
+                    writer_os: 0,
                     shared: 0,
                     writers_waiting: 0,
                 }),
@@ -10369,14 +11156,35 @@ pub extern "win64" fn acquire_srw_lock_exclusive(p: usize) {
     let srw = get_srw(p);
     let mut s = lock(&srw.inner);
     s.writers_waiting += 1;
+    let (start, mut told) = (std::time::Instant::now(), false);
     while s.exclusive || s.shared != 0 {
-        s = srw
-            .changed
-            .wait(s)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        s = wait_noting(&srw.changed, s, start, &mut told, |s| {
+            srw_described(p, "exclusif", s)
+        });
     }
     s.writers_waiting -= 1;
     s.exclusive = true;
+    s.writer_os = os_thread_id();
+    if told {
+        crate::dlls::fil_trace::note_long_wait_end(
+            &format!("SRW 0x{p:x} exclusif"),
+            start.elapsed(),
+        );
+    }
+}
+
+/// État d'un SRW pour la trace des longues attentes.
+fn srw_described(p: usize, mode: &str, s: &SrwInner) -> String {
+    format!(
+        "SRW 0x{p:x} {mode} (tenu {}, lecteurs {}, écrivains en attente {})",
+        if s.exclusive {
+            format!("en exclusif par le fil {}", s.writer_os)
+        } else {
+            "sans exclusif".into()
+        },
+        s.shared,
+        s.writers_waiting
+    )
 }
 pub extern "win64" fn release_srw_lock_exclusive(p: usize) {
     let srw = get_srw(p);
@@ -10387,13 +11195,19 @@ pub extern "win64" fn release_srw_lock_exclusive(p: usize) {
 pub extern "win64" fn acquire_srw_lock_shared(p: usize) {
     let srw = get_srw(p);
     let mut s = lock(&srw.inner);
+    let (start, mut told) = (std::time::Instant::now(), false);
     while s.exclusive || s.writers_waiting != 0 {
-        s = srw
-            .changed
-            .wait(s)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        s = wait_noting(&srw.changed, s, start, &mut told, |s| {
+            srw_described(p, "partagé", s)
+        });
     }
     s.shared += 1;
+    if told {
+        crate::dlls::fil_trace::note_long_wait_end(
+            &format!("SRW 0x{p:x} partagé"),
+            start.elapsed(),
+        );
+    }
 }
 pub extern "win64" fn release_srw_lock_shared(p: usize) {
     let srw = get_srw(p);
@@ -10458,11 +11272,32 @@ pub(crate) fn condvar_sleep(
     let guard = cond.mu.lock().unwrap_or_else(|e| e.into_inner());
     release();
     let timed_out = if ms == u32::MAX {
-        drop(
-            cond.cv
-                .wait(guard)
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
+        let (start, mut told) = (std::time::Instant::now(), false);
+        let g = wait_noting(&cond.cv, guard, start, &mut told, |_| {
+            format!("variable de condition 0x{cv:x}")
+        });
+        // Un réveil sans signal est permis : la notation faite, on attend
+        // le vrai signal sans délai.
+        if !told
+            && crate::dlls::fil_trace::active()
+            && start.elapsed() >= crate::dlls::fil_trace::LONG_WAIT
+        {
+            crate::dlls::fil_trace::note_long_wait(&format!("variable de condition 0x{cv:x}"));
+            drop(
+                cond.cv
+                    .wait(g)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            told = true;
+        } else {
+            drop(g);
+        }
+        if told {
+            crate::dlls::fil_trace::note_long_wait_end(
+                &format!("variable de condition 0x{cv:x}"),
+                start.elapsed(),
+            );
+        }
         false
     } else {
         let (g, result) = cond
@@ -11257,9 +12092,55 @@ fn watcher_for(h: usize, subtree: bool, filter: u32) -> Result<SharedWatcher, u3
     Ok(shared)
 }
 
-/// Oublie le surveillant d'un handle fermé (appelé par CloseHandle).
+/// Oublie le surveillant d'un handle fermé (appelé par CloseHandle), et
+/// met fin aux ReadDirectoryChangesW synchrones en cours sur ce handle.
 pub(crate) fn forget_dir_watcher(h: usize) {
+    cancel_sync_dir_waits(h);
     lock(dir_watchers()).remove(&h);
+}
+
+type SyncDirWaits = Mutex<Vec<(usize, Arc<std::sync::atomic::AtomicBool>)>>;
+
+/// ReadDirectoryChangesW synchrones en cours : handle et drapeau
+/// d'annulation. L'appel s'inscrit dès son entrée, avant de créer son
+/// surveillant inotify, qui peut prendre longtemps sur un gros arbre : une
+/// annulation ou une fermeture arrivée entre-temps n'est pas perdue (#565).
+fn sync_dir_waits() -> &'static SyncDirWaits {
+    static WAITS: OnceLock<SyncDirWaits> = OnceLock::new();
+    WAITS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Annule les ReadDirectoryChangesW synchrones en cours sur `h` ; rend
+/// leur nombre. CancelIoEx(h, NULL) les annule comme sous Windows : Lite XL
+/// réveille ainsi le fil de sa surveillance de dossier (#565).
+fn cancel_sync_dir_waits(h: usize) -> usize {
+    let waits = lock(sync_dir_waits());
+    let mut n = 0;
+    for (handle, cancelled) in waits.iter() {
+        if *handle == h {
+            cancelled.store(true, Ordering::Release);
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Inscription d'un ReadDirectoryChangesW synchrone, retirée à sa fin.
+struct SyncDirWait(Arc<std::sync::atomic::AtomicBool>);
+impl SyncDirWait {
+    fn new(h: usize) -> Self {
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        lock(sync_dir_waits()).push((h, flag.clone()));
+        SyncDirWait(flag)
+    }
+    fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+impl Drop for SyncDirWait {
+    fn drop(&mut self) {
+        lock(sync_dir_waits()).retain(|(_, f)| !Arc::ptr_eq(f, &self.0));
+    }
 }
 
 // File d'APC par thread : routines d'achèvement (ReadDirectoryChangesW,
@@ -11404,6 +12285,7 @@ unsafe fn read_directory_changes(
         crate::process::set_last_error(87);
         return 0;
     }
+    let sync_wait = (ov == 0).then(|| SyncDirWait::new(h));
     let watcher = match watcher_for(h, subtree != 0, filter) {
         Ok(w) => w,
         Err(e) => {
@@ -11412,15 +12294,23 @@ unsafe fn read_directory_changes(
         }
     };
     if ov == 0 {
-        // Synchrone : attend le premier changement.
+        // Synchrone : attend le premier changement, jusqu'à CancelIoEx ou
+        // CloseHandle sur ce handle.
+        let sync_wait = sync_wait.expect("inscrit plus haut");
         loop {
-            let ready = lock(&watcher).wait(200);
-            if ready {
-                break;
-            }
-            if !lock(dir_watchers()).contains_key(&h) {
+            if sync_wait.cancelled() || !lock(dir_watchers()).contains_key(&h) {
+                // Fermé pendant la création du surveillant : ne pas le
+                // laisser inscrit sous un handle mort.
+                if sync_wait.cancelled()
+                    && !lock(HANDLES.get_or_init(|| Mutex::new(HashMap::new()))).contains_key(&h)
+                {
+                    lock(dir_watchers()).remove(&h);
+                }
                 crate::process::set_last_error(ERROR_OPERATION_ABORTED);
                 return 0;
+            }
+            if lock(&watcher).wait(200) {
+                break;
             }
         }
         let (n, error) = deliver_changes(&watcher, buf, len, extended);
@@ -11842,6 +12732,12 @@ pub unsafe extern "win64" fn compare_string_a(
     s2: *const u8,
     n2: i32,
 ) -> i32 {
+    // Comme CompareStringW et CompareStringEx : une chaîne absente est un
+    // paramètre invalide, pas une tranche construite sur un pointeur nul.
+    if s1.is_null() || s2.is_null() {
+        set_last_error(87);
+        return 0;
+    }
     let a = if n1 < 0 {
         crate::dlls::cstr(s1)
     } else {
@@ -11897,6 +12793,10 @@ pub unsafe extern "win64" fn compare_string_ordinal(
     n2: i32,
     ignore_case: i32,
 ) -> i32 {
+    if s1.is_null() || s2.is_null() {
+        set_last_error(87);
+        return 0;
+    }
     let a = if n1 < 0 {
         crate::dlls::wstr(s1)
     } else {
@@ -12809,6 +13709,37 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::copy_keeping_write_time;
+
+    /// Événement partagé avec un autre processus pendant qu'un fil
+    /// l'attend déjà sans limite : le SetEvent de l'autre côté le réveille
+    /// (fournisseur de tampon distant de Firefox et Thunderbird).
+    #[test]
+    fn evenement_partage_pendant_une_attente_reveille_le_fil() {
+        use std::os::fd::FromRawFd;
+        let h = unsafe { super::create_event_w(0, 0, 0, std::ptr::null()) };
+        assert_ne!(h, 0);
+        let waiter = std::thread::spawn(move || super::wait_for_single_object(h, u32::MAX));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let (fd, manual) = super::share_event(h).expect("partage");
+        assert!(!manual);
+        // L'autre processus : sa propre projection de la page.
+        let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+        let other = crate::dlls::inherit::SharedWord::map(unsafe {
+            std::os::fd::OwnedFd::from_raw_fd(copy)
+        })
+        .expect("projection");
+        other.set(true);
+        other.wake();
+        let start = std::time::Instant::now();
+        while !waiter.is_finished() && start.elapsed() < std::time::Duration::from_secs(3) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(waiter.is_finished(), "le fil attend toujours");
+        assert_eq!(waiter.join().unwrap(), 0);
+        // Événement automatique : le signal a été consommé.
+        assert_eq!(other.get(), 0);
+        super::close_handle(h);
+    }
 
     /// Un fil créé hors de notre chemin hérite de la base GS (donc du TEB)
     /// de son créateur : son tid de propriétaire de mutex doit rester le sien.
@@ -13914,6 +14845,64 @@ mod tests {
         close_handle(h);
     }
 
+    static TP_IO_RESULT: Mutex<Option<(usize, u32, usize, usize)>> = Mutex::new(None);
+
+    unsafe extern "win64" fn tp_io_callback(
+        _inst: *mut crate::dlls::threadpool::Instance,
+        ctx: usize,
+        ov: usize,
+        result: u32,
+        bytes: usize,
+        _io: *const crate::dlls::threadpool::Io,
+    ) {
+        *lock(&TP_IO_RESULT) = Some((ctx, result, bytes, ov));
+    }
+
+    /// CreateThreadpoolIo (runtime .NET d'ImageGlass 10) : une lecture avec
+    /// chevauchement achevée part au rappel du pool avec ses octets.
+    #[test]
+    fn threadpool_io_rappelle_a_l_achevement() {
+        use crate::dlls::threadpool as tp;
+        init();
+        let mut fds = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let h = next_handle();
+        lock(HANDLES.get_or_init(|| Mutex::new(HashMap::new()))).insert(
+            h,
+            FileHandle::File(Arc::new(Mutex::new(unsafe {
+                <std::fs::File as std::os::unix::io::FromRawFd>::from_raw_fd(fds[0])
+            }))),
+        );
+        lock(overlapped_handles()).insert(h);
+        let io = unsafe { tp::create_threadpool_io(h, Some(tp_io_callback), 0x55, 0) };
+        assert!(!io.is_null());
+        let mut ov: Box<Overlapped> = Box::new(unsafe { std::mem::zeroed() });
+        let ov_addr = &mut *ov as *mut Overlapped as usize;
+        let mut buf = Box::new([0u8; 4]);
+        unsafe { tp::start_threadpool_io(io) };
+        let r = unsafe { read_file(h, buf.as_mut_ptr(), 4, std::ptr::null_mut(), ov_addr) };
+        assert_eq!(r, 0, "E/S en attente");
+        assert_eq!(
+            unsafe { libc::write(fds[1], b"wxyz".as_ptr().cast(), 4) },
+            4
+        );
+        let debut = std::time::Instant::now();
+        while lock(&TP_IO_RESULT).is_none() && debut.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(*lock(&TP_IO_RESULT), Some((0x55, 0, 4, ov_addr)));
+        assert_eq!(&*buf, b"wxyz");
+        unsafe {
+            tp::wait_for_threadpool_io_callbacks(io, 0);
+            // Une E/S annoncée puis annulée ne laisse rien en suspens.
+            tp::start_threadpool_io(io);
+            tp::cancel_threadpool_io(io);
+            tp::close_threadpool_io(io);
+            libc::close(fds[1]);
+        }
+        close_handle(h);
+    }
+
     extern "win64" fn iocp_one_packet_worker(port: usize) -> u32 {
         let (mut bytes, mut key) = (0u32, 0usize);
         let mut ov = std::ptr::null_mut();
@@ -14268,12 +15257,44 @@ mod tests {
         let q = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
         assert_eq!(q(0) as u32, 0x103, "STATUS_PENDING tant qu'il tourne");
         assert_eq!((q(16), q(24)), (pid as u64, pid as u64), "ClientId");
-        // Ni suspension ni registres d'ici : refus net (ERROR_ACCESS_DENIED).
+        // Processus qui tourne : ni suspension ni reprise (#2024, #3320).
         assert_eq!(suspend_thread(h), u32::MAX);
         assert_eq!(resume_thread(h), u32::MAX);
         let mut ctx = vec![0u8; 1232];
-        assert_eq!(unsafe { get_thread_context(h, ctx.as_mut_ptr()) }, 0);
         assert_eq!(unsafe { set_thread_context(h, ctx.as_ptr()) }, 0);
+        // Processus arrêté (comme par NtSuspendProcess) : Suspend et Resume
+        // rendent 1 sans rien faire, le contexte rend Rip et Rsp seulement,
+        // SetThreadContext reste refusé (#3320).
+        unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
+        let stopped = (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|s| thread_stat_state_start(&s))
+                .is_some_and(|(c, _)| c == 'T')
+        });
+        assert!(stopped, "enfant arrêté");
+        assert_eq!(suspend_thread(h), 1);
+        assert_eq!(resume_thread(h), 1);
+        let st = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        assert_eq!(
+            thread_stat_state_start(&st).unwrap().0,
+            'T',
+            "toujours arrêté"
+        );
+        ctx.fill(0xAA);
+        assert_eq!(unsafe { get_thread_context(h, ctx.as_mut_ptr()) }, 1);
+        let flags = u32::from_le_bytes(ctx[0x30..0x34].try_into().unwrap());
+        assert_eq!(
+            flags, 0x0010_0000,
+            "CONTEXT_AMD64 seul, sans CONTEXT_CONTROL"
+        );
+        let rsp = u64::from_le_bytes(ctx[0x98..0xA0].try_into().unwrap());
+        let rip = u64::from_le_bytes(ctx[0xF8..0x100].try_into().unwrap());
+        assert!(rsp != 0 && rip != 0, "Rsp {rsp:#x} et Rip {rip:#x}");
+        assert_eq!(ctx[0x78], 0xAA, "Rax non touché");
+        assert_eq!(unsafe { set_thread_context(h, ctx.as_ptr()) }, 0);
+        unsafe { libc::kill(pid as i32, libc::SIGCONT) };
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(wait_for_single_object(h, 5_000), 0, "fin du fil vue");
@@ -14283,6 +15304,88 @@ mod tests {
         close_handle(h);
         // Fil inexistant : refus, comme avant.
         assert_eq!(open_thread(0x1F03FF, 0, i32::MAX as u32 - 7), 0);
+    }
+
+    /// #3320 : lectures de /proc et garde-fou refait à chaque appel.
+    #[test]
+    fn fil_etranger_etat_starttime_et_registres_3320() {
+        // Nom avec espaces et parenthèses : lu après la dernière « ) ».
+        let stat =
+            "4243 (a) b (c) T 1 4242 4242 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 987654 1000 10";
+        assert_eq!(thread_stat_state_start(stat), Some(('T', 987654)));
+        assert_eq!(thread_stat_state_start("4243 (x) S"), None, "tronquée");
+        // Les trois formes de syscall.
+        assert_eq!(
+            syscall_sp_pc("230 0x1 0x0 0x7ffd10 0x0 0x0 0x0 0x7ffd1000 0x7f00aa\n"),
+            Some((0x7ffd1000, 0x7f00aa)),
+            "dans un appel système"
+        );
+        assert_eq!(
+            syscall_sp_pc("-1 0x7ffd2000 0x401000\n"),
+            Some((0x7ffd2000, 0x401000))
+        );
+        assert_eq!(syscall_sp_pc("running\n"), None, "il tourne");
+        assert_eq!(syscall_sp_pc(""), None, "illisible");
+        assert_eq!(syscall_sp_pc("-1 zz 0x1"), None, "malformé");
+        // Même compte, même processus, même starttime : l'état ; sinon rien.
+        let status = |uid: u32, tgid: i32| {
+            format!("Name:\tx\nTgid:\t{tgid}\nPid:\t4243\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
+        };
+        let ok = foreign_thread_still_same(&status(1000, 4242), stat, 1000, 1, 4242, 987654);
+        assert_eq!(ok, Some('T'));
+        assert_eq!(
+            foreign_thread_still_same(&status(1000, 4242), stat, 1000, 1, 4242, 987653),
+            None,
+            "tid réattribué : autre starttime"
+        );
+        assert_eq!(
+            foreign_thread_still_same(&status(1001, 4242), stat, 1000, 1, 4242, 987654),
+            None,
+            "autre compte"
+        );
+        assert_eq!(
+            foreign_thread_still_same(&status(1000, 5000), stat, 1000, 1, 4242, 987654),
+            None,
+            "autre processus"
+        );
+        // Handle d'un fil mort, puis tid absent : refus (condition A).
+        init();
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let h = open_thread(0x1F03FF, 0, pid);
+        assert_ne!(h, 0);
+        unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(suspend_thread(h), u32::MAX, "fil disparu");
+        let mut ctx = vec![0u8; 1232];
+        assert_eq!(unsafe { get_thread_context(h, ctx.as_mut_ptr()) }, 0);
+        close_handle(h);
+        // En root : un processus arrêté d'un autre compte (uid 65534) ne
+        // s'ouvre toujours pas, donc aucune lecture n'est faite (condition B).
+        if unsafe { libc::getuid() } == 0 {
+            use std::os::unix::process::CommandExt;
+            let mut other = std::process::Command::new("sleep")
+                .arg("30")
+                .uid(65534)
+                .gid(65534)
+                .spawn()
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            unsafe { libc::kill(other.id() as i32, libc::SIGSTOP) };
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert_eq!(
+                open_thread(0x1F03FF, 0, other.id()),
+                0,
+                "autre compte, arrêté"
+            );
+            other.kill().unwrap();
+            other.wait().unwrap();
+        }
     }
 
     /// Garde-fou de sécurité de #2024 : le fil d'un processus d'un autre
@@ -14913,6 +16016,96 @@ mod audit_tests {
         assert_eq!(crate::process::last_error(), 6);
     }
 
+    /// Engagement et protection avec le modificateur CFG 0x40000000, comme
+    /// V8 sur son espace de code (#421) : accepté, et la protection gardée
+    /// est celle de base.
+    #[test]
+    fn drapeau_cfg_accepte_par_virtual_alloc_et_virtual_protect() {
+        init();
+        crate::process::init_thread();
+        unsafe {
+            let base = virtual_alloc(std::ptr::null_mut(), 0x40000, 0x2000, 0x01);
+            assert!(!base.is_null());
+            let p = (base as usize + 0x3000) as *mut c_void;
+            let r = virtual_alloc(p, 0x3c000 - 0x3000, 0x1000, 0x4000_0040);
+            assert_eq!(r, p, "erreur {}", crate::process::last_error());
+            let mut ancien = 0u32;
+            assert_ne!(virtual_protect(p, 0x1000, 0x4000_0020, &mut ancien), 0);
+            assert_eq!(ancien, 0x40);
+            assert_ne!(virtual_protect(p, 0x1000, 0x04, &mut ancien), 0);
+            assert_eq!(ancien, 0x20);
+            // Un drapeau inconnu reste refusé.
+            assert!(virtual_alloc(p, 0x1000, 0x1000, 0x1000_0004).is_null());
+            assert_eq!(crate::process::last_error(), 87);
+            assert_ne!(virtual_free(base, 0, 0x8000), 0);
+        }
+    }
+
+    /// VirtualAlloc(NULL, 1 Mio, MEM_RESERVE | MEM_TOP_DOWN) réussit, comme
+    /// sous Windows (#422), avec ou sans MEM_COMMIT.
+    #[test]
+    fn mem_top_down_accepte() {
+        init();
+        crate::process::init_thread();
+        unsafe {
+            let a = virtual_alloc(std::ptr::null_mut(), 0x10_0000, 0x10_2000, 0x04);
+            assert!(!a.is_null(), "erreur {}", crate::process::last_error());
+            assert_eq!(a as usize % 0x10000, 0);
+            let b = virtual_alloc(std::ptr::null_mut(), 0x1000, 0x10_3000, 0x04);
+            assert!(!b.is_null());
+            *(b as *mut u8) = 7;
+            // Seul, sans réservation ni engagement : refusé comme avant.
+            assert!(virtual_alloc(std::ptr::null_mut(), 0x1000, 0x10_0000, 0x04).is_null());
+            assert_eq!(crate::process::last_error(), 87);
+            assert_ne!(virtual_free(a, 0, 0x8000), 0);
+            assert_ne!(virtual_free(b, 0, 0x8000), 0);
+        }
+    }
+
+    /// Mémoire résidente du processus, en kio (VmRSS).
+    fn vm_rss_kio() -> u64 {
+        std::fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find_map(|l| l.strip_prefix("VmRSS:"))
+            .and_then(|v| v.split_whitespace().next()?.parse().ok())
+            .unwrap()
+    }
+
+    /// Un gros bloc demandé nul (HeapAlloc avec HEAP_ZERO_MEMORY, GlobalAlloc)
+    /// est rendu nul sans que toutes ses pages soient écrites : ni 4 Gio
+    /// engagés, ni plusieurs secondes de remplissage.
+    #[test]
+    fn gros_bloc_nul_sans_toucher_toutes_ses_pages() {
+        init();
+        const TAILLE: usize = 1 << 30;
+        let avant = vm_rss_kio();
+        unsafe {
+            let p = heap_alloc(0, 8, TAILLE) as *const u8;
+            assert!(!p.is_null());
+            assert_eq!(*p, 0);
+            assert_eq!(*p.add(TAILLE - 1), 0);
+            assert!(
+                vm_rss_kio() < avant + 256 * 1024,
+                "HeapAlloc a touché le bloc"
+            );
+            assert_ne!(heap_free(0, 0, p as *mut c_void), 0);
+        }
+        let avant = vm_rss_kio();
+        let h = global_alloc(0, TAILLE);
+        assert_ne!(h, 0);
+        unsafe {
+            assert_eq!(*(h as *const u8), 0);
+            assert_eq!(*(h as *const u8).add(TAILLE - 1), 0);
+        }
+        assert!(
+            vm_rss_kio() < avant + 256 * 1024,
+            "GlobalAlloc a touché le bloc"
+        );
+        assert_eq!(global_size(h), TAILLE);
+        assert_eq!(global_free(h), 0);
+    }
+
     #[test]
     fn global_alloc_fixe_rend_un_pointeur_direct() {
         init();
@@ -15484,6 +16677,53 @@ mod surveillance_de_dossiers {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #565 : CancelIoEx(h, NULL) puis CloseHandle mettent fin à un
+    /// ReadDirectoryChangesW synchrone en cours sur un autre fil (Lite XL).
+    #[test]
+    fn synchrone_annule_par_cancelioex() {
+        crate::process::init_thread();
+        let dir = temp("annule");
+        let h = insert_file(File::open(&dir).unwrap());
+        let attente = |h: usize| {
+            std::thread::spawn(move || {
+                crate::process::init_thread();
+                let mut buffer = vec![0u8; 4096];
+                let mut bytes = 0u32;
+                let t = std::time::Instant::now();
+                let ok = unsafe {
+                    read_directory_changes_w(
+                        h,
+                        buffer.as_mut_ptr() as *mut c_void,
+                        4096,
+                        1,
+                        0x3,
+                        &mut bytes,
+                        0,
+                        0,
+                    )
+                };
+                (ok, crate::process::last_error(), t.elapsed())
+            })
+        };
+        let fil = attente(h);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(unsafe { cancel_io_ex(h, std::ptr::null_mut()) }, 1);
+        let (ok, err, duree) = fil.join().unwrap();
+        assert_eq!((ok, err), (0, ERROR_OPERATION_ABORTED));
+        assert!(duree < std::time::Duration::from_secs(2), "{duree:?}");
+        // Rien en cours : ERROR_NOT_FOUND, comme avant.
+        assert_eq!(unsafe { cancel_io_ex(h, std::ptr::null_mut()) }, 0);
+        assert_eq!(crate::process::last_error(), 1168);
+        // Fermeture pendant l'attente : fin de l'appel, rien ne reste inscrit.
+        let fil = attente(h);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(close_handle(h), 1);
+        let (ok, err, _) = fil.join().unwrap();
+        assert_eq!((ok, err), (0, ERROR_OPERATION_ABORTED));
+        assert!(!lock(dir_watchers()).contains_key(&h));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     static ROUTINE_BYTES: AtomicU32 = AtomicU32::new(0);
     extern "win64" fn routine(error: u32, bytes: u32, _ov: usize) {
         ROUTINE_BYTES.store(if error == 0 { bytes } else { u32::MAX }, Ordering::SeqCst);
@@ -15710,6 +16950,268 @@ mod tests_internal_avant_fin_2629 {
             fil.join().unwrap();
             lock(IO_OPERATIONS.get().unwrap()).remove(&key);
             close_handle(event);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_fermeture_annule {
+    use super::*;
+
+    /// Attend un paquet sur `port` pendant 2 s : (erreur, OVERLAPPED).
+    fn packet(port: usize) -> Option<(u32, usize)> {
+        let (mut n, mut key, mut ov) = (0u32, 0usize, std::ptr::null_mut());
+        let ok = unsafe { get_queued_completion_status(port, &mut n, &mut key, &mut ov, 2000) };
+        if ov.is_null() {
+            return None;
+        }
+        Some((
+            if ok != 0 {
+                0
+            } else {
+                crate::process::last_error()
+            },
+            ov as usize,
+        ))
+    }
+
+    /// Fermer un handle annule ses E/S en attente : la lecture d'un tube dont
+    /// l'autre bout reste ouvert finit sur ERROR_OPERATION_ABORTED, et son
+    /// paquet arrive au port auquel le handle était lié.
+    #[test]
+    fn fermer_annule_la_lecture_en_attente() {
+        let _teb = crate::process::test_teb();
+        let (mut r, mut w) = (0usize, 0usize);
+        assert_eq!(
+            unsafe { create_pipe(&mut r, &mut w, std::ptr::null(), 0) },
+            1
+        );
+        mark_overlapped_handle(r);
+        let port = create_io_completion_port(r, 0, 5, 1);
+        assert_ne!(port, 0);
+        let mut ov: Overlapped = unsafe { std::mem::zeroed() };
+        let at = &mut ov as *mut Overlapped as usize;
+        let mut buf = [0u8; 16];
+        let rc = unsafe { read_file(r, buf.as_mut_ptr(), 16, std::ptr::null_mut(), at) };
+        assert_eq!((rc, crate::process::last_error()), (0, 997));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        close_handle(r);
+        assert_eq!(packet(port), Some((995, at)));
+        close_handle(w);
+        close_handle(port);
+    }
+
+    /// Un ConnectNamedPipe en attente, puis la fermeture du tube : le paquet
+    /// d'abandon arrive au port, même si la fermeture a délié le handle.
+    #[test]
+    fn fermer_un_tube_nomme_poste_la_fin_de_la_connexion() {
+        let _teb = crate::process::test_teb();
+        let name: Vec<u16> = format!("\\\\.\\pipe\\winlux-test-ferme-{}", std::process::id())
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let h = unsafe { create_named_pipe_w(name.as_ptr(), 3 | 0x4000_0000, 0, 1, 0, 0, 0, 0) };
+        assert_ne!(h, usize::MAX);
+        let port = create_io_completion_port(h, 0, 9, 1);
+        assert_ne!(port, 0);
+        let mut ov: Overlapped = unsafe { std::mem::zeroed() };
+        let at = &mut ov as *mut Overlapped as usize;
+        assert_eq!(connect_named_pipe(h, at), 0);
+        assert_eq!(crate::process::last_error(), 997);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        close_handle(h);
+        assert_eq!(packet(port), Some((995, at)));
+        close_handle(port);
+    }
+}
+
+#[cfg(test)]
+
+mod tests_section_rendue_639 {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    /// #639 : une fois LeaveCriticalSection rendue la section, le fil qui la
+    /// rendait n'écrit plus dans sa mémoire. Le fil qui attend la prend, la
+    /// supprime et réutilise la mémoire tout de suite, comme un objet de pile
+    /// détruit au retour d'une fonction ; la marque posée doit rester.
+    #[test]
+    fn la_memoire_d_une_section_rendue_n_est_plus_ecrite() {
+        init();
+        crate::process::init_thread();
+        const MARK: u8 = 0xA5;
+        for round in 0..3000 {
+            let mut mem = Box::new([0u8; 64]);
+            let cs = mem.as_mut_ptr() as usize;
+            unsafe { initialize_critical_section(cs as *mut c_void) };
+            unsafe { enter_critical_section(cs as *mut c_void) };
+            let go = Arc::new(AtomicBool::new(false));
+            let started = go.clone();
+            let releaser = std::thread::spawn(move || {
+                crate::process::init_thread();
+                unsafe { enter_critical_section(cs as *mut c_void) };
+                started.store(true, Ordering::Release);
+                unsafe { leave_critical_section(cs as *mut c_void) };
+            });
+            // Le fil d'aide attend la section : on la lui cède, puis on
+            // attend sa prise et on reprend la section après lui.
+            unsafe { leave_critical_section(cs as *mut c_void) };
+            while !go.load(Ordering::Acquire) {
+                std::hint::spin_loop();
+            }
+            unsafe { enter_critical_section(cs as *mut c_void) };
+            unsafe { leave_critical_section(cs as *mut c_void) };
+            unsafe { delete_critical_section(cs as *mut c_void) };
+            mem.fill(MARK);
+            releaser.join().unwrap();
+            assert!(
+                mem.iter().all(|&b| b == MARK),
+                "tour {round} : mémoire réécrite après la reprise : {:02x?}",
+                &mem[..24]
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_create_new_existant {
+    #[test]
+    fn create_new_sur_une_dll_chargee_dit_fichier_existant() {
+        // #1151 : NSIS extrait nsDialogs.dll avec CREATE_NEW alors qu'il l'a
+        // déjà chargée ; Windows répond ERROR_FILE_EXISTS, pas 32.
+        let _teb = crate::process::test_teb();
+        let dir = std::env::temp_dir().join(format!("winlux-create-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dll = dir.join("nsDialogs.dll");
+        std::fs::write(&dll, b"MZ").unwrap();
+        crate::image_lock::hold(&dll);
+        let h = unsafe {
+            super::create_file_opened(dll.to_str().unwrap(), 0x4000_0000, 0, 0, 1, 0x20, 0)
+        };
+        assert_eq!(h, usize::MAX);
+        assert_eq!(crate::process::last_error(), 80);
+        // CREATE_ALWAYS sur la même DLL reste refusé pour partage.
+        let h =
+            unsafe { super::create_file_opened(dll.to_str().unwrap(), 0x4000_0000, 0, 0, 2, 0, 0) };
+        assert_eq!(h, usize::MAX);
+        assert_eq!(crate::process::last_error(), 32);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests_annule_lecture_644 {
+    use super::*;
+
+    /// #644 : CancelSynchronousIo interrompt la lecture de zéro octet qu'un
+    /// fil attend sur un tube (fil de lecture de libuv), qui rend
+    /// ERROR_OPERATION_ABORTED ; sans lecture en attente, ERROR_NOT_FOUND.
+    #[test]
+    fn lecture_de_tube_annulee_par_un_autre_fil() {
+        init();
+        crate::process::init_thread();
+        let (mut r, mut w) = (0usize, 0usize);
+        assert_eq!(
+            unsafe { create_pipe(&mut r, &mut w, std::ptr::null(), 0) },
+            1
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            crate::process::init_thread();
+            tx.send(get_current_thread_id()).unwrap();
+            let mut n = 7u32;
+            let ok = unsafe { read_file(r, std::ptr::null_mut(), 0, &mut n, 0) };
+            (ok, crate::process::last_error())
+        });
+        let tid = rx.recv().unwrap();
+        // Même chemin que libuv : annuler jusqu'à ce que le fil soit sorti.
+        let start = std::time::Instant::now();
+        while !cancel_sync_pipe_wait(tid) {
+            assert!(start.elapsed().as_secs() < 5, "lecture jamais en attente");
+            std::thread::yield_now();
+        }
+        let (ok, err) = reader.join().unwrap();
+        assert_eq!((ok, err), (0, 995));
+        assert!(!cancel_sync_pipe_wait(tid), "attente restée inscrite");
+        // Le tube reste utilisable : une écriture rend la lecture possible.
+        let mut written = 0u32;
+        assert_eq!(
+            unsafe { write_file(w, b"x".as_ptr(), 1, &mut written, 0) },
+            1
+        );
+        let mut n = 0u32;
+        assert_eq!(
+            unsafe { read_file(r, std::ptr::null_mut(), 0, &mut n, 0) },
+            1
+        );
+        let _ = close_handle(r);
+        let _ = close_handle(w);
+    }
+
+    #[test]
+    fn sans_lecture_en_attente_rien_a_annuler() {
+        init();
+        crate::process::init_thread();
+        let r = unsafe { crate::dlls::kernel32_node::CancelSynchronousIo(usize::MAX - 1) };
+        assert_eq!((r, crate::process::last_error()), (0, 1168));
+    }
+}
+
+#[cfg(test)]
+mod tests_sources_du_port_430 {
+    use super::*;
+
+    /// La note d'un port vide nomme les E/S encore en cours, avec la nature
+    /// de leur handle, et oublie celles qui sont finies.
+    #[test]
+    fn e_s_en_cours_nommees_puis_oubliees() {
+        let (mut r, mut w) = (0usize, 0usize);
+        assert_eq!(
+            unsafe { create_pipe(&mut r, &mut w, std::ptr::null(), 0) },
+            1
+        );
+        let mut ov: Overlapped = unsafe { std::mem::zeroed() };
+        let at = &mut ov as *mut Overlapped as usize;
+        let pending = unsafe { begin_overlapped(r, at) }.expect("inscrite");
+        let text = iocp_pending_sources(None);
+        let mark = format!("0x{r:x} ({}) ov 0x{at:x}", describe_handle(r));
+        assert!(text.contains(&mark), "{text}");
+        pending.finish(0, 0);
+        assert!(!iocp_pending_sources(None).contains(&mark));
+        close_handle(r);
+        close_handle(w);
+    }
+
+    /// Pour un port donné, seules les E/S des handles liés à ce port sont
+    /// listées.
+    #[test]
+    fn seules_les_e_s_du_port_sont_listees() {
+        let (mut r1, mut w1, mut r2, mut w2) = (0usize, 0usize, 0usize, 0usize);
+        unsafe {
+            assert_eq!(create_pipe(&mut r1, &mut w1, std::ptr::null(), 0), 1);
+            assert_eq!(create_pipe(&mut r2, &mut w2, std::ptr::null(), 0), 1);
+        }
+        let port_h = create_io_completion_port(r1, 0, 7, 1);
+        assert_ne!(port_h, 0);
+        let Some(SyncHandle::CompletionPort(port)) = lookup_sync(port_h) else {
+            panic!("port");
+        };
+        let mut ov1: Overlapped = unsafe { std::mem::zeroed() };
+        let mut ov2: Overlapped = unsafe { std::mem::zeroed() };
+        let (a1, a2) = (
+            &mut ov1 as *mut Overlapped as usize,
+            &mut ov2 as *mut Overlapped as usize,
+        );
+        let p1 = unsafe { begin_overlapped(r1, a1) }.unwrap();
+        let p2 = unsafe { begin_overlapped(r2, a2) }.unwrap();
+        let text = iocp_pending_sources(Some(&port));
+        assert!(text.contains(&format!("ov 0x{a1:x}")), "{text}");
+        assert!(!text.contains(&format!("ov 0x{a2:x}")), "{text}");
+        assert!(text.contains("liées à ce port"), "{text}");
+        p1.abandon();
+        p2.abandon();
+        for h in [r1, w1, r2, w2, port_h] {
+            close_handle(h);
         }
     }
 }

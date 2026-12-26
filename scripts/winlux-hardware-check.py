@@ -341,6 +341,47 @@ def input_devices():
     return devices
 
 
+def _bitmap(block, field):
+    """Champ « B: KEY=… » de /proc/bus/input/devices : mots hexadécimaux,
+    le plus fort d'abord."""
+    found = re.search(rf"^B: {field}=(.*)$", block, re.M)
+    value = 0
+    for word in (found.group(1).split() if found else ()):
+        try:
+            value = (value << 64) | int(word, 16)
+        except ValueError:
+            return 0
+    return value
+
+
+# Même règle que winlux-hardware.sh (#1935, #3485) : les propriétés du noyau
+# d'abord, le nom seulement en secours. Un écran tactile ELAN s'appelle
+# « ELAN2514:00 04F3:2A1C », sans suffixe.
+INPUT_PROP_POINTER, INPUT_PROP_DIRECT = 1, 2
+BTN_TOOL_PEN, BTN_TOOL_FINGER = 0x140, 0x145
+
+
+def is_touchscreen(name, block):
+    props, axes = _bitmap(block, "PROP"), _bitmap(block, "ABS")
+    if props & INPUT_PROP_DIRECT and (axes & 1 or axes >> 53 & 1) and not _bitmap(block, "KEY") >> BTN_TOOL_PEN & 1:
+        return True
+    return bool(re.search(r"touchscreen|digitizer|silead|goodix", name, re.I)) and not is_pen(name, block)
+
+
+def is_pen(name, block):
+    if _bitmap(block, "KEY") >> BTN_TOOL_PEN & 1:
+        return True
+    return bool(re.search(r"\bpen\b|stylus|wacom", name, re.I))
+
+
+def is_touchpad(name, block):
+    if is_touchscreen(name, block) or is_pen(name, block):
+        return False
+    if _bitmap(block, "PROP") & INPUT_PROP_POINTER and _bitmap(block, "KEY") >> BTN_TOOL_FINGER & 1:
+        return True
+    return bool(re.search(r"touchpad|trackpad|clickpad|glidepoint", name, re.I))
+
+
 def checks(pci):
     chassis = read(ROOT / "sys/class/dmi/id/chassis_type")
     laptop = chassis in LAPTOP_CHASSIS
@@ -361,8 +402,8 @@ def checks(pci):
     out.append((True, t("sound_ok", "; ".join(cards))) if cards else (False, t("sound_none")))
 
     inputs = input_devices()
-    pads = [n for n, b in inputs if re.search(r"touchpad|trackpad|clickpad|glidepoint", n, re.I)]
-    touch = [n for n, b in inputs if re.search(r"touchscreen|wacom|pen|stylus|digitizer", n, re.I) and n not in pads]
+    pads = [n for n, b in inputs if is_touchpad(n, b)]
+    touch = [n for n, b in inputs if is_touchscreen(n, b) or is_pen(n, b)]
     if pads:
         out.append((True, t("touchpad_ok", ", ".join(pads))))
     elif laptop and not tablet:
@@ -454,15 +495,15 @@ def profile(pci, usb):
     kind = ("vm" if virtual else "tablet" if chassis in ("30", "32") else "convertible" if chassis == "31"
             else "laptop" if chassis in LAPTOP_CHASSIS else "desktop")
     gpus = sorted({d["id"].split(":")[0] for d in pci if d["class"].startswith("03")})
-    names = [n for n, _ in input_devices()]
+    inputs = input_devices()
     iio = ROOT / "sys/bus/iio/devices"
     supplies = ROOT / "sys/class/power_supply"
     return {"kind": kind, "chassis": chassis, "vendor": vendor, "model": product,
             "gpus": gpus, "hybrid": len(gpus) > 1,
             "nvidia": "10de" in gpus,
-            "touchscreen": any(re.search(r"touchscreen|touch$", n, re.I) for n in names),
-            "pen": any(re.search(r"pen|stylus|wacom", n, re.I) for n in names),
-            "touchpad": any(re.search(r"touchpad|trackpad|clickpad", n, re.I) for n in names),
+            "touchscreen": any(is_touchscreen(n, b) for n, b in inputs),
+            "pen": any(is_pen(n, b) for n, b in inputs),
+            "touchpad": any(is_touchpad(n, b) for n, b in inputs),
             "accelerometer": iio.is_dir() and any(any(d.glob("in_accel_*")) for d in iio.iterdir()),
             "battery": supplies.is_dir() and any(read(b / "type") == "Battery" and read(b / "scope") != "Device" for b in supplies.iterdir()),
             "usb_vendors": sorted({d["id"].split(":")[0] for d in usb})}

@@ -415,3 +415,27 @@ fn couleur_la_plus_proche() {
         dispose_image(b);
     }
 }
+
+/// Paint.NET 5.2 sonde GdipCreateEffect pour savoir si l'effet « yeux
+/// rouges » de GDI+ est disponible : l'export doit exister et répondre
+/// NotImplemented, sinon .NET lève EntryPointNotFoundException.
+#[test]
+fn effets_gdiplus_presents_et_non_pris_en_charge() {
+    let ex = exports();
+    for name in [
+        "GdipCreateEffect",
+        "GdipDeleteEffect",
+        "GdipSetEffectParameters",
+        "GdipGetEffectParameters",
+        "GdipGetEffectParameterSize",
+        "GdipBitmapApplyEffect",
+        "GdipBitmapCreateApplyEffect",
+    ] {
+        assert!(ex.contains_key(name), "{name} absent");
+    }
+    type Create = unsafe extern "win64" fn(*const u8, *mut usize) -> i32;
+    let create: Create = unsafe { std::mem::transmute(ex["GdipCreateEffect"]) };
+    let guid = [0u8; 16];
+    let mut out = 0usize;
+    assert_eq!(unsafe { create(guid.as_ptr(), &mut out) }, NOT_IMPLEMENTED);
+}

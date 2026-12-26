@@ -102,7 +102,7 @@ def real_panel():
     bin_dir.mkdir()
     tray = bin_dir / "tray"
     # Contrepoids : la vraie sortie de winlux-tray balance, avec une largeur fixe
-    # de 150 px (le calcul de la largeur est couvert par test-taskbar-boot-centering).
+    # de 150 px (calcul de la largeur : test-taskbar-balance-edge).
     tray.write_text(f"#!/bin/sh\nout=$({sys.executable} -B {SCRIPTS / 'winlux-tray.py'} \"$1\")\n"
                     "test \"$1\" = balance && out=$(printf '%s' \"$out\" | sed 's#spacer-[0-9]*\\.svg#spacer-150.svg#')\n"
                     "printf '%s\\n' \"$out\"\n", encoding="utf-8")

@@ -2415,22 +2415,44 @@ format.tags.title="Film"
                 "-hide_banner",
                 "-loglevel",
                 "error",
+                "-nostats",
+                "-progress",
+                "pipe:1",
+                "-stats_period",
+                "0.1",
                 "-re",
                 "-f",
                 "lavfi",
                 "-i",
             ])
-            .arg("sine=frequency=440:duration=2")
+            .arg("sine=frequency=440:duration=4")
             .args(["-af", "volume@vol=1.00", "-y"])
             .arg(&out)
             .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .expect("ffmpeg");
-        std::thread::sleep(std::time::Duration::from_millis(700));
+        // La commande part quand ffmpeg a produit une demi-seconde de son
+        // (son rapport -progress), pas après un délai fixe : sous la charge
+        // de la suite, elle arrivait trop tard ou trop tôt (#1066).
+        use std::io::BufRead;
+        let mut progress = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        while progress.read_line(&mut line).unwrap_or(0) > 0 {
+            let played = line
+                .trim()
+                .strip_prefix("out_time_us=")
+                .and_then(|v| v.parse::<u64>().ok());
+            if played.is_some_and(|us| us >= 500_000) {
+                break;
+            }
+            line.clear();
+        }
         let mut stdin = child.stdin.take().unwrap();
         stdin.write_all(volume_command(10).as_bytes()).unwrap();
         stdin.flush().unwrap();
+        let _ = std::io::copy(&mut progress, &mut std::io::sink());
         assert!(child.wait().unwrap().success());
         let wav = std::fs::read(&out).unwrap();
         let _ = std::fs::remove_file(&out);
@@ -2445,7 +2467,7 @@ format.tags.title="Film"
                 .max()
                 .unwrap()
         };
-        let (before, after) = (peak(44_100 / 5), peak(44_100 * 3 / 2));
+        let (before, after) = (peak(44_100 / 5), peak(44_100 * 3));
         assert!(
             after * 5 < before,
             "volume non appliqué en direct : {before} puis {after}"

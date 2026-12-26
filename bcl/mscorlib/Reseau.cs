@@ -342,6 +342,103 @@ namespace System.Net
         NetworkCredential GetCredential(Uri uri, string authType);
     }
 
+    // Protocoles TLS (valeurs de Learn). Greenshot et beaucoup de programmes
+    // .NET Framework posent ServicePointManager.SecurityProtocol au
+    // démarrage ; sans cette classe ils s'arrêtaient sur MissingMethodException.
+    [Flags]
+    public enum SecurityProtocolType
+    {
+        SystemDefault = 0,
+        Ssl3 = 48,
+        Tls = 192,
+        Tls11 = 768,
+        Tls12 = 3072,
+        Tls13 = 12288,
+    }
+
+    // Réglages globaux des connexions. Notre WinHTTP choisit lui-même la
+    // version de TLS et gère ses connexions : les valeurs sont gardées et
+    // relues telles quelles, sans autre effet.
+    public static class ServicePointManager
+    {
+        public const int DefaultNonPersistentConnectionLimit = 4;
+        public const int DefaultPersistentConnectionLimit = 2;
+
+        static SecurityProtocolType securityProtocol = SecurityProtocolType.SystemDefault;
+        static int defaultConnectionLimit = DefaultPersistentConnectionLimit;
+        static int maxServicePointIdleTime = 100000;
+        static int dnsRefreshTimeout = 120000;
+        static bool expect100Continue = true;
+        static bool useNagleAlgorithm = true;
+        static bool checkCertificateRevocationList;
+        static bool enableDnsRoundRobin;
+
+        public static SecurityProtocolType SecurityProtocol
+        {
+            get { return securityProtocol; }
+            set
+            {
+                // Learn : ArgumentNotSupportedException pour une valeur hors
+                // de l'énumération ; Ssl3 seul est refusé par les versions
+                // récentes, on l'accepte comme les autres.
+                const int connus = 48 | 192 | 768 | 3072 | 12288;
+                if (((int)value & ~connus) != 0)
+                    throw new NotSupportedException("SecurityProtocol : valeur non prise en charge");
+                securityProtocol = value;
+            }
+        }
+
+        public static int DefaultConnectionLimit
+        {
+            get { return defaultConnectionLimit; }
+            set
+            {
+                if (value <= 0) throw new ArgumentOutOfRangeException("value");
+                defaultConnectionLimit = value;
+            }
+        }
+
+        public static int MaxServicePointIdleTime
+        {
+            get { return maxServicePointIdleTime; }
+            set
+            {
+                if (value < -1) throw new ArgumentOutOfRangeException("value");
+                maxServicePointIdleTime = value;
+            }
+        }
+
+        public static int DnsRefreshTimeout
+        {
+            get { return dnsRefreshTimeout; }
+            set { dnsRefreshTimeout = value < -1 ? -1 : value; }
+        }
+
+        public static bool Expect100Continue
+        {
+            get { return expect100Continue; }
+            set { expect100Continue = value; }
+        }
+
+        public static bool UseNagleAlgorithm
+        {
+            get { return useNagleAlgorithm; }
+            set { useNagleAlgorithm = value; }
+        }
+
+        public static bool CheckCertificateRevocationList
+        {
+            get { return checkCertificateRevocationList; }
+            set { checkCertificateRevocationList = value; }
+        }
+
+        public static bool EnableDnsRoundRobin
+        {
+            get { return enableDnsRoundRobin; }
+            set { enableDnsRoundRobin = value; }
+        }
+    }
+
     public class NetworkCredential : ICredentials
     {
         public NetworkCredential() { UserName = ""; Password = ""; Domain = ""; }

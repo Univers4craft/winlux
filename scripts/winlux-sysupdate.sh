@@ -46,7 +46,11 @@ lock() {
 
 check() {
     apt_ready || return
-    apt-get update -q || return
+    # Un dépôt injoignable (pas encore de réseau au démarrage, hors ligne)
+    # n'est pour apt qu'un avertissement, code 0 : la recherche était notée
+    # faite, « à jour », et la suivante attendait 24 h. --error-on=any en
+    # fait un échec : rien n'est noté, le prochain passage réessaie.
+    apt-get update -q --error-on=any || return
     # Simulation : liste exacte de ce que "upgrade" installerait.
     apt-get -s -q upgrade 2>/dev/null \
         | awk '/^Inst / { old=$3; gsub(/[][]/, "", old); new=$4; gsub(/[()]/, "", new); print $2 " " old " -> " new }' \

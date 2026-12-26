@@ -509,6 +509,35 @@ pub fn adopt(h: usize, fd: std::os::fd::OwnedFd, size: u64, access: u32) {
 }
 
 /// MapViewOfFile
+/// CreateFileMappingFromApp (Learn) : CreateFileMappingW, taille sur
+/// 64 bits (Forgejo #38, Microsoft.ReactNative.dll).
+pub unsafe extern "win64" fn create_file_mapping_from_app(
+    file: usize,
+    security: usize,
+    protect: u32,
+    max_size: u64,
+    name: *const u16,
+) -> usize {
+    create_file_mapping_w(
+        file,
+        security,
+        protect,
+        (max_size >> 32) as u32,
+        max_size as u32,
+        name,
+    )
+}
+
+/// MapViewOfFileFromApp (Learn) : MapViewOfFile, décalage sur 64 bits.
+pub unsafe extern "win64" fn map_view_of_file_from_app(
+    mapping: usize,
+    access: u32,
+    offset: u64,
+    bytes: usize,
+) -> usize {
+    map_view_of_file(mapping, access, (offset >> 32) as u32, offset as u32, bytes)
+}
+
 pub unsafe extern "win64" fn map_view_of_file(
     mapping: usize,
     access: u32,
@@ -888,6 +917,8 @@ pub fn exports() -> crate::dlls::Exports {
         "CreateFileMappingW" => fn create_file_mapping_w,
         "MapViewOfFile" => fn map_view_of_file,
         "MapViewOfFileEx" => fn map_view_of_file_ex,
+        "MapViewOfFileFromApp" => fn map_view_of_file_from_app,
+        "CreateFileMappingFromApp" => fn create_file_mapping_from_app,
         "UnmapViewOfFile" => fn unmap_view_of_file,
         "FlushViewOfFile" => fn flush_view_of_file,
         "OpenFileMappingW" => fn open_file_mapping_w,

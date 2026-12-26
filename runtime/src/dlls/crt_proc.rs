@@ -262,31 +262,14 @@ const P_OVERLAY: i32 = 2;
 const P_NOWAITO: i32 = 3;
 const P_DETACH: i32 = 4;
 
-/// Un argument cité selon les règles de CommandLineToArgvW.
-fn quote(arg: &str) -> String {
-    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
-        return arg.to_string();
-    }
-    let mut out = String::from("\"");
-    let mut slashes = 0;
-    for c in arg.chars() {
-        match c {
-            '\\' => slashes += 1,
-            '"' => {
-                out.extend(std::iter::repeat_n('\\', slashes * 2 + 1));
-                out.push('"');
-                slashes = 0;
-            }
-            _ => {
-                out.extend(std::iter::repeat_n('\\', slashes));
-                out.push(c);
-                slashes = 0;
-            }
-        }
-    }
-    out.extend(std::iter::repeat_n('\\', slashes * 2));
-    out.push('"');
-    out
+/// Ligne de commande des fonctions `_spawn*` / `_exec*` : les arguments
+/// sont joints par une espace, sans guillemets ajoutés. La documentation
+/// de `_spawn` le précise (une chaîne « hi there » donne deux arguments à
+/// l'enfant) ; c'est au programme de citer ses arguments. GLib le fait
+/// (GIMP : « "C:\Program Files\…\warp.exe" ») : les citer une seconde
+/// fois rendait le chemin introuvable (#320).
+fn command_line(args: &[String]) -> String {
+    args.join(" ")
 }
 
 /// Tableau de chaînes larges terminé par NULL (pointeurs du programme).
@@ -324,7 +307,10 @@ unsafe fn start(app: Option<&str>, line: &str, env: Option<&[String]>) -> Option
         b.push(0);
         b
     });
-    let startup: StartupInfoA = std::mem::zeroed();
+    // cb doit valoir la taille de la structure : CreateProcess refuse
+    // sinon (ERROR_INVALID_PARAMETER), et le lancement échouait toujours.
+    let mut startup: StartupInfoA = std::mem::zeroed();
+    startup.cb = std::mem::size_of::<StartupInfoA>() as u32;
     let mut info: ProcessInformation = std::mem::zeroed();
     const CREATE_UNICODE_ENVIRONMENT: u32 = 0x400;
     let ok = create_process_w(
@@ -368,7 +354,7 @@ unsafe fn spawn(mode: i32, path: *const u16, argv: usize, envp: usize) -> isize 
     }
     let app = super::wstr(path);
     let args = wide_list(argv);
-    let line = args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
+    let line = command_line(&args);
     let env = (envp != 0).then(|| wide_list(envp));
     let Some(process) = start(Some(&app), &line, env.as_deref()) else {
         return -1;
@@ -459,6 +445,19 @@ pub unsafe extern "win64" fn wsystem(command: *const u16) -> i32 {
     }
 }
 
+/// _popen / _wpopen : pas de tube vers un FILE* ; échec documenté (NULL,
+/// errno EINVAL) plutôt qu'une importation absente qui arrête le programme
+/// (Double Commander, #593).
+pub extern "win64" fn popen_unsupported(_command: usize, _mode: usize) -> usize {
+    crate::dlls::crt_runtime::set_errno_value(22); // EINVAL
+    0
+}
+/// _pclose : aucun flux ouvert par _popen.
+pub extern "win64" fn pclose_unsupported(_stream: usize) -> i32 {
+    crate::dlls::crt_runtime::set_errno_value(22);
+    -1
+}
+
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "__fpe_flt_rounds" => fn fpe_flt_rounds, "__control87_2" => fn control87_2,
@@ -470,12 +469,23 @@ pub fn exports() -> crate::dlls::Exports {
         "_wspawnv" => fn wspawnv, "_wspawnve" => fn wspawnve,
         "_wexecv" => fn wexecv, "_wexecve" => fn wexecve,
         "_cwait" => fn cwait, "_wsystem" => fn wsystem,
+        "_popen" => fn popen_unsupported, "_wpopen" => fn popen_unsupported,
+        "_pclose" => fn pclose_unsupported,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #593 : _wpopen et _pclose existent et échouent proprement.
+    #[test]
+    fn popen_echoue_proprement() {
+        let ex = exports();
+        assert!(ex.contains_key("_wpopen") && ex.contains_key("_pclose"));
+        assert_eq!(popen_unsupported(0, 0), 0);
+        assert_eq!(pclose_unsupported(0), -1);
+    }
 
     #[test]
     fn arrondi_flottant_selon_le_mot_de_controle() {
@@ -487,14 +497,20 @@ mod tests {
         assert_eq!(x86, sse);
     }
 
+    /// #320 : arguments joints tels quels, guillemets du programme gardés.
     #[test]
-    fn citation_des_arguments() {
-        assert_eq!(quote("simple"), "simple");
-        assert_eq!(quote("deux mots"), "\"deux mots\"");
-        assert_eq!(quote(""), "\"\"");
-        assert_eq!(quote("a\"b"), "\"a\\\"b\"");
-        assert_eq!(quote("C:\\dir\\"), "C:\\dir\\");
-        assert_eq!(quote("C:\\mon dir\\"), "\"C:\\mon dir\\\\\"");
+    fn arguments_joints_sans_citation_320() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(command_line(&a(&["prog", "simple"])), "prog simple");
+        assert_eq!(
+            command_line(&a(&[
+                "\"C:\\Program Files\\GIMP 3\\warp.exe\"",
+                "-gimp",
+                "279"
+            ])),
+            "\"C:\\Program Files\\GIMP 3\\warp.exe\" -gimp 279"
+        );
+        assert_eq!(command_line(&a(&["deux mots"])), "deux mots");
     }
 
     #[test]
@@ -512,6 +528,19 @@ mod tests {
             }
         }
         assert_eq!(got, ["a", "bc", "d"]);
+    }
+
+    /// #320 : _wspawnv lance vraiment le programme et rend son code de
+    /// sortie (STARTUPINFO.cb était laissé à zéro : refus systématique).
+    /// L'argument contenant une espace est cité par l'appelant, comme sous
+    /// Windows.
+    #[test]
+    fn wspawnv_lance_et_attend_320() {
+        let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (prog, a0, a1, a2) = (w("/bin/sh"), w("sh"), w("-c"), w("\"exit 7\""));
+        let argv = [a0.as_ptr(), a1.as_ptr(), a2.as_ptr(), std::ptr::null()];
+        let code = unsafe { wspawnv(P_WAIT, prog.as_ptr(), argv.as_ptr() as usize) };
+        assert_eq!(code, 7);
     }
 
     #[test]

@@ -613,6 +613,36 @@ impl Installer {
         }
     }
 
+    /// Fichiers laissés pendant l'installation dans des dossiers qu'elle a
+    /// créés, sans passer par le journal : écrits par un outil que
+    /// l'installateur a lancé (vlc-cache-gen.exe et son plugins.dat, #159).
+    /// Ils appartiennent à l'application et partent avec elle ; un dossier
+    /// qui existait déjà n'est jamais parcouru.
+    pub fn adopt_untracked_files(&mut self) {
+        let mut stack: Vec<PathBuf> = self.manifest.dirs.clone();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(dir) = stack.pop() {
+            if !seen.insert(dir.clone()) {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                let Ok(t) = e.file_type() else { continue };
+                let path = e.path();
+                if t.is_dir() {
+                    if !self.manifest.dirs.contains(&path) {
+                        self.manifest.dirs.push(path.clone());
+                    }
+                    stack.push(path);
+                } else if self.manifest.uninstaller.as_ref() != Some(&path) {
+                    self.note_file(&path);
+                }
+            }
+        }
+    }
+
     pub fn note_file(&mut self, path: &Path) {
         if self.files_seen.insert(path.to_path_buf()) {
             self.manifest.files.push(path.to_path_buf());
@@ -1451,6 +1481,41 @@ mod tests {
         assert!(!wildcard("*.dll", "app.exe"));
     }
 
+    /// #159 : plugins.dat, écrit par vlc-cache-gen.exe pendant
+    /// l'installation, entre au journal ; un dossier qui existait avant
+    /// l'installation n'est pas parcouru.
+    #[test]
+    fn fichiers_crees_par_un_outil_adoptes() {
+        let root = std::env::temp_dir().join(format!("winlux-setup-adopte-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let avant = root.join("avant");
+        std::fs::create_dir_all(&avant).unwrap();
+        std::fs::write(avant.join("perso.txt"), b"x").unwrap();
+        let win = |p: &Path| crate::paths::to_windows(p);
+        let mut inst = Installer::new(Kind::Nsis, Logger { quiet: true });
+        let app = avant.join("VLC");
+        inst.write_file(&win(&app.join("vlc.exe")), b"MZ").unwrap();
+        inst.mkdirs(&app.join("plugins")).unwrap();
+        // Écrits par un outil lancé, hors du journal.
+        std::fs::write(app.join("plugins").join("plugins.dat"), b"cache").unwrap();
+        std::fs::create_dir_all(app.join("plugins").join("sous")).unwrap();
+        std::fs::write(app.join("plugins").join("sous").join("a.bin"), b"1").unwrap();
+        inst.adopt_untracked_files();
+        let files = &inst.manifest.files;
+        assert!(files.contains(&app.join("plugins").join("plugins.dat")));
+        assert!(files.contains(&app.join("plugins").join("sous").join("a.bin")));
+        assert!(
+            !files.contains(&avant.join("perso.txt")),
+            "dossier d'avant ignoré"
+        );
+        assert_eq!(files.iter().filter(|f| f.ends_with("vlc.exe")).count(), 1);
+        assert!(inst
+            .manifest
+            .dirs
+            .contains(&app.join("plugins").join("sous")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// Un dossier n'est jamais ouvert comme fichier ni rendu inscriptible
     /// par tous ; un fichier en lecture seule ne regagne que l'écriture du
     /// propriétaire ; un échec efface ce que l'installation a créé
@@ -1494,6 +1559,17 @@ mod tests {
 
 /// Appelé avant le chargement d'un `.exe` : désinstalleur connu ou
 /// installateur NSIS/Inno Setup. `None` : programme ordinaire.
+/// En-tête de l'installateur lisible par le lecteur natif ? Le fichier
+/// est projeté, pas lu (#997).
+fn native_readable(exe: &Path, kind: Kind) -> Result<(), String> {
+    let data = crate::loader::ImageFile::open(exe).map_err(|e| e.to_string())?;
+    match kind {
+        Kind::Nsis => nsis::readable(&data),
+        Kind::Inno => inno::readable(&data),
+        _ => Ok(()),
+    }
+}
+
 pub fn launch(exe: &Path, args: &[String]) -> Option<i32> {
     if !exe.is_file() {
         return None;
@@ -1510,6 +1586,20 @@ pub fn launch(exe: &Path, args: &[String]) -> Option<i32> {
     // le parcourait trois fois en entier (#2878).
     let bundle = burn::is_bundle_file(exe);
     let detected = detect_file(exe);
+    // Format que le lecteur natif ne sait pas lire (NSIS modifié de 0 A.D.,
+    // #1133) : l'installateur est exécuté tel quel, comme sous Windows,
+    // plutôt que d'échouer. Le lecteur natif reste le premier essayé.
+    if let Some(kind @ (Kind::Nsis | Kind::Inno)) = detected {
+        if let Err(e) = native_readable(exe, kind) {
+            crate::log_info!(
+                "installeur",
+                "{} : lecteur {kind:?} de Winlux impuissant ({e}), installateur lancé tel quel",
+                exe.display()
+            );
+            eprintln!("setup : format non lu par Winlux ({e}) : l'installateur est lancé tel quel");
+            return None;
+        }
+    }
     if bundle || detected.is_some() {
         if let Err(code) = elevation::require(exe, &[]) {
             return Some(code);

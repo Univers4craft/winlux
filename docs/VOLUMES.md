@@ -16,6 +16,7 @@ pare-feu). Code : `runtime/src/volumes.rs`.
 | FAT32 / FAT16 | `vfat` | oui |
 | exFAT | `exfat` | oui |
 | ext4 | `ext4` | oui (droits Linux d'origine) ; disques amovibles seulement |
+| btrfs, XFS, F2FS | `btrfs`, `xfs`, `f2fs` | oui (droits Linux d'origine) ; disques amovibles seulement (#3483) |
 | BitLocker | — | jamais : un message explique pourquoi |
 
 Sans pilote pour un système de fichiers, ses volumes ne sont pas proposés.
@@ -48,9 +49,12 @@ Tout volume est d'abord monté en lecture seule, puis vérifié :
   en écriture.
 - Échec de montage : message invitant à lancer `chkdsk /f` sous Windows.
 
-Les messages arrivent dans le centre de notifications du bureau Winlux
-(`/run/winlux/volumes/notices.txt`, traduit FR/EN/ES/DE par le bureau) et par
-`notify-send` sur un bureau Linux.
+Les messages s'affichent en bulle et dans le centre de notifications de la
+session active : le service (root) appelle
+`org.freedesktop.Notifications.Notify` par `gdbus`, sous l'identité du compte
+et sur le bus de session d'un de ses programmes, dans la langue de la session
+(#3481). Ils restent aussi dans `/run/winlux/volumes/notices.txt` ;
+`notify-send` n'est qu'un dernier recours (il n'est pas dans l'image).
 
 ## Commandes
 

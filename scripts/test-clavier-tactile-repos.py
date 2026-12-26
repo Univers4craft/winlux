@@ -90,26 +90,12 @@ finally:
     service.kill()
     service.wait()
 
-# 3. Commande du greffon réglée par winlux-osk panel.
+# 3. winlux-osk panel ne règle plus aucun greffon : la barre de Winlux (#799)
+# lit l'icône par winlux-tray elle-même.
 osk = runpy.run_path(str(HERE / "winlux-osk.py"), run_name="osk_panel_test")
-conf.write_text("OSK_ICON=auto\n")
-for installed in (True, False):
-    calls = []
-    globals_ = osk["set_panel"].__globals__
-    reader = tmp / ("reader" if installed else "absent")
-    if installed:
-        reader.write_text("")
-    globals_["TRAY_READER"] = reader
-    globals_["_xfconf"] = lambda *args, calls=calls: (calls.append(args), "4\n" if args[-1].endswith("plugin-ids") else "")[1]
-    globals_["shutil"].which = lambda name: "/usr/bin/" + name
-    os.environ["WINLUX_OSK_NO_RESTART"] = "1"
-    osk["set_panel"](True)
-    commands = [args[-1] for args in calls if args[:2] == ("-p", "/plugins/plugin-12/command") and "-s" in args]
-    if installed:
-        ok(commands and commands[0] == f"{reader} osk", "winlux-osk panel règle le greffon sur le lecteur winlux-tray osk (#3419)")
-    else:
-        ok(commands and commands[0].endswith(" tray") and "osk" in commands[0],
-           "sans le lecteur installé, le greffon garde winlux-osk tray (#3419)")
+ok(osk["set_panel"](True) is True and osk["set_panel"](False) is True, "winlux-osk panel : sans greffon XFCE, rien à régler (#799)")
+taskbar = (HERE / "winlux-taskbar.py").read_text()
+ok('"osk"' in taskbar, "la barre de Winlux affiche l'icône du clavier tactile (#3419)")
 
 shutil.rmtree(tmp, ignore_errors=True)
 if failures:

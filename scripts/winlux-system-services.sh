@@ -5,6 +5,10 @@
 # en root, ou session du compte sur un système installé) ne lance que ce
 # qui appartient à l'utilisateur.
 set -eu
+# Démons Python résidents lancés depuis leur bytecode en cache (#3107) : sans
+# lui, chacun garde toute la session la mémoire de sa propre compilation.
+py=
+if test -x /usr/lib/winlux/winlux-python; then py=/usr/lib/winlux/winlux-python; fi
 # L'init tourne en umask 077 : les services lancés ici (NetworkManager,
 # polkit…) écriraient des fichiers illisibles par le compte du bureau, dont
 # /etc/resolv.conf (aucun nom résolu depuis le compte, « connecté mais rien
@@ -150,17 +154,29 @@ fi
 if test -x /usr/sbin/cups-browsed && ! pgrep -x cups-browsed >/dev/null 2>&1; then
     /usr/sbin/cups-browsed >/run/winlux/cups-browsed.log 2>&1 &
 fi
-has_bluetooth=false
-if test "$(cat /run/winlux/hw/has-bluetooth 2>/dev/null)" = 1; then
-    has_bluetooth=true
-elif test -d /sys/class/bluetooth && test -n "$(ls -A /sys/class/bluetooth/ 2>/dev/null)"; then
-    has_bluetooth=true
+# Cartes à puce (#3486) : systemd lançait pcscd à la demande par son socket ;
+# ici il tourne dès le démarrage (116 Ko) et suit les lecteurs branchés.
+# Sans logind, polkit ne sait pas quelle session est active : la règle
+# 50-winlux-pcsc.rules ouvre le lecteur aux seuls comptes du bureau (plugdev).
+if test -x /usr/sbin/pcscd && ! test -S /run/pcscd/pcscd.comm; then
+    /usr/sbin/pcscd --foreground >/run/winlux/pcscd.log 2>&1 &
 fi
-if "$has_bluetooth"; then
-    for bluetooth in /usr/lib/bluetooth/bluetoothd /usr/libexec/bluetooth/bluetoothd; do
-        if test -x "$bluetooth"; then "$bluetooth" -n >/run/winlux/bluetooth.log 2>&1 & break; fi
-    done
+# Bluetooth : bluetoothd tourne même sans adaptateur au démarrage. Une clé
+# Bluetooth branchée ensuite (ou un adaptateur que le firmware réveille tard)
+# n'avait aucun démon et restait inutilisable jusqu'au redémarrage
+# (Forgejo #168). Sans adaptateur, il attend sans rien faire.
+# Nom vu par les téléphones et casques : celui du PC, pas « BlueZ 5.x »
+# (Forgejo #169). BlueZ ne remplace pas %h : une copie de main.conf
+# dans /run porte le nom du PC ; un nom choisi dans main.conf est gardé.
+bt_conf=/etc/bluetooth/main.conf
+if test -r "$bt_conf" && ! grep -q '^Name[[:space:]]*=' "$bt_conf"; then
+    pc_name=$(hostname 2>/dev/null | cut -d. -f1 | tr -cd 'A-Za-z0-9-')
+    case "$pc_name" in ""|localhost) pc_name=Winlux ;; esac
+    sed "s/^#Name = BlueZ\$/Name = $pc_name/" "$bt_conf" >/run/winlux/bluetooth-main.conf && bt_conf=/run/winlux/bluetooth-main.conf
 fi
+for bluetooth in /usr/lib/bluetooth/bluetoothd /usr/libexec/bluetooth/bluetoothd; do
+    if test -x "$bluetooth"; then "$bluetooth" -n -f "$bt_conf" >/run/winlux/bluetooth.log 2>&1 & break; fi
+done
 # Luminosité : sans rétroéclairage (PC de bureau), on cherche un écran réglable
 # par son câble (DDC/CI). En arrière-plan : ddcutil met quelques secondes.
 if test -x /usr/bin/winlux-brightness && test -x /usr/bin/ddcutil && \
@@ -172,12 +188,12 @@ fi
 # démon la règle par SNTP dès que le réseau répond (désactivable dans
 # Paramètres > Heure et langue), avant toute vérification TLS du bureau.
 if test -x /usr/bin/winlux-certificates; then
-    /usr/bin/winlux-certificates time-daemon >/run/winlux/time-sync.log 2>&1 &
+    $py /usr/bin/winlux-certificates time-daemon >/run/winlux/time-sync.log 2>&1 &
 fi
 # Contrôle parental (#661) : temps d'écran, applications et sites bloqués des
 # comptes surveillés. Un seul service (il le vérifie lui-même) ; journal hors
 # du dossier collant /run/winlux, qu'un compte ne peut pas préparer (#633).
 # Sans systemd, « supervise » le relance s'il s'arrête (#2247).
 if test -x /usr/bin/winlux-parental && test "$(id -u)" = 0; then
-    setsid /usr/bin/winlux-parental supervise >>/run/winlux-parental.log 2>&1 &
+    setsid $py /usr/bin/winlux-parental supervise >>/run/winlux-parental.log 2>&1 &
 fi

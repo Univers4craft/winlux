@@ -23,10 +23,10 @@ def ok(condition, label):
 
 
 session = (ROOT / "scripts/winlux-user-session.sh").read_text(encoding="utf-8")
-start = session.index("        trap : CHLD\n")
+start = session.index("        ticker=\n        trap ")
 end = session.index('        kill "$ticker" 2>/dev/null || true\n', start) + len('        kill "$ticker" 2>/dev/null || true\n')
 loop = session[start:end]
-ok("sleep 1; done" not in session.split("xfdesktop --disable-wm-check", 1)[1].split("sleep 1\ndone", 1)[0],
+ok("sleep 1; done" not in session.split("# Bureau de Winlux (#799).", 1)[1].split("sleep 1\ndone", 1)[0],
    "plus de « sleep 1 » à chaque seconde pour garder le bureau (#3297)")
 
 with tempfile.TemporaryDirectory() as directory:
@@ -39,7 +39,8 @@ with tempfile.TemporaryDirectory() as directory:
     env = dict(os.environ, PATH=f"{stub}:/usr/bin:/bin")
 
     def run(case):
-        script = ("/bin/sleep 30 & wm_pid=$!\n/bin/sleep 30 & desktop_pid=$!\n"
+        # Sous set -eu, comme la session (#864).
+        script = ("set -eu\n/bin/sleep 30 & wm_pid=$!\n/bin/sleep 30 & desktop_pid=$!\n"
                   f"( {case} ) &\n" + loop + 'echo "fin $(date +%s.%N)"\nkill $wm_pid $desktop_pid 2>/dev/null\n')
         t0 = time.time()
         result = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True, timeout=120)

@@ -394,6 +394,10 @@ def settings_page(laptop_root, amd_root, vm_root):
     ok(not shown, "VM : section du pilote graphique masquée")
     window, shown = render(vm_root, "fr", "page")
     ok("Pilotes recommandés" not in shown and any("Machine virtuelle" in t for t in shown), "VM : rien à installer, dit clairement")
+    # #810 : aucun renvoi vers des sections que Processeur et Graphismes n'ont pas en VM.
+    ok(not any("Processeur" in t or "Graphismes" in t for t in shown), f"VM : pas de renvoi vide ({shown})")
+    window, shown = render(laptop_root, "fr", "page")
+    ok("Ouvrir Processeur" in shown and "Ouvrir Graphismes" in shown, "PC réel : renvois vers Processeur et Graphismes")
 
 
 if __name__ == "__main__":

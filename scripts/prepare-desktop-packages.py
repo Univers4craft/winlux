@@ -6,13 +6,12 @@ import shutil
 import subprocess
 import sys
 
-PACKAGES = ["openbox", "xfce4-panel", "xfce4-whiskermenu-plugin", "mousepad", "thunar",
-            "xfconf", "xscreensaver", "xscreensaver-gl", "wmctrl", "xdotool",
+PACKAGES = ["openbox", "xscreensaver", "xscreensaver-gl", "wmctrl", "xdotool",
             "dbus-x11", "adwaita-icon-theme", "libgl1-mesa-dri", "xdg-utils",
-            "python3-minimal", "xfce4-genmon-plugin", "alsa-utils", "librsvg2-common",
-            "x11-utils", "x11-xserver-utils", "xfdesktop4", "locales", "libglib2.0-bin",
+            "python3-minimal", "alsa-utils", "librsvg2-common",
+            "x11-utils", "x11-xserver-utils", "locales", "libglib2.0-bin",
             "libgdk-pixbuf2.0-bin", "desktop-file-utils", "shared-mime-info", "x11-apps",
-            "python3-gi", "gir1.2-gtk-3.0", "network-manager", "network-manager-gnome",
+            "python3-gi", "gir1.2-gtk-3.0", "gir1.2-wnck-3.0", "python3-xlib", "network-manager", "network-manager-gnome",
             "bluez", "blueman", "brightnessctl",
             # Interrupteurs radio (rfkill unblock dans winlux-bluetooth, #604).
             "rfkill",
@@ -28,8 +27,8 @@ PACKAGES = ["openbox", "xfce4-panel", "xfce4-whiskermenu-plugin", "mousepad", "t
             "upower",
             # Luminosité des écrans de bureau par leur câble (DDC/CI, winlux-brightness).
             "ddcutil", "flatpak", "gvfs", "gvfs-backends",
-            "udisks2", "thunar-volman", "tumbler", "ristretto", "gnome-disk-utility",
-            "xfce4-settings", "policykit-1-gnome", "pkexec", "wpasupplicant",
+            "udisks2", "gnome-disk-utility",
+            "xsettingsd", "policykit-1-gnome", "pkexec", "wpasupplicant",
             "pciutils", "usbutils", "linux-firmware", "mesa-vulkan-drivers",
             # Polices aux métriques d'Arial, Times New Roman et Courier New :
             # les fenêtres des .exe gardent leur mise en page.
@@ -47,6 +46,9 @@ PACKAGES = ["openbox", "xfce4-panel", "xfce4-whiskermenu-plugin", "mousepad", "t
             "libgl1", "libglx-mesa0", "irqbalance",
             # Lecteurs réseau montés comme disques (winlux-drives).
             "fuse3", "sshfs", "cifs-utils", "nfs-common", "rclone",
+            # AppImage : leur lanceur charge libfuse.so.2 (FUSE 2) pour se
+            # monter ; sans elle, une AppImage téléchargée ne démarre pas (#395).
+            "libfuse2t64",
             # Partage de dossiers vers Windows et Mac (winlux-share) : serveur
             # SMB standard et annonce WS-Discovery pour le panneau Réseau.
             "samba", "wsdd",
@@ -54,6 +56,9 @@ PACKAGES = ["openbox", "xfce4-panel", "xfce4-whiskermenu-plugin", "mousepad", "t
             "espeak-ng",
             # Impression : CUPS (pont IPP de winspool), filtres PDF et IPP-over-USB.
             "cups", "cups-filters", "ipp-usb",
+            # Cartes à puce (#3486) : lecteurs CCID (carte d'identité, carte de
+            # santé, jetons de signature) pour les navigateurs et OpenSC.
+            "pcscd", "libccid",
             # Imprimantes Wi-Fi (IPP Everywhere, AirPrint) annoncées en mDNS (#623).
             "avahi-daemon",
             # Son : PipeWire (un flux par .exe, volume par application) et pactl.
