@@ -16,6 +16,16 @@ namespace System
         public SystemException(string message, Exception innerException) : base(message, innerException) { }
     }
 
+    // Learn « InsufficientExecutionStackException » : pile insuffisante
+    // pour continuer ; Winlux la lève quand une recherche d'expression
+    // régulière dépasse la profondeur permise.
+    public sealed class InsufficientExecutionStackException : SystemException
+    {
+        public InsufficientExecutionStackException() : base("Insufficient stack to continue executing the program safely.") { }
+        public InsufficientExecutionStackException(string message) : base(message) { }
+        public InsufficientExecutionStackException(string message, Exception innerException) : base(message, innerException) { }
+    }
+
     // Levée au premier accès à un type dont le constructeur statique a
     // échoué, puis relevée telle quelle à chaque accès suivant (ECMA-335
     // §II.10.5.3.3 ; MS Learn, « TypeInitializationException Class ») :

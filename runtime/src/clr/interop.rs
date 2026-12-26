@@ -80,6 +80,12 @@ impl Interpreter {
         };
 
         let mut failure = None;
+        // StringBuilder (#748) : le code natif écrit dans un tampon de la
+        // capacité de l'objet, recopié dans l'objet après l'appel.
+        let mut builders: Vec<(*mut u8, Vec<u8>)> = Vec::new();
+        // Structures et classes formatées non blittables (#749) : une copie
+        // native (chaînes, délégués, booléens…) remplace l'objet géré.
+        let mut copies: Vec<super::marshal::NativeCopy> = Vec::new();
         for (i, v) in args.iter().enumerate() {
             let arg = match sig.param_types.get(i) {
                 Some(ElementType::R4) => Arg::F32(v.as_f64() as f32),
@@ -93,13 +99,42 @@ impl Interpreter {
                     Value::Ref(p) if !p.is_null() => Arg::Word(*p as u64 + 8),
                     _ => Arg::Word(0),
                 },
+                Some(ElementType::ByRef(inner))
+                    if matches!(self.kind_of_sig(asm, inner, gen), Kind::Struct(_))
+                        && v.as_i64() != 0 =>
+                {
+                    let Kind::Struct(id) = self.kind_of_sig(asm, inner, gen) else {
+                        unreachable!()
+                    };
+                    let p = v.as_i64() as *mut u8;
+                    match self.native_copy(p, id, false) {
+                        Some(mut c) => {
+                            let a = c.ptr() as u64;
+                            copies.push(c);
+                            Arg::Word(a)
+                        }
+                        None => Arg::Word(p as u64),
+                    }
+                }
                 Some(et) => match (self.kind_of_sig(asm, et, gen), v) {
-                    (Kind::Struct(id), Value::Ref(p)) => {
-                        let size = Kind::Struct(id).elem_size();
-                        if in_register(size) {
-                            Arg::Word(read_small(*p, size))
+                    (Kind::Struct(id), Value::Ref(p)) if !p.is_null() => {
+                        if let Some(mut c) = self.native_copy(*p, id, false) {
+                            let size = c.size();
+                            let a = c.ptr();
+                            let w = if in_register(size) {
+                                Arg::Word(read_small(a, size))
+                            } else {
+                                Arg::Word(a as u64)
+                            };
+                            copies.push(c);
+                            w
                         } else {
-                            Arg::Word(*p as u64)
+                            let size = Kind::Struct(id).elem_size();
+                            if in_register(size) {
+                                Arg::Word(read_small(*p, size))
+                            } else {
+                                Arg::Word(*p as u64)
+                            }
                         }
                     }
                     (Kind::Ref, Value::Ref(p)) if gc::is_delegate(*p) => {
@@ -117,6 +152,32 @@ impl Interpreter {
                                 break;
                             }
                         }
+                    }
+                    (Kind::Ref, Value::Ref(p))
+                        if !p.is_null()
+                            && gc::type_of(*p).is_some_and(|id| {
+                                id != types::TYPE_STRING
+                                    && id != types::TYPE_ARRAY
+                                    && self.is_formatted_class(id)
+                            }) =>
+                    {
+                        let id = gc::type_of(*p).expect("type");
+                        match self.native_copy(*p, id, true) {
+                            Some(mut c) => {
+                                let a = c.ptr() as u64;
+                                copies.push(c);
+                                Arg::Word(a)
+                            }
+                            None => Arg::Word(*p as u64),
+                        }
+                    }
+                    (Kind::Ref, Value::Ref(p))
+                        if !p.is_null() && self.builder_fields(*p).is_some() =>
+                    {
+                        let buf = self.builder_buffer(*p, unicode);
+                        let addr = buf.as_ptr() as u64;
+                        builders.push((*p, buf));
+                        Arg::Word(addr)
                     }
                     // SafeHandle : le code natif reçoit le handle qu'il
                     // contient, pas l'objet géré (#2019).
@@ -143,6 +204,14 @@ impl Interpreter {
             super::threads::gil_restore(depth);
             raw
         });
+        for (obj, buf) in &builders {
+            self.builder_read_back(*obj, buf, unicode);
+        }
+        for c in &mut copies {
+            self.native_copy_back(c);
+        }
+        drop(copies);
+        drop(builders);
         self.pins.truncate(pinned);
 
         Ok(match (&sig.ret_type, ret_kind) {
@@ -176,6 +245,112 @@ impl Interpreter {
 }
 
 impl Interpreter {
+    /// Classe à disposition séquentielle ou explicite (pas un délégué ni
+    /// un SafeHandle) : passée au code natif comme une structure (#749).
+    fn is_formatted_class(&self, id: TypeId) -> bool {
+        if let Some(base) = self.safe_handle_type() {
+            if types::with_types(|reg| reg.is_subclass_of(id, base)) {
+                return false;
+            }
+        }
+        let Some((asm, row)) = types::with_types(|reg| {
+            reg.get(id)
+                .and_then(|t| if t.is_value { None } else { t.def })
+        }) else {
+            return false;
+        };
+        let flags = self.assembly_at(asm).get_type_def(row).flags;
+        flags & 0x18 != 0
+    }
+
+    /// Champs `_chars` (char[]) et `_length` (int) d'un objet de type
+    /// System.Text.StringBuilder de notre mscorlib, ou `None`.
+    fn builder_fields(&mut self, obj: *mut u8) -> Option<(*mut u8, *mut u8)> {
+        let id = gc::type_of(obj)?;
+        let sb = types::with_types(|reg| reg.find_by_name("System.Text", "StringBuilder"))?;
+        if id != sb {
+            return None;
+        }
+        self.ensure_layout(sb);
+        let (fields, (asm, _)) = types::with_types(|reg| {
+            let t = reg.get(sb)?;
+            Some((t.fields.clone(), t.def?))
+        })?;
+        let a = self.assembly_at(asm);
+        let offset = |n: &str| {
+            fields.iter().find_map(|f| {
+                (a.get_string(a.get_field(f.metadata_row).name) == n).then_some(f.offset)
+            })
+        };
+        let (chars, length) = (offset("_chars")?, offset("_length")?);
+        Some(unsafe { (obj.add(chars), obj.add(length)) })
+    }
+
+    /// Tampon natif d'un StringBuilder : sa capacité plus le zéro final,
+    /// en UTF-16 ou en ANSI, avec le texte qu'il contient déjà.
+    fn builder_buffer(&mut self, obj: *mut u8, unicode: bool) -> Vec<u8> {
+        let Some((chars_slot, len_slot)) = self.builder_fields(obj) else {
+            return Vec::new();
+        };
+        let arr = unsafe { *(chars_slot as *const *mut u8) };
+        let cap = if arr.is_null() {
+            0
+        } else {
+            unsafe { *(arr as *const u64) as usize }
+        };
+        let len = (unsafe { *(len_slot as *const i32) }.max(0) as usize).min(cap);
+        let units: &[u16] = if arr.is_null() {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(arr.add(8) as *const u16, len) }
+        };
+        if unicode {
+            let mut buf = vec![0u8; (cap + 1) * 2];
+            for (i, u) in units.iter().enumerate() {
+                buf[2 * i..2 * i + 2].copy_from_slice(&u.to_le_bytes());
+            }
+            buf
+        } else {
+            // ANSI : jusqu'à deux octets par caractère en multioctet.
+            let mut buf = vec![0u8; 2 * cap + 1];
+            let text = String::from_utf16_lossy(units);
+            let bytes = crate::dlls::encode_ansi(&text);
+            let n = bytes.len().min(2 * cap);
+            buf[..n].copy_from_slice(&bytes[..n]);
+            buf
+        }
+    }
+
+    /// Recopie dans le StringBuilder le texte que le code natif a écrit.
+    fn builder_read_back(&mut self, obj: *mut u8, buf: &[u8], unicode: bool) {
+        let Some((chars_slot, len_slot)) = self.builder_fields(obj) else {
+            return;
+        };
+        let arr = unsafe { *(chars_slot as *const *mut u8) };
+        if arr.is_null() {
+            return;
+        }
+        let cap = unsafe { *(arr as *const u64) as usize };
+        let units: Vec<u16> = if unicode {
+            buf.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .take_while(|&u| u != 0)
+                .collect()
+        } else {
+            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            crate::dlls::decode_ansi(&buf[..end])
+                .encode_utf16()
+                .collect()
+        };
+        let n = units.len().min(cap);
+        unsafe {
+            std::ptr::copy_nonoverlapping(units.as_ptr(), arr.add(8) as *mut u16, n);
+            *(len_slot as *mut i32) = n as i32;
+        }
+    }
+
     /// Type `System.Runtime.InteropServices.SafeHandle` de notre mscorlib.
     fn safe_handle_type(&self) -> Option<TypeId> {
         types::with_types(|reg| reg.find_by_name("System.Runtime.InteropServices", "SafeHandle"))

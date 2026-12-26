@@ -170,13 +170,14 @@ struct State {
     edit: usize,
     /// Texte de la page chargée, posé dans `edit` dès qu'elle existe.
     text: Option<String>,
+    /// Titre de la page (élément <title>, ou celui du moteur web pour
+    /// http et https, TitleChange), rendu par le document.
+    title: String,
     /// Document rendu par get_Document (non retenu : c'est lui qui retient
     /// le contrôle), 0 s'il n'existe pas.
     document: usize,
     /// Moteur web des pages http et https (Forgejo #547).
     engine: Option<moteur::Engine>,
-    /// Titre de la page web (TitleChange).
-    title: String,
     /// Chargement d'un document écrit par l'hôte en cours : ses
     /// événements de navigation ne sont pas transmis (#625).
     quiet_nav: bool,
@@ -496,6 +497,10 @@ unsafe fn navigate_to(this: usize, url: String, via: &str) -> i32 {
             callers()
         ),
     }
+    let title = page
+        .as_ref()
+        .map(|h| texte::title_of(h))
+        .unwrap_or_default();
     let text = match page {
         Ok(html) => texte::html_to_text(&html),
         Err(_) => String::new(),
@@ -503,6 +508,7 @@ unsafe fn navigate_to(this: usize, url: String, via: &str) -> i32 {
     let hwnd = {
         let mut s = state(b);
         s.url = url;
+        s.title = title;
         s.text = Some(text);
         s.hwnd
     };

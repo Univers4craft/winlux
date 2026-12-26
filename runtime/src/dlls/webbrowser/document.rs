@@ -281,8 +281,10 @@ unsafe extern "win64" fn put_title(_this: usize, v: *const u16) -> i32 {
     S_OK
 }
 
-unsafe extern "win64" fn get_title(_this: usize, out: *mut *mut u16) -> i32 {
-    give_bstr(out, "")
+unsafe extern "win64" fn get_title(this: usize, out: *mut *mut u16) -> i32 {
+    let d = doc_from(this, SLOT_DOC);
+    let title = state(from(d.browser, SLOT_BROWSER)).title.clone();
+    give_bstr(out, &title)
 }
 
 unsafe extern "win64" fn get_design_mode(_this: usize, out: *mut *mut u16) -> i32 {
