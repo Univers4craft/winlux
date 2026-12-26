@@ -833,6 +833,11 @@ def configure_new_system(new, args, password, keep_names):
     if args.mode == "keep":
         users = merge_accounts(old_etc, new_etc)
         copy_preserved(ROOT, new, USER_FILES)
+        # Réglages de chaque compte gardé (#1398) : remis d'origine comme
+        # promis, mais mis de côté au redémarrage, pas effacés.
+        settings = [f"{row[2]}:{row[5]}\n" for row in users
+                    if len(row) > 5 and row[5].startswith("/home/") and ".." not in row[5]]
+        (STATE / "reset-settings").write_text("".join(settings), encoding="utf-8")
         removed = sorted(installed_packages(ROOT) - installed_packages(new))
         removed = [name for name in removed if not name.startswith(("linux-", "winlux-"))]
         if removed:
