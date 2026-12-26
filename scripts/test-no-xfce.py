@@ -3,9 +3,9 @@
 
 Without arguments (CI, no root, no network):
   - the image's package lists (prepare-apt-base.py DESKTOP_REQUIRED and
-    prepare-desktop-packages.py PACKAGES) name no XFCE package outside
-    STILL_SHIPPED, the list of packages that only leave with the purge
-    (step 6), which empties it; a new XFCE package fails here;
+    prepare-desktop-packages.py PACKAGES) name no XFCE package;
+  - winlux-desktop conflicts with every XFCE program (XFCE_CONFLICTS), so
+    APT can never install one again;
   - the updater (winlux-update-apt.py) accepts removing XFCE packages only,
     refuses any other removal, and refuses an in-place return to a version
     that needs packages no longer installed.
@@ -30,9 +30,9 @@ XFCE = updater.XFCE_REMOVABLE
 # Processes of XFCE programs (names as /proc/<pid>/comm shows them, cut at 15).
 XFCE_PROCESSES = ("xfce4-", "xfdesktop", "xfsettingsd", "xfconfd", "thunar", "Thunar", "tumblerd",
                   "mousepad", "ristretto", "exo-open", "garcon", "wrapper-2.0")
-# Removed by step 6 (purge, Conflicts in winlux-desktop). Emptied then.
-STILL_SHIPPED = {"xfdesktop4", "xfce4-panel", "xfce4-genmon-plugin", "xfconf", "xfce4-settings", "thunar",
-                 "mousepad", "thunar-volman", "tumbler", "ristretto"}
+# Programs that left with step 6 (#799): winlux-desktop conflicts with them.
+PURGED = {"xfdesktop4", "xfce4-panel", "xfce4-genmon-plugin", "xfconf", "xfce4-settings", "thunar",
+          "xfce4-whiskermenu-plugin", "mousepad", "thunar-volman", "tumbler", "ristretto"}
 
 failures = []
 
@@ -48,12 +48,14 @@ def image_lists():
     base = runpy.run_path(str(ROOT / "scripts/prepare-apt-base.py"))
     desktop = runpy.run_path(str(ROOT / "scripts/prepare-desktop-packages.py"))
     named = {name for name in [*base["DESKTOP_REQUIRED"], *base["PACKAGES"], *desktop["PACKAGES"]] if XFCE.match(name)}
-    check(named <= STILL_SHIPPED, "image: no new XFCE package in the package lists",
-          ", ".join(sorted(named - STILL_SHIPPED)))
-    gone = STILL_SHIPPED - named
-    check(not gone, "image: STILL_SHIPPED lists only packages still named (remove the others from it)",
-          ", ".join(sorted(gone)))
-    print(f"     still shipped until the purge: {len(named)} ({', '.join(sorted(named))})")
+    check(not named, "image: no XFCE package in the package lists", ", ".join(sorted(named)))
+    conflicts = set(base["XFCE_CONFLICTS"])
+    check(PURGED <= conflicts, "image: winlux-desktop conflicts with every purged XFCE program",
+          ", ".join(sorted(PURGED - conflicts)))
+    check(all(XFCE.match(name) or name in ("xfwm4", "xfce4-session") for name in conflicts),
+          "image: Conflicts names XFCE programs only", ", ".join(sorted(n for n in conflicts if not XFCE.match(n))))
+    stage = (ROOT / "scripts/stage-apt-root.py").read_text()
+    check('"Conflicts: " + ", ".join(base["XFCE_CONFLICTS"])' in stage, "image: the winlux-desktop control file carries the Conflicts")
 
 
 def updater_checks():

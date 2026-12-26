@@ -3,11 +3,29 @@ set -eu
 case "${1:-}" in
     context) exec /usr/bin/xdotool key --clearmodifiers super+F10 ;;
     menu) exec /usr/bin/winlux-start-menu ;;
-    refresh) /usr/bin/winlux-applications refresh; exec /usr/bin/xrefresh ;;
+    # Relit vraiment le dossier du bureau et redessine ses icônes, comme F5
+    # sur le bureau (Forgejo #788) ; le catalogue des applications suit.
+    refresh) /usr/bin/winlux-applications refresh || true; exec /usr/bin/xfdesktop --reload ;;
     paste) exec /usr/bin/winlux-desktop-paste ;;
     folder|text)
-        directory="${HOME:-/root}/Bureau"; mkdir -p "$directory"
-        if test "$1" = folder; then name='Nouveau dossier'; suffix=; else name='Nouveau document'; suffix=.txt; fi
+        # Le vrai dossier du bureau du compte (user-dirs.dirs), comme Coller,
+        # et des noms dans sa langue (Forgejo #789).
+        directory=
+        dirs="${XDG_CONFIG_HOME:-${HOME:-/root}/.config}/user-dirs.dirs"
+        if test -r "$dirs"; then
+            directory=$(sed -n 's/^XDG_DESKTOP_DIR="\(.*\)"$/\1/p' "$dirs" | tail -n 1)
+            directory=$(printf '%s' "$directory" | sed "s|^\\\$HOME|${HOME:-/root}|")
+        fi
+        case "$directory" in /*) ;; *) directory="${HOME:-/root}/Bureau" ;; esac
+        test "$directory" != "${HOME:-/root}" || directory="${HOME:-/root}/Bureau"
+        mkdir -p "$directory"
+        case "${WINLUX_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-fr}}}}" in
+            en*) folder='New folder'; document='New Text Document' ;;
+            es*) folder='Nueva carpeta'; document='Nuevo documento de texto' ;;
+            de*) folder='Neuer Ordner'; document='Neues Textdokument' ;;
+            *) folder='Nouveau dossier'; document='Nouveau document texte' ;;
+        esac
+        if test "$1" = folder; then name=$folder; suffix=; else name=$document; suffix=.txt; fi
         n=0
         while :; do
             if test "$n" = 0; then target="$directory/$name$suffix"; else target="$directory/$name ($n)$suffix"; fi

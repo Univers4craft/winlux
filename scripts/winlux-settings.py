@@ -32,6 +32,13 @@ def control_file(name):
     mine = f"/run/winlux/control-{os.getuid()}/{name}"
     return mine if os.path.exists(mine) else f"/run/winlux/{name}"
 
+def status_file():
+    """Relevé d'état de winlux-control (#74) : celui du compte, jamais celui
+    d'un autre compte connecté en même temps ; root (session live) garde le
+    fichier unique."""
+    uid = os.getuid()
+    return f"/run/winlux/control-{uid}/control.txt" if uid else "/run/winlux/control.txt"
+
 def fold(text):
     """Recherche sans casse ni accents : « reseau » trouve « Réseau »."""
     text = unicodedata.normalize("NFKD", text.casefold().translate(_LIGATURES))
@@ -273,6 +280,7 @@ _TR = {
     'Bureau à distance': ('Remote Desktop', 'Escritorio remoto', 'Remotedesktop'),
     'Partage et transfert': ('Sharing and transfer', 'Compartir y transferir', 'Freigabe und Übertragung'),
     'Presse-papiers': ('Clipboard', 'Portapapeles', 'Zwischenablage'),
+    'Notifications': ('Notifications', 'Notificaciones', 'Benachrichtigungen'),
     'Assistant IA': ('AI assistant', 'Asistente de IA', 'KI-Assistent'),
     'Dossiers partagés sur le réseau et transfert de vos réglages vers un autre PC Winlux :': ('Folders shared on the network and moving your settings to another Winlux PC:', 'Carpetas compartidas en la red y transferencia de sus ajustes a otro PC con Winlux:', 'Im Netzwerk freigegebene Ordner und Übertragung Ihrer Einstellungen auf einen anderen Winlux-PC:'),
     'Secours et restauration': ('Recovery and restore', 'Recuperación y restauración', 'Wiederherstellung'),
@@ -378,13 +386,13 @@ PAGES = [_t("Système Linux"), _t("Gérer les applications"), _t("Réseau"), _t(
          _t("Partage et transfert"), _t("Jeux"), _t("Assistant IA"), _t("Récupération"), _t("Presse-papiers"),
          _t("Comptes"), _t("Matériel et pilotes"), _t("Wi-Fi"), _t("Certificats"), _t("Appareils mobiles"),
          _t("Sauvegarde"), _t("Applications installées"), _t("VPN"), _t("Point d’accès sans fil mobile"),
-         _t("Contrôle parental")]
+         _t("Contrôle parental"), _t("Notifications")]
 GRAPHICS_PAGE = 24
 # Menu façon Windows 11 : catégories et sous-pages (même ordre que les
 # Paramètres PE, testexe/src/shell/settings.rs). Tout se règle ici : plus de
 # fenêtre « Réglages avancés » ni d’outil séparé.
-# Pages 29 à 42 n’existent que dans les Paramètres natifs.
-CATEGORIES = [(_t("Système"), [8, 16, 23, 24, 32, 19, 34, 0, 27, 31, 9]),
+# Pages 29 à 43 n’existent que dans les Paramètres natifs.
+CATEGORIES = [(_t("Système"), [8, 16, 43, 23, 24, 32, 19, 34, 0, 27, 31, 9]),
               (_t("Bluetooth et appareils"), [22, 4, 26, 37]),
               (_t("Réseau et Internet"), [35, 2, 40, 41, 20, 28]),
               (_t("Personnalisation"), [21, 13]),
@@ -883,7 +891,7 @@ def unavailable_pages():
     absent) : elles n'apparaissent pas, et WINLUX_SETTINGS_PAGE qui en vise une
     ouvre « Écran ». capture-ui.py s'en sert pour ne pas photographier « Écran »
     sous le nom d'une autre page (#1944)."""
-    status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+    status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
     return {page for page in EXTRA.ExtraPages.EXTRA_PAGES if not EXTRA.page_available(page, status)}
 
 
@@ -1091,7 +1099,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         # Boutons à leur largeur naturelle, à la ligne quand la place manque
         # (allemand, petit écran) ; plus de grandes cases étirées.
         if self.page == 8:
-            screens = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+            screens = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
             if screens.get("display_1_name"):
                 # Les écrans détaillés ont leurs menus (définition, fréquence, échelle) :
                 # plus de boutons « Échelle − / + » en double (#895). Reste le choix
@@ -1124,7 +1132,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         self.buttons = flow
         # Page sans boutons d'action : pas de rangée vide (espace sous le titre).
         flow.set_no_show_all(not actions)
-        display_status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line) if self.page == 8 else {}
+        display_status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line) if self.page == 8 else {}
         # Écrans détaillés (définition, fréquence, échelle par écran) : sections_screens.
         if self.page == 8 and not display_status.get("display_1_name"):
             self.modes = Gtk.ComboBoxText()
@@ -1145,7 +1153,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
             self.update_panel = _update_page().UpdatePanel(self, journal=control_file("update.log"), colors=colors)
         sections = EXTRA.ExtraPages.EXTRA_SECTIONS.get(self.page)
         if sections:
-            self.status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+            self.status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
             getattr(self, sections)()
         if self.page == PRIVACY_PAGE:
             self.privacy_controls()
@@ -1155,7 +1163,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         self.body.show_all()
         if self.page == 11:
             # show_all() vient de tout réafficher : on remasque selon l'état réel.
-            self.show_browser_buttons(dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line))
+            self.show_browser_buttons(dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line))
         if self.install_button is not None:
             self.install_button.get_parent().set_visible("Winlux est à jour." not in read("/run/winlux/updates.txt"))
         if self.rollback_button is not None:
@@ -1184,7 +1192,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
     def power_controls(self, choices):
         """Alimentation : mode, délais, capot et bouton en menus déroulants."""
         if not choices: return
-        status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+        status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
         names = dict((action, title) for title, action in choices)
         profiles = [(action[len("power-profile-"):], _t(POWER_PROFILE_NAMES.get(action[len("power-profile-"):], title)))
                     for title, action in choices if action.startswith("power-profile-")]
@@ -1225,7 +1233,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
 
     def privacy_controls(self):
         """Verrouillage de l’écran : délai d’inactivité, réveil, verrouiller tout de suite."""
-        status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+        status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
         self.label(_t("Verrouillage de l’écran"), "section")
         row = Gtk.Box(spacing=12)
         row.pack_start(Gtk.Label(label=_t("Verrouiller automatiquement après"), xalign=0), True, True, 0)
@@ -1249,7 +1257,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
 
     def permission_controls(self):
         """Autorisations des .exe : interrupteurs globaux, puis une carte par application."""
-        status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+        status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
         self.label(_t("Autorisations des applications Windows"), "section")
         self.label(_t("Fichiers personnels, réseau et lancement sans isolation sont accordés automatiquement ; caméra, micro, capture de l’écran et saisie à votre place sont demandés la première fois. Tout se retire ici, à tout moment."))
         for key, action, title in (("privacy_camera", "privacy-camera", _t("Caméra pour toutes les applications")),
@@ -1400,7 +1408,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
     def poll(self):
         # Fenêtre ouverte : l'état affiché reste frais (≤ 3 s), comme avant.
         demand_status()
-        status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+        status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
         self.busy = status.get("update_busy") == "1"
         if self.page == 2: self.refresh_network_hero(status)
         # Écran branché ou débranché pendant que la page Écran est ouverte :
@@ -1729,6 +1737,7 @@ PAGE_NAMES = {
     "network-vpn": 40, "vpn": 40, "network-mobilehotspot": 41, "mobilehotspot": 41, "hotspot": 41,
     "point-d-acces": 41, "partage-de-connexion": 41,
     # ms-settings:family-group : contrôle parental local (#661).
+    "notifications": 43, "notification": 43,
     "family-group": 42, "family": 42, "parental": 42, "controle-parental": 42,
 }
 

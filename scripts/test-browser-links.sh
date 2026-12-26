@@ -155,12 +155,10 @@ rm -f "$log"
 WINLUX_BROWSER_CANDIDATES=autre-navigateur browser --pending
 test ! -e "$pending" && test ! -e "$log" || fail 'lien périmé ouvert'
 
-# 7. Tous les chemins mènent à winlux-browser : xdg-open (GIO et exo-open
-#    d'XFCE), $BROWSER, ShellExecute des .exe ; la session ouvre le lien gardé.
+# 7. Tous les chemins mènent à winlux-browser : xdg-open (GIO, mimeapps.list),
+#    $BROWSER, ShellExecute des .exe ; la session ouvre le lien gardé.
 grep -q 'x-scheme-handler/https=winlux-browser.desktop' "$project/scripts/winlux-native-config.py"
 grep -q '^MimeType=x-scheme-handler/http;x-scheme-handler/https;' "$project/integration/winlux-browser.desktop"
-grep -qx 'WebBrowser=winlux-browser' "$project/integration/native/config/xfce4/helpers.rc"
-grep -q '^X-XFCE-CommandsWithParameter=/usr/bin/winlux-browser "%s";' "$project/integration/native/helpers/winlux-browser.desktop"
 python3 -B - "$project/runtime/src/dlls/shell32.rs" <<'PY'
 import re, sys
 source = open(sys.argv[1], encoding="utf-8").read()

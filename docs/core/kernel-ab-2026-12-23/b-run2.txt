@@ -1,0 +1,135 @@
+
+## system
+date=2026-12-23T09:28:57Z
+winlux_version=v0.2.22
+kernel=6.18.70-winlux
+apt_base=ubuntu-resolute
+cpus=4
+uptime_s=342.25
+root_mode=ext4
+
+## boot
+init 2.04
+recovery 2.29
+drivers 4.58
+hardware 5.21
+services 5.48
+xorg 10.11
+session 10.32
+desktop 10.42
+boot_total_ms=10420
+boot_phases=init:2040,recovery:250,drivers:2290,hardware:630,services:270,xorg:4630,session:210,desktop:100
+boot_slowest=xorg
+boot_previous_ms=8090
+boot_best_ms=4750
+
+## cpu_idle
+window_s=60
+cpu_busy_percent=7.92
+top_cpu_processes (ticks over the window, 100 ticks = 1 CPU second):
+184 15  rcu_preempt
+118 2121  winlux-tray
+114 443  Xorg
+76 1684  wrapper-2.0
+67 2228  glycin-svg
+62 1840  wrapper-2.0
+57 1433  wrapper-2.0
+38 2425  glycin-svg
+32 1850  wrapper-2.0
+27 1625  gvfsd-metadata
+26 2389  glycin-svg
+26 14002  sh
+
+## memory
+MemTotal_mib=2897
+MemFree_mib=1586
+MemAvailable_mib=1988
+Buffers_mib=17
+Cached_mib=589
+SwapTotal_mib=0
+SwapFree_mib=0
+Shmem_mib=19
+SReclaimable_mib=19
+used_mib=909   # MemTotal - MemAvailable
+               total       utilisé      libre     partagé tamp/cache   disponible
+Mem:            2897         909        1586          19         627        1988
+Échange:           0           0           0
+top_rss_processes (KiB):
+149204 root    Xorg
+84960 testeur  xfsettingsd
+74172 testeur  winlux-start-me
+59632 testeur  winlux-welcome
+57944 testeur  winlux-snap
+57732 testeur  xfdesktop
+55100 testeur  winlux-clipboar
+49236 testeur  winlux-notifica
+44544 testeur  Thunar
+41956 testeur  nm-applet
+40084 testeur  xfce4-panel
+34744 testeur  wrapper-2.0
+34292 testeur  wrapper-2.0
+34284 testeur  wrapper-2.0
+34268 testeur  wrapper-2.0
+
+## processes
+processes_total=224
+kernel_threads=105
+user_space_processes=119
+root_processes=29
+daemons (user space, not in the desktop account):
+      5 root winlux
+      3 root init
+      3 root busybox
+      2 root sleep
+      2 root python3
+      2 avahi avahi-daemon
+      1 root wpa_supplicant
+      1 root winlux-system-s
+      1 root winlux-root
+      1 root winlux-power
+      1 root winlux-network-
+      1 root winlux-certific
+      1 root upowerd
+      1 root udisksd
+      1 root systemd-udevd
+      1 root sh
+      1 root kthreadd
+      1 root cupsd
+      1 root Xorg
+      1 root NetworkManager
+      1 polkitd polkitd
+      1 message+ dbus-daemon
+services_started_by_shim=
+
+## disk
+Sys. de fichiers Type blocs de 1M Utilisé Dispo Monté sur
+/dev/vda3        ext4       39506    3583 33885 /
+dpkg_installed_mib=2674
+dpkg_packages=942
+
+## launch
+launch_ms linux-mousepad run=1 4030
+launch_ms linux-mousepad run=2 3380
+launch_ms linux-mousepad run=3 1920
+launch_ms linux-thunar run=1 2910
+launch_ms linux-thunar run=2 2770
+launch_ms linux-thunar run=3 2170
+launch_ms windows-gui_demo run=1 1340
+launch_ms windows-gui_demo run=2 2490
+launch_ms windows-gui_demo run=3 2450
+launch_ms windows-calc run=1 1640
+launch_ms windows-calc run=2 1330
+launch_ms windows-calc run=3 1490
+
+## runtime
+run_ms windows-hello run=1 30 exit=0
+run_ms windows-hello run=2 20 exit=0
+run_ms windows-hello run=3 40 exit=0
+run_ms windows-hello32 run=1 100 exit=0
+run_ms windows-hello32 run=2 70 exit=0
+run_ms windows-hello32 run=3 80 exit=0
+run_ms windows-crt_suite run=1 40 exit=0
+run_ms windows-crt_suite run=2 110 exit=0
+run_ms windows-crt_suite run=3 40 exit=0
+
+measure_done=1

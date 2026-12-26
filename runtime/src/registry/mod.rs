@@ -468,10 +468,44 @@ const LATER_DEFAULTS: [(&str, &str, &str); 6] = [
     ),
 ];
 
+/// Variables d'environnement du système (REG_EXPAND_SZ), posées comme
+/// LATER_DEFAULTS. Learn (« Environment Variables ») : les variables système
+/// sont rangées sous cette clé. OneDriveSetup.exe, relancé en administrateur
+/// pour une installation tous utilisateurs, y lit TMP pour savoir où
+/// extraire sa charge utile, sans repli sur GetTempPathW (#2986).
+const SYSTEM_ENVIRONMENT: &str =
+    "hklm\\System\\CurrentControlSet\\Control\\Session Manager\\Environment";
+const LATER_EXPAND_DEFAULTS: [(&str, &str, &str); 6] = [
+    (SYSTEM_ENVIRONMENT, "TEMP", "%SystemRoot%\\TEMP"),
+    (SYSTEM_ENVIRONMENT, "TMP", "%SystemRoot%\\TEMP"),
+    (SYSTEM_ENVIRONMENT, "windir", "%SystemRoot%"),
+    (
+        SYSTEM_ENVIRONMENT,
+        "ComSpec",
+        "%SystemRoot%\\system32\\cmd.exe",
+    ),
+    (SYSTEM_ENVIRONMENT, "OS", "Windows_NT"),
+    (
+        SYSTEM_ENVIRONMENT,
+        "PATHEXT",
+        ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC",
+    ),
+];
+
 fn add_later_defaults(d: &mut Data) {
     for (k, n, v) in LATER_DEFAULTS {
         if d.get(k, n).is_none() {
             d.set(k, n, REG_SZ, utf16z(v));
+        }
+    }
+    for (k, n, v) in LATER_EXPAND_DEFAULTS {
+        if d.get(k, n).is_none() {
+            let kind = if v.contains('%') {
+                REG_EXPAND_SZ
+            } else {
+                REG_SZ
+            };
+            d.set(k, n, kind, utf16z(v));
         }
     }
 }

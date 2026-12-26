@@ -489,6 +489,7 @@ fn dossiers_systeme_presents_sur_un_profil_neuf() {
         "C:\\Program Files",
         "C:\\Program Files (x86)",
         "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
+        "C:\\Windows\\Temp",
     ] {
         assert!(to_linux(w).is_dir(), "{w} absent");
     }
@@ -532,4 +533,45 @@ fn canonique_par_dossier_egale_canonicalize() {
         );
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// #653 : seuls les programmes intégrés de System32 (et regedit.exe de
+/// C:\Windows) ont un fichier témoin.
+#[test]
+fn temoins_des_programmes_integres() {
+    let c = |p: &str| p.split('\\').map(String::from).collect::<Vec<_>>();
+    assert!(program_stub(&c("Windows\\notepad.exe")).is_none());
+    assert!(program_stub(&c("Windows\\System32\\notepad.exe")).is_none());
+    assert!(program_stub(&c("Programs\\System32\\cmd.exe")).is_none());
+    assert!(program_stub(&c("Windows\\System32\\sub\\cmd.exe")).is_none());
+    assert!(!is_program_stub(Path::new("/usr/bin/cmd.exe")));
+    if let Some(d) = stub_dir() {
+        assert!(is_program_stub(&d.join("CMD.EXE")));
+        assert!(!is_program_stub(&d.join("notepad.exe")));
+    }
+}
+
+/// #634 : C:\Windows\System32\drivers\etc est le /etc de Linux, et
+/// hosts y existe.
+#[test]
+fn dossier_etc_des_fichiers_reseau() {
+    let _env = Env::new("etc");
+    assert_eq!(
+        to_linux("C:\\Windows\\System32\\drivers\\etc"),
+        PathBuf::from("/etc")
+    );
+    assert_eq!(
+        to_linux("c:\\windows\\system32\\DRIVERS\\ETC\\hosts"),
+        PathBuf::from("/etc/hosts")
+    );
+    assert!(to_linux("C:\\Windows\\System32\\drivers\\etc\\hosts").is_file());
+    // Pas de sortie par « .. » ; le reste de System32 ne change pas.
+    assert_ne!(
+        to_linux("C:\\Windows\\System32\\drivers\\etc\\..\\x"),
+        PathBuf::from("/etc/x")
+    );
+    assert_ne!(
+        to_linux("C:\\Windows\\System32\\drivers"),
+        PathBuf::from("/etc")
+    );
 }

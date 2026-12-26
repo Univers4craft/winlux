@@ -442,6 +442,15 @@ fn play_sound_file(filename: std::path::PathBuf, flags: u32) -> i32 {
         }
     }
 }
+/// sndPlaySoundA/W : PlaySound sans module ; les drapeaux SND_* de
+/// sndPlaySound ont les mêmes valeurs (Double Commander, #593).
+pub unsafe extern "win64" fn snd_play_sound_w(name: *const u16, flags: u32) -> i32 {
+    play_sound_w(name, 0, flags)
+}
+pub unsafe extern "win64" fn snd_play_sound_a(name: *const u8, flags: u32) -> i32 {
+    play_sound_a(name, 0, flags)
+}
+
 pub unsafe extern "win64" fn play_sound_w(name: *const u16, _module: usize, flags: u32) -> i32 {
     if name.is_null() || flags & SND_PURGE != 0 {
         return play_sound_a(std::ptr::null(), 0, flags);
@@ -1178,7 +1187,7 @@ pub unsafe extern "win64" fn wave_in_get_error_text_w(err: u32, buf: *mut u16, c
 }
 
 pub fn exports() -> crate::dlls::Exports {
-    crate::exports! {"PlaySoundA"=>fn play_sound_a,"PlaySoundW"=>fn play_sound_w,"mciSendStringA"=>fn mci_send_string_a,"mciSendCommandA"=>fn mci_send_command,"mciSendCommandW"=>fn mci_send_command,"mciGetErrorStringA"=>fn mci_get_error_string_a,"mciGetErrorStringW"=>fn mci_get_error_string_w,"timeGetTime"=>fn time_get_time,"timeGetSystemTime"=>fn time_get_system_time,"waveInGetNumDevs"=>fn wave_in_get_num_devs,"waveInOpen"=>fn wave_in_open,"waveInPrepareHeader"=>fn wave_in_prepare_header,"waveInUnprepareHeader"=>fn wave_in_unprepare_header,"waveInAddBuffer"=>fn wave_in_add_buffer,"waveInStart"=>fn wave_in_start,"waveInStop"=>fn wave_in_stop,"waveInReset"=>fn wave_in_reset,"waveInClose"=>fn wave_in_close,"waveInGetDevCapsA"=>fn wave_in_get_dev_caps_a,"waveInGetDevCapsW"=>fn wave_in_get_dev_caps_w,"waveInGetPosition"=>fn wave_in_get_position,"waveInGetID"=>fn wave_in_get_id,"waveInMessage"=>fn wave_in_message,"waveInGetErrorTextA"=>fn wave_in_get_error_text_a,"waveInGetErrorTextW"=>fn wave_in_get_error_text_w}
+    crate::exports! {"sndPlaySoundA"=>fn snd_play_sound_a,"sndPlaySoundW"=>fn snd_play_sound_w,"PlaySoundA"=>fn play_sound_a,"PlaySoundW"=>fn play_sound_w,"mciSendStringA"=>fn mci_send_string_a,"mciSendCommandA"=>fn mci_send_command,"mciSendCommandW"=>fn mci_send_command,"mciGetErrorStringA"=>fn mci_get_error_string_a,"mciGetErrorStringW"=>fn mci_get_error_string_w,"timeGetTime"=>fn time_get_time,"timeGetSystemTime"=>fn time_get_system_time,"waveInGetNumDevs"=>fn wave_in_get_num_devs,"waveInOpen"=>fn wave_in_open,"waveInPrepareHeader"=>fn wave_in_prepare_header,"waveInUnprepareHeader"=>fn wave_in_unprepare_header,"waveInAddBuffer"=>fn wave_in_add_buffer,"waveInStart"=>fn wave_in_start,"waveInStop"=>fn wave_in_stop,"waveInReset"=>fn wave_in_reset,"waveInClose"=>fn wave_in_close,"waveInGetDevCapsA"=>fn wave_in_get_dev_caps_a,"waveInGetDevCapsW"=>fn wave_in_get_dev_caps_w,"waveInGetPosition"=>fn wave_in_get_position,"waveInGetID"=>fn wave_in_get_id,"waveInMessage"=>fn wave_in_message,"waveInGetErrorTextA"=>fn wave_in_get_error_text_a,"waveInGetErrorTextW"=>fn wave_in_get_error_text_w}
 }
 
 #[cfg(test)]

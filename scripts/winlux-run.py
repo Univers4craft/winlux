@@ -14,6 +14,7 @@ dossiers et fichiers (chemins Linux, ~, C:\\Users\\<compte>\\…, Z:\\…) et
 les commandes du système. Les 20 dernières saisies sont proposées.
 """
 import html
+import json
 import os
 from pathlib import Path
 import re
@@ -246,63 +247,124 @@ def run_dialog():
         return 0
 
 
+def quick_entries():
+    """Windows + X : entrées du menu d'accès rapide, dans l'ordre de Windows 11."""
+    return [
+        {"label": "Applications installées", "command": "winlux-shell-app settings 39", "icon": "system-software-install"},
+        {"label": "Options d’alimentation", "command": "winlux-shell-app settings 23", "icon": "battery"},
+        {"label": "Observateur d’événements", "command": "winlux-shell-app eventviewer", "icon": "dialog-information"},
+        {"label": "Système", "command": "winlux-shell-app settings 9", "icon": "computer"},
+        {"label": "Gestionnaire de périphériques", "command": "winlux-shell-app settings 34", "icon": "drive-harddisk"},
+        {"label": "Connexions réseau", "command": "winlux-shell-app settings 2", "icon": "network-wired"},
+        {"separator": True},
+        {"label": "Terminal", "command": "winlux-terminal", "icon": "utilities-terminal"},
+        {"label": "Gestionnaire des tâches", "command": "winlux-shell-app taskmgr", "icon": "utilities-system-monitor"},
+        {"label": "Paramètres", "command": "winlux-shell-app settings", "icon": "preferences-system"},
+        {"label": "Explorateur de fichiers", "command": "winlux-shell-app explorer", "icon": "system-file-manager"},
+        {"label": "Rechercher", "command": "winlux-start-menu", "icon": "system-search"},
+        {"label": "Exécuter", "command": "winlux-run", "icon": "system-run"},
+        {"separator": True},
+        {"label": "Arrêter ou se déconnecter", "icon": "system-shutdown", "items": [
+            {"label": "Verrouiller", "command": "winlux-lock now", "icon": "system-lock-screen"},
+            {"label": "Redémarrer", "command": "winlux-power ask reboot", "icon": "system-reboot"},
+            {"label": "Arrêter", "command": "winlux-power ask shutdown", "icon": "system-shutdown"},
+        ]},
+        {"label": "Bureau", "action": "show-desktop", "icon": "user-desktop"},
+    ]
+
+
+def desktop_entries():
+    """Menu du bureau (Windows + F10, clic droit sur la racine)."""
+    return [
+        {"label": "Ouvrir l’Explorateur de fichiers", "command": "winlux-shell-app explorer", "icon": "system-file-manager"},
+        {"label": "Fichiers et périphériques", "command": "winlux-system-tools files", "icon": "drive-harddisk"},
+        {"label": "Ouvrir le terminal", "command": "winlux-terminal", "icon": "utilities-terminal"},
+        {"separator": True},
+        {"label": "Coller", "command": "winlux-desktop-action paste", "icon": "edit-paste"},
+        {"label": "Nouveau", "icon": "document-new", "items": [
+            {"label": "Dossier", "command": "winlux-desktop-action folder", "icon": "folder-new"},
+            {"label": "Document texte", "command": "winlux-desktop-action text", "icon": "text-x-generic"},
+        ]},
+        {"label": "Actualiser", "command": "winlux-desktop-action refresh", "icon": "view-refresh"},
+        {"label": "Personnaliser le bureau", "command": "winlux-shell-app settings 21", "icon": "preferences-desktop-wallpaper"},
+        {"separator": True},
+        {"label": "Écran de veille : tuyaux 3D", "command": "winlux-desktop-action screensaver", "icon": "preferences-desktop-screensaver"},
+        {"label": "Réglages de l’écran de veille", "command": "winlux-desktop-action screensaver-settings", "icon": "preferences-desktop-screensaver"},
+        {"label": "Paramètres Linux et Windows", "command": "winlux-shell-app settings", "icon": "preferences-system"},
+    ]
+
+
+def translated(entries):
+    """Copie des entrées, libellés dans la langue de l'interface."""
+    out = []
+    for entry in entries:
+        entry = dict(entry)
+        if "label" in entry: entry["label"] = _t(entry["label"])
+        if "items" in entry: entry["items"] = translated(entry["items"])
+        out.append(entry)
+    return out
+
+
+def pipe_menu(entries, menu_id):
+    """Menu d'openbox (pipe menu) : gardé pour les comptes dont le rc.xml
+    appelle encore winlux-quick-link ou winlux-desktop-menu."""
+    lines = []
+    for n, entry in enumerate(translated(entries)):
+        label = html.escape(entry.get("label", ""))
+        if entry.get("separator"):
+            lines.append('<separator/>')
+        elif "items" in entry:
+            lines.append(f'<menu id="{menu_id}-{n}" label="{label}">')
+            lines.append(pipe_menu(entry["items"], f"{menu_id}-{n}").replace('<openbox_pipe_menu>\n', '').replace('\n</openbox_pipe_menu>', ''))
+            lines.append('</menu>')
+        elif entry.get("action") == "show-desktop":
+            lines.append(f'<item label="{label}"><action name="ToggleShowDesktop"/></item>')
+        else:
+            lines.append(f'<item label="{label}"><action name="Execute"><command>'
+                         f'{html.escape(entry["command"])}</command></action></item>')
+    return "\n".join(['<openbox_pipe_menu>', *lines, '</openbox_pipe_menu>'])
+
+
 def quick_menu():
-    """Windows + X : menu d'accès rapide d'openbox, dans la langue du système."""
-    def item(label, command):
-        return (f'<item label="{html.escape(_t(label))}"><action name="Execute"><command>'
-                f'{html.escape(command)}</command></action></item>')
-    lines = ['<openbox_pipe_menu>',
-             item("Applications installées", "winlux-shell-app settings 39"),
-             item("Options d’alimentation", "winlux-shell-app settings 23"),
-             item("Observateur d’événements", "winlux-shell-app eventviewer"),
-             item("Système", "winlux-shell-app settings 9"),
-             item("Gestionnaire de périphériques", "winlux-shell-app settings 34"),
-             item("Connexions réseau", "winlux-shell-app settings 2"),
-             '<separator/>',
-             item("Terminal", "winlux-terminal"),
-             item("Gestionnaire des tâches", "winlux-shell-app taskmgr"),
-             item("Paramètres", "winlux-shell-app settings"),
-             item("Explorateur de fichiers", "winlux-shell-app explorer"),
-             item("Rechercher", "winlux-start-menu"),
-             item("Exécuter", "winlux-run"),
-             '<separator/>',
-             f'<menu id="winlux-quick-link-power" label="{html.escape(_t("Arrêter ou se déconnecter"))}">',
-             item("Verrouiller", "winlux-lock now"),
-             item("Redémarrer", "winlux-power ask reboot"),
-             item("Arrêter", "winlux-power ask shutdown"),
-             '</menu>',
-             f'<item label="{html.escape(_t("Bureau"))}"><action name="ToggleShowDesktop"/></item>',
-             '</openbox_pipe_menu>']
-    print("\n".join(lines))
+    """Windows + X, ancien menu d'openbox (comptes non migrés)."""
+    print(pipe_menu(quick_entries(), "winlux-quick-link-sub"))
     return 0
 
 
 def desktop_menu():
-    """Menu du bureau (Windows + F10, clic droit sur la racine), dans la
-    langue du système. L'ancien root-menu de ~/.config/openbox/menu.xml,
-    copié une fois à la création du compte, restait en français (#787)."""
-    def item(label, command):
-        return (f'<item label="{html.escape(_t(label))}"><action name="Execute"><command>'
-                f'{html.escape(command)}</command></action></item>')
-    lines = ['<openbox_pipe_menu>',
-             item("Ouvrir l’Explorateur de fichiers", "winlux-shell-app explorer"),
-             item("Fichiers et périphériques", "winlux-system-tools files"),
-             item("Ouvrir le terminal", "winlux-terminal"),
-             '<separator/>',
-             item("Coller", "winlux-desktop-action paste"),
-             f'<menu id="winlux-desktop-menu-new" label="{html.escape(_t("Nouveau"))}">',
-             item("Dossier", "winlux-desktop-action folder"),
-             item("Document texte", "winlux-desktop-action text"),
-             '</menu>',
-             item("Actualiser", "winlux-desktop-action refresh"),
-             item("Personnaliser le bureau", "winlux-shell-app settings 21"),
-             '<separator/>',
-             item("Écran de veille : tuyaux 3D", "winlux-desktop-action screensaver"),
-             item("Réglages de l’écran de veille", "winlux-desktop-action screensaver-settings"),
-             item("Paramètres Linux et Windows", "winlux-shell-app settings"),
-             '</openbox_pipe_menu>']
-    print("\n".join(lines))
+    """Menu du bureau, ancien menu d'openbox (comptes non migrés). L'ancien
+    root-menu de ~/.config/openbox/menu.xml restait en français (#787)."""
+    print(pipe_menu(desktop_entries(), "winlux-desktop-menu-sub"))
     return 0
+
+
+def show_menu(name):
+    """Menu GTK au style de la session (winlux-menu, Forgejo #824) : Windows + X
+    au-dessus du bouton Démarrer, le menu du bureau sous le pointeur."""
+    entries = {"quick": quick_entries, "desktop": desktop_entries}.get(name)
+    if entries is None: return 2
+    command = [os.environ.get("WINLUX_MENU", "winlux-menu")]
+    if name == "quick":
+        size = int(_panel_size())
+        try:
+            import gi
+            gi.require_version("Gdk", "3.0")
+            from gi.repository import Gdk
+            display = Gdk.Display.get_default()
+            monitor = display.get_primary_monitor() or display.get_monitor(0)
+            area = monitor.get_geometry()
+            left, bottom, width = area.x, area.y + area.height, area.width
+        except (ImportError, ValueError, AttributeError):
+            left, bottom, width = 0, 768, 1366
+        # Petit écart au-dessus de la barre, comme Démarrer.
+        if _alignment() == "center":
+            command += ["--at", f"{left + width // 2},{bottom - size - 6}", "--anchor", "bottom-center"]
+        else:
+            command += ["--at", f"{left + 6},{bottom - size - 6}", "--anchor", "bottom-left"]
+    try:
+        return subprocess.run(command, input=json.dumps({"items": translated(entries())}), text=True).returncode
+    except OSError:
+        return 1
 
 
 def menu_position(alignment, size, side="bottom"):
@@ -337,12 +399,13 @@ def _side():
 
 
 def _panel_size():
+    # Taille de la barre (Personnalisation) : panel-size d'appearance.json.
     try:
-        out = subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", "/panels/panel-1/size"],
-                             capture_output=True, text=True, timeout=5).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        out = ""
-    return out if out.isdigit() and 16 <= int(out) <= 128 else "40"
+        value = str(json.loads((Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+                                / "winlux/appearance.json").read_text(encoding="utf-8")).get("panel-size", "40"))
+    except (OSError, ValueError, AttributeError):
+        value = "40"
+    return value if value.isdigit() and 16 <= int(value) <= 128 else "40"
 
 
 def _alignment():
@@ -392,6 +455,7 @@ def main(argv):
     if len(argv) == 1: return run_dialog()
     if len(argv) == 2 and argv[1] == "menu": return quick_menu()
     if len(argv) == 2 and argv[1] == "desktop-menu": return desktop_menu()
+    if len(argv) == 3 and argv[1] == "show-menu": return show_menu(argv[2])
     if 2 <= len(argv) <= 4 and argv[1] == "place-menu": return place_menu(*argv[2:])
     if len(argv) == 3 and argv[1] == "resolve":
         command = resolve(argv[2])

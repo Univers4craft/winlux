@@ -81,6 +81,13 @@ def palette(dark):
     """(fond, texte, surface) des fenêtres et de la barre de titre."""
     return ("#181b24","#ecedf5","#242a38") if dark else ("#f3f5fa","#202430","#ffffff")
 
+# Pictogrammes des boutons Réduire, Agrandir et Fermer en mode clair (#103) : ceux
+# du thème sont prévus pour une barre de titre sombre (#e5d7f3 sur blanc : 1,3:1).
+TITLE_BUTTONS_LIGHT={"window.active.button.unpressed.image.color":"#202430",
+                     "window.inactive.button.unpressed.image.color":"#6b6676",
+                     "window.active.button.disabled.image.color":"#a8a2b2",
+                     "window.inactive.button.disabled.image.color":"#c4bfcc"}
+
 def openbox_themerc(source,dark,accent):
     """Thème openbox du compte (Winlux-user) : couleurs du mode et de l'accent.
     Poignée basse (redimensionnement) et coins de la couleur de la barre de
@@ -93,6 +100,7 @@ def openbox_themerc(source,dark,accent):
                   "window.inactive.border.color":"#343b4b" if dark else "#c9cdd8",
                   "window.active.handle.bg.color":surface,"window.active.grip.bg.color":surface,
                   "window.inactive.handle.bg.color":bg,"window.inactive.grip.bg.color":bg}
+    if not dark: replacements.update(TITLE_BUTTONS_LIGHT)
     lines=[]
     for line in source.splitlines():
         key=line.split(":",1)[0]
@@ -143,72 +151,15 @@ def mix(color,other,amount):
     a=[int(color[i:i+2],16) for i in (1,3,5)];b=[int(other[i:i+2],16) for i in (1,3,5)]
     return "#"+"".join(f"{round(x+(y-x)*amount):02x}" for x,y in zip(a,b))
 
-def panel_css(dark,accent,floating=False,position="bottom"):
-    """Barre des tâches (#703) : suit le thème clair/sombre et l'accent.
-
-    Dans le thème GTK du compte, rechargé par la barre dès que xsettings
-    change de nom : le passage clair/sombre et le style flottant s'appliquent
-    sans relancer xfce4-panel. Le bloc « Winlux panel » de ~/.config/gtk-3.0/
-    gtk.css ne garde que la forme (priorité utilisateur, sans couleur).
-    Repères sous les fenêtres : point gris = ouverte, trait d'accent = active."""
-    if dark: bar,fg,hover,active,dot,line=("#1c1a26","#f3f0fa","rgba(255,255,255,0.08)","rgba(255,255,255,0.12)","#9a93ad","rgba(255,255,255,0.09)")
-    else: bar,fg,hover,active,dot,line=("#f3f0f9","#1d1a24","rgba(0,0,0,0.05)","rgba(255,255,255,0.95)","#8c8698","rgba(0,0,0,0.10)")
-    mark=mix(accent,"#ffffff",0.45) if dark else accent
-    # Filet de séparation du côté du bureau (#110) : au-dessus d'une barre en
-    # bas, dessous en haut, sur le bord intérieur d'une barre verticale.
-    edge={"top":"bottom","left":"right","right":"left"}.get(position,"top")
-    css=(f".xfce4-panel {{background-color:{bar}; background-image:none; color:{fg}; border-{edge}:1px solid {line};}} "
-         f".xfce4-panel label, .xfce4-panel button, .xfce4-panel button label {{color:{fg}; text-shadow:none;}} "
-         f".xfce4-panel box, .xfce4-panel button {{background-color:transparent;}} "
-         f".xfce4-panel button:hover {{background-color:{hover};}} "
-         f".xfce4-panel button:checked, .xfce4-panel button:active {{background-color:{active};}} "
-         f".xfce4-panel .tasklist button {{background-image:linear-gradient({dot},{dot}); background-size:6px 3px; "
-         f"background-position:50% 100%; background-repeat:no-repeat;}} "
-         f".xfce4-panel .tasklist button:checked {{background-color:{active}; background-image:linear-gradient({mark},{mark}); background-size:16px 3px;}} "
-         )
-    if floating:
-        # Barre flottante (#889, maquette 5-B) : deux capsules (barre et
-        # panneau 2 en bas à droite), décollées du bord. La fenêtre de chaque
-        # panneau garde toute sa hauteur (réservation d'écran intacte) ; une
-        # bordure transparente (FLOAT_MARGIN) l'entoure et seul l'intérieur
-        # est peint, arrondi sur les quatre coins. xfce4-panel 4.20 ne tient
-        # pas compte de cette bordure : il peint sa fenêtre jusqu'à ses bords,
-        # le rayon s'applique donc tel quel au bord de la capsule. Un rayon en
-        # ellipse (16 px en largeur, 11 et 14 en hauteur) faisait une capsule
-        # presque ronde en taille Petite et carrée en Grande (#81) : un seul
-        # rayon, en cercle, garde les mêmes coins à toutes les tailles. picom rend le reste
-        # transparent. Les greffons externes (genmon) ont leur propre fenêtre,
-        # posée dans celle du panneau : un vide transparent y perce un trou
-        # jusqu'au bureau. xfce4-panel 4.20 peint sa fenêtre jusqu'au bord de
-        # l'écran ; un vide sous les seuls greffons externes crénelait le bas
-        # de la capsule (#70). Leur fenêtre est donc peinte sur toute sa
-        # hauteur, avec le trait du bas de la capsule. Les boutons gardent la
-        # même marge (survol et repères dans la capsule).
-        top,side,bottom=FLOAT_MARGIN
-        # Capsule en haut de l'écran (#110) : le plus grand vide côté bureau.
-        if position=="top": top,bottom=bottom,top
-        css+=(f"#XfcePanelWindow.xfce4-panel {{background-color:{bar}; background-image:none; background-clip:padding-box; "
-              f"border-style:solid; border-color:transparent; border-width:{top}px {side}px {bottom}px {side}px; "
-              f"border-radius:{FLOAT_RADIUS}px; "
-              f"box-shadow:inset 0 0 0 1px {line};}} "
-              f"#XfcePanelWindowWrapper.xfce4-panel {{background-color:{bar}; background-image:none; background-clip:padding-box; "
-              f"border:none; border-radius:0; box-shadow:inset 0 -1px 0 {line};}} "
-              f".xfce4-panel button {{margin-top:{top}px; margin-bottom:{bottom}px;}} ")
-    else:
-        css+="#XfcePanelWindowWrapper.xfce4-panel {border:none;} "
-    return css
-
 def appearance_css(dark,accent,floating=None):
     """gtk.css commun à toutes les applications GTK (priorité « utilisateur »)."""
+    # La barre de Winlux (#799) a ses propres couleurs : plus de règles
+    # .xfce4-panel ici (#1152). floating est gardé pour les appels existants.
     bg,fg,surface=palette(dark)
-    # Barre verticale (#110) : toujours classique, sans capsule.
-    taskbar=taskbar_preferences()
-    if floating is None:
-        floating=taskbar["STYLE"] in ("floating","statusbar") and taskbar["POSITION"] in ("bottom","top")
     # Pas de « window box » : les fenêtres qui ont leurs propres couleurs (UAC,
     # autorisations, signalement) gardaient des boîtes repeintes sous leur texte.
     on_accent=text_on(accent)
-    return f"window, list, viewport {{background-color:{bg}; color:{fg};}} #sidebar, #sidebar list {{background-color:{surface}; color:{fg};}} #sidebar row:selected, #sidebar row:selected label, selection {{background-color:{accent}; color:{on_accent};}} button {{background:{surface}; color:{fg}; border-color:{accent};}} entry {{background:{surface}; color:{fg};}} .card {{background:{surface};color:{fg};}} "+panel_css(dark,accent,floating,taskbar["POSITION"])
+    return f"window, list, viewport {{background-color:{bg}; color:{fg};}} #sidebar, #sidebar list {{background-color:{surface}; color:{fg};}} #sidebar row:selected, #sidebar row:selected label, selection {{background-color:{accent}; color:{on_accent};}} button {{background:{surface}; color:{fg}; border-color:{accent};}} entry {{background:{surface}; color:{fg};}} .card {{background:{surface};color:{fg};}} "
 
 THEMES=HOME/".local/share/themes"
 MARKER="/* Winlux appearance */"
@@ -235,34 +186,6 @@ def write_gtk_theme(dark,css):
         cleaned=re.sub(r"\n?"+re.escape(MARKER)+r".*?"+re.escape(END_MARKER)+r"\n?","",old,flags=re.S)
         if cleaned!=old: style.write_text(cleaned)
     return name
-
-COMPACT="/* Winlux compact panel */"
-END_COMPACT="/* End Winlux compact panel */"
-
-def compact_panel_css(size,path=None):
-    """Barre « Petite » (32 px, #58) : sans les marges verticales des boutons.
-
-    Le bloc « Winlux panel » de ~/.config/gtk-3.0/gtk.css donne 4 px de marge
-    et 4 px de retrait en haut et en bas à chaque bouton : à 32 px, il restait
-    16 px pour l'heure sur deux lignes et la cloche, et la date comme la
-    pastille des notifications étaient coupées. En barre flottante, la capsule
-    n'a que 23 px : les textes de la barre passent aussi à 8 points pour que
-    l'heure et la date y tiennent. Bloc ajouté à la fin du même
-    fichier (même priorité, déclaré après, il l'emporte) et retiré aux autres
-    tailles. Renvoie True si le fichier a changé : GTK ne relit pas ce
-    fichier, la barre doit être relancée."""
-    path=path or HOME/".config/gtk-3.0/gtk.css"
-    try: old=path.read_text(encoding="utf-8")
-    except FileNotFoundError: old=""
-    except (OSError,UnicodeDecodeError): return False
-    new=re.sub(r"\n?"+re.escape(COMPACT)+r".*?"+re.escape(END_COMPACT)+r"\n?","\n",old,flags=re.S).rstrip("\n")
-    if str(size)=="32":
-        new+=("\n" if new else "")+COMPACT+"\n.xfce4-panel button { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; } .xfce4-panel label { font-size: 8pt; }\n"+END_COMPACT
-    new=new+"\n" if new else ""
-    if new==old: return False
-    path.parent.mkdir(parents=True,exist_ok=True)
-    temp=path.with_suffix(".css.tmp");temp.write_text(new,encoding="utf-8");temp.replace(path)
-    return True
 
 def sync_system_theme(dark):
     """/etc/winlux/preferences.conf (THEME, lu par le bureau Win32) suit le thème réel."""
@@ -293,9 +216,7 @@ def apply(kind,value):
             # Réglages XSETTINGS du compte : winlux-xsettings (xsettingsd).
             subprocess.run(["winlux-xsettings","set",prop,typ,value],check=True)
             return
-        args=["xfconf-query","-c",channel,"-p",prop]
-        exists=subprocess.run(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
-        subprocess.run(args+([] if exists else ["-n","-t",typ])+["-s",value],check=True)
+        raise ValueError(_t("Réglage inconnu"))
     if kind=="start-icon":
         folder=HOME/".local/share/winlux/start"
         folder.mkdir(parents=True,exist_ok=True)
@@ -308,13 +229,16 @@ def apply(kind,value):
             if image != Path(icon): shutil.copyfile(image,icon)
         launcher=folder/"winlux-start.desktop"
         launcher.write_text("[Desktop Entry]\nType=Application\nName=Démarrer\nExec=/usr/bin/winlux-start-menu\nIcon="+icon+"\nTerminal=false\n")
-        subprocess.run(["xfconf-query","-c","xfce4-panel","-p","/plugins/plugin-1/items",
-                        "-a","-t","string","-s",str(launcher)],check=True)
+        # La barre de Winlux (#799) relit ce lanceur d'elle-même.
     elif kind=="wallpaper":
-        props=subprocess.check_output(["xfconf-query","-c","xfce4-desktop","-l"],text=True).splitlines()
-        targets=[p for p in props if p.endswith("/last-image")]
-        if not targets: raise ValueError(_t("Le service de fond d’écran n’est pas initialisé"))
-        for prop in targets: query("xfce4-desktop",prop,value,"string")
+        # Fond de tous les écrans (#799) : wallpaper.json, lu par le bureau
+        # de Winlux (rechargé dès que le fichier change) et par le fond animé.
+        if not Path(value).is_file(): raise ValueError(_t("Image introuvable"))
+        wallpapers=HOME/".config/winlux/wallpaper.json"
+        wallpapers.parent.mkdir(parents=True,exist_ok=True)
+        temporary=wallpapers.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"default":str(Path(value).resolve()),"outputs":{}},ensure_ascii=False))
+        temporary.replace(wallpapers)
         # Fond Aurore animé (#3079) : repris en revenant à Aurore, arrêté
         # sur un autre fond ; rien n'est lancé s'il est désactivé.
         if shutil.which("winlux-fond-anime"):
@@ -350,19 +274,8 @@ def apply(kind,value):
             print(_t("Préférence appliquée."))
             return
     elif kind=="panel-size":
-        if taskbar_preferences()["POSITION"] in ("bottom","top"):
-            query("xfce4-panel","/panels/panel-1/size",value,"uint")
-        else:
-            # Barre verticale (#110) : largeur fixe, la taille va aux icônes.
-            query("xfce4-panel","/panels/panel-1/icon-size",str(VERTICAL_ICONS[value]),"uint")
-        # Barre flottante : le panneau 2 (état, heure) garde la même hauteur.
-        try:
-            panels=subprocess.run(["xfconf-query","-c","xfce4-panel","-p","/panels"],capture_output=True,text=True,timeout=5).stdout
-            if "2" in [line.strip() for line in panels.splitlines()]: query("xfce4-panel","/panels/panel-2/size",value,"uint")
-        except (OSError,subprocess.SubprocessError): pass
-        if compact_panel_css(value):
-            try: subprocess.Popen(["xfce4-panel","-r"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-            except OSError: pass
+        # La barre de Winlux (#799) lit panel-size dans appearance.json,
+        # écrit plus bas, et suit le fichier.
         # Menu Windows + X posé juste au-dessus de la barre redimensionnée.
         try: subprocess.run(["winlux-run","place-menu","",value],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
         except (OSError,subprocess.SubprocessError): pass

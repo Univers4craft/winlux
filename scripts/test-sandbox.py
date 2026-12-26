@@ -179,20 +179,16 @@ def check_refusal():
 
 
 def check_menu():
-    import xml.etree.ElementTree as ET
-    import fnmatch
-    actions = ET.parse(ROOT / "integration/native/config/Thunar/uca.xml").getroot().findall("action")
-    found = [a for a in actions if (a.findtext("command") or "").startswith("winlux-sandbox %f")]
-    ok(len(found) == 1, "clic droit : « Ouvrir dans un bac à sable » livré")
-    if found:
-        patterns = (found[0].findtext("patterns") or "").split(";")
-        for name in ("setup.exe", "SETUP.EXE", "paquet.msi"):
-            ok(any(fnmatch.fnmatchcase(name, p) for p in patterns), f"proposé sur {name}")
-        ok(not any(fnmatch.fnmatchcase("photo.jpg", p) for p in patterns), "pas proposé sur une image")
-        langs = {n.get("{http://www.w3.org/XML/1998/namespace}lang") for n in found[0].findall("name")}
-        ok(langs == {None, "en", "es", "de"}, "nom en français, anglais, espagnol, allemand")
-    config = (ROOT / "scripts/winlux-native-config.py").read_text(encoding="utf-8")
-    ok('"winlux-sandbox %f"' in config or "'winlux-sandbox %f'" in config, "ajouté aux actions déjà copiées (migration)")
+    # Clic droit du bureau (#3474) : l'entrée suit .exe et .msi, pas les images.
+    shell = (ROOT / "scripts/winlux-desktop-shell.py").read_text(encoding="utf-8")
+    ok('add(_t("Ouvrir dans un bac à sable")' in shell and 'program("winlux-sandbox") + [str(first.path)]' in shell,
+       "clic droit : « Ouvrir dans un bac à sable » livré")
+    types = next(line for line in shell.splitlines() if line.startswith("SANDBOX_TYPES"))
+    for name in ("setup.exe", "SETUP.EXE", "paquet.msi"):
+        ok("." + name.rsplit(".", 1)[1].lower() in types, f"proposé sur {name}")
+    ok(".jpg" not in types, "pas proposé sur une image")
+    ok('"Ouvrir dans un bac à sable": ("Open in a sandbox", "Abrir en un espacio aislado", "In einer Sandbox öffnen")' in shell,
+       "nom en français, anglais, espagnol, allemand")
     stage = (ROOT / "scripts/stage-desktop-components.sh").read_text(encoding="utf-8")
     ok("'winlux-sandbox.py:winlux-sandbox'" in stage, "installé dans /usr/bin par l'ISO")
 
