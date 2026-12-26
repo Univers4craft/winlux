@@ -458,6 +458,7 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-blkid|')
         run: python3 -B scripts/test-installer-blkid.py
       - name: Vérifier l'installateur sur disque lent ou occupé (parted, page d'erreur, Réessayer)
+      - name: Vérifier la page d'erreur de l'installateur (raison de l'échec, Réessayer)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-disk|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-installer-disk.py
       - name: Vérifier le libellé du clavier canadien de l'installeur
