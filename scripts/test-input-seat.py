@@ -10,7 +10,10 @@ compte n'est mis dans le groupe input.
 import os
 from pathlib import Path
 import runpy
+import shutil
 import struct
+import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
@@ -200,6 +203,33 @@ os.close(held)
 again = seat["seat_lock"](False)
 assert again is not None
 os.close(again)
+
+# Descripteur vu dans la table d'un fil seulement (#1453) : fil principal
+# sorti (zombie, /proc/<pid>/fd illisible) ou table propre au fil.
+proc = tmp / "proc/5000"
+(proc / "task/5001/fd").mkdir(parents=True)
+(proc / "status").write_text("Name:\tjeu\nUid:\t1001\t1001\t1001\t1001\n")
+(proc / "task/5001/status").write_text("Name:\tjeu\nUid:\t1001\t1001\t1001\t1001\n")
+keyboard = str(tmp / "dev/input/event0")
+(proc / "task/5001/fd/7").symlink_to(keyboard)
+found = [h for h in seat["holders"]([keyboard]) if h[0] == 5000]
+assert found == [(5000, {1001}, (5001, 7), keyboard)], found
+assert seat["fd_link"](5000, (5001, 7)) == "/proc/5000/task/5001/fd/7"
+assert seat["revoked"](5000, (5001, 7)) is False, "hors de portée de pidfd_getfd : à arrêter"
+# Le même descripteur aussi dans la table du processus : vu une seule fois.
+(proc / "fd").mkdir()
+(proc / "fd/7").symlink_to(keyboard)
+found = [h for h in seat["holders"]([keyboard]) if h[0] == 5000]
+assert found == [(5000, {1001}, 7, keyboard)], found
+shutil.rmtree(tmp / "proc")
+
+# Le même cas sur le vrai /proc (#1453), un fichier ordinaire à la place de
+# l'appareil : fil à table propre, puis fil principal sorti.
+if sys.platform.startswith("linux"):
+    env = {k: v for k, v in os.environ.items() if k != "WINLUX_SEAT_ROOT"}
+    run = subprocess.run([sys.executable, str(root / "scripts/test-input-seat-threads.py")], env=env,
+                         capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0 and run.stdout.strip().endswith("ok"), run.stdout + run.stderr
 
 # Contrôle périodique (descripteur reçu après le changement de compte).
 assert "/usr/bin/winlux-seat watch" in init and main(["winlux-seat", "watch"]) == 0

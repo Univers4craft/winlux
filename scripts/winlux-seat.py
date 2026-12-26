@@ -58,6 +58,8 @@ STATE_DIR = Path(ROOT + "/run/winlux-seat")
 STATE = STATE_DIR / "seat-uid"
 EVIOCREVOKE = 0x40044591  # _IOW('E', 0x91, int)
 SYS_PIDFD_GETFD = 438
+SYS_KCMP = 312  # x86_64
+KCMP_FILES = 2
 XATTR = "system.posix_acl_access"
 # Format de l'attribut étendu POSIX (linux/posix_acl_xattr.h).
 VERSION = 2
@@ -225,30 +227,93 @@ def save(uid):
     os.replace(tmp, STATE)
 
 
+def proc_uids(path):
+    """uid réel, effectif, sauvé et de système de fichiers (fichier status)."""
+    status = (path / "status").read_text()
+    return {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
+
+
+def same_files(pid, tid):
+    """Le fil tid partage-t-il la table de descripteurs du processus pid ?
+    (kcmp KCMP_FILES ; None si on ne peut le savoir.)"""
+    if ROOT:
+        return None
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    result = libc.syscall(SYS_KCMP, pid, tid, KCMP_FILES, 0, 0)
+    return None if result < 0 else result == 0
+
+
 def holders(paths, only=None):
-    """(pid, uids, fd, chemin) des descripteurs ouverts sur ces appareils."""
+    """(pid, uids, fd, chemin) des descripteurs ouverts sur ces appareils.
+
+    fd est un entier pour la table du processus (celle que pidfd_getfd
+    atteint), et un couple (fil, fd) pour un descripteur vu seulement dans
+    la table d'un fil (#1453) : fil qui s'est fait sa propre table
+    (unshare CLONE_FILES), ou fil encore vivant d'un processus dont le fil
+    principal est sorti (zombie : /proc/<pid>/fd ne se lit plus). Un tel
+    descripteur ne se récupère pas par le pidfd du processus : son
+    programme est arrêté."""
     wanted = {os.path.realpath(p) for p in paths}
     found = []
     procs = [Path(ROOT + f"/proc/{only}")] if only else Path(ROOT + "/proc").glob("[0-9]*")
-    for proc in procs:
+
+    def scan(directory):
+        hits = []
         try:
-            # Pas le propriétaire de /proc/<pid> : un processus rendu non
-            # « dumpable » y apparaît comme root. Les uid réel, effectif,
-            # sauvé et de système de fichiers viennent de status.
-            status = (proc / "status").read_text()
-            uid = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
-            fds = list((proc / "fd").iterdir())
-        except (OSError, StopIteration, ValueError):
-            continue
+            fds = list(directory.iterdir())
+        except OSError:
+            return hits
         for fd in fds:
             try:
                 target = os.readlink(fd)
             except OSError:
                 continue
-            if target in wanted:
-                found.append((int(proc.name), uid, int(fd.name), target))
+            if target in wanted and fd.name.isdigit():
+                hits.append((int(fd.name), target))
+        return hits
+
+    for proc in procs:
+        try:
+            # Pas le propriétaire de /proc/<pid> : un processus rendu non
+            # « dumpable » y apparaît comme root. Les uid réel, effectif,
+            # sauvé et de système de fichiers viennent de status.
+            uid = proc_uids(proc)
+            pid = int(proc.name)
+        except (OSError, StopIteration, ValueError):
+            continue
+        main = scan(proc / "fd")
+        found += [(pid, uid, fd, target) for fd, target in main]
+        try:
+            tasks = [t for t in (proc / "task").iterdir() if t.name.isdigit() and int(t.name) != pid]
+        except OSError:
+            tasks = []
+        for task in tasks:
+            tid = int(task.name)
+            hits = scan(task / "fd")
+            if not hits:
+                continue
+            shared = same_files(pid, tid)
+            if shared:
+                continue  # même table que le processus, déjà vue
+            try:
+                task_uid = proc_uids(task)  # un fil peut changer ses propres uid
+            except (OSError, StopIteration, ValueError):
+                task_uid = uid
+            for fd, target in hits:
+                # Sans kcmp, un descripteur déjà vu dans la table du processus
+                # est tenu pour le même (comportement d'avant).
+                if shared is None and (fd, target) in main:
+                    continue
+                found.append((pid, uid | task_uid, (tid, fd), target))
     return found
 
+
+def fd_link(pid, fd):
+    """Chemin /proc du descripteur, dans la table du fil s'il y a lieu."""
+    if isinstance(fd, tuple):
+        return f"/proc/{pid}/task/{fd[0]}/fd/{fd[1]}"
+    return f"/proc/{pid}/fd/{fd}"
 
 WATCHDOG_DELAY = float(os.environ.get("WINLUX_SEAT_WATCHDOG", "3"))  # le garde-fou dégèle au bout de ce délai, siège mort ou pas
 FROZEN = STATE_DIR / "frozen"
@@ -373,7 +438,7 @@ def revoke_open(keep_uid):
             if kept_open(target):
                 continue  # manette (le jeu en arrière-plan garde la sienne) ou carte graphique
             line = f"pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}"
-            if name.startswith("event"):
+            if name.startswith("event") and not isinstance(fd, tuple):
                 try:
                     pidfd = os.pidfd_open(pid)
                 except OSError:
@@ -493,9 +558,10 @@ def kill_holder(pid, fd, target, others):
     except OSError:
         return False
     try:
-        status = Path(f"/proc/{pid}/status").read_text()
-        uids = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
-        if not others(uids) or os.readlink(f"/proc/{pid}/fd/{fd}") != target:
+        uids = proc_uids(Path(f"/proc/{pid}"))
+        if isinstance(fd, tuple):
+            uids |= proc_uids(Path(f"/proc/{pid}/task/{fd[0]}"))
+        if not others(uids) or os.readlink(fd_link(pid, fd)) != target:
             return False
         signal.pidfd_send_signal(pidfd, signal.SIGKILL)
         return True
@@ -522,6 +588,8 @@ def still_held(keep_uid):
 
 def revoked(pid, fd):
     """La description evdev de ce descripteur est-elle déjà révoquée ?"""
+    if isinstance(fd, tuple):
+        return False  # table d'un fil : hors de portée de pidfd_getfd (#1453)
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
     try:
