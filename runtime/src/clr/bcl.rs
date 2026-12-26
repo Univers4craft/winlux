@@ -905,7 +905,14 @@ fn object_dispatch(method: &str, args: &[Value]) -> Option<Value> {
             }
         }
         ".ctor" => Some(Value::I32(0)),
-        "MemberwiseClone" => args.first().cloned().or(Some(Value::Null)),
+        // Copie superficielle (#744) : rendre `this` faisait partager à la
+        // copie et à l'original les mêmes champs.
+        "MemberwiseClone" => match args.first() {
+            Some(Value::Ref(p)) if !p.is_null() && gc::type_of(*p).is_some() => {
+                Some(Value::Ref(gc::with_gc(|gc| gc.clone_object(*p))))
+            }
+            other => other.cloned().or(Some(Value::Null)),
+        },
         "Finalize" => Some(Value::I32(0)),
         _ => missing("Object", method),
     }

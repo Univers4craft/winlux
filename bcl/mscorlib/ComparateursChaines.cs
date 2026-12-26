@@ -63,7 +63,7 @@ namespace System
             throw new ArgumentException("At least one object must implement IComparable.");
         }
 
-        public bool Equals(object x, object y)
+        public new bool Equals(object x, object y)
         {
             if (x == y) return true;
             if (x == null || y == null) return false;
