@@ -1348,7 +1348,12 @@ pub unsafe fn mouse(ev: Mouse, x: i32, y: i32, _f: &Frame) -> bool {
 pub unsafe fn key(vk: u32, ch: u16) -> bool {
     if FOCUS >= 0 {
         let i = FOCUS as usize;
-        if vk == 0x0D || ch == 13 {
+        // Entrée arrive deux fois : WM_KEYDOWN (VK_RETURN) puis le WM_CHAR 13
+        // de TranslateMessage. On n'agit que sur la touche.
+        if ch == 13 && vk != 0x0D {
+            return true;
+        }
+        if vk == 0x0D {
             submit(i);
             return true;
         }

@@ -11,13 +11,15 @@ import sys
 
 scripts = Path(__file__).resolve().parent
 # Un lancement d'openbox : liste d'arguments ("openbox", …) ou commande shell.
-launch = re.compile(r'\[\s*"openbox"|(?:^|[;&(]\s*|")openbox(?:\s+[^\s"]*)*\s*(?:&|>)', re.M)
+# Aussi un appel d'aide comme start("openbox", …).
+launch = re.compile(r'[\[(]\s*"openbox"\s*[,\]]|(?:^|[;&(]\s*|")openbox(?:\s+[^\s"]*)*\s*(?:&|>)', re.M)
 bad = []
 for path in sorted(scripts.glob("test-*")):
     if path.name == Path(__file__).name or path.suffix not in (".py", ".sh"):
         continue
     for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-        if line.lstrip().startswith("#") or not launch.search(line):
+        # Une liste d'outils à chercher (shutil.which) ne lance rien.
+        if line.lstrip().startswith("#") or "which(" in line or not launch.search(line):
             continue
         if "--sm-disable" not in line:
             bad.append(f"{path.name}:{number}: {line.strip()[:120]}")
