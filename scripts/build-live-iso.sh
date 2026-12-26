@@ -98,6 +98,14 @@ mkdir -p \
 
 cd "$root"
 cargo build --release -p winlux
+# Une image doit dire de quel commit elle vient : sans lui, un rapport de
+# plantage ne se relie plus aux sources (#398). WINLUX_COMMIT l'impose quand
+# l'arbre n'est pas un dépôt git.
+case "$("$root/target/release/winlux" --version 2>/dev/null)" in
+    *"(commit inconnu)"*|"")
+        echo "build: le commit de construction est inconnu (pas de dépôt git lisible). Relancez avec WINLUX_COMMIT=<commit>." >&2
+        exit 1 ;;
+esac
 bash scripts/build-tests.sh
 
 cp "$root/target/release/winlux" "$stage/usr/bin/winlux"

@@ -388,6 +388,8 @@ jobs:
       - name: Udev rules shipped where updates deliver them
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-udev-rules-payload|')
         run: python3 -B scripts/test-udev-rules-payload.py
+      - name: Images always know their build commit
+        run: python3 -B scripts/test-build-commit.py
 
       - name: Vérifier le journal et l'état isolés entre comptes (#633)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-journal-isolation|')
