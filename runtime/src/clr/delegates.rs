@@ -47,6 +47,17 @@ fn write_ref(obj: *mut u8, offset: usize, v: *mut u8) {
     unsafe { *(obj.add(offset) as *mut *mut u8) = v }
 }
 
+/// Dernier délégué simple d'une liste d'invocation (le délégué lui-même
+/// s'il est simple).
+fn last_single(d: *mut u8) -> *mut u8 {
+    let list = read_ref(d, LIST);
+    if list.is_null() {
+        d
+    } else {
+        array_get(list, array_len(list) - 1)
+    }
+}
+
 fn array_len(arr: *mut u8) -> usize {
     unsafe { *(arr as *const u64) as usize }
 }
@@ -172,6 +183,57 @@ impl Interpreter {
                 };
                 Some(Ok(ref_value(read_ref(single, TARGET))))
             }
+            // Poignée (assembly << 32 | ligne MethodDef) de la méthode du
+            // dernier délégué simple, pour `Delegate.Method` (#733).
+            ("System", "Delegate", "PoigneeMethode") if gc::is_delegate(this) => {
+                let single = last_single(this);
+                Some(Ok(match self.managed_of(single) {
+                    Some((asm, row)) => Value::I64(((asm as i64) << 32) | i64::from(row)),
+                    None => Value::I64(0),
+                }))
+            }
+            ("System", "Delegate", "TypeMethode") if gc::is_delegate(this) => {
+                let single = last_single(this);
+                Some(Ok(match self.managed_of(single) {
+                    Some((asm, row)) => {
+                        let owner = self.method_owner(asm, row, read_ref(single, TARGET));
+                        self.type_object(owner)
+                    }
+                    None => Value::Null,
+                }))
+            }
+            // `Delegate.DynamicInvoke(object[])` : chaque délégué simple
+            // appelé par réflexion (arguments décadrés selon sa signature),
+            // le résultat du dernier rendu (#733).
+            ("System", "Delegate", "AppelDynamique") if gc::is_delegate(this) => {
+                let arr = args.get(1).map_or(std::ptr::null_mut(), |v| v.as_ref());
+                let pinned = self.pins.len();
+                self.pins.push(Value::Ref(this));
+                let mut result = Ok(Value::Null);
+                for single in invocation_list(this) {
+                    let target = read_ref(single, TARGET);
+                    let Some((asm, row)) = self.managed_of(single) else {
+                        result = Err(ClrException::new(
+                            "System",
+                            "NotSupportedException",
+                            "DynamicInvoke on a built-in method is not supported.",
+                        ));
+                        break;
+                    };
+                    let owner = self.method_owner(asm, row, target);
+                    let this_value = if target.is_null() {
+                        Value::Null
+                    } else {
+                        Value::Ref(target)
+                    };
+                    result = self.invoke_member(asm, row, owner, this_value, arr);
+                    if result.is_err() {
+                        break;
+                    }
+                }
+                self.pins.truncate(pinned);
+                Some(result)
+            }
             (_, _, "GetInvocationList") if gc::is_delegate(this) => {
                 let items = invocation_list(this);
                 let id = gc::type_of(this).unwrap_or(types::TYPE_OBJECT);
@@ -184,6 +246,43 @@ impl Interpreter {
             ("System.Threading", "Interlocked", _) => interlocked(name, args, params),
             _ => None,
         }
+    }
+
+    /// Méthode IL (assembly, ligne MethodDef) d'un délégué simple.
+    fn managed_of(&self, single: *mut u8) -> Option<(usize, u32)> {
+        let handle = unsafe { *(single.add(METHOD) as *const i64) };
+        let fh = usize::try_from(handle - 1)
+            .ok()
+            .and_then(|i| self.shared.fns.lock().unwrap().handles.get(i).cloned())?;
+        match fh.callee.target {
+            Target::Managed(asm, row) => Some((asm, row)),
+            Target::External { .. } => None,
+        }
+    }
+
+    /// Type qui déclare la méthode `row` de `asm` ; à défaut (type pas
+    /// encore chargé), celui de la cible, sinon Object.
+    fn method_owner(&self, asm: usize, row: u32, target: *mut u8) -> types::TypeId {
+        let a = self.assembly_at(asm);
+        let count = a.row_count(super::tables::TableId::TypeDef);
+        for t in 1..=count {
+            if a.type_methods(t).contains(&row) {
+                if let Some(Some(id)) = self
+                    .domain
+                    .get(asm)
+                    .and_then(|i| i.type_ids.get(t as usize))
+                {
+                    return *id;
+                }
+                break;
+            }
+        }
+        if !target.is_null() {
+            if let Some(id) = gc::type_of(target) {
+                return id;
+            }
+        }
+        types::TYPE_OBJECT
     }
 
     /// `Invoke` : appelle chaque délégué de la liste dans l'ordre et rend

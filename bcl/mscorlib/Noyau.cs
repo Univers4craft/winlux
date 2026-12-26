@@ -29,9 +29,20 @@ namespace System
         [MethodImpl(MethodImplOptions.InternalCall)]
         public extern Type GetType();
 
+        // Learn « MemberwiseClone » : copie superficielle, faite par le moteur.
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        protected extern object MemberwiseClone();
+
         public static bool ReferenceEquals(object a, object b)
         {
             return a == b;
+        }
+
+        public static bool Equals(object objA, object objB)
+        {
+            if (objA == objB) return true;
+            if (objA == null || objB == null) return false;
+            return objA.Equals(objB);
         }
 
         ~Object() { }
@@ -185,6 +196,36 @@ namespace System
 
         [MethodImpl(MethodImplOptions.InternalCall)]
         public static extern Delegate Remove(Delegate source, Delegate value);
+
+        // Learn : l'objet de la méthode d'instance (null pour une statique).
+        public extern object Target { [MethodImpl(MethodImplOptions.InternalCall)] get; }
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        public extern virtual Delegate[] GetInvocationList();
+
+        // Learn « Delegate.Method » : la méthode du dernier délégué de la
+        // liste, par la réflexion de notre mscorlib (#733).
+        public System.Reflection.MethodInfo Method
+        {
+            get
+            {
+                long h = PoigneeMethode();
+                return h == 0 ? null : new System.Reflection.RuntimeMethodInfo(h, TypeMethode());
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        private extern long PoigneeMethode();
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        private extern Type TypeMethode();
+
+        // Learn « DynamicInvoke » : appel tardif, arguments décadrés selon la
+        // signature de la méthode.
+        public object DynamicInvoke(params object[] args) { return AppelDynamique(args ?? new object[0]); }
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        private extern object AppelDynamique(object[] args);
     }
     public abstract class MulticastDelegate : Delegate { }
 
@@ -240,6 +281,28 @@ namespace System
 
         [MethodImpl(MethodImplOptions.InternalCall)]
         private extern void EcrireDonnees(object donnees);
+
+        // Learn « Exception.Source » : le nom de l'appli ou de l'objet en
+        // cause, posé par le programme ; sans lui, null ici (le moteur ne
+        // retient pas l'assembly d'origine).
+        public virtual string Source
+        {
+            get { return LireSource() as string; }
+            set { EcrireSource(value); }
+        }
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        private extern object LireSource();
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        private extern void EcrireSource(object source);
+
+        // Learn : null quand aucune pile n'est disponible ; le moteur
+        // n'enregistre pas encore la pile au lancer.
+        public virtual string StackTrace { get { return null; } }
+
+        // Learn : null quand la méthode en cause est inconnue.
+        public System.Reflection.MethodBase TargetSite { get { return null; } }
     }
 
     public static class Console
@@ -333,6 +396,9 @@ namespace System.Reflection
 
 namespace System.Runtime.CompilerServices
 {
+    // Learn « IsVolatile » : marque (modreq) des champs volatile (#733).
+    public static class IsVolatile { }
+
     public enum MethodImplOptions
     {
         NoInlining = 8,

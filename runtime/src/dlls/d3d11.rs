@@ -481,6 +481,68 @@ fn create_texture2d(
     t
 }
 
+/// Image du bureau rendue par IDXGIOutputDuplication::AcquireNextFrame :
+/// une texture BGRA gardée d'une image à l'autre (`slot`), recréée si la
+/// taille change, puis rendue comme IDXGIResource dans `out`. À appeler
+/// sur le fil qui a le contexte de l'appareil (celui d'OBS Studio).
+pub(crate) unsafe fn desktop_frame_resource(
+    slot: &mut *mut Texture2D,
+    width: u32,
+    height: u32,
+    bgra: &[u8],
+    out: *mut *mut c_void,
+) -> bool {
+    let Some(g) = gl_here() else {
+        return false;
+    };
+    if bgra.len() < width as usize * height as usize * 4 || out.is_null() {
+        return false;
+    }
+    let old = *slot;
+    if !old.is_null() && ((*old).desc.width != width || (*old).desc.height != height) {
+        Texture2D::release(old);
+        *slot = std::ptr::null_mut();
+    }
+    if slot.is_null() {
+        let desc = D3D11Texture2DDesc {
+            width,
+            height,
+            mip_levels: 1,
+            array_size: 1,
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            sample_desc_count: 1,
+            usage: D3D11_USAGE_DEFAULT,
+            bind_flags: D3D11_BIND_SHADER_RESOURCE,
+            ..Default::default()
+        };
+        let t = create_texture2d(&desc, std::ptr::null());
+        if t.is_null() {
+            return false;
+        }
+        *slot = t;
+    }
+    let t = *slot;
+    upload_region(
+        g,
+        &*t,
+        0,
+        0,
+        [0, 0, width, height],
+        width * 4,
+        bgra.as_ptr().cast(),
+    );
+    (g.BindTexture)((*t).gl_target, 0);
+    dxgi_res::texture_query(t, &dxgi_res::IID_DXGI_RESOURCE, out) == Some(S_OK)
+}
+
+/// Relâche la texture gardée par `desktop_frame_resource`.
+pub(crate) unsafe fn desktop_frame_release(slot: &mut *mut Texture2D) {
+    if !slot.is_null() {
+        Texture2D::release(*slot);
+        *slot = std::ptr::null_mut();
+    }
+}
+
 /// Format DXGI → (format interne, format, type) OpenGL.
 ///
 /// Les formats « TYPELESS » prennent le format typé de leur famille ; ceux

@@ -7,6 +7,34 @@ import shutil
 import subprocess
 import sys
 
+def kernel_assets(stage, version, output):
+    """Noyau et initramfs de la version (#182), posés à côté par winlux-ab
+    prepare sur les PC installés. WINLUX_UPDATE_KERNEL_DEB et
+    WINLUX_UPDATE_INITRAMFS désignent les fichiers ; sans eux, ceux de la
+    construction de l'ISO. Absents : mise à jour du bureau seul, signalée."""
+    root = Path(__file__).resolve().parent.parent
+    kernel = Path(os.environ.get("WINLUX_UPDATE_KERNEL_DEB") or root / "build/winlux-kernel.deb")
+    initramfs = Path(os.environ.get("WINLUX_UPDATE_INITRAMFS")
+                     or root / "build/winlux-live-test/iso-root/boot/winlux-initramfs.cpio.gz")
+    if os.environ.get("WINLUX_UPDATE_KERNEL") == "0" or not kernel.is_file() or not initramfs.is_file():
+        print("::warning::Mise à jour sans noyau ni initramfs (paquet winlux-kernel ou initramfs absent)")
+        return ""
+    package = subprocess.check_output(["dpkg-deb", "-f", str(kernel), "Package"], text=True).strip()
+    release = (stage / "usr/share/winlux/kernel-version").read_text().strip()
+    if package != "winlux-kernel" or not release:
+        raise ValueError("Le paquet du noyau ne correspond pas à cette version")
+    names = {"kernel": (kernel, f"winlux-kernel-{release}+{version.removeprefix('v')}.deb"),
+             "initramfs": (initramfs, f"winlux-initramfs-{version}.cpio.gz")}
+    text = ""
+    for key, (source, name) in names.items():
+        asset = output / name
+        if source.resolve() != asset.resolve(): shutil.copy2(source, asset)
+        digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+        text += f"{key}_asset={name}\n{key}_sha256={digest}\n{key}_bytes={asset.stat().st_size}\n"
+        if key == "kernel": text += f"kernel_release={release}\n"
+    print(f"Noyau {release} et initramfs joints à la mise à jour")
+    return text
+
 def build(stage, version, output):
     package = stage / "var/cache/winlux/installed.deb"
     fields = subprocess.check_output(["dpkg-deb", "-f", str(package), "Package", "Version", "Installed-Size"], text=True)
@@ -20,6 +48,7 @@ def build(stage, version, output):
     text = (f"format=3\nbackend=apt\nbase=ubuntu-resolute\nversion={version}\nscope=system\naction=reboot\n"
             f"components=runtime,desktop,applications,updater,integration\nasset={asset.name}\nsha256={digest}\n"
             f"download_bytes={asset.stat().st_size}\nunpacked_kib={size}\n")
+    text += kernel_assets(stage, version, output)
     # Notes de version lues par Paramètres > Mises à jour (#880), vérifiées
     # par leur SHA-256 comme le paquet. WINLUX_UPDATE_NOTES remplace le fichier.
     notes = Path(os.environ.get("WINLUX_UPDATE_NOTES") or Path(__file__).resolve().parent.parent / f"docs/releases/{version}.md")
