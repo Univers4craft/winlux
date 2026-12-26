@@ -265,6 +265,7 @@ _TR = {
     'Paramètres Winlux': ('Winlux Settings', 'Configuración de Winlux', 'Winlux-Einstellungen'),
     'WINLUX · PARAMÈTRES': ('WINLUX · SETTINGS', 'WINLUX · CONFIGURACIÓN', 'WINLUX · EINSTELLUNGEN'),
     'Rechercher un réglage': ('Find a setting', 'Buscar una configuración', 'Einstellung suchen'),
+    'Aucun réglage trouvé': ('No setting found', 'No se encontró ninguna configuración', 'Keine Einstellung gefunden'),
     'Vos préférences et l’état réel de votre ordinateur.': ('Your preferences and the real state of your computer.', 'Sus preferencias y el estado real de su equipo.', 'Ihre Einstellungen und der tatsächliche Zustand Ihres Computers.'),
     'Chargement…': ('Loading…', 'Cargando…', 'Wird geladen…'),
     'Installer, désinstaller et gérer le démarrage': ('Install, uninstall and manage startup', 'Instalar, desinstalar y administrar el inicio', 'Installieren, deinstallieren und Autostart verwalten'),
@@ -280,6 +281,7 @@ _TR = {
     'Bureau à distance': ('Remote Desktop', 'Escritorio remoto', 'Remotedesktop'),
     'Partage et transfert': ('Sharing and transfer', 'Compartir y transferir', 'Freigabe und Übertragung'),
     'Presse-papiers': ('Clipboard', 'Portapapeles', 'Zwischenablage'),
+    'Notifications': ('Notifications', 'Notificaciones', 'Benachrichtigungen'),
     'Assistant IA': ('AI assistant', 'Asistente de IA', 'KI-Assistent'),
     'Dossiers partagés sur le réseau et transfert de vos réglages vers un autre PC Winlux :': ('Folders shared on the network and moving your settings to another Winlux PC:', 'Carpetas compartidas en la red y transferencia de sus ajustes a otro PC con Winlux:', 'Im Netzwerk freigegebene Ordner und Übertragung Ihrer Einstellungen auf einen anderen Winlux-PC:'),
     'Secours et restauration': ('Recovery and restore', 'Recuperación y restauración', 'Wiederherstellung'),
@@ -385,13 +387,13 @@ PAGES = [_t("Système Linux"), _t("Gérer les applications"), _t("Réseau"), _t(
          _t("Partage et transfert"), _t("Jeux"), _t("Assistant IA"), _t("Récupération"), _t("Presse-papiers"),
          _t("Comptes"), _t("Matériel et pilotes"), _t("Wi-Fi"), _t("Certificats"), _t("Appareils mobiles"),
          _t("Sauvegarde"), _t("Applications installées"), _t("VPN"), _t("Point d’accès sans fil mobile"),
-         _t("Contrôle parental")]
+         _t("Contrôle parental"), _t("Notifications")]
 GRAPHICS_PAGE = 24
 # Menu façon Windows 11 : catégories et sous-pages (même ordre que les
 # Paramètres PE, testexe/src/shell/settings.rs). Tout se règle ici : plus de
 # fenêtre « Réglages avancés » ni d’outil séparé.
-# Pages 29 à 42 n’existent que dans les Paramètres natifs.
-CATEGORIES = [(_t("Système"), [8, 16, 23, 24, 32, 19, 34, 0, 27, 31, 9]),
+# Pages 29 à 43 n’existent que dans les Paramètres natifs.
+CATEGORIES = [(_t("Système"), [8, 16, 43, 23, 24, 32, 19, 34, 0, 27, 31, 9]),
               (_t("Bluetooth et appareils"), [22, 4, 26, 37]),
               (_t("Réseau et Internet"), [35, 2, 40, 41, 20, 28]),
               (_t("Personnalisation"), [21, 13]),
@@ -408,6 +410,47 @@ CATEGORIES = [(_t("Système"), [8, 16, 23, 24, 32, 19, 34, 0, 27, 31, 9]),
 # Clavier et souris, Personnalisation (6) dans Fond d’écran et couleurs.
 MERGED = {3: 16, 5: 4, 6: 21}
 SOUND_PAGE = 16
+
+
+# Ce que contient chaque page, pour la recherche (#1447) : « barre des
+# tâches » ou « mot de passe » ne sont le titre d'aucune page. Français et
+# anglais, comparés sans casse ni accents comme les titres.
+SEARCH_TERMS = {
+    0: ("version", "noyau", "kernel", "redémarrer", "restart", "éteindre", "shut down"),
+    2: ("ethernet", "internet", "adresse ip", "ip address", "profil réseau", "network profile"),
+    4: ("clavier", "keyboard", "souris", "mouse", "pavé tactile", "touchpad", "pointeur", "pointer", "défilement", "scrolling", "double-clic", "double-click"),
+    7: ("mises à jour", "updates", "heures d’activité", "active hours", "historique", "history", "pause"),
+    8: ("luminosité", "brightness", "définition", "resolution", "échelle", "scale", "éclairage nocturne", "night light", "plusieurs écrans", "multiple displays"),
+    9: ("nom du pc", "pc name", "mémoire", "memory", "ram", "stockage", "storage", "démarrage", "startup"),
+    12: ("contraste", "contrast", "taille du pointeur", "pointer size", "touches rémanentes", "sticky keys", "voix", "voice", "dictée", "dictation", "vision"),
+    13: ("animations", "transparence", "transparency", "ombres", "shadows"),
+    14: ("langue", "language", "fuseau horaire", "time zone", "date", "heure", "time", "disposition du clavier", "keyboard layout"),
+    16: ("volume", "haut-parleurs", "speakers", "casque", "headphones", "micro", "microphone", "muet", "mute", "mélangeur", "mixer"),
+    18: ("verrouillage", "lock", "mot de passe au réveil", "caméra", "camera", "autorisations", "permissions"),
+    19: ("mode jeu", "game mode", "cœurs", "cores", "ventilateurs", "fans"),
+    21: ("barre des tâches", "taskbar", "menu démarrer", "start menu", "thème", "theme", "couleur d’accentuation", "accent color", "mode sombre", "dark mode", "mode clair", "light mode",
+         "arrière-plan", "background", "icônes du bureau", "desktop icons", "zone de notification", "system tray", "widgets", "masquer automatiquement", "auto-hide"),
+    22: ("appareils", "devices", "manettes", "controllers", "webcam"),
+    23: ("veille", "sleep", "batterie", "battery", "bouton d’alimentation", "power button", "écran éteint", "screen off"),
+    24: ("carte graphique", "graphics card", "gpu", "superposition", "overlay"),
+    26: ("imprimer", "print", "scanner", "numériser", "scan"),
+    28: ("partage de proximité", "nearby sharing", "dossiers partagés", "shared folders", "transfert", "transfer"),
+    29: ("temps de jeu", "playtime", "gog", "itch.io"),
+    31: ("réinitialiser", "reset", "secours", "rescue", "clé usb", "usb key", "démarrage avancé", "advanced startup", "réparer", "repair"),
+    32: ("copier", "copy", "coller", "paste", "historique du presse-papiers", "clipboard history", "texte d’une image", "text from an image"),
+    33: ("mot de passe", "password", "code pin", "pin", "utilisateur", "user", "administrateur", "administrator", "ajouter un compte", "add account"),
+    34: ("pilotes", "drivers", "diagnostic"),
+    35: ("wifi", "wi-fi", "sans fil", "wireless"),
+    38: ("sauvegarder", "back up", "restaurer", "restore", "historique des fichiers", "file history"),
+    39: ("désinstaller", "uninstall", "applications par défaut", "default apps"),
+    42: ("enfant", "child", "limite", "limit", "temps d’écran", "screen time"),
+    43: ("ne pas déranger", "do not disturb", "bulles", "banners"),
+}
+
+
+def page_matches(page, query):
+    """La page répond-elle à la recherche, par son titre ou son contenu ?"""
+    return query in fold(PAGES[page]) or any(query in fold(term) for term in SEARCH_TERMS.get(page, ()))
 
 
 def category_of(page):
@@ -969,6 +1012,11 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
                 self.nav.add(row)
                 self.rows[("page", page)] = row
         self.nav.set_filter_func(self.nav_visible)
+        # Rien ne correspond : on le dit, plutôt qu'une liste vide (#1447).
+        nothing = Gtk.Label(label=_t("Aucun réglage trouvé"), xalign=0, wrap=True)
+        nothing.get_style_context().add_class("sub")
+        nothing.show()
+        self.nav.set_placeholder(nothing)
         search.connect("search-changed", lambda *_: self.nav.invalidate_filter())
         self.nav.connect("row-selected", self.nav_selected)
         scroll = Gtk.ScrolledWindow()
@@ -1006,10 +1054,10 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         if kind == "category":
             pages = self.shown_pages(key)
             return bool(pages) and (not query or query in fold(CATEGORIES[key][0])
-                                    or any(query in fold(PAGES[page]) for page in pages))
+                                    or any(page_matches(page, query) for page in pages))
         if key in self.hidden_pages: return False
         category = category_of(key)
-        if query: return query in fold(PAGES[key]) or query in fold(CATEGORIES[category][0])
+        if query: return page_matches(key, query) or query in fold(CATEGORIES[category][0])
         return category == category_of(self.current) and len(self.shown_pages(category)) > 1
 
     def nav_selected(self, _, row):
@@ -1736,6 +1784,7 @@ PAGE_NAMES = {
     "network-vpn": 40, "vpn": 40, "network-mobilehotspot": 41, "mobilehotspot": 41, "hotspot": 41,
     "point-d-acces": 41, "partage-de-connexion": 41,
     # ms-settings:family-group : contrôle parental local (#661).
+    "notifications": 43, "notification": 43,
     "family-group": 42, "family": 42, "parental": 42, "controle-parental": 42,
 }
 

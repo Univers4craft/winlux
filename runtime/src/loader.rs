@@ -591,7 +591,20 @@ fn round_up(v: usize, a: usize) -> usize {
     (v + a - 1) & !(a - 1)
 }
 
+/// Fin de l'espace d'adresses utilisateur d'un processus 64 bits sous
+/// Windows (128 Tio, 0x7FFF_FFFF_FFFF). Un noyau à cinq niveaux de pages
+/// accepterait une projection au-delà : une image dont l'adresse préférée y
+/// tombe est relogée en dessous, comme sous Windows (#1422).
+const USER_SPACE_END: usize = 0x8000_0000_0000;
+
 unsafe fn map_at(hint: usize, size: usize, fixed: bool) -> Option<usize> {
+    if fixed
+        && hint
+            .checked_add(size)
+            .is_none_or(|end| end > USER_SPACE_END)
+    {
+        return None;
+    }
     let flags =
         libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | if fixed { libc::MAP_FIXED_NOREPLACE } else { 0 };
     let p = libc::mmap(
@@ -884,13 +897,24 @@ fn load_unlocked(path: &Path, force_reloc: bool) -> Result<Module, String> {
     let delta = base.wrapping_sub(m.pe.image_base as usize);
     if delta != 0 {
         apply_relocations(&m, delta)?;
-        // ImageBase dans l'en-tête en mémoire reflète la vraie adresse, comme sous Windows.
-        unsafe {
-            let pe_off = *((base + 0x3c) as *const u32) as usize;
-            if m.pe.x86 {
-                *((base + pe_off + 24 + 28) as *mut u32) = base as u32;
-            } else {
-                *((base + pe_off + 24 + 24) as *mut u64) = base as u64;
+        // ImageBase dans l'en-tête en mémoire reflète la vraie adresse, comme
+        // sous Windows. e_lfanew vient du fichier : s'il désigne un point
+        // hors des en-têtes projetés (au-delà de SizeOfImage), l'écriture
+        // tomberait dans une autre projection ou une page absente.
+        let pe_off = unsafe { ((base + 0x3c) as *const u32).read_unaligned() } as usize;
+        let (champ, largeur) = if m.pe.x86 {
+            (pe_off + 24 + 28, 4)
+        } else {
+            (pe_off + 24 + 24, 8)
+        };
+        let entetes = (m.pe.size_of_headers as usize).min(size);
+        if champ.checked_add(largeur).is_some_and(|fin| fin <= entetes) {
+            unsafe {
+                if m.pe.x86 {
+                    ((base + champ) as *mut u32).write_unaligned(base as u32);
+                } else {
+                    ((base + champ) as *mut u64).write_unaligned(base as u64);
+                }
             }
         }
     }
@@ -1706,6 +1730,14 @@ fn protect(m: &Module) -> Result<(), String> {
             if s.characteristics & SCN_MEM_EXECUTE != 0 {
                 prot |= libc::PROT_READ | libc::PROT_EXEC;
             }
+            // Section sans aucun droit (caractéristiques abîmées ou nulles) :
+            // lisible quand même. Le runtime relit l'image après cette
+            // protection (DLL importées, exports, manifeste, ressources) ;
+            // une page sans accès y faisait planter winlux lui-même au lieu
+            // du programme.
+            if prot == 0 {
+                prot = libc::PROT_READ;
+            }
             if libc::mprotect(
                 (m.base + s.rva as usize) as *mut _,
                 len.min(m.size - s.rva as usize),
@@ -2024,6 +2056,21 @@ mod tests {
         f
     }
 
+    /// ImageBase au-delà de 128 Tio (#1422) : l'image est placée sous la
+    /// limite de l'espace utilisateur, pas à son adresse préférée.
+    #[test]
+    fn image_au_dela_de_128_tio_relogee_en_dessous() {
+        let dir = std::env::temp_dir().join(format!("winlux-128to-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("haut.dll");
+        std::fs::write(&path, pe_de_test(0x8001_8000_0000, &[])).unwrap();
+        let m = load(&path, false).unwrap();
+        assert!(m.base + m.size <= USER_SPACE_END, "base 0x{:x}", m.base);
+        remove_module(m.base);
+        libc_munmap(m.base, m.size);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// L'adresse `base` est-elle libre (rien n'y est projeté) ?
     fn adresse_libre(base: usize) -> bool {
         unsafe {
@@ -2047,8 +2094,17 @@ mod tests {
 
         // Adresse préférée fixe et inhabituelle : l'image y est projetée,
         // puis la section, annoncée au-delà de la fin du fichier, est refusée.
-        let base = 0x7e5a_0000_0000usize;
-        assert!(adresse_libre(base));
+        // Sous AddressSanitizer, son allocateur occupe déjà le haut de
+        // l'espace : on prend la première adresse candidate encore libre.
+        let base = [
+            0x7e5a_0000_0000usize,
+            0x5e5a_0000_0000,
+            0x3e5a_0000_0000,
+            0x2e5a_0000_0000,
+        ]
+        .into_iter()
+        .find(|&b| adresse_libre(b))
+        .expect("aucune adresse candidate libre");
         let mut f = pe_de_test(base as u64, &[]);
         let sec = 0x44 + 20 + 0xf0;
         put32(&mut f, sec + 20, 0x10_0000);
@@ -2074,6 +2130,100 @@ mod tests {
             !crate::image_lock::in_use(&reloge),
             "fichier resté verrouillé"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Image relogée dont l'en-tête PE est placé au-delà de SizeOfImage
+    /// (e_lfanew = 0x2000 pour une image de 0x1000 octets) : la mise à jour
+    /// d'ImageBase en mémoire n'écrit pas hors de la projection.
+    #[test]
+    fn image_relogee_avec_en_tete_pe_hors_de_l_image() {
+        let mut f = vec![0u8; 0x2200];
+        f[0..2].copy_from_slice(b"MZ");
+        let nt = 0x2000;
+        put32(&mut f, 0x3c, nt as u32);
+        f[nt..nt + 4].copy_from_slice(b"PE\0\0");
+        let coff = nt + 4;
+        f[coff..coff + 2].copy_from_slice(&0x8664u16.to_le_bytes());
+        f[coff + 16..coff + 18].copy_from_slice(&0xf0u16.to_le_bytes());
+        f[coff + 18..coff + 20].copy_from_slice(&0x0022u16.to_le_bytes());
+        let opt = coff + 20;
+        f[opt..opt + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+        // ImageBase non alignée : l'image est forcément relogée.
+        f[opt + 24..opt + 32].copy_from_slice(&0x1_0001u64.to_le_bytes());
+        put32(&mut f, opt + 32, 0x1000);
+        put32(&mut f, opt + 36, 0x200);
+        put32(&mut f, opt + 56, 0x1000);
+        put32(&mut f, opt + 60, 0x200);
+        f[opt + 68..opt + 70].copy_from_slice(&3u16.to_le_bytes());
+        put32(&mut f, opt + 108, 16);
+        // Relocations : un bloc vide, dans les en-têtes projetés.
+        put32(&mut f, 0x100, 0);
+        put32(&mut f, 0x104, 8);
+        put32(&mut f, opt + 112 + DIR_BASERELOC * 8, 0x100);
+        put32(&mut f, opt + 116 + DIR_BASERELOC * 8, 8);
+        let dir = std::env::temp_dir().join(format!("winlux-nt-loin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("loin.dll");
+        std::fs::write(&path, &f).unwrap();
+        // Sans la vérification, l'écriture en base + 0x2030 tombait hors
+        // de la projection de 0x1000 octets : SIGSEGV ou corruption.
+        let m = load(&path, false).unwrap();
+        assert_ne!(m.base, 0x1_0001);
+        assert_eq!(unsafe { ((m.base + 0x3c) as *const u32).read() }, 0x2000);
+        remove_module(m.base);
+        libc_munmap(m.base, m.size);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Section dont les caractéristiques n'accordent aucun droit et qui
+    /// porte la table des imports : le chargement et la relecture des noms
+    /// de DLL importées ne font pas planter le runtime.
+    #[test]
+    fn section_sans_droits_reste_lisible_par_le_runtime() {
+        let mut f = vec![0u8; 0x600];
+        f[0..2].copy_from_slice(b"MZ");
+        put32(&mut f, 0x3c, 0x40);
+        f[0x40..0x44].copy_from_slice(b"PE\0\0");
+        let coff = 0x44;
+        f[coff..coff + 2].copy_from_slice(&0x8664u16.to_le_bytes());
+        f[coff + 2..coff + 4].copy_from_slice(&1u16.to_le_bytes());
+        f[coff + 16..coff + 18].copy_from_slice(&0xf0u16.to_le_bytes());
+        f[coff + 18..coff + 20].copy_from_slice(&0x2022u16.to_le_bytes());
+        let opt = coff + 20;
+        f[opt..opt + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+        put32(&mut f, opt + 32, 0x1000);
+        put32(&mut f, opt + 36, 0x200);
+        put32(&mut f, opt + 56, 0x2000);
+        put32(&mut f, opt + 60, 0x200);
+        f[opt + 68..opt + 70].copy_from_slice(&3u16.to_le_bytes());
+        put32(&mut f, opt + 108, 16);
+        // Imports en 0x1000 : KERNEL32.dll!GetTickCount.
+        put32(&mut f, opt + 112 + DIR_IMPORT * 8, 0x1000);
+        put32(&mut f, opt + 116 + DIR_IMPORT * 8, 40);
+        let sec = opt + 0xf0;
+        f[sec..sec + 6].copy_from_slice(b".idata");
+        put32(&mut f, sec + 8, 0x200);
+        put32(&mut f, sec + 12, 0x1000);
+        put32(&mut f, sec + 16, 0x200);
+        put32(&mut f, sec + 20, 0x200);
+        put32(&mut f, sec + 36, 0x0000_0040); // données, ni R ni W ni X
+        let d = 0x200;
+        put32(&mut f, d, 0x1040); // ILT
+        put32(&mut f, d + 12, 0x1080); // nom
+        put32(&mut f, d + 16, 0x1060); // IAT
+        f[d + 0x40..d + 0x48].copy_from_slice(&0x10a0u64.to_le_bytes());
+        f[d + 0x60..d + 0x68].copy_from_slice(&0x10a0u64.to_le_bytes());
+        f[d + 0x80..d + 0x8d].copy_from_slice(b"KERNEL32.dll\0");
+        f[d + 0xa2..d + 0xaf].copy_from_slice(b"GetTickCount\0");
+        let dir = std::env::temp_dir().join(format!("winlux-sans-droits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sansdroits.dll");
+        std::fs::write(&path, &f).unwrap();
+        let m = load(&path, false).unwrap();
+        assert_eq!(m.import_names(), vec!["KERNEL32.dll".to_string()]);
+        remove_module(m.base);
+        libc_munmap(m.base, m.size);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

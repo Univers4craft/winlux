@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub const NAMES: &[&str] = &[
     "cd", "chdir", "dir", "copy", "move", "del", "erase", "ren", "rename", "md", "mkdir", "rd",
     "rmdir", "type", "cls", "ver", "vol", "path", "title", "pushd", "popd", "pause", "prompt",
+    "start", "date", "time", "color", "mklink", "verify", "break", "assoc", "ftype",
 ];
 
 /// Nom de commande interne au début d'une ligne (`cd..` et `cd\` compris) ;
@@ -261,6 +262,66 @@ pub fn run(sh: &mut Shell, name: &str, rest: &str, io: &Io, out: &mut dyn Write)
             0
         }
         "path" => path(rest, io, out),
+        "start" => start(rest, io, out),
+        "date" | "time" => {
+            let value = super::vars::dynamic(&name.to_ascii_uppercase(), 0).unwrap_or_default();
+            if args.has("t") {
+                // `/t` : sans les secondes pour l'heure.
+                let shown = if name == "time" {
+                    time_short(&value)
+                } else {
+                    value
+                };
+                print(io, out, &format!("{shown}\n"));
+                0
+            } else if args.words.is_empty() {
+                let label = if name == "date" { "Date" } else { "Heure" };
+                print(io, out, &format!("{label} actuelle : {value}\n"));
+                0
+            } else {
+                write_to(
+                    io,
+                    2,
+                    out,
+                    &format!("{name} : l'horloge du système ne se règle pas depuis Winlux.\n"),
+                );
+                1
+            }
+        }
+        "color" => color(rest, io, out),
+        "mklink" => mklink(&args, io, out),
+        "verify" | "break" => {
+            match args
+                .words
+                .first()
+                .map(|w| w.to_ascii_lowercase())
+                .as_deref()
+            {
+                None if name == "verify" => print(io, out, "VERIFY est désactivé.\n"),
+                None | Some("on") | Some("off") => {}
+                Some(_) => {
+                    write_to(io, 2, out, &format!("{name} : ON ou OFF attendu.\n"));
+                    return 1;
+                }
+            }
+            0
+        }
+        "assoc" | "ftype" => {
+            // Les associations de fichiers de Winlux sont celles du bureau
+            // Linux : rien à lister ni à changer ici.
+            if let Some(w) = args.words.first() {
+                if !rest.contains('=') {
+                    write_to(
+                        io,
+                        2,
+                        out,
+                        &format!("{name} : aucune association pour {w}.\n"),
+                    );
+                    return 1;
+                }
+            }
+            0
+        }
         "prompt" => {
             // `prompt` seul : invite par défaut ; sinon le texte devient
             // %PROMPT% (#688).
@@ -938,4 +999,195 @@ fn path(rest: &str, io: &Io, out: &mut dyn Write) -> i32 {
         set_env("PATH", value);
     }
     0
+}
+
+/// `color [fond][texte]` : les 16 couleurs de la console, en séquences
+/// ANSI sur un terminal.
+fn color(rest: &str, io: &Io, out: &mut dyn Write) -> i32 {
+    let spec = rest.trim();
+    let tty = matches!(io.streams[1], Stream::Inherit) && unsafe { libc::isatty(1) } == 1;
+    if spec.is_empty() {
+        if tty {
+            print(io, out, "\x1b[0m");
+        }
+        return 0;
+    }
+    let digits: Vec<u32> = spec.chars().filter_map(|c| c.to_digit(16)).collect();
+    let (bg, fg) = match (digits.len(), spec.len()) {
+        (1, 1) => (0, digits[0]),
+        (2, 2) => (digits[0], digits[1]),
+        _ => {
+            write_to(
+                io,
+                2,
+                out,
+                "color : un ou deux chiffres hexadécimaux attendus (fond puis texte).\n",
+            );
+            return 1;
+        }
+    };
+    if bg == fg {
+        return 1;
+    }
+    // Ordre de la console : noir, bleu, vert, cyan, rouge, violet, jaune,
+    // blanc ; ANSI : noir, rouge, vert, jaune, bleu, violet, cyan, blanc.
+    const ANSI: [u32; 8] = [0, 4, 2, 6, 1, 5, 3, 7];
+    let code = |c: u32, base: u32| ANSI[(c & 7) as usize] + if c >= 8 { base + 60 } else { base };
+    if tty {
+        print(
+            io,
+            out,
+            &format!("\x1b[{};{}m\x1b[2J\x1b[H", code(fg, 30), code(bg, 40)),
+        );
+    }
+    0
+}
+
+/// `mklink [/d | /h | /j] lien cible`.
+fn mklink(args: &Args, io: &Io, out: &mut dyn Write) -> i32 {
+    let [link, target] = args.words.as_slice() else {
+        write_to(io, 2, out, "mklink : un lien et une cible attendus.\n");
+        return 1;
+    };
+    let link_host = host(link);
+    if link_host.symlink_metadata().is_ok() {
+        write_to(io, 2, out, &format!("mklink : {link} existe déjà.\n"));
+        return 1;
+    }
+    let result = if args.has("h") {
+        std::fs::hard_link(host(target), &link_host)
+    } else {
+        // La cible est gardée relative si elle l'est, comme un lien Windows.
+        let t = if target.contains(':') || target.starts_with('\\') {
+            host(target)
+        } else {
+            std::path::PathBuf::from(target.replace('\\', "/"))
+        };
+        std::os::unix::fs::symlink(t, &link_host)
+    };
+    match result {
+        Ok(()) => {
+            let kind = if args.has("h") {
+                "Lien physique"
+            } else if args.has("j") {
+                "Jonction"
+            } else {
+                "Lien symbolique"
+            };
+            print(io, out, &format!("{kind} créé : {link} -> {target}\n"));
+            0
+        }
+        Err(e) => {
+            write_to(io, 2, out, &format!("mklink : {link} : {e}\n"));
+            1
+        }
+    }
+}
+
+/// `start ["titre"] [/d dossier] [/wait] [/b] [/min|/max…] programme [args]`.
+fn start(rest: &str, io: &Io, out: &mut dyn Write) -> i32 {
+    let mut r = rest.trim_start();
+    // Le premier mot entre guillemets est le titre.
+    if let Some(after) = r.strip_prefix('"') {
+        let end = after.find('"').unwrap_or(after.len());
+        r = after.get(end + 1..).unwrap_or("").trim_start();
+    }
+    let mut wait = false;
+    let mut dir: Option<String> = None;
+    while r.starts_with('/') {
+        let end = r.find(char::is_whitespace).unwrap_or(r.len());
+        let token = &r[1..end];
+        let sw = token.to_ascii_lowercase();
+        r = r[end..].trim_start();
+        match sw.as_str() {
+            "wait" => wait = true,
+            "d" | "affinity" | "node" => {
+                let (word, after) = super::split_first_word(r);
+                if sw == "d" {
+                    dir = Some(word.trim_matches('"').to_string());
+                }
+                r = after.trim_start();
+            }
+            s if s.starts_with('d') && s.len() > 1 => {
+                dir = Some(token[1..].trim_matches('"').to_string())
+            }
+            "b" | "i" | "min" | "max" | "separate" | "shared" | "low" | "normal" | "high"
+            | "realtime" | "abovenormal" | "belownormal" | "machine" => {}
+            _ => {
+                write_to(io, 2, out, &format!("start : option inconnue : /{sw}\n"));
+                return 1;
+            }
+        }
+    }
+    let saved = std::env::current_dir().ok();
+    if let Some(d) = &dir {
+        if std::env::set_current_dir(host(d)).is_err() {
+            write_to(io, 2, out, &format!("start : dossier introuvable : {d}\n"));
+            return 1;
+        }
+    }
+    let code = start_target(r, wait, io, out);
+    if let Some(s) = saved {
+        let _ = std::env::set_current_dir(s);
+    }
+    code
+}
+
+fn start_target(line: &str, wait: bool, io: &Io, out: &mut dyn Write) -> i32 {
+    let (program, args) = if line.trim().is_empty() {
+        ("cmd.exe".to_string(), "")
+    } else {
+        super::split_first_word(line)
+    };
+    if super::resolve(&program).is_some() {
+        let running = super::start_program(&program, args, io);
+        return if wait { running.wait() } else { 0 };
+    }
+    // Document, dossier ou adresse : l'appli qui les ouvre.
+    let file = program.trim_matches('"');
+    match crate::dlls::shell32::resolve(file, args) {
+        Ok((opener, argv)) => match std::process::Command::new(&opener).args(&argv).spawn() {
+            Ok(mut child) => {
+                if wait {
+                    child.wait().ok().and_then(|s| s.code()).unwrap_or(1)
+                } else {
+                    0
+                }
+            }
+            Err(e) => {
+                write_to(io, 2, out, &format!("start : {file} : {e}\n"));
+                1
+            }
+        },
+        Err(_) => {
+            write_to(
+                io,
+                2,
+                out,
+                &format!("start : rien ne sait ouvrir {file}.\n"),
+            );
+            9009
+        }
+    }
+}
+
+/// `time /t` : heure et minutes sur deux chiffres (« 00:33 »). %TIME% garde
+/// une espace devant une heure à un chiffre (« 0:33:12,45 »), pas la forme
+/// courte (#1428).
+fn time_short(value: &str) -> String {
+    let short = value.get(..5).unwrap_or(value);
+    match short.strip_prefix(' ') {
+        Some(rest) => format!("0{rest}"),
+        None => short.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests_time_short {
+    #[test]
+    fn heure_a_un_chiffre_completee_par_un_zero() {
+        assert_eq!(super::time_short(" 0:33:12,45"), "00:33");
+        assert_eq!(super::time_short(" 9:05:00.00"), "09:05");
+        assert_eq!(super::time_short("14:07:59,99"), "14:07");
+    }
 }
