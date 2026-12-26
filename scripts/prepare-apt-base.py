@@ -58,12 +58,14 @@ DESKTOP_REQUIRED = ["apt", "dpkg", "bash", "busybox-static", "curl", "ca-certifi
     # aussi après une mise à jour (Forgejo #1414).
     "pcscd", "libccid", "winlux-kernel"] + LANGUAGE_PACKS
 
-# XFCE n'est plus dans Winlux (#799) : winlux-desktop, essentiel et protégé,
-# entre en conflit avec ses programmes, si bien qu'APT ne peut jamais les
-# installer (ni à la main, ni par une dépendance, ni par full-upgrade). Les
-# bibliothèques ne sont pas visées : une application tierce peut en avoir
-# besoin, elles ne lancent rien.
-XFCE_CONFLICTS = ["xfce4-panel", "xfce4-genmon-plugin", "xfce4-whiskermenu-plugin", "xfdesktop4",
+# XFCE n'est plus dans Winlux (#799) : winlux-desktop apporte une préférence
+# APT (priorité -1) sur ses programmes, si bien qu'APT ne peut jamais les
+# installer (ni à la main, ni par une dépendance, ni par full-upgrade). Pas de
+# Conflicts : dpkg refusait alors la mise à jour des systèmes installés avec
+# XFCE (v0.2.22 et avant, #1443), dont le programme de mise à jour installe
+# le paquet par dpkg. Les bibliothèques ne sont pas visées : une application
+# tierce peut en avoir besoin, elles ne lancent rien.
+XFCE_BLOCKED = ["xfce4-panel", "xfce4-genmon-plugin", "xfce4-whiskermenu-plugin", "xfdesktop4",
                   "xfce4-settings", "xfconf", "xfwm4", "xfce4-session", "xfce4-appfinder",
                   "xfce4-notifyd", "xfce4-power-manager", "thunar", "thunar-volman", "tumbler",
                   "mousepad", "ristretto", "exo-utils"]

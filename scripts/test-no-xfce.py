@@ -4,8 +4,9 @@
 Without arguments (CI, no root, no network):
   - the image's package lists (prepare-apt-base.py DESKTOP_REQUIRED and
     prepare-desktop-packages.py PACKAGES) name no XFCE package;
-  - winlux-desktop conflicts with every XFCE program (XFCE_CONFLICTS), so
-    APT can never install one again;
+  - winlux-desktop pins every XFCE program to priority -1 (XFCE_BLOCKED), so
+    APT can never install one again, without a Conflicts that would stop the
+    update of a system installed with XFCE (#1443);
   - the updater (winlux-update-apt.py) accepts removing XFCE packages only,
     refuses any other removal, and refuses an in-place return to a version
     that needs packages no longer installed.
@@ -30,7 +31,7 @@ XFCE = updater.XFCE_REMOVABLE
 # Processes of XFCE programs (names as /proc/<pid>/comm shows them, cut at 15).
 XFCE_PROCESSES = ("xfce4-", "xfdesktop", "xfsettingsd", "xfconfd", "thunar", "Thunar", "tumblerd",
                   "mousepad", "ristretto", "exo-open", "garcon", "wrapper-2.0")
-# Programs that left with step 6 (#799): winlux-desktop conflicts with them.
+# Programs that left with step 6 (#799): winlux-desktop blocks them in APT.
 PURGED = {"xfdesktop4", "xfce4-panel", "xfce4-genmon-plugin", "xfconf", "xfce4-settings", "thunar",
           "xfce4-whiskermenu-plugin", "mousepad", "thunar-volman", "tumbler", "ristretto"}
 
@@ -49,13 +50,22 @@ def image_lists():
     desktop = runpy.run_path(str(ROOT / "scripts/prepare-desktop-packages.py"))
     named = {name for name in [*base["DESKTOP_REQUIRED"], *base["PACKAGES"], *desktop["PACKAGES"]] if XFCE.match(name)}
     check(not named, "image: no XFCE package in the package lists", ", ".join(sorted(named)))
-    conflicts = set(base["XFCE_CONFLICTS"])
-    check(PURGED <= conflicts, "image: winlux-desktop conflicts with every purged XFCE program",
-          ", ".join(sorted(PURGED - conflicts)))
-    check(all(XFCE.match(name) or name in ("xfwm4", "xfce4-session") for name in conflicts),
-          "image: Conflicts names XFCE programs only", ", ".join(sorted(n for n in conflicts if not XFCE.match(n))))
-    stage = (ROOT / "scripts/stage-apt-root.py").read_text()
-    check('"Conflicts: " + ", ".join(base["XFCE_CONFLICTS"])' in stage, "image: the winlux-desktop control file carries the Conflicts")
+    blocked = set(base["XFCE_BLOCKED"])
+    check(PURGED <= blocked, "image: winlux-desktop blocks every purged XFCE program",
+          ", ".join(sorted(PURGED - blocked)))
+    check(all(XFCE.match(name) or name in ("xfwm4", "xfce4-session") for name in blocked),
+          "image: the pin names XFCE programs only", ", ".join(sorted(n for n in blocked if not XFCE.match(n))))
+    stage_source = (ROOT / "scripts/stage-apt-root.py").read_text()
+    stager = runpy.run_path(str(ROOT / "scripts/stage-apt-root.py"), run_name="no_xfce_test")
+    pin = stager["xfce_pin"](base["XFCE_BLOCKED"])
+    check(pin.splitlines()[1:] == ["Package: " + " ".join(base["XFCE_BLOCKED"]), "Pin: version *", "Pin-Priority: -1"],
+          "image: the APT pin refuses every version of the XFCE programs", pin)
+    check('preferences / "90winlux-no-xfce"' in stage_source and "/etc/apt/preferences.d/90winlux-no-xfce" in stage_source,
+          "image: winlux-desktop ships the pin as a conffile")
+    # dpkg refuses to install a package that Conflicts with (or Breaks) an
+    # installed one: v0.2.22 systems, with XFCE, could not update (#1443).
+    check('"Conflicts: "' not in stage_source and '"Breaks: "' not in stage_source,
+          "image: no Conflicts or Breaks on XFCE in the winlux-desktop control file")
 
 
 def updater_checks():
@@ -158,7 +168,7 @@ def guest():
                      if line.startswith("Inst ") and XFCE.match(line.split()[1])})
     check(not pulled, "apt full-upgrade: no XFCE package in the plan", " ".join(pulled) or upgrade.stderr[-300:])
     attempt = subprocess.run(["apt-get", "-s", "install", "thunar"], capture_output=True, text=True)
-    check(attempt.returncode != 0, "apt install thunar: refused (Conflicts in winlux-desktop)",
+    check(attempt.returncode != 0, "apt install thunar: refused (APT pin of winlux-desktop)",
           attempt.stdout[-300:])
 
 
