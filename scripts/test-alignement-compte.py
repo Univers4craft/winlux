@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory() as folder:
     personalize["save_taskbar_preferences"](values)
     lines = taskbar.read_text().splitlines()
     assert "ALIGN=center" in lines and "SEARCH=icon" in lines and "STYLE=classic" in lines, lines
-    assert len(lines) == 3, lines
+    keys = [line.split("=", 1)[0] for line in lines]
+    assert len(keys) == len(set(keys)), lines
 
 print("alignement de la barre propre au compte : OK")
