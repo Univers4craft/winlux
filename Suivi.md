@@ -848,6 +848,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Ajouter une page Localisation dans les Paramètres (choix langue, 8 claviers, 12 fuseaux horaires).
 - [x] Remplacer les chaînes françaises codées en dur par des appels `tr()` dans le bureau, l'explorateur et le gestionnaire de fenêtres.
 - [x] Étendre winlux-control.sh avec les actions lang-*/tz-* et 8 dispositions clavier.
+- [x] Accessibilité : l’interrupteur « Sous-titres en direct » suit Windows + Ctrl + L sans quitter la page (#907).
 - [x] Clavier, pavé tactile et souris réappliqués aussi pour un compte ouvert par « Changer d’utilisateur » (#876).
 - [x] Ajouter un compte : l’erreur nomme le champ fautif, en rouge, à place réservée ; « Bob » propose « bob » (#866).
 - [x] Supprimer un compte : boîte titrée, icône d’avertissement, « Nom complet (identifiant) », bouton « Supprimer » (#867).

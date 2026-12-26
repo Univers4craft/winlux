@@ -535,6 +535,11 @@ jobs:
         run: python3 -B scripts/test-ocr.py
 
       - name: Vérifier la dictée vocale et les sous-titres en direct (Windows + H, Windows + Ctrl + L)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-speech|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-speech.py
+      - name: Vérifier que l’interrupteur des sous-titres suit Windows + Ctrl + L (#907)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-captions-switch-live|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-captions-switch-live.py
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-speech|') || contains(env.CI_TESTS, '|test-speech-contrast|')
         run: |
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-speech.py

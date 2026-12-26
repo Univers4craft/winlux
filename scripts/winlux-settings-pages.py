@@ -1349,6 +1349,19 @@ def speech_tool():
     return ["/usr/bin/python3", str(script)] if script.is_file() else None
 
 
+def captions_running():
+    """Bande des sous-titres ouverte pour ce compte : même fichier d'état que
+    winlux-speech (runtime_dir, speech-captions.pid), sans lancer l'outil (#907)."""
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    folder = Path(base) / "winlux" if base and os.access(base, os.W_OK) else Path.home() / ".cache/winlux"
+    try:
+        pid = int((folder / "speech-captions.pid").read_text().strip())
+        os.kill(pid, 0)
+        return b"speech" in Path(f"/proc/{pid}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return False
+
+
 def ocr_tool():
     if have("winlux-ocr"): return ["winlux-ocr"]
     script = Path(__file__).resolve().with_name("winlux-ocr.py")
@@ -3143,9 +3156,11 @@ class ExtraPages:
             self.actions(box, [(_t("Essayer la dictée"), lambda: self.spawn(tool + ["dictate"]), installed)])
         if output:
             box = self.card()
-            self.switch(box, _t("Sous-titres en direct"), state.get("captions") == "on",
-                        lambda on: self.spawn(tool + ["captions", "start" if on else "stop"]),
-                        _t("Windows + Ctrl + L : une bande affiche le texte de ce qui sort des haut-parleurs."))
+            self._captions_syncing = False
+            captions = self.switch(box, _t("Sous-titres en direct"), state.get("captions") == "on",
+                                   lambda on: self._captions_syncing or self.spawn(tool + ["captions", "start" if on else "stop"]),
+                                   _t("Windows + Ctrl + L : une bande affiche le texte de ce qui sort des haut-parleurs."))
+            self.watch_captions(captions)
             self.combo(box, _t("Langue des sous-titres"), languages, state.get("captions_language", "auto"),
                        lambda value: self.tool(tool + ["set", "captions_language", value], refresh=False))
             self.combo(box, _t("Position"), [("bottom", _t("En bas de l’écran")), ("top", _t("En haut de l’écran"))],
@@ -3155,6 +3170,24 @@ class ExtraPages:
                 self.combo(box, _t("Son sous-titré"), [("output", _t("Son du PC")), ("both", _t("Son du PC et micro"))],
                            state.get("captions_source", "output"),
                            lambda value: self.tool(tool + ["set", "captions_source", value], refresh=False))
+
+    CAPTIONS_WATCH_MS = 1500
+
+    def watch_captions(self, widget):
+        """Windows + Ctrl + L ouvre ou ferme la bande pendant que la page est
+        affichée : l'interrupteur suit, sans relancer l'outil (#907)."""
+        alive = {"on": True}
+        widget.connect("destroy", lambda *_: alive.update(on=False))
+
+        def check():
+            if not alive["on"]: return False
+            running = captions_running()
+            if widget.get_active() != running:
+                self._captions_syncing = True
+                try: widget.set_active(running)
+                finally: self._captions_syncing = False
+            return True
+        GLib.timeout_add(self.CAPTIONS_WATCH_MS, check)
 
     def set_contrast(self, index):
         a11y_write(contrast=index)
