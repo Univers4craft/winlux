@@ -558,6 +558,28 @@ namespace System.Reflection
         public string CultureName { get { return _culture; } set { _culture = value; _fullName = null; } }
         public string CodeBase { get { return _codeBase; } set { _codeBase = value; } }
 
+        // Learn « GetPublicKeyToken » : les huit octets du jeton, lus dans le
+        // nom complet ; null quand l'assemblage n'est pas signé.
+        private byte[] _jeton;
+
+        public byte[] GetPublicKeyToken()
+        {
+            if (_jeton != null) return _jeton;
+            string n = FullName ?? "";
+            int i = n.IndexOf("PublicKeyToken=", StringComparison.OrdinalIgnoreCase);
+            if (i < 0) return null;
+            string h = n.Substring(i + 15);
+            int fin = h.IndexOf(',');
+            if (fin >= 0) h = h.Substring(0, fin);
+            h = h.Trim();
+            if (h.Length != 16) return h.Equals("null", StringComparison.OrdinalIgnoreCase) ? new byte[0] : null;
+            byte[] r = new byte[8];
+            for (int k = 0; k < 8; k++) r[k] = Convert.ToByte(h.Substring(2 * k, 2), 16);
+            return r;
+        }
+
+        public void SetPublicKeyToken(byte[] publicKeyToken) { _jeton = publicKeyToken; }
+
         public string FullName
         {
             get

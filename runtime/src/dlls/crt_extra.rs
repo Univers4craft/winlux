@@ -1479,6 +1479,9 @@ enum FindLayout {
     T64I32,
     /// _finddata32_t : dates et taille sur 32 bits.
     T32,
+    /// _finddata32i64_t (le _finddatai64_t du msvcrt.dll x86) : dates
+    /// 32 bits, taille 64 bits.
+    T32I64,
 }
 unsafe fn store_find(
     out: *mut u8,
@@ -1521,6 +1524,13 @@ unsafe fn store_find(
             }
             std::ptr::write_unaligned(out.add(16) as *mut u32, size.min(u32::MAX as u64) as u32);
             20
+        }
+        FindLayout::T32I64 => {
+            for (i, t) in times.iter().enumerate() {
+                std::ptr::write_unaligned(out.add(4 + 4 * i) as *mut i32, *t as i32);
+            }
+            std::ptr::write_unaligned(out.add(16) as *mut u64, size);
+            24
         }
     };
     if wide {
@@ -1629,6 +1639,54 @@ unsafe extern "win64" fn wfindfirst32(p: *const u16, out: *mut u8) -> isize {
 unsafe extern "win64" fn wfindnext32(h: isize, out: *mut u8) -> i32 {
     find_next(h, out, FindLayout::T32, true)
 }
+unsafe extern "win64" fn findfirst32i64(p: *const u8, out: *mut u8) -> isize {
+    if p.is_null() {
+        *errno() = 22;
+        return -1;
+    }
+    find_first(&crate::dlls::cstr(p), out, FindLayout::T32I64, false)
+}
+unsafe extern "win64" fn findnext32i64(h: isize, out: *mut u8) -> i32 {
+    find_next(h, out, FindLayout::T32I64, false)
+}
+unsafe extern "win64" fn wfindfirst32i64(p: *const u16, out: *mut u8) -> isize {
+    if p.is_null() {
+        *errno() = 22;
+        return -1;
+    }
+    find_first(&crate::dlls::wstr(p), out, FindLayout::T32I64, true)
+}
+unsafe extern "win64" fn wfindnext32i64(h: isize, out: *mut u8) -> i32 {
+    find_next(h, out, FindLayout::T32I64, true)
+}
+
+/// Noms sans suffixe du msvcrt.dll x86, dont `time_t` a 32 bits : `_stat`
+/// remplit un `_stat32`, `_stati64` un `_stat32i64`, `_findfirst` un
+/// `_finddata32_t` et `_findfirsti64` un `_finddata32i64_t` (en-têtes
+/// publics sys/stat.h et io.h du SDK et de MinGW-w64). Les fonctions x64
+/// du même nom écrivent les formes à dates 64 bits, plus longues : un
+/// programme 32 bits voyait sa structure débordée sur la pile (#495).
+pub(crate) fn msvcrt_x86_time32(func: &str) -> Option<(usize, &'static str)> {
+    let f: usize = match func {
+        "_stat" => stat32 as *const () as usize,
+        "_wstat" => wstat32 as *const () as usize,
+        "_fstat" => fstat32 as *const () as usize,
+        "_stati64" => stat32i64 as *const () as usize,
+        "_wstati64" => wstat32i64 as *const () as usize,
+        "_fstati64" => fstat32i64 as *const () as usize,
+        "_findfirst" => findfirst32 as *const () as usize,
+        "_wfindfirst" => wfindfirst32 as *const () as usize,
+        "_findnext" => findnext32 as *const () as usize,
+        "_wfindnext" => wfindnext32 as *const () as usize,
+        "_findfirsti64" => findfirst32i64 as *const () as usize,
+        "_wfindfirsti64" => wfindfirst32i64 as *const () as usize,
+        "_findnexti64" => findnext32i64 as *const () as usize,
+        "_wfindnexti64" => wfindnext32i64 as *const () as usize,
+        _ => return None,
+    };
+    Some((f, "ii>i"))
+}
+
 extern "win64" fn findclose(h: isize) -> i32 {
     if crate::dlls::winfile::find_close(h as usize) != 0 {
         0
