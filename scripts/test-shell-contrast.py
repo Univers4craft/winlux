@@ -75,13 +75,6 @@ def parent_case():
             # gtk.css livré : la forme de la barre, sans couleur.
             css = (shipped / "gtk-3.0/gtk.css").read_text(encoding="utf-8")
             (config / "gtk-3.0/gtk.css").write_text(css, encoding="utf-8")
-            # Barre des tâches réelle : horloge et icônes pointées vers le dépôt.
-            shutil.copytree(shipped / "xfce4", config / "xfce4")
-            for path in list((config / "xfce4").rglob("*.rc")) + list((config / "xfce4").rglob("*.xml")):
-                text = path.read_text(encoding="utf-8")
-                text = text.replace("/usr/bin/winlux-clock", f"/bin/sh {directory}/winlux-clock.sh")
-                text = re.sub(r"/usr/bin/winlux-tray \w+", "true", text)
-                path.write_text(text, encoding="utf-8")
             state = temp / case / "state/winlux"
             state.mkdir(parents=True)
             (state / "notifications.json").write_text(
@@ -286,12 +279,14 @@ def check_clock(case, problems, luminance):
     import time
     output = subprocess.run(["/bin/sh", str(directory / "winlux-clock.sh")], capture_output=True, text=True).stdout
     found = re.search(r'foreground="(#[0-9a-fA-F]{6})"', output)
-    # Fond de barre déclaré par le thème du compte (#703) ; avec Adwaita seul,
-    # la barre prend le fond du thème : seuls les pixels affichés font foi.
-    css = "".join(path.read_text(encoding="utf-8") for path in
-                  (Path(os.environ["XDG_DATA_HOME"]) / "themes").glob("*/gtk-3.0/gtk.css")
-                  if f"Winlux-{case.split('-')[0]}-" in str(path))
-    panel = re.search(r"\.xfce4-panel\s*\{[^}]*background-color:\s*(#[0-9a-fA-F]{6})", css)
+    # Fond de la barre de Winlux (#799, #1152) : sa propre palette, claire ou
+    # sombre selon le thème du compte ; avec Adwaita seul, seuls les pixels
+    # affichés font foi.
+    panel = None
+    if case.endswith("-user"):
+        taskbar = runpy.run_path(str(directory / "winlux-taskbar.py"), run_name="winlux_taskbar_contrast")
+        bar = taskbar["palette"](case.startswith("dark"), "#6a3df0")["bar"]
+        panel = re.match(r"(#[0-9a-fA-F]{6})$", bar)
     if not found:
         problems.append(f"{case} · horloge : couleur du texte introuvable")
         return

@@ -2,8 +2,8 @@
 //!
 //! Un .exe dont le manifeste demande `requireAdministrator` (installateurs,
 //! outils système) ou qu'une autre appli lance avec le verbe `runas`
-//! affiche la fenêtre « Voulez-vous autoriser cette application à apporter
-//! des modifications à votre appareil ? » (`winlux-uac`). Le mot de passe
+//! affiche la fenêtre d'autorisation administrateur de Winlux
+//! (`winlux-uac`). Le mot de passe
 //! du compte local est vérifié ; refusé, le programme ne démarre pas
 //! (code ERROR_CANCELLED, comme sous Windows).
 //!

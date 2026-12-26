@@ -30,6 +30,14 @@ namespace System
         int CompareTo(T other);
     }
 
+    // Learn « OutOfMemoryException » (#733).
+    public class OutOfMemoryException : SystemException
+    {
+        public OutOfMemoryException() : base("Insufficient memory to continue the execution of the program.") { }
+        public OutOfMemoryException(string message) : base(message) { }
+        public OutOfMemoryException(string message, Exception innerException) : base(message, innerException) { }
+    }
+
     public class NotSupportedException : SystemException
     {
         public NotSupportedException() { }
@@ -42,12 +50,25 @@ namespace System.Collections
     public interface ICollection : IEnumerable
     {
         int Count { get; }
+        // Learn, « ICollection.SyncRoot » : objet à verrouiller pour
+        // synchroniser l'accès (log4net : lock (((ICollection)liste).SyncRoot)).
+        object SyncRoot { get; }
+        bool IsSynchronized { get; }
+        void CopyTo(Array array, int index);
     }
 
     public interface IList : ICollection
     {
         object this[int index] { get; set; }
         int Add(object value);
+        bool Contains(object value);
+        int IndexOf(object value);
+        void Insert(int index, object value);
+        void Remove(object value);
+        void RemoveAt(int index);
+        void Clear();
+        bool IsReadOnly { get; }
+        bool IsFixedSize { get; }
     }
 }
 
@@ -177,6 +198,15 @@ namespace System.Collections.Generic
 
     public class List<T> : IList<T>, IReadOnlyList<T>, IList
     {
+        object ICollection.SyncRoot { get { return this; } }
+        bool ICollection.IsSynchronized { get { return false; } }
+        void ICollection.CopyTo(Array array, int index) { if (array == null) throw new ArgumentNullException("array"); foreach (object o in this) array.SetValue(o, index++); }
+        bool IList.Contains(object value) { return value is T || value == null ? Contains((T)value) : false; }
+        int IList.IndexOf(object value) { return value is T || value == null ? IndexOf((T)value) : -1; }
+        void IList.Insert(int index, object value) { Insert(index, (T)value); }
+        void IList.Remove(object value) { if (value is T || value == null) Remove((T)value); }
+        bool IList.IsReadOnly { get { return false; } }
+        bool IList.IsFixedSize { get { return false; } }
         private T[] _items;
         private int _size;
         private int _version;
@@ -281,6 +311,34 @@ namespace System.Collections.Generic
             {
                 e.Dispose();
             }
+        }
+
+        public void InsertRange(int index, IEnumerable<T> collection)
+        {
+            if (collection == null)
+                throw new ArgumentNullException("collection");
+            if ((uint)index > (uint)_size)
+                throw new ArgumentOutOfRangeException("index");
+            List<T> copie = new List<T>();
+            copie.AddRange(collection);
+            for (int i = 0; i < copie.Count; i++)
+                Insert(index + i, copie[i]);
+        }
+
+        public void RemoveRange(int index, int count)
+        {
+            if (index < 0 || count < 0)
+                throw new ArgumentOutOfRangeException(index < 0 ? "index" : "count");
+            if (_size - index < count)
+                throw new ArgumentException("Offset and length were out of bounds for the array or count is greater than the number of elements from index to the end of the source collection.");
+            if (count == 0)
+                return;
+            for (int i = index; i + count < _size; i++)
+                _items[i] = _items[i + count];
+            for (int i = _size - count; i < _size; i++)
+                _items[i] = default(T);
+            _size -= count;
+            _version++;
         }
 
         public void Insert(int index, T item)

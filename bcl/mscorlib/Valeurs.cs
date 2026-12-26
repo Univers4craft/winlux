@@ -87,6 +87,14 @@ namespace System
                 return true;
             return EqualityComparer<T>.Default.Equals(n1.GetValueOrDefault(), n2.GetValueOrDefault());
         }
+
+        public static Type GetUnderlyingType(Type nullableType)
+        {
+            if ((object)nullableType == null) throw new ArgumentNullException("nullableType");
+            if (!nullableType.IsGenericType || nullableType.IsGenericTypeDefinition) return null;
+            if (nullableType.GetGenericTypeDefinition() != typeof(Nullable<>)) return null;
+            return nullableType.GetGenericArguments()[0];
+        }
     }
 
     public class EventArgs

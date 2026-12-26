@@ -449,6 +449,17 @@ namespace System.Reflection
             get;
         }
 
+        // Learn, « Assembly.GlobalAssemblyCache » : vrai pour un assemblage
+        // chargé du cache global. Winlux n'en a pas : tout assemblage vient
+        // du dossier du programme ou de la BCL (Greenshot 1.3 le lit au
+        // démarrage).
+        public virtual bool GlobalAssemblyCache { get { return false; } }
+
+        // Learn, « Assembly.IsDynamic » : vrai pour un assemblage émis en
+        // mémoire (Reflection.Emit). Winlux ne charge que des assemblages lus
+        // sur disque (log4net le lit pour situer l'assemblage, Greenshot 1.3).
+        public virtual bool IsDynamic { get { return false; } }
+
         [MethodImpl(MethodImplOptions.InternalCall)]
         private extern string GetSimpleName();
 
@@ -546,6 +557,28 @@ namespace System.Reflection
         public Version Version { get { return _version; } set { _version = value; _fullName = null; } }
         public string CultureName { get { return _culture; } set { _culture = value; _fullName = null; } }
         public string CodeBase { get { return _codeBase; } set { _codeBase = value; } }
+
+        // Learn « GetPublicKeyToken » : les huit octets du jeton, lus dans le
+        // nom complet ; null quand l'assemblage n'est pas signé.
+        private byte[] _jeton;
+
+        public byte[] GetPublicKeyToken()
+        {
+            if (_jeton != null) return _jeton;
+            string n = FullName ?? "";
+            int i = n.IndexOf("PublicKeyToken=", StringComparison.OrdinalIgnoreCase);
+            if (i < 0) return null;
+            string h = n.Substring(i + 15);
+            int fin = h.IndexOf(',');
+            if (fin >= 0) h = h.Substring(0, fin);
+            h = h.Trim();
+            if (h.Length != 16) return h.Equals("null", StringComparison.OrdinalIgnoreCase) ? new byte[0] : null;
+            byte[] r = new byte[8];
+            for (int k = 0; k < 8; k++) r[k] = Convert.ToByte(h.Substring(2 * k, 2), 16);
+            return r;
+        }
+
+        public void SetPublicKeyToken(byte[] publicKeyToken) { _jeton = publicKeyToken; }
 
         public string FullName
         {

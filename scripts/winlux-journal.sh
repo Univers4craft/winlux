@@ -71,14 +71,18 @@ case "${1:-status}" in
         printf 'Journal efface\n'
         ;;
     export)
+        # « - » : sur la sortie standard. Par le relais root, c'est la seule
+        # destination (#239) : un chemin choisi par un compte standard était
+        # écrit en root, /etc/shadow compris.
         dest=${2:-/tmp/winlux-journal-export.log}
+        if test "$dest" = -; then dest=/dev/stdout; fi
         {
             printf '=== Journal Winlux ===\n'
             cat "$LOG_FILE" 2>/dev/null || printf '(vide)\n'
             printf '\n=== Crash Dumps ===\n'
             cat "$CRASH_FILE" 2>/dev/null || printf '(aucun)\n'
         } > "$dest"
-        printf 'Journal exporte dans %s\n' "$dest"
+        test "$dest" = /dev/stdout || printf 'Journal exporte dans %s\n' "$dest"
         ;;
     rotate)
         test -d "$JOURNAL_DIR" || { printf 'Pas de rotation necessaire\n'; exit 0; }

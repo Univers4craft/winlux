@@ -218,6 +218,9 @@ final = installer[installer.index("    def finalize_target("):installer.index(" 
 assert "unmount_verified" in final and "raise RuntimeError" in final
 verify = installer[installer.index("    def unmount_verified("):installer.index("    def finalize_target(")]
 assert "stop_processes_under" in verify and "remount,ro" in verify and "fsfreeze" in verify
+# Premier « la cible est active » réparé sans bruit : la sortie d'umount n'est
+# écrite que si toutes les tentatives échouent (#823).
+assert 'capture_output=True' in verify and "for line in filter(None, errors)" in verify
 post = installer[installer.index("    def post_install("):installer.index("    def show_done(")]
 assert 'tr("progress_done")' in post
 assert installer.count('"err_unmount":') >= 4
