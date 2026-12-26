@@ -25,6 +25,7 @@ controls/comctl.rs	NmItemActivate	a-verifier
 controls/comctl.rs	NmListView	a-verifier	
 controls/comctl.rs	TcItem	a-verifier	
 controls/comctl.rs	TvItem	a-verifier	
+controls/datetime.rs	NmDateTimeChange	a-verifier	
 controls/tests.rs	LvColumnW	interne	test unitaire
 controls/tests.rs	LvItemW	interne	test unitaire
 controls/tests.rs	TbButtonT	interne	test unitaire
