@@ -156,7 +156,8 @@ for text in ("Aucun haut-parleur, casque ni micro n’est reconnu sur ce PC. Si 
 stage_script = (HERE / "stage-desktop-components.sh").read_text()
 check('ln -sfn ../usr/lib/firmware "$stage/lib/firmware"' in stage_script, "lien /lib/firmware → /usr/lib/firmware absent")
 packages = (HERE / "prepare-desktop-packages.py").read_text()
-check('"firmware-sof-signed"' in packages and '"alsa-ucm-conf"' in packages and '"linux-firmware"' in packages,
+check('"firmware-sof-signed"' in packages and '"alsa-ucm-conf"' in packages
+      and '"linux-firmware-intel-misc"' in packages and '"linux-firmware-realtek"' in packages,
       "firmware SOF, profils UCM ou linux-firmware absents des paquets")
 build = (HERE / "build-live-iso.sh").read_text()
 check("for directory in sound drivers/soundwire" in build, "pilotes son ASoC/SoundWire absents de l'image")

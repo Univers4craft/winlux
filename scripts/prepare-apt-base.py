@@ -27,9 +27,10 @@ PACKAGES += ["rsync", "openssh-client"]
 # correctifs du processeur dès le premier démarrage (winlux-drivers boot
 # construit /boot/winlux-microcode.cpio depuis ces paquets).
 PACKAGES += ["intel-microcode", "amd64-microcode"]
-PACKAGES += ["xfonts-base", "libarchive-tools", "squashfs-tools", "libfaad2", "libmpg123-0",
-             "libqt5core5t64", "libqt5gui5t64", "libqt5widgets5t64",
-             "libqt6core6t64", "libqt6gui6", "libqt6widgets6"]
+# Qt 5 et Qt 6 ne sont plus dans l'image (#1430) : aucun outil de Winlux ne
+# s'en sert (57 Mo). Une application de la Boutique qui en a besoin les tire,
+# et les programmes Windows apportent leur propre Qt.
+PACKAGES += ["xfonts-base", "libarchive-tools", "squashfs-tools", "libfaad2", "libmpg123-0"]
 # Tools the graphical installer runs from the live session.
 PACKAGES += ["parted", "dosfstools", "e2fsprogs", "cryptsetup-bin", "ntfs-3g", "kbd",
              "console-setup", "grub2-common", "grub-pc-bin", "grub-efi-amd64-bin", "grub-efi-ia32-bin", "efibootmgr",
@@ -49,8 +50,7 @@ DESKTOP_REQUIRED = ["apt", "dpkg", "bash", "busybox-static", "curl", "ca-certifi
     "x11-utils", "x11-xserver-utils", "x11-xkb-utils", "xinput", "xserver-xorg-core",
     "xserver-xorg-input-libinput", "xterm", "fonts-dejavu-core", "util-linux",
     "network-manager", "network-manager-gnome", "udisks2", "gvfs", "libfaad2", "libmpg123-0",
-    "libqt5core5t64", "libqt5gui5t64", "libqt5widgets5t64",
-    "libqt6core6t64", "libqt6gui6", "libqt6widgets6", "libasound2t64", "alsa-utils",
+    "libasound2t64", "alsa-utils",
     "libx11-6", "libxft2", "libcairo2", "polkitd", "rsync", "openssh-client", "espeak-ng", "ffmpeg",
     # AppImage : libfuse.so.2, aussi sur les systèmes déjà installés (#395).
     "libfuse2t64",

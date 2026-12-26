@@ -258,6 +258,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Lighter image: firmware for data-centre switches, server adapters and Qualcomm ARM SoCs, Qt 5/6 and the preinstalled Disks tool removed (about 290 MB) (#1430).
 - [x] cmd: `time /t` shows a two-digit hour before 10:00 (« 00:33 », not « 0:33 ») (#1428).
 - [x] Loader: a 64-bit image whose ImageBase lies above the 128 TB user address space is relocated below it, as on Windows (#1422).
 - [x] Native session: a window manager that stops before taking the display is started again while the session waits for it (#1424).
