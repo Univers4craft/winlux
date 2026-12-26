@@ -3,9 +3,10 @@
 
 Without arguments (CI, no root, no network):
   - the image's package lists (prepare-apt-base.py DESKTOP_REQUIRED and
-    prepare-desktop-packages.py PACKAGES) name no XFCE package outside
-    STILL_SHIPPED, the list of packages that only leave with the purge
-    (step 6), which empties it; a new XFCE package fails here;
+    prepare-desktop-packages.py PACKAGES) name no XFCE package;
+  - winlux-desktop pins every XFCE program to priority -1 (XFCE_BLOCKED), so
+    APT can never install one again, without a Conflicts that would stop the
+    update of a system installed with XFCE (#1443);
   - the updater (winlux-update-apt.py) accepts removing XFCE packages only,
     refuses any other removal, and refuses an in-place return to a version
     that needs packages no longer installed.
@@ -30,9 +31,9 @@ XFCE = updater.XFCE_REMOVABLE
 # Processes of XFCE programs (names as /proc/<pid>/comm shows them, cut at 15).
 XFCE_PROCESSES = ("xfce4-", "xfdesktop", "xfsettingsd", "xfconfd", "thunar", "Thunar", "tumblerd",
                   "mousepad", "ristretto", "exo-open", "garcon", "wrapper-2.0")
-# Removed by step 6 (purge, Conflicts in winlux-desktop). Emptied then.
-STILL_SHIPPED = {"xfdesktop4", "xfce4-panel", "xfce4-genmon-plugin", "xfconf", "xfce4-settings", "thunar",
-                 "mousepad", "thunar-volman", "tumbler", "ristretto"}
+# Programs that left with step 6 (#799): winlux-desktop blocks them in APT.
+PURGED = {"xfdesktop4", "xfce4-panel", "xfce4-genmon-plugin", "xfconf", "xfce4-settings", "thunar",
+          "xfce4-whiskermenu-plugin", "mousepad", "thunar-volman", "tumbler", "ristretto"}
 
 failures = []
 
@@ -48,12 +49,23 @@ def image_lists():
     base = runpy.run_path(str(ROOT / "scripts/prepare-apt-base.py"))
     desktop = runpy.run_path(str(ROOT / "scripts/prepare-desktop-packages.py"))
     named = {name for name in [*base["DESKTOP_REQUIRED"], *base["PACKAGES"], *desktop["PACKAGES"]] if XFCE.match(name)}
-    check(named <= STILL_SHIPPED, "image: no new XFCE package in the package lists",
-          ", ".join(sorted(named - STILL_SHIPPED)))
-    gone = STILL_SHIPPED - named
-    check(not gone, "image: STILL_SHIPPED lists only packages still named (remove the others from it)",
-          ", ".join(sorted(gone)))
-    print(f"     still shipped until the purge: {len(named)} ({', '.join(sorted(named))})")
+    check(not named, "image: no XFCE package in the package lists", ", ".join(sorted(named)))
+    blocked = set(base["XFCE_BLOCKED"])
+    check(PURGED <= blocked, "image: winlux-desktop blocks every purged XFCE program",
+          ", ".join(sorted(PURGED - blocked)))
+    check(all(XFCE.match(name) or name in ("xfwm4", "xfce4-session") for name in blocked),
+          "image: the pin names XFCE programs only", ", ".join(sorted(n for n in blocked if not XFCE.match(n))))
+    stage_source = (ROOT / "scripts/stage-apt-root.py").read_text()
+    stager = runpy.run_path(str(ROOT / "scripts/stage-apt-root.py"), run_name="no_xfce_test")
+    pin = stager["xfce_pin"](base["XFCE_BLOCKED"])
+    check(pin.splitlines()[1:] == ["Package: " + " ".join(base["XFCE_BLOCKED"]), "Pin: version *", "Pin-Priority: -1"],
+          "image: the APT pin refuses every version of the XFCE programs", pin)
+    check('preferences / "90winlux-no-xfce"' in stage_source and "/etc/apt/preferences.d/90winlux-no-xfce" in stage_source,
+          "image: winlux-desktop ships the pin as a conffile")
+    # dpkg refuses to install a package that Conflicts with (or Breaks) an
+    # installed one: v0.2.22 systems, with XFCE, could not update (#1443).
+    check('"Conflicts: "' not in stage_source and '"Breaks: "' not in stage_source,
+          "image: no Conflicts or Breaks on XFCE in the winlux-desktop control file")
 
 
 def updater_checks():
@@ -117,6 +129,44 @@ def updater_checks():
         updater.subprocess.check_output = real
 
 
+def purge_leftovers():
+    """XFCE programs left by the update of a system installed with XFCE (#1443):
+    purged by /usr/share/winlux/purge-xfce, only when APT removes XFCE alone."""
+    script = ROOT / "scripts/winlux-purge-xfce.sh"
+    stager = runpy.run_path(str(ROOT / "scripts/stage-apt-root.py"), run_name="no_xfce_test")
+    base = runpy.run_path(str(ROOT / "scripts/prepare-apt-base.py"))
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        pin = tmp / "pin"
+        pin.write_text(stager["xfce_pin"](base["XFCE_BLOCKED"]))
+        (tmp / "bin").mkdir()
+        (tmp / "bin/dpkg-query").write_text('#!/bin/sh\nprintf "%s" "$FAKE_DPKG"\n')
+        (tmp / "bin/apt-get").write_text('#!/bin/sh\necho "$*" >> "$FAKE_LOG"\n'
+                                         'case "$*" in -s*) printf "%s" "$FAKE_PLAN" ;; esac\n')
+        for tool in ("dpkg-query", "apt-get"):
+            (tmp / "bin" / tool).chmod(0o755)
+        cases = (
+            ("nothing installed", "", "", False),
+            ("XFCE alone", "thunar installed\nxfce4-panel installed\nmousepad config-files\n",
+             "Purg thunar [4.20]\nPurg xfce4-panel [4.20]\nPurg libxfce4ui-2-0 [4.20]\n", True),
+            ("another package would go", "thunar installed\n", "Purg thunar [4.20]\nPurg gvfs [1.5]\n", False),
+        )
+        for label, dpkg, plan, purged in cases:
+            log = tmp / "log"
+            log.write_text("")
+            env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", WINLUX_XFCE_PIN=str(pin),
+                       FAKE_DPKG=dpkg, FAKE_PLAN=plan, FAKE_LOG=str(log))
+            subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True)
+            calls = log.read_text().splitlines()
+            real = [call for call in calls if call.startswith("purge -y")]
+            check(bool(real) == purged and (not purged or real == ["purge -y thunar xfce4-panel"]),
+                  f"leftover XFCE purge: {label}", calls)
+    init = (ROOT / "scripts/build-live-iso.sh").read_text()
+    components = (ROOT / "scripts/stage-desktop-components.sh").read_text()
+    check("$low /usr/share/winlux/purge-xfce" in init and '"$stage/usr/share/winlux/purge-xfce"' in components,
+          "leftover XFCE purge: shipped in winlux-desktop and started by the init")
+
+
 def staged(root):
     status = Path(root, "var/lib/dpkg/status")
     package, installed = None, []
@@ -156,7 +206,7 @@ def guest():
                      if line.startswith("Inst ") and XFCE.match(line.split()[1])})
     check(not pulled, "apt full-upgrade: no XFCE package in the plan", " ".join(pulled) or upgrade.stderr[-300:])
     attempt = subprocess.run(["apt-get", "-s", "install", "thunar"], capture_output=True, text=True)
-    check(attempt.returncode != 0, "apt install thunar: refused (Conflicts in winlux-desktop)",
+    check(attempt.returncode != 0, "apt install thunar: refused (APT pin of winlux-desktop)",
           attempt.stdout[-300:])
 
 
@@ -166,6 +216,7 @@ def main(argv):
     else:
         image_lists()
         updater_checks()
+        purge_leftovers()
         if "--stage" in argv:
             staged(argv[argv.index("--stage") + 1])
     if failures:

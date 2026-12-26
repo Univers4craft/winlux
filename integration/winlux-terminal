@@ -24,6 +24,12 @@ fi
 # xterm ne collait que la sélection PRIMARY (clic du milieu). Ctrl+Maj+C
 # copie la sélection.
 paste='#override \n Shift Ctrl <Key>V: insert-selection(CLIPBOARD) \n Shift Ctrl <Key>C: copy-selection(CLIPBOARD) \n Shift <Key>Insert: insert-selection(CLIPBOARD) \n <Btn3Down>: insert-selection(CLIPBOARD)'
-exec "$terminal" -name winlux-terminal -title 'Terminal Winlux' -xrm 'XTerm*allowTitleOps: false' -xrm "XTerm*VT100.translations: $paste" -tn xterm-256color -fa 'DejaVu Sans Mono' -fs 11 \
+# Icône de la fenêtre et de la barre des tâches (#87) : sans iconHint, xterm
+# donne son « X » intégré (iconHint ne lit qu'un fichier XPM), et la barre des
+# tâches prend l'icône « xterm » du thème tant que la classe reste XTerm. Les
+# ressources visent donc le nom d'instance winlux-terminal, plus la classe.
+icon=${WINLUX_TERMINAL_ICON:-/usr/share/winlux/icons/winlux-terminal.xpm}
+if test -r "$icon"; then set -- -xrm "winlux-terminal*iconHint: $icon" "$@"; fi
+exec "$terminal" -name winlux-terminal -class Winlux-terminal -title 'Terminal Winlux' -xrm 'winlux-terminal*allowTitleOps: false' -xrm "winlux-terminal*VT100.translations: $paste" -tn xterm-256color -fa 'DejaVu Sans Mono' -fs 11 \
     -u8 -bg '#171325' -fg '#eeeaf8' -cr '#ba9cff' \
     -sb -rightbar -sl 5000 -geometry 100x28 "$@"

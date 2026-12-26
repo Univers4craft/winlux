@@ -1682,6 +1682,17 @@ pub const ORDINALS: &[(&str, u16, &str)] = &[
     ("d3d12", 101, "D3D12CreateDevice"),
     ("d3d12", 102, "D3D12GetDebugInterface"),
     ("d2d1", 1, "D2D1CreateFactory"),
+    // RNSVG.dll de OneDrive (#46) : numéros lus dans c/um/x64/d2d1.lib du
+    // paquet NuGet Microsoft.Windows.SDK.CPP.x64 10.0.26100.4654.
+    ("d2d1", 2, "D2D1MakeRotateMatrix"),
+    ("d2d1", 3, "D2D1MakeSkewMatrix"),
+    ("d2d1", 4, "D2D1IsMatrixInvertible"),
+    ("d2d1", 5, "D2D1InvertMatrix"),
+    ("d2d1", 7, "D2D1CreateDevice"),
+    ("d2d1", 8, "D2D1CreateDeviceContext"),
+    ("d2d1", 9, "D2D1SinCos"),
+    ("d2d1", 10, "D2D1Tan"),
+    ("d2d1", 11, "D2D1Vec3Length"),
     ("mmdevapi", 17, "ActivateAudioInterfaceAsync"),
     ("comctl32", 16, "CreateUpDownControl"),
     ("comctl32", 17, "InitCommonControls"),

@@ -664,7 +664,7 @@ def run_command(command, fds, extra, env, peer_uid, cwd="/"):
 
 # Fichiers d'état écrits pendant une action relayée et réécrits ensuite par
 # le bureau : ils sont rendus au compte (le dossier /run/winlux est collant).
-GIVE_BACK = ("updates.txt", "update-state.txt", "networks.txt", "cpu.txt", "control.txt", "action.txt", "sessions.txt",
+GIVE_BACK = ("updates.txt", "update-state.txt", "networks.txt", "cpu.txt", "action.txt", "sessions.txt",
              "update-error-phase", "browser.log", "sysupdate.txt", "remote-state.txt", "drivers.txt",
              "drivers.log")
 

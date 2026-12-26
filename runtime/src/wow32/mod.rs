@@ -43,6 +43,7 @@ mod cxx;
 mod dispcall;
 mod dpapi;
 mod fiber;
+mod jobs;
 mod kernel;
 
 /// VirtualQuery à la disposition x86 (MEMORY_BASIC_INFORMATION de 28
@@ -692,11 +693,15 @@ const REEXEC_VAR: &str = "WINLUX_WOW32_EXEC";
 /// au-dessus ; il passe alors par mmap, en dessous. Faite plus tard, le tas
 /// déjà ouvert resterait en haut. Les autres lancements (installateurs
 /// déroulés par Winlux, programmes 64 bits) gardent tout l'espace.
+// Miri n'appelle pas les constructeurs d'.init_array avec argc, argv et
+// envp : sous Miri, ce constructeur (inutile aux tests des analyseurs) est retiré.
+#[cfg(not(miri))]
 #[used]
 #[link_section = ".init_array"]
 static EARLY: extern "C" fn(i32, *const *const libc::c_char, *const *const libc::c_char) =
     early_init;
 
+#[cfg_attr(miri, allow(dead_code))]
 extern "C" fn early_init(
     argc: i32,
     argv: *const *const libc::c_char,
@@ -1071,6 +1076,29 @@ fn call_ebp_helper() -> usize {
 /// TEB 32 bits du thread courant (0 hors programme x86).
 pub(crate) fn teb32_addr() -> usize {
     TEB32_ADDR.with(Cell::get)
+}
+
+/// TEB32.ReservedForOle et le bloc qu'il désigne, rangé dans les cases
+/// par thread (après celles de la CRT) : les drapeaux de l'appartement COM
+/// y sont à +0x0C (deux pointeurs et un DWORD de 4 octets).
+const TEB32_RESERVED_FOR_OLE: usize = 0xF80;
+const SCRATCH_OLE_TLS: usize = 0x100;
+
+/// Appartement COM du thread vu par le code x86 qui lit
+/// TEB32.ReservedForOle (voir `ole32::publish_apartment`).
+pub(crate) fn set_ole_flags32(flags: u32) {
+    if !active() {
+        return;
+    }
+    let t = teb32_addr();
+    if t == 0 {
+        return;
+    }
+    let block = t + TEB32_SCRATCH + SCRATCH_OLE_TLS;
+    unsafe {
+        ((block + 0x0C) as *mut u32).write_unaligned(flags);
+        ((t + TEB32_RESERVED_FOR_OLE) as *mut u32).write_unaligned(block as u32);
+    }
 }
 
 /// Cases par thread de la CRT x86, sous 4 Go.
@@ -1664,6 +1692,14 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
         ),
         "IsWow64Process" if kernel => (kernel::is_wow64_process as *const () as usize, "ii>i"),
         "IsWow64Process2" if kernel => (kernel::is_wow64_process2 as *const () as usize, "iii>i"),
+        "SetInformationJobObject" if kernel => (
+            jobs::set_information_job_object as *const () as usize,
+            "iiii>i",
+        ),
+        "QueryInformationJobObject" if kernel => (
+            jobs::query_information_job_object as *const () as usize,
+            "iiiii>i",
+        ),
         "_except_handler3" if crt => (seh::except_handler3 as *const () as usize, "iiii>i"),
         "_except_handler4_common" if crt => (
             seh::except_handler4_common as *const () as usize,

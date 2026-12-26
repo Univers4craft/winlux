@@ -775,6 +775,16 @@ impl<'a, 'b> Vm<'a, 'b> {
     /// Exécute une instruction ; renvoie l'adresse de saut (0 : suivante).
     fn exec(&mut self, e: &[i32; 7]) -> Result<i32, Stop> {
         let p = &e[1..];
+        // Les écritures du registre (WriteRegStr…) sont gardées en attente
+        // et appliquées d'un bloc : réécrire tout registry.tsv à chaque
+        // valeur prenait plusieurs minutes pour VLC (#157). On les applique
+        // avant toute instruction qui lit le registre ou lance du code
+        // (programme, greffon, DLL), puis à la fin de l'installation.
+        if matches!(e[0], 40 | 41 | 44 | 50 | 52 | 53) {
+            if let Some(inst) = self.inst.as_deref_mut() {
+                inst.flush_registry();
+            }
+        }
         match e[0] {
             2 => return Ok(p[0]), // EW_NOP / Goto
             3 => return Err(Stop::Abort),
@@ -1320,7 +1330,6 @@ impl<'a, 'b> Vm<'a, 'b> {
                     .insert((key.to_lowercase(), name.to_lowercase()), text);
                 if let Some(inst) = self.inst.as_deref_mut() {
                     inst.reg_set(&key, &name, kind, bytes, true);
-                    inst.flush_registry();
                 }
             }
             52 => {
@@ -2228,6 +2237,31 @@ fn fs_redirection_call(call: &str) -> Option<bool> {
     }
 }
 
+/// Opérations de System::Int64Op (comparaisons et opérateurs logiques
+/// rendent 1 ou 0 ; division par zéro : 0).
+fn int64_op(a: i64, op: &str, b: i64) -> i64 {
+    match op {
+        "+" => a.wrapping_add(b),
+        "-" => a.wrapping_sub(b),
+        "*" => a.wrapping_mul(b),
+        "/" => a.checked_div(b).unwrap_or(0),
+        "%" => a.checked_rem(b).unwrap_or(0),
+        "<<" => a.wrapping_shl(b as u32),
+        ">>" => a.wrapping_shr(b as u32),
+        ">>>" => ((a as u64).wrapping_shr(b as u32)) as i64,
+        "&" => a & b,
+        "|" => a | b,
+        "^" => a ^ b,
+        "~" => !a,
+        "!" => i64::from(a == 0),
+        "&&" => i64::from(a != 0 && b != 0),
+        "||" => i64::from(a != 0 || b != 0),
+        "<" => i64::from(a < b),
+        ">" => i64::from(a > b),
+        "=" => i64::from(a == b),
+        _ => 0,
+    }
+}
 /// Noms trouvés par FindFirstFile pour un motif Windows (« C:\dir\* »,
 /// « C:\dir\*.dll », ou un chemin exact) : « . » et « .. » d'abord quand
 /// le motif les accepte et que le dossier n'est pas une racine, puis les
@@ -2645,6 +2679,19 @@ fn plugin_call_with(
             push.push("603".into()); // processus absent
         }
         ("nsprocess", "_unload") => {}
+        // Greffon UAC (UAC_RunElevated : « UAC::_ 0 ») : Winlux installe
+        // pour l'utilisateur courant, sans élévation. On répond « déjà
+        // administrateur » : $0 = 0 (pas d'erreur), $1 = 0 (pas d'instance
+        // élevée lancée, on continue ici), $2 et $3 = 1 (droits suffisants).
+        // Sans réponse, FileZilla affichait « Could not elevate process »
+        // (#158). Les autres opérations restent inconnues.
+        ("uac", "_") if stack.last().is_some_and(|op| op == "0") => {
+            take(stack, 1);
+            for (var, value) in [(0, "0"), (1, "0"), (2, "1"), (3, "1")] {
+                done.vars.push((var, value.into()));
+            }
+            done.note = Some("élévation UAC demandée : déjà suffisante sous Winlux".into());
+        }
         // System::Call : la fonction n'est pas appelée ; ses sorties sont
         // simulées (0, ou la réponse de Windows pour quelques tests
         // d'environnement, voir `system_call_results`), les entrées « s »
@@ -2739,6 +2786,20 @@ fn plugin_call_with(
                 "appel système ignoré : {}",
                 call.chars().take(80).collect::<String>()
             ));
+        }
+        // System::Int64Op a op [b] : calcul sur 64 bits, résultat sur la
+        // pile. Sans lui, ses opérandes restaient sur la pile et le
+        // parcours de dossiers de Mozilla y reprenait « / » comme chemin.
+        ("system", "int64op") => {
+            let a = hex_int(&take(stack, 1).remove(0));
+            let op = take(stack, 1).remove(0);
+            let unary = matches!(op.as_str(), "~" | "!");
+            let b = if unary {
+                0
+            } else {
+                hex_int(&take(stack, 1).remove(0))
+            };
+            push.push(int64_op(a, &op, b).to_string());
         }
         ("system", "alloc") => {
             take(stack, 1);
@@ -3051,6 +3112,25 @@ mod tests {
         assert_eq!(read_in_view(npp, &view, both), Some(32));
     }
 
+    /// Int64Op retire ses opérandes et pose le résultat (FileFunc.nsh,
+    /// x64.nsh, calcul de taille de Mozilla).
+    #[test]
+    fn int64op_calcule_et_vide_la_pile() {
+        let op = |args: &[&str]| {
+            let mut stack: Vec<String> = std::iter::once("bas")
+                .chain(args.iter().rev().copied())
+                .map(String::from)
+                .collect();
+            plugin_call("System.dll", "Int64Op", &mut stack, "fr", false).unwrap();
+            stack
+        };
+        assert_eq!(op(&["5000000000", "/", "1024"]), vec!["bas", "4882812"]);
+        assert_eq!(op(&["0x10", "|", "1"]), vec!["bas", "17"]);
+        assert_eq!(op(&["3", "<", "4"]), vec!["bas", "1"]);
+        assert_eq!(op(&["0", "!"]), vec!["bas", "1"]);
+        assert_eq!(op(&["7", "/", "0"]), vec!["bas", "0"]);
+    }
+
     /// Tests d'environnement des installateurs Mozilla (x64.nsh, SSE2) :
     /// sans réponse, Thunderbird refusait de s'installer (« nécessite
     /// Windows 10 x64 … SSE2 »).
@@ -3203,6 +3283,26 @@ mod tests {
             &win(&dest)
         ));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn greffon_uac_sans_elevation() {
+        let mut stack = vec!["avant".to_string(), "0".to_string()];
+        let done = plugin_call("UAC.dll", "_", &mut stack, "fr", false).unwrap();
+        assert_eq!(stack, vec!["avant"]);
+        assert_eq!(
+            done.vars,
+            vec![
+                (0, "0".to_string()),
+                (1, "0".to_string()),
+                (2, "1".to_string()),
+                (3, "1".to_string())
+            ]
+        );
+        // Opération inconnue : pile laissée telle quelle.
+        let mut stack = vec!["5".to_string()];
+        assert!(plugin_call("UAC.dll", "_", &mut stack, "fr", false).is_none());
+        assert_eq!(stack, vec!["5"]);
     }
 
     #[test]
