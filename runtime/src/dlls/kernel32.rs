@@ -3769,6 +3769,13 @@ unsafe fn write_volume_info_a(
     }
 }
 
+/// Volume du dossier courant (GetVolumeInformation avec une racine NULL).
+/// Winlux n'a qu'un volume par lettre : le dossier courant lui-même suffit
+/// à savoir s'il existe.
+fn volume_of_current_directory() -> std::path::PathBuf {
+    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/"))
+}
+
 pub unsafe extern "win64" fn get_volume_information_a(
     root: *const u8,
     label: *mut u8,
@@ -3779,11 +3786,13 @@ pub unsafe extern "win64" fn get_volume_information_a(
     fs: *mut u8,
     fs_size: u32,
 ) -> i32 {
-    if root.is_null() {
-        crate::process::set_last_error(87);
-        return 0;
-    }
-    let p = crate::paths::to_linux(&crate::dlls::cstr(root));
+    // NULL : racine du dossier courant, comme le documente GetVolumeInformation
+    // (l'extracteur IExpress des vcredist 2005 l'appelle ainsi).
+    let p = if root.is_null() {
+        volume_of_current_directory()
+    } else {
+        crate::paths::to_linux(&crate::dlls::cstr(root))
+    };
     if !p.exists() {
         crate::process::set_last_error(3);
         return 0;
@@ -3802,14 +3811,18 @@ pub unsafe extern "win64" fn get_volume_information_w(
     fs: *mut u16,
     fs_size: u32,
 ) -> i32 {
-    let s = match cstring_from_wide(root) {
-        Ok(s) => s,
-        Err(e) => {
-            crate::process::set_last_error(e);
-            return 0;
-        }
+    let p = if root.is_null() {
+        volume_of_current_directory()
+    } else {
+        let s = match cstring_from_wide(root) {
+            Ok(s) => s,
+            Err(e) => {
+                crate::process::set_last_error(e);
+                return 0;
+            }
+        };
+        crate::paths::to_linux(&s.to_string_lossy())
     };
-    let p = crate::paths::to_linux(&s.to_string_lossy());
     if !p.exists() {
         crate::process::set_last_error(3);
         return 0;
@@ -16570,6 +16583,46 @@ mod audit_tests {
         assert_eq!(close_handle(periodic), 1);
         assert_eq!(close_handle(h), 1);
         assert_eq!(cancel_waitable_timer(h), 0);
+    }
+
+    /// Racine NULL : volume du dossier courant (extracteur IExpress des
+    /// vcredist 2005), en A comme en W.
+    #[test]
+    fn volume_information_racine_nulle() {
+        let _teb = crate::process::test_teb();
+        let mut serial = 0u32;
+        let mut fs_a = [0u8; 32];
+        let mut fs_w = [0u16; 32];
+        unsafe {
+            assert_eq!(
+                get_volume_information_a(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    0,
+                    &mut serial,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    fs_a.as_mut_ptr(),
+                    32
+                ),
+                1
+            );
+            assert_ne!(serial, 0);
+            assert_eq!(crate::dlls::cstr(fs_a.as_ptr()), "WINLUXFS");
+            assert_eq!(
+                get_volume_information_w(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    fs_w.as_mut_ptr(),
+                    32
+                ),
+                1
+            );
+        }
     }
 
     #[test]
