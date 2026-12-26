@@ -137,7 +137,7 @@ def check():
         with tempfile.TemporaryDirectory() as root:
             os.makedirs(f"{root}/etc/sudoers.d")
             with open(f"{root}/etc/group", "w") as f:
-                f.write("root:x:0:\nsudo:x:27:damien,autre\naudio:x:29:\n")
+                f.write("root:x:0:\nsudo:x:27:damien,autre\nplugdev:x:46:\n")
             with open(f"{root}/etc/sudoers.d/damien", "w") as f:
                 f.write("damien ALL=(ALL:ALL) ALL\n")
             app.configure_user(root)
@@ -151,7 +151,7 @@ def check():
             lib.crypt.restype = ctypes.c_char_p
             expect(lib.crypt(b"racine", root_hash.encode()).decode() == root_hash, "mot de passe root différent")
             expect(files["group"]["sudo"][3].split(",") == ["autre"], f"compte resté dans sudo : {files['group']['sudo']}")
-            expect("damien" in files["group"]["audio"][3].split(","), "autres groupes perdus")
+            expect("damien" in files["group"]["plugdev"][3].split(","), "autres groupes perdus")
             expect(not os.path.exists(f"{root}/etc/sudoers.d/damien"), "règle sudo laissée au compte standard")
             expect(os.path.exists(f"{root}/etc/winlux/root-enabled"), "su sans le mot de passe root")
     except Exception as exc:  # noqa: BLE001
