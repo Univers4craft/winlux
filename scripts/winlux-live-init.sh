@@ -158,7 +158,12 @@ else
         "$B" sleep 0.5
     done
     test "$found" = 1 || fail 'live medium not found'
-    "$B" mount -t squashfs -o ro,loop /media/boot/winlux-rootfs.squashfs /lower || fail 'cannot mount live root'
+    # threads=multi (#1199): the kernel's squashfs decompresses one block at a
+    # time by default, so Xorg, the services and the session waited on each
+    # other's reads. A kernel without the option refuses it: mount again
+    # without it.
+    "$B" mount -t squashfs -o ro,loop,threads=multi /media/boot/winlux-rootfs.squashfs /lower 2>/dev/null ||
+        "$B" mount -t squashfs -o ro,loop /media/boot/winlux-rootfs.squashfs /lower || fail 'cannot mount live root'
     "$B" mount -t tmpfs -o mode=0755 tmpfs /cow || fail 'cannot create writable layer'
     "$B" mkdir -p /cow/upper /cow/work
     "$B" mount -t overlay overlay -o lowerdir=/lower,upperdir=/cow/upper,workdir=/cow/work /newroot || fail 'cannot create live overlay'
