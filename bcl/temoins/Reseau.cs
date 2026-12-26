@@ -51,6 +51,10 @@ static class Reseau
             || u.PathAndQuery != "/paint/net.json?v=5") return 1;
         if (new Uri("http://exemple.test/").Port != 80) return 1;
         try { new Uri("pas une adresse"); return 1; } catch (UriFormatException) { }
+        // Formes sans autorité et chemins Windows (#883).
+        if (new Uri("about:blank").AbsoluteUri != "about:blank" || new Uri("mailto:a@b.test").Scheme != "mailto") return 1;
+        Uri f = new Uri(@"C:\Dossier\page un.html");
+        if (!f.IsFile || f.AbsoluteUri != "file:///C:/Dossier/page%20un.html" || f.LocalPath != @"C:\Dossier\page un.html") return 1;
 
         // 2. Create rend une HttpWebRequest pour http, refuse un schéma inconnu.
         if (!(WebRequest.Create("http://exemple.test/a") is HttpWebRequest)) return 2;
