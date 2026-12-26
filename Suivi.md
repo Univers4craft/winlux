@@ -260,6 +260,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Settings, Add an account: the administrator checkbox no longer hides the dialog's check callback (#1451).
 - [x] Comptes : changer son propre mot de passe demande le mot de passe actuel, vérifié par le relais root (op `own-password`), et plus celui d'un administrateur : un compte standard peut le faire seul, et le délai de grâce de l'élévation ne permet plus de remplacer le mot de passe d'une session laissée ouverte (#763).
 - [x] Modal dialogs without a display wait up to 5 s for the thread's timers before being cancelled (#1436).
 - [x] Update: systems installed with XFCE (v0.2.22) can update again; winlux-desktop keeps XFCE out of APT with a pin (priority -1) instead of a Conflicts that dpkg refused, and the XFCE programs left after that update are purged in the background at boot (#1443, #1445).
