@@ -161,7 +161,31 @@ for lang in ("fr", "en", "es", "de"):
     parts = [p.strip() for p in (out[-1] if out else "").split("|")]
     check(len(parts) == 3 and all(parts), f"menu vide en {lang} : {parts} {result.stderr.strip()[-300:]}")
 
+# Recherche par le contenu des pages (#1447) : « barre des tâches », « mot de
+# passe » ou « veille » ne sont le titre d'aucune page ; une recherche sans
+# réponse le dit au lieu de laisser la liste vide.
+main = runpy.run_path(str(HERE / "winlux-settings.py"), run_name="search_test")
+fold, page_matches, all_pages = main["fold"], main["page_matches"], main["PAGES"]
+
+
+def found(text):
+    query = fold(text.strip())
+    return {page for page in range(len(all_pages)) if page_matches(page, query)}
+
+
+for text, page in (("barre des taches", 21), ("Taskbar", 21), ("menu démarrer", 21), ("mode sombre", 21),
+                   ("mot de passe", 33), ("PIN", 33), ("veille", 23), ("luminosité", 8), ("volume", 16),
+                   ("fuseau horaire", 14), ("wifi", 35), ("verrouillage", 18), ("pilotes", 34),
+                   ("réinitialiser", 31), ("désinstaller", 39)):
+    check(page in found(text), f"recherche « {text} » : {all_pages[page]!r} attendu, {sorted(found(text))}")
+check(8 in found("Écran"), "le titre d'une page la trouve toujours")
+check(not found("zzzz introuvable"), "rien ne répond à une recherche absurde")
+listed = {page for _, members in main["CATEGORIES"] for page in members}
+check(set(main["SEARCH_TERMS"]) <= listed, f"mots-clés sur des pages absentes du menu : {sorted(set(main['SEARCH_TERMS']) - listed)}")
+source = (HERE / "winlux-settings.py").read_text(encoding="utf-8")
+check("set_placeholder" in source and "'Aucun réglage trouvé'" in source, "recherche sans réponse : message traduit")
+
 if failures:
     print("ÉCHEC :\n  " + "\n  ".join(failures), file=sys.stderr)
     sys.exit(1)
-print("OK : Réseau, Comptes et Personnalisation refaits (#898)")
+print("OK : Réseau, Comptes et Personnalisation refaits (#898), recherche par contenu (#1447)")

@@ -261,6 +261,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] Modal dialogs without a display wait up to 5 s for the thread's timers before being cancelled (#1436).
+- [x] Settings: the search also finds pages by what they hold (« barre des tâches », « mot de passe », « veille »…, in French and English) and says « Aucun réglage trouvé » instead of a blank list (#1447).
 - [x] Update: systems installed with XFCE (v0.2.22) can update again; winlux-desktop keeps XFCE out of APT with a pin (priority -1) instead of a Conflicts that dpkg refused (#1443).
 - [x] DirectWrite: a font made from a Windows family name (Segoe UI…) keeps that name in ConvertFontToLOGFONT, as in the system collection (#1435).
 - [x] **x86 IDWriteGdiInterop (#564)**: 32-bit programs can call `IDWriteFactory::GetGdiInterop` (LOGFONTW ↔ font and face, font face from an HDC). This is the Qt 5 front end of Hedgewars. `dwrite32.c` gains a step 5 with guards after each LOGFONTW.
