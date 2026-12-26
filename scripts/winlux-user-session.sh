@@ -14,7 +14,7 @@
 # barre des tâches et son bureau. Ce qui touche au système passe par le
 # relais root (winlux-control → winlux-root).
 set -eu
-export PATH="/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin:$PATH:/usr/games:/usr/local/games"
+export PATH="/usr/lib/winlux/xdg:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin:$PATH:/usr/games:/usr/local/games"
 uid=$(id -u)
 # Demande de relevé d'état (#3126), propre au compte : /run/winlux est
 # collant, seul ce compte peut écrire dans control-<uid> (créé par

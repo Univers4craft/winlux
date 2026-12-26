@@ -1561,6 +1561,8 @@ Journal : /run/winlux/xorg-secours" ;;
         xorg_recover
     fi
     export DISPLAY=:0 XDG_CURRENT_DESKTOP=Winlux XDG_SESSION_DESKTOP=winlux QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-gtk3}"
+    # Type des documents pour xdg-open (winlux-mimetype, #1439).
+    export PATH="/usr/lib/winlux/xdg:$PATH"
     export XDG_CONFIG_DIRS=/etc/xdg
     export XDG_DATA_DIRS="$HOME/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share:/usr/share"
     export WINLUX_NATIVE_SHELL=1

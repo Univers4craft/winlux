@@ -165,6 +165,11 @@ chmod 644 "$stage/usr/lib/python3/dist-packages/winlux_crashhook.py" "$stage/usr
 # calcul en Python, installé ici.
 mkdir -p "$stage/usr/lib/winlux"
 cp --remove-destination "$project/scripts/winlux-tray.py" "$stage/usr/lib/winlux/winlux-tray"
+# Type des documents pour xdg-open dans la session Winlux (#1439) : le
+# dossier est en tête du PATH de la session.
+mkdir -p "$stage/usr/lib/winlux/xdg"
+cp --remove-destination "$project/scripts/winlux-mimetype.sh" "$stage/usr/lib/winlux/xdg/mimetype"
+chmod 755 "$stage/usr/lib/winlux/xdg/mimetype"
 chmod 755 "$stage/usr/lib/winlux/winlux-tray"
 # Démons Python lancés depuis leur bytecode en cache (#3107).
 cp --remove-destination "$project/scripts/winlux-python.py" "$stage/usr/lib/winlux/winlux-python"
