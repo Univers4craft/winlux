@@ -17,6 +17,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 
@@ -145,6 +146,7 @@ _TR = {
     "Écran principal": ("Main display", "Pantalla principal", "Hauptanzeige"),
     "écran intégré": ("built-in display", "pantalla integrada", "integrierte Anzeige"),
     "Définition de l’écran": ("Display resolution", "Resolución de pantalla", "Bildschirmauflösung"),
+    "Mise à l’échelle et disposition": ("Scale & layout", "Escala y diseño", "Skalierung und Anordnung"),
     "Fréquence d’actualisation": ("Refresh rate", "Frecuencia de actualización", "Bildwiederholfrequenz"),
     "Plus elle est élevée, plus les mouvements sont fluides (jeux, défilement).": ("The higher it is, the smoother motion looks (games, scrolling).", "Cuanto más alta, más fluidos son los movimientos (juegos, desplazamiento).", "Je höher, desto flüssiger wirken Bewegungen (Spiele, Bildlauf)."),
     "La nouvelle échelle s’applique complètement à la prochaine ouverture de session.": ("The new scale fully applies at the next sign-in.", "La nueva escala se aplica por completo en el próximo inicio de sesión.", "Die neue Skalierung gilt vollständig ab der nächsten Anmeldung."),
@@ -191,6 +193,9 @@ _TR = {
     'Ajouter un autre utilisateur à ce PC': ('Add someone else to this PC', 'Agregar otro usuario a este equipo', 'Andere Person zu diesem PC hinzufügen'),
     'Changer le mot de passe': ('Change password', 'Cambiar la contraseña', 'Kennwort ändern'),
     'Changer le type de compte': ('Change account type', 'Cambiar el tipo de cuenta', 'Kontotyp ändern'),
+    'Type de compte': ('Account type', 'Tipo de cuenta', 'Kontotyp'),
+    'Utilisateur standard': ('Standard User', 'Usuario estándar', 'Standardbenutzer'),
+    'OK': ('OK', 'Aceptar', 'OK'),
     'Nom du compte': ('User name', 'Nombre de usuario', 'Benutzername'),
     'Nom complet (facultatif)': ('Full name (optional)', 'Nombre completo (opcional)', 'Vollständiger Name (optional)'),
     'Confirmer le mot de passe': ('Confirm password', 'Confirmar la contraseña', 'Kennwort bestätigen'),
@@ -200,9 +205,16 @@ _TR = {
     'Lettres minuscules, chiffres, - et _ (32 au plus), en commençant par une lettre.': ('Lowercase letters, digits, - and _ (32 at most), starting with a letter.', 'Letras minúsculas, cifras, - y _ (32 como máximo), empezando por una letra.', 'Kleinbuchstaben, Ziffern, - und _ (höchstens 32), beginnend mit einem Buchstaben.'),
     'Les deux mots de passe sont différents.': ('The two passwords don’t match.', 'Las dos contraseñas no coinciden.', 'Die beiden Kennwörter stimmen nicht überein.'),
     'Ce nom de compte existe déjà.': ('This user name already exists.', 'Este nombre de usuario ya existe.', 'Dieser Benutzername existiert bereits.'),
+    'Nom du compte : entrez un nom.': ('Account name: enter a name.', 'Nombre de la cuenta: escriba un nombre.', 'Kontoname: Geben Sie einen Namen ein.'),
+    'Nom du compte : pas de majuscules (« {suggestion} » convient).': ('Account name: no capital letters (“{suggestion}” works).', 'Nombre de la cuenta: sin mayúsculas («{suggestion}» sirve).', 'Kontoname: keine Großbuchstaben („{suggestion}“ geht).'),
+    'Nom du compte : seulement des lettres minuscules, des chiffres, - et _ (32 au plus), en commençant par une lettre.': ('Account name: only lowercase letters, digits, - and _ (32 at most), starting with a letter.', 'Nombre de la cuenta: solo letras minúsculas, cifras, - y _ (32 como máximo), empezando por una letra.', 'Kontoname: nur Kleinbuchstaben, Ziffern, - und _ (höchstens 32), beginnend mit einem Buchstaben.'),
+    'Nom du compte : « {name} » existe déjà sur ce PC.': ('Account name: “{name}” already exists on this PC.', 'Nombre de la cuenta: «{name}» ya existe en este equipo.', 'Kontoname: „{name}“ gibt es auf diesem PC schon.'),
+    'Confirmer le mot de passe : les deux mots de passe sont différents.': ('Confirm password: the two passwords don’t match.', 'Confirmar la contraseña: las dos contraseñas no coinciden.', 'Kennwort bestätigen: Die beiden Kennwörter stimmen nicht überein.'),
     'Supprimer le compte {name} ?': ('Remove the account {name}?', '¿Quitar la cuenta {name}?', 'Konto {name} entfernen?'),
     'Effacer aussi ses fichiers (Bureau, Documents, Images…)': ('Also delete their files (Desktop, Documents, Pictures…)', 'Borrar también sus archivos (Escritorio, Documentos, Imágenes…)', 'Auch die Dateien löschen (Desktop, Dokumente, Bilder…)'),
     'Il faut garder au moins un compte administrateur.': ('At least one administrator account must remain.', 'Debe quedar al menos una cuenta de administrador.', 'Mindestens ein Administratorkonto muss bleiben.'),
+    'Supprimer le compte': ('Remove account', 'Quitar la cuenta', 'Konto entfernen'),
+    'Son bureau et ses réglages disparaissent de ce PC. Ses fichiers sont gardés, sauf si vous cochez la case ci-dessous.': ('Their desktop and settings are removed from this PC. Their files are kept unless you tick the box below.', 'Su escritorio y su configuración desaparecen de este equipo. Sus archivos se conservan, salvo si marca la casilla de abajo.', 'Desktop und Einstellungen werden von diesem PC entfernt. Die Dateien bleiben erhalten, außer Sie aktivieren das Kästchen unten.'),
     'Session ouverte': ('Signed in', 'Sesión iniciada', 'Angemeldet'),
     'Nouveau mot de passe pour {name}': ('New password for {name}', 'Nueva contraseña para {name}', 'Neues Kennwort für {name}'),
     'Annuler': ('Cancel', 'Cancelar', 'Abbrechen'),
@@ -226,9 +238,9 @@ _TR = {
     'Jeux retirés de la bibliothèque': ('Games removed from the library', 'Juegos quitados de la biblioteca', 'Aus der Bibliothek entfernte Spiele'),
     'Remettre': ('Restore', 'Restaurar', 'Wiederherstellen'),
     'Performances en jeu': ('In-game performance', 'Rendimiento en juego', 'Leistung im Spiel'),
-    'Le mode jeu, le choix de la carte graphique et l’overlay de performances s’appliquent tout seuls à chaque jeu.': ('Game mode, graphics card choice and the performance overlay apply automatically to every game.', 'El modo juego, la elección de la tarjeta gráfica y la superposición de rendimiento se aplican solos a cada juego.', 'Spielmodus, Grafikkartenwahl und Leistungs-Overlay gelten automatisch für jedes Spiel.'),
+    'Le mode jeu, le choix de la carte graphique et la superposition de performances s’appliquent tout seuls à chaque jeu.': ('Game mode, graphics card choice and the performance overlay apply automatically to every game.', 'El modo juego, la elección de la tarjeta gráfica y la superposición de rendimiento se aplican solos a cada juego.', 'Spielmodus, Grafikkartenwahl und Leistungs-Overlay gelten automatisch für jedes Spiel.'),
     'Mode jeu (Processeur)': ('Game mode (Processor)', 'Modo juego (Procesador)', 'Spielmodus (Prozessor)'),
-    'Overlay et carte graphique (Graphismes)': ('Overlay and graphics card (Graphics)', 'Superposición y tarjeta gráfica (Gráficos)', 'Overlay und Grafikkarte (Grafik)'),
+    'Superposition et carte graphique (Graphismes)': ('Overlay and graphics card (Graphics)', 'Superposición y tarjeta gráfica (Gráficos)', 'Overlay und Grafikkarte (Grafik)'),
     # Refonte des Paramètres (catégories, réglages intégrés)
     'Aucun emplacement d’export pour l’instant : branchez une clé USB ou ouvrez Documents.': ('No export location yet: plug in a USB drive or open Documents.', 'Todavía no hay ubicación de exportación: conecte una memoria USB o abra Documentos.', 'Noch kein Exportziel: Schließen Sie einen USB-Stick an oder öffnen Sie Dokumente.'),
     'Priorité du processeur': ('Processor priority', 'Prioridad del procesador', 'Prozessorpriorität'),
@@ -244,7 +256,7 @@ _TR = {
     'Adresse': ('Address', 'Dirección', 'Adresse'),
     'Affichage seul (sans souris ni clavier)': ('View only (no mouse or keyboard)', 'Solo ver (sin mouse ni teclado)', 'Nur anzeigen (ohne Maus und Tastatur)'),
     'Afficher au lancement d’un jeu': ('Show when a game starts', 'Mostrar al iniciar un juego', 'Beim Spielstart anzeigen'),
-    'Afficher l’overlay dans les jeux': ('Show the overlay in games', 'Mostrar la superposición en los juegos', 'Overlay in Spielen anzeigen'),
+    'Afficher la superposition dans les jeux': ('Show the overlay in games', 'Mostrar la superposición en los juegos', 'Overlay in Spielen anzeigen'),
     'Ajoute l’icône sur le bureau ; un clic droit sur l’icône la retire.': ('Adds the icon to the desktop; right-click the icon to remove it.', 'Agrega el icono al escritorio; haga clic derecho en el icono para quitarlo.', 'Fügt das Symbol zum Desktop hinzu; ein Rechtsklick auf das Symbol entfernt es.'),
     'Ajouter': ('Add', 'Agregar', 'Hinzufügen'),
     'Ajouter une imprimante': ('Add a printer', 'Agregar una impresora', 'Drucker hinzufügen'),
@@ -262,6 +274,10 @@ _TR = {
     'Aucune imprimante pour l’instant.': ('No printer yet.', 'Todavía no hay impresoras.', 'Noch kein Drucker.'),
     'Recherche des imprimantes…': ('Looking for printers…', 'Buscando impresoras…', 'Drucker werden gesucht…'),
     'Le service d’impression a refusé la recherche :': ('The print service refused the search:', 'El servicio de impresión rechazó la búsqueda:', 'Der Druckdienst hat die Suche abgelehnt:'),
+    'Recherche des imprimantes branchées…': ('Looking for connected printers…', 'Buscando impresoras conectadas…', 'Angeschlossene Drucker werden gesucht…'),
+    'USB': ('USB', 'USB', 'USB'),
+    'réseau': ('network', 'red', 'Netzwerk'),
+    'Aucun pilote installé ne convient à « {name} ». La page Matériel et pilotes installe les pilotes d’imprimantes.': ('No installed driver fits “{name}”. The Hardware and drivers page installs printer drivers.', 'Ningún controlador instalado sirve para «{name}». La página Hardware y controladores instala los controladores de impresora.', 'Kein installierter Treiber passt zu „{name}“. Die Seite Hardware und Treiber installiert Druckertreiber.'),
     'Aucune imprimante trouvée. Vérifiez qu’elle est allumée et branchée.': ('No printer found. Check that it is on and connected.', 'No se encontró ninguna impresora. Compruebe que esté encendida y conectada.', 'Kein Drucker gefunden. Prüfen Sie, ob er eingeschaltet und verbunden ist.'),
     'Aucune version précédente conservée.': ('No previous version kept.', 'No se conserva ninguna versión anterior.', 'Keine vorherige Version gespeichert.'),
     'Automatique (recommandé)': ('Automatic (recommended)', 'Automático (recomendado)', 'Automatisch (empfohlen)'),
@@ -335,7 +351,7 @@ _TR = {
     'Nom invalide : {name}': ('Invalid name: {name}', 'Nombre no válido: {name}', 'Ungültiger Name: {name}'),
     'Normale': ('Normal', 'Normal', 'Normal'),
     'Ouvert': ('Open', 'Abierta', 'Offen'),
-    'Overlay de performances en jeu': ('In-game performance overlay', 'Superposición de rendimiento en juego', 'Leistungs-Overlay im Spiel'),
+    'Superposition de performances en jeu': ('In-game performance overlay', 'Superposición de rendimiento en juego', 'Leistungs-Overlay im Spiel'),
     'P-cores : {p} · E-cores : {e}': ('P-cores: {p} · E-cores: {e}', 'Núcleos P: {p} · Núcleos E: {e}', 'P-Kerne: {p} · E-Kerne: {e}'),
     'Page de test': ('Test page', 'Página de prueba', 'Testseite'),
     'Paquet Linux (APT)': ('Linux package (APT)', 'Paquete de Linux (APT)', 'Linux-Paket (APT)'),
@@ -423,6 +439,7 @@ _TR = {
     # Bluetooth et appareils
     "Bluetooth": ("Bluetooth", "Bluetooth", "Bluetooth"),
     "Recherche d’appareils en cours…": ("Searching for devices…", "Buscando dispositivos…", "Geräte werden gesucht…"),
+    "Activé, nom du PC : « {name} »": ("On, this PC's name: “{name}”", "Activado, nombre del PC: «{name}»", "Ein, Name des PCs: „{name}“"),
     "Visible pour les appareils à proximité": ("Visible to nearby devices", "Visible para dispositivos cercanos", "Für Geräte in der Nähe sichtbar"),
     "Ajouter un appareil": ("Add a device", "Agregar un dispositivo", "Gerät hinzufügen"),
     "Mettez l’appareil en mode appairage, puis lancez la recherche.": ("Put the device in pairing mode, then start the search.", "Ponga el dispositivo en modo de emparejamiento y luego inicie la búsqueda.", "Versetzen Sie das Gerät in den Kopplungsmodus und starten Sie dann die Suche."),
@@ -441,10 +458,15 @@ _TR = {
     "Ordinateur": ("Computer", "Equipo", "Computer"),
     "Appareil": ("Device", "Dispositivo", "Gerät"),
     "Options Bluetooth avancées": ("More Bluetooth options", "Más opciones de Bluetooth", "Weitere Bluetooth-Optionen"),
+    "Bluetooth n’est pas disponible sur ce PC : aucun adaptateur Bluetooth n’a été trouvé.": (
+        "Bluetooth isn’t available on this PC: no Bluetooth adapter was found.",
+        "Bluetooth no está disponible en este equipo: no se encontró ningún adaptador Bluetooth.",
+        "Bluetooth ist auf diesem PC nicht verfügbar: Es wurde kein Bluetooth-Adapter gefunden."),
     "Appareils connectés à ce PC": ("Devices connected to this PC", "Dispositivos conectados a este equipo", "Mit diesem PC verbundene Geräte"),
     "Manettes de jeu": ("Game controllers", "Mandos de juego", "Gamecontroller"),
     "Webcams": ("Webcams", "Cámaras web", "Webcams"),
     "Micro par défaut": ("Default microphone", "Micrófono predeterminado", "Standardmikrofon"),
+    "Aucun micro détecté": ("No microphone detected", "No se detectó ningún micrófono", "Kein Mikrofon erkannt"),
     "Périphériques d’entrée": ("Input devices", "Dispositivos de entrada", "Eingabegeräte"),
     "Les programmes Windows (.exe) utilisent ces appareils directement.": ("Windows programs (.exe) use these devices directly.", "Los programas de Windows (.exe) usan estos dispositivos directamente.", "Windows-Programme (.exe) verwenden diese Geräte direkt."),
     # Personnalisation du bureau
@@ -483,14 +505,28 @@ _TR = {
     "Centré": ("Center", "Centrado", "Zentriert"),
     "Style": ("Style", "Estilo", "Stil"),
     "Classique, sur toute la largeur": ("Classic, full width", "Clásica, a lo ancho", "Klassisch, volle Breite"),
-    "Flottante, au centre": ("Floating, centered", "Flotante, en el centro", "Schwebend, mittig"),
-    "Flottante : la barre prend la largeur de ses boutons, au centre, coins arrondis.": ("Floating: the taskbar is as wide as its buttons, centered, with rounded corners.", "Flotante: la barra ocupa el ancho de sus botones, en el centro, con esquinas redondeadas.", "Schwebend: Die Taskleiste ist so breit wie ihre Schaltflächen, mittig, mit abgerundeten Ecken."),
+    "Flottante, au plus juste": ("Floating, fitted", "Flotante, ajustada", "Schwebend, angepasst"),
+    "Barre d’état en haut, dock en bas": ("Status bar at the top, dock at the bottom", "Barra de estado arriba, dock abajo", "Statusleiste oben, Dock unten"),
+    "En haut : l’heure, l’état et les notifications ; en bas : Démarrer, la recherche et les fenêtres.": (
+        "Top: clock, status and notifications. Bottom: Start, search and windows.",
+        "Arriba: la hora, el estado y las notificaciones; abajo: Inicio, la búsqueda y las ventanas.",
+        "Oben: Uhr, Status und Benachrichtigungen; unten: Start, Suche und Fenster."),
+    "Masquer automatiquement la barre des tâches": ("Automatically hide the taskbar", "Ocultar automáticamente la barra de tareas", "Taskleiste automatisch ausblenden"),
+    "Elle revient quand le pointeur touche le bord de l’écran.": ("It comes back when the pointer touches the screen edge.",
+        "Vuelve cuando el puntero toca el borde de la pantalla.", "Sie erscheint wieder, wenn der Zeiger den Bildschirmrand berührt."),
+    "Afficher le nom des fenêtres": ("Show window names", "Mostrar el nombre de las ventanas", "Fensternamen anzeigen"),
+    "Le titre de chaque fenêtre ouverte à côté de son icône.": ("Each open window’s title next to its icon.",
+        "El título de cada ventana abierta junto a su icono.", "Der Titel jedes offenen Fensters neben seinem Symbol."),
+    "Flottante : la barre prend la largeur de ses boutons, coins arrondis, au centre ou à gauche selon l’alignement.": ("Floating: the taskbar is as wide as its buttons, with rounded corners, centered or on the left depending on the alignment.", "Flotante: la barra ocupa el ancho de sus botones, con esquinas redondeadas, en el centro o a la izquierda según la alineación.", "Schwebend: Die Taskleiste ist so breit wie ihre Schaltflächen, mit abgerundeten Ecken, mittig oder links je nach Ausrichtung."),
     "Recherche": ("Search", "Búsqueda", "Suche"),
     "Zone de recherche": ("Search box", "Cuadro de búsqueda", "Suchfeld"),
     "Icône seule": ("Icon only", "Solo icono", "Nur Symbol"),
     "Masquée": ("Hidden", "Oculta", "Ausgeblendet"),
     "Windows + S ouvre toujours la recherche, même masquée.": ("Windows + S always opens search, even when hidden.", "Windows + S siempre abre la búsqueda, aunque esté oculta.", "Windows + S öffnet die Suche immer, auch wenn sie ausgeblendet ist."),
     "À gauche": ("Left", "A la izquierda", "Links"),
+    "À gauche de l’écran": ("Left of the screen", "Izquierda de la pantalla", "Links am Bildschirm"),
+    "À droite de l’écran": ("Right of the screen", "Derecha de la pantalla", "Rechts am Bildschirm"),
+    "Barre verticale : toujours classique. « Centré » place ses boutons au milieu de la hauteur, « À gauche » en haut.": ("Vertical taskbar: always classic. “Centered” puts its buttons in the middle of its height, “Left” at the top.", "Barra vertical: siempre clásica. «Centrada» coloca sus botones a media altura; «A la izquierda», arriba.", "Senkrechte Taskleiste: immer klassisch. „Zentriert“ setzt die Schaltflächen in die Mitte der Höhe, „Links“ nach oben."),
     "Icône du menu Démarrer": ("Start menu icon", "Icono del menú Inicio", "Startmenü-Symbol"),
     "Choisir une image…": ("Choose an image…", "Elegir una imagen…", "Bild auswählen…"),
     "Icône Winlux": ("Winlux icon", "Icono de Winlux", "Winlux-Symbol"),
@@ -547,7 +583,7 @@ _TR = {
     # Son avancé
     "Sortie": ("Output", "Salida", "Ausgabe"),
     "Matériel et pilotes": ("Hardware and drivers", "Hardware y controladores", "Hardware und Treiber"),
-    "Aucun haut-parleur, casque ni micro n’est reconnu sur ce PC. Si l’ordinateur en a, son pilote ou son firmware audio manque : la page Matériel et pilotes l’installe.": (
+    "Aucun haut-parleur, casque ni micro n’est reconnu sur ce PC. Si l’ordinateur en a, son pilote ou son micrologiciel audio manque : la page Matériel et pilotes l’installe.": (
         "No speakers, headphones or microphone are recognized on this PC. If the computer has them, its audio driver or firmware is missing: the Hardware and drivers page installs it.",
         "No se reconoce ningún altavoz, auricular ni micrófono en este PC. Si el equipo los tiene, falta su controlador o firmware de audio: la página Hardware y controladores lo instala.",
         "Auf diesem PC werden keine Lautsprecher, Kopfhörer oder Mikrofone erkannt. Wenn der Computer welche hat, fehlt der Audiotreiber oder die Firmware: Die Seite Hardware und Treiber installiert sie."),
@@ -574,7 +610,7 @@ _TR = {
     "Ouvrir l’Explorateur": ("Open File Explorer", "Abrir el Explorador", "Explorer öffnen"),
     # Localisation
     "Langue de l’interface": ("Display language", "Idioma de la interfaz", "Anzeigesprache"),
-    "S’applique aux fenêtres ouvertes ensuite.": ("Applies to windows opened afterwards.", "Se aplica a las ventanas que se abran después.", "Gilt für danach geöffnete Fenster."),
+    "La langue s’applique à tout le bureau à la prochaine ouverture de session.": ("The language applies to the whole desktop at the next sign-in.", "El idioma se aplica a todo el escritorio en el próximo inicio de sesión.", "Die Sprache gilt ab der nächsten Anmeldung für den ganzen Desktop."),
     "Disposition du clavier": ("Keyboard layout", "Distribución del teclado", "Tastaturlayout"),
     "Fuseau horaire": ("Time zone", "Zona horaria", "Zeitzone"),
     "Fuseau horaire inconnu : choisissez-le dans la liste.": ("Unknown time zone: choose it from the list.", "Zona horaria desconocida: elíjala de la lista.", "Unbekannte Zeitzone: Wählen Sie sie aus der Liste."),
@@ -588,6 +624,9 @@ _TR = {
     "Italien": ("Italian", "Italiano", "Italienisch"),
     "Portugais": ("Portuguese", "Portugués", "Portugiesisch"),
     "Belge (AZERTY)": ("Belgian (AZERTY)", "Belga (AZERTY)", "Belgisch (AZERTY)"),
+    "Suisse (QWERTZ)": ("Swiss (QWERTZ)", "Suizo (QWERTZ)", "Schweiz (QWERTZ)"),
+    "Français (Canada)": ("French (Canada)", "Francés (Canadá)", "Französisch (Kanada)"),
+    "Portugais (Brésil)": ("Portuguese (Brazil)", "Portugués (Brasil)", "Portugiesisch (Brasilien)"),
     # Accessibilité
     "Vision": ("Vision", "Visión", "Sehen"),
     "Thème de contraste": ("Contrast theme", "Tema de contraste", "Kontrastdesign"),
@@ -632,6 +671,15 @@ _TR = {
     "Les réglages s’appliquent au prochain lancement du programme.": ("Settings apply the next time the program starts.", "Los ajustes se aplican la próxima vez que se inicie el programa.", "Die Einstellungen gelten beim nächsten Programmstart."),
     # Presse-papiers
     'Historique du presse-papiers': ('Clipboard history', 'Historial del portapapeles', 'Zwischenablageverlauf'),
+    'Notifications': ('Notifications', 'Notificaciones', 'Benachrichtigungen'),
+    'Recevoir les notifications des applications': ('Get notifications from apps', 'Recibir notificaciones de las aplicaciones', 'Benachrichtigungen von Apps erhalten'),
+    'Coupées : rien ne s’affiche et rien n’est gardé dans le centre de notifications.': ('Off: nothing is shown and nothing is kept in the notification centre.', 'Desactivadas: no se muestra nada y no se guarda nada en el centro de notificaciones.', 'Aus: Es wird nichts angezeigt und nichts in der Mitteilungszentrale behalten.'),
+    'Ne pas déranger': ('Do not disturb', 'No molestar', 'Nicht stören'),
+    'Les notifications restent dans le centre, sans bulle ni son.': ('Notifications stay in the centre, with no banner or sound.', 'Las notificaciones se quedan en el centro, sin aviso ni sonido.', 'Benachrichtigungen bleiben in der Zentrale, ohne Banner und Ton.'),
+    'Notifications des applications': ('Notifications from apps', 'Notificaciones de las aplicaciones', 'Benachrichtigungen von Apps'),
+    'Les applications apparaissent ici après leur première notification.': ('Apps appear here after their first notification.', 'Las aplicaciones aparecen aquí tras su primera notificación.', 'Apps erscheinen hier nach ihrer ersten Benachrichtigung.'),
+    'Afficher les bulles': ('Show banners', 'Mostrar avisos', 'Banner anzeigen'),
+    'Jouer un son': ('Play a sound', 'Reproducir un sonido', 'Ton wiedergeben'),
     'Gardez plusieurs éléments copiés et retrouvez-les avec Windows + V.': ('Keep several copied items and find them with Windows + V.', 'Guarde varios elementos copiados y encuéntrelos con Windows + V.', 'Behalten Sie mehrere kopierte Elemente und finden Sie sie mit Windows + V.'),
     'Copier le texte d’une image': ('Copy text from an image', 'Copiar el texto de una imagen', 'Text aus einem Bild kopieren'),
     'Windows + Maj + T encadre une zone de l’écran et copie son texte ; la visionneuse d’images et le clic droit sur une image le proposent aussi.': (
@@ -743,6 +791,31 @@ _TR = {
     'Les connexions à vos comptes sont gardées dans votre dossier personnel, lisibles par vous seul.': ('The sign-ins to your accounts are kept in your home folder, readable only by you.', 'Los inicios de sesión de sus cuentas se guardan en su carpeta personal, legibles solo por usted.', 'Die Anmeldungen bei Ihren Konten werden in Ihrem persönlichen Ordner gespeichert, nur für Sie lesbar.'),
     'Boutiques de logiciels': ('Software stores', 'Tiendas de programas', 'Software-Stores'),
     'Winlux ne fournit ni n’impose aucune boutique. Celles que vous activez s’ajoutent au Store : le nécessaire est téléchargé chez l’éditeur et vérifié, puis la boutique apparaît dans le menu Démarrer. Sans connexion, elle est ajoutée au démarrage suivant.': ('Winlux neither ships nor imposes any store. The ones you turn on are added to the Store: what they need is downloaded from the publisher and checked, then the store appears in the Start menu. Without a connection, it is added at the next startup.', 'Winlux no incluye ni impone ninguna tienda. Las que active se añaden a la Tienda: lo necesario se descarga del editor y se comprueba, y la tienda aparece en el menú Inicio. Sin conexión, se añade en el siguiente arranque.', 'Winlux liefert und erzwingt keinen Store. Die von Ihnen aktivierten werden dem Store hinzugefügt: Das Nötige wird beim Herausgeber heruntergeladen und geprüft, dann erscheint der Store im Startmenü. Ohne Verbindung wird er beim nächsten Start hinzugefügt.'),
+    'Mises à jour du Store': ('Store updates', 'Actualizaciones de la Tienda', 'Store-Updates'),
+    'Le Store peut se mettre à jour depuis GitHub, dans votre compte et sans mot de passe. Chaque version est signée par Winlux et vérifiée avant d’être utilisée ; sinon, le Store livré avec le système reste utilisé.': ('The Store can update itself from GitHub, in your account and without a password. Each version is signed by Winlux and checked before it is used; otherwise the Store shipped with the system stays in use.', 'La Tienda puede actualizarse desde GitHub, en su cuenta y sin contraseña. Cada versión está firmada por Winlux y se comprueba antes de usarla; si no, se sigue usando la Tienda incluida en el sistema.', 'Der Store kann sich aus GitHub aktualisieren, in Ihrem Konto und ohne Passwort. Jede Version ist von Winlux signiert und wird vor der Verwendung geprüft; andernfalls bleibt der mit dem System gelieferte Store in Gebrauch.'),
+    'Version {n} téléchargée depuis GitHub': ('Version {n} downloaded from GitHub', 'Versión {n} descargada de GitHub', 'Version {n}, von GitHub heruntergeladen'),
+    'Version livrée avec le système': ('Version shipped with the system', 'Versión incluida en el sistema', 'Mit dem System gelieferte Version'),
+    'Version utilisée': ('Version in use', 'Versión en uso', 'Verwendete Version'),
+    'La version {n} n’a pas démarré : le Store livré est utilisé à sa place.': ('Version {n} did not start: the shipped Store is used instead.', 'La versión {n} no se inició: se usa en su lugar la Tienda incluida.', 'Version {n} ist nicht gestartet: Stattdessen wird der gelieferte Store verwendet.'),
+    'Rechercher au lancement du Store': ('Check when the Store opens', 'Buscar al abrir la Tienda', 'Beim Öffnen des Stores suchen'),
+    'Au plus une fois toutes les 6 heures. Seule la description signée est lue ; une bulle signale une nouvelle version, rien n’est installé sans votre accord.': ('At most once every 6 hours. Only the signed description is read; a notification announces a new version, nothing is installed without your consent.', 'Como máximo una vez cada 6 horas. Solo se lee la descripción firmada; una notificación anuncia una nueva versión, no se instala nada sin su permiso.', 'Höchstens alle 6 Stunden. Nur die signierte Beschreibung wird gelesen; eine Benachrichtigung meldet eine neue Version, nichts wird ohne Ihre Zustimmung installiert.'),
+    'Rechercher maintenant': ('Check now', 'Buscar ahora', 'Jetzt suchen'),
+    'Installer la mise à jour': ('Install the update', 'Instalar la actualización', 'Update installieren'),
+    'Revenir à la version précédente': ('Go back to the previous version', 'Volver a la versión anterior', 'Zur vorherigen Version zurückkehren'),
+    'Revenir à la version livrée': ('Go back to the shipped version', 'Volver a la versión incluida', 'Zur gelieferten Version zurückkehren'),
+    'Le Store est à jour.': ('The Store is up to date.', 'La Tienda está actualizada.', 'Der Store ist aktuell.'),
+    'La version {n} du Store est disponible. Cliquez sur « Installer la mise à jour » pour voir sa source et son empreinte avant de l’installer.': ('Store version {n} is available. Click “Install the update” to see its source and fingerprint before installing it.', 'La versión {n} de la Tienda está disponible. Haga clic en «Instalar la actualización» para ver su origen y su huella antes de instalarla.', 'Store-Version {n} ist verfügbar. Klicken Sie auf „Update installieren“, um Quelle und Fingerabdruck vor der Installation zu sehen.'),
+    'La version {n} du Store est installée. Elle sera utilisée à la prochaine ouverture du Store.': ('Store version {n} is installed. It will be used the next time the Store opens.', 'La versión {n} de la Tienda está instalada. Se usará la próxima vez que se abra la Tienda.', 'Store-Version {n} ist installiert. Sie wird beim nächsten Öffnen des Stores verwendet.'),
+    'C’est fait. Le changement sera visible à la prochaine ouverture du Store.': ('Done. The change will show the next time the Store opens.', 'Hecho. El cambio se verá la próxima vez que se abra la Tienda.', 'Erledigt. Die Änderung ist beim nächsten Öffnen des Stores sichtbar.'),
+    'GitHub ne répond pas ou vous n’êtes pas connecté. Le Store actuel est gardé.': ('GitHub is not responding or you are offline. The current Store is kept.', 'GitHub no responde o no tiene conexión. Se conserva la Tienda actual.', 'GitHub antwortet nicht oder Sie sind offline. Der aktuelle Store bleibt erhalten.'),
+    'La signature de la version publiée ne correspond pas à la clé de Winlux : rien n’a été installé.': ('The signature of the published version does not match the Winlux key: nothing was installed.', 'La firma de la versión publicada no coincide con la clave de Winlux: no se instaló nada.', 'Die Signatur der veröffentlichten Version passt nicht zum Winlux-Schlüssel: Es wurde nichts installiert.'),
+    'Un fichier téléchargé ne correspond pas à son empreinte SHA-256 : rien n’a été installé.': ('A downloaded file does not match its SHA-256 fingerprint: nothing was installed.', 'Un archivo descargado no coincide con su huella SHA-256: no se instaló nada.', 'Eine heruntergeladene Datei passt nicht zu ihrem SHA-256-Fingerabdruck: Es wurde nichts installiert.'),
+    'La description publiée est illisible : rien n’a été installé.': ('The published description is unreadable: nothing was installed.', 'La descripción publicada es ilegible: no se instaló nada.', 'Die veröffentlichte Beschreibung ist unlesbar: Es wurde nichts installiert.'),
+    'La version publiée est plus ancienne que celle utilisée : rien n’a été installé.': ('The published version is older than the one in use: nothing was installed.', 'La versión publicada es más antigua que la que está en uso: no se instaló nada.', 'Die veröffentlichte Version ist älter als die verwendete: Es wurde nichts installiert.'),
+    'La clé de vérification du Store manque sur ce PC : les mises à jour depuis GitHub sont impossibles.': ('The Store verification key is missing on this PC: updates from GitHub are not possible.', 'Falta en este equipo la clave de verificación de la Tienda: no es posible actualizar desde GitHub.', 'Der Prüfschlüssel des Stores fehlt auf diesem PC: Updates von GitHub sind nicht möglich.'),
+    'Aucune version précédente n’est gardée.': ('No previous version is kept.', 'No se conserva ninguna versión anterior.', 'Es wird keine vorherige Version aufbewahrt.'),
+    'Mise à jour du Store refusée': ('Store update refused', 'Actualización de la Tienda rechazada', 'Store-Update abgelehnt'),
+    'Source : {source}': ('Source: {source}', 'Origen: {source}', 'Quelle: {source}'),
     'Logiciels Windows': ('Windows software', 'Programas de Windows', 'Windows-Programme'),
     'Logiciels Linux': ('Linux software', 'Programas de Linux', 'Linux-Programme'),
     'En attente du réseau : ajoutée au prochain démarrage.': ('Waiting for the network: added at the next startup.', 'Esperando la red: se añadirá en el próximo arranque.', 'Wartet auf das Netzwerk: wird beim nächsten Start hinzugefügt.'),
@@ -775,7 +848,7 @@ _TR = {
     'Historique et restauration': ('History and restore', 'Historial y restauración', 'Verlauf und Wiederherstellung'),
     'Jamais pendant une mise à jour ni pendant une partie (mode jeu).': ('Never during an update or a game (game mode).', 'Nunca durante una actualización ni durante una partida (modo juego).', 'Nie während eines Updates oder eines Spiels (Spielmodus).'),
     'La sauvegarde la plus récente est toujours gardée.': ('The most recent backup is always kept.', 'La copia más reciente siempre se conserva.', 'Die neueste Sicherung wird immer behalten.'),
-    'Les points de restauration du système (Récupération) protègent Winlux lui-même ; la sauvegarde protège vos fichiers.': ('System restore points (Recovery) protect Winlux itself; backup protects your files.', 'Los puntos de restauración del sistema (Recuperación) protegen Winlux; la copia de seguridad protege sus archivos.', 'Systemwiederherstellungspunkte (Wiederherstellung) schützen Winlux selbst; die Sicherung schützt Ihre Dateien.'),
+    'Avant chaque mise à jour, Winlux garde un point de restauration et la version précédente : « Revenir en arrière » apparaît alors dans Système › Récupération. La sauvegarde, elle, protège vos fichiers.': ('Before each update, Winlux keeps a restore point and the previous version: “Go back” then appears in System › Recovery. Backup protects your files.', 'Antes de cada actualización, Winlux guarda un punto de restauración y la versión anterior: «Volver» aparece entonces en Sistema › Recuperación. La copia de seguridad protege sus archivos.', 'Vor jedem Update behält Winlux einen Wiederherstellungspunkt und die vorherige Version: „Zurück“ erscheint dann unter System › Wiederherstellung. Die Sicherung schützt Ihre Dateien.'),
     'Libre sur la destination : {size}': ('Free on the destination: {size}', 'Libre en el destino: {size}', 'Frei auf dem Ziel: {size}'),
     'Ne plus utiliser cette destination': ('Stop using this destination', 'Dejar de usar este destino', 'Dieses Ziel nicht mehr verwenden'),
     'Nom de compte invalide.': ('Invalid account name.', 'Nombre de cuenta no válido.', 'Ungültiger Kontoname.'),
@@ -817,7 +890,7 @@ _TR = {
     # Menu Démarrer à deux volets (#685).
     'Menu Démarrer': ('Start menu', 'Menú Inicio', 'Startmenü'),
     'Afficher le volet « Pour vous »': ('Show the “For you” pane', 'Mostrar el panel «Para ti»', 'Bereich „Für Sie“ anzeigen'),
-    'Fichiers récents, applications habituelles à cette heure et petites choses à faire, calculés sur ce PC sans rien envoyer. Coupé, le menu n’a plus qu’un volet, centré.': ('Recent files, apps you usually open at this time and small to-dos, worked out on this PC without sending anything. When off, the menu has a single centred pane.', 'Archivos recientes, aplicaciones habituales a esta hora y pequeñas tareas, calculados en este PC sin enviar nada. Desactivado, el menú tiene un solo panel centrado.', 'Zuletzt verwendete Dateien, um diese Uhrzeit übliche Apps und kleine Aufgaben, auf diesem PC berechnet, ohne etwas zu senden. Ausgeschaltet hat das Menü nur noch einen zentrierten Bereich.'),
+    'Fichiers récents, applications habituelles à cette heure et petites choses à faire, calculés sur ce PC sans rien envoyer. Coupé, le menu n’a plus qu’un volet.': ('Recent files, apps you usually open at this time and small to-dos, worked out on this PC without sending anything. When off, the menu has a single pane.', 'Archivos recientes, aplicaciones habituales a esta hora y pequeñas tareas, calculados en este PC sin enviar nada. Desactivado, el menú tiene un solo panel.', 'Zuletzt verwendete Dateien, um diese Uhrzeit übliche Apps und kleine Aufgaben, auf diesem PC berechnet, ohne etwas zu senden. Ausgeschaltet hat das Menü nur noch einen Bereich.'),
     'Effacer l’historique d’utilisation': ('Clear usage history', 'Borrar el historial de uso', 'Nutzungsverlauf löschen'),
     '« Conserver les deux » : un fichier modifié depuis la sauvegarde garde sa version actuelle, l’ancienne arrive à côté avec « (restauré …) » dans son nom.': ('“Keep both”: a file changed since the backup keeps its current version; the old one is placed next to it with “(restauré …)” in its name.', '«Conservar ambos»: un archivo modificado después de la copia conserva su versión actual; la antigua se coloca al lado con «(restauré …)» en su nombre.', '„Beide behalten“: Eine seit der Sicherung geänderte Datei behält ihre aktuelle Version; die alte wird mit „(restauré …)“ im Namen daneben abgelegt.'),
 }
@@ -831,15 +904,33 @@ def _t(text):
 HOME = Path.home()
 START_STATE = HOME / ".config/winlux/start.json"
 
+def write_private_text(path, text):
+    """Fichier né en 0600 (#3082), jamais lisible par un autre compte, puis
+    substitué d'un bloc."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out: out.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try: tmp.unlink()
+        except OSError: pass
+        raise
+
+
 
 def taskbar_preferences():
-    """STYLE (classic|floating) et SEARCH (box|icon|hidden) de la barre (#703)."""
-    values = {"STYLE": "classic", "SEARCH": "box"}
+    """STYLE (classic|floating|statusbar), SEARCH (box|icon|hidden), POSITION
+    (bottom|top|left|right, #110), AUTOHIDE et LABELS (off|on) de la barre (#703)."""
+    values = {"STYLE": "classic", "SEARCH": "box", "POSITION": "bottom", "AUTOHIDE": "off", "LABELS": "off"}
     path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
             key, _, value = line.partition("=")
-            if (key, value) in (("STYLE", "classic"), ("STYLE", "floating"), ("SEARCH", "box"), ("SEARCH", "icon"), ("SEARCH", "hidden")):
+            if (key, value) in (("STYLE", "classic"), ("STYLE", "floating"), ("STYLE", "statusbar"), ("AUTOHIDE", "off"),
+                                ("AUTOHIDE", "on"), ("LABELS", "off"), ("LABELS", "on"), ("SEARCH", "box"), ("SEARCH", "icon"), ("SEARCH", "hidden"),
+                                ("POSITION", "bottom"), ("POSITION", "top"), ("POSITION", "left"), ("POSITION", "right")):
                 values[key] = value
     except (OSError, UnicodeDecodeError):
         pass
@@ -859,9 +950,7 @@ def update_start_menu_state(**changes):
     state = start_menu_state()
     state.update(changes)
     START_STATE.parent.mkdir(parents=True, exist_ok=True)
-    temporary = START_STATE.with_suffix(".settings.tmp")
-    temporary.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-    temporary.replace(START_STATE)
+    write_private_text(START_STATE, json.dumps(state, ensure_ascii=False))
 RUN = Path(os.environ.get("WINLUX_RUN_DIR", "/run/winlux"))
 
 
@@ -880,7 +969,11 @@ def run_file(name):
     (/run/winlux/control-<uid>, /run/winlux étant collant), sinon le partagé."""
     mine = RUN / f"control-{os.getuid()}" / name
     return mine if mine.exists() else RUN / name
-CONTROL = RUN / "control.txt"
+def status_file():
+    """Relevé d'état de winlux-control (#74) : celui du compte ; root
+    (session live) garde le fichier unique."""
+    uid = os.getuid()
+    return RUN / f"control-{uid}" / "control.txt" if uid else RUN / "control.txt"
 A11Y_FILE = HOME / ".local/share/winlux/accessibility.ini"
 APPEARANCE = HOME / ".config/winlux/appearance.json"
 WALLPAPERS = Path(os.environ.get("WINLUX_WALLPAPERS", "/usr/share/winlux"))
@@ -904,6 +997,7 @@ PAGE_INSTALLED = 39
 PAGE_VPN = 40
 PAGE_HOTSPOT = 41
 PAGE_PARENTAL = 42
+PAGE_NOTIFICATIONS = 43
 PHONE_CONFIG = Path(os.environ.get("WINLUX_PHONE_CONFIG", Path.home() / ".config/winlux/phone"))
 PHONE_RUNTIME = Path(os.environ.get("WINLUX_PHONE_RUNTIME") or (Path(os.environ["XDG_RUNTIME_DIR"]) / "winlux-phone" if os.environ.get("XDG_RUNTIME_DIR") else Path.home() / ".cache/winlux/phone"))
 
@@ -913,9 +1007,13 @@ CONTRASTS = ("Aucun", "Aquatique", "Désert", "Crépuscule", "Ciel nocturne")
 # Désert est clair, les trois autres thèmes sont sombres.
 CONTRAST_GTK = (None, "HighContrastInverse", "HighContrast", "HighContrastInverse", "HighContrastInverse")
 POINTER_SIZES = (24, 32, 48, 64, 96)
-LAYOUTS = (("fr", "Français (AZERTY)"), ("be", "Belge (AZERTY)"), ("us", "Anglais (États-Unis, QWERTY)"),
+# Mêmes codes que l'installeur (KEYBOARDS de winlux-installer.py) et que
+# winlux-control keyboard-* : un clavier choisi à l'installation se retrouve
+# ici (#480). test-keyboard-layouts.py le vérifie.
+LAYOUTS = (("fr", "Français (AZERTY)"), ("be", "Belge (AZERTY)"), ("ch", "Suisse (QWERTZ)"),
+           ("ca", "Français (Canada)"), ("us", "Anglais (États-Unis, QWERTY)"),
            ("gb", "Anglais (Royaume-Uni)"), ("de", "Allemand (QWERTZ)"), ("es", "Espagnol"),
-           ("it", "Italien"), ("pt", "Portugais"))
+           ("it", "Italien"), ("pt", "Portugais"), ("br", "Portugais (Brésil)"))
 LANGUAGES = (("fr", "Français"), ("en", "English"), ("es", "Español"), ("de", "Deutsch"))
 VIEWS = ("Très grandes icônes", "Grandes icônes", "Icônes moyennes", "Petites icônes", "Liste", "Détails", "Mosaïques")
 DAYS = {"mon": "lundi", "tue": "mardi", "wed": "mercredi", "thu": "jeudi", "fri": "vendredi", "sat": "samedi", "sun": "dimanche"}
@@ -1150,15 +1248,43 @@ def have(command):
     return shutil.which(command) is not None
 
 
-# Icônes spéciales du bureau (xfdesktop) : clé, libellé, présence par défaut.
+# Icônes spéciales du bureau : clé, libellé, présence par défaut. Le bureau de
+# Winlux (#799) les lit dans ~/.config/winlux/desktop.json (« icons ») et suit
+# le fichier.
 DESKTOP_ICONS = [("trash", "Corbeille"), ("filesystem", "Ce PC (système de fichiers)"),
                  ("home", "Dossier de l’utilisateur"), ("removable", "Lecteurs amovibles et réseau")]
 DESKTOP_ICON_DEFAULTS = {"trash": True, "filesystem": False, "home": False, "removable": False}
 
 
+DESKTOP_STORE = HOME / ".config/winlux/desktop.json"
+
+
+def _desktop_store():
+    try:
+        data = json.loads(DESKTOP_STORE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def desktop_icon_shown(key):
-    value = xfconf_get("xfce4-desktop", f"/desktop-icons/file-icons/show-{key}")
-    return DESKTOP_ICON_DEFAULTS[key] if value is None else value == "true"
+    value = (_desktop_store().get("icons") or {}).get(key)
+    return DESKTOP_ICON_DEFAULTS[key] if not isinstance(value, bool) else value
+
+
+def desktop_icon_set(key, shown):
+    data = _desktop_store()
+    icons = data.get("icons") if isinstance(data.get("icons"), dict) else {}
+    icons[key] = bool(shown)
+    data["icons"] = icons
+    try:
+        DESKTOP_STORE.parent.mkdir(parents=True, exist_ok=True)
+        temporary = DESKTOP_STORE.with_name(DESKTOP_STORE.name + f".{os.getpid()}")
+        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(DESKTOP_STORE)
+        return True
+    except OSError:
+        return False
 
 
 def ambiance_tool():
@@ -1223,6 +1349,19 @@ def speech_tool():
     return ["/usr/bin/python3", str(script)] if script.is_file() else None
 
 
+def captions_running():
+    """Bande des sous-titres ouverte pour ce compte : même fichier d'état que
+    winlux-speech (runtime_dir, speech-captions.pid), sans lancer l'outil (#907)."""
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    folder = Path(base) / "winlux" if base and os.access(base, os.W_OK) else Path.home() / ".cache/winlux"
+    try:
+        pid = int((folder / "speech-captions.pid").read_text().strip())
+        os.kill(pid, 0)
+        return b"speech" in Path(f"/proc/{pid}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return False
+
+
 def ocr_tool():
     if have("winlux-ocr"): return ["winlux-ocr"]
     script = Path(__file__).resolve().with_name("winlux-ocr.py")
@@ -1244,18 +1383,17 @@ def run(args, timeout=5, env=None):
     return result if result.returncode == 0 else None
 
 
-# ── xsettings (xfsettingsd) et Openbox ──────────────────────────────────────
+# ── xsettings (winlux-xsettings) et Openbox ──────────────────────────────────────
 
-def xfconf_get(channel, prop):
-    result = run(["xfconf-query", "-c", channel, "-p", prop], timeout=2) if have("xfconf-query") else None
+def xsettings_get(prop):
+    """Réglage XSETTINGS du compte, servi par xsettingsd (winlux-xsettings)."""
+    result = run(["winlux-xsettings", "get", prop], timeout=5) if have("winlux-xsettings") else None
     return result.stdout.strip() if result else None
 
 
-def xfconf_set(channel, prop, kind, value):
-    if not have("xfconf-query"): return False
-    args = ["xfconf-query", "-c", channel, "-p", prop]
-    create = [] if run(args, timeout=2) else ["-n", "-t", kind]
-    return run(args + create + ["-s", str(value)], timeout=2) is not None
+def xsettings_set(prop, kind, value):
+    if not have("winlux-xsettings"): return False
+    return run(["winlux-xsettings", "set", prop, kind, str(value)], timeout=10) is not None
 
 
 OPENBOX_NS = "http://openbox.org/3.4/rc"
@@ -1389,6 +1527,30 @@ def device_label(device):
         if isinstance(value, str) and value.strip() and value.strip() not in ("(null)", "null"):
             return value.strip()
     return str(device.get("name") or "?")
+
+
+def distinct_labels(devices, label=None):
+    """Noms affichés d'une liste de sorties ou d'entrées : deux cartes PCI
+    s'appellent toutes deux « Audio interne » chez WirePlumber (#3484). Un nom
+    en double reçoit le nom de sa carte, puis un numéro s'il le faut."""
+    label = label or device_label
+    names = [label(d) for d in devices]
+    original = list(names)
+    for i, device in enumerate(devices):
+        if original.count(original[i]) < 2 or not names[i]:
+            continue
+        props = device.get("properties") or {}
+        for key in ("alsa.card_name", "device.product.name", "alsa.long_card_name"):
+            extra = str(props.get(key) or "").strip()
+            if extra and extra.lower() not in names[i].lower():
+                names[i] = f"{names[i]} ({extra})"
+                break
+    seen = {}
+    for i, name in enumerate(names):
+        seen[name] = seen.get(name, 0) + 1
+        if seen[name] > 1:
+            names[i] = f"{name} {seen[name]}"
+    return names
 
 
 def placeholder_device(device):
@@ -1527,6 +1689,25 @@ def screen_height():
         return 1080
 
 
+def desktop_wallpaper():
+    """Fond affiché par le bureau de Winlux : celui de wallpaper.json (commun,
+    puis premier écran), que le bureau lit (#799). Un compte neuf n'en a pas :
+    appearance.json ne nomme pas non plus le fond tant qu'on n'en a pas
+    choisi, et la page annonçait alors « Couleur unie » (#101) ; c'est alors
+    le fond par défaut du bureau."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "winlux/wallpaper.json"
+    try: stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError): stored = {}
+    outputs = stored.get("outputs") if isinstance(stored, dict) and isinstance(stored.get("outputs"), dict) else {}
+    candidates = [stored.get("default") if isinstance(stored, dict) else None] + [outputs[k] for k in sorted(outputs)]
+    for value in candidates:
+        if isinstance(value, str) and Path(value).is_file(): return value
+    share = Path(os.environ.get("WINLUX_SHARE", "/usr/share/winlux"))
+    for candidate in (share / "wallpapers/winlux-prisme-aurore.png", share / "wallpapers/winlux-prisme-nuit.png"):
+        if candidate.is_file(): return str(candidate)
+    return ""
+
+
 def wallpaper_variant(path, height=None):
     """Fond « Aurore » (#596) : définition 1440p ou 4K quand l'écran la vaut
     et qu'elle est installée, sinon le 1080p au nom court."""
@@ -1579,7 +1760,7 @@ def wallpapers():
 # ── Disponibilité : une page sans contenu possible n’apparaît pas ───────────
 
 def page_available(page, status=None):
-    status = keyvals(read(CONTROL)) if status is None else status
+    status = keyvals(read(status_file())) if status is None else status
     if page == PAGE_SOUND:
         # Serveur son en marche : la page s'affiche, même sans carte reconnue,
         # pour le dire clairement au lieu d'une « Sortie factice ».
@@ -1732,6 +1913,12 @@ def games_module():
 
 _ACCOUNTS = []
 
+def account_label(account):
+    """« Nom complet (identifiant) », ou l’identifiant seul : le même nom dans
+    la liste « Autres utilisateurs » et dans la boîte de suppression (#867)."""
+    fullname = account.get("fullname") or ""
+    return f"{fullname} ({account['name']})" if fullname and fullname != account["name"] else account["name"]
+
 
 def accounts_module():
     """winlux-accounts (installé à côté, ou scripts/ du dépôt), chargé une fois."""
@@ -1779,6 +1966,25 @@ def signin_module():
 
 
 ACCOUNT_NAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+
+
+def account_form_problem(values, existing, name_field=True):
+    """(champ, message) du premier défaut de « Ajouter un compte » /
+    « Changer le mot de passe », ou None (#866) : le message nomme le champ
+    et dit ce qui ne va pas, au lieu de répéter l’aide sous le nom."""
+    if name_field:
+        name = values.get("name", "")
+        if not name:
+            return "name", _t("Nom du compte : entrez un nom.")
+        if not ACCOUNT_NAME.match(name):
+            if name != name.lower() and ACCOUNT_NAME.match(name.lower()) and name.lower() not in existing:
+                return "name", _t("Nom du compte : pas de majuscules (« {suggestion} » convient).").format(suggestion=name.lower())
+            return "name", _t("Nom du compte : seulement des lettres minuscules, des chiffres, - et _ (32 au plus), en commençant par une lettre.")
+        if name in existing:
+            return "name", _t("Nom du compte : « {name} » existe déjà sur ce PC.").format(name=name)
+    if values.get("password", "") != values.get("confirm", ""):
+        return "confirm", _t("Confirmer le mot de passe : les deux mots de passe sont différents.")
+    return None
 
 
 _ASSISTANT = []
@@ -1961,6 +2167,26 @@ def installed_apps_module():
     return None
 
 
+def store_launcher_module():
+    """Lanceur du Store (#3133) : ses propres règles disent quelle copie tourne."""
+    from importlib.machinery import SourceFileLoader
+    import importlib.util
+    candidate = os.environ.get("WINLUX_STORE_LANCEUR", "/usr/bin/winlux-store")
+    try:
+        loader = SourceFileLoader("winlux_store_lanceur", candidate)
+        spec = importlib.util.spec_from_loader("winlux_store_lanceur", loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    except Exception:
+        return None
+    return module if hasattr(module, "copie_du_compte") else None
+
+
+def store_update_tool():
+    tool = os.environ.get("WINLUX_BOUTIQUE_MAJ", "/usr/lib/winlux/winlux-boutique-maj")
+    return tool if os.access(tool, os.X_OK) else None
+
+
 _PARENTAL = []
 
 
@@ -2019,7 +2245,7 @@ class ExtraPages:
                    PAGE_CERTS: "page_certificates", PAGE_PHONE: "page_phone",
                    PAGE_BACKUP: "page_backup", PAGE_INSTALLED: "page_installed",
                    PAGE_VPN: "page_vpn", PAGE_HOTSPOT: "page_hotspot",
-                   PAGE_PARENTAL: "page_parental"}
+                   PAGE_PARENTAL: "page_parental", PAGE_NOTIFICATIONS: "page_notifications"}
     # Pages gardant leur cadre d’état, complétées par des réglages en dessous.
     EXTRA_SECTIONS = {9: "sections_about", 8: "sections_display", 2: "sections_network", 7: "sections_recovery", 19: "sections_cpu", 24: "sections_graphics"}
 
@@ -2027,7 +2253,7 @@ class ExtraPages:
         """Construit la page ; False si elle n’est pas gérée ici."""
         name = self.EXTRA_PAGES.get(page)
         if not name: return False
-        self.status = keyvals(read(CONTROL))
+        self.status = keyvals(read(status_file()))
         getattr(self, name)()
         return True
 
@@ -2228,7 +2454,11 @@ class ExtraPages:
             box = self.card()
             powered = info.get("powered") == "1"
             state = _t("Recherche d’appareils en cours…") if info.get("discovering") == "1" else (
-                _t("Visible pour les appareils à proximité") if powered else _t("Désactivé"))
+                # « Visible » seulement si l'adaptateur l'est vraiment ; sinon
+                # le nom sous lequel le PC apparaît (Forgejo #169).
+                (_t("Visible pour les appareils à proximité") if info.get("discoverable") == "1" else
+                 _t("Activé, nom du PC : « {name} »").format(name=info["adapter"]) if info.get("adapter") else _t("Activé"))
+                if powered else _t("Désactivé"))
             self.switch(box, _t("Bluetooth"), powered,
                         lambda on: self.execute("bluetooth-on" if on else "bluetooth-off"), state)
             self.actions(box, [(_t("Ajouter un appareil"), lambda: self.execute("bluetooth-scan"), powered)])
@@ -2250,13 +2480,17 @@ class ExtraPages:
                 box.pack_start(line, False, False, 0)
             if have("blueman-manager"):
                 self.actions(box, [(_t("Options Bluetooth avancées"), lambda: self.spawn(["blueman-manager"]))])
+        else:
+            # Pas d’adaptateur : la page le dit, comme Windows (#815).
+            box = self.card()
+            self.row(box, _t("Bluetooth"), None, _t("Bluetooth n’est pas disponible sur ce PC : aucun adaptateur Bluetooth n’a été trouvé."))
         self.section(_t("Appareils connectés à ce PC"), _t("Les programmes Windows (.exe) utilisent ces appareils directement."))
         box = self.card()
         status = self.status
         for title, key in (("Manettes de jeu", "gamepads"), ("Webcams", "cameras"),
                            ("Micro par défaut", "microphone"), ("Périphériques d’entrée", "input_devices")):
             value = status.get(key)
-            if value: self.row(box, _t(title), Gtk.Label(label=value, xalign=1, selectable=True))
+            if value: self.row(box, _t(title), Gtk.Label(label=_t(value), xalign=1, selectable=True))
 
     # ── Appareils mobiles (Téléphone connecté) ──
 
@@ -2309,11 +2543,15 @@ class ExtraPages:
                 self.tool(tool + ["set", key, value], refresh=False, after=lambda: self.tool(args))
             else:
                 self.tool(args)
-        current = prefs.get("wallpaper", "")
+        current = prefs.get("wallpaper") or desktop_wallpaper()
         accent = prefs.get("accent", "#6a3df0")
         dark = prefs.get("theme", "dark") != "light"
         # Aperçu en tête de page (#898) : fond, mode et accentuation d'un coup d'œil.
-        named = dict((str(path), title) for path, title in wallpapers())
+        named = {}
+        for path, title in wallpapers():
+            named[str(path)] = title
+            # Le bureau peut tenir le fond au nom court même sur un écran 1440p ou 4K.
+            named[str(path.with_name(re.sub(r"-(3840x2160|2560x1440)$", "", path.stem) + path.suffix))] = title
         preview = Gtk.Box(spacing=20)
         preview.get_style_context().add_class("card")
         preview.get_style_context().add_class("hero")
@@ -2383,14 +2621,29 @@ class ExtraPages:
         self.body.pack_start(palette, False, False, 0)
         self.section(_t("Barre des tâches"))
         box = self.card()
-        sizes = [("32", _t("Petite")), ("40", _t("Moyenne")), ("48", _t("Grande")), ("56", _t("Très grande"))]
-        size = xfconf_get("xfce4-panel", "/panels/panel-1/size") or prefs.get("panel-size", "40")
-        self.combo(box, _t("Taille"), sizes, size, lambda value: self.tool(["winlux-personalize", "panel-size", value]))
-        # Style et recherche de la barre (#703), réglage propre au compte.
+        # Style, recherche et position de la barre (#703, #110), réglages du compte.
         taskbar = taskbar_preferences()
-        self.combo(box, _t("Style"), [("classic", _t("Classique, sur toute la largeur")), ("floating", _t("Flottante, au centre"))],
+        vertical = taskbar["POSITION"] in ("left", "right")
+        self.combo(box, _t("Position"), [("bottom", _t("En bas de l’écran")), ("top", _t("En haut de l’écran")), ("left", _t("À gauche de l’écran")),
+                                         ("right", _t("À droite de l’écran"))],
+                   taskbar["POSITION"], lambda value: self.tool(["winlux-personalize", "taskbar-position", value]),
+                   _t("Barre verticale : toujours classique. « Centré » place ses boutons au milieu de la hauteur, « À gauche » en haut.") if vertical else None)
+        sizes = [("32", _t("Petite")), ("40", _t("Moyenne")), ("48", _t("Grande")), ("56", _t("Très grande"))]
+        # Barre verticale : largeur fixe (76 px), la taille choisie va aux icônes.
+        size = prefs.get("panel-size", "40")
+        self.combo(box, _t("Taille"), sizes, size, lambda value: self.tool(["winlux-personalize", "panel-size", value]))
+        style_hint = {"floating": _t("Flottante : la barre prend la largeur de ses boutons, coins arrondis, au centre ou à gauche selon l’alignement."),
+                      "statusbar": _t("En haut : l’heure, l’état et les notifications ; en bas : Démarrer, la recherche et les fenêtres.")}
+        self.combo(box, _t("Style"), [("classic", _t("Classique, sur toute la largeur")), ("floating", _t("Flottante, au plus juste")),
+                                      ("statusbar", _t("Barre d’état en haut, dock en bas"))],
                    taskbar["STYLE"], lambda value: self.tool(["winlux-personalize", "taskbar-style", value]),
-                   _t("Flottante : la barre prend la largeur de ses boutons, au centre, coins arrondis.") if taskbar["STYLE"] == "floating" else None)
+                   style_hint.get(taskbar["STYLE"]))
+        self.switch(box, _t("Masquer automatiquement la barre des tâches"), taskbar["AUTOHIDE"] == "on",
+                    lambda on: self.tool(["winlux-personalize", "taskbar-autohide", "on" if on else "off"]),
+                    _t("Elle revient quand le pointeur touche le bord de l’écran."))
+        self.switch(box, _t("Afficher le nom des fenêtres"), taskbar["LABELS"] == "on",
+                    lambda on: self.tool(["winlux-personalize", "taskbar-labels", "on" if on else "off"]),
+                    _t("Le titre de chaque fenêtre ouverte à côté de son icône."))
         self.combo(box, _t("Alignement"), [("center", _t("Centré")), ("left", _t("À gauche"))],
                    self.status.get("align") or "center", lambda value: self.execute("align-" + value))
         self.combo(box, _t("Recherche"), [("box", _t("Zone de recherche")), ("icon", _t("Icône seule")), ("hidden", _t("Masquée"))],
@@ -2407,23 +2660,18 @@ class ExtraPages:
             self.widget_settings()
         self.section(_t("Icônes du bureau"))
         box = self.card()
-        if have("xfconf-query"):
-            # Icônes du bureau d'XFCE : Windows 11 démarre avec la Corbeille seule.
-            for key, title in DESKTOP_ICONS:
-                self.switch(box, _t(title), desktop_icon_shown(key),
-                            lambda on, k=key: xfconf_set("xfce4-desktop", f"/desktop-icons/file-icons/show-{k}",
-                                                         "bool", str(on).lower()))
-        else:
-            self.actions(box, [(_t("Corbeille"), lambda: self.execute("desktop-icon-recycle")),
-                               (_t("Ce PC"), lambda: self.execute("desktop-icon-computer"))])
+        # Icônes du bureau : Windows 11 démarre avec la Corbeille seule.
+        for key, title in DESKTOP_ICONS:
+            self.switch(box, _t(title), desktop_icon_shown(key),
+                        lambda on, k=key: desktop_icon_set(k, on))
         self.actions(box, [(_t("Explorateur"), lambda: self.execute("desktop-icon-explorer")),
                            (_t("Documents"), lambda: self.execute("desktop-icon-documents"))])
         self.hint(_t("Les raccourcis ajoutés se retirent d’un clic droit. Un clic droit sur une application du menu Démarrer crée aussi son raccourci."), box)
-        if have("xfdesktop"):
-            # xfdesktop range toujours les icônes sur une grille, comme
-            # « Aligner les icônes sur la grille » de Windows : seul le
-            # rangement automatique est proposé.
-            self.actions(box, [(_t("Réorganiser les icônes"), lambda: self.spawn(["xfdesktop", "--arrange"]))])
+        # Les icônes restent sur une grille : seul le rangement automatique
+        # est proposé (bureau de Winlux, #799).
+        arrange = ["winlux-desktop-shell", "--arrange"] if have("winlux-desktop-shell") else None
+        if arrange:
+            self.actions(box, [(_t("Réorganiser les icônes"), lambda: self.spawn(arrange))])
 
     def tray_icon_settings(self):
         """Icônes cachées derrière la flèche, à côté du réseau : une par
@@ -2456,7 +2704,7 @@ class ExtraPages:
         box = self.card()
         self.switch(box, _t("Afficher le volet « Pour vous »"), start_menu_state().get("for_you", True) is not False,
                     lambda on: update_start_menu_state(for_you=bool(on)),
-                    _t("Fichiers récents, applications habituelles à cette heure et petites choses à faire, calculés sur ce PC sans rien envoyer. Coupé, le menu n’a plus qu’un volet, centré."))
+                    _t("Fichiers récents, applications habituelles à cette heure et petites choses à faire, calculés sur ce PC sans rien envoyer. Coupé, le menu n’a plus qu’un volet."))
         self.actions(box, [(_t("Effacer l’historique d’utilisation"), lambda: update_start_menu_state(usage=[], recent=[], dismissed=[]))])
 
     def animated_wallpaper(self, box):
@@ -2700,7 +2948,7 @@ class ExtraPages:
             self.section(_t("Sortie"))
             box = self.card()
             self.hint(_t("Aucun haut-parleur, casque ni micro n’est reconnu sur ce PC. Si l’ordinateur en a, "
-                         "son pilote ou son firmware audio manque : la page Matériel et pilotes l’installe."), box)
+                         "son pilote ou son micrologiciel audio manque : la page Matériel et pilotes l’installe."), box)
             self.actions(box, [(_t("Matériel et pilotes"), lambda: self.open_page(PAGE_HARDWARE))])
             self.watch_audio_cards()
         for kind, title, devices, default in (("sink", "Sortie", sinks, pactl_default("sink")),
@@ -2708,7 +2956,7 @@ class ExtraPages:
             if not devices: continue
             self.section(_t(title))
             box = self.card()
-            items = [(d.get("name", ""), device_label(d)) for d in devices]
+            items = list(zip((d.get("name", "") for d in devices), distinct_labels(devices)))
             self.combo(box, _t("Haut-parleurs ou casque") if kind == "sink" else _t("Micro"), items, default,
                        lambda name, k=kind: run(["pactl", f"set-default-{k}", name]) and self.audio_refresh())
             device = next((d for d in devices if d.get("name") == default), devices[0])
@@ -2790,7 +3038,7 @@ class ExtraPages:
         status = self.status
         box = self.card()
         self.combo(box, _t("Langue de l’interface"), LANGUAGES, status.get("lang") or "fr",
-                   lambda value: self.execute("lang-" + value), _t("S’applique aux fenêtres ouvertes ensuite."))
+                   lambda value: self.execute("lang-" + value), _t("La langue s’applique à tout le bureau à la prochaine ouverture de session."))
         self.combo(box, _t("Disposition du clavier"), [(k, _t(v)) for k, v in LAYOUTS], status.get("layout") or "fr",
                    lambda value: self.execute("keyboard-" + value))
         try:
@@ -2835,11 +3083,15 @@ class ExtraPages:
             column.pack_start(line, False, False, 0)
             column.pack_start(unknown, False, False, 0)
             self.row(box, _t("Fuseau horaire"), column)
-        now = GLib.DateTime.new_now_local().format("%x %X")
-        self.hint(_t("Date et heure actuelles : {now}").format(now=now), box)
         # Heure réglée automatiquement : une date fausse fait refuser tous les sites sécurisés.
+        # Sa section « Date et heure » donne la date du système : pas une seconde
+        # fois ici dans un autre format (#817).
         module = certificates_page()
-        if module is not None: self.time_switch = module.time_section(self)
+        if module is not None:
+            self.time_switch = module.time_section(self)
+        else:
+            now = GLib.DateTime.new_now_local().format("%x %X")
+            self.hint(_t("Date et heure actuelles : {now}").format(now=now), box)
 
     # ── Accessibilité ──
 
@@ -2856,7 +3108,7 @@ class ExtraPages:
         self.section(_t("Interaction"))
         box = self.card()
         self.switch(box, _t("Touches rémanentes"), values.get("sticky", 0) == 1,
-                    lambda on: (a11y_write(sticky=on), xfconf_set("accessibility", "/StickyKeys", "bool", str(on).lower())),
+                    lambda on: (a11y_write(sticky=on), run(["winlux-xsettings", "keys"], timeout=10)),
                     _t("Appuyez sur Ctrl, Maj ou Alt l’une après l’autre au lieu de les maintenir."))
         self.switch(box, _t("Touches filtres"), values.get("filter", 0) == 1, self.set_filter_keys,
                     _t("Ignore les frappes trop brèves ou répétées."))
@@ -2904,9 +3156,11 @@ class ExtraPages:
             self.actions(box, [(_t("Essayer la dictée"), lambda: self.spawn(tool + ["dictate"]), installed)])
         if output:
             box = self.card()
-            self.switch(box, _t("Sous-titres en direct"), state.get("captions") == "on",
-                        lambda on: self.spawn(tool + ["captions", "start" if on else "stop"]),
-                        _t("Windows + Ctrl + L : une bande affiche le texte de ce qui sort des haut-parleurs."))
+            self._captions_syncing = False
+            captions = self.switch(box, _t("Sous-titres en direct"), state.get("captions") == "on",
+                                   lambda on: self._captions_syncing or self.spawn(tool + ["captions", "start" if on else "stop"]),
+                                   _t("Windows + Ctrl + L : une bande affiche le texte de ce qui sort des haut-parleurs."))
+            self.watch_captions(captions)
             self.combo(box, _t("Langue des sous-titres"), languages, state.get("captions_language", "auto"),
                        lambda value: self.tool(tool + ["set", "captions_language", value], refresh=False))
             self.combo(box, _t("Position"), [("bottom", _t("En bas de l’écran")), ("top", _t("En haut de l’écran"))],
@@ -2916,6 +3170,24 @@ class ExtraPages:
                 self.combo(box, _t("Son sous-titré"), [("output", _t("Son du PC")), ("both", _t("Son du PC et micro"))],
                            state.get("captions_source", "output"),
                            lambda value: self.tool(tool + ["set", "captions_source", value], refresh=False))
+
+    CAPTIONS_WATCH_MS = 1500
+
+    def watch_captions(self, widget):
+        """Windows + Ctrl + L ouvre ou ferme la bande pendant que la page est
+        affichée : l'interrupteur suit, sans relancer l'outil (#907)."""
+        alive = {"on": True}
+        widget.connect("destroy", lambda *_: alive.update(on=False))
+
+        def check():
+            if not alive["on"]: return False
+            running = captions_running()
+            if widget.get_active() != running:
+                self._captions_syncing = True
+                try: widget.set_active(running)
+                finally: self._captions_syncing = False
+            return True
+        GLib.timeout_add(self.CAPTIONS_WATCH_MS, check)
 
     def set_contrast(self, index):
         a11y_write(contrast=index)
@@ -2927,21 +3199,21 @@ class ExtraPages:
             return
         # « Adwaita-dark » n'est pas un thème GTK 3 installé (rendu clair).
         if theme is None: theme = "Adwaita"
-        xfconf_set("xsettings", "/Net/ThemeName", "string", theme)
+        xsettings_set("/Net/ThemeName", "string", theme)
 
     def set_pointer(self, size):
         a11y_write(pointer_size=size)
-        xfconf_set("xsettings", "/Gtk/CursorThemeSize", "int", POINTER_SIZES[max(1, min(5, size)) - 1])
+        xsettings_set("/Gtk/CursorThemeSize", "int", POINTER_SIZES[max(1, min(5, size)) - 1])
 
     def set_animations(self, on):
         a11y_write(animations=on)
-        xfconf_set("xsettings", "/Gtk/EnableAnimations", "bool", str(on).lower())
+        xsettings_set("/Gtk/EnableAnimations", "bool", str(on).lower())
         if openbox_get("theme", "animateIconify") is not None or OPENBOX_RC.is_file():
             openbox_set("theme", "animateIconify", "yes" if on else "no")
 
     def set_filter_keys(self, on):
         a11y_write(filter=on)
-        for prop in ("/SlowKeys", "/BounceKeys"): xfconf_set("accessibility", prop, "bool", str(on).lower())
+        run(["winlux-xsettings", "keys"], timeout=10)  # touches lentes et à rebond (XKB)
 
     # ── Effets visuels ──
 
@@ -2953,14 +3225,14 @@ class ExtraPages:
             self.switch(box, _t("Afficher le contenu des fenêtres pendant le redimensionnement"),
                         openbox_get("resize", "drawContents") != "no",
                         lambda on: openbox_set("resize", "drawContents", "yes" if on else "no"))
-        antialias = xfconf_get("xsettings", "/Xft/Antialias")
-        if antialias is not None or have("xfconf-query"):
+        antialias = xsettings_get("/Xft/Antialias")
+        if antialias is not None or have("winlux-xsettings"):
             self.switch(box, _t("Lisser les polices de l’écran"), antialias != "0",
-                        lambda on: xfconf_set("xsettings", "/Xft/Antialias", "int", 1 if on else 0))
-            hint = xfconf_get("xsettings", "/Xft/HintStyle") or "hintslight"
+                        lambda on: xsettings_set("/Xft/Antialias", "int", 1 if on else 0))
+            hint = xsettings_get("/Xft/HintStyle") or "hintslight"
             self.combo(box, _t("Rendu des polices"), [("hintslight", _t("Lissage léger")), ("hintfull", _t("Lissage complet")),
                                                       ("hintnone", _t("Sans ajustement"))], hint,
-                       lambda value: xfconf_set("xsettings", "/Xft/HintStyle", "string", value))
+                       lambda value: xsettings_set("/Xft/HintStyle", "string", value))
 
     # ── Programmes Windows ──
 
@@ -3239,6 +3511,72 @@ class ExtraPages:
                      _t("Téléchargée à la première utilisation (environ 15 Mo), en français, anglais, espagnol et allemand."))
             self.actions(box, [(_t("Télécharger"), lambda: self.tool(ocr + ["install"]))])
 
+    # ── Notifications (#812) ──
+
+    def page_notifications(self):
+        """Système › Notifications : tout couper, Ne pas déranger, et pour chaque
+        application vue dans l’historique : notifications, bulles, son. Le
+        service de notifications relit ces fichiers à chaque message."""
+        config = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "winlux"
+        state = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "winlux"
+        off, quiet, rules_file = config / "notifications-off", config / "do-not-disturb", config / "notifications-apps.json"
+
+        def flag(path, on):
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if on: path.touch(mode=0o600)
+                else: path.unlink(missing_ok=True)
+            except OSError as error:
+                self.show_error(_t("L’opération a échoué"), str(error))
+
+        try: rules = json.loads(rules_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError): rules = {}
+        if not isinstance(rules, dict): rules = {}
+
+        def save(app, key, value):
+            rule = rules.setdefault(app, {})
+            if not isinstance(rule, dict): rule = rules[app] = {}
+            rule[key] = value
+            try:
+                rules_file.parent.mkdir(parents=True, exist_ok=True)
+                temporary = rules_file.with_suffix(".tmp")
+                temporary.write_text(json.dumps(rules, ensure_ascii=False, indent=1), encoding="utf-8")
+                temporary.chmod(0o600)
+                temporary.replace(rules_file)
+            except OSError as error:
+                self.show_error(_t("L’opération a échoué"), str(error))
+
+        box = self.card()
+        self.switch(box, _t("Recevoir les notifications des applications"), not off.exists(),
+                    lambda on: flag(off, not on),
+                    _t("Coupées : rien ne s’affiche et rien n’est gardé dans le centre de notifications."))
+        self.switch(box, _t("Ne pas déranger"), quiet.exists(), lambda on: flag(quiet, on),
+                    _t("Les notifications restent dans le centre, sans bulle ni son."))
+        try: history = json.loads((state / "notifications.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError): history = []
+        names = {item.get("app") for item in history if isinstance(item, dict)} if isinstance(history, list) else set()
+        names = sorted({name for name in names | set(rules) if isinstance(name, str) and name.strip()}, key=str.casefold)
+        self.section(_t("Notifications des applications"))
+        if not names:
+            self.hint(_t("Les applications apparaissent ici après leur première notification."))
+            return
+        for name in names:
+            rule = rules.get(name) if isinstance(rules.get(name), dict) else {}
+            box = self.card()
+            self.switch(box, name, rule.get("show") is not False, lambda on, name=name: save(name, "show", on))
+            line = Gtk.Box(spacing=18, margin_start=12)
+            banner = Gtk.CheckButton(label=_t("Afficher les bulles"), active=rule.get("banner") is not False)
+            sound = Gtk.CheckButton(label=_t("Jouer un son"), active=rule.get("sound") is not False)
+            sound.set_sensitive(banner.get_active())  # le son accompagne la bulle
+            def banner_toggled(widget, name=name, sound=sound):
+                save(name, "banner", widget.get_active())
+                sound.set_sensitive(widget.get_active())
+            banner.connect("toggled", banner_toggled)
+            sound.connect("toggled", lambda widget, name=name: save(name, "sound", widget.get_active()))
+            line.pack_start(banner, False, False, 0)
+            line.pack_start(sound, False, False, 0)
+            box.pack_start(line, False, False, 0)
+
     # ── Comptes ──
 
     def account_action(self, args, password=None):
@@ -3255,7 +3593,8 @@ class ExtraPages:
 
         def wait():
             if process.poll() is None: return True
-            if process.returncode:
+            # 199 : Contrôle de compte annulé, rien à signaler comme sous Windows (#786).
+            if process.returncode and process.returncode != 1223 % 256:
                 detail = read(run_file("action.log")).strip()[-2000:] or (process.stderr.read() or "").strip()
                 self.show_error(_t("L’opération a échoué"), detail)
             self.extra_refresh()
@@ -3290,21 +3629,25 @@ class ExtraPages:
             area.pack_start(check, False, False, 0)
             self.hint(_t("Un administrateur installe des logiciels et change les réglages du système ; un compte standard en a besoin pour ces actions."), area)
             fields["admin"] = check
-        error = Gtk.Label(xalign=0, wrap=True)
+        # Place réservée pour deux lignes de message, comme les boîtes du
+        # code PIN (#1501) : Valider ne bouge pas quand l’erreur s’affiche.
+        error = Gtk.Label(xalign=0, yalign=0, wrap=True, width_chars=44, max_width_chars=60)
+        error.set_name("winlux-account-error")
+        error.set_size_request(-1, error.create_pango_layout("\n").get_pixel_size()[1])
         area.pack_start(error, False, False, 0)
         dialog.show_all()
         existing = {account["name"] for account in accounts_module().accounts()}
         while dialog.run() == Gtk.ResponseType.OK:
             values = {key: (w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_text()) for key, w in fields.items()}
-            if name_field and not ACCOUNT_NAME.match(values["name"]):
-                error.set_text(_t("Lettres minuscules, chiffres, - et _ (32 au plus), en commençant par une lettre."))
-            elif name_field and values["name"] in existing:
-                error.set_text(_t("Ce nom de compte existe déjà."))
-            elif values["password"] != values["confirm"]:
-                error.set_text(_t("Les deux mots de passe sont différents."))
-            else:
+            for widget in fields.values(): widget.get_style_context().remove_class("error")
+            problem = account_form_problem(values, existing, name_field)
+            if problem is None:
                 dialog.destroy()
                 return values
+            field, message = problem
+            error.set_markup('<span foreground="#e5484d" weight="bold">' + GLib.markup_escape_text(message) + "</span>")
+            fields[field].get_style_context().add_class("error")
+            fields[field].grab_focus()
         dialog.destroy()
         return None
 
@@ -3324,11 +3667,51 @@ class ExtraPages:
         if account["admin"] and not others:
             self.show_error(_t("L’opération a échoué"), _t("Il faut garder au moins un compte administrateur."))
             return
-        self.account_action(["account-role", account["name"], "user" if account["admin"] else "admin"])
+        role = self.account_type_dialog(account)
+        # Type inchangé ou boîte annulée : rien à faire, pas d'UAC (#785).
+        if role is None or role == ("admin" if account["admin"] else "user"): return
+        self.account_action(["account-role", account["name"], role])
+
+    def account_type_dialog(self, account, answer=None):
+        """Boîte « Changer le type de compte » de Windows 11 : le type
+        actuel est coché, rien ne change avant OK (#785). Rend "admin",
+        "user" ou None (annulé). `answer` sert aux tests."""
+        dialog = Gtk.Dialog(title=_t("Changer le type de compte"), transient_for=self, modal=True)
+        # Assez large pour le titre entier (« Chan…mpte » sinon).
+        dialog.set_default_size(440, -1)
+        dialog.add_button(_t("OK"), Gtk.ResponseType.OK)
+        dialog.add_button(_t("Annuler"), Gtk.ResponseType.CANCEL)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        area = dialog.get_content_area()
+        area.set_spacing(8)
+        area.set_border_width(16)
+        name = account["fullname"] if account.get("fullname") and account["fullname"] != account["name"] else account["name"]
+        heading = Gtk.Label(label=name, xalign=0)
+        heading.get_style_context().add_class("section")
+        area.pack_start(heading, False, False, 0)
+        area.pack_start(Gtk.Label(label=_t("Type de compte"), xalign=0), False, False, 0)
+        admin = Gtk.RadioButton.new_with_label(None, _t("Administrateur"))
+        user = Gtk.RadioButton.new_with_label_from_widget(admin, _t("Utilisateur standard"))
+        (admin if account["admin"] else user).set_active(True)
+        area.pack_start(admin, False, False, 0)
+        area.pack_start(user, False, False, 0)
+        dialog.show_all()
+        response = answer(dialog, admin, user) if answer else dialog.run()
+        role = ("admin" if admin.get_active() else "user") if response == Gtk.ResponseType.OK else None
+        dialog.destroy()
+        return role
 
     def remove_account(self, account):
-        dialog = Gtk.MessageDialog(transient_for=self, modal=True, buttons=Gtk.ButtonsType.OK_CANCEL,
-                                   text=_t("Supprimer le compte {name} ?").format(name=account["name"]))
+        # Question destructive (#867) : titre, icône d’avertissement, le nom
+        # affiché dans la liste et un bouton qui dit ce qu’il fait.
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.WARNING,
+                                   buttons=Gtk.ButtonsType.NONE, title=_t("Supprimer le compte"),
+                                   text=_t("Supprimer le compte {name} ?").format(name=account_label(account)))
+        dialog.format_secondary_text(_t("Son bureau et ses réglages disparaissent de ce PC. Ses fichiers sont gardés, sauf si vous cochez la case ci-dessous."))
+        dialog.add_button(_t("Annuler"), Gtk.ResponseType.CANCEL)
+        confirm = dialog.add_button(_t("Supprimer"), Gtk.ResponseType.OK)
+        confirm.get_style_context().add_class("destructive-action")
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
         wipe = Gtk.CheckButton(label=_t("Effacer aussi ses fichiers (Bureau, Documents, Images…)"))
         dialog.get_message_area().pack_start(wipe, False, False, 0)
         dialog.show_all()
@@ -3343,9 +3726,8 @@ class ExtraPages:
         try: me = pwd.getpwuid(os.getuid()).pw_name
         except KeyError: me = os.environ.get("USER", "")
         everyone = module.accounts()
-        open_sessions = set()
-        try: open_sessions = set(os.listdir(RUN / "sessions"))
-        except OSError: pass
+        open_sessions = self.open_sessions()
+        self.watch_open_sessions(open_sessions)
 
         def kind(account):
             return _t("Administrateur") if account["admin"] else _t("Standard")
@@ -3368,7 +3750,7 @@ class ExtraPages:
         accent = appearance().get("accent", "#6a3df0")
         for account in others:
             box.pack_start(Gtk.Separator(), False, False, 0)
-            title = f"{account['fullname']} ({account['name']})" if account["fullname"] and account["fullname"] != account["name"] else account["name"]
+            title = account_label(account)
             subtitle = kind(account) + (" · " + _t("Session ouverte") if account["name"] in open_sessions else "")
             line = self.row(box, title, None, subtitle)
             line.pack_start(Gtk.Image.new_from_pixbuf(svg_pixbuf(line_svg("user", accent), 28)), False, False, 0)
@@ -3419,6 +3801,33 @@ class ExtraPages:
         self.row(box, _t("Reconnaissance d’empreinte digitale"), None, subtitle)
         self.actions(box, [(_t("Ajouter un doigt") if count else _t("Configurer"), lambda: self.finger_enroll(me), count < 10),
                            (_t("Supprimer"), lambda: self.signin_remove(me, "fp-delete"), count > 0)])
+
+    SESSIONS_WATCH_MS = 2000
+
+    @staticmethod
+    def open_sessions():
+        """Comptes dont la session est ouverte (/run/winlux/sessions/<compte>)."""
+        try: return set(os.listdir(RUN / "sessions"))
+        except OSError: return set()
+
+    def watch_open_sessions(self, shown):
+        """Un autre compte ouvre ou ferme sa session pendant que la page
+        Comptes est affichée (« Changer d’utilisateur ») : « Session ouverte »
+        et « Supprimer » suivent sans quitter la page (#874). Relu toutes les
+        2 s ; la page n’est pas reconstruite sous une boîte de dialogue."""
+        self._sessions_shown = set(shown)
+        if getattr(self, "_sessions_watch", None): return
+
+        def check():
+            if self.page != PAGE_ACCOUNTS:
+                self._sessions_watch = None
+                return False
+            if any(w.get_visible() and w.get_transient_for() is self for w in Gtk.Window.list_toplevels()):
+                return True
+            if self.open_sessions() != self._sessions_shown:
+                self.extra_refresh()
+            return True
+        self._sessions_watch = GLib.timeout_add(self.SESSIONS_WATCH_MS, check)
 
     SIGNIN_WATCH_MS = 3000
 
@@ -3593,7 +4002,9 @@ class ExtraPages:
                        lambda value: display_set("primary", value))
         for n, name in enumerate(names, 1):
             if not name: continue
-            title = name if count > 1 else _t("Écran")
+            # Un seul écran : le groupe de Windows 11, pas un second « Écran »
+            # sous le titre de la page (#803).
+            title = name if count > 1 else _t("Mise à l’échelle et disposition")
             if status.get(f"display_{n}_internal") == "1": title += " · " + _t("écran intégré")
             self.section(title)
             box = self.card()
@@ -3715,10 +4126,10 @@ class ExtraPages:
                 restore = Gtk.Button(label=_t("Remettre"))
                 restore.connect("clicked", lambda *_, e=exe: change(lambda c: e in c["HIDDEN"] and c["HIDDEN"].remove(e)))
                 self.row(box, Path(exe).name, restore, exe)
-        self.section(_t("Performances en jeu"), _t("Le mode jeu, le choix de la carte graphique et l’overlay de performances s’appliquent tout seuls à chaque jeu."))
+        self.section(_t("Performances en jeu"), _t("Le mode jeu, le choix de la carte graphique et la superposition de performances s’appliquent tout seuls à chaque jeu."))
         box = self.card()
         self.actions(box, [(_t("Mode jeu (Processeur)"), lambda: GLib.idle_add(self.open_page, 19)),
-                           (_t("Overlay et carte graphique (Graphismes)"), lambda: GLib.idle_add(self.open_page, 24))])
+                           (_t("Superposition et carte graphique (Graphismes)"), lambda: GLib.idle_add(self.open_page, 24))])
 
     # ── Graphismes : overlay de performances en jeu ──
 
@@ -3727,10 +4138,10 @@ class ExtraPages:
         # Pilote de la carte, NVIDIA propriétaire, VA-API/NVENC (#matériel réel).
         hardware = hardware_page()
         if hardware is not None: hardware.gpu_section(self)
-        self.section(_t("Overlay de performances en jeu"))
+        self.section(_t("Superposition de performances en jeu"))
         box = self.card()
         enabled = status.get("overlay_enabled") == "1"
-        self.switch(box, _t("Afficher l’overlay dans les jeux"), enabled,
+        self.switch(box, _t("Afficher la superposition dans les jeux"), enabled,
                     lambda on: self.execute("overlay-on" if on else "overlay-off"))
         if not enabled: return
         self.combo(box, _t("Raccourci clavier"), [(k, _t(v)) for k, v in OVERLAY_KEYS], status.get("overlay_hotkey") or "shift-f12",
@@ -3989,34 +4400,104 @@ class ExtraPages:
         box = self.card()
         self.printer_list = Gtk.ComboBoxText()
         self.row(box, _t("Appareil"), self.printer_list)
+        # Recherche dès l'ouverture, hors du fil GTK : une imprimante branchée
+        # apparaît sans cliquer sur « Rechercher » (Forgejo #164).
+        devices = self.status_later("printer-devices", self.printer_devices)
+        if devices is None: self.hint(_t("Recherche des imprimantes branchées…"), box)
+        elif devices and devices[0] is not None: self.fill_printers(devices)
         self.actions(box, [(_t("Rechercher"), self.find_printers),
                            (_t("Ajouter"), self.add_printer)])
 
-    def find_printers(self):
-        self.printer_list.remove_all()
+    @staticmethod
+    def printer_devices():
+        """Imprimantes que CUPS voit : tuple de (uri, libellé, device-id), ou
+        (None, message) si la recherche est refusée. `lpinfo -l -v` donne le
+        nom lisible (« make-and-model ») et l'identifiant IEEE 1284 qui sert
+        à choisir le pilote (Forgejo #162, #163)."""
         try:
-            found = subprocess.run(["lpinfo", "-v"], capture_output=True, text=True, timeout=30)
+            found = subprocess.run(["lpinfo", "-l", "-v"], capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.SubprocessError) as error:
-            self.show_error(_t("Ajouter une imprimante"), str(error))
-            return
+            return (None, str(error))
         if found.returncode:
             # « Interdit » (compte hors de lpadmin, #622) ou CUPS arrêté : la
             # vraie raison, pas « vérifiez qu'elle est allumée ».
-            self.show_error(_t("Ajouter une imprimante"), _t("Le service d’impression a refusé la recherche :") + " "
-                            + ((found.stderr or found.stdout).strip()[-500:] or f"lpinfo : code {found.returncode}"))
-            return
+            return (None, (found.stderr or found.stdout).strip()[-500:] or f"lpinfo : code {found.returncode}")
+        devices, current = [], None
         for line in found.stdout.splitlines():
-            uri = line.split(None, 1)[-1]
-            if "://" in uri and not uri.startswith(("file:", "beh:", "cups-pdf:")):
-                self.printer_list.append(uri, uri)
-        if self.printer_list.get_model().iter_n_children(None): self.printer_list.set_active(0)
-        else: self.show_error(_t("Ajouter une imprimante"), _t("Aucune imprimante trouvée. Vérifiez qu’elle est allumée et branchée."))
+            key, _, value = line.strip().partition(" = ")
+            if line.startswith("Device: uri = "):
+                current = {"uri": line[len("Device: uri = "):].strip()}
+                devices.append(current)
+            elif current is not None and key in ("info", "make-and-model", "device-id"):
+                current[key] = value.strip()
+        result = []
+        for device in devices:
+            uri = device["uri"]
+            if "://" not in uri or uri.startswith(("file:", "beh:", "cups-pdf:")): continue
+            name = device.get("make-and-model") or device.get("info") or uri
+            if name.lower() == "unknown": name = device.get("info") or uri
+            where = _t("USB") if uri.startswith("usb:") else _t("réseau")
+            result.append((uri, f"{name} ({where})", device.get("device-id", "")))
+        return tuple(result)
+
+    @staticmethod
+    def printer_driver(uri, device_id):
+        """Pilote pour lpadmin -m : IPP Everywhere seulement pour une
+        imprimante IPP (réseau ou IPP sur USB) ; sinon le pilote que CUPS
+        associe à l'identifiant de l'imprimante, puis un pilote générique
+        d'après les langages qu'elle annonce (CMD:). None : aucun (Forgejo #162)."""
+        scheme = uri.split(":", 1)[0].lower()
+        if scheme in ("ipp", "ipps") or (scheme == "dnssd" and "._ipp" in uri):
+            return "everywhere"
+        if device_id:
+            match = run(["lpinfo", "--device-id", device_id, "-m"], timeout=30)
+            for line in (match.stdout.splitlines() if match and not match.returncode else ()):
+                if line.split():
+                    return line.split()[0]
+        fields = dict(part.split(":", 1) for part in device_id.split(";") if ":" in part)
+        languages = {item.strip().upper() for item in
+                     (fields.get("CMD") or fields.get("COMMAND SET") or "").split(",")}
+        models = run(["lpinfo", "-m"], timeout=30)
+        listed = models.stdout if models and not models.returncode else ""
+        for wanted, ppd in ((("POSTSCRIPT", "PS", "POSTSCRIPT2", "BR-SCRIPT"), "drv:///sample.drv/generic.ppd"),
+                            (("PDF",), "Generic-PDF_Printer-PDF.ppd"),
+                            (("PCL", "PCL5", "PCL5E", "PCLXL", "PCL6"), "drv:///sample.drv/generpcl.ppd")):
+            if languages & set(wanted):
+                for line in listed.splitlines():
+                    if line.split() and line.split()[0].endswith(ppd.split("/")[-1]):
+                        return line.split()[0]
+        return None
+
+    def fill_printers(self, devices):
+        self.printer_list.remove_all()
+        self.printer_ids = {}
+        for uri, label, device_id in devices:
+            self.printer_list.append(uri, label)
+            self.printer_ids[uri] = (label, device_id)
+        if devices: self.printer_list.set_active(0)
+
+    def find_printers(self):
+        devices = self.printer_devices()
+        if devices and devices[0] is None:
+            self.show_error(_t("Ajouter une imprimante"), _t("Le service d’impression a refusé la recherche :") + " " + devices[1])
+            return
+        self.__dict__.get("_later", {}).get("known", {})["printer-devices"] = devices
+        self.fill_printers(devices)
+        if not devices:
+            self.show_error(_t("Ajouter une imprimante"), _t("Aucune imprimante trouvée. Vérifiez qu’elle est allumée et branchée."))
 
     def add_printer(self):
         uri = self.printer_list.get_active_id()
         if not uri: return
-        name = re.sub(r"[^A-Za-z0-9_-]+", "_", uri.split("://", 1)[-1])[:40].strip("_") or "Imprimante"
-        self.tool(["lpadmin", "-p", name, "-E", "-v", uri, "-m", "everywhere"])
+        label, device_id = getattr(self, "printer_ids", {}).get(uri, (uri, ""))
+        driver = self.printer_driver(uri, device_id)
+        if driver is None:
+            self.show_error(_t("Ajouter une imprimante"),
+                            _t("Aucun pilote installé ne convient à « {name} ». La page Matériel et pilotes installe les pilotes d’imprimantes.").format(name=label))
+            return
+        base = label.rsplit(" (", 1)[0] if label != uri else uri.split("://", 1)[-1]
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", base)[:40].strip("_") or "Imprimante"
+        self.tool(["lpadmin", "-p", name, "-E", "-v", uri, "-m", driver, "-D", base[:127]])
 
     # ── Bureau à distance ──
 
@@ -4280,7 +4761,8 @@ class ExtraPages:
                 self.row(box, backup_snapshot_date(name), button, _t("{count} fichiers").format(count=files))
             if len(snapshots) > 10:
                 self.hint(_t("{count} sauvegardes plus anciennes sont gardées sur la destination.").format(count=len(snapshots) - 10), box)
-        self.hint(_t("Les points de restauration du système (Récupération) protègent Winlux lui-même ; la sauvegarde protège vos fichiers."))
+        # Pas de liste de points dans Récupération : le texte dit ce qui existe (#784).
+        self.hint(_t("Avant chaque mise à jour, Winlux garde un point de restauration et la version précédente : « Revenir en arrière » apparaît alors dans Système › Récupération. La sauvegarde, elle, protège vos fichiers."))
 
     def backup_share_dialog(self):
         dialog = Gtk.Dialog(title=_t("Partage réseau"), transient_for=self, modal=True)
@@ -4430,6 +4912,77 @@ class ExtraPages:
                         lambda on, i=ident: self.execute(f"store-catalog-{'add' if on else 'remove'}-{i}"), summary)
         self.actions(box, [(_t("Ouvrir le Store"), lambda: self.spawn(["winlux-shell-app", "store"]))])
 
+    def store_update_section(self):
+        """Mises à jour du Store depuis GitHub (#3133) : réglage visible, rien
+        n'est téléchargé sans clic, retours en arrière au choix de l'utilisateur."""
+        if store_update_tool() is None: return
+        launcher = store_launcher_module()
+        if launcher is None: return
+        self.section(_t("Mises à jour du Store"), _t("Le Store peut se mettre à jour depuis GitHub, dans votre compte et sans mot de passe. Chaque version est signée par Winlux et vérifiée avant d’être utilisée ; sinon, le Store livré avec le système reste utilisé."))
+        box = self.card()
+        delivered = launcher.numero_livree()
+        used = launcher.copie_du_compte()
+        if used:
+            keys = launcher.lire_cles(os.path.join(used[0], "MANIFESTE")) or {}
+            version = _t("Version {n} téléchargée depuis GitHub").format(n=keys.get("numero", "?"))
+            commit = keys.get("commit", "")[:12]
+            if commit: version += f" ({commit})"
+        else:
+            version = _t("Version livrée avec le système") + (f" ({delivered})" if delivered else "")
+        self.row(box, _t("Version utilisée"), None, version)
+        failed = launcher.echecs(launcher.dossier())
+        if failed:
+            self.hint(_t("La version {n} n’a pas démarré : le Store livré est utilisé à sa place.").format(n=", ".join(sorted(failed))), box)
+        self.switch(box, _t("Rechercher au lancement du Store"), launcher.reglage_auto(),
+                    lambda on: self.store_update(["auto", "oui" if on else "non"], quiet=True),
+                    _t("Au plus une fois toutes les 6 heures. Seule la description signée est lue ; une bulle signale une nouvelle version, rien n’est installé sans votre accord."))
+        base = launcher.dossier()
+        previous = ""
+        try:
+            previous = os.readlink(os.path.join(base, "precedente"))
+        except OSError:
+            pass
+        self.actions(box, [(_t("Rechercher maintenant"), lambda: self.store_update(["rechercher"])),
+                           (_t("Installer la mise à jour"), lambda: self.store_update(["installer"])),
+                           (_t("Revenir à la version précédente"), lambda: self.store_update(["precedente"]), bool(previous.isdigit())),
+                           (_t("Revenir à la version livrée"), lambda: self.store_update(["livree"]), bool(used))])
+
+    def store_update(self, args, quiet=False):
+        """winlux-boutique-maj hors du fil GTK ; son verdict « resultat= » est traduit ici."""
+        tool = store_update_tool()
+        if tool is None: return
+        try:
+            process = subprocess.Popen([tool, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        except OSError as error:
+            self.show_error(_t("L’opération a échoué"), str(error))
+            return
+        messages = {
+            "a_jour": _t("Le Store est à jour."),
+            "disponible": _t("La version {n} du Store est disponible. Cliquez sur « Installer la mise à jour » pour voir sa source et son empreinte avant de l’installer."),
+            "pose": _t("La version {n} du Store est installée. Elle sera utilisée à la prochaine ouverture du Store."),
+            "fait": _t("C’est fait. Le changement sera visible à la prochaine ouverture du Store."),
+            "hors_ligne": _t("GitHub ne répond pas ou vous n’êtes pas connecté. Le Store actuel est gardé."),
+            "signature": _t("La signature de la version publiée ne correspond pas à la clé de Winlux : rien n’a été installé."),
+            "empreinte": _t("Un fichier téléchargé ne correspond pas à son empreinte SHA-256 : rien n’a été installé."),
+            "invalide": _t("La description publiée est illisible : rien n’a été installé."),
+            "ancien": _t("La version publiée est plus ancienne que celle utilisée : rien n’a été installé."),
+            "cle_absente": _t("La clé de vérification du Store manque sur ce PC : les mises à jour depuis GitHub sont impossibles."),
+            "aucune": _t("Aucune version précédente n’est gardée."),
+        }
+
+        def wait():
+            if process.poll() is None: return True
+            keys = keyvals(process.stdout.read() or "")
+            result = keys.get("resultat", "")
+            text = messages.get(result, "").replace("{n}", keys.get("numero", "?"))
+            if result in ("signature", "empreinte", "invalide", "cle_absente"):
+                self.show_error(_t("Mise à jour du Store refusée"), text + "\n" + _t("Source : {source}").format(source=keys.get("source", "")))
+            elif text and not quiet and result != "annule":
+                self.show_info(_t("Mises à jour du Store"), text)
+            self.extra_refresh()
+            return False
+        GLib.timeout_add(200, wait)
+
     def page_installed(self):
         """Applications installées (#722) : tout ce qui est installé, Linux et
         Windows, avec recherche, tri, taille et Désinstaller."""
@@ -4457,6 +5010,7 @@ class ExtraPages:
             self.row(box, _t("Applications installées"), None, _t("Liste complète des applications Linux et des programmes Windows, avec leur taille et la désinstallation."))
             self.actions(box, [(_t("Voir les applications installées"), lambda: self.open_page(PAGE_INSTALLED))])
         self.store_catalogs_section()
+        self.store_update_section()
         panel = default_apps_panel(self)
         if panel is not None:
             self.section(_t("Applications par défaut"))

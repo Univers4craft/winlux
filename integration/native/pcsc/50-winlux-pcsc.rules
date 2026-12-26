@@ -1,0 +1,11 @@
+// Cartes à puce (#3486). Winlux n'a ni systemd ni logind : polkit ne voit
+// jamais la session du bureau comme « active » et pcscd refusait tout client
+// qui n'est pas root. Les comptes du bureau sont tous dans le groupe plugdev
+// (winlux-accounts, installateur) : eux seuls lisent le lecteur et la carte.
+// Les comptes de service et les bacs à sable n'y sont pas, ils restent refusés.
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.debian.pcsc-lite.access_pcsc" ||
+        action.id === "org.debian.pcsc-lite.access_card") {
+        return subject.isInGroup("plugdev") ? polkit.Result.YES : polkit.Result.NO;
+    }
+});

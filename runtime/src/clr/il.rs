@@ -668,7 +668,9 @@ impl Interpreter {
                 // de Winlux partagent la culture courante du processus.
                 if namespace == "System.Threading" && class == "Thread" {
                     let culture = match name.as_str() {
-                        "get_CurrentCulture" | "set_CurrentCulture" | "get_CurrentUICulture"
+                        "get_CurrentCulture"
+                        | "set_CurrentCulture"
+                        | "get_CurrentUICulture"
                         | "set_CurrentUICulture" => Some(name.clone()),
                         _ => None,
                     };
@@ -684,7 +686,12 @@ impl Interpreter {
                         });
                         if let Some((asm, tok)) = found {
                             let rest: Vec<Value> = args.iter().skip(1).copied().collect();
-                            return match self.execute_in(asm, Token(tok).rid(), rest, Gen::default()) {
+                            return match self.execute_in(
+                                asm,
+                                Token(tok).rid(),
+                                rest,
+                                Gen::default(),
+                            ) {
                                 ExecResult::Return(v) => Ok(v),
                                 ExecResult::Exception(e) => Err(e),
                             };
@@ -2022,9 +2029,15 @@ impl Interpreter {
                 let token = tok1();
                 frame!().ip = next_ip;
                 if Token(token).table() != TableId::StandAloneSig as u8 {
-                    return Err(exception("InvalidProgramException", "calli sans signature autonome"));
+                    return Err(exception(
+                        "InvalidProgramException",
+                        "calli sans signature autonome",
+                    ));
                 }
-                let blob = self.assembly.get_standalone_sig(Token(token).rid()).signature;
+                let blob = self
+                    .assembly
+                    .get_standalone_sig(Token(token).rid())
+                    .signature;
                 let sig = metadata::decode_method_sig(self.assembly.get_blob(blob));
                 let conv = sig.calling_convention & 0x0F;
                 if !matches!(conv, 1..=4 | 9) {
@@ -2121,7 +2134,11 @@ impl Interpreter {
                 }
                 // Références : 0 pour le moteur, le type gardé pour la
                 // réflexion (`GetType()` d'un string[]).
-                let elem = if kind == Kind::Ref { gc::REF_ELEM | elem } else { elem };
+                let elem = if kind == Kind::Ref {
+                    gc::REF_ELEM | elem
+                } else {
+                    elem
+                };
                 let ptr =
                     gc::with_gc(|gc| gc.alloc_array_of(elem, kind.elem_size(), length as usize));
                 push!(Value::Ref(ptr));
@@ -2431,7 +2448,9 @@ impl Interpreter {
                     // message (#733).
                     if crate::log::enabled(crate::log::Level::Trace) {
                         let ty = gc::type_of(p)
-                            .and_then(|id| types::with_types(|reg| reg.get(id).map(|t| t.full_name())))
+                            .and_then(|id| {
+                                types::with_types(|reg| reg.get(id).map(|t| t.full_name()))
+                            })
                             .unwrap_or_default();
                         crate::trace!("clr : {} levée par {}", ty, self.location(offset));
                     }

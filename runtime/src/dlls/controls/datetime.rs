@@ -270,7 +270,11 @@ fn typed(m: Moment, c: char, value: u32) -> Option<Moment> {
         'M' if (1..=12).contains(&value) => r.month = value as u16,
         'y' => {
             // Année sur deux chiffres : dans le siècle de l'année affichée.
-            r.year = if value < 100 { m.year / 100 * 100 + value as u16 } else { value.min(9999) as u16 };
+            r.year = if value < 100 {
+                m.year / 100 * 100 + value as u16
+            } else {
+                value.min(9999) as u16
+            };
             if r.year < 1601 {
                 return None;
             }
@@ -349,7 +353,9 @@ fn format_of(hwnd: usize, d: &Dtp) -> String {
         l.time_format.to_string()
     } else if s & DTS_LONGDATEFORMAT != 0 && s & DTS_TIMEFORMAT_BIT == 0 {
         l.long_date.to_string()
-    } else if s & (DTS_TIMEFORMAT_BIT | DTS_LONGDATEFORMAT) == (DTS_TIMEFORMAT_BIT | DTS_LONGDATEFORMAT) {
+    } else if s & (DTS_TIMEFORMAT_BIT | DTS_LONGDATEFORMAT)
+        == (DTS_TIMEFORMAT_BIT | DTS_LONGDATEFORMAT)
+    {
         // DTS_SHORTDATECENTURYFORMAT : l'année sur quatre chiffres.
         let f = l.short_date.to_string();
         if f.contains("yyyy") {
@@ -393,7 +399,11 @@ fn zones(hwnd: usize, d: &Dtp) -> (Option<Rect>, Rect, Rect) {
     let w = if d.dropped { d.closed_w } else { r.width() };
     let body = Rect::from_size(0, 0, w, h);
     let check = (style(hwnd) & DTS_SHOWNONE != 0).then(|| Rect::from_size(0, 0, CHECK_W, h));
-    let bw = if style(hwnd) & DTS_UPDOWN != 0 { 18 } else { BUTTON_W };
+    let bw = if style(hwnd) & DTS_UPDOWN != 0 {
+        18
+    } else {
+        BUTTON_W
+    };
     let button = Rect {
         left: body.right - bw,
         ..body
@@ -410,7 +420,10 @@ fn zones(hwnd: usize, d: &Dtp) -> (Option<Rect>, Rect, Rect) {
 fn piece_rects(hwnd: usize, d: &Dtp, area: Rect) -> Vec<(Rect, Piece)> {
     let f = font(hwnd);
     let pieces = parse_format(&format_of(hwnd, d));
-    let widths: Vec<i32> = pieces.iter().map(|p| measure(f, &piece_text(p, d.value)).0).collect();
+    let widths: Vec<i32> = pieces
+        .iter()
+        .map(|p| measure(f, &piece_text(p, d.value)).0)
+        .collect();
     let total: i32 = widths.iter().sum();
     let mut x = if style(hwnd) & DTS_RIGHTALIGN != 0 {
         (area.right - total).max(area.left)
@@ -466,10 +479,19 @@ fn notify_change(hwnd: usize) {
         id_from: id,
         code: DTN_DATETIMECHANGE,
         _pad: 0,
-        flags: if d.none { GDT_NONE as u32 } else { GDT_VALID as u32 },
+        flags: if d.none {
+            GDT_NONE as u32
+        } else {
+            GDT_VALID as u32
+        },
         st: d.value.to_system(),
     };
-    send(parent(hwnd), WM_NOTIFY, id, &mut n as *mut NmDateTimeChange as isize);
+    send(
+        parent(hwnd),
+        WM_NOTIFY,
+        id,
+        &mut n as *mut NmDateTimeChange as isize,
+    );
 }
 
 fn clamp_range(d: &Dtp, m: Moment) -> Moment {
@@ -555,7 +577,9 @@ fn type_digit(hwnd: usize, ch: char) {
     let done = digits.len() >= digits_of(c);
     match typed(d.value, c, value) {
         Some(m) => {
-            update(hwnd, |d| d.digits = if done { String::new() } else { digits });
+            update(hwnd, |d| {
+                d.digits = if done { String::new() } else { digits }
+            });
             change(hwnd, m);
             if done {
                 move_field(hwnd, 1);
@@ -617,7 +641,11 @@ fn cal_first(year: u16, month: u16) -> (u16, u16, u16) {
     if back == 0 {
         return (year, month, 1);
     }
-    let (py, pm) = if month == 1 { (year - 1, 12) } else { (year, month - 1) };
+    let (py, pm) = if month == 1 {
+        (year - 1, 12)
+    } else {
+        (year, month - 1)
+    };
     (py, pm, days_in_month(py, pm) - back + 1)
 }
 
@@ -792,7 +820,10 @@ fn paint_calendar(hwnd: usize, d: &Dtp, p: &Painter) {
             day: 2 + wd,
             ..d.value
         };
-        let label: String = locale::format_picture(l, "ddd", &day.to_locale()).chars().take(2).collect();
+        let label: String = locale::format_picture(l, "ddd", &day.to_locale())
+            .chars()
+            .take(2)
+            .collect();
         let cell = Rect {
             left: names.left + k as i32 * cw,
             right: names.left + (k as i32 + 1) * cw,
@@ -800,7 +831,14 @@ fn paint_calendar(hwnd: usize, d: &Dtp, p: &Painter) {
         };
         p.text(cell, &label, STRONG_BORDER, 1);
     }
-    p.line(names.left, names.bottom - 1, names.right, names.bottom - 1, CONTROL_BORDER, 1);
+    p.line(
+        names.left,
+        names.bottom - 1,
+        names.right,
+        names.bottom - 1,
+        CONTROL_BORDER,
+        1,
+    );
     // Six semaines.
     let today = Moment::now();
     let (fy, fm, fd) = cal_first(cy, cm);
@@ -866,7 +904,10 @@ fn paint(hwnd: usize, target: usize) {
         return;
     }
     if let Some(d) = get(hwnd) {
-        let p = Painter { hdc, font: font(hwnd) };
+        let p = Painter {
+            hdc,
+            font: font(hwnd),
+        };
         let on = enabled(hwnd);
         let full = client(hwnd);
         let (check, area, button) = zones(hwnd, &d);
@@ -879,7 +920,11 @@ fn paint(hwnd: usize, target: usize) {
         let text_color = background(
             hwnd,
             hdc,
-            if on { WM_CTLCOLOREDIT } else { WM_CTLCOLORSTATIC },
+            if on {
+                WM_CTLCOLOREDIT
+            } else {
+                WM_CTLCOLORSTATIC
+            },
             if on { FIELD } else { face_color() },
             &p,
             if d.dropped { body } else { full },
@@ -894,7 +939,11 @@ fn paint(hwnd: usize, target: usize) {
                 p.line(b.left + 5, b.top + 9, b.left + 10, b.top + 3, col, 2);
             }
         }
-        let color = if on && !d.none { text_color } else { TEXT_DISABLED };
+        let color = if on && !d.none {
+            text_color
+        } else {
+            TEXT_DISABLED
+        };
         let fh = line_height(p.font);
         let ty = area.top + (area.height() - fh) / 2;
         for (i, (r, piece)) in piece_rects(hwnd, &d, area).into_iter().enumerate() {
@@ -959,7 +1008,14 @@ fn click(hwnd: usize, x: i32, y: i32) {
     }
     if inside(button) {
         if style(hwnd) & DTS_UPDOWN != 0 {
-            step_field(hwnd, if y < button.top + button.height() / 2 { 1 } else { -1 });
+            step_field(
+                hwnd,
+                if y < button.top + button.height() / 2 {
+                    1
+                } else {
+                    -1
+                },
+            );
         } else if !d.none {
             drop_calendar(hwnd, true);
         }
@@ -1012,12 +1068,25 @@ fn key(hwnd: usize, vk: usize, alt: bool) -> bool {
                 for _ in 0..(n as i32).unsigned_abs() {
                     m = if n > 0 {
                         let (y, mo, da) = add_days(m.year, m.month, m.day, 1);
-                        Moment { year: y, month: mo, day: da, ..m }
+                        Moment {
+                            year: y,
+                            month: mo,
+                            day: da,
+                            ..m
+                        }
                     } else if m.day > 1 {
-                        Moment { day: m.day - 1, ..m }
+                        Moment {
+                            day: m.day - 1,
+                            ..m
+                        }
                     } else {
                         let (y, mo) = shift_month(m.year, m.month, -1);
-                        Moment { year: y, month: mo, day: days_in_month(y, mo), ..m }
+                        Moment {
+                            year: y,
+                            month: mo,
+                            day: days_in_month(y, mo),
+                            ..m
+                        }
                     };
                 }
                 change(hwnd, m);
@@ -1038,7 +1107,11 @@ fn key(hwnd: usize, vk: usize, alt: bool) -> bool {
         VK_RIGHT => move_field(hwnd, 1),
         VK_HOME | VK_END => {
             let list = fields(&parse_format(&format_of(hwnd, &d)));
-            let target = if vk == VK_HOME { list.first() } else { list.last() };
+            let target = if vk == VK_HOME {
+                list.first()
+            } else {
+                list.last()
+            };
             if let Some(&t) = target {
                 update(hwnd, |d| {
                     d.field = t;
@@ -1094,7 +1167,10 @@ fn init(hwnd: usize) {
     );
     // Premier champ modifiable choisi.
     if let Some(d) = get(hwnd) {
-        let first = fields(&parse_format(&format_of(hwnd, &d))).first().copied().unwrap_or(0);
+        let first = fields(&parse_format(&format_of(hwnd, &d)))
+            .first()
+            .copied()
+            .unwrap_or(0);
         update(hwnd, |d| d.field = first);
     }
     set_text(hwnd);
@@ -1215,8 +1291,16 @@ pub(super) unsafe extern "win64" fn dtp_proc(hwnd: usize, msg: u32, wp: usize, l
         }
         DTM_SETRANGE => {
             let base = lp as *const SystemTime;
-            let min = if wp & GDTR_MIN != 0 && lp != 0 { read_moment(base as isize) } else { None };
-            let max = if wp & GDTR_MAX != 0 && lp != 0 { read_moment(base.add(1) as isize) } else { None };
+            let min = if wp & GDTR_MIN != 0 && lp != 0 {
+                read_moment(base as isize)
+            } else {
+                None
+            };
+            let max = if wp & GDTR_MAX != 0 && lp != 0 {
+                read_moment(base.add(1) as isize)
+            } else {
+                None
+            };
             update(hwnd, |d| {
                 d.min = min;
                 d.max = max;
@@ -1251,7 +1335,10 @@ pub(super) unsafe extern "win64" fn dtp_proc(hwnd: usize, msg: u32, wp: usize, l
         }
         DTM_SETMCCOLOR => {
             if wp < 6 {
-                update(hwnd, |d| std::mem::replace(&mut d.mc_colors[wp], lp as u32) as isize).unwrap_or(-1)
+                update(hwnd, |d| {
+                    std::mem::replace(&mut d.mc_colors[wp], lp as u32) as isize
+                })
+                .unwrap_or(-1)
             } else {
                 -1
             }
@@ -1270,7 +1357,10 @@ pub(super) unsafe extern "win64" fn dtp_proc(hwnd: usize, msg: u32, wp: usize, l
             0
         }
         DTM_GETMCFONT => get(hwnd).map_or(0, |d| d.mc_font as isize),
-        DTM_SETMCSTYLE => update(hwnd, |d| std::mem::replace(&mut d.mc_style, lp as usize) as isize).unwrap_or(0),
+        DTM_SETMCSTYLE => update(hwnd, |d| {
+            std::mem::replace(&mut d.mc_style, lp as usize) as isize
+        })
+        .unwrap_or(0),
         DTM_GETMCSTYLE => get(hwnd).map_or(0, |d| d.mc_style as isize),
         DTM_CLOSEMONTHCAL => {
             drop_calendar(hwnd, false);
@@ -1282,7 +1372,11 @@ pub(super) unsafe extern "win64" fn dtp_proc(hwnd: usize, msg: u32, wp: usize, l
             };
             let f = font(hwnd);
             let text_w = measure(f, &display(hwnd, &d)).0;
-            let check = if style(hwnd) & DTS_SHOWNONE != 0 { CHECK_W + 2 } else { 6 };
+            let check = if style(hwnd) & DTS_SHOWNONE != 0 {
+                CHECK_W + 2
+            } else {
+                6
+            };
             let w = check + text_w + 8 + BUTTON_W;
             let h = (line_height(f) + 10).max(22);
             if lp != 0 {
@@ -1300,12 +1394,18 @@ pub(super) unsafe extern "win64" fn dtp_proc(hwnd: usize, msg: u32, wp: usize, l
                 let (check, _, button) = zones(hwnd, &d);
                 let base = lp as *mut u8;
                 let put_rect = |at: usize, r: Rect| {
-                    std::ptr::write_unaligned(base.add(at) as *mut [i32; 4], [r.left, r.top, r.right, r.bottom]);
+                    std::ptr::write_unaligned(
+                        base.add(at) as *mut [i32; 4],
+                        [r.left, r.top, r.right, r.bottom],
+                    );
                 };
                 put_rect(4, check.unwrap_or_default());
                 std::ptr::write_unaligned(base.add(20) as *mut u32, if d.none { 0 } else { 0x10 }); // STATE_SYSTEM_CHECKED
                 put_rect(24, button);
-                std::ptr::write_unaligned(base.add(40) as *mut u32, if d.dropped { 0x8 } else { 0 }); // STATE_SYSTEM_PRESSED
+                std::ptr::write_unaligned(
+                    base.add(40) as *mut u32,
+                    if d.dropped { 0x8 } else { 0 },
+                ); // STATE_SYSTEM_PRESSED
                 for at in [48usize, 56, 64] {
                     std::ptr::write_unaligned(base.add(at) as *mut usize, 0);
                 }

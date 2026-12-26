@@ -618,18 +618,39 @@ is_touchscreen() {
     return 1
 }
 
+# Pavé tactile : INPUT_PROP_POINTER (bit 0 de « properties ») et
+# BTN_TOOL_FINGER (touche 0x145 = 325, bit 5 du 6e mot de 64 bits en partant
+# de la droite dans « capabilities/key »). Le nom ne sert qu'en secours, et
+# jamais pour un écran tactile : un écran ELAN s'appelle « ELAN2514:00
+# 04F3:2A1C », sans suffixe (#3485). is_touchpad DOSSIER_DEVICE.
+is_touchpad() {
+    is_touchscreen "$1" && return 1
+    tp_props=$(cat "$1/properties" 2>/dev/null || echo 0)
+    tp_props=${tp_props##* }
+    tp_keys=$(cat "$1/capabilities/key" 2>/dev/null || echo 0)
+    case "$tp_props$tp_keys" in *[!0-9a-fA-F\ ]*|"") tp_props=0; tp_keys=0 ;; esac
+    # shellcheck disable=SC2086
+    set -- $tp_keys
+    tp_word=0
+    if test $# -ge 6; then eval "tp_word=\${$(($# - 5))}"; fi
+    if test $(( 0x$tp_props & 1 )) -eq 1 && test $(( (0x$tp_word >> 5) & 1 )) -eq 1; then
+        return 0
+    fi
+    case "$(cat "$1/name" 2>/dev/null || echo "")" in
+        *[Tt]ouchpad*|*[Tt]rackpad*|*[Cc]lickpad*|*Synaptics*|*Cypress*|*ALPS*) return 0 ;;
+    esac
+    return 1
+}
+
 detect_input() {
     # Touchpad (i2c_hid_acpi, hid_multitouch : chargés d'après le modalias)
     touchpad_found=0
     for dev in /sys/class/input/event*; do
         test -d "$dev/device" || continue
-        name=$(cat "$dev/device/name" 2>/dev/null || echo "")
-        case "$name" in
-            *[Tt]ouchpad*|*[Tt]rackpad*|*Synaptics*|*ELAN*|*Cypress*|*ALPS*)
-                touchpad_found=1
-                log "Touchpad détecté : $name"
-                ;;
-        esac
+        if is_touchpad "$dev/device"; then
+            touchpad_found=1
+            log "Touchpad détecté : $(cat "$dev/device/name" 2>/dev/null || echo "?")"
+        fi
     done
     printf '%s\n' "$touchpad_found" >/run/winlux/hw/has-touchpad
 

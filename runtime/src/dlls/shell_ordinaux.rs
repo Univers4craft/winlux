@@ -6,6 +6,13 @@
 //! - shlwapi #176 : `IUnknown_QueryService` (shlwapi.h) ;
 //! - shlwapi #219 : `QISearch` (shlwapi.h, structure `QITAB`).
 //!
+//! Numéro lu dans la bibliothèque d'importation `um/x64/shell32.lib` du
+//! paquet NuGet public Microsoft.Windows.SDK.CPP.x64 10.0.26100.4654
+//! (sha256 81d8682f…2aad5), noms et numéros seulement, par un script à nous
+//! (règle des ordinaux, #1392) :
+//! - shell32 #526 : `SHFlushSFCache` (shlobj_core.h), appelée par numéro par
+//!   FileSyncConfig.exe de OneDrive (#3473).
+//!
 //! Aucun binaire Microsoft ni d'éditeur n'a été lu pour les écrire.
 
 use super::comobj::{Guid, E_NOINTERFACE, E_POINTER, IID_IUNKNOWN};
@@ -149,10 +156,17 @@ unsafe fn find_entry(table: *const u8, wanted: &Guid, x86: bool) -> Option<i32> 
     }
 }
 
+/// SHFlushSFCache (Learn) : vide le cache des dossiers spéciaux après un
+/// changement de leur chemin. Winlux relit ces chemins à chaque appel :
+/// aucun cache à vider.
+pub extern "win64" fn sh_flush_sf_cache() {}
+
 pub fn shell32() -> crate::dlls::Exports {
     crate::exports! {
         "SHRestricted" => fn sh_restricted,
         "#100" => fn sh_restricted,
+        "SHFlushSFCache" => fn sh_flush_sf_cache,
+        "#526" => fn sh_flush_sf_cache,
     }
 }
 
@@ -301,6 +315,9 @@ mod tests {
             assert_eq!(sh_restricted(0x4000_0001), 0);
         }
         assert!(crate::dlls::lookup("shell32", "#100").is_some());
+        assert!(crate::dlls::lookup("shell32", "#526").is_some());
+        assert!(crate::dlls::lookup("shell32", "SHFlushSFCache").is_some());
+        sh_flush_sf_cache();
         assert!(crate::dlls::lookup("shlwapi", "#176").is_some());
         assert!(crate::dlls::lookup("shlwapi", "#219").is_some());
     }

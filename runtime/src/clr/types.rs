@@ -495,7 +495,12 @@ impl TypeRegistry {
                             && m.param_count == param_count
                             && (params.len() != m.params.len()
                                 || params.iter().enumerate().all(|(i, a)| {
-                                    same_param_key(a, keys.get(i), &m.params[i], m.param_keys.get(i))
+                                    same_param_key(
+                                        a,
+                                        keys.get(i),
+                                        &m.params[i],
+                                        m.param_keys.get(i),
+                                    )
                                 }))
                     })
                 });

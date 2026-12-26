@@ -215,6 +215,8 @@ struct Ctl {
     check: u32,
     pressed: bool,
     focused: bool,
+    /// Marges du texte posées par BCM_SETTEXTMARGIN (gauche, haut, droite, bas).
+    text_margin: Option<[i32; 4]>,
     // Champ de saisie (EDIT, partie éditable d'une COMBOBOX)
     edit: EditState,
     // Liste (LISTBOX, liste d'une COMBOBOX)
@@ -245,6 +247,7 @@ impl Ctl {
             check: 0,
             pressed: false,
             focused: false,
+            text_margin: None,
             edit: EditState {
                 limit: 30_000,
                 ..EditState::default()
@@ -542,10 +545,17 @@ fn ellipsize(font: usize, text: &str, width: i32) -> String {
 }
 
 fn wrap(font: usize, text: &str, width: i32) -> Vec<String> {
+    wrap_with(text, width, &|s: &str| measure(font, s).0)
+}
+
+/// Coupure des lignes d'une statique, avec une mesure donnée : chaque ligne
+/// candidate est mesurée entière, comme elle sera dessinée. La boîte de
+/// message calcule sa taille avec cette même coupure (#3010).
+pub(crate) fn wrap_with(text: &str, width: i32, measure: &dyn Fn(&str) -> i32) -> Vec<String> {
     let mut lines = Vec::new();
     for raw in text.split('\n') {
         let raw = raw.trim_end_matches('\r');
-        if width <= 0 || measure(font, raw).0 <= width {
+        if width <= 0 || measure(raw) <= width {
             lines.push(raw.to_string());
             continue;
         }
@@ -556,7 +566,7 @@ fn wrap(font: usize, text: &str, width: i32) -> Vec<String> {
             // DrawText(DT_WORDBREAK) : le couper renvoyait son dernier
             // caractère sur une ligne invisible (empreinte SHA256 tronquée de
             // FileZilla, #951).
-            if line.is_empty() || measure(font, candidate.trim_end()).0 <= width {
+            if line.is_empty() || measure(candidate.trim_end()) <= width {
                 line = candidate;
             } else {
                 lines.push(line.trim_end().to_string());
@@ -896,6 +906,14 @@ const BS_LEFTTEXT: u32 = 0x20;
 const BS_ICON: u32 = 0x40;
 const BS_BITMAP: u32 = 0x80;
 const BS_PUSHLIKE: u32 = 0x1000;
+const BS_LEFT: u32 = 0x100;
+const BS_RIGHT: u32 = 0x200;
+const BS_MULTILINE: u32 = 0x2000;
+const BCM_GETIDEALSIZE: u32 = 0x1601;
+const BCM_SETTEXTMARGIN: u32 = 0x1604;
+const BCM_GETTEXTMARGIN: u32 = 0x1605;
+/// Marges du texte d'un bouton poussoir quand le programme n'en pose pas.
+const BUTTON_TEXT_MARGIN: [i32; 4] = [8, 3, 8, 3];
 const BS_NOTIFY: u32 = 0x4000;
 
 /// Contrôle de fond qui en entoure d'autres : cadre de groupe, onglets,
@@ -932,7 +950,27 @@ pub fn is_backdrop(hwnd: usize) -> bool {
         // SS_OWNERDRAW aussi : le logo de « À propos » de Notepad++ occupe
         // 192 × 192 pixels mais n'en dessine que 80 ; devant, il masquerait
         // le numéro de version et le lien posés à côté.
-        Some(Kind::Static) => matches!(style(hwnd) & 0x1F, 0x4..=0x9 | 0x0D | 0x10..=0x12),
+        Some(Kind::Static) => match style(hwnd) & 0x1F {
+            0x4..=0x9 | 0x0D | 0x10..=0x12 => true,
+            // Texte vide : un simple fond (bandeau blanc et filet des boîtes
+            // de Rufus, qui recouvrent l'icône et le message, #613).
+            0x0..=0x2 | 0x0B | 0x0C => title(hwnd).is_empty(),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Contrôle que la souris traverse, comme sous Windows où il répond
+/// HTTRANSPARENT à WM_NCHITTEST : un statique sans SS_NOTIFY et un cadre de
+/// groupe. Le message souris va à la fenêtre de dessous, son parent. PuTTYgen
+/// compte les mouvements sur sa boîte de dialogue pour son aléa ; posés sur le
+/// cadre « Key », ils n'arrivaient jamais et la clé ne se générait pas (#1049).
+pub fn passes_mouse_to_parent(hwnd: usize) -> bool {
+    const SS_NOTIFY: u32 = 0x100;
+    match kind_of(hwnd) {
+        Some(Kind::Static) => style(hwnd) & SS_NOTIFY == 0,
+        Some(Kind::Button) => button_type(hwnd) == BS_GROUPBOX,
         _ => false,
     }
 }
@@ -1077,13 +1115,54 @@ fn paint_button(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
         };
         p.frame(f, if default { FIELD } else { TEXT });
     }
+    let st = style(hwnd);
+    if st & BS_MULTILINE != 0 {
+        // BS_MULTILINE : retours à la ligne du libellé respectés et lignes
+        // trop longues coupées aux mots, bloc centré verticalement. Le
+        // lien de commande de TaskDialog sépare ainsi son titre de sa note.
+        let m = c.text_margin.unwrap_or(BUTTON_TEXT_MARGIN);
+        let inner = Rect {
+            left: r.left + m[0],
+            top: r.top + m[1],
+            right: r.right - m[2],
+            bottom: r.bottom - m[3],
+        };
+        let lines = wrap(p.font, &label, inner.width());
+        let lh = line_height(p.font);
+        let total = lh * lines.len() as i32;
+        let mut y = inner.top + ((inner.height() - total) / 2).max(0);
+        let align = if st & (BS_LEFT | BS_RIGHT) == BS_LEFT {
+            0
+        } else if st & (BS_LEFT | BS_RIGHT) == BS_RIGHT {
+            2
+        } else {
+            1
+        };
+        for line in lines {
+            if y >= inner.bottom {
+                break;
+            }
+            p.text(
+                Rect::from_size(inner.left, y, inner.width(), lh),
+                &line,
+                text,
+                align,
+            );
+            y += lh;
+        }
+        return;
+    }
     // Image de BM_SETIMAGE : seule et centrée avec BS_BITMAP/BS_ICON ou
     // sans texte, sinon à gauche du texte, l'ensemble centré.
     let image = button_image(hwnd).and_then(|(h, icon)| image_size(h, icon).map(|s| (h, icon, s)));
     match image {
         Some((h, icon, (w, ih))) => {
             let only = style(hwnd) & (BS_BITMAP | BS_ICON) != 0 || label.is_empty();
-            let tw = if only { 0 } else { measure(p.font, &label).0 + 4 };
+            let tw = if only {
+                0
+            } else {
+                measure(p.font, &label).0 + 4
+            };
             let x = r.left + (r.width() - w - tw) / 2;
             let y = r.top + (r.height() - ih) / 2;
             draw_image(p, h, icon, x, y, w, ih);
@@ -1097,6 +1176,42 @@ fn paint_button(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
         }
         None => p.text(r, &label, text, 1),
     }
+}
+
+/// Taille idéale d'un bouton (BCM_GETIDEALSIZE) : celle qui contient son
+/// libellé, dans sa police, avec ses marges. Les programmes s'en servent
+/// pour poser leurs boutons ; rendue nulle, elle les écrasait à quelques
+/// pixels (installateur de SumatraPDF).
+fn button_ideal_size(hwnd: usize) -> (i32, i32) {
+    let c = snapshot(hwnd);
+    let font = c
+        .as_ref()
+        .map(font_of)
+        .unwrap_or_else(|| gdi32::get_stock_object(17));
+    let label = strip_prefix(&title(hwnd));
+    let lh = line_height(font);
+    let lines: Vec<&str> = if label.is_empty() {
+        Vec::new()
+    } else {
+        label.split('\n').collect()
+    };
+    let text_w = lines
+        .iter()
+        .map(|l| measure(font, l.trim_end_matches('\r')).0)
+        .max()
+        .unwrap_or(0);
+    let text_h = lh * lines.len().max(1) as i32;
+    let t = button_type(hwnd);
+    if is_check_like(t) || is_radio(t) {
+        // Case de 13 pixels, 3 pixels d'écart, comme le dessin ci-dessus.
+        return (13 + 3 + text_w + 2, text_h.max(13) + 2);
+    }
+    if t == BS_GROUPBOX {
+        return (text_w + 16, text_h + 8);
+    }
+    let m = c.and_then(|c| c.text_margin).unwrap_or(BUTTON_TEXT_MARGIN);
+    // Bordure d'un pixel de chaque côté autour des marges.
+    (text_w + m[0] + m[2] + 2, text_h + m[1] + m[3] + 2 + 4)
 }
 
 /// Coche les boutons radio d'un groupe : `hwnd` coché, les autres boutons
@@ -1212,6 +1327,37 @@ unsafe fn button_proc_impl(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Optio
                 Some((h, i)) if i == icon => h as isize,
                 _ => 0,
             })
+        }
+        BCM_GETIDEALSIZE => {
+            // lParam : SIZE*. Rend TRUE.
+            if lp == 0 {
+                return Some(0);
+            }
+            let (cx, cy) = button_ideal_size(hwnd);
+            let size = lp as *mut i32;
+            std::ptr::write_unaligned(size, cx);
+            std::ptr::write_unaligned(size.add(1), cy);
+            Some(1)
+        }
+        BCM_SETTEXTMARGIN | BCM_GETTEXTMARGIN => {
+            // lParam : RECT* (gauche, haut, droite, bas). Rend TRUE.
+            if lp == 0 {
+                return Some(0);
+            }
+            let rect = lp as *mut i32;
+            if msg == BCM_SETTEXTMARGIN {
+                let m = [0, 1, 2, 3].map(|i| std::ptr::read_unaligned(rect.add(i)));
+                with_ctl(hwnd, |c| c.text_margin = Some(m));
+                invalidate(hwnd);
+            } else {
+                let m = with_ctl(hwnd, |c| c.text_margin)
+                    .flatten()
+                    .unwrap_or(BUTTON_TEXT_MARGIN);
+                for (i, v) in m.into_iter().enumerate() {
+                    std::ptr::write_unaligned(rect.add(i), v);
+                }
+            }
+            Some(1)
         }
         WM_GETDLGCODE => Some(match t {
             BS_DEFPUSHBUTTON => DLGC_BUTTON | DLGC_DEFPUSHBUTTON,
@@ -1438,7 +1584,39 @@ fn draw_image(p: &Painter, image: usize, icon: bool, x: i32, y: i32, w: i32, h: 
     } else {
         let mem = gdi32::create_compatible_dc(p.hdc);
         let old = gdi32::select_object(mem, image);
-        gdi32::bit_blt(p.hdc, x, y, w, h, mem, 0, 0, 0x00CC_0020);
+        let blend = has_alpha_pixels(image)
+            .then(|| super::lookup("msimg32", "AlphaBlend"))
+            .flatten();
+        match blend {
+            // Learn (STM_SETIMAGE) : une bitmap dont des pixels ont un alpha
+            // non nul est traitée à part par le statique ; elle est posée
+            // en tenant compte de sa transparence, le fond reste visible.
+            // Le logo de l'installeur de OneDrive l'est ainsi (#3479).
+            Some(f) => {
+                type Blend = unsafe extern "win64" fn(
+                    usize,
+                    i32,
+                    i32,
+                    i32,
+                    i32,
+                    usize,
+                    i32,
+                    i32,
+                    i32,
+                    i32,
+                    u32,
+                ) -> i32;
+                // SAFETY : adresse d'AlphaBlend (msimg32), même signature.
+                unsafe {
+                    let f: Blend = std::mem::transmute(f);
+                    // AC_SRC_OVER, opacité 255, AC_SRC_ALPHA.
+                    f(p.hdc, x, y, w, h, mem, 0, 0, w, h, 0x01FF_0000);
+                }
+            }
+            None => {
+                gdi32::bit_blt(p.hdc, x, y, w, h, mem, 0, 0, 0x00CC_0020);
+            }
+        }
         gdi32::select_object(mem, old);
         gdi32::delete_dc(mem);
     }
@@ -1452,6 +1630,12 @@ fn button_images() -> &'static Mutex<HashMap<usize, (usize, bool)>> {
 
 fn button_image(hwnd: usize) -> Option<(usize, bool)> {
     lock(button_images()).get(&hwnd).copied()
+}
+
+/// Bitmap DIB 32 bits dont au moins un pixel a un alpha non nul.
+fn has_alpha_pixels(image: usize) -> bool {
+    gui::bitmap_pixels(image)
+        .is_some_and(|(_, _, px, alpha)| alpha && px.iter().any(|c| c >> 24 != 0))
 }
 
 // ---------- EDIT (et partie éditable d'une COMBOBOX) ----------

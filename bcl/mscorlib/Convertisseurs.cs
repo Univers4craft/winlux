@@ -114,6 +114,11 @@ namespace System.ComponentModel
 
         public class StandardValuesCollection : ICollection
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+
             private readonly List<object> _valeurs = new List<object>();
             public StandardValuesCollection(ICollection values) { if (values != null) foreach (object o in values) _valeurs.Add(o); }
             internal StandardValuesCollection(IEnumerable values) { foreach (object o in values) _valeurs.Add(o); }

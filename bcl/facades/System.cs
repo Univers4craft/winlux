@@ -106,6 +106,16 @@ namespace System.Net
         public void Dispose() { throw new InvalidOperationException("façade"); }
     }
 
+    [Flags]
+    public enum SecurityProtocolType { SystemDefault = 0, Ssl3 = 48, Tls = 192, Tls11 = 768, Tls12 = 3072, Tls13 = 12288 }
+
+    public static class ServicePointManager
+    {
+        public static SecurityProtocolType SecurityProtocol { get { throw new InvalidOperationException("façade"); } set { throw new InvalidOperationException("façade"); } }
+        public static int DefaultConnectionLimit { get { throw new InvalidOperationException("façade"); } set { throw new InvalidOperationException("façade"); } }
+        public static bool Expect100Continue { get { throw new InvalidOperationException("façade"); } set { throw new InvalidOperationException("façade"); } }
+    }
+
     public abstract class WebRequest
     {
         public static WebRequest Create(string requestUriString) { throw new InvalidOperationException("façade"); }

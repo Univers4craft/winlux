@@ -109,7 +109,8 @@ impl Interpreter {
                     // aussi dans les parents du type nommé (#741) : un
                     // programme compilé contre une bibliothèque où elle est
                     // redéclarée (`new`) la trouve plus haut dans la nôtre.
-                    if let Some(c) = self.find_method_in_parents(asm, type_row, &name, mr.signature) {
+                    if let Some(c) = self.find_method_in_parents(asm, type_row, &name, mr.signature)
+                    {
                         return c;
                     }
                 }
@@ -174,7 +175,11 @@ impl Interpreter {
         name: &str,
         sig_blob: u32,
     ) -> Option<Callee> {
-        let mut id = self.domain[asm].type_ids.get(type_row as usize).copied().flatten()?;
+        let mut id = self.domain[asm]
+            .type_ids
+            .get(type_row as usize)
+            .copied()
+            .flatten()?;
         for _ in 0..64 {
             let (parent, def, args) = types::with_types(|reg| {
                 let parent = reg.get(id).map_or(0, |t| t.parent);

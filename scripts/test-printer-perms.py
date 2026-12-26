@@ -89,7 +89,9 @@ try:
         groups_given = useradd.split("-G ", 1)[1].split()[0].split(",") if "-G " in useradd else []
         check(result.returncode == 0, f"add {name} {kind} : {result.stderr}")
         check(("lpadmin" in groups_given) == expect, f"add {name} {kind} : groupes {groups_given}")
-        check("scanner" in groups_given and "audio" in groups_given, f"add {name} {kind} : groupes de base perdus {groups_given}")
+        check("scanner" in groups_given, f"add {name} {kind} : groupes de base perdus {groups_given}")
+        # Ni audio ni video (#336) : le siège donne le son au compte à l'écran.
+        check("audio" not in groups_given, f"add {name} {kind} : groupe audio donné {groups_given}")
 finally:
     shutil.rmtree(work)
 
@@ -98,10 +100,10 @@ check("winlux-accounts sync-printing" in services, "winlux-system-services ne la
 check(services.index("sync-printing") < services.index("/usr/sbin/cupsd -f"), "sync-printing doit passer avant cupsd")
 
 pages = (HERE / "winlux-settings-pages.py").read_text()
-search = pages[pages.index("def find_printers"):pages.index("def add_printer")]
+search = pages[pages.index("def printer_devices"):pages.index("def add_printer")]
 check("found.returncode" in search and "Le service d’impression a refusé la recherche :" in search,
       "Paramètres masque encore le refus de CUPS derrière « Aucune imprimante trouvée »")
-check("subprocess.run([\"lpinfo\", \"-v\"]" in search, "la recherche ne lit plus la sortie d'erreur de lpinfo")
+check("subprocess.run([\"lpinfo\", \"-l\", \"-v\"]" in search, "la recherche ne lit plus la sortie d'erreur de lpinfo")
 for lang, expected in (("en", "The print service refused the search:"), ("es", "El servicio de impresión rechazó la búsqueda:"),
                        ("de", "Der Druckdienst hat die Suche abgelehnt:")):
     out = subprocess.run([sys.executable, "-c", "import runpy,sys;m=runpy.run_path(sys.argv[1],run_name='t');"

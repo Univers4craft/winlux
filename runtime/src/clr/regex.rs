@@ -134,7 +134,9 @@ impl Interpreter {
                     std::thread::Builder::new()
                         .name("winlux-regex".into())
                         .stack_size(SEARCH_STACK)
-                        .spawn_scoped(scope, move || re.find_guarded(text, from, DEFAULT_DEPTH, deadline))
+                        .spawn_scoped(scope, move || {
+                            re.find_guarded(text, from, DEFAULT_DEPTH, deadline)
+                        })
                         .ok()
                         .and_then(|h| h.join().ok())
                 });

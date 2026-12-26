@@ -50,12 +50,25 @@ namespace System.Collections
     public interface ICollection : IEnumerable
     {
         int Count { get; }
+        // Learn, « ICollection.SyncRoot » : objet à verrouiller pour
+        // synchroniser l'accès (log4net : lock (((ICollection)liste).SyncRoot)).
+        object SyncRoot { get; }
+        bool IsSynchronized { get; }
+        void CopyTo(Array array, int index);
     }
 
     public interface IList : ICollection
     {
         object this[int index] { get; set; }
         int Add(object value);
+        bool Contains(object value);
+        int IndexOf(object value);
+        void Insert(int index, object value);
+        void Remove(object value);
+        void RemoveAt(int index);
+        void Clear();
+        bool IsReadOnly { get; }
+        bool IsFixedSize { get; }
     }
 }
 
@@ -185,6 +198,15 @@ namespace System.Collections.Generic
 
     public class List<T> : IList<T>, IReadOnlyList<T>, IList
     {
+        object ICollection.SyncRoot { get { return this; } }
+        bool ICollection.IsSynchronized { get { return false; } }
+        void ICollection.CopyTo(Array array, int index) { if (array == null) throw new ArgumentNullException("array"); foreach (object o in this) array.SetValue(o, index++); }
+        bool IList.Contains(object value) { return value is T || value == null ? Contains((T)value) : false; }
+        int IList.IndexOf(object value) { return value is T || value == null ? IndexOf((T)value) : -1; }
+        void IList.Insert(int index, object value) { Insert(index, (T)value); }
+        void IList.Remove(object value) { if (value is T || value == null) Remove((T)value); }
+        bool IList.IsReadOnly { get { return false; } }
+        bool IList.IsFixedSize { get { return false; } }
         private T[] _items;
         private int _size;
         private int _version;

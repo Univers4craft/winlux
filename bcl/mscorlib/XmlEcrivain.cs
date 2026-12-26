@@ -754,13 +754,13 @@ namespace System.Xml
         public override void WriteCData(string text)
         {
             VerifierOuvert();
-            if (text != null && text.IndexOf("]]>", StringComparison.Ordinal) >= 0)
-                throw new ArgumentException("Cannot have ']]>' inside an XML CDATA block.");
             FermerBalise();
             DeclarationAuto();
             MarquerTexte();
+            // « ]]> » dans le texte : coupé en deux sections, la seconde
+            // commençant par « > » (log4net, #389), plutôt qu'un refus.
             Ecrire("<![CDATA[");
-            Ecrire(text ?? string.Empty);
+            Ecrire((text ?? string.Empty).Replace("]]>", "]]]]><![CDATA[>"));
             Ecrire("]]>");
         }
 

@@ -267,7 +267,11 @@ impl Interpreter {
         let count = a.row_count(super::tables::TableId::TypeDef);
         for t in 1..=count {
             if a.type_methods(t).contains(&row) {
-                if let Some(Some(id)) = self.domain.get(asm).and_then(|i| i.type_ids.get(t as usize)) {
+                if let Some(Some(id)) = self
+                    .domain
+                    .get(asm)
+                    .and_then(|i| i.type_ids.get(t as usize))
+                {
                     return *id;
                 }
                 break;

@@ -263,6 +263,25 @@ fn retour_chariot_seul_coupe_la_ligne_d_une_boite_de_message() {
     );
 }
 
+/// #3010 : la mesure d'un texte entier n'est pas la somme de ses mots
+/// (arrondi au pixel de chaque morceau, crénage). La boîte doit donner à sa
+/// statique une largeur où la statique, qui mesure chaque ligne entière,
+/// coupe le texte au même nombre de lignes que celui prévu pour la hauteur ;
+/// sinon le « ? » final passe sur une ligne coupée.
+#[test]
+fn boite_de_message_meme_coupure_que_sa_statique_3010() {
+    // 6,5 px par caractère, arrondis vers le bas : chaque mot mesuré seul
+    // perd jusqu'à un demi-pixel.
+    let measure = |s: &str| s.chars().count() as i32 * 13 / 2;
+    let text = "Le fichier n'a pas pu être enregistré. Voulez-vous réessayer ?";
+    for max_w in [420, 300, 200, 120] {
+        let (lines, widest) = message_box_wrap(text, max_w, &measure);
+        let shown = crate::dlls::controls::wrap_with(text, widest, &measure);
+        println!("max {max_w} : prévu {lines} ligne(s) sur {widest} px, statique {shown:?}");
+        assert_eq!(shown.len() as i32, lines, "largeur {max_w}");
+    }
+}
+
 #[test]
 fn longue_boite_de_message_tient_dans_l_ecran() {
     // #1161 : la pile d'appels de Paint.NET donnait une boîte de 1492 px.
@@ -501,6 +520,52 @@ fn boite_agrandie_du_cadre_du_gestionnaire_3145() {
         corner.x <= client.right && corner.y <= client.bottom,
         "dernier bouton dans la zone client"
     );
+    gui::destroy_window(dlg);
+}
+
+#[test]
+fn cadre_appris_a_l_affichage_garde_la_zone_client_1149() {
+    // Le gestionnaire ne répond pas à la sonde : la boîte est créée sans
+    // cadre, et la procédure se recentre (GetWindowRect puis SetWindowPos à
+    // la même taille, comme TrackMania). Le vrai cadre n'est connu qu'à
+    // l'affichage : la zone client reste celle du modèle.
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe extern "win64" fn proc_(h: usize, msg: u32, _wp: usize, _lp: isize) -> isize {
+        if msg == WM_INITDIALOG {
+            let mut r = Rect::default();
+            user32::get_window_rect(h, &mut r);
+            // SWP_NOZORDER
+            user32::set_window_pos(h, 0, 100, 200, r.width(), r.height(), 0x0004);
+        }
+        (msg == WM_INITDIALOG) as isize
+    }
+    gui::TEST_FRAME.with(|f| f.set(None));
+    let data = template(false);
+    let dlg = unsafe {
+        create_dialog_indirect_param_w(0, data.as_ptr(), 0, proc_ as *const () as usize, 0)
+    };
+    assert_ne!(dlg, 0);
+    let mut want = Rect::from_size(0, 0, 200, 80);
+    unsafe { map_dialog_rect(dlg, &mut want) };
+    let frame = [2, 2, 39, 2];
+    gui::TEST_FRAME.with(|f| f.set(Some(frame)));
+    unsafe { user32::show_window(dlg, 5) };
+    let mut window = Rect::default();
+    let mut client = Rect::default();
+    unsafe {
+        user32::get_window_rect(dlg, &mut window);
+        user32::get_client_rect(dlg, &mut client);
+    }
+    gui::TEST_FRAME.with(|f| f.set(None));
+    assert_eq!(
+        (client.width(), client.height()),
+        (want.width(), want.height()),
+        "zone client = modèle"
+    );
+    assert_eq!(window.width(), want.width() + frame[0] + frame[1]);
+    assert_eq!(window.height(), want.height() + frame[2] + frame[3]);
+    // La zone client n'a pas bougé : le cadre est posé autour.
+    assert_eq!((window.left, window.top), (100 - frame[0], 200 - frame[2]));
     gui::destroy_window(dlg);
 }
 

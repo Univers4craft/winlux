@@ -73,7 +73,9 @@ pub fn title_of(html: &str) -> String {
         return String::new();
     };
     let start = open + gt + 1;
-    let end = lower[start..].find("</title").map_or(html.len(), |e| start + e);
+    let end = lower[start..]
+        .find("</title")
+        .map_or(html.len(), |e| start + e);
     let raw = decode_entities(&html[start..end]);
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -278,7 +280,10 @@ mod tests {
             "été © & &inconnu; R&D"
         );
         assert_eq!(decode_entities("a&nbsp;b"), "a b");
-        assert_eq!(title_of("<html><HEAD><Title id=t>\n Notes &amp;\n mots </title>"), "Notes & mots");
+        assert_eq!(
+            title_of("<html><HEAD><Title id=t>\n Notes &amp;\n mots </title>"),
+            "Notes & mots"
+        );
         assert_eq!(title_of("<p>sans titre</p>"), "");
     }
 

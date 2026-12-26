@@ -305,6 +305,14 @@ namespace System.Windows.Forms
 
     public class ListViewGroupCollection : IList, ICollection, IEnumerable
     {
+        // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+        bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+        object System.Collections.ICollection.SyncRoot { get { return this; } }
+        bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+        int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+        void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+        void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
         private readonly ListView _liste;
         private readonly List<ListViewGroup> _l = new List<ListViewGroup>();
         internal ListViewGroupCollection(ListView owner) { _liste = owner; }
@@ -360,6 +368,14 @@ namespace System.Windows.Forms
 
         public class ListViewSubItemCollection : IList, ICollection, IEnumerable
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+            bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+            int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+            void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+            void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
             private readonly ListViewItem _p;
             public ListViewSubItemCollection(ListViewItem owner) { _p = owner; }
 
@@ -572,6 +588,14 @@ namespace System.Windows.Forms
     {
         public class ListViewItemCollection : IList, ICollection, IEnumerable
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+            bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+            int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+            void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+            void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
             private readonly ListView _p;
             public ListViewItemCollection(ListView owner) { _p = owner; }
 
@@ -628,6 +652,14 @@ namespace System.Windows.Forms
 
         public class ColumnHeaderCollection : IList, ICollection, IEnumerable
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+            bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+            int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+            void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+            void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
             private readonly ListView _p;
             public ColumnHeaderCollection(ListView owner) { _p = owner; }
 
@@ -663,6 +695,15 @@ namespace System.Windows.Forms
 
         public class SelectedListViewItemCollection : IList, ICollection, IEnumerable
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+            bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+            int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+            void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+            void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+            void System.Collections.IList.RemoveAt(int index) { throw new NotSupportedException(); }
+
             private readonly ListView _p;
             public SelectedListViewItemCollection(ListView owner) { _p = owner; }
             private List<ListViewItem> Liste { get { List<ListViewItem> l = new List<ListViewItem>(); foreach (int i in _p.IndicesChoisis()) l.Add(_p._elements[i]); return l; } }
@@ -682,6 +723,15 @@ namespace System.Windows.Forms
 
         public class SelectedIndexCollection : IList, ICollection, IEnumerable
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+            bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+            int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+            void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+            void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+            void System.Collections.IList.RemoveAt(int index) { throw new NotSupportedException(); }
+
             private readonly ListView _p;
             public SelectedIndexCollection(ListView owner) { _p = owner; }
             public int this[int index] { get { return _p.IndicesChoisis()[index]; } }
@@ -1435,6 +1485,14 @@ namespace System.Windows.Forms
 
     public class TreeNodeCollection : IList, ICollection, IEnumerable
     {
+        // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+        bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+        object System.Collections.ICollection.SyncRoot { get { return this; } }
+        bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+        int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+        void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+        void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
         private readonly TreeNode _parent;
         private readonly TreeView _arbre;
 
@@ -1973,6 +2031,14 @@ namespace System.Windows.Forms
     {
         public class TabPageCollection : IList, ICollection, IEnumerable
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+            bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+            int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+            void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+            void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
             private readonly TabControl _p;
             public TabPageCollection(TabControl owner) { _p = owner; }
 

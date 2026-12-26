@@ -149,14 +149,15 @@ check(engine == "pactl" and name == "Haut-parleurs du portable", f"réglages rap
 # 3. Traductions du message.
 tr = pages["_TR"]
 for text in ("Aucun haut-parleur, casque ni micro n’est reconnu sur ce PC. Si l’ordinateur en a, son pilote ou son "
-             "firmware audio manque : la page Matériel et pilotes l’installe.", "Matériel et pilotes"):
+             "micrologiciel audio manque : la page Matériel et pilotes l’installe.", "Matériel et pilotes"):
     check(text in tr and len(tr[text]) == 3 and all(tr[text]), f"traduction manquante : {text[:40]}")
 
 # 4. Image : firmwares à l'endroit lu par le noyau, SOF, UCM, pilotes son.
 stage_script = (HERE / "stage-desktop-components.sh").read_text()
 check('ln -sfn ../usr/lib/firmware "$stage/lib/firmware"' in stage_script, "lien /lib/firmware → /usr/lib/firmware absent")
 packages = (HERE / "prepare-desktop-packages.py").read_text()
-check('"firmware-sof-signed"' in packages and '"alsa-ucm-conf"' in packages and '"linux-firmware"' in packages,
+check('"firmware-sof-signed"' in packages and '"alsa-ucm-conf"' in packages
+      and '"linux-firmware-intel-misc"' in packages and '"linux-firmware-realtek"' in packages,
       "firmware SOF, profils UCM ou linux-firmware absents des paquets")
 build = (HERE / "build-live-iso.sh").read_text()
 check("for directory in sound drivers/soundwire" in build, "pilotes son ASoC/SoundWire absents de l'image")

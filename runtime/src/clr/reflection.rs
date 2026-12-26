@@ -436,7 +436,10 @@ impl Interpreter {
                 Some(Value::Ref(p)) if !p.is_null() => match gc::type_of(*p) {
                     // Tableau à une dimension dont le type des éléments est
                     // connu : string[] plutôt que System.Array (#733).
-                    Some(types::TYPE_ARRAY) if gc::array_bounds(*p).is_none() && gc::array_declared_elem(*p).is_some() => {
+                    Some(types::TYPE_ARRAY)
+                        if gc::array_bounds(*p).is_none()
+                            && gc::array_declared_elem(*p).is_some() =>
+                    {
                         let elem = gc::array_declared_elem(*p).unwrap_or(0);
                         self.type_object(types::with_types(|reg| reg.ensure_array(elem)))
                     }

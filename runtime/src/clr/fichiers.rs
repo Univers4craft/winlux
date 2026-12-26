@@ -251,7 +251,13 @@ unsafe fn natif(name: &str, args: &[Value]) -> Option<Value> {
                 low: t as u32,
                 high: (t >> 32) as u32,
             };
-            let at = |k: i64| if arg_i64(args, 1) == k { &ft as *const FileTime } else { std::ptr::null() };
+            let at = |k: i64| {
+                if arg_i64(args, 1) == k {
+                    &ft as *const FileTime
+                } else {
+                    std::ptr::null()
+                }
+            };
             let r = status(kernel32::set_file_time(h, at(0), at(1), at(2)));
             kernel32::close_handle(h);
             r

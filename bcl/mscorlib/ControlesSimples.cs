@@ -218,6 +218,15 @@ namespace System.Windows.Forms
     // Learn « AutoCompleteStringCollection ».
     public class AutoCompleteStringCollection : IList, ICollection, IEnumerable
     {
+        // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+        void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+        bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+        object System.Collections.ICollection.SyncRoot { get { return this; } }
+        bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+        int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+        void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+        void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
         private readonly List<string> _l = new List<string>();
         public string this[int index] { get { return _l[index]; } set { _l[index] = value; } }
         object IList.this[int index] { get { return _l[index]; } set { _l[index] = (string)value; } }
@@ -1064,6 +1073,15 @@ namespace System.Windows.Forms
 
         public class LinkCollection : IList, ICollection, IEnumerable
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+            bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+            int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+            void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+            void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
             private readonly LinkLabel _proprietaire;
             private readonly List<Link> _l = new List<Link>();
 
@@ -1363,6 +1381,11 @@ namespace System.Windows.Forms
     {
         public class ObjectCollection : IList, ICollection, IEnumerable
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+
             internal readonly ElementsNatifs _e;
             public ObjectCollection(ComboBox owner) { _e = new ElementsNatifs(owner, 0x0143, 0x014A, 0x0144, 0x014B); }
 
@@ -1650,6 +1673,11 @@ namespace System.Windows.Forms
     {
         public class ObjectCollection : IList, ICollection, IEnumerable
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+
             internal readonly ElementsNatifs _e;
             public ObjectCollection(ListBox owner) { _e = new ElementsNatifs(owner, 0x0180, 0x0181, 0x0182, 0x0184); }
 
@@ -2595,6 +2623,15 @@ namespace System.Windows.Forms
     {
         public sealed class ImageCollection : IList, ICollection, IEnumerable
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+            bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+            int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+            void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+            void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
             private readonly ImageList _proprietaire;
             private readonly List<Image> _l = new List<Image>();
             private readonly List<string> _cles = new List<string>();

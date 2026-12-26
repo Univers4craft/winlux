@@ -1007,6 +1007,24 @@ struct TbButtonT {
 }
 
 #[test]
+fn tb_addbitmap_largeur_de_bande_annoncee_comme_case() {
+    // NirSoft (HashMyFiles) : TB_SETBITMAPSIZE 160×16 pour une bande de
+    // dix images de 16 px ; chaque image doit rester une case (#1078).
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let tb = child(p, "ToolbarWindow32", "", 0x0800, 62, (0, 0, 0, 0));
+    assert!(tb != 0);
+    sendw(tb, 0x0420, 0, 0x0010_00A0); // TB_SETBITMAPSIZE 160×16
+    let mut px = [0xFF00_00FFu32; 160 * 16];
+    px[0] = 0xFFFF_FFFF;
+    let bande = [0usize, gui::bitmap_from_pixels(160, 16, &px).unwrap()];
+    assert_eq!(sendw(tb, 0x0413, 10, bande.as_ptr() as isize), 0);
+    let list = sendw(tb, 0x0431, 0, 0) as usize; // TB_GETIMAGELIST
+    assert_eq!(crate::dlls::icons::image_list_get_image_count(list), 10);
+    assert_eq!(crate::dlls::icons::list_size(list), Some((16, 16)));
+}
+
+#[test]
 fn tb_addbitmap_nul_ne_consomme_pas_d_index() {
     // Notepad++ passe un HBITMAP nul pour chaque séparateur ; ses boutons
     // numérotent leurs images sans les compter (#1287).
@@ -1434,6 +1452,21 @@ fn defer_window_pos_place_les_enfants() {
     unsafe { user32::destroy_window(parent) };
 }
 
+/// #613 : un statique de texte vide est un simple fond, placé derrière ses
+/// voisins ; avec du texte, il reste un contrôle ordinaire.
+#[test]
+fn statique_vide_est_un_fond() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let fond = child(p, "Static", "", 0x0, 41, (0, 0, 263, 34));
+    let texte = child(p, "Static", "Message", 0x0, 42, (35, 6, 219, 20));
+    let icone = child(p, "Static", "", 0x3, 43, (6, 6, 20, 20));
+    assert!(is_backdrop(fond));
+    assert!(!is_backdrop(texte));
+    assert!(!is_backdrop(icone), "SS_ICON");
+    unsafe { user32::destroy_window(p) };
+}
+
 /// « À propos » de Notepad++ (#505) : un STATIC SS_OWNERDRAW est dessiné
 /// par le parent (WM_DRAWITEM, ODT_STATIC) sans fond qui masquerait ses
 /// voisins, et le texte d'un champ multiligne en lecture seule revient à la
@@ -1663,6 +1696,59 @@ fn statique_ss_icon_garde_et_dessine_son_icone() {
     assert_eq!(static_image(st), 0);
 }
 
+/// #3479 : bitmap 32 bits à alpha (logo PNG de l'installeur de OneDrive)
+/// posée par STM_SETIMAGE sur un statique SS_BITMAP : les pixels
+/// transparents laissent voir le fond au lieu d'un rectangle noir.
+#[test]
+fn statique_ss_bitmap_respecte_la_transparence() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let parent = parent_window();
+    let st = child(parent, "STATIC", "", 0x0E, 51, (10, 10, 4, 1));
+    let image = unsafe {
+        let mut info = [0u8; 40];
+        info[0] = 40;
+        info[4] = 4; // largeur
+        info[8..12].copy_from_slice(&(-1i32).to_le_bytes()); // haut-bas
+        info[12] = 1;
+        info[14] = 32;
+        let mut bits = std::ptr::null_mut::<std::ffi::c_void>();
+        let bmp = gdi32::create_dib_section(0, info.as_ptr().cast(), 0, &mut bits, 0, 0);
+        assert!(bmp != 0 && !bits.is_null());
+        // BGRA prémultiplié : 2 pixels transparents, 2 rouges opaques.
+        let px = std::slice::from_raw_parts_mut(bits as *mut u32, 4);
+        px.copy_from_slice(&[0, 0, 0xFFFF_0000, 0xFFFF_0000]);
+        user32::send_message_w(st, 0x0172, 0, bmp as isize);
+        bmp
+    };
+    let dc = gui::create_dc(0);
+    let bmp = gui::create_compatible_bitmap(4, 1).unwrap();
+    gui::select_object(dc, bmp);
+    gui::record(
+        dc,
+        gui::DrawCmd::FillRect {
+            rect: Rect::from_size(0, 0, 4, 1),
+            color: 0x00FF_FFFF,
+        },
+    );
+    let p = Painter { hdc: dc, font: 0 };
+    paint_static_image(st, &p, Rect::from_size(0, 0, 4, 1), false, 0);
+    let snap = gui::bitmap_snapshot(dc, Rect::from_size(0, 0, 4, 1)).unwrap();
+    let rgb: Vec<u32> = snap.pixels.iter().map(|c| c & 0x00FF_FFFF).collect();
+    assert_eq!(
+        rgb[0], 0x00FF_FFFF,
+        "pixel transparent devenu {:#x}",
+        rgb[0]
+    );
+    assert_ne!(rgb[3], 0x00FF_FFFF, "pixel opaque non dessiné");
+    gui::select_object(dc, gui::DEFAULT_BITMAP);
+    gui::delete_object(bmp);
+    gui::free_dc(dc);
+    unsafe {
+        user32::destroy_window(parent);
+        gdi32::delete_object(image);
+    }
+}
+
 #[test]
 fn colonnes_ajustees_jamais_negatives_ni_chevauchees() {
     // #1055 : wxWidgets insère ses colonnes avec cx = -2 (LVSCW_AUTOSIZE_USEHEADER)
@@ -1853,7 +1939,11 @@ fn clic_droit_menu_contextuel_et_renommage_dans_une_liste() {
     sendw(lv, 0x1039, 0, hit.as_mut_ptr() as isize);
     assert_eq!(hit[4], 0);
     let mut c = [0i32, 5, 0, 0];
-    assert_eq!(sendw(lv, 0x1038, 1, c.as_mut_ptr() as isize), 0, "colonne absente");
+    assert_eq!(
+        sendw(lv, 0x1038, 1, c.as_mut_ptr() as isize),
+        0,
+        "colonne absente"
+    );
     sendw(lv, 0x101C, 1, 0);
     // Touche Applications : WM_CONTEXTMENU au clavier (lParam = -1),
     // remonté au parent par DefWindowProc.
@@ -2247,13 +2337,17 @@ fn bouton_image_et_bouton_poussoir_a_cocher() {
     let p = parent_window();
     // BM_SETIMAGE / BM_GETIMAGE (#848) : l'image reste au bouton, par type.
     let b = child(p, "BUTTON", "", 0x80, 1, (10, 10, 30, 30)); // BS_BITMAP
-    // Un handle quelconque : le bouton le garde et le rend sans le lire
-    // (inconnu, il n'est pas dessiné).
+                                                               // Un handle quelconque : le bouton le garde et le rend sans le lire
+                                                               // (inconnu, il n'est pas dessiné).
     let bmp: usize = 0x00AB_CD00;
     assert_eq!(sendw(b, 0x00F7, 0, bmp as isize), 0);
     assert_eq!(sendw(b, 0x00F6, 0, 0), bmp as isize);
     assert_eq!(sendw(b, 0x00F6, 1, 0), 0, "pas d'icône posée");
-    assert_eq!(sendw(b, 0x00F7, 0, 0), bmp as isize, "rend l'ancienne image");
+    assert_eq!(
+        sendw(b, 0x00F7, 0, 0),
+        bmp as isize,
+        "rend l'ancienne image"
+    );
     assert_eq!(sendw(b, 0x00F6, 0, 0), 0);
     // BS_AUTOCHECKBOX | BS_PUSHLIKE (#847) : toujours une case à cocher.
     let t = child(p, "BUTTON", "Voir", 0x3 | 0x1000, 2, (10, 50, 60, 24));
@@ -2285,7 +2379,10 @@ fn selecteur_de_date_valeur_bornes_et_format() {
     assert_eq!(text_of(d), "15/06/2030 08:05");
     let mut out = st(0, 0, 0);
     assert_eq!(sendw(d, 0x1001, 0, &mut out as *mut _ as isize), 0); // GDT_VALID
-    assert_eq!((out.year, out.month, out.day, out.day_of_week), (2030, 6, 15, 6));
+    assert_eq!(
+        (out.year, out.month, out.day, out.day_of_week),
+        (2030, 6, 15, 6)
+    );
     // Bornes : la valeur est ramenée dans [min, max].
     let mut range = [st(2020, 1, 1), st(2030, 6, 10)];
     sendw(d, 0x1004, 3, range.as_mut_ptr() as isize); // DTM_SETRANGE
@@ -2299,4 +2396,71 @@ fn selecteur_de_date_valeur_bornes_et_format() {
     sendw(d, 0x1002, 1, 0);
     assert_eq!(sendw(d, 0x1001, 0, &mut out as *mut _ as isize), 1); // GDT_NONE
     gui::destroy_window(p);
+}
+/// BCM_GETIDEALSIZE  : la taille idéale contient le libellé ; les
+/// programmes qui en déduisent la place de leurs boutons (installateur de
+/// SumatraPDF) ne les écrasent plus à quelques pixels.
+#[test]
+fn bouton_taille_ideale_et_marges() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let court = child(p, "BUTTON", "OK", 0, 1, (10, 10, 4, 4));
+    let long = child(p, "BUTTON", "Installer SumatraPDF", 0, 2, (10, 40, 4, 4));
+    let case = child(p, "BUTTON", "Pour tous", 0x3, 3, (10, 70, 4, 4));
+    let ideal = |h: usize| {
+        let mut size = [0i32; 2];
+        let ok = sendw(h, 0x1601, 0, size.as_mut_ptr() as isize);
+        assert_eq!(ok, 1, "BCM_GETIDEALSIZE rend TRUE");
+        (size[0], size[1])
+    };
+    let (cw, ch) = ideal(court);
+    let (lw, lh) = ideal(long);
+    assert!(cw > 20 && ch >= 16, "bouton court : {cw}×{ch}");
+    assert!(
+        lw > cw + 40,
+        "le libellé long élargit le bouton : {lw} contre {cw}"
+    );
+    assert_eq!(lh, ch, "même hauteur sur une ligne");
+    let (kw, kh) = ideal(case);
+    assert!(kw > 13 + 20 && kh >= 13, "case : {kw}×{kh}");
+    // Marges du texte : posées, relues, et la taille idéale les suit.
+    let mut m = [0i32; 4];
+    assert_eq!(sendw(court, 0x1605, 0, m.as_mut_ptr() as isize), 1);
+    let set = [20i32, 5, 20, 5];
+    assert_eq!(sendw(court, 0x1604, 0, set.as_ptr() as isize), 1);
+    let mut lu = [0i32; 4];
+    sendw(court, 0x1605, 0, lu.as_mut_ptr() as isize);
+    assert_eq!(lu, set);
+    let (cw2, ch2) = ideal(court);
+    assert_eq!(cw2 - cw, (20 - m[0]) + (20 - m[2]));
+    assert_eq!(ch2 - ch, (5 - m[1]) + (5 - m[3]));
+    // Libellé sur deux lignes (lien de commande) : deux fois plus haut.
+    let deux = child(
+        p,
+        "BUTTON",
+        "Titre\nNote",
+        0x2000 | 0x100,
+        4,
+        (10, 100, 4, 4),
+    );
+    let (_, dh) = ideal(deux);
+    assert!(dh > ch, "deux lignes : {dh} contre {ch}");
+    gui::destroy_window(p);
+}
+
+/// PuTTYgen (#1049) : la souris traverse un statique sans SS_NOTIFY et un
+/// cadre de groupe, pas un statique SS_NOTIFY ni un bouton ordinaire.
+#[test]
+fn souris_traverse_statique_et_cadre_de_groupe() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let texte = child(p, "Static", "Aléa", 0x0, 41, (0, 0, 100, 20));
+    let lien = child(p, "Static", "Lien", 0x100, 42, (0, 30, 100, 20));
+    let cadre = child(p, "Button", "Key", 0x7, 43, (0, 60, 300, 200));
+    let bouton = child(p, "Button", "OK", 0x0, 44, (0, 270, 80, 24));
+    assert!(passes_mouse_to_parent(texte));
+    assert!(!passes_mouse_to_parent(lien));
+    assert!(passes_mouse_to_parent(cadre));
+    assert!(!passes_mouse_to_parent(bouton));
+    unsafe { user32::destroy_window(p) };
 }

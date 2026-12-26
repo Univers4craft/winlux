@@ -29,7 +29,7 @@ ok('"avahi-daemon"' in packages, "avahi-daemon installé explicitement dans l'im
 
 source = SERVICES.read_text()
 start = source.index("# Découverte réseau (#623)")
-end = source.index("has_bluetooth=false")
+end = source.index("# Cartes à puce (#3486)")
 block = source[start:end]
 ok(block.index("avahi-daemon --no-rlimits") < block.index("/usr/sbin/cupsd -f"),
    "avahi-daemon lancé avant cupsd")

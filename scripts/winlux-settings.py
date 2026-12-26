@@ -32,6 +32,13 @@ def control_file(name):
     mine = f"/run/winlux/control-{os.getuid()}/{name}"
     return mine if os.path.exists(mine) else f"/run/winlux/{name}"
 
+def status_file():
+    """Relevé d'état de winlux-control (#74) : celui du compte, jamais celui
+    d'un autre compte connecté en même temps ; root (session live) garde le
+    fichier unique."""
+    uid = os.getuid()
+    return f"/run/winlux/control-{uid}/control.txt" if uid else "/run/winlux/control.txt"
+
 def fold(text):
     """Recherche sans casse ni accents : « reseau » trouve « Réseau »."""
     text = unicodedata.normalize("NFKD", text.casefold().translate(_LIGATURES))
@@ -106,6 +113,8 @@ _TR = {
     'Installation automatique suspendue : ': ('Automatic installation paused: ', 'Instalación automática suspendida: ', 'Automatische Installation ausgesetzt: '),
     'Version écartée (le bureau n’a pas démarré) : ': ('Version set aside (the desktop did not start): ', 'Versión descartada (el escritorio no se inició): ', 'Version zurückgestellt (Desktop startete nicht): '),
     'Version restaurée automatiquement : ': ('Version restored automatically: ', 'Versión restaurada automáticamente: ', 'Automatisch wiederhergestellte Version: '),
+    'Version retirée à votre demande : ': ('Version removed at your request: ', 'Versión retirada a petición suya: ', 'Auf Ihren Wunsch entfernte Version: '),
+    'Version remise en place : ': ('Version put back: ', 'Versión restablecida: ', 'Wieder eingesetzte Version: '),
     'Validation au prochain démarrage du bureau : ': ('Confirmed at the next desktop start: ', 'Se confirmará en el próximo inicio del escritorio: ', 'Wird beim nächsten Desktopstart bestätigt: '),
     'Point de restauration avant mise à jour : ': ('Restore point before update: ', 'Punto de restauración antes de actualizar: ', 'Wiederherstellungspunkt vor dem Update: '),
     'Version précédente conservée : ': ('Previous version kept: ', 'Versión anterior conservada: ', 'Vorherige Version aufbewahrt: '),
@@ -271,6 +280,7 @@ _TR = {
     'Bureau à distance': ('Remote Desktop', 'Escritorio remoto', 'Remotedesktop'),
     'Partage et transfert': ('Sharing and transfer', 'Compartir y transferir', 'Freigabe und Übertragung'),
     'Presse-papiers': ('Clipboard', 'Portapapeles', 'Zwischenablage'),
+    'Notifications': ('Notifications', 'Notificaciones', 'Benachrichtigungen'),
     'Assistant IA': ('AI assistant', 'Asistente de IA', 'KI-Assistent'),
     'Dossiers partagés sur le réseau et transfert de vos réglages vers un autre PC Winlux :': ('Folders shared on the network and moving your settings to another Winlux PC:', 'Carpetas compartidas en la red y transferencia de sus ajustes a otro PC con Winlux:', 'Im Netzwerk freigegebene Ordner und Übertragung Ihrer Einstellungen auf einen anderen Winlux-PC:'),
     'Secours et restauration': ('Recovery and restore', 'Recuperación y restauración', 'Wiederherstellung'),
@@ -331,10 +341,10 @@ _TR = {
     'précédent {value}': ('previous {value}', 'anterior {value}', 'vorher {value}'),
     'meilleur {value}': ('best {value}', 'mejor {value}', 'bester {value}'),
     'Étape la plus longue : {name} ({value})': ('Longest step: {name} ({value})', 'Paso más largo: {name} ({value})', 'Längster Schritt: {name} ({value})'),
-    'Mesuré de l’allumage jusqu’au lancement du bureau.': ('Measured from power-on to the desktop starting.', 'Medido desde el encendido hasta el inicio del escritorio.', 'Gemessen vom Einschalten bis zum Start des Desktops.'),
+    'Mesuré par l’init à chaque étape ; le micrologiciel du PC avant le noyau n’est pas compté.': ('Measured by init at each step; the PC firmware before the kernel is not counted.', 'Medido por init en cada paso; el firmware del PC antes del núcleo no se cuenta.', 'Von init bei jedem Schritt gemessen; die Firmware des PCs vor dem Kernel zählt nicht mit.'),
     'Temps de démarrage pas encore mesuré.': ('Startup time not measured yet.', 'Tiempo de arranque aún no medido.', 'Startzeit noch nicht gemessen.'),
-    'Noyau et micrologiciel': ('Kernel and firmware', 'Núcleo y firmware', 'Kernel und Firmware'),
     'Vérification du système': ('System check', 'Comprobación del sistema', 'Systemprüfung'),
+    'Affichage de secours': ('Fallback display', 'Pantalla de emergencia', 'Notfallanzeige'),
     'Pilotes': ('Drivers', 'Controladores', 'Treiber'),
     'Détection du matériel': ('Hardware detection', 'Detección del hardware', 'Hardwareerkennung'),
     'Services': ('Services', 'Servicios', 'Dienste'),
@@ -376,13 +386,13 @@ PAGES = [_t("Système Linux"), _t("Gérer les applications"), _t("Réseau"), _t(
          _t("Partage et transfert"), _t("Jeux"), _t("Assistant IA"), _t("Récupération"), _t("Presse-papiers"),
          _t("Comptes"), _t("Matériel et pilotes"), _t("Wi-Fi"), _t("Certificats"), _t("Appareils mobiles"),
          _t("Sauvegarde"), _t("Applications installées"), _t("VPN"), _t("Point d’accès sans fil mobile"),
-         _t("Contrôle parental")]
+         _t("Contrôle parental"), _t("Notifications")]
 GRAPHICS_PAGE = 24
 # Menu façon Windows 11 : catégories et sous-pages (même ordre que les
 # Paramètres PE, testexe/src/shell/settings.rs). Tout se règle ici : plus de
 # fenêtre « Réglages avancés » ni d’outil séparé.
-# Pages 29 à 42 n’existent que dans les Paramètres natifs.
-CATEGORIES = [(_t("Système"), [8, 16, 23, 24, 32, 19, 34, 0, 27, 31, 9]),
+# Pages 29 à 43 n’existent que dans les Paramètres natifs.
+CATEGORIES = [(_t("Système"), [8, 16, 43, 23, 24, 32, 19, 34, 0, 27, 31, 9]),
               (_t("Bluetooth et appareils"), [22, 4, 26, 37]),
               (_t("Réseau et Internet"), [35, 2, 40, 41, 20, 28]),
               (_t("Personnalisation"), [21, 13]),
@@ -405,6 +415,9 @@ def category_of(page):
     page = MERGED.get(page, page)
     return next((index for index, (_, pages) in enumerate(CATEGORIES) if page in pages), 0)
 CPU_PAGE = 19
+# Code de sortie de winlux-root quand le Contrôle de compte est annulé
+# (ERROR_CANCELLED 1223, tronqué à 8 bits).
+UAC_CANCELLED = 1223 % 256
 PRIVACY_PAGE = 18
 LOCK_DELAYS = (0, 60, 180, 300, 600, 900, 1800, 3600)
 
@@ -515,9 +528,9 @@ def gpu_summary():
         lines.append(_t("\nGPU par application : clic droit sur un .exe > Réglages de l'exécutable."))
     return "\n".join(lines)
 
-BOOT_STEPS = {"init": "Noyau et micrologiciel", "recovery": "Vérification du système", "drivers": "Pilotes",
+BOOT_STEPS = {"init": "Noyau", "recovery": "Vérification du système", "drivers": "Pilotes",
               "hardware": "Détection du matériel", "services": "Services", "xorg": "Affichage",
-              "session": "Session", "desktop": "Bureau"}
+              "xorg-secours": "Affichage de secours", "session": "Session", "desktop": "Bureau"}
 
 
 def seconds(ms):
@@ -545,7 +558,8 @@ def boot_summary(report):
         lines.append(_t("Étape la plus longue : {name} ({value})").format(
             name=_t(BOOT_STEPS.get(report["boot_slowest"], report["boot_slowest"])), value=seconds(report["boot_slowest_ms"])))
     if steps: lines.append(" · ".join(steps))
-    lines.append(_t("Mesuré de l’allumage jusqu’au lancement du bureau."))
+    # Les repères viennent de /proc/uptime : le micrologiciel n'est pas compté (#781).
+    lines.append(_t("Mesuré par l’init à chaque étape ; le micrologiciel du PC avant le noyau n’est pas compté."))
     return "\n".join(lines)
 
 
@@ -581,7 +595,8 @@ UPDATE_PREFIXES = ("Version installée : ", "Version disponible : ", "Action en 
                    "Composants : ", "Taille à télécharger : ", "Taille décompressée : ",
                    "Action après installation : ", "Echec de la mise à jour : ",
                    "Installation automatique suspendue : ", "Version écartée (le bureau n’a pas démarré) : ",
-                   "Version restaurée automatiquement : ", "Validation au prochain démarrage du bureau : ",
+                   "Version restaurée automatiquement : ", "Version retirée à votre demande : ",
+                   "Version remise en place : ", "Validation au prochain démarrage du bureau : ",
                    "Point de restauration avant mise à jour : ", "Version précédente conservée : ")
 PREVIOUS_PACKAGE = "/var/cache/winlux/previous.deb"
 UPDATE_ACTIONS = ("update-apply", "update-rollback")
@@ -796,7 +811,8 @@ def about_build(info):
     commit=, tracked_sources=, scope=…"""
     values = dict(line.split("=", 1) for line in info.splitlines() if "=" in line)
     lines = []
-    if values.get("commit"):
+    # ISO construite hors d'un dépôt git : build-info écrit commit=unknown (#782).
+    if values.get("commit") not in (None, "", "unknown"):
         lines.append(_t("Révision : {value}").format(value=values["commit"][:10]))
     built = values.get("built_at_utc", "")
     if len(built) >= 10 and built[4] == "-":
@@ -875,7 +891,7 @@ def unavailable_pages():
     absent) : elles n'apparaissent pas, et WINLUX_SETTINGS_PAGE qui en vise une
     ouvre « Écran ». capture-ui.py s'en sert pour ne pas photographier « Écran »
     sous le nom d'une autre page (#1944)."""
-    status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+    status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
     return {page for page in EXTRA.ExtraPages.EXTRA_PAGES if not EXTRA.page_available(page, status)}
 
 
@@ -1083,7 +1099,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         # Boutons à leur largeur naturelle, à la ligne quand la place manque
         # (allemand, petit écran) ; plus de grandes cases étirées.
         if self.page == 8:
-            screens = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+            screens = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
             if screens.get("display_1_name"):
                 # Les écrans détaillés ont leurs menus (définition, fréquence, échelle) :
                 # plus de boutons « Échelle − / + » en double (#895). Reste le choix
@@ -1116,7 +1132,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         self.buttons = flow
         # Page sans boutons d'action : pas de rangée vide (espace sous le titre).
         flow.set_no_show_all(not actions)
-        display_status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line) if self.page == 8 else {}
+        display_status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line) if self.page == 8 else {}
         # Écrans détaillés (définition, fréquence, échelle par écran) : sections_screens.
         if self.page == 8 and not display_status.get("display_1_name"):
             self.modes = Gtk.ComboBoxText()
@@ -1137,7 +1153,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
             self.update_panel = _update_page().UpdatePanel(self, journal=control_file("update.log"), colors=colors)
         sections = EXTRA.ExtraPages.EXTRA_SECTIONS.get(self.page)
         if sections:
-            self.status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+            self.status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
             getattr(self, sections)()
         if self.page == PRIVACY_PAGE:
             self.privacy_controls()
@@ -1147,7 +1163,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         self.body.show_all()
         if self.page == 11:
             # show_all() vient de tout réafficher : on remasque selon l'état réel.
-            self.show_browser_buttons(dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line))
+            self.show_browser_buttons(dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line))
         if self.install_button is not None:
             self.install_button.get_parent().set_visible("Winlux est à jour." not in read("/run/winlux/updates.txt"))
         if self.rollback_button is not None:
@@ -1176,7 +1192,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
     def power_controls(self, choices):
         """Alimentation : mode, délais, capot et bouton en menus déroulants."""
         if not choices: return
-        status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+        status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
         names = dict((action, title) for title, action in choices)
         profiles = [(action[len("power-profile-"):], _t(POWER_PROFILE_NAMES.get(action[len("power-profile-"):], title)))
                     for title, action in choices if action.startswith("power-profile-")]
@@ -1217,7 +1233,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
 
     def privacy_controls(self):
         """Verrouillage de l’écran : délai d’inactivité, réveil, verrouiller tout de suite."""
-        status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+        status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
         self.label(_t("Verrouillage de l’écran"), "section")
         row = Gtk.Box(spacing=12)
         row.pack_start(Gtk.Label(label=_t("Verrouiller automatiquement après"), xalign=0), True, True, 0)
@@ -1241,7 +1257,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
 
     def permission_controls(self):
         """Autorisations des .exe : interrupteurs globaux, puis une carte par application."""
-        status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+        status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
         self.label(_t("Autorisations des applications Windows"), "section")
         self.label(_t("Fichiers personnels, réseau et lancement sans isolation sont accordés automatiquement ; caméra, micro, capture de l’écran et saisie à votre place sont demandés la première fois. Tout se retire ici, à tout moment."))
         for key, action, title in (("privacy_camera", "privacy-camera", _t("Caméra pour toutes les applications")),
@@ -1392,7 +1408,7 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
     def poll(self):
         # Fenêtre ouverte : l'état affiché reste frais (≤ 3 s), comme avant.
         demand_status()
-        status = dict(line.split("=", 1) for line in read("/run/winlux/control.txt").splitlines() if "=" in line)
+        status = dict(line.split("=", 1) for line in read(status_file()).splitlines() if "=" in line)
         self.busy = status.get("update_busy") == "1"
         if self.page == 2: self.refresh_network_hero(status)
         # Écran branché ou débranché pendant que la page Écran est ouverte :
@@ -1418,6 +1434,9 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
                     self.update_panel.failed(action, read("/run/winlux/update-error-phase").strip())
                 else:
                     self.show_update_error(action, result)
+            elif result == UAC_CANCELLED:
+                # Contrôle de compte annulé : rien à signaler, comme Windows (#786).
+                pass
             elif result:
                 detail = read(control_file("action.log")).strip()[-3000:] or _t("Aucun détail n’a été écrit dans le journal.")
                 self.show_error(_t("L’opération a échoué"), _t("Code : {code}\n\n{detail}").format(code=result, detail=detail))
@@ -1432,6 +1451,10 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         # l'écran au milieu d'une mise à jour lancée ici).
         self.keep_screen_on(self.busy or (self.process is not None and self.active_action in UPDATE_ACTIONS))
         fields = FIELDS.get(self.page, [])
+        # Écrans détaillés : définition et échelle ont leurs menus plus bas,
+        # pas une seconde fois en texte (#803).
+        if self.page == 8 and status.get("display_1_name"):
+            fields = []
         if self.page == 23:
             hardware = power_hardware()
             fields, _ = power_page_items(fields, [], hardware, idle_sleep=idle_sleep_available(hardware[0]))
@@ -1714,6 +1737,7 @@ PAGE_NAMES = {
     "network-vpn": 40, "vpn": 40, "network-mobilehotspot": 41, "mobilehotspot": 41, "hotspot": 41,
     "point-d-acces": 41, "partage-de-connexion": 41,
     # ms-settings:family-group : contrôle parental local (#661).
+    "notifications": 43, "notification": 43,
     "family-group": 42, "family": 42, "parental": 42, "controle-parental": 42,
 }
 

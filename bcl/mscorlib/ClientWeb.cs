@@ -27,9 +27,6 @@ namespace System.Net
     [Flags]
     public enum DecompressionMethods { None = 0, GZip = 1, Deflate = 2 }
 
-    [Flags]
-    public enum SecurityProtocolType { SystemDefault = 0, Ssl3 = 48, Tls = 192, Tls11 = 768, Tls12 = 3072, Tls13 = 12288 }
-
     public class ProtocolViolationException : InvalidOperationException
     {
         public ProtocolViolationException() { }
@@ -148,6 +145,11 @@ namespace System.Net
 
     public class CookieCollection : ICollection, IEnumerable
     {
+        // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+        void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+        bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+        object System.Collections.ICollection.SyncRoot { get { return this; } }
+
         private readonly List<Cookie> _l = new List<Cookie>();
         public int Count { get { return _l.Count; } }
         public bool IsReadOnly { get { return false; } }
@@ -339,36 +341,6 @@ namespace System.Net
             }
             if (debut < h.Length && h.Substring(debut).Trim().Length > 0) l.Add(h.Substring(debut).Trim());
             return l;
-        }
-    }
-
-    public static class ServicePointManager
-    {
-        public const int DefaultNonPersistentConnectionLimit = 4;
-        public const int DefaultPersistentConnectionLimit = 2;
-
-        // Notre WinHTTP négocie TLS 1.2 et 1.3 ; la valeur est gardée telle quelle.
-        public static SecurityProtocolType SecurityProtocol { get; set; }
-        public static bool Expect100Continue { get; set; }
-        public static bool UseNagleAlgorithm { get; set; }
-        public static int DefaultConnectionLimit { get; set; }
-        public static int MaxServicePointIdleTime { get; set; }
-        public static int DnsRefreshTimeout { get; set; }
-        public static bool CheckCertificateRevocationList { get; set; }
-        public static bool EnableDnsRoundRobin { get; set; }
-
-        // Rappel de validation de certificat : gardé ; notre WinHTTP vérifie
-        // la chaîne lui-même et refuse un certificat non valide.
-        public static System.Net.Security.RemoteCertificateValidationCallback ServerCertificateValidationCallback { get; set; }
-
-        static ServicePointManager()
-        {
-            SecurityProtocol = SecurityProtocolType.SystemDefault;
-            Expect100Continue = true;
-            UseNagleAlgorithm = true;
-            DefaultConnectionLimit = DefaultPersistentConnectionLimit;
-            MaxServicePointIdleTime = 100000;
-            DnsRefreshTimeout = 120000;
         }
     }
 

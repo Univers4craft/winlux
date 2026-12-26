@@ -151,6 +151,92 @@ unsafe extern "win64" fn rpc_string_free(text: *mut *mut c_void) -> u32 {
     0
 }
 
+/// Wide string up to its NUL, or empty for a null pointer.
+unsafe fn wide_or_empty(p: *const u16) -> Vec<u16> {
+    if p.is_null() {
+        return Vec::new();
+    }
+    let mut n = 0;
+    while *p.add(n) != 0 {
+        n += 1;
+    }
+    std::slice::from_raw_parts(p, n).to_vec()
+}
+
+/// `RpcStringBindingComposeW`: builds
+/// `ObjUuid@ProtSeq:NetworkAddr[Endpoint,Options]` (public RPC string
+/// binding format), freed by `RpcStringFreeW`. OneDrive composes one at
+/// start-up (Forgejo #172).
+unsafe extern "win64" fn rpc_string_binding_compose_w(
+    obj_uuid: *const u16,
+    prot_seq: *const u16,
+    network_addr: *const u16,
+    endpoint: *const u16,
+    options: *const u16,
+    out: *mut *mut u16,
+) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    let mut s: Vec<u16> = Vec::new();
+    let uuid = wide_or_empty(obj_uuid);
+    if !uuid.is_empty() {
+        s.extend(&uuid);
+        s.push(b'@' as u16);
+    }
+    let seq = wide_or_empty(prot_seq);
+    if !seq.is_empty() {
+        s.extend(&seq);
+        s.push(b':' as u16);
+    }
+    s.extend(wide_or_empty(network_addr));
+    let ep = wide_or_empty(endpoint);
+    let opt = wide_or_empty(options);
+    if !ep.is_empty() || !opt.is_empty() {
+        s.push(b'[' as u16);
+        s.extend(&ep);
+        if !opt.is_empty() {
+            s.push(b',' as u16);
+            s.extend(&opt);
+        }
+        s.push(b']' as u16);
+    }
+    s.push(0);
+    let mem = libc::malloc(s.len() * 2) as *mut u16;
+    if mem.is_null() {
+        return 14; // RPC_S_OUT_OF_MEMORY
+    }
+    std::ptr::copy_nonoverlapping(s.as_ptr(), mem, s.len());
+    *out = mem;
+    0
+}
+
+/// `RpcBindingFromStringBindingW`: Winlux has no RPC runtime; the call
+/// fails with RPC_S_PROTSEQ_NOT_SUPPORTED and a null handle, which a
+/// client treats as "service not reachable" (Forgejo #172).
+unsafe extern "win64" fn rpc_binding_from_string_binding_w(
+    binding: *const u16,
+    out: *mut usize,
+) -> u32 {
+    if !out.is_null() {
+        *out = 0;
+    }
+    crate::log_warn!(
+        "rpc",
+        "RpcBindingFromStringBindingW(« {} ») : RPC non servi (RPC_S_PROTSEQ_NOT_SUPPORTED)",
+        String::from_utf16_lossy(&wide_or_empty(binding))
+    );
+    1703
+}
+
+/// `RpcBindingFree`: the handle is cleared.
+unsafe extern "win64" fn rpc_binding_free(h: *mut usize) -> u32 {
+    if !h.is_null() {
+        *h = 0;
+    }
+    0
+}
+
 // ---------- kernel32 : noms de domaine internationaux ----------
 
 pub(crate) const IDN_BASE: u32 = 36;
@@ -524,6 +610,9 @@ pub fn all() -> Vec<(&'static str, Exports)> {
                 "UuidFromStringA" => fn uuid_from_string_a,
                 "RpcStringFreeW" => fn rpc_string_free,
                 "RpcStringFreeA" => fn rpc_string_free,
+                "RpcStringBindingComposeW" => fn rpc_string_binding_compose_w,
+                "RpcBindingFromStringBindingW" => fn rpc_binding_from_string_binding_w,
+                "RpcBindingFree" => fn rpc_binding_free,
             },
         ),
         (
@@ -594,6 +683,35 @@ pub fn all() -> Vec<(&'static str, Exports)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rpc_string_binding_composed_and_freed() {
+        let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        unsafe {
+            let mut out: *mut u16 = std::ptr::null_mut();
+            let (seq, addr, ep) = (w("ncalrpc"), w(""), w("OneDriveEp"));
+            assert_eq!(
+                rpc_string_binding_compose_w(
+                    std::ptr::null(),
+                    seq.as_ptr(),
+                    addr.as_ptr(),
+                    ep.as_ptr(),
+                    std::ptr::null(),
+                    &mut out
+                ),
+                0
+            );
+            assert_eq!(
+                String::from_utf16_lossy(&wide_or_empty(out)),
+                "ncalrpc:[OneDriveEp]"
+            );
+            let mut h = 5usize;
+            assert_eq!(rpc_binding_from_string_binding_w(out, &mut h), 1703);
+            assert_eq!(h, 0);
+            rpc_string_free(&mut out as *mut *mut u16 as *mut *mut c_void);
+            assert!(out.is_null());
+        }
+    }
 
     #[test]
     fn punycode_exemples_de_la_rfc_3492() {

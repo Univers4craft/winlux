@@ -1006,6 +1006,8 @@ pub struct X11Backend {
     /// Le gestionnaire n'a pas répondu à _NET_REQUEST_FRAME_EXTENTS : on ne
     /// le lui redemande plus (pas d'attente à chaque affichage).
     extents_unanswered: bool,
+    /// _NET_REQUEST_FRAME_EXTENTS figure dans _NET_SUPPORTED (lu une fois).
+    extents_declared: Option<bool>,
     /// Cadre mesuré par genre de fenêtre (gui::FRAME_*), physique, pour
     /// AdjustWindowRectEx avant toute fenêtre de ce genre (#3016).
     kind_extents: HashMap<u8, [i32; 4]>,
@@ -1345,6 +1347,7 @@ impl X11Backend {
             extents: HashMap::new(),
             popups: std::collections::HashSet::new(),
             extents_unanswered: false,
+            extents_declared: None,
             kind_extents: HashMap::new(),
             content: HashMap::new(),
             fonts: HashMap::new(),
@@ -3206,6 +3209,7 @@ impl X11Backend {
                             key_levels_to_vk(base.unwrap_or(0), s.get(1).copied().unwrap_or(0))
                         })
                     })
+                    .or_else(|| layout_vk(e.detail))
                     .unwrap_or(e.detail as usize);
                 let alt = e.state.contains(x11rb::protocol::xproto::KeyButMask::MOD1);
                 if self.overlay.hotkey(vk, ctrl, shift, alt) {
@@ -3290,6 +3294,7 @@ impl X11Backend {
                             )
                         })
                     })
+                    .or_else(|| layout_vk(e.detail))
                     .unwrap_or(e.detail as usize);
                 gui::update_async_key_state(vk, false);
                 let alt = e.state.contains(x11rb::protocol::xproto::KeyButMask::MOD1);
@@ -3670,11 +3675,55 @@ impl X11Backend {
             return *e;
         }
         let found = self.probe_kind_extents_uncached(kind);
-        // Sans réponse (gestionnaire absent ou muet) : pas de cadre, et on
-        // ne redemande pas à chaque appel.
+        // Sans réponse d'un gestionnaire qui gère la demande, il était
+        // seulement occupé (démarrage chargé) : rien n'est retenu, la mesure
+        // sera refaite. Retenir « pas de cadre » rendait AdjustWindowRectEx
+        // faux pour tout le processus, alors que les fenêtres affichées
+        // reçoivent bien leur cadre : la mise en page de WinForms ne
+        // convergeait plus (boîte « Enregistrement en cours » de Paint.NET).
+        if found.is_none() && !self.extents_unanswered {
+            return [0; 4];
+        }
         let e = found.unwrap_or([0; 4]);
         self.kind_extents.insert(kind, e);
         e
+    }
+
+    /// Le gestionnaire déclare gérer _NET_REQUEST_FRAME_EXTENTS (EWMH,
+    /// _NET_SUPPORTED sur la racine). Lu une fois.
+    fn extents_declared(&mut self) -> bool {
+        if let Some(d) = self.extents_declared {
+            return d;
+        }
+        let root = self.conn.setup().roots[self.screen].root;
+        let atom = |conn: &RustConnection, name: &[u8]| {
+            conn.intern_atom(false, name)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|r| r.atom)
+        };
+        let declared = match (
+            atom(&self.conn, b"_NET_SUPPORTED"),
+            atom(&self.conn, b"_NET_REQUEST_FRAME_EXTENTS"),
+        ) {
+            (Some(supported), Some(request)) => self
+                .conn
+                .get_property(false, root, supported, AtomEnum::ATOM, 0, 4096)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .and_then(|r| r.value32().map(|mut v| v.any(|a| a == request)))
+                .unwrap_or(false),
+            _ => false,
+        };
+        self.extents_declared = Some(declared);
+        declared
+    }
+
+    /// Une demande de cadre est restée sans réponse : on n'y renonce pour de
+    /// bon que si le gestionnaire ne déclare pas la gérer.
+    fn extents_timed_out(&mut self) {
+        let declared = self.extents_declared();
+        self.extents_unanswered = give_up_extents(declared);
     }
 
     fn probe_kind_extents_uncached(&mut self, kind: u8) -> Option<[i32; 4]> {
@@ -3764,7 +3813,7 @@ impl X11Backend {
                 found = self.read_extents(probe);
             }
             if found.is_none() {
-                self.extents_unanswered = true;
+                self.extents_timed_out();
             }
         }
         let _ = self.conn.destroy_window(probe);
@@ -3810,7 +3859,7 @@ impl X11Backend {
                     found = self.read_extents(top);
                 }
                 if found.is_none() {
-                    self.extents_unanswered = true;
+                    self.extents_timed_out();
                 }
             }
         }
@@ -4258,6 +4307,25 @@ fn effective_keysym(syms: &[u32], shift: bool, caps: bool, level3: bool) -> Opti
         .or(Some(base))
 }
 
+/// VK d'une touche dont le symbole X n'en donne pas (², ù, ç… en AZERTY) :
+/// celui de sa position dans la disposition, comme MapVirtualKey le rend au
+/// programme. Sans cela, le code de touche X (49 pour ²) partait comme VK
+/// (0x31, VK_1) : Ctrl+² arrivait en Ctrl+1 (#651).
+fn layout_vk(keycode: u8) -> Option<usize> {
+    let (scan, e0) = (keycode as u16)
+        .checked_sub(8)
+        .and_then(crate::dlls::rawinput::scancode)?;
+    if e0 {
+        return None;
+    }
+    let klid = crate::intl::keymap::current_klid();
+    // MAPVK_VSC_TO_VK
+    match crate::intl::keymap::map_virtual_key(klid, scan as u32, 1) {
+        0 => None,
+        vk => Some(vk as usize),
+    }
+}
+
 pub(crate) fn key_levels_to_vk(base: u32, shifted: u32) -> Option<usize> {
     // Sur AZERTY le chiffre est au niveau Maj (&/1, é/2…), mais le VK reste
     // VK_1/VK_2 ; les lettres suivent la disposition choisie sur le serveur.
@@ -4382,8 +4450,25 @@ pub(crate) fn winlux_window_icon() -> &'static [u32] {
     })
 }
 
+/// Après une demande de cadre sans réponse en 50 ms : y renoncer pour tout
+/// le processus seulement si le gestionnaire ne déclare pas la gérer. Un
+/// gestionnaire qui la déclare était occupé, il sera redemandé.
+fn give_up_extents(declared: bool) -> bool {
+    !declared
+}
+
 #[cfg(test)]
 mod tests {
+    use super::give_up_extents;
+
+    #[test]
+    fn cadre_sans_reponse_redemande_si_le_gestionnaire_le_gere() {
+        // Gestionnaire occupé (déclare la demande) : on la refera.
+        assert!(!give_up_extents(true));
+        // Gestionnaire qui ne la gère pas : plus d'attente à chaque fenêtre.
+        assert!(give_up_extents(false));
+    }
+
     /// #3054 : Alt tenu, la touche Alt et F10 sont des frappes système ;
     /// avec Ctrl (Ctrl+Alt, AltGr) la frappe reste ordinaire.
     #[test]
@@ -4680,6 +4765,11 @@ mod tests {
         assert_eq!(keysym_to_vk(0xFF8D), Some(gui::VK_RETURN));
         assert_eq!(key_levels_to_vk(0xFF9C, 0xFFB1), Some(0x23));
         assert_eq!(key_levels_to_vk(b'a' as u32, b'A' as u32), Some(0x41));
+        // ² (keysym twosuperior) n'a pas de VK par son symbole : celui de sa
+        // position (code X 49, balayage 0x29) est VK_OEM_3, jamais VK_1 (#651).
+        assert_eq!(keysym_to_vk(0xB2), None);
+        assert_eq!(layout_vk(49), Some(0xC0));
+        assert_ne!(layout_vk(49), Some(0x31));
         let french_e = [b'e' as u32, b'E' as u32, 0x20AC, 0x0100_00A2];
         assert_eq!(
             effective_keysym(&french_e, false, false, true),
@@ -5992,7 +6082,9 @@ impl gui::GuiBackend for X11Backend {
         // partiel : au-delà d'un plafond, on garde les plus récents.
         const CONTENT_MAX: usize = 50_000;
         if let Some(content) = self.content.get_mut(&hwnd) {
+            let start = content.len();
             content.extend_from_slice(cmds);
+            gui::prune_covered(content, start);
             if content.len() > CONTENT_MAX {
                 let excess = content.len() - CONTENT_MAX;
                 content.drain(..excess);
@@ -6198,6 +6290,10 @@ impl gui::GuiBackend for X11Backend {
             .conn
             .reparent_window(win, parent_win, x as i16, y as i16);
         let _ = self.conn.flush();
+    }
+
+    fn is_unmanaged(&self, hwnd: usize) -> bool {
+        self.popups.contains(&hwnd)
     }
 
     fn set_popup(&mut self, hwnd: usize) {

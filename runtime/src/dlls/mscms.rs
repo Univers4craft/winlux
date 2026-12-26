@@ -356,6 +356,80 @@ pub unsafe extern "win64" fn get_standard_color_space_profile_w(
     1
 }
 
+// --- Profils par défaut WCS (PhotoCraft 0.24) ---------------------------------------
+//
+// D'après les pages Learn de WcsGetUsePerUserProfiles, WcsGetDefaultColorProfileSize
+// et WcsGetDefaultColorProfile. Winlux n'associe aucun profil propre aux écrans :
+// le profil par défaut de tout périphérique est le sRGB du dossier des couleurs,
+// et les profils restent ceux du système, jamais ceux de l'utilisateur.
+
+/// COLORPROFILETYPE CPT_ICC : seul type de profil que Winlux connaît.
+const CPT_ICC: u32 = 0;
+
+/// Nom (sans dossier, zéro final compris) du profil par défaut d'un type.
+fn default_profile_name(kind: u32) -> Option<Vec<u16>> {
+    (kind == CPT_ICC).then(|| SRGB_NAME.encode_utf16().chain([0]).collect())
+}
+
+/// WcsGetUsePerUserProfiles : FALSE, les profils du système valent pour
+/// tous les comptes.
+pub unsafe extern "win64" fn wcs_get_use_per_user_profiles(
+    _device: *const u16,
+    _class: u32,
+    use_per_user: *mut i32,
+) -> i32 {
+    if use_per_user.is_null() {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    *use_per_user = 0;
+    1
+}
+
+/// WcsGetDefaultColorProfileSize : taille en octets du nom, zéro final compris.
+pub unsafe extern "win64" fn wcs_get_default_color_profile_size(
+    _scope: u32,
+    _device: *const u16,
+    kind: u32,
+    _subtype: u32,
+    _id: u32,
+    size: *mut u32,
+) -> i32 {
+    if size.is_null() {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    match default_profile_name(kind) {
+        Some(name) => {
+            *size = (name.len() * 2) as u32;
+            1
+        }
+        None => fail(ERROR_FILE_NOT_FOUND),
+    }
+}
+
+/// WcsGetDefaultColorProfile : nom du profil par défaut dans `name`
+/// (`size` octets).
+pub unsafe extern "win64" fn wcs_get_default_color_profile(
+    _scope: u32,
+    _device: *const u16,
+    kind: u32,
+    _subtype: u32,
+    _id: u32,
+    size: u32,
+    name: *mut u16,
+) -> i32 {
+    if name.is_null() {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    let Some(text) = default_profile_name(kind) else {
+        return fail(ERROR_FILE_NOT_FOUND);
+    };
+    if (size as usize) < text.len() * 2 {
+        return fail(ERROR_INSUFFICIENT_BUFFER);
+    }
+    std::ptr::copy_nonoverlapping(text.as_ptr(), name, text.len());
+    1
+}
+
 /// GetColorDirectoryW : taille en octets, zéro final compris.
 pub unsafe extern "win64" fn get_color_directory_w(
     _machine: *const u16,
@@ -916,6 +990,9 @@ pub fn exports() -> crate::dlls::Exports {
         "GetColorProfileElement" => fn get_color_profile_element,
         "GetStandardColorSpaceProfileW" => fn get_standard_color_space_profile_w,
         "GetColorDirectoryW" => fn get_color_directory_w,
+        "WcsGetUsePerUserProfiles" => fn wcs_get_use_per_user_profiles,
+        "WcsGetDefaultColorProfileSize" => fn wcs_get_default_color_profile_size,
+        "WcsGetDefaultColorProfile" => fn wcs_get_default_color_profile,
         "CreateMultiProfileTransform" => fn create_multi_profile_transform,
         "DeleteColorTransform" => fn delete_color_transform,
         "TranslateColors" => fn translate_colors,
@@ -930,6 +1007,69 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PhotoCraft 0.24 demande le profil par défaut de l'écran au démarrage :
+    /// ces trois fonctions manquaient et le programme s'arrêtait (code 57).
+    #[test]
+    fn profil_par_defaut_wcs() {
+        unsafe {
+            let mut per_user = 7i32;
+            assert_eq!(
+                wcs_get_use_per_user_profiles(std::ptr::null(), 0x6d6e7472, &mut per_user),
+                1
+            );
+            assert_eq!(per_user, 0);
+            assert_eq!(
+                wcs_get_use_per_user_profiles(std::ptr::null(), 0, std::ptr::null_mut()),
+                0
+            );
+
+            let mut size = 0u32;
+            assert_eq!(
+                wcs_get_default_color_profile_size(0, std::ptr::null(), CPT_ICC, 0, 0, &mut size),
+                1
+            );
+            let attendu: Vec<u16> = SRGB_NAME.encode_utf16().chain([0]).collect();
+            assert_eq!(size as usize, attendu.len() * 2);
+
+            let mut buf = vec![0xFFFFu16; attendu.len()];
+            assert_eq!(
+                wcs_get_default_color_profile(
+                    0,
+                    std::ptr::null(),
+                    CPT_ICC,
+                    0,
+                    0,
+                    size,
+                    buf.as_mut_ptr()
+                ),
+                1
+            );
+            assert_eq!(buf, attendu);
+
+            // Tampon trop court : échec (ERROR_INSUFFICIENT_BUFFER), rien d'écrit.
+            let mut court = vec![0xFFFFu16; 4];
+            assert_eq!(
+                wcs_get_default_color_profile(
+                    0,
+                    std::ptr::null(),
+                    CPT_ICC,
+                    0,
+                    0,
+                    8,
+                    court.as_mut_ptr()
+                ),
+                0
+            );
+            assert!(court.iter().all(|&c| c == 0xFFFF));
+
+            // Profil de modèle d'apparence (CPT_CAMP = 2) : aucun.
+            assert_eq!(
+                wcs_get_default_color_profile_size(0, std::ptr::null(), 2, 0, 0, &mut size),
+                0
+            );
+        }
+    }
 
     #[repr(C)]
     struct Profile {

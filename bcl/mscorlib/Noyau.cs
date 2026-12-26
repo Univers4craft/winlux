@@ -271,15 +271,16 @@ namespace System
             }
         }
 
+        // Learn : Exception redéclare GetType (interface _Exception) ; un
+        // programme compilé contre le .NET Framework l'appelle sur
+        // System.Exception (#167, KeePass).
+        public new Type GetType() { return base.GetType(); }
+
         [MethodImpl(MethodImplOptions.InternalCall)]
         private extern object LireDonnees();
 
         [MethodImpl(MethodImplOptions.InternalCall)]
         private extern void EcrireDonnees(object donnees);
-
-        // Learn : Exception redéclare GetType (interface _Exception) ; les
-        // programmes compilés l'appellent sur Exception (#733, KeePass).
-        public new Type GetType() { return base.GetType(); }
 
         // Learn « Exception.Source » : le nom de l'appli ou de l'objet en
         // cause, posé par le programme ; sans lui, null ici (le moteur ne

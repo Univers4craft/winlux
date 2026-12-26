@@ -19,20 +19,6 @@ using System.Drawing;
 using System.Globalization;
 using System.Runtime.InteropServices;
 
-namespace System.Collections
-{
-    // Learn « ReadOnlyCollectionBase » : base des collections en lecture seule.
-    public abstract class ReadOnlyCollectionBase : ICollection, IEnumerable
-    {
-        private readonly List<object> _liste = new List<object>();
-
-        internal List<object> Liste { get { return _liste; } }
-
-        public virtual int Count { get { return _liste.Count; } }
-        public virtual IEnumerator GetEnumerator() { return _liste.GetEnumerator(); }
-    }
-}
-
 namespace System.Windows.Forms
 {
     public enum SizeGripStyle { Auto = 0, Show = 1, Hide = 2 }
@@ -40,15 +26,15 @@ namespace System.Windows.Forms
     // Learn « FormCollection » : Application.OpenForms.
     public class FormCollection : ReadOnlyCollectionBase
     {
-        internal FormCollection(Form[] formes) { foreach (Form f in formes) Liste.Add(f); }
+        internal FormCollection(Form[] formes) { foreach (Form f in formes) InnerList.Add(f); }
 
-        public virtual Form this[int index] { get { return (Form)Liste[index]; } }
+        public virtual Form this[int index] { get { return (Form)InnerList[index]; } }
 
         public virtual Form this[string name]
         {
             get
             {
-                foreach (Form f in Liste)
+                foreach (Form f in InnerList)
                     if (string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) return f;
                 return null;
             }
@@ -82,17 +68,6 @@ namespace System.Windows.Forms
             get { return CultureInfo.CurrentCulture; }
             set { CultureInfo.DefaultThreadCurrentCulture = value; }
         }
-
-        public static string ExecutablePath
-        {
-            get
-            {
-                System.Reflection.Assembly a = System.Reflection.Assembly.GetEntryAssembly();
-                return a != null ? a.Location : "";
-            }
-        }
-
-        public static string StartupPath { get { return System.IO.Path.GetDirectoryName(ExecutablePath); } }
 
         public static bool MessageLoop { get { return s_boucles > 0; } }
         internal static int s_boucles;

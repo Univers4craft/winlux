@@ -1,5 +1,0 @@
-Command=/usr/bin/winlux-tray status
-UseLabel=0
-Text=
-UpdatePeriod=3000
-Font=DejaVu Sans 10

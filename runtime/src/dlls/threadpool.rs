@@ -1,7 +1,8 @@
 //! Pool de threads Windows (API « Threadpool » de Vista) : minuteurs
 //! (CreateThreadpoolTimer…), travaux (CreateThreadpoolWork…),
-//! TrySubmitThreadpoolCallback et groupes de nettoyage
-//! (CreateThreadpoolCleanupGroup…, Teams #2110).
+//! TrySubmitThreadpoolCallback, groupes de nettoyage
+//! (CreateThreadpoolCleanupGroup…, Teams #2110) et achèvements d'E/S
+//! (CreateThreadpoolIo…, runtime .NET d'ImageGlass 10).
 //!
 //! Les rappels s'exécutent sur des threads Windows (TEB, notifications
 //! DLL_THREAD_ATTACH) créés à la demande et réutilisés ; un thread dédié
@@ -520,6 +521,135 @@ pub extern "win64" fn set_threadpool_thread_minimum(pool: usize, min: u32) -> i3
     }
 }
 
+// --- Achèvements d'E/S -----------------------------------------------------------------
+//
+// Learn, « CreateThreadpoolIo » / « StartThreadpoolIo » : le fichier est
+// associé à un port d'achèvement commun ; chaque paquet reçu porte en clé
+// l'objet TP_IO et son rappel part dans le pool. StartThreadpoolIo précède
+// chaque E/S asynchrone ; CancelThreadpoolIo annule cette attente quand
+// l'E/S échoue tout de suite. L'objet reste vivant tant qu'une E/S annoncée
+// n'est pas achevée, même après CloseThreadpoolIo.
+
+/// PTP_WIN32_IO_CALLBACK : (instance, contexte, OVERLAPPED*, résultat
+/// Win32, octets transférés, TP_IO).
+type IoCallback = unsafe extern "win64" fn(*mut Instance, usize, usize, u32, usize, *const Io);
+
+pub struct Io {
+    callback: IoCallback,
+    context: usize,
+    flight: InFlight,
+}
+
+fn io_port() -> usize {
+    static PORT: OnceLock<usize> = OnceLock::new();
+    *PORT.get_or_init(|| {
+        let port = crate::dlls::kernel32::create_io_completion_port(usize::MAX, 0, 0, 0);
+        if port != 0 {
+            let _ = std::thread::Builder::new()
+                .name("win-pool-io".into())
+                .spawn(move || io_dispatcher(port));
+        }
+        port
+    })
+}
+
+fn io_dispatcher(port: usize) {
+    crate::process::thread_attach_current();
+    loop {
+        let mut bytes = 0u32;
+        let mut key = 0usize;
+        let mut overlapped: *mut std::ffi::c_void = std::ptr::null_mut();
+        let ok = unsafe {
+            crate::dlls::kernel32::get_queued_completion_status(
+                port,
+                &mut bytes,
+                &mut key,
+                &mut overlapped,
+                u32::MAX,
+            )
+        };
+        if key == 0 {
+            if ok == 0 && overlapped.is_null() {
+                return; // port fermé
+            }
+            continue;
+        }
+        let result = if ok != 0 {
+            0
+        } else {
+            crate::dlls::kernel32::get_last_error()
+        };
+        // La référence prise par StartThreadpoolIo passe au rappel.
+        let io = unsafe { Arc::from_raw(key as *const Io) };
+        io.flight.start();
+        let ov = overlapped as usize;
+        submit(Box::new(move || {
+            let mut inst = Instance { _reserved: 0 };
+            unsafe {
+                (io.callback)(
+                    &mut inst,
+                    io.context,
+                    ov,
+                    result,
+                    bytes as usize,
+                    key as *const Io,
+                )
+            };
+            io.flight.finish();
+        }));
+    }
+}
+
+pub unsafe extern "win64" fn create_threadpool_io(
+    file: usize,
+    callback: Option<IoCallback>,
+    context: usize,
+    _env: usize,
+) -> *const Io {
+    let Some(callback) = callback else {
+        crate::process::set_last_error(87);
+        return std::ptr::null();
+    };
+    let port = io_port();
+    if port == 0 {
+        return std::ptr::null();
+    }
+    let io = Arc::into_raw(Arc::new(Io {
+        callback,
+        context,
+        flight: InFlight::default(),
+    }));
+    if crate::dlls::kernel32::create_io_completion_port(file, port, io as usize, 0) == 0 {
+        drop(Arc::from_raw(io));
+        return std::ptr::null();
+    }
+    io
+}
+
+pub unsafe extern "win64" fn start_threadpool_io(io: *const Io) {
+    if !io.is_null() {
+        Arc::increment_strong_count(io);
+    }
+}
+
+pub unsafe extern "win64" fn cancel_threadpool_io(io: *const Io) {
+    if !io.is_null() {
+        Arc::decrement_strong_count(io);
+    }
+}
+
+pub unsafe extern "win64" fn wait_for_threadpool_io_callbacks(io: *const Io, _cancel: i32) {
+    if let Some(i) = io.as_ref() {
+        i.flight.wait();
+    }
+}
+
+pub unsafe extern "win64" fn close_threadpool_io(io: *const Io) {
+    if !io.is_null() {
+        drop(Arc::from_raw(io));
+    }
+}
+
 /// CallbackMayRunLong : le pool crée de toute façon un thread de plus au besoin.
 pub extern "win64" fn callback_may_run_long(_instance: usize) -> i32 {
     1
@@ -542,6 +672,11 @@ pub fn exports() -> crate::dlls::Exports {
         "WaitForThreadpoolTimerCallbacks" => fn wait_for_threadpool_timer_callbacks,
         "CloseThreadpoolTimer" => fn close_threadpool_timer,
         "CallbackMayRunLong" => fn callback_may_run_long,
+        "CreateThreadpoolIo" => fn create_threadpool_io,
+        "StartThreadpoolIo" => fn start_threadpool_io,
+        "CancelThreadpoolIo" => fn cancel_threadpool_io,
+        "WaitForThreadpoolIoCallbacks" => fn wait_for_threadpool_io_callbacks,
+        "CloseThreadpoolIo" => fn close_threadpool_io,
         "CreateThreadpool" => fn create_threadpool,
         "CloseThreadpool" => fn close_threadpool,
         "SetThreadpoolThreadMaximum" => fn set_threadpool_thread_maximum,

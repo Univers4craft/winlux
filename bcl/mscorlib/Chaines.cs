@@ -39,8 +39,36 @@ namespace System
         RemoveEmptyEntries = 1,
     }
 
+    // Table des chaînes internées (String.Intern, String.IsInterned) : une
+    // instance par valeur. Classe à part pour ne pas donner de champ
+    // statique à String, que le runtime représente lui-même.
+    internal static class ChainesInternees
+    {
+        private static readonly object verrou = new object();
+        private static readonly System.Collections.Generic.Dictionary<string, string> table =
+            new System.Collections.Generic.Dictionary<string, string>();
+
+        internal static string Interner(string s, bool ajouter)
+        {
+            if (s == null) throw new ArgumentNullException("str");
+            lock (verrou)
+            {
+                string trouvee;
+                if (table.TryGetValue(s, out trouvee)) return trouvee;
+                if (!ajouter) return null;
+                table[s] = s;
+                return s;
+            }
+        }
+    }
+
     public sealed partial class String : IComparable, IComparable<string>, IEquatable<string>
     {
+        // Learn, « String.Intern » : la référence unique de cette valeur
+        // (log4net : noms des niveaux de journal, Greenshot 1.3).
+        public static string Intern(string str) { return ChainesInternees.Interner(str, true); }
+        public static string IsInterned(string str) { return ChainesInternees.Interner(str, false); }
+
         [MethodImpl(MethodImplOptions.InternalCall)]
         public extern String(char[] value);
 

@@ -137,6 +137,10 @@ unsafe fn set_variant_bstr(v: *mut c_void, bstr: *mut u16) {
     crate::wow32::write_ptr(v as usize + 8, bstr as usize)
 }
 
+/// SetOaNoCache : coupe le cache des BSTR libérées. Winlux n'en garde
+/// aucun : chaque SysFreeString rend déjà la mémoire (Firefox, Thunderbird).
+pub unsafe extern "win64" fn set_oa_no_cache() {}
+
 pub unsafe extern "win64" fn variant_init(v: *mut c_void) {
     if v.is_null() {
         return;
@@ -1154,6 +1158,7 @@ pub fn exports() -> crate::dlls::Exports {
         "SysReAllocString" => fn sys_realloc_string,
         "SysReAllocStringLen" => fn sys_realloc_string_len,
         "VariantInit" => fn variant_init,
+        "SetOaNoCache" => fn set_oa_no_cache,
         "VariantClear" => fn variant_clear,
         "VariantCopy" => fn variant_copy,
         "VariantChangeType" => fn variant_change_type,
@@ -1207,6 +1212,50 @@ pub fn exports() -> crate::dlls::Exports {
         "#37" => fn safe_array_alloc_data, "#41" => fn safe_array_alloc_descriptor_ex,
         "#42" => fn safe_array_create_ex, "#44" => fn safe_array_set_record_info,
         "#45" => fn safe_array_get_record_info,
+    }
+}
+
+#[cfg(test)]
+mod ordinal_tests {
+    /// #313 : xul.dll (Firefox 146, Thunderbird 162) importe OLEAUT32 par
+    /// ces numéros ; chacun mène à la fonction de même nom.
+    #[test]
+    fn numeros_importes_par_xul() {
+        for (ord, name) in [
+            (8, "VariantInit"),
+            (9, "VariantClear"),
+            (16, "SafeArrayDestroy"),
+            (23, "SafeArrayAccessData"),
+            (24, "SafeArrayUnaccessData"),
+            (26, "SafeArrayPutElement"),
+            (29, "DispGetIDsOfNames"),
+            (32, "CreateStdDispatch"),
+            (162, "LoadRegTypeLib"),
+            (327, "SetOaNoCache"),
+            (411, "SafeArrayCreateVector"),
+            (417, "OleCreatePropertyFrame"),
+        ] {
+            let by_ord = crate::dlls::lookup("oleaut32", &format!("#{ord}"));
+            assert!(by_ord.is_some(), "#{ord} ({name}) absent");
+            assert_eq!(
+                by_ord,
+                crate::dlls::lookup("oleaut32", name),
+                "#{ord} ≠ {name}"
+            );
+        }
+    }
+
+    /// Les numéros écrits à la main dans ce module suivent la table du SDK.
+    #[test]
+    fn numeros_ecrits_a_la_main_conformes() {
+        for &(ord, name) in crate::dlls::oleaut32_ordinals::ORDINALS {
+            if let (Some(a), Some(b)) = (
+                crate::dlls::lookup("oleaut32", &format!("#{ord}")),
+                crate::dlls::lookup("oleaut32", name),
+            ) {
+                assert_eq!(a, b, "#{ord} devrait être {name}");
+            }
+        }
     }
 }
 

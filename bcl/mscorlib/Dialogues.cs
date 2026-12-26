@@ -940,6 +940,14 @@ namespace System.Collections.Specialized
     [Serializable]
     public class StringCollection : IList
     {
+        // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+        void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+        bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+        int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+        void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+        bool System.Collections.IList.IsFixedSize { get { return false; } }
+        void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
         private readonly List<string> _l = new List<string>();
 
         public string this[int index] { get { return _l[index]; } set { _l[index] = value; } }

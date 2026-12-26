@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/desktop.jpg" alt="The Winlux desktop with the Prism wallpaper, the centred taskbar and the quick settings panel" width="900">
+  <img src="docs/screenshots/desktop.jpg" alt="The Winlux desktop in dark mode with the Prism logo, the aurora wallpaper and the centred taskbar" width="900">
 </p>
 
 ---
@@ -60,15 +60,26 @@ Winlux is a complete operating system, shipped as an **installable ISO**, that b
 
 ## Screenshots
 
-All screenshots come from a real Winlux session (v0.2.21, QEMU virtual machine, French locale). See [docs/screenshots/](docs/screenshots/README.md) for how they were made.
+Unless marked otherwise, these screenshots were taken between 19 and 21 December 2026 in Winlux virtual machines built from `master` (French locale, test account). The Windows programs are the publishers' official Windows builds. See [docs/screenshots/](docs/screenshots/README.md) for how they were made.
+
+### Desktop
 
 | | |
 |---|---|
-| <img src="docs/screenshots/explorer.jpg" alt="Explorer home page with quick access, drives and recent files"><br>**Explorer**: quick access, drives with letters (`C:` is your home folder), recent files. | <img src="docs/screenshots/notepad-plus-plus.jpg" alt="Notepad++ editing a Python file next to the Winlux terminal"><br>**Notepad++** (official Windows build) next to the Winlux terminal. |
-| <img src="docs/screenshots/installer.jpg" alt="Paint.NET setup wizard running on Winlux"><br>**Windows installers** run as they are: here the official Paint.NET setup. | <img src="docs/screenshots/windows-apps.jpg" alt="7-Zip, VLC and PuTTY windows open at the same time"><br>**7-Zip, VLC and PuTTY** side by side, each with its own taskbar button. |
-| <img src="docs/screenshots/store.jpg" alt="The Winlux Store with featured and essential applications"><br>**Store**: Linux applications from Ubuntu, one click to install. | <img src="docs/screenshots/settings.jpg" alt="Settings window on the Linux system page"><br>**Settings**: a single application, sections hidden when the hardware has nothing to configure. |
-| <img src="docs/screenshots/one-kernel.jpg" alt="Terminal listing Notepad++ as an ordinary Linux process"><br>**One kernel**: a Windows program is an ordinary Linux process (`ps` lists `notepad++.exe` under `winlux`). | <img src="site/static/img/bureau-menu-demarrer.jpg" alt="The Start menu with pinned and recommended applications"><br>**Start menu** with search, pinned apps, all apps by category and recommendations. |
-| <img src="site/static/img/installateur-profil.jpg" alt="Installer page that chooses a usage profile"><br>**Graphical installer**: automatic or manual partitioning, LUKS encryption, usage profiles. | <img src="site/static/img/signaler-un-probleme.jpg" alt="Report a problem window after a crash"><br>**Report a problem**: crash reports with personal data masked, ready to file. |
+| <img src="docs/screenshots/start-menu.jpg" alt="Start menu with search, pinned apps and recommendations"><br>**Start menu**: search, pinned apps, “For you” recommendations from local activity. | <img src="docs/screenshots/start-categories.jpg" alt="All apps grouped by category in the Start menu, next to the Notifications settings page"><br>**All apps by category**, next to the **Notifications** page of Settings. |
+| <img src="docs/screenshots/explorer.jpg" alt="Explorer home page in dark mode with quick access, drives and recent files"><br>**Explorer**: quick access, drives with letters (`C:` is your home folder, `Z:` the Linux root), recent files. | <img src="docs/screenshots/explorer-light.jpg" alt="Explorer home page in light mode with filters on recent files"><br>**Light theme**, with filters on recent files (documents, images, Windows programs, archives). |
+| <img src="docs/screenshots/notifications.jpg" alt="Notification centre and calendar opened from the taskbar clock"><br>**Notifications and calendar** from the taskbar clock, with do-not-disturb. | <img src="docs/screenshots/settings.jpg" alt="Settings, Installed apps page listing Linux packages and Windows programs"><br>**Settings › Installed apps**: Linux packages and Windows programs in one list, each with its size and an Uninstall button. |
+| <img src="docs/screenshots/welcome.jpg" alt="Welcome window with guided tour, keyboard, browser, stores, network, appearance and recovery"><br>**Welcome**: guided tour, keyboard, browser of your choice, software stores, network, appearance, recovery. | <img src="docs/screenshots/screen-capture.jpg" alt="Built-in screen capture tool selecting a region, with the copied-to-clipboard notification"><br>**Screen capture** built in: frame a region (Enter for the whole screen), copied to the clipboard and saved in Pictures. |
+| <img src="docs/screenshots/live-captions.jpg" alt="Settings, Voice page with local voice typing and live captions turned on"><br>**Voice typing and live captions**, computed on the PC: nothing is sent online. | <img src="docs/screenshots/file-dialog.jpg" alt="Open file dialog of a Windows program showing C: and Z: drives"><br>**File dialogs** of Windows programs see your folders and drives. |
+
+### Windows programs
+
+| | |
+|---|---|
+| <img src="docs/screenshots/sharex.jpg" alt="ShareX 22.5 main window with its keyboard shortcuts"><br>**ShareX 22.5** (.NET) opens on its main window. | <img src="docs/screenshots/keepassxc.jpg" alt="KeePassXC 2.8 welcome screen with its update question"><br>**KeePassXC 2.8** (Qt) opens and asks its first-launch question. |
+| <img src="docs/screenshots/lazpaint.jpg" alt="LazPaint 7.3 with an empty canvas, tools and colour wheel"><br>**LazPaint 7.3** (Free Pascal) opens on its drawing window. | <img src="docs/screenshots/obs-permission.jpg" alt="OBS Studio first launch, Winlux asks whether OBS may use the microphone"><br>**OBS Studio** first launch: Winlux asks before a program may use the **microphone**. |
+| <img src="docs/screenshots/audacity-installer.jpg" alt="Audacity 4.0 installer showing that the installation finished"><br>**Audacity 4.0** installs from its official `.msi` (screenshot of 18 Dec 2026). | <img src="docs/screenshots/windows-apps.jpg" alt="7-Zip, VLC and PuTTY windows open at the same time"><br>**7-Zip, VLC and PuTTY** side by side, each with its own taskbar button (v0.2.21, Nov 2026). |
+| <img src="docs/screenshots/notepad-plus-plus.jpg" alt="Notepad++ editing a Python file next to the Winlux terminal"><br>**Notepad++** next to the Winlux terminal (v0.2.21, Nov 2026). | <img src="docs/screenshots/one-kernel.jpg" alt="Terminal listing Notepad++ as an ordinary Linux process"><br>**One kernel**: a Windows program is an ordinary Linux process (`ps` lists `notepad++.exe` under `winlux`). |
 
 ## Project principles
 
@@ -88,8 +99,9 @@ These rules drive every decision. They are detailed in the wiki page [Goal and p
 
 | | |
 |---|---|
-| **Latest release** | [**v0.2.22**](https://github.com/Univers4craft/winlux/releases/tag/v0.2.22) (23 November 2026): steadier Paint.NET, Audacity that plays and records, simple WinForms apps in the home-made .NET engine, more complete 32-bit support, touch screen and tablet mode, a much quieter idle desktop. Release notes (French): [docs/releases/v0.2.22.md](docs/releases/v0.2.22.md). |
+| **Latest release** | [**v0.2.21**](https://github.com/Univers4craft/winlux/releases/tag/v0.2.21) (17 November 2026). The `v0.2.22` tag exists but was never published as a release (its build failed); the next published version will be **v0.2.23**, prepared on `master`. |
 | **Next milestone** | **v0.3**: every tested application installs and opens its first window, up to its sign-in screen when it has one. The full plan is in [ROADMAP.md](ROADMAP.md). |
+| **Development** | Day-to-day work (branches, pull requests, CI, issues) happens on the maintainer's self-hosted Forgejo since 18 December 2026. GitHub `master` is kept in sync with it, and heavy CI jobs (Release, ISO) also run on GitHub Actions. On 22 December 2026: 478 open issues and 316 open pull requests on Forgejo, 212 older issues still open on GitHub. |
 | **Hardware** | x86-64 PCs; BIOS, 64-bit UEFI or 32-bit UEFI boot; Secure Boot on 64-bit UEFI. |
 | **Windows programs** | **64-bit** and **32-bit** executables (32-bit since v0.2.20, still partial). .NET programs run on the home-made CLR or on the runtime they bundle. |
 | **Verification** | Every change goes through a pull request and CI (formatting, Clippy, unit tests, real PE tests, MinGW and MSVC C suites, compared screenshots, ~900 regression checks). Every ISO is tested in virtual machines (live, BIOS/UEFI install, upgrade) before release. See [CONTRIBUTING.md](CONTRIBUTING.md#how-changes-are-verified). |
@@ -141,12 +153,14 @@ The official Windows builds of these programs, downloaded from their publishers,
 
 | Category | Software |
 |---|---|
-| Multimedia | **VLC**, **Audacity**, **ScreenToGif**, **OBS Studio** (window and preview) |
-| Graphics | **Paint.NET** (installs, opens and draws) |
-| Files and documents | **7-Zip**, **Notepad++**, **SumatraPDF**, **Flow Launcher** |
+| Multimedia | **VLC**, **Audacity** (3.x; 4.0 installs, its window is still being fixed), **ScreenToGif**, **ShareX**, **OBS Studio** (window and preview) |
+| Graphics | **Paint.NET** (installs, opens and draws), **LazPaint** (opens) |
+| Files and documents | **7-Zip**, **Notepad++**, **SumatraPDF**, **Flow Launcher**, **KeePassXC** |
 | Network | **PuTTY** (64 and 32-bit), **FileZilla**, **WinSCP** (32-bit) |
 | Development | **Claude Code**, **Pythonwin** |
 | Games | **Warzone 2100** (Direct3D 11), **SuperTuxKart 1.5** (Windows build), **Xonotic** (OpenGL/WGL) |
+
+**Being fixed after the December 2026 test campaign** (each defect has its own issue on Forgejo): GIMP 3.2, Firefox and Thunderbird (white window until a pending fix lands), Transmission, PeaZip, WinMerge, Greenshot, ImageGlass, LocalSend, the Minecraft Launcher.
 
 **In progress, not yet usable end to end**: Office (the deployment tool downloads Office and checks its signatures, installation does not finish yet), Adobe Acrobat Reader, Teams, Adobe Creative Cloud, OneDrive, Discord, Steam. Each blocker has its own issue; the order of work is in [ROADMAP.md](ROADMAP.md).
 
@@ -190,7 +204,7 @@ The API-by-API list is in [COMPATIBILITY.md](COMPATIBILITY.md) (French).
 - **32-bit programs**: many start, not all. The boundary between 32-bit code and our DLLs is the main source of defects (structure sizes, COM interfaces without proxies).
 - **Large applications**: Office, Acrobat, Teams, Creative Cloud, OneDrive and Steam do not go all the way yet. Chromium-based apps (Electron, WebView2) are in progress, the WebBrowser control does not run scripts yet, and WPF is not there yet.
 - **Anti-cheat**: kernel-mode anti-cheat software is refused at install time with a clear message; it will never be emulated.
-- **Real hardware**: the 32-bit UEFI tablet does not find the system installed on its internal disk yet, and sleep, laptop lid and a wide range of PCs remain to be validated.
+- **Real hardware**: a fix for the 32-bit UEFI tablet that did not find the system installed on its internal disk is on `master` (20 Dec 2026) but still has to be checked on the tablet itself, and sleep, laptop lid and a wide range of PCs remain to be validated.
 
 ## Install Winlux
 
@@ -287,7 +301,7 @@ Building the ISO needs an **Ubuntu 26.04** host with KVM; see [docs/BUILD.md](do
 ## Contributing and reporting bugs
 
 - **From Winlux**: Settings › Report a problem (or the button shown after a crash) prepares a report with version, hardware and log, personal data masked.
-- **By hand**: open an [issue](https://github.com/Univers4craft/winlux/issues) with the Winlux version (Settings › About), the program, the steps to reproduce, what you expected, what happened, and the log (`WINLUX_LOG=debug winlux program.exe`).
+- **By hand**: open an [issue](https://github.com/Univers4craft/winlux/issues) on GitHub (the maintainer carries it over to the Forgejo where work is tracked) with the Winlux version (Settings › About), the program, the steps to reproduce, what you expected, what happened, and the log (`WINLUX_LOG=debug winlux program.exe`).
 - **Code**: read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). Issues and pull requests are written in **English**; French is welcome too.
 
 ## License

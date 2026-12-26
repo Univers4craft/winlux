@@ -928,7 +928,9 @@ impl Interpreter {
         let (te, fe) = types::with_types(|reg| (reg.array_elem(target), reg.array_elem(from)));
         if let Some(te) = te {
             return match fe {
-                Some(fe) => te == fe || (self.kind_of_type(fe) == Kind::Ref && self.assignable(te, fe)),
+                Some(fe) => {
+                    te == fe || (self.kind_of_type(fe) == Kind::Ref && self.assignable(te, fe))
+                }
                 None => from == types::TYPE_ARRAY,
             };
         }

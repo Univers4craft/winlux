@@ -8,7 +8,7 @@
 #   winlux-restore status         — état du système de restauration
 set -eu
 
-RESTORE_DIR=/var/lib/winlux/restore
+RESTORE_DIR=${WINLUX_RESTORE_DIR:-/var/lib/winlux/restore}
 # Les comptes : passwd/group sans leurs mots de passe (shadow/gshadow) seraient
 # incohérents après restauration ; cp -a conserve leurs droits (0640 root:shadow).
 CONF_DIRS="/etc/winlux /etc/passwd /etc/group /etc/shadow /etc/gshadow"
@@ -23,17 +23,27 @@ human_date() {
     date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "inconnu"
 }
 
+# Un point est complet quand meta/id est écrit : il est construit dans un
+# dossier caché puis renommé après sync. Une coupure de courant pendant la
+# création laissait des passwd/shadow vides dans un point listé, que
+# « restore » recopiait sur /etc (plus aucun compte).
+complete() {
+    test -s "$1/meta/id"
+}
+
 case "${1:-status}" in
     create)
         name=${2:-"auto-$(timestamp)"}
         id="rp-$(timestamp)"
-        point_dir="$RESTORE_DIR/$id"
+        final_dir="$RESTORE_DIR/$id"
+        # Restes d'une création interrompue (coupure de courant).
+        rm -rf "$RESTORE_DIR"/.partial-rp-*
+        point_dir="$RESTORE_DIR/.partial-$id"
         mkdir -p "$point_dir/config" "$point_dir/meta"
 
         # Métadonnées
         printf '%s\n' "$name" > "$point_dir/meta/name"
         human_date > "$point_dir/meta/date"
-        printf '%s\n' "$id" > "$point_dir/meta/id"
 
         # Sauvegarder les fichiers de configuration
         for path in $CONF_DIRS; do
@@ -59,6 +69,12 @@ case "${1:-status}" in
 
         # Taille du point
         du -sh "$point_dir" 2>/dev/null | cut -f1 > "$point_dir/meta/size"
+        # meta/id en dernier, puis sync avant et après le renommage : le point
+        # n'apparaît qu'une fois ses fichiers sur le disque.
+        printf '%s\n' "$id" > "$point_dir/meta/id"
+        sync
+        mv "$point_dir" "$final_dir"
+        sync
 
         printf 'RESTORE_CREATED\n'
         printf 'id=%s\n' "$id"
@@ -73,6 +89,7 @@ case "${1:-status}" in
         count=0
         for point in "$RESTORE_DIR"/rp-*; do
             test -d "$point" || continue
+            complete "$point" || continue
             id=$(basename "$point")
             name=$(cat "$point/meta/name" 2>/dev/null || echo "$id")
             date=$(cat "$point/meta/date" 2>/dev/null || echo "inconnue")
@@ -92,6 +109,18 @@ case "${1:-status}" in
             printf 'RESTORE_NOT_FOUND\n' >&2
             exit 1
         fi
+        if ! complete "$point_dir"; then
+            printf 'RESTORE_INCOMPLETE\n' >&2
+            exit 1
+        fi
+        # Un fichier de comptes vide effacerait tous les comptes : refus avant
+        # toute copie.
+        for accounts in passwd group shadow gshadow; do
+            if test -e "$point_dir/config/etc/$accounts" && ! test -s "$point_dir/config/etc/$accounts"; then
+                printf 'RESTORE_INCOMPLETE %s\n' "/etc/$accounts" >&2
+                exit 1
+            fi
+        done
 
         # Restaurer les fichiers de configuration
         if test -d "$point_dir/config"; then
@@ -132,6 +161,7 @@ case "${1:-status}" in
         if test -d "$RESTORE_DIR"; then
             for point in "$RESTORE_DIR"/rp-*; do
                 test -d "$point" || continue
+                complete "$point" || continue
                 count=$((count + 1))
             done
             total_size=$(du -sh "$RESTORE_DIR" 2>/dev/null | cut -f1 || echo "0K")

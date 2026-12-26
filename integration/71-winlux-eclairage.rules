@@ -1,11 +1,12 @@
 # Winlux (#1522) : les logiciels d'éclairage, de claviers, de souris et de
 # casques (iCUE, Synapse, Armoury Crate, MSI Center, NGENUITY…) parlent à leur
 # appareil par hid.dll, que Winlux sert depuis /dev/hidraw*. Ces nœuds sont
-# réservés à root par défaut : on ouvre au groupe input (dont fait partie
-# chaque compte Winlux) ceux des fabricants listés ici, et rien d'autre.
+# réservés à root par défaut : on ouvre ceux des fabricants listés ici, et
+# rien d'autre, au seul compte à l'écran (siège winlux-seat, #230 ; uaccess
+# là où logind existe).
 #
 # Pas de règle générique : un hidraw ouvert permet de lire les rapports d'un
-# appareil. Les comptes lisent déjà les claviers par evdev (groupe input),
+# appareil. Le compte à l'écran lit déjà les claviers par evdev (siège),
 # donc ces fabricants n'ajoutent pas de lecture de frappe ; les clés de
 # sécurité (FIDO) et les autres appareils HID restent fermés. /dev/bus/usb
 # (usbfs) n'est pas ouvert : il permettrait de détacher le pilote du clavier.

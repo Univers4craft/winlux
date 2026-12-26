@@ -15,12 +15,17 @@ on:
 permissions:
   contents: read
 
+# Sur Forgejo (la 302, 10 Go), Release et apt-base démarrent chacune des VM
+# de 3 Go : elles partagent un seul groupe pour ne jamais tourner ensemble
+# (#1381), et la CI de PR s'en passe, puisque chaque PR est testée sur GitHub
+# dans son lot. Sur GitHub, rien ne change.
 concurrency:
-  group: apt-base-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.server_url != 'https://github.com' && 'lourd-302' || format('apt-base-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.server_url == 'https://github.com' }}
 
 jobs:
   apt-base:
+    if: github.server_url == 'https://github.com' || github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -34,10 +39,13 @@ jobs:
 
       - name: Autoriser KVM
         run: |
+          # In a job container (302 runners) there is no udevd: the reload
+          # fails or does nothing, so the device is also opened up directly
+          # when the rule did not make it writable (#951).
           if test -e /dev/kvm; then
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-            sudo udevadm control --reload-rules
-            sudo udevadm trigger --name-match=kvm
+            sudo udevadm control --reload-rules 2>/dev/null && sudo udevadm trigger --name-match=kvm 2>/dev/null || true
+            test -w /dev/kvm || sudo chmod 0666 /dev/kvm
           fi
           ls -l /dev/kvm || true
 

@@ -649,6 +649,11 @@ namespace System.Windows.Forms
 
     public sealed class HtmlElementCollection : ICollection, IEnumerable
     {
+        // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+        void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+        bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+        object System.Collections.ICollection.SyncRoot { get { return this; } }
+
         private readonly List<HtmlElement> _l;
         internal HtmlElementCollection(List<HtmlElement> l) { _l = l; }
         public int Count { get { return _l.Count; } }

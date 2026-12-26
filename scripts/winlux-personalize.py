@@ -81,27 +81,74 @@ def palette(dark):
     """(fond, texte, surface) des fenêtres et de la barre de titre."""
     return ("#181b24","#ecedf5","#242a38") if dark else ("#f3f5fa","#202430","#ffffff")
 
+# Pictogrammes des boutons Réduire, Agrandir et Fermer en mode clair (#103) : ceux
+# du thème sont prévus pour une barre de titre sombre (#e5d7f3 sur blanc : 1,3:1).
+TITLE_BUTTONS_LIGHT={"window.active.button.unpressed.image.color":"#202430",
+                     "window.inactive.button.unpressed.image.color":"#6b6676",
+                     "window.active.button.disabled.image.color":"#a8a2b2",
+                     "window.inactive.button.disabled.image.color":"#c4bfcc"}
+
+def openbox_themerc(source,dark,accent):
+    """Thème openbox du compte (Winlux-user) : couleurs du mode et de l'accent.
+    Poignée basse (redimensionnement) et coins de la couleur de la barre de
+    titre : un trait sombre restait sous les fenêtres en mode clair (#881)."""
+    bg,fg,surface=palette(dark)
+    replacements={"window.active.title.bg.color":surface,"window.active.client.color":surface,
+                  "window.active.border.color":accent,"window.active.label.text.color":fg,
+                  "window.inactive.title.bg.color":bg,"window.inactive.label.text.color":fg,
+                  "window.inactive.client.color":bg,
+                  "window.inactive.border.color":"#343b4b" if dark else "#c9cdd8",
+                  "window.active.handle.bg.color":surface,"window.active.grip.bg.color":surface,
+                  "window.inactive.handle.bg.color":bg,"window.inactive.grip.bg.color":bg,
+                  # Alt+Tab (Forgejo #797) : fond et texte du thème, sélection à l'accent.
+                  "osd.bg.color":surface,"osd.label.text.color":fg,"osd.active.label.text.color":fg,
+                  "osd.hilight.bg.color":accent,"osd.unhilight.bg.color":surface,
+                  "osd.inactive.label.text.color":"#b6adbd" if dark else "#6b6676",
+                  "osd.border.color":"#48536b" if dark else "#c9c2d6"}
+    if not dark: replacements.update(TITLE_BUTTONS_LIGHT)
+    lines=[]
+    for line in source.splitlines():
+        key=line.split(":",1)[0]
+        lines.append(f"{key}: {replacements[key]}" if key in replacements else line)
+    return "\n".join(lines)+"\n"
+
 TASKBAR=HOME/".config/winlux/taskbar.conf"
-TASKBAR_STYLES=("classic","floating")
+TASKBAR_STYLES=("classic","floating","statusbar")
+SWITCHES=("off","on")  # AUTOHIDE (barre masquée) et LABELS (noms des fenêtres)
 SEARCH_MODES=("box","icon","hidden")
-FLOAT_RADIUS=8  # coins des capsules de la barre flottante (rayon visible)
+TASKBAR_POSITIONS=("bottom","top","left","right")
+# Barre verticale (#110) : largeur fixe, où l'heure et la date tiennent en
+# entier ; la taille choisie règle alors celle des icônes.
+VERTICAL_WIDTH=76
+VERTICAL_ICONS={"32":24,"40":28,"48":32,"56":36,"64":40}
+FLOAT_RADIUS=10  # coins des capsules de la barre flottante : rayon visible, en cercle, à toutes les tailles
 FLOAT_MARGIN=(3,8,6)  # vide transparent autour de chaque capsule : haut, côtés, bas (px)
 
 def taskbar_preferences():
-    """STYLE (classic|floating) et SEARCH (box|icon|hidden) de la barre du compte."""
-    values={"STYLE":"classic","SEARCH":"box"}
+    """STYLE (classic|floating|statusbar), SEARCH (box|icon|hidden), POSITION
+    (bottom|top|left|right, #110), AUTOHIDE et LABELS (off|on) de la barre du
+    compte. statusbar : barre d'état en haut et dock flottant en bas."""
+    values={"STYLE":"classic","SEARCH":"box","POSITION":"bottom","AUTOHIDE":"off","LABELS":"off"}
     try:
         for line in TASKBAR.read_text(encoding="utf-8").splitlines():
             key,_,value=line.partition("=")
             if key=="STYLE" and value in TASKBAR_STYLES: values[key]=value
             if key=="SEARCH" and value in SEARCH_MODES: values[key]=value
+            if key=="POSITION" and value in TASKBAR_POSITIONS: values[key]=value
+            if key in ("AUTOHIDE","LABELS") and value in SWITCHES: values[key]=value
     except (OSError,UnicodeDecodeError): pass
     return values
+
+TASKBAR_KEYS=("STYLE","SEARCH","POSITION","AUTOHIDE","LABELS")
+TASKBAR_KINDS={"taskbar-style":"STYLE","search":"SEARCH","taskbar-position":"POSITION","taskbar-autohide":"AUTOHIDE","taskbar-labels":"LABELS"}
 
 def save_taskbar_preferences(values):
     TASKBAR.parent.mkdir(parents=True,exist_ok=True)
     temp=TASKBAR.with_suffix(".tmp")
-    temp.write_text("".join(f"{key}={values[key]}\n" for key in ("STYLE","SEARCH")),encoding="utf-8")
+    # Les autres clés du fichier (ALIGN, écrit par winlux-control, #32) restent.
+    try: others=[line for line in TASKBAR.read_text(encoding="utf-8").splitlines() if line.partition("=")[0] not in TASKBAR_KEYS and line]
+    except (OSError,UnicodeDecodeError): others=[]
+    temp.write_text("".join(f"{key}={values[key]}\n" for key in TASKBAR_KEYS)+"".join(line+"\n" for line in others),encoding="utf-8")
     temp.replace(TASKBAR)
 
 def mix(color,other,amount):
@@ -109,57 +156,15 @@ def mix(color,other,amount):
     a=[int(color[i:i+2],16) for i in (1,3,5)];b=[int(other[i:i+2],16) for i in (1,3,5)]
     return "#"+"".join(f"{round(x+(y-x)*amount):02x}" for x,y in zip(a,b))
 
-def panel_css(dark,accent,floating=False):
-    """Barre des tâches (#703) : suit le thème clair/sombre et l'accent.
-
-    Dans le thème GTK du compte, rechargé par la barre dès que xsettings
-    change de nom : le passage clair/sombre et le style flottant s'appliquent
-    sans relancer xfce4-panel. Le bloc « Winlux panel » de ~/.config/gtk-3.0/
-    gtk.css ne garde que la forme (priorité utilisateur, sans couleur).
-    Repères sous les fenêtres : point gris = ouverte, trait d'accent = active."""
-    if dark: bar,fg,hover,active,dot,line=("#1c1a26","#f3f0fa","rgba(255,255,255,0.08)","rgba(255,255,255,0.12)","#9a93ad","rgba(255,255,255,0.09)")
-    else: bar,fg,hover,active,dot,line=("#f3f0f9","#1d1a24","rgba(0,0,0,0.05)","rgba(255,255,255,0.95)","#8c8698","rgba(0,0,0,0.10)")
-    mark=mix(accent,"#ffffff",0.45) if dark else accent
-    css=(f".xfce4-panel {{background-color:{bar}; background-image:none; color:{fg}; border-top:1px solid {line};}} "
-         f".xfce4-panel label, .xfce4-panel button, .xfce4-panel button label {{color:{fg}; text-shadow:none;}} "
-         f".xfce4-panel box, .xfce4-panel button {{background-color:transparent;}} "
-         f".xfce4-panel button:hover {{background-color:{hover};}} "
-         f".xfce4-panel button:checked, .xfce4-panel button:active {{background-color:{active};}} "
-         f".xfce4-panel .tasklist button {{background-image:linear-gradient({dot},{dot}); background-size:6px 3px; "
-         f"background-position:50% 100%; background-repeat:no-repeat;}} "
-         f".xfce4-panel .tasklist button:checked {{background-color:{active}; background-image:linear-gradient({mark},{mark}); background-size:16px 3px;}} "
-         )
-    if floating:
-        # Barre flottante (#889, maquette 5-B) : deux capsules (barre et
-        # panneau 2 en bas à droite), décollées du bord. La fenêtre de chaque
-        # panneau garde toute sa hauteur (réservation d'écran intacte) ; une
-        # bordure transparente (FLOAT_MARGIN) l'entoure et seul l'intérieur
-        # est peint, arrondi sur les quatre coins (rayon compté depuis le
-        # bord extérieur : marge + FLOAT_RADIUS). picom rend le reste
-        # transparent. Les greffons externes (genmon) ont leur propre fenêtre,
-        # aussi haute que la barre : même bordure transparente en haut et en
-        # bas, pour qu'ils ne débordent pas de la capsule. Les boutons
-        # gardent la même marge (survol et repères dans la capsule).
-        top,side,bottom=FLOAT_MARGIN
-        css+=(f"#XfcePanelWindow.xfce4-panel {{background-color:{bar}; background-image:none; background-clip:padding-box; "
-              f"border-style:solid; border-color:transparent; border-width:{top}px {side}px {bottom}px {side}px; "
-              f"border-radius:{FLOAT_RADIUS+side}px / {FLOAT_RADIUS+top}px {FLOAT_RADIUS+top}px {FLOAT_RADIUS+bottom}px {FLOAT_RADIUS+bottom}px; "
-              f"box-shadow:inset 0 0 0 1px {line};}} "
-              f"#XfcePanelWindowWrapper.xfce4-panel {{background-color:{bar}; background-image:none; background-clip:padding-box; "
-              f"border-style:solid; border-color:transparent; border-width:{top}px 0 {bottom}px 0; border-radius:0;}} "
-              f".xfce4-panel button {{margin-top:{top}px; margin-bottom:{bottom}px;}} ")
-    else:
-        css+="#XfcePanelWindowWrapper.xfce4-panel {border:none;} "
-    return css
-
 def appearance_css(dark,accent,floating=None):
     """gtk.css commun à toutes les applications GTK (priorité « utilisateur »)."""
+    # La barre de Winlux (#799) a ses propres couleurs : plus de règles
+    # .xfce4-panel ici (#1152). floating est gardé pour les appels existants.
     bg,fg,surface=palette(dark)
-    if floating is None: floating=taskbar_preferences()["STYLE"]=="floating"
     # Pas de « window box » : les fenêtres qui ont leurs propres couleurs (UAC,
     # autorisations, signalement) gardaient des boîtes repeintes sous leur texte.
     on_accent=text_on(accent)
-    return f"window, list, viewport {{background-color:{bg}; color:{fg};}} #sidebar, #sidebar list {{background-color:{surface}; color:{fg};}} #sidebar row:selected, #sidebar row:selected label, selection {{background-color:{accent}; color:{on_accent};}} button {{background:{surface}; color:{fg}; border-color:{accent};}} entry {{background:{surface}; color:{fg};}} .card {{background:{surface};color:{fg};}} "+panel_css(dark,accent,floating)
+    return f"window, list, viewport {{background-color:{bg}; color:{fg};}} #sidebar, #sidebar list {{background-color:{surface}; color:{fg};}} #sidebar row:selected, #sidebar row:selected label, selection {{background-color:{accent}; color:{on_accent};}} button {{background:{surface}; color:{fg}; border-color:{accent};}} entry {{background:{surface}; color:{fg};}} .card {{background:{surface};color:{fg};}} "
 
 THEMES=HOME/".local/share/themes"
 MARKER="/* Winlux appearance */"
@@ -208,11 +213,15 @@ def apply(kind,value):
     if kind=="panel-size" and value not in ("32","40","48","56","64"): raise ValueError(_t("Taille invalide"))
     if kind=="taskbar-style" and value not in TASKBAR_STYLES: raise ValueError(_t("Réglage inconnu"))
     if kind=="search" and value not in SEARCH_MODES: raise ValueError(_t("Réglage inconnu"))
-    if kind not in ("theme","accent","wallpaper","panel-size","start-icon","taskbar-style","search"): raise ValueError(_t("Réglage inconnu"))
+    if kind=="taskbar-position" and value not in TASKBAR_POSITIONS: raise ValueError(_t("Réglage inconnu"))
+    if kind in ("taskbar-autohide","taskbar-labels") and value not in SWITCHES: raise ValueError(_t("Réglage inconnu"))
+    if kind not in ("theme","accent","wallpaper","panel-size","start-icon")+tuple(TASKBAR_KINDS): raise ValueError(_t("Réglage inconnu"))
     def query(channel,prop,value,typ):
-        args=["xfconf-query","-c",channel,"-p",prop]
-        exists=subprocess.run(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
-        subprocess.run(args+([] if exists else ["-n","-t",typ])+["-s",value],check=True)
+        if channel=="xsettings":
+            # Réglages XSETTINGS du compte : winlux-xsettings (xsettingsd).
+            subprocess.run(["winlux-xsettings","set",prop,typ,value],check=True)
+            return
+        raise ValueError(_t("Réglage inconnu"))
     if kind=="start-icon":
         folder=HOME/".local/share/winlux/start"
         folder.mkdir(parents=True,exist_ok=True)
@@ -225,47 +234,53 @@ def apply(kind,value):
             if image != Path(icon): shutil.copyfile(image,icon)
         launcher=folder/"winlux-start.desktop"
         launcher.write_text("[Desktop Entry]\nType=Application\nName=Démarrer\nExec=/usr/bin/winlux-start-menu\nIcon="+icon+"\nTerminal=false\n")
-        subprocess.run(["xfconf-query","-c","xfce4-panel","-p","/plugins/plugin-1/items",
-                        "-a","-t","string","-s",str(launcher)],check=True)
+        # La barre de Winlux (#799) relit ce lanceur d'elle-même.
     elif kind=="wallpaper":
-        props=subprocess.check_output(["xfconf-query","-c","xfce4-desktop","-l"],text=True).splitlines()
-        targets=[p for p in props if p.endswith("/last-image")]
-        if not targets: raise ValueError(_t("Le service de fond d’écran n’est pas initialisé"))
-        for prop in targets: query("xfce4-desktop",prop,value,"string")
+        # Fond de tous les écrans (#799) : wallpaper.json, lu par le bureau
+        # de Winlux (rechargé dès que le fichier change) et par le fond animé.
+        if not Path(value).is_file(): raise ValueError(_t("Image introuvable"))
+        wallpapers=HOME/".config/winlux/wallpaper.json"
+        wallpapers.parent.mkdir(parents=True,exist_ok=True)
+        temporary=wallpapers.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"default":str(Path(value).resolve()),"outputs":{}},ensure_ascii=False))
+        temporary.replace(wallpapers)
         # Fond Aurore animé (#3079) : repris en revenant à Aurore, arrêté
         # sur un autre fond ; rien n'est lancé s'il est désactivé.
         if shutil.which("winlux-fond-anime"):
             subprocess.run(["winlux-fond-anime","ensure"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=False)
-    elif kind in ("taskbar-style","search"):
+    elif kind in TASKBAR_KINDS:
         # Barre des tâches (#703) : réglage du compte dans taskbar.conf, lu par
         # winlux-tray (recherche) et winlux-control align-* (ordre, séparateurs).
         values=taskbar_preferences()
         before=dict(values)
-        values["STYLE" if kind=="taskbar-style" else "SEARCH"]=value
+        values[TASKBAR_KINDS[kind]]=value
         save_taskbar_preferences(values)
         # Longueur, ancrage et second panneau de la barre flottante : posés
         # par winlux-control align-* ci-dessous, au même endroit que l'ordre.
-        if kind=="taskbar-style" or "hidden" in (before["SEARCH"],values["SEARCH"]):
+        if kind in ("taskbar-style","taskbar-position","taskbar-autohide","taskbar-labels") or "hidden" in (before["SEARCH"],values["SEARCH"]):
             # Séparateurs extensibles et présence de la recherche : winlux-control
             # remet l'ordre en place (et relance la barre seulement s'il change).
-            align="center"
+            # Alignement du compte (#32), à défaut celui du système, remis
+            # tel quel : WINLUX_ALIGN_RESTORE n'écrit pas le réglage système.
+            align=""
+            try:
+                for line in TASKBAR.read_text(encoding="utf-8").splitlines():
+                    if line.startswith("ALIGN=") and line[6:] in ("left","center"): align=line[6:]
+            except (OSError,UnicodeDecodeError): pass
             try:
                 for line in Path("/etc/winlux/preferences.conf").read_text().splitlines():
-                    if line.startswith("TASKBAR_ALIGN=") and line[14:] in ("left","center"): align=line[14:]
+                    if not align and line.startswith("TASKBAR_ALIGN=") and line[14:] in ("left","center"): align=line[14:]
             except OSError: pass
+            align=align or "left"
             try: subprocess.run(["winlux-control","align-"+align],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,
-                                env=dict(os.environ,WINLUX_CONTROL_NO_STATUS="1"))
+                                env=dict(os.environ,WINLUX_CONTROL_NO_STATUS="1",WINLUX_ALIGN_RESTORE="1"))
             except (OSError,subprocess.SubprocessError): pass
         if kind=="search":
             print(_t("Préférence appliquée."))
             return
     elif kind=="panel-size":
-        query("xfce4-panel","/panels/panel-1/size",value,"uint")
-        # Barre flottante : le panneau 2 (état, heure) garde la même hauteur.
-        try:
-            panels=subprocess.run(["xfconf-query","-c","xfce4-panel","-p","/panels"],capture_output=True,text=True,timeout=5).stdout
-            if "2" in [line.strip() for line in panels.splitlines()]: query("xfce4-panel","/panels/panel-2/size",value,"uint")
-        except (OSError,subprocess.SubprocessError): pass
+        # La barre de Winlux (#799) lit panel-size dans appearance.json,
+        # écrit plus bas, et suit le fichier.
         # Menu Windows + X posé juste au-dessus de la barre redimensionnée.
         try: subprocess.run(["winlux-run","place-menu","",value],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
         except (OSError,subprocess.SubprocessError): pass
@@ -290,23 +305,16 @@ def apply(kind,value):
     with gtk_preferences.open("w") as stream:gtk_config.write(stream)
     query("xsettings","/Net/ThemeName",theme,"string")
     # Icônes Prisme claires ou sombres, sauf si l'utilisateur a choisi un autre thème.
-    try: icons=(subprocess.run(["xfconf-query","-c","xsettings","-p","/Net/IconThemeName"],capture_output=True,text=True).stdout or "").strip()
+    try: icons=(subprocess.run(["winlux-xsettings","get","/Net/IconThemeName"],capture_output=True,text=True).stdout or "").strip()
     except (OSError,subprocess.SubprocessError): icons=""
     if icons in ("","Winlux","Winlux-Sombre") and (Path(os.environ.get("WINLUX_ICON_ROOT","/usr/share/icons"))/"Winlux-Sombre").is_dir():
         query("xsettings","/Net/IconThemeName","Winlux-Sombre" if dark else "Winlux","string")
     sync_system_theme(dark)
-    bg,fg,surface=palette(dark)
     source=Path("/usr/share/themes/Winlux/openbox-3/themerc")
     if source.is_file():
-        replacements={"window.active.title.bg.color":surface,"window.active.client.color":surface,
-                      "window.active.border.color":accent,"window.active.label.text.color":fg,
-                      "window.inactive.title.bg.color":bg,"window.inactive.label.text.color":fg}
-        lines=[]
-        for line in source.read_text().splitlines():
-            key=line.split(":",1)[0]
-            lines.append(f"{key}: {replacements[key]}" if key in replacements else line)
+        text=openbox_themerc(source.read_text(),dark,accent)
         target=HOME/".local/share/themes/Winlux-user/openbox-3/themerc"
-        target.parent.mkdir(parents=True,exist_ok=True);target.write_text("\n".join(lines)+"\n")
+        target.parent.mkdir(parents=True,exist_ok=True);target.write_text(text)
         rc=HOME/".config/openbox/rc.xml"
         if rc.exists():
             ns="http://openbox.org/3.4/rc";ET.register_namespace("",ns)
@@ -409,7 +417,7 @@ if __name__=="__main__":
     try:
         if len(sys.argv)!=3: raise ValueError(_t("usage : winlux-personalize theme|accent|wallpaper|panel-size VALEUR"))
         if sys.argv[1] == "reset" and sys.argv[2] == "default":
-            for kind, value in (("taskbar-style", "classic"), ("search", "box"), ("theme", "dark"), ("accent", "#6a3df0"), ("panel-size", "40"),
+            for kind, value in (("taskbar-autohide", "off"), ("taskbar-labels", "off"), ("taskbar-position", "bottom"), ("taskbar-style", "classic"), ("search", "box"), ("theme", "dark"), ("accent", "#6a3df0"), ("panel-size", "40"),
                                 ("start-icon", "default"), ("wallpaper", "/usr/share/winlux/wallpapers/winlux-prisme-aurore.png")):
                 apply(kind, value)
         else: apply(sys.argv[1],sys.argv[2])

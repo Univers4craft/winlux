@@ -627,6 +627,11 @@ mod tests_diag {
             !tube.contains("ligne-de-diagnostic-2515"),
             "tube : {tube:?}"
         );
+        assert!(
+            ecrit.contains("a appelé essai.dll!Absente2515"),
+            "diagnostic : {ecrit:?}"
+        );
+        assert!(!tube.contains("Absente2515"), "tube : {tube:?}");
     }
 
     #[test]
@@ -645,5 +650,8 @@ mod tests_diag {
             "test",
             &format_args!("ligne-de-diagnostic-2515"),
         );
+        // Le message d'une fonction absente suit le même chemin (il sortait
+        // dans le tube, décodé en cp1252 par Git GUI : « appelÃ© »).
+        crate::thunks::report_missing("essai.dll!Absente2515");
     }
 }

@@ -185,7 +185,8 @@ impl Interpreter {
         let direct = namespace == "System" && class == "Array" && name == "GetEnumerator";
         if ty != super::types::TYPE_ARRAY
             || !direct
-                && (!(namespace == "System.Collections.Generic" || namespace == "System.Collections")
+                && (!(namespace == "System.Collections.Generic"
+                    || namespace == "System.Collections")
                     || !ARRAY_INTERFACES.contains(&class))
         {
             return None;

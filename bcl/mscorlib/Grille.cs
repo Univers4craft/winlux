@@ -329,6 +329,12 @@ namespace System.Windows.Forms
     {
         public class ObjectCollection : IList, ICollection, IEnumerable
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+            bool System.Collections.IList.IsFixedSize { get { return false; } }
+
             private readonly List<object> _l = new List<object>();
             private readonly DataGridViewComboBoxCell _c;
             public ObjectCollection(DataGridViewComboBoxCell owner) { _c = owner; }
@@ -502,6 +508,17 @@ namespace System.Windows.Forms
 
     public class DataGridViewCellCollection : IList, ICollection, IEnumerable
     {
+        // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+        void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+        bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+        object System.Collections.ICollection.SyncRoot { get { return this; } }
+        bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+        int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+        void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+        bool System.Collections.IList.IsFixedSize { get { return false; } }
+        bool System.Collections.IList.IsReadOnly { get { return false; } }
+        void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
         private readonly DataGridViewRow _ligne;
         internal readonly List<DataGridViewCell> _l = new List<DataGridViewCell>();
 
@@ -615,6 +632,17 @@ namespace System.Windows.Forms
 
     public class DataGridViewColumnCollection : IList, ICollection, IEnumerable
     {
+        // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+        void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+        bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+        object System.Collections.ICollection.SyncRoot { get { return this; } }
+        bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+        int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+        void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+        bool System.Collections.IList.IsFixedSize { get { return false; } }
+        bool System.Collections.IList.IsReadOnly { get { return false; } }
+        void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
         private readonly DataGridView _g;
         internal readonly List<DataGridViewColumn> _l = new List<DataGridViewColumn>();
 
@@ -674,6 +702,17 @@ namespace System.Windows.Forms
 
     public class DataGridViewRowCollection : IList, ICollection, IEnumerable
     {
+        // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+        void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+        bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+        object System.Collections.ICollection.SyncRoot { get { return this; } }
+        bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+        int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+        void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+        bool System.Collections.IList.IsFixedSize { get { return false; } }
+        bool System.Collections.IList.IsReadOnly { get { return false; } }
+        void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
         private readonly DataGridView _g;
         internal readonly List<DataGridViewRow> _l = new List<DataGridViewRow>();
 
@@ -745,16 +784,16 @@ namespace System.Windows.Forms
 
     public class DataGridViewSelectedRowCollection : ReadOnlyCollectionBase
     {
-        internal DataGridViewSelectedRowCollection(List<DataGridViewRow> l) { foreach (DataGridViewRow r in l) Liste.Add(r); }
-        public DataGridViewRow this[int index] { get { return (DataGridViewRow)Liste[index]; } }
-        public bool Contains(DataGridViewRow dataGridViewRow) { return Liste.Contains(dataGridViewRow); }
+        internal DataGridViewSelectedRowCollection(List<DataGridViewRow> l) { foreach (DataGridViewRow r in l) InnerList.Add(r); }
+        public DataGridViewRow this[int index] { get { return (DataGridViewRow)InnerList[index]; } }
+        public bool Contains(DataGridViewRow dataGridViewRow) { return InnerList.Contains(dataGridViewRow); }
     }
 
     public class DataGridViewSelectedCellCollection : ReadOnlyCollectionBase
     {
-        internal DataGridViewSelectedCellCollection(List<DataGridViewCell> l) { foreach (DataGridViewCell c in l) Liste.Add(c); }
-        public DataGridViewCell this[int index] { get { return (DataGridViewCell)Liste[index]; } }
-        public bool Contains(DataGridViewCell dataGridViewCell) { return Liste.Contains(dataGridViewCell); }
+        internal DataGridViewSelectedCellCollection(List<DataGridViewCell> l) { foreach (DataGridViewCell c in l) InnerList.Add(c); }
+        public DataGridViewCell this[int index] { get { return (DataGridViewCell)InnerList[index]; } }
+        public bool Contains(DataGridViewCell dataGridViewCell) { return InnerList.Contains(dataGridViewCell); }
     }
 
     // ── La grille ──

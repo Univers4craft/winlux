@@ -555,6 +555,13 @@ unsafe extern "C" fn hw_dispatch(frame: *mut HwFrame) -> ! {
             super::kernel32_misc::report_unhandled(code, 0, &f.rec.info[..f.rec.nparams as usize])
         }
         _ => {
+            // Boîte « a cessé de fonctionner » d'un lancement direct ou d'un
+            // enfant, comme pour une exception logicielle (#735) : crash.rs,
+            // en contexte de signal, ne peut pas la lancer. Pas sur une pile
+            // épuisée, où lancer un processus déborderait encore.
+            if code != STATUS_STACK_OVERFLOW {
+                super::kernel32_misc::offer_crash_box(code);
+            }
             // Rejoue l'instruction fautive sans répartition : rapport de
             // plantage complet par crash.rs, avec les registres d'origine.
             let rip = f.orig.get(seh::CTX_RIP) as usize;

@@ -17,6 +17,11 @@ namespace System.Collections.Generic
 {
     public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>, IDictionary
     {
+        // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+        void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+        bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+        object System.Collections.ICollection.SyncRoot { get { return this; } }
+
         private TKey[] _cles = new TKey[4];
         private TValue[] _valeurs = new TValue[4];
         private int _nombre;
@@ -235,6 +240,11 @@ namespace System.Collections.Generic
 
         public sealed class KeyCollection : ICollection<TKey>, IReadOnlyCollection<TKey>, ICollection
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+
             private readonly SortedDictionary<TKey, TValue> _d;
 
             public KeyCollection(SortedDictionary<TKey, TValue> dictionary)
@@ -279,6 +289,11 @@ namespace System.Collections.Generic
 
         public sealed class ValueCollection : ICollection<TValue>, IReadOnlyCollection<TValue>, ICollection
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            void System.Collections.ICollection.CopyTo(System.Array array, int index) { foreach (object o in (System.Collections.IEnumerable)this) array.SetValue(o, index++); }
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+
             private readonly SortedDictionary<TKey, TValue> _d;
 
             public ValueCollection(SortedDictionary<TKey, TValue> dictionary)

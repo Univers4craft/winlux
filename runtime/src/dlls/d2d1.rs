@@ -3241,7 +3241,12 @@ unsafe extern "win64" fn create_compatible_target(
         return E_INVALIDARG;
     }
     let factory = Com::get(this).factory;
-    let bitmap = Bitmap::new(w, h, vec![0; w as usize * h as usize * 4]);
+    let mut bitmap = Bitmap::new(w, h, vec![0; w as usize * h as usize * 4]);
+    // Le bitmap d'une cible compatible est une cible : D2D1_BITMAP_OPTIONS_TARGET.
+    // Paint.NET 5.2 le reprend par GetTarget, puis le remet par SetTarget
+    // après avoir dessiné dans une liste de commandes ; sans cette option, il
+    // lève « BitmapOptions must include BitmapOptions.Target » (Forgejo #117).
+    bitmap.options = 1;
     let bitmap = new_res(factory, BITMAP_VT.ptr(), bitmap) as *mut c_void;
     let mut target = Target {
         w,
@@ -3451,7 +3456,30 @@ pub fn exports() -> crate::dlls::Exports {
         "D2D1MakeSkewMatrix" => fn make_skew_matrix,
         "D2D1IsMatrixInvertible" => fn is_matrix_invertible,
         "D2D1InvertMatrix" => fn invert_matrix,
+        "D2D1SinCos" => fn sin_cos,
+        "D2D1Tan" => fn tan,
+        "D2D1Vec3Length" => fn vec3_length,
     }
+}
+
+/// D2D1SinCos(angle en radians, sinus, cosinus).
+unsafe extern "win64" fn sin_cos(angle: f32, s: *mut f32, c: *mut f32) {
+    if !s.is_null() {
+        *s = angle.sin();
+    }
+    if !c.is_null() {
+        *c = angle.cos();
+    }
+}
+
+/// D2D1Tan(angle en radians).
+extern "win64" fn tan(angle: f32) -> f32 {
+    angle.tan()
+}
+
+/// D2D1Vec3Length(x, y, z) : longueur du vecteur.
+extern "win64" fn vec3_length(x: f32, y: f32, z: f32) -> f32 {
+    (x * x + y * y + z * z).sqrt()
 }
 
 #[cfg(test)]
@@ -4186,6 +4214,41 @@ mod tests {
     /// Cible hors écran (CreateCompatibleRenderTarget + GetBitmap) dessinée
     /// sur la cible d'origine, puis cible de DC (BindDC) : chemins de
     /// Scintilla en DirectWrite (#551).
+    /// Paint.NET 5.2 (contrôle ColorRectangleControl) : le bitmap d'une cible
+    /// compatible, rendu par GetBitmap, porte D2D1_BITMAP_OPTIONS_TARGET.
+    #[test]
+    fn bitmap_de_cible_compatible_est_une_cible() {
+        unsafe {
+            let (_f, _bmp, rt) = setup();
+            type Compat = unsafe extern "win64" fn(
+                *mut c_void,
+                *const [f32; 2],
+                *const [u32; 2],
+                *const c_void,
+                u32,
+                *mut *mut c_void,
+            ) -> i32;
+            let mut off = std::ptr::null_mut();
+            assert_eq!(
+                method::<Compat>(rt, 12)(
+                    rt,
+                    &[35.0, 35.0],
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    &mut off
+                ),
+                S_OK
+            );
+            let mut b = std::ptr::null_mut();
+            type GetBitmap = unsafe extern "win64" fn(*mut c_void, *mut *mut c_void) -> i32;
+            assert_eq!(method::<GetBitmap>(off, 57)(off, &mut b), S_OK);
+            type Options = unsafe extern "win64" fn(*mut c_void) -> u32;
+            // ID2D1Bitmap1::GetOptions (emplacement 12).
+            assert_eq!(method::<Options>(b, 12)(b) & 1, 1);
+        }
+    }
+
     #[test]
     fn cible_compatible_et_cible_de_dc() {
         unsafe {

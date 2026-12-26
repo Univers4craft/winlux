@@ -534,6 +534,14 @@ namespace System.Windows.Forms
 
     public class ToolStripItemCollection : IList, ICollection, IEnumerable
     {
+        // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+        bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+        object System.Collections.ICollection.SyncRoot { get { return this; } }
+        bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+        int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+        void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+        void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
         private readonly ToolStrip _proprietaire;
         private readonly ToolStripDropDownItem _parent;
         private readonly List<ToolStripItem> _l = new List<ToolStripItem>();
@@ -2038,6 +2046,14 @@ namespace System.Windows.Forms
 
         public class MenuItemCollection : IList, ICollection, IEnumerable
         {
+            // Membres non génériques de l'interface (contrat de la BCL Winlux, #733).
+            bool System.Collections.ICollection.IsSynchronized { get { return false; } }
+            object System.Collections.ICollection.SyncRoot { get { return this; } }
+            bool System.Collections.IList.Contains(object value) { return ((System.Collections.IList)this).IndexOf(value) >= 0; }
+            int System.Collections.IList.IndexOf(object value) { System.Collections.IList l = this; for (int i = 0; i < ((System.Collections.ICollection)l).Count; i++) if (object.Equals(l[i], value)) return i; return -1; }
+            void System.Collections.IList.Insert(int index, object value) { throw new NotSupportedException(); }
+            void System.Collections.IList.Remove(object value) { System.Collections.IList l = this; int i = l.IndexOf(value); if (i >= 0) l.RemoveAt(i); }
+
             private readonly Menu _p;
             internal readonly List<MenuItem> Liste = new List<MenuItem>();
             public MenuItemCollection(Menu owner) { _p = owner; }

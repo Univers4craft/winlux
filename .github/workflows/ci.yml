@@ -14,11 +14,13 @@ env:
 # qui a la bonne image (Ubuntu 24.04) : un runner d'une autre image ne prend
 # plus ces jobs (#544). Sur GitHub, la variable n'existe pas et runs-on vaut
 # exactement ubuntu-latest, comme avant.
+# Un paquet de test léger (titre de PR contenant « [light] ») part sur
+# CI_RUNNER_LIGHT, l'étiquette des exécutants d'appoint, quand elle existe.
 jobs:
   # 1. Vérifications statiques rapides sur le code source.
   hygiene:
     name: Hygiène
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -85,7 +87,7 @@ jobs:
   # 2. Build + tests unitaires du runtime.
   unit-tests:
     name: Tests unitaires
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: hygiene
     steps:
       - uses: actions/checkout@v7
@@ -96,6 +98,7 @@ jobs:
         run: python3 -B scripts/ci-selection.py >> "$GITHUB_ENV"
         env:
           CI_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_TITRE: ${{ github.event.pull_request.title }}
 
       - name: Installer Rust
         uses: dtolnay/rust-toolchain@stable
@@ -118,13 +121,13 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q glslang-tools
 
       - name: Compiler les tests unitaires
-        if: env.CI_TESTS == ''
+        if: env.CI_LOT != '1' && env.CI_TESTS == ''
         run: cargo test -p winlux --no-run
 
       # Borne de 10 min : un gel fait échouer l'étape avec les piles de
       # chaque fil au lieu de bloquer la file (#2839, voir #2225).
       - name: Lancer les tests unitaires
-        if: env.CI_TESTS == ''
+        if: env.CI_LOT != '1' && env.CI_TESTS == ''
         run: scripts/tests-bornes.sh cargo test -p winlux
 
       - name: BCL Winlux en C# et ses témoins (étape 7 du moteur .NET)
@@ -212,6 +215,10 @@ jobs:
 
       - name: Vérifier que les entrées du menu GRUB installé ne se modifient pas (init=/bin/sh)
         run: python3 -B scripts/test-grub-locked.py
+      - name: Vérifier qu'un autre compte ne ferme pas la session ouverte (/run/winlux)
+        run: python3 -B scripts/test-run-requests.py
+      - name: Vérifier que les déclencheurs dpkg ne retardent pas le premier démarrage après mise à jour
+        run: python3 -B scripts/test-boot-triggers.py
 
       - name: Vérifier que la clé démarre son live même si Winlux est installé
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-live-boot-target|')
@@ -233,6 +240,10 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-ab-update|')
         run: python3 -B scripts/test-ab-update.py
 
+      - name: Vérifier les jeux de démarrage (nouveau noyau tenté une fois, #182)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-kernel-sets|')
+        run: python3 -B scripts/test-kernel-sets.py
+
       - name: Vérifier les noms des pages Mise à jour OS et Mise à jour application (4 langues)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-update-page-names|')
         run: python3 -B scripts/test-update-page-names.py
@@ -251,9 +262,15 @@ jobs:
       - name: Vérifier les comptes locaux, « Changer d'utilisateur » et la veille du menu Démarrer
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-accounts|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-accounts.py
+      - name: Paramètres › Comptes, erreur du formulaire Ajouter un compte (#866)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-account-form|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-account-form.py
       - name: Imprimantes, administrateurs dans lpadmin et refus de CUPS affiché (#622)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-printer-perms|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-printer-perms.py
+      - name: Paramètres › Comptes, sessions des autres comptes suivies page ouverte (#874)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-accounts-live|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-accounts-live.py
 
       - name: Vérifier qu'aucune marque Microsoft n'est épinglée par défaut
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-no-microsoft-branding|')
@@ -272,6 +289,9 @@ jobs:
       - name: Vérifier la fenêtre Bienvenue et sa réouverture depuis le menu Démarrer
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-welcome|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-welcome.py
+      - name: Bienvenue à la première ouverture de chaque compte (#875)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-welcome-every-account|')
+        run: python3 -B scripts/test-welcome-every-account.py
 
       - name: Vérifier « Afficher dans le dossier » (FileManager1, xdg) vers l'Explorateur
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-filemanager1|')
@@ -296,9 +316,15 @@ jobs:
       - name: Carte d'arrêt sur le verrou, mot de passe pour forcer (#2300)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-power-carte-verrou|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-power-carte-verrou.py
+      - name: Paramètres › Heure et langue, date du système affichée une fois (#817)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-locale-date|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-locale-date.py
       - name: Vérifier Paramètres › Sauvegarde (destination, planification, restauration)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-backup-page|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-backup-page.py
+      - name: Paramètres › Bluetooth sans adaptateur, la page le dit (#815)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-bluetooth-page|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-bluetooth-page.py
       - name: Paramètres › Imprimantes et Partage affichés sans attendre leur état lent (#3021)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-settings-etat-lent|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-settings-etat-lent.py
@@ -347,16 +373,32 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-report|')
         run: python3 -B scripts/test-report.py
 
+      - name: Vérifier que la fenêtre de signalement tient dans l'écran
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-report-hauteur.py
+      - name: Vérifier qu'une seule fenêtre de rapport s'ouvre quand plusieurs programmes plantent
+        run: python3 -B scripts/test-report-one-window.py
+
       - name: Vérifier l'envoi automatique des plantages (file, anonymisation, dédoublonnage)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-report-auto|')
         run: python3 -B scripts/test-report-auto.py
+      - name: Input devices only for the account on the screen
+        run: python3 -B scripts/test-input-seat.py
+      - name: Crashes reported with their stack, by themselves
+        run: python3 -B scripts/test-crash-stacks.py
       - name: Udev rules shipped where updates deliver them
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-udev-rules-payload|')
         run: python3 -B scripts/test-udev-rules-payload.py
+      - name: Images always know their build commit
+        run: python3 -B scripts/test-build-commit.py
 
       - name: Vérifier le journal et l'état isolés entre comptes (#633)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-journal-isolation|')
         run: python3 -B scripts/test-journal-isolation.py
+
+      - name: Vérifier les plantages des applications Linux (winlux-core, #57)
+        run: python3 -B scripts/test-core-linux.py
+      - name: Stack of a crashed Linux application
+        run: python3 -B scripts/test-core-stack.py
 
       - name: Vérifier l'écran de verrouillage (mot de passe, inactivité, réveil)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-lock|')
@@ -378,8 +420,11 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-signin|')
         run: python3 -B scripts/test-signin.py
       - name: Vérifier le contrôle parental (le compte surveillé ne lève pas sa restriction, #661)
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-parental|')
-        run: python3 -B scripts/test-parental.py
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-parental|') || contains(env.CI_TESTS, '|test-parental-account-name|')
+        run: |
+          python3 -B scripts/test-parental.py
+          sudo apt-get install -y -q xvfb xauth python3-gi gir1.2-gtk-3.0
+          xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-parental-account-name.py
       - name: Vérifier que le Xorg de l'init a sa session (changement d'utilisateur, VT)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-xorg-session|')
         run: python3 -B scripts/test-xorg-session.py
@@ -389,6 +434,11 @@ jobs:
       - name: Vérifier qu'une coupure après l'installation n'abîme plus les comptes (écran noir)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-accounts-repair|')
         run: python3 -B scripts/test-accounts-repair.py
+      - name: Check that a failed desktop shows the rescue screen, never a password-less root shell
+        run: python3 -B scripts/test-init-no-root-shell.py
+      - name: Paramètres › Comptes, boîte de suppression d'un compte (#867)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-account-remove-dialog|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-account-remove-dialog.py
       - name: Check that the recovery menu asks for an administrator before its terminal and reset
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-recovery-auth|')
         run: python3 -B scripts/test-recovery-auth.py
@@ -398,6 +448,17 @@ jobs:
       - name: Vérifier la date, l'heure et le fuseau dès l'installation
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-time|')
         run: python3 -B scripts/test-installer-time.py
+
+      - name: ISO packages new since the last release are winlux-desktop Depends
+        run: python3 -B scripts/test-depends-nouveaux-paquets.py
+      - name: Check the weekly TRIM of the installed system
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-fstrim-weekly|')
+        run: python3 -B scripts/test-fstrim-weekly.py
+      - name: Vérifier l'installateur sous disque lent (UUID par udev) et sa page d'erreur
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-blkid|')
+        run: python3 -B scripts/test-installer-blkid.py
+      - name: Vérifier le libellé du clavier canadien de l'installeur
+        run: python3 -B scripts/test-installer-keyboard-labels.py
       - name: Vérifier l'entrée de démarrage UEFI « Winlux » (NVRAM) en plus du chemin de secours
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-efi-boot-entry|')
         run: python3 -B scripts/test-efi-boot-entry.py
@@ -405,6 +466,9 @@ jobs:
       - name: Vérifier « Coller » sur le bureau (couper = déplacer, noms en double)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-desktop-paste|')
         run: python3 -B scripts/test-desktop-paste.py
+      - name: Vérifier Actualiser et Nouveau dans le menu du bureau (dossier du compte, langue)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-desktop-action|')
+        run: python3 -B scripts/test-desktop-action.py
 
       - name: Vérifier la détection des modes d'alimentation (économie, normal, turbo)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-power-modes|')
@@ -420,7 +484,12 @@ jobs:
 
       - name: Vérifier les régressions de la campagne de tests v0.2.13
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-campaign|')
-        run: python3 -B scripts/test-campaign.py
+        # Le menu Démarrer qu'il charge demande GTK : en CI ciblée, aucune
+        # étape précédente ne l'a forcément installé (#921).
+        run: |
+          python3 -c 'import gi; gi.require_version("Gtk", "3.0")' 2>/dev/null \
+            || { sudo apt-get update -q && sudo apt-get install -y -q python3-gi gir1.2-gtk-3.0; }
+          python3 -B scripts/test-campaign.py
 
       # Tests présents dans le dépôt mais lancés nulle part jusqu'ici.
       - name: Vérifier l'icône du menu Démarrer, la progression des mises à jour et Bienvenue
@@ -454,6 +523,9 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-redesign|')
         run: python3 -B scripts/test-taskbar-redesign.py
 
+      - name: Barre des tâches à gauche ou à droite (Windows + X, menu, notifications, Paramètres)
+        run: python3 -B scripts/test-barre-position.py
+
       - name: Vérifier les petits outils (pipette, premier plan, renommage en masse)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-small-tools|')
         run: python3 -B scripts/test-small-tools.py
@@ -463,12 +535,24 @@ jobs:
         run: python3 -B scripts/test-ocr.py
 
       - name: Vérifier la dictée vocale et les sous-titres en direct (Windows + H, Windows + Ctrl + L)
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-speech|')
-        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-speech.py
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-speech|') || contains(env.CI_TESTS, '|test-speech-contrast|')
+        run: |
+          xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-speech.py
+          xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-speech-contrast.py
+
+      - name: Vérifier les réglages XSETTINGS sans xfsettingsd (winlux-xsettings, xsettingsd)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-xsettings|')
+        run: |
+          sudo apt-get install -y --no-install-recommends xsettingsd || true
+          xvfb-run -a /usr/bin/python3 -B scripts/test-xsettings.py
 
       - name: Vérifier le thème automatique, le diaporama et les thèmes partageables
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-appearance-auto|')
         run: python3 -B scripts/test-appearance-auto.py
+
+      - name: Vérifier l'alignement de la barre propre à chaque compte
+        run: python3 -B scripts/test-alignement-compte.py
+
 
       - name: Vérifier le fond « Winlux Aurore » (définitions, choix selon l'écran)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-wallpaper-aurore|')
@@ -502,8 +586,12 @@ jobs:
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-drivers.py
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-about-pc.py
 
+      - name: Clavier, pavé tactile et souris appliqués dans chaque session (#876)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-input-every-account|')
+        run: python3 -B scripts/test-input-every-account.py
+
       - name: Vérifier le clavier tactile et les réglages avancés de la souris
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-input-devices|') || contains(env.CI_TESTS, '|test-installer-licence|') || contains(env.CI_TESTS, '|test-installer-osk|') || contains(env.CI_TESTS, '|test-lock-accounts|') || contains(env.CI_TESTS, '|test-lock-monitors|') || contains(env.CI_TESTS, '|test-lock-osk|') || contains(env.CI_TESTS, '|test-lock-signin|') || contains(env.CI_TESTS, '|test-lock-wake|') || contains(env.CI_TESTS, '|test-signin-page|') || contains(env.CI_TESTS, '|test-sound-devices|') || contains(env.CI_TESTS, '|test-wifi-image|')
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-input-devices|') || contains(env.CI_TESTS, '|test-installer-licence|') || contains(env.CI_TESTS, '|test-installer-osk|') || contains(env.CI_TESTS, '|test-lock-accounts|') || contains(env.CI_TESTS, '|test-lock-accounts-refresh|') || contains(env.CI_TESTS, '|test-lock-monitors|') || contains(env.CI_TESTS, '|test-lock-osk|') || contains(env.CI_TESTS, '|test-lock-signin|') || contains(env.CI_TESTS, '|test-lock-wake|') || contains(env.CI_TESTS, '|test-signin-page|') || contains(env.CI_TESTS, '|test-sound-devices|') || contains(env.CI_TESTS, '|test-wifi-image|')
         run: |
           sudo apt-get install -y -q xvfb xauth xdotool python3-gi python3-gi-cairo gir1.2-gtk-3.0
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-input-devices.py
@@ -512,6 +600,7 @@ jobs:
           xvfb-run -a -s '-screen 0 1280x720x24' /usr/bin/python3 -B scripts/test-lock-osk.py
           for screen in 1366x768 1920x1080 2560x1080; do xvfb-run -a -s "-screen 0 ${screen}x24" /usr/bin/python3 -B scripts/test-lock-wake.py; done
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-lock-accounts.py
+          xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-lock-accounts-refresh.py
           xvfb-run -a -s '-screen 0 2732x768x24' /usr/bin/python3 -B scripts/test-lock-monitors.py
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-lock-signin.py
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-signin-page.py
@@ -549,6 +638,7 @@ jobs:
           bash scripts/test-updater.sh
           sh scripts/test-update-notes.sh
           python3 -B scripts/test-update-guard.py
+          python3 -B scripts/test-restore-point.py
           python3 -B scripts/test-apt-metadata.py
           python3 -B scripts/test-update-first-boot.py
 
@@ -571,16 +661,20 @@ jobs:
         timeout-minutes: 20
         run: python3 -I scripts/check-store-editeurs.py
 
+      - name: Vérifier que l’interrupteur des sous-titres suit Windows + Ctrl + L (#907)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-captions-switch-live|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-captions-switch-live.py
+
       - name: Valider le réseau et les commandes des paramètres
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-control|') || contains(env.CI_TESTS, '|test-control-status-cost|') || contains(env.CI_TESTS, '|test-display|') || contains(env.CI_TESTS, '|test-fonts|') || contains(env.CI_TESTS, '|test-install-safety|') || contains(env.CI_TESTS, '|test-network|') || contains(env.CI_TESTS, '|test-panel-tooltips|') || contains(env.CI_TESTS, '|test-power|') || contains(env.CI_TESTS, '|test-power-lock-handover|') || contains(env.CI_TESTS, '|test-power-reboot-guard|') || contains(env.CI_TESTS, '|test-power-terminal-hangup|') || contains(env.CI_TESTS, '|test-quick-menu-position|') || contains(env.CI_TESTS, '|test-second-session-taskbar|') || contains(env.CI_TESTS, '|test-speak|') || contains(env.CI_TESTS, '|test-store|') || contains(env.CI_TESTS, '|test-store-appstream-listes|') || contains(env.CI_TESTS, '|test-store-apt-reel|') || contains(env.CI_TESTS, '|test-store-catalogs|') || contains(env.CI_TESTS, '|test-store-compagnons-autorisation|') || contains(env.CI_TESTS, '|test-store-declencheurs|') || contains(env.CI_TESTS, '|test-store-description-windows|') || contains(env.CI_TESTS, '|test-store-editeurs|') || contains(env.CI_TESTS, '|test-store-installe-hors-boutique|') || contains(env.CI_TESTS, '|test-store-libreoffice-traductions|') || contains(env.CI_TESTS, '|test-store-licence|') || contains(env.CI_TESTS, '|test-store-listes-neuves|') || contains(env.CI_TESTS, '|test-store-locale-session|') || contains(env.CI_TESTS, '|test-store-paquet-systeme|') || contains(env.CI_TESTS, '|test-systemctl-power|') || contains(env.CI_TESTS, '|test-touchpad|') || contains(env.CI_TESTS, '|test-tray-serve|')
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-control|') || contains(env.CI_TESTS, '|test-control-status-cost|') || contains(env.CI_TESTS, '|test-display|') || contains(env.CI_TESTS, '|test-fonts|') || contains(env.CI_TESTS, '|test-install-safety|') || contains(env.CI_TESTS, '|test-network|') || contains(env.CI_TESTS, '|test-power|') || contains(env.CI_TESTS, '|test-power-lock-handover|') || contains(env.CI_TESTS, '|test-power-reboot-guard|') || contains(env.CI_TESTS, '|test-power-terminal-hangup|') || contains(env.CI_TESTS, '|test-quick-menu-position|') || contains(env.CI_TESTS, '|test-second-session-taskbar|') || contains(env.CI_TESTS, '|test-speak|') || contains(env.CI_TESTS, '|test-store|') || contains(env.CI_TESTS, '|test-store-appstream-listes|') || contains(env.CI_TESTS, '|test-store-apt-reel|') || contains(env.CI_TESTS, '|test-store-catalogs|') || contains(env.CI_TESTS, '|test-store-compagnons-autorisation|') || contains(env.CI_TESTS, '|test-store-declencheurs|') || contains(env.CI_TESTS, '|test-store-description-windows|') || contains(env.CI_TESTS, '|test-store-editeurs|') || contains(env.CI_TESTS, '|test-store-installe-hors-boutique|') || contains(env.CI_TESTS, '|test-store-libreoffice-traductions|') || contains(env.CI_TESTS, '|test-store-licence|') || contains(env.CI_TESTS, '|test-store-listes-neuves|') || contains(env.CI_TESTS, '|test-store-locale-session|') || contains(env.CI_TESTS, '|test-store-paquet-systeme|') || contains(env.CI_TESTS, '|test-systemctl-power|') || contains(env.CI_TESTS, '|test-touchpad|')
         run: |
           sh scripts/test-install-safety.sh
           sh scripts/test-network.sh
           sh scripts/test-control.sh
+          sh scripts/test-sysupdate-hors-ligne.sh
           python3 -B scripts/test-control-status-cost.py
           python3 -B scripts/test-second-session-taskbar.py
-          python3 -B scripts/test-tray-serve.py
-          python3 -B scripts/test-panel-tooltips.py
+          python3 -B scripts/test-releve-par-compte.py
           python3 -B scripts/test-quick-menu-position.py
           python3 -B scripts/test-power.py
           python3 -B scripts/test-power-reboot-guard.py
@@ -604,9 +698,14 @@ jobs:
           python3 -B scripts/test-store-appstream-listes.py
           python3 -B scripts/test-store-editeurs.py
           python3 -B scripts/test-store-locale-session.py
+          python3 -B scripts/test-session-language.py
           python3 -B scripts/test-store-licence.py
           python3 -B scripts/test-store-installe-hors-boutique.py
           sh scripts/test-display.sh
+          python3 -B scripts/test-compositor-restart.py
+          python3 -B scripts/test-taskbar-restart.py
+          python3 -B scripts/test-display-single-owner.py
+          python3 -B scripts/test-keyboard-layouts.py
           sh scripts/test-touchpad.sh
           sh scripts/test-speak.sh
 
@@ -615,6 +714,7 @@ jobs:
         run: |
           sh scripts/test-backup.sh
           sh scripts/test-sessions.sh
+          sh scripts/test-x-acces.sh
           sh scripts/test-remote.sh
           sh scripts/test-share.sh
           sh scripts/test-transfer.sh
@@ -650,7 +750,7 @@ jobs:
   # 3. Compile les .exe Windows puis les exécute sous Winlux.
   runtime-tests:
     name: Tests runtime (PE)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: unit-tests
     steps:
       - uses: actions/checkout@v7
@@ -661,6 +761,7 @@ jobs:
         run: python3 -B scripts/ci-selection.py >> "$GITHUB_ENV"
         env:
           CI_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_TITRE: ${{ github.event.pull_request.title }}
 
       - name: Installer Rust
         uses: dtolnay/rust-toolchain@stable
@@ -685,7 +786,7 @@ jobs:
         run: bash scripts/build-tests.sh
 
       - name: Exécuter les tests runtime
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-runtime|')
+        if: env.CI_LOT != '1' && (env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-runtime|'))
         run: bash scripts/test-runtime.sh
 
       - name: Boutons Réduire et Agrandir selon le style Win32, sous l'openbox de Winlux (#3064)
@@ -789,11 +890,11 @@ jobs:
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-pick-selection.py
 
       - name: Exécuter les dix PE en parallèle
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-runtime-parallel|')
+        if: env.CI_LOT != '1' && (env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-runtime-parallel|'))
         run: bash scripts/test-runtime-parallel.sh
 
       - name: Tester l'intégration bureau (double-clic)
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-integration|')
+        if: env.CI_LOT != '1' && (env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-integration|'))
         run: sh scripts/test-integration.sh
 
       - name: Code de sortie complet pour le parent Windows (#2267)
@@ -815,10 +916,22 @@ jobs:
           sudo sh scripts/test-host-install.sh
 
       - name: Installer MinGW-w64
-        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 gcc-mingw-w64-i686 g++-mingw-w64-i686 clang lld llvm xvfb xauth libgl1-mesa-dri
+        # 157 Mo : un miroir qui ne rend plus que quelques octets par seconde
+        # bloquait le job plus d'une heure (#1020). Chaque essai est borné à
+        # 8 min ; trois essais, puis échec franc.
+        run: |
+          for essai in 1 2 3; do
+            sudo dpkg --configure -a || true
+            if sudo timeout 120 apt-get update -q &&
+              sudo timeout 480 apt-get install -y -q -o Acquire::http::Timeout=30 -o Acquire::Retries=3 gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 gcc-mingw-w64-i686 g++-mingw-w64-i686 clang lld llvm xvfb xauth libgl1-mesa-dri; then
+              exit 0
+            fi
+            echo "Installation MinGW : essai $essai interrompu, nouvel essai"
+          done
+          exit 1
 
       - name: Compiler et exécuter les tests C MinGW
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-mingw|')
+        if: env.CI_LOT != '1' && (env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-mingw|'))
         run: |
           sh scripts/build-mingw-tests.sh
           sh scripts/test-mingw.sh
@@ -856,7 +969,7 @@ jobs:
   #    de master : alerte (sans échec) quand un écran change beaucoup.
   captures:
     name: Captures d'écran
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: hygiene
     permissions:
       contents: read
@@ -870,6 +983,7 @@ jobs:
         run: python3 -B scripts/ci-selection.py >> "$GITHUB_ENV"
         env:
           CI_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_TITRE: ${{ github.event.pull_request.title }}
 
       - name: Installer Rust
         uses: dtolnay/rust-toolchain@stable
@@ -897,7 +1011,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb xauth openbox wmctrl python3-gi gir1.2-gtk-3.0 \
             gir1.2-gdkpixbuf-2.0 fonts-dejavu-core libx11-6 libxft2 libcairo2 python3-gi-cairo \
-            dbus-x11 xfce4-panel xfce4-genmon-plugin xdotool x11-utils imagemagick python3-pil xterm
+            dbus-x11 xdotool x11-utils imagemagick python3-pil xterm \
+            gir1.2-wnck-3.0 python3-xlib
 
       - name: Contraste du menu Démarrer, des panneaux et de l'horloge en thème clair et sombre
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-shell-contrast|')
@@ -919,29 +1034,35 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-store-coller-xvfb|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-store-coller-xvfb.py
 
-      - name: Icônes de la barre des tâches centrées dans leur bouton
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-icons|')
-        run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-taskbar-icons.py
 
       - name: Applications du shell, aucune ligne de test sur la sortie standard (#2896)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-shell-sortie-muette-xvfb|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-shell-sortie-muette-xvfb.py
 
-      - name: Barre des tâches sans infobulle « (genmon) » ni trait doublé à côté de Démarrer
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-panel-tooltips|')
-        run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-panel-tooltips.py --barre
 
-      - name: Bouton Démarrer immobile au lancement de la barre centrée
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-boot-centering|')
-        run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-taskbar-boot-centering.py
 
-      - name: Alignement de la barre appliqué en direct, sans relance manuelle
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-live-align|')
-        run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-taskbar-live-align.py
+      - name: Bloc-notes et Visionneuse d'images à la place de Mousepad et Ristretto
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-default-apps|')
+        run: /usr/bin/python3 -B scripts/test-default-apps.py
+
+      - name: Garde contre le retour d'XFCE (listes de paquets, mise à jour, retour arrière)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-no-xfce|')
+        run: /usr/bin/python3 -B scripts/test-no-xfce.py
+
+      - name: Bord bas des fenêtres aux couleurs du mode clair ou sombre
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-window-edge|')
+        run: /usr/bin/python3 -B scripts/test-window-edge.py
 
       - name: Icônes cachées une par une derrière la flèche de la zone de notification
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-tray-overflow|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-tray-overflow.py
+
+      - name: Barre des tâches de Winlux sans xfce4-panel (positions, styles, masquage, zone de notification)
+        run: /usr/bin/python3 -B scripts/test-taskbar.py
+
+      - name: Bureau de Winlux sans xfdesktop (fond, icônes, sélection, clavier, menus, glisser)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-desktop-shell|')
+        run: /usr/bin/python3 -B scripts/test-desktop-shell.py
 
       - name: « Ne répond pas » après la croix, fermeture forcée limitée au compte
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-force-close|')
@@ -977,6 +1098,12 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-settings-redesign|')
         run: xvfb-run -a /usr/bin/python3 -B scripts/test-settings-redesign.py
 
+      - name: Mode clair, boutons de la barre de titre lisibles
+        run: /usr/bin/python3 -B scripts/test-titre-boutons-clair.py
+
+      - name: Settings › System › Notifications (#812)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-notification-reglages|')
+        run: /usr/bin/python3 -B scripts/test-notification-reglages.py
       - name: Bulle de notification en bas à droite au-dessus de la barre (icône, nom, clic, croix)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-notification-toast|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' dbus-run-session --config-file=scripts/test-session-bus.conf -- /usr/bin/python3 -B scripts/test-notification-toast.py
@@ -1111,6 +1238,12 @@ jobs:
       - name: Assistant et groupes d'ancrage sous openbox (place libre, quarts, cases prises, clavier, survol de la barre)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-snap-assist|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-snap-assist.py
+
+      - name: Winlux menu (GTK, #824)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-winlux-menu|')
+        run: /usr/bin/python3 -B scripts/test-winlux-menu.py
+      - name: Terminal Winlux, son icône et sa classe (pas le « X » d'xterm)
+        run: /usr/bin/python3 -B scripts/test-terminal-icone.py
 
       - name: Raccourcis Windows (Win+I/S/R/X/P), boîte Exécuter et menu d'accès rapide
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-run-dialog|')

@@ -23,21 +23,85 @@ done
 unset DISPLAY WAYLAND_DISPLAY
 logs=$(mktemp -d "${TMPDIR:-/tmp}/winlux-tests.XXXXXX")
 passed=0 failed=0 skipped=0
+# Commandes déjà lancées : une même commande, venue de ci.yml et de
+# test-all.d, ne tourne qu'une fois (#945).
+deja=
 failures= skips=
+
+# Ressources (#991) : une étape ne démarre que si la machine a la mémoire
+# qu'elle demande (scripts/test-memoire.tsv, 1024 Mo par défaut, plus une
+# marge) et si le processeur n'est pas saturé (voir charge_trop_forte) ;
+# sinon elle attend, au plus WINLUX_TEST_ATTENTE secondes
+# (300 par défaut), puis part quand même. WINLUX_TEST_ATTENTE=0 désactive
+# l'attente. Le pic mémoire de chaque étape est noté dans memoire.tsv du
+# dossier des journaux, pour tenir la table à jour avec des mesures.
+attente_max=${WINLUX_TEST_ATTENTE:-300}
+marge_mo=${WINLUX_TEST_MARGE_MO:-512}
+processeurs=$(nproc 2>/dev/null || echo 1)
+attente_totale=0
+memoire_libre_mo() { awk '/^MemAvailable:/ { print int($2 / 1024); exit }' /proc/meminfo 2>/dev/null || echo 0; }
+# Processeur saturé : des tâches attendent le processeur plus de
+# WINLUX_TEST_PRESSION % du temps sur 10 s (/proc/pressure/cpu, 10 par
+# défaut), ou, sans cette mesure, la charge sur une minute dépasse les trois
+# quarts des processeurs. La charge seule ne voyait pas les rafales de
+# mksquashfs ou de cargo des jobs voisins (#991).
+pression_max=${WINLUX_TEST_PRESSION:-10}
+charge_trop_forte() {
+    if test -r /proc/pressure/cpu; then
+        awk -v m="$pression_max" '/^some/ { split($2, a, "="); exit !(a[2] + 0 > m) }' /proc/pressure/cpu
+    else
+        awk -v n="$processeurs" '{ exit !($1 * 4 > n * 3) }' /proc/loadavg 2>/dev/null
+    fi
+}
+besoin_mo() {
+    awk -F '\t' -v n="$1" '$1 == n { print $2; trouve = 1; exit } END { if (!trouve) print 1024 }' \
+        "$root/scripts/test-memoire.tsv" 2>/dev/null || echo 1024
+}
+attendre_ressources() {
+    test "$attente_max" -gt 0 2>/dev/null || return 0
+    test -r /proc/meminfo || return 0
+    besoin=$(( $(besoin_mo "$1") + marge_mo ))
+    attendu=0
+    while test "$attendu" -lt "$attente_max"; do
+        if test "$(memoire_libre_mo)" -ge "$besoin" && ! charge_trop_forte; then break; fi
+        sleep 5; attendu=$((attendu + 5))
+    done
+    attente_totale=$((attente_totale + attendu))
+    test "$attendu" -gt 0 && printf '[attendu %ss] ' "$attendu"
+    return 0
+}
+mesure=
+test -x /usr/bin/time && mesure=1
 
 step() {
     name=$1; shift
     case "$name $*" in *"$filter"*) ;; *) return 0 ;; esac
+    cle=$(printf '%s' "$*" | sed -e 's#^sh -c ##' -e 's#/usr/bin/##g' -e "s/[\"']//g")
+    if printf '%s\n' "$deja" | grep -qxF -- "$cle"; then
+        skip "$name" "même commande déjà lancée plus haut"; return 0
+    fi
+    deja="$deja
+$cle"
     log="$logs/$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_').log"
+    attendre_ressources "$name"
     printf '%-60s' "$name"
     start=$(date +%s)
-    if "$@" >"$log" 2>&1; then
+    if lancer "$@" >"$log" 2>&1; then
         passed=$((passed + 1)); printf ' OK (%ss)\n' "$(( $(date +%s) - start ))"
     else
         failed=$((failed + 1)); failures="$failures
   - $name (journal : $log)"
         printf ' ÉCHEC\n'; tail -n 15 "$log" | sed 's/^/      /'
     fi
+}
+# Lance l'étape et note son pic mémoire (Mo) si /usr/bin/time est là.
+lancer() {
+    if test -n "$mesure"; then
+        /usr/bin/time -f '%M' -o "$logs/pic.txt" "$@"; code=$?
+        printf '%s\t%s\n' "$name" "$(( $(tail -n 1 "$logs/pic.txt" 2>/dev/null | tr -cd 0-9) / 1024 ))" >>"$logs/memoire.tsv" 2>/dev/null
+        return $code
+    fi
+    "$@"
 }
 skip() { case "$1" in *"$filter"*) ;; *) return 0 ;; esac; skipped=$((skipped + 1)); skips="$skips
   - $1 ($2)"; }
@@ -224,6 +288,9 @@ step "scripts/test-notices.py" python3 -B scripts/test-notices.py
 step "scripts/test-native-catalogue.py (raccourcis du menu, #992)" python3 -B scripts/test-native-catalogue.py
 step "scripts/test-update-signature.py" python3 -B scripts/test-update-signature.py
 step "scripts/test-ab-update.py (mises à jour A/B)" python3 -B scripts/test-ab-update.py
+step "scripts/test-init-no-root-shell.py (pas de shell root sans mot de passe)" python3 -B scripts/test-init-no-root-shell.py
+step "scripts/test-restore-point.py (points de restauration)" python3 -B scripts/test-restore-point.py
+step "scripts/test-kernel-sets.py (jeux de démarrage, #182)" python3 -B scripts/test-kernel-sets.py
 step "scripts/test-recovery-auth.py (menu de secours : mot de passe administrateur)" python3 -B scripts/test-recovery-auth.py
 
 # Applis WinForms et WPF .NET autonomes (#664–#666, #268) : télécharge une fois le runtime
@@ -252,6 +319,12 @@ sys.exit(bad)
 total=$((passed + failed))
 echo
 echo "Résultat : $passed réussis, $failed échoués sur $total, $skipped sautés."
+test "$attente_totale" -gt 0 && echo "Attente de mémoire ou de processeur libres : $attente_totale s (#991)."
+if test -s "$logs/memoire.tsv"; then
+    echo "Pics mémoire par étape : $logs/memoire.tsv"
+    # En CI le dossier disparaît avec le conteneur : la table va au journal.
+    test -n "${CI:-}" && sed 's/^/  mémoire\t/' "$logs/memoire.tsv"
+fi
 test -z "$skips" || printf 'Sautés :%s\n' "$skips"
 test -z "$failures" || printf 'Échecs :%s\n' "$failures"
 test "$failed" = 0

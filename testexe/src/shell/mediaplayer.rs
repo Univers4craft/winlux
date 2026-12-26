@@ -502,8 +502,9 @@ const LIST_W: i32 = 300;
 // ---------------------------------------------------------------------------
 
 unsafe fn read_prefs() {
+    let mut status = [0u8; 160];
     let h = CreateFileA(
-        c"Z:\\run\\winlux\\control.txt".as_ptr(),
+        control_status_path(&mut status).as_ptr(),
         0x8000_0000,
         1,
         core::ptr::null_mut(),

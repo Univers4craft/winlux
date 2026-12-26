@@ -194,7 +194,14 @@ fn plain_escape(c: char) -> char {
 /// Caractère de mot au sens .NET : lettre, marque, chiffre décimal ou
 /// ponctuation de liaison (approché avec les propriétés de Rust).
 fn net_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || matches!(c, '\u{203f}' | '\u{2040}' | '\u{2054}' | '\u{fe33}' | '\u{fe34}' | '\u{fe4d}'..='\u{fe4f}' | '\u{ff3f}') || is_mark(c)
+    c.is_alphanumeric()
+        || c == '_'
+        || matches!(
+            c,
+            '\u{203f}' | '\u{2040}' | '\u{2054}' | '\u{fe33}' | '\u{fe34}' | '\u{fe4d}'
+                ..='\u{fe4f}' | '\u{ff3f}'
+        )
+        || is_mark(c)
 }
 
 /// Marques combinantes (Mn, Mc, Me) des blocs les plus courants.
@@ -224,22 +231,69 @@ fn category(name: &str, c: char) -> bool {
         "Lu" => c.is_uppercase(),
         "Ll" => c.is_lowercase(),
         "Lt" => matches!(c, '\u{1c5}' | '\u{1c8}' | '\u{1cb}' | '\u{1f2}'),
-        "Lm" | "Lo" => c.is_alphabetic() && !c.is_uppercase() && !c.is_lowercase() && !c.is_numeric(),
+        "Lm" | "Lo" => {
+            c.is_alphabetic() && !c.is_uppercase() && !c.is_lowercase() && !c.is_numeric()
+        }
         "M" | "Mn" | "Mc" | "Me" => is_mark(c),
         "N" => c.is_numeric(),
-        "Nd" => c.is_numeric() && c.to_digit(10).is_some() || c.is_numeric() && !matches!(c, '\u{b2}' | '\u{b3}' | '\u{b9}' | '\u{bc}'..='\u{be}' | '\u{2150}'..='\u{218f}' | '\u{2460}'..='\u{24ff}'),
+        "Nd" => {
+            c.is_numeric() && c.to_digit(10).is_some()
+                || c.is_numeric()
+                    && !matches!(c, '\u{b2}' | '\u{b3}' | '\u{b9}' | '\u{bc}'..='\u{be}' | '\u{2150}'..='\u{218f}' | '\u{2460}'..='\u{24ff}')
+        }
         "Nl" => block(0x2160, 0x2188),
-        "No" => matches!(c, '\u{b2}' | '\u{b3}' | '\u{b9}' | '\u{bc}'..='\u{be}' | '\u{2460}'..='\u{24ff}'),
+        "No" => {
+            matches!(c, '\u{b2}' | '\u{b3}' | '\u{b9}' | '\u{bc}'..='\u{be}' | '\u{2460}'..='\u{24ff}')
+        }
         "P" | "Po" => is_punct(c),
-        "Pc" => matches!(c, '_' | '\u{203f}' | '\u{2040}' | '\u{2054}' | '\u{fe33}' | '\u{fe34}' | '\u{fe4d}'..='\u{fe4f}' | '\u{ff3f}'),
-        "Pd" => matches!(c, '-' | '\u{2010}'..='\u{2015}' | '\u{2e3a}' | '\u{2e3b}' | '\u{301c}' | '\u{fe58}' | '\u{fe63}' | '\u{ff0d}'),
-        "Ps" => matches!(c, '(' | '[' | '{' | '\u{2045}' | '\u{3008}' | '\u{300a}' | '\u{300c}' | '\u{300e}' | '\u{3010}'),
-        "Pe" => matches!(c, ')' | ']' | '}' | '\u{2046}' | '\u{3009}' | '\u{300b}' | '\u{300d}' | '\u{300f}' | '\u{3011}'),
-        "Pi" => matches!(c, '\u{ab}' | '\u{2018}' | '\u{201b}' | '\u{201c}' | '\u{201f}' | '\u{2039}'),
+        "Pc" => matches!(
+            c,
+            '_' | '\u{203f}' | '\u{2040}' | '\u{2054}' | '\u{fe33}' | '\u{fe34}' | '\u{fe4d}'
+                ..='\u{fe4f}' | '\u{ff3f}'
+        ),
+        "Pd" => matches!(
+            c,
+            '-' | '\u{2010}'
+                ..='\u{2015}'
+                    | '\u{2e3a}'
+                    | '\u{2e3b}'
+                    | '\u{301c}'
+                    | '\u{fe58}'
+                    | '\u{fe63}'
+                    | '\u{ff0d}'
+        ),
+        "Ps" => matches!(
+            c,
+            '(' | '['
+                | '{'
+                | '\u{2045}'
+                | '\u{3008}'
+                | '\u{300a}'
+                | '\u{300c}'
+                | '\u{300e}'
+                | '\u{3010}'
+        ),
+        "Pe" => matches!(
+            c,
+            ')' | ']'
+                | '}'
+                | '\u{2046}'
+                | '\u{3009}'
+                | '\u{300b}'
+                | '\u{300d}'
+                | '\u{300f}'
+                | '\u{3011}'
+        ),
+        "Pi" => matches!(
+            c,
+            '\u{ab}' | '\u{2018}' | '\u{201b}' | '\u{201c}' | '\u{201f}' | '\u{2039}'
+        ),
         "Pf" => matches!(c, '\u{bb}' | '\u{2019}' | '\u{201d}' | '\u{203a}'),
         "S" | "Sm" | "Sc" | "Sk" | "So" => match name {
             "Sc" => matches!(c, '$' | '\u{a2}'..='\u{a5}' | '\u{20a0}'..='\u{20cf}'),
-            "Sm" => matches!(c, '+' | '<' | '=' | '>' | '|' | '~' | '\u{ac}' | '\u{b1}' | '\u{d7}' | '\u{f7}' | '\u{2190}'..='\u{21ff}' | '\u{2200}'..='\u{22ff}'),
+            "Sm" => {
+                matches!(c, '+' | '<' | '=' | '>' | '|' | '~' | '\u{ac}' | '\u{b1}' | '\u{d7}' | '\u{f7}' | '\u{2190}'..='\u{21ff}' | '\u{2200}'..='\u{22ff}')
+            }
             _ => is_symbol(c),
         },
         "Z" => c.is_whitespace() && !c.is_control(),
@@ -247,7 +301,9 @@ fn category(name: &str, c: char) -> bool {
         "Zl" => c == '\u{2028}',
         "Zp" => c == '\u{2029}',
         "C" | "Cc" => c.is_control(),
-        "Cf" => matches!(c, '\u{ad}' | '\u{600}'..='\u{605}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{feff}'),
+        "Cf" => {
+            matches!(c, '\u{ad}' | '\u{600}'..='\u{605}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
+        }
         "Co" => block(0xe000, 0xf8ff),
         "IsBasicLatin" => block(0, 0x7f),
         "IsLatin-1Supplement" => block(0x80, 0xff),
@@ -273,8 +329,8 @@ fn category(name: &str, c: char) -> bool {
 fn known_category(name: &str) -> bool {
     const ALL: &[&str] = &[
         "L", "Lu", "Ll", "Lt", "Lm", "Lo", "M", "Mn", "Mc", "Me", "N", "Nd", "Nl", "No", "P", "Pc",
-        "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "S", "Sm", "Sc", "Sk", "So", "Z", "Zs", "Zl", "Zp", "C",
-        "Cc", "Cf", "Cs", "Co", "Cn",
+        "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "S", "Sm", "Sc", "Sk", "So", "Z", "Zs", "Zl", "Zp",
+        "C", "Cc", "Cf", "Cs", "Co", "Cn",
     ];
     ALL.contains(&name) || name.starts_with("Is")
 }
@@ -561,7 +617,9 @@ impl Parser<'_> {
             '$' => Re::End(self.dialect, self.f.multi),
             '(' => return self.group(),
             '[' => self.class()?,
-            '*' | '+' | '?' if self.net() => return Err(format!("quantificateur « {c} » sans rien à répéter")),
+            '*' | '+' | '?' if self.net() => {
+                return Err(format!("quantificateur « {c} » sans rien à répéter"))
+            }
             ')' => return Err("parenthèse fermante en trop".into()),
             '\\' => {
                 let e = self.peek().ok_or("\\ final")?;
@@ -577,7 +635,12 @@ impl Parser<'_> {
                         'G' => return Ok(Some(Re::Contiguous)),
                         'p' | 'P' => {
                             let n = self.prop()?;
-                            return Ok(Some(Re::Class(Vec::new(), vec![(Pred::Category(n), false)], e == 'P', false)));
+                            return Ok(Some(Re::Class(
+                                Vec::new(),
+                                vec![(Pred::Category(n), false)],
+                                e == 'P',
+                                false,
+                            )));
                         }
                         'k' => {
                             let end = match self.peek() {
@@ -593,7 +656,10 @@ impl Parser<'_> {
                         'c' => {
                             let l = self.peek().ok_or("\\c final")?;
                             self.i += 1;
-                            return Ok(Some(Re::Char(char::from_u32(l.to_ascii_uppercase() as u32 ^ 0x40).unwrap_or(l), ic)));
+                            return Ok(Some(Re::Char(
+                                char::from_u32(l.to_ascii_uppercase() as u32 ^ 0x40).unwrap_or(l),
+                                ic,
+                            )));
                         }
                         '0' => {
                             // \0 puis jusqu'à deux chiffres octaux.
@@ -800,7 +866,11 @@ impl Regex {
             explicit: options & OPT_EXPLICIT_CAPTURE != 0,
             spaces: options & OPT_IGNORE_PATTERN_WHITESPACE != 0,
         };
-        let dialect = if options & OPT_ECMASCRIPT != 0 { Dialect::Ecma } else { Dialect::Net };
+        let dialect = if options & OPT_ECMASCRIPT != 0 {
+            Dialect::Ecma
+        } else {
+            Dialect::Net
+        };
         Self::build(pattern, dialect, f)
     }
 
@@ -840,7 +910,9 @@ impl Regex {
                         }
                         numeric(inner, m);
                     }
-                    Re::Look(inner, ..) | Re::Atomic(inner) | Re::Rep(inner, ..) => numeric(inner, m),
+                    Re::Look(inner, ..) | Re::Atomic(inner) | Re::Rep(inner, ..) => {
+                        numeric(inner, m)
+                    }
                     Re::Cat(items) | Re::Alt(items) => items.iter().for_each(|r| numeric(r, m)),
                     _ => {}
                 }
@@ -850,7 +922,13 @@ impl Regex {
         };
         let named = p.named.clone();
         let base = explicit_max;
-        renumber(&mut re, &|n| if n >= NAMED { base + 1 + (n - NAMED) } else { n });
+        renumber(&mut re, &|n| {
+            if n >= NAMED {
+                base + 1 + (n - NAMED)
+            } else {
+                n
+            }
+        });
         let groups = max_group(&re).max(base + named.len());
         let mut names: Vec<String> = (0..=groups).map(|n| n.to_string()).collect();
         for (k, n) in named.iter().enumerate() {
@@ -860,8 +938,13 @@ impl Regex {
         if dialect == Dialect::Net {
             fn refs(re: &Re, max: usize) -> Result<(), String> {
                 match re {
-                    Re::BackRef(n, _) if *n > max => Err(format!("référence au groupe {n} inexistant")),
-                    Re::Group(inner, _) | Re::Look(inner, ..) | Re::Atomic(inner) | Re::Rep(inner, ..) => refs(inner, max),
+                    Re::BackRef(n, _) if *n > max => {
+                        Err(format!("référence au groupe {n} inexistant"))
+                    }
+                    Re::Group(inner, _)
+                    | Re::Look(inner, ..)
+                    | Re::Atomic(inner)
+                    | Re::Rep(inner, ..) => refs(inner, max),
                     Re::Cat(items) | Re::Alt(items) => items.iter().try_for_each(|r| refs(r, max)),
                     _ => Ok(()),
                 }
@@ -884,7 +967,8 @@ impl Regex {
 
     fn in_class(c: char, ranges: &[(char, char)], preds: &[(Pred, bool)], icase: bool) -> bool {
         let test = |c: char| {
-            ranges.iter().any(|&(a, b)| a <= c && c <= b) || preds.iter().any(|(p, neg)| p.test(c) != *neg)
+            ranges.iter().any(|&(a, b)| a <= c && c <= b)
+                || preds.iter().any(|(p, neg)| p.test(c) != *neg)
         };
         test(c) || icase && (c.to_lowercase().any(test) || c.to_uppercase().any(test))
     }
@@ -911,7 +995,11 @@ impl Regex {
         }
         let steps = g.steps.get().wrapping_add(1);
         g.steps.set(steps);
-        if steps & 0xFFF == 0 && g.deadline.get().is_some_and(|d| std::time::Instant::now() >= d) {
+        if steps & 0xFFF == 0
+            && g.deadline
+                .get()
+                .is_some_and(|d| std::time::Instant::now() >= d)
+        {
             g.aborted.set(Some(Abort::Timeout));
             return false;
         }
@@ -939,7 +1027,9 @@ impl Regex {
                 }) && k(i + 1, caps)
             }
             Re::Class(r, p, neg, ic) => {
-                s.get(i).is_some_and(|&x| Self::in_class(x, r, p, *ic) != *neg) && k(i + 1, caps)
+                s.get(i)
+                    .is_some_and(|&x| Self::in_class(x, r, p, *ic) != *neg)
+                    && k(i + 1, caps)
             }
             Re::Start(d, multi) => {
                 let at = i == 0
@@ -1095,7 +1185,8 @@ impl Regex {
     /// Première correspondance à partir de `from` (indices en caractères) :
     /// groupe 0 = toute la correspondance.
     pub fn find_at(&self, s: &[char], from: usize) -> Option<Caps> {
-        self.find_guarded(s, from, DEFAULT_DEPTH, None).unwrap_or(None)
+        self.find_guarded(s, from, DEFAULT_DEPTH, None)
+            .unwrap_or(None)
     }
 
     /// Comme `find_at`, avec une profondeur de récursion et un délai :
@@ -1273,9 +1364,14 @@ mod tests {
         assert_eq!(caps[2], Some((3, 7)));
         assert_eq!(caps[1], Some((8, 10)));
         // Référence nommée, options en ligne, assertions arrière.
-        assert!(net(r"(?<x>a)b\k<x>", 0).find_at(&"aba".chars().collect::<Vec<_>>(), 0).is_some());
+        assert!(net(r"(?<x>a)b\k<x>", 0)
+            .find_at(&"aba".chars().collect::<Vec<_>>(), 0)
+            .is_some());
         assert_eq!(find(&net(r"(?i)abc", 0), "xABCx").as_deref(), Some("ABC"));
-        assert_eq!(find(&net(r"(?<=\$)\d+", 0), "prix $42").as_deref(), Some("42"));
+        assert_eq!(
+            find(&net(r"(?<=\$)\d+", 0), "prix $42").as_deref(),
+            Some("42")
+        );
         assert_eq!(find(&net(r"(?<!a)b", 0), "abcb").as_deref(), Some("b"));
         assert!(find(&net(r"(?<!a)b", 0), "ab").is_none());
         // Groupe atomique : pas de retour arrière dedans.
@@ -1289,7 +1385,10 @@ mod tests {
         assert!(find(&net(r"x\z", 0), "x\n").is_none());
         assert!(find(&net(r"\Ax", 0), "yx").is_none());
         // IgnorePatternWhitespace et commentaires.
-        assert_eq!(find(&net("a b # commentaire\n c", 32), "abc").as_deref(), Some("abc"));
+        assert_eq!(
+            find(&net("a b # commentaire\n c", 32), "abc").as_deref(),
+            Some("abc")
+        );
         assert_eq!(find(&net("a(?#note)b", 0), "ab").as_deref(), Some("ab"));
         // ExplicitCapture : les groupes anonymes ne capturent pas.
         assert_eq!(net("(a)(?<n>b)", 4).names, vec!["0", "n"]);
@@ -1317,8 +1416,10 @@ mod tests {
                 let long: Vec<char> = std::iter::repeat('a').take(1_000_000).collect();
                 let court: Vec<char> = std::iter::repeat('a').take(20_000).collect();
                 (
-                    re.find_guarded(&long, 0, DEFAULT_DEPTH, None).map(|c| c.map(|c| c[0])),
-                    re.find_guarded(&court, 0, DEFAULT_DEPTH, None).map(|c| c.map(|c| c[0])),
+                    re.find_guarded(&long, 0, DEFAULT_DEPTH, None)
+                        .map(|c| c.map(|c| c[0])),
+                    re.find_guarded(&court, 0, DEFAULT_DEPTH, None)
+                        .map(|c| c.map(|c| c[0])),
                 )
             })
             .unwrap()
@@ -1331,7 +1432,10 @@ mod tests {
         let s: Vec<char> = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab".chars().collect();
         let t = std::time::Instant::now();
         let deadline = Some(t + std::time::Duration::from_millis(50));
-        assert_eq!(re.find_guarded(&s, 0, DEFAULT_DEPTH, deadline).map(|_| ()), Err(Abort::Timeout));
+        assert_eq!(
+            re.find_guarded(&s, 0, DEFAULT_DEPTH, deadline).map(|_| ()),
+            Err(Abort::Timeout)
+        );
         assert!(t.elapsed() < std::time::Duration::from_secs(5));
     }
 }

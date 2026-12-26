@@ -25,7 +25,11 @@ pub extern "win64" fn set_error_mode(mode: u32) -> u32 {
         .unwrap()
 }
 pub extern "win64" fn get_thread_error_mode() -> u32 {
-    THREAD_ERROR_MODE.with(|value| value.get().unwrap_or_else(|| get_error_mode()))
+    // Sans fermeture, comme dans gui.rs (#1408).
+    THREAD_ERROR_MODE.with(|value| match value.get() {
+        Some(mode) => mode,
+        None => get_error_mode(),
+    })
 }
 pub unsafe extern "win64" fn set_thread_error_mode(mode: u32, previous: *mut u32) -> i32 {
     if mode & !(1 | 2 | 0x8000) != 0 {
@@ -391,16 +395,23 @@ pub fn report_unhandled(code: u32, flags: u32, args: &[usize]) -> ! {
     crate::crash::record_unhandled_exception(code, detail.trim(), marked);
     // Plantage, pas une sortie voulue : winlux-open le signalera (#2272).
     crate::dlls::kernel32::record_crash();
-    // Sans lanceur qui l'affiche (processus enfant, lancement direct),
-    // Windows montre sa boîte « a cessé de fonctionner » sauf si le
-    // programme l'a refusée (SetErrorMode, WerSetFlags) ; un plantage ne
-    // disparaît plus sans un mot (#3183).
+    offer_crash_box(code);
+    crate::dlls::kernel32::flush_and_exit(code as i32)
+}
+
+/// Sans lanceur qui l'affiche (processus enfant, lancement direct),
+/// Windows montre sa boîte « a cessé de fonctionner » sauf si le programme
+/// l'a refusée (SetErrorMode, WerSetFlags) ; un plantage ne disparaît plus
+/// sans un mot (#3183). Appelée pour les exceptions logicielles ci-dessus et
+/// pour les fautes matérielles par seh_hw, avant leur rapport par crash.rs
+/// (#735).
+pub fn offer_crash_box(code: u32) {
+    let marked = crate::dlls::kernel32::crash_marked();
     let display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
         || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
     if crate::crash::crash_box_wanted(marked, display, get_thread_error_mode(), wer_flags()) {
         crate::crash::show_crash_box(code);
     }
-    crate::dlls::kernel32::flush_and_exit(code as i32)
 }
 /// DLL (et fonction) qu'un programme n'a pas pu charger en différé.
 /// L'assistant de chargement différé de MSVC lève 0xC06D007E (module
@@ -1235,6 +1246,20 @@ pub unsafe extern "win64" fn app_policy_get_thread_initialization_type(
     0
 }
 
+/// `AppPolicyGetWindowingModel` (appmodel.h, Learn) : un programme de
+/// bureau non empaqueté a le modèle `AppPolicyWindowingModel_ClassicDesktop`
+/// (2). Jeton ou pointeur nul : ERROR_INVALID_PARAMETER (Forgejo #38).
+pub unsafe extern "win64" fn app_policy_get_windowing_model(
+    process_token: usize,
+    policy: *mut u32,
+) -> u32 {
+    if process_token == 0 || policy.is_null() {
+        return 87;
+    }
+    *policy = 2;
+    0
+}
+
 /// `GetCurrentPackageId` : structure PACKAGE_ID (48 octets en 64 bits)
 /// suivie de ses chaînes, dans le même tampon.
 pub unsafe extern "win64" fn get_current_package_id(len: *mut u32, buf: *mut u8) -> u32 {
@@ -1769,6 +1794,7 @@ pub fn exports() -> crate::dlls::Exports {
         "LocalAlloc" => fn local_alloc, "LocalReAlloc" => fn local_realloc, "LocalLock" => fn local_lock,
         "LocalUnlock" => fn local_unlock, "LocalSize" => fn local_size,
         "AppPolicyGetThreadInitializationType" => fn app_policy_get_thread_initialization_type,
+        "AppPolicyGetWindowingModel" => fn app_policy_get_windowing_model,
         "GetCurrentPackageId" => fn get_current_package_id,
         "GetCurrentPackageFullName" => fn get_current_package_full_name,
         "GetCurrentPackageFamilyName" => fn get_current_package_family_name,
