@@ -108,7 +108,10 @@ CONTROL_POLICY = (
     (r"restore-(list|status)", "user"),
     (r"restore-(create|restore|delete)", "admin"),
     (r"backup-(status|request|list|prune|drives|run|set|add|remove|share|browse|versions|restore)", "user"),
-    (r"session-(register|unregister|switch|logoff|list|display)", "user"),
+    # register/unregister : réservés à l'init (root). Relayés, ils laissaient
+    # un compte se déclarer au premier plan sur l'écran d'un autre, et le
+    # siège (clavier, micro) le suivait.
+    (r"session-(switch|logoff|list|display)", "user"),
     (r"remote-[a-z-]+", "admin"),
     (r"share-(status|list|state|ensure)", "user"),
     (r"share-[a-z-]+", "admin"),
@@ -696,6 +699,21 @@ def switch_request(uid, name, request, connection=None):
     if not isinstance(user, str) or not NAME.match(user) or user not in users_conf() or \
             not isinstance(password, str):
         return {"ok": False}
+    if request.get("locked") is True:
+        # Écran verrouillé d'un autre compte (#343) : son mot de passe ne se
+        # tape jamais ici, sur l'écran du compte qui a verrouillé (ses
+        # programmes X, et l'écran de verrouillage lui-même, qui tourne sous
+        # son compte, le verraient). On bascule sur la session de ce compte,
+        # verrouillée, où il s'authentifie sur son propre écran.
+        throttle(uid)
+        FAILURES[uid] = FAILURES.get(uid, 0) + 1
+        try:
+            result = run_waited([CONTROL, "session-switch-locked", user], env=root_env(request, name),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=90)
+        except (OSError, subprocess.SubprocessError):
+            return {"ok": False}
+        return {"ok": result.returncode == 0}
     if "pin" in request:
         if password_ok(user, ""):
             return {"ok": False, "error": "no-password"}
