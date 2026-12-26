@@ -44,6 +44,9 @@ pub const PEB_BEING_DEBUGGED: usize = 0x02;
 pub const PEB_IMAGE_BASE: usize = 0x10;
 pub const PEB_PROCESS_PARAMETERS: usize = 0x20;
 pub const PEB_PROCESS_HEAP: usize = 0x30;
+/// PEB->FastPebLock : RTL_CRITICAL_SECTION qui protège les champs du PEB
+/// (dont le dossier courant). Le runtime msys2 le prend avant d'y toucher.
+pub const PEB_FAST_PEB_LOCK: usize = 0x38;
 
 #[allow(dead_code)]
 pub const DLL_PROCESS_DETACH: u32 = 0;
@@ -129,6 +132,33 @@ fn read_gs_base() -> usize {
     base
 }
 
+/// Base de GS lue au noyau pour un fil qui ne l'a pas posée lui-même.
+/// Linux recopie la base de GS du fil parent dans un fil créé par
+/// `std::thread` : ce TEB est celui du parent, pas le sien. Le fil de
+/// travail asynchrone de WinHTTP lançait alors le rappel d'OpenTTD sur le
+/// TEB du fil appelant, puis le libérait en finissant : le fil d'OpenTTD
+/// retrouvait un tableau TLS nul et plantait. Un TEB dont l'identifiant de
+/// fil n'est pas le nôtre est donc ignoré, et GS remis à zéro.
+fn own_inherited_base(base: usize) -> usize {
+    if base == 0 {
+        return 0;
+    }
+    let tid = unsafe { libc::gettid() } as usize;
+    // Seul un TEB encore vivant est lu : celui d'un parent déjà fini est
+    // démappé. Verrou pris ailleurs (signal pendant une mise à jour de la
+    // liste) : la base est rendue telle quelle, comme avant.
+    let Some(threads) = THREAD_TEBS.get().and_then(|m| m.try_lock().ok()) else {
+        return base;
+    };
+    let mine = threads.contains(&base) && unsafe { *((base + TEB_TID) as *const usize) } == tid;
+    drop(threads);
+    if mine {
+        return base;
+    }
+    set_gs_base(0);
+    0
+}
+
 /// Adresse du TEB du thread courant (base de GS, comme la verrait un programme Windows).
 #[inline]
 pub fn teb() -> usize {
@@ -140,12 +170,22 @@ pub fn teb() -> usize {
     // GetLastError, GetCurrentThreadId…).
     match GS_BASE.try_with(|c| c.get()) {
         Ok(usize::MAX) => {
-            let base = read_gs_base();
+            let base = own_inherited_base(read_gs_base());
             let _ = GS_BASE.try_with(|c| c.set(base));
             base
         }
         Ok(base) => base,
         Err(_) => read_gs_base(),
+    }
+}
+
+/// Fil d'aide de Winlux qui n'exécute pas de code Windows : sous Linux il
+/// hérite de la base GS, donc du TEB, du fil qui l'a créé ; il l'oublie
+/// pour ne pas écrire dans un TEB qui n'est pas le sien, ou déjà libéré
+/// (#611).
+pub fn drop_inherited_teb() {
+    if teb() != 0 {
+        set_gs_base(0);
     }
 }
 
@@ -169,7 +209,7 @@ pub fn last_error() -> u32 {
 #[cfg(test)]
 pub struct TestTeb {
     previous: usize,
-    _bytes: Box<[u8; 4096]>,
+    _bytes: Box<[u8]>,
 }
 #[cfg(test)]
 impl Drop for TestTeb {
@@ -180,7 +220,9 @@ impl Drop for TestTeb {
 #[cfg(test)]
 pub fn test_teb() -> TestTeb {
     let previous = teb();
-    let mut bytes = Box::new([0u8; 4096]);
+    // Taille d'un vrai TEB : les emplacements TLS sont en 0x1480 et le
+    // pointeur d'expansion en 0x1780, au-delà des 4 premiers Kio (#456).
+    let mut bytes = vec![0u8; TEB_SIZE].into_boxed_slice();
     let base = bytes.as_mut_ptr() as usize;
     unsafe {
         *((base + 0x30) as *mut usize) = base;
@@ -342,6 +384,85 @@ mod tests {
     }
 }
 
+/// CURDIR de RTL_USER_PROCESS_PARAMETERS : DosPath (UNICODE_STRING) à
+/// +0x38, Handle à +0x48 (en-têtes publics du SDK, winternl.h et la
+/// documentation de RTL_USER_PROCESS_PARAMETERS).
+const PARAMS_CURRENT_DIRECTORY: usize = 0x38;
+/// Le tampon du dossier courant est précédé de 0x30 octets, la taille de
+/// l'en-tête d'une structure FAST_CWD : le runtime msys2 (Git pour Windows,
+/// sources publiques de msys2-runtime, winsup/cygwin/path.cc) écrit un
+/// HANDLE dans cet en-tête, juste avant le tampon, quand il ne trouve pas
+/// sa structure. Sans cette marge, il écrirait dans la mémoire voisine.
+const CURDIR_ENTETE: usize = 0x30;
+/// Longueur maximale d'un UNICODE_STRING : 32 767 caractères.
+const CURDIR_CARACTERES: usize = 0x7fff;
+static CURDIR_TAMPON: AtomicUsize = AtomicUsize::new(0);
+static CURDIR_POIGNEE: AtomicUsize = AtomicUsize::new(0);
+
+/// PEB->ProcessParameters->CurrentDirectory, tenu à jour par
+/// SetCurrentDirectory : chemin DOS absolu terminé par « \ », comme sous
+/// Windows, et poignée ouverte sur ce dossier. Le runtime msys2 lit ce
+/// champ au démarrage ; vide, il redemandait le verrou du dossier courant
+/// qu'il tenait déjà, et cygpath, bash ou Git Bash se figeaient.
+pub fn publish_current_directory() {
+    let params = peb_params();
+    if params == 0 {
+        return;
+    }
+    let Ok(dossier) = std::env::current_dir() else {
+        return;
+    };
+    let mut chemin = crate::paths::to_windows(&dossier);
+    if !chemin.ends_with('\\') {
+        chemin.push('\\');
+    }
+    let w: Vec<u16> = chemin.encode_utf16().take(CURDIR_CARACTERES - 1).collect();
+    let mut base = CURDIR_TAMPON.load(Ordering::Acquire);
+    if base == 0 {
+        base = alloc_zeroed(CURDIR_ENTETE + CURDIR_CARACTERES * 2);
+        CURDIR_TAMPON.store(base, Ordering::Release);
+    }
+    let tampon = base + CURDIR_ENTETE;
+    let ancienne = CURDIR_POIGNEE.swap(ouvrir_dossier(&chemin), Ordering::AcqRel);
+    if ancienne != 0 {
+        crate::dlls::kernel32::close_handle(ancienne);
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(w.as_ptr(), tampon as *mut u16, w.len());
+        *((tampon + w.len() * 2) as *mut u16) = 0;
+        let at = params + PARAMS_CURRENT_DIRECTORY;
+        *(at as *mut u16) = (w.len() * 2) as u16;
+        *((at + 2) as *mut u16) = (CURDIR_CARACTERES * 2) as u16;
+        *((at + 8) as *mut usize) = tampon;
+        *((at + 0x10) as *mut usize) = CURDIR_POIGNEE.load(Ordering::Acquire);
+    }
+    crate::trace!("PEB : dossier courant {chemin}");
+}
+
+fn peb_params() -> usize {
+    let peb = peb();
+    if peb == 0 {
+        return 0;
+    }
+    unsafe { *((peb + PEB_PROCESS_PARAMETERS) as *const usize) }
+}
+
+/// Poignée du dossier courant (FILE_FLAG_BACKUP_SEMANTICS), 0 si refusée.
+/// Le dernier code d'erreur du programme n'est pas touché.
+fn ouvrir_dossier(chemin: &str) -> usize {
+    let erreur = crate::process::last_error();
+    let w: Vec<u16> = chemin.encode_utf16().chain([0]).collect();
+    let h = unsafe {
+        crate::dlls::kernel32::create_file_w(w.as_ptr(), 0x8000_0000, 7, 0, 3, 0x0200_0000, 0)
+    };
+    crate::process::set_last_error(erreur);
+    if h == usize::MAX {
+        0
+    } else {
+        h
+    }
+}
+
 fn unicode_string(at: usize, s: &[u16]) {
     let buf = Box::leak(
         s.iter()
@@ -469,6 +590,11 @@ pub fn init_process(exe: &Module, args: &[String]) {
         let loader_lock = alloc_zeroed(64);
         *((loader_lock + 8) as *mut i32) = -1; // LockCount (OwningThread à +0x10 reste 0)
         *((peb + 0x110) as *mut usize) = loader_lock;
+        // FastPebLock, libre lui aussi : sans lui, le runtime msys2 (Git pour
+        // Windows) appelait RtlEnterCriticalSection(NULL).
+        let fast_peb_lock = alloc_zeroed(64);
+        *((fast_peb_lock + 8) as *mut i32) = -1;
+        *((peb + PEB_FAST_PEB_LOCK) as *mut usize) = fast_peb_lock;
         *((peb + 0x118) as *mut u32) = 10;
         *((peb + 0x11c) as *mut u32) = 0;
         *((peb + 0x120) as *mut u16) = 19045;
@@ -487,6 +613,7 @@ pub fn init_process(exe: &Module, args: &[String]) {
     let mut command_line_w = cmd_w;
     command_line_w.push(0);
     PEB.store(peb, Ordering::Relaxed);
+    publish_current_directory();
     publish_teb_dir();
     if crate::wow32::active() {
         crate::wow32::init_peb32(exe.base);
@@ -732,6 +859,40 @@ fn teb_in_dir(read: impl Fn(usize, &mut [u8]) -> bool, tid: i32) -> Option<usize
 }
 
 #[cfg(test)]
+mod tests_teb_herite {
+    use super::*;
+
+    /// Un fil `std::thread` créé depuis un fil Windows hérite de la base de
+    /// GS de son parent : il ne doit ni voir ce TEB comme le sien, ni le
+    /// libérer en finissant (WinHTTP asynchrone et OpenTTD 15.3).
+    #[test]
+    fn fil_enfant_sans_le_teb_du_parent() {
+        std::thread::spawn(|| {
+            let parent = init_thread();
+            let tls = unsafe { *((parent + TEB_TLS_POINTER) as *const usize) };
+            assert_ne!(tls, 0);
+            let vu = std::thread::spawn(|| {
+                let vu = teb();
+                free_current_teb();
+                vu
+            })
+            .join()
+            .unwrap();
+            assert_eq!(vu, 0, "le fil enfant a pris le TEB du parent");
+            assert_eq!(teb(), parent);
+            assert_eq!(
+                unsafe { *((parent + TEB_TLS_POINTER) as *const usize) },
+                tls
+            );
+            free_current_teb();
+            assert_eq!(teb(), 0);
+        })
+        .join()
+        .unwrap();
+    }
+}
+
+#[cfg(test)]
 mod tests_annuaire_teb {
     use super::*;
 
@@ -777,6 +938,11 @@ mod tests_annuaire_teb {
 pub fn free_current_teb() {
     let t = teb();
     if t == 0 {
+        return;
+    }
+    // Jamais le TEB d'un autre fil : seul son propriétaire le libère.
+    if unsafe { *((t + TEB_TID) as *const usize) } != unsafe { libc::gettid() } as usize {
+        set_gs_base(0);
         return;
     }
     {
@@ -1064,6 +1230,14 @@ pub fn initialize_dynamic_module(m: &Module) -> bool {
             }
         }
     }
+    // LdrRegisterDllNotification (Forgejo #41) : avis avant l'initialisation.
+    crate::dlls::ntdll_notification::notify(
+        crate::dlls::ntdll_notification::REASON_LOADED,
+        &crate::paths::to_windows(&m.path),
+        &m.name,
+        m.base,
+        m.size,
+    );
     run_tls_callbacks(m, DLL_PROCESS_ATTACH);
     if let Some(entry) = m.entry() {
         trace!("DllMain de {} (chargement dynamique)", m.name);
@@ -1186,6 +1360,16 @@ fn start(exe: Module) -> u32 {
 /// module principal ; ses dépendances puis elle-même sont initialisées
 /// (rappels TLS, DllMain), puis `UINT Entree(MSIHANDLE)` est appelée.
 pub fn run_dll_export(dll: Module, export: usize, arg: u32) -> ! {
+    let code = call_dll_export(dll, export, &[u64::from(arg)]).unwrap_or(1603);
+    crate::msi::session::save(code);
+    crate::dlls::kernel32::flush_and_exit(code as i32)
+}
+
+/// Initialise les modules chargés (TLS, DllMain) puis appelle `export` avec
+/// `args` (0 à 4 entiers ou pointeurs) sur un thread Windows, et rend sa valeur.
+/// `None` si un DllMain refuse le chargement.
+pub fn call_dll_export(dll: Module, export: usize, args: &[u64]) -> Option<u32> {
+    let args = args.to_vec();
     let h = std::thread::Builder::new()
         .name("win-main".into())
         .stack_size(8 << 20)
@@ -1202,21 +1386,24 @@ pub fn run_dll_export(dll: Module, export: usize, arg: u32) -> ! {
                 if let Some(e) = m.entry() {
                     if call_dllmain(e, m.base, DLL_PROCESS_ATTACH, 0) == 0 {
                         eprintln!("winlux: l'initialisation de {} a échoué", m.name);
-                        return 1603;
+                        return None;
                     }
                 }
             }
             let _ = &dll;
             if crate::wow32::active() {
-                return crate::wow32::call32(export, &[arg]) as u32;
+                let args32: Vec<u32> = args.iter().map(|&a| a as u32).collect();
+                return Some(crate::wow32::call32(export, &args32) as u32);
             }
-            let f: extern "win64" fn(u32) -> u32 = unsafe { std::mem::transmute(export) };
-            f(arg)
+            let a = |i: usize| args.get(i).copied().unwrap_or(0);
+            // Convention x64 : les quatre premiers paramètres en registres,
+            // ceux qu'une fonction ne déclare pas sont ignorés.
+            let f: extern "win64" fn(u64, u64, u64, u64) -> u32 =
+                unsafe { std::mem::transmute(export) };
+            Some(f(a(0), a(1), a(2), a(3)))
         })
         .expect("création du thread principal");
-    let code = h.join().unwrap_or(1603);
-    crate::msi::session::save(code);
-    crate::dlls::kernel32::flush_and_exit(code as i32)
+    h.join().ok().flatten()
 }
 
 /// DllMain d'un module réel, x86 (wow32) ou x64.

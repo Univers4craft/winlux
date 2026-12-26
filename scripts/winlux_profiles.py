@@ -78,7 +78,8 @@ PROFILES = {
         "governor": ["schedutil", "powersave"],
         "io": {"nvme": "none", "ssd": "bfq", "hdd": "bfq"},
         "gpu_level": "auto",
-        "apps": ["libreoffice", "evince", "gnome-calculator", "simple-scan"],
+        # Pas de gnome-calculator : l'image fournit déjà la Calculatrice (#44, #102).
+        "apps": ["libreoffice", "evince", "simple-scan"],
     },
     "dev": {
         "name": "Développement",
@@ -157,6 +158,17 @@ def sysctl_text(config):
     lines = [f"# Profil Winlux « {config['name']} » — généré par l'installateur"]
     lines += [f"{key} = {value}" for key, value in config["sysctl"].items()]
     return "\n".join(lines) + "\n"
+
+
+def first_boot_packages(packages, config):
+    """Paquets à installer au premier démarrage avec réseau (Forgejo #1441).
+
+    Ceux du fichier de réponse, puis les applications recommandées du profil
+    quand l'utilisateur les a gardées : l'init du système installé lit
+    /etc/winlux/first-boot-packages ; recommended-apps.txt seul n'était lu
+    par rien, et la case de l'installateur n'installait rien.
+    """
+    return list(dict.fromkeys([*packages, *config["apps"]]))
 
 
 def write_config(root, config, benchmark=None):
