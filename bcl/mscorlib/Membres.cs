@@ -170,6 +170,8 @@ namespace System.Reflection
         [MethodImpl(MethodImplOptions.InternalCall)] internal static extern Type DefinitionGenerique(Type t);
         [MethodImpl(MethodImplOptions.InternalCall)] internal static extern Type Instancier(Type definition, Type[] arguments);
         [MethodImpl(MethodImplOptions.InternalCall)] internal static extern bool Assignable(Type cible, Type depuis);
+        [MethodImpl(MethodImplOptions.InternalCall)] internal static extern Type ElementTableau(Type t);
+        [MethodImpl(MethodImplOptions.InternalCall)] internal static extern Type TypeTableau(Type t);
         [MethodImpl(MethodImplOptions.InternalCall)] internal static extern Type[] Interfaces(Type t);
         [MethodImpl(MethodImplOptions.InternalCall)] internal static extern object[] AttributsType(Type t);
         [MethodImpl(MethodImplOptions.InternalCall)] internal static extern object[] AttributsAssembly(long assembly);
@@ -791,8 +793,12 @@ namespace System
         public bool IsPointer { get { return false; } }
         public bool IsCOMObject { get { return false; } }
         public virtual bool IsGenericParameter { get { return false; } }
-        public bool HasElementType { get { return false; } }
-        public virtual Type GetElementType() { return null; }
+        public bool HasElementType { get { return (object)GetElementType() != null; } }
+        // Type des éléments d'un tableau (string pour string[]) ; null pour
+        // un type qui n'est pas un tableau, ou pour System.Array lui-même.
+        public virtual Type GetElementType() { return Rtti.ElementTableau(this); }
+        public virtual Type MakeArrayType() { return Rtti.TypeTableau(this); }
+        public virtual int GetArrayRank() { if (!IsArray) throw new ArgumentException("Must be an array type."); return 1; }
         public virtual Type UnderlyingSystemType { get { return this; } }
 
         public bool IsPrimitive
@@ -1531,10 +1537,10 @@ namespace System.Reflection
 
 namespace System.Globalization
 {
-    // Culture minimale : nom et cultures invariante et courante, pour les
-    // signatures qui la demandent (MethodBase.Invoke…). Les formats
-    // restent ceux de la culture invariante.
-    public class CultureInfo : IFormatProvider
+    // Nom et cultures invariante et courante. La culture courante est
+    // celle de la session (GetUserDefaultLocaleName, GetUserDefaultUILanguage
+    // de Winlux) tant que le programme n'en choisit pas une autre (#849).
+    public partial class CultureInfo : IFormatProvider, ICloneable
     {
         private readonly string _nom;
         private static readonly CultureInfo s_invariante = new CultureInfo("");
@@ -1542,10 +1548,53 @@ namespace System.Globalization
         public CultureInfo(string name)
         {
             if (name == null) throw new ArgumentNullException("name");
-            _nom = name;
+            _nom = Normaliser(name);
         }
 
-        public CultureInfo(int culture) : this(culture == 0x7F ? "" : "en-US") { }
+        public CultureInfo(string name, bool useUserOverride) : this(name) { }
+
+        public CultureInfo(int culture) : this(culture == 0x7F ? "" : (DonneesLocale.NomDeLcid(culture) ?? Inconnue(culture))) { }
+
+        public CultureInfo(int culture, bool useUserOverride) : this(culture) { }
+
+        private static string Inconnue(int lcid)
+        {
+            throw new ArgumentOutOfRangeException("culture", "Culture is not supported.");
+        }
+
+        // « fr_fr » → « fr-FR » (langue en minuscules, région en majuscules).
+        private static string Normaliser(string nom)
+        {
+            string[] p = nom.Replace('_', '-').Split('-');
+            if (p.Length < 2) return nom.ToLowerInvariant();
+            p[0] = p[0].ToLowerInvariant();
+            p[p.Length - 1] = p[p.Length - 1].Length == 2 ? p[p.Length - 1].ToUpperInvariant() : p[p.Length - 1];
+            return string.Join("-", p);
+        }
+
+        private static CultureInfo s_systeme, s_systemeInterface;
+
+        private static CultureInfo Systeme
+        {
+            get
+            {
+                if (s_systeme == null) s_systeme = new CultureInfo(DonneesLocale.NomUtilisateur());
+                return s_systeme;
+            }
+        }
+
+        private static CultureInfo SystemeInterface
+        {
+            get
+            {
+                if (s_systemeInterface == null)
+                {
+                    string n = DonneesLocale.NomInterface();
+                    s_systemeInterface = n == Systeme.Name ? Systeme : new CultureInfo(n);
+                }
+                return s_systemeInterface;
+            }
+        }
 
         // Cultures par défaut des threads du domaine (#2279) : null tant que
         // rien n'y est écrit. Un thread de Winlux n'a pas de culture propre,
@@ -1555,8 +1604,17 @@ namespace System.Globalization
         private static CultureInfo s_defautInterface;
 
         public static CultureInfo InvariantCulture { get { return s_invariante; } }
-        public static CultureInfo CurrentCulture { get { return s_defaut ?? s_invariante; } }
-        public static CultureInfo CurrentUICulture { get { return s_defautInterface ?? s_invariante; } }
+        public static CultureInfo CurrentCulture
+        {
+            get { return s_defaut ?? Systeme; }
+            set { if (value == null) throw new ArgumentNullException("value"); s_defaut = value; }
+        }
+
+        public static CultureInfo CurrentUICulture
+        {
+            get { return s_defautInterface ?? SystemeInterface; }
+            set { if (value == null) throw new ArgumentNullException("value"); s_defautInterface = value; }
+        }
 
         public static CultureInfo DefaultThreadCurrentCulture
         {
@@ -1571,7 +1629,7 @@ namespace System.Globalization
         }
         public virtual string Name { get { return _nom; } }
         public virtual string TwoLetterISOLanguageName { get { return _nom.Length >= 2 ? _nom.Substring(0, 2) : "iv"; } }
-        public virtual object GetFormat(Type formatType) { return null; }
+        public virtual object GetFormat(Type formatType) { return Format(formatType); }
         public override string ToString() { return _nom; }
     }
 }

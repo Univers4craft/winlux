@@ -91,6 +91,11 @@ finally:
     lock["relay_check"], os.geteuid = real_relay, real_euid
     (tmp / "etc/shadow.cache").rename(tmp / "etc/shadow")
 
+# Commande hors Winlux (#790) : jamais « Éditeur reconnu : Winlux ».
+source = Path(__file__).with_name("winlux-uac.py").read_text(encoding="utf-8")
+assert "if command:\n        shown = _t(\"Commande : {command}\", command=command)\n    elif elevate:" in source
+assert uac["_t"]("Commande : {command}", command="apt-get install {x}") == "Commande : apt-get install {x}"
+
 # Traductions : chaque texte existe dans les quatre langues.
 for fr, row in uac["_TR"].items():
     assert len(row) == 3 and all(row), fr
