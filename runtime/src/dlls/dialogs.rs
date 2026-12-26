@@ -960,6 +960,10 @@ unsafe fn mnemonic_activate(dlg: usize, ch: u32) -> bool {
 // ---------- Boucle modale ----------
 
 /// Fait tourner la boucle de messages tant que le dialogue n'est pas fermé.
+/// Sans affichage, durée pendant laquelle une boîte modale attend encore
+/// les minuteurs du thread avant d'être annulée.
+const HEADLESS_TIMER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 unsafe fn run_modal(dlg: usize, owner: usize) -> isize {
     let owner_enabled = owner != 0 && user32::is_window_enabled(owner) != 0;
     if owner_enabled {
@@ -967,6 +971,7 @@ unsafe fn run_modal(dlg: usize, owner: usize) -> isize {
     }
     user32::show_window(dlg, 5);
     let interactive = gui::backend_is_interactive();
+    let started = std::time::Instant::now();
     let mut msg: Msg = std::mem::zeroed();
     loop {
         let ended = lock(dialogs()).get(&dlg).is_none_or(|d| d.ended);
@@ -977,6 +982,17 @@ unsafe fn run_modal(dlg: usize, owner: usize) -> isize {
             // Sans affichage, personne ne fermera la boîte : une fois les
             // messages en attente traités, elle est annulée.
             if user32::peek_message_w(&mut msg, 0, 0, 0, 1) == 0 {
+                // Un minuteur du thread peut encore fermer la boîte (un
+                // programme ou un test qui valide la boîte tout seul) : on
+                // l'attend, dans la limite de HEADLESS_TIMER_WAIT (#1436).
+                if let Some(ms) = gui::next_timer_ms(0) {
+                    if started.elapsed() < HEADLESS_TIMER_WAIT {
+                        std::thread::sleep(
+                            std::time::Duration::from_millis(ms.clamp(1, 50) as u64),
+                        );
+                        continue;
+                    }
+                }
                 if let Some(d) = lock(dialogs()).get_mut(&dlg) {
                     d.ended = true;
                     d.result = IDCANCEL as isize;
