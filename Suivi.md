@@ -850,6 +850,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Bienvenue s’ouvre aussi pour un compte ouvert par « Changer d’utilisateur » (#875).
 - [x] Comptes : « Session ouverte » et « Supprimer » suivent les sessions des autres comptes, page ouverte (#874).
 - [x] Écran verrouillé : la liste des comptes est relue à chaque réveil ; un compte créé pendant que l’écran attendait y manquait, un compte supprimé y restait (#886).
+- [x] Sous-titres en direct : le bouton « Télécharger » de la bande se lit dans les deux thèmes (texte foncé sur l’accent clair du thème sombre, blanc sur l’accent du thème clair) (#888).
 - [x] Ajouter le choix de langue et clavier à l'installateur (install.sh).
 - [x] Lire locale.conf au démarrage de session (xsession-winlux, export WINLUX_LANG).
 - [x] Presse-papiers Win32 réel partagé entre tous les programmes (fichier de session, `GetClipboardSequenceNumber`, CF_TEXT/CF_UNICODETEXT synthétisés, CF_DIB, CF_HDROP, formats enregistrés stables) et historique Win+V du bureau : texte, images et fichiers, recherche, épingles persistantes, « Tout effacer », limite 10/25/50/100, recoller d'un clic dans la fenêtre active. Ctrl+C/X/V du Bloc-notes et copie de fichiers de l'Explorateur passent par le presse-papiers système.
