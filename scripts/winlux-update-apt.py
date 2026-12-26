@@ -765,18 +765,34 @@ def refresh_desktop_caches_later(version, marker, log=RUN / "desktop-caches.log"
         print(f"Caches du bureau non relancés : {error}", file=sys.stderr)
         return False
 
+# Déclencheurs dpkg qui ne refont que des caches (MIME, applications,
+# icônes, pages de manuel) : l'emplacement B les a déjà refaits
+# (winlux-ab refresh_caches), le système peut démarrer sans les attendre.
+# Les autres (ldconfig de libc-bin, initramfs…) passent avant le bureau (#1268).
+DEFERRABLE_TRIGGERS = {"shared-mime-info", "desktop-file-utils", "hicolor-icon-theme", "man-db", "mailcap"}
+
 def only_triggers_pending():
-    """Vrai si dpkg n'attend que des déclencheurs (MIME, applications…).
+    """Vrai si dpkg n'attend que des déclencheurs de DEFERRABLE_TRIGGERS.
 
     L'emplacement B est installé avec --no-triggers puis ses caches refaits
     (winlux-ab) : au premier démarrage, dpkg --configure -a ne faisait plus
     que rejouer shared-mime-info et desktop-file-utils, 40 à 60 s logo seul à
-    l'écran (#240). Un paquet à moitié installé, lui, reste traité tout de suite."""
-    report = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Status}\n"],
-                            capture_output=True, text=True)
-    states = {line.strip() for line in report.stdout.splitlines() if line.strip()}
-    pending = states - {"installed", "not-installed", "config-files"}
-    return report.returncode == 0 and bool(pending) and pending <= {"triggers-pending", "triggers-awaited"}
+    l'écran (#240). Un paquet à moitié installé, ou un déclencheur qui n'est
+    pas un simple cache, reste traité tout de suite (#1268)."""
+    try:
+        report = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Status} ${binary:Package}\n"],
+                                capture_output=True, text=True)
+    except OSError:
+        return False
+    if report.returncode != 0:
+        return False
+    pending = []
+    for line in report.stdout.splitlines():
+        status, _, package = line.strip().partition(" ")
+        if not status or status in ("installed", "not-installed", "config-files", "triggers-awaited"): continue
+        if status != "triggers-pending": return False
+        pending.append(package.split(":")[0])
+    return bool(pending) and all(name in DEFERRABLE_TRIGGERS for name in pending)
 
 def triggers_later(log=RUN / "dpkg-triggers.log"):
     """Déclencheurs dpkg en arrière-plan, priorité basse, après le bureau."""
@@ -786,7 +802,7 @@ def triggers_later(log=RUN / "dpkg-triggers.log"):
     try:
         with open(log, "ab") as output:
             subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
-                             start_new_session=True)
+                             start_new_session=True, env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
         return True
     except OSError as error:
         print(f"Déclencheurs dpkg non relancés : {error}", file=sys.stderr)
