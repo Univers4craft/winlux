@@ -29,6 +29,13 @@ enum Source<'a> {
 }
 
 impl Source<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Source::Bytes(d) => d.len(),
+            Source::File(_, size) => *size as usize,
+        }
+    }
+
     fn get(&self, start: usize, len: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
         match self {
             Source::Bytes(d) => d.get(start..start.checked_add(len)?).map(Into::into),
@@ -54,7 +61,16 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn sector(&self, n: u32) -> Option<std::borrow::Cow<'_, [u8]>> {
         let start = (n as usize + 1).checked_mul(self.sector)?;
-        self.data.get(start, self.sector)
+        if let Some(s) = self.data.get(start, self.sector) {
+            return Some(s);
+        }
+        // Dernier secteur incomplet : certains générateurs de .msi coupent
+        // le fichier juste après la fin du dernier flux (SuperTux 0.7.0.1,
+        // 988 octets sur 4096). Le reste du secteur vaut zéro.
+        let len = self.data.len().checked_sub(start).filter(|&l| l > 0)?;
+        let mut s = self.data.get(start, len)?.into_owned();
+        s.resize(self.sector, 0);
+        Some(s.into())
     }
 
     fn chain(&self, table: &[u32], first: u32) -> Option<Vec<u32>> {
@@ -296,5 +312,78 @@ mod tests {
         let raw = [0x4840, pair(15, 44), pair(47, 40)];
         assert_eq!(decode_name(&raw), "!File");
         assert_eq!(decode_name(&[0x0005, b'S' as u16]), "\u{5}S");
+    }
+
+    /// Fichier composé v3 : secteur 0 = FAT, 1 = répertoire, 2.. = un flux
+    /// de 5 000 octets (au-delà du seuil du mini-flux), puis fichier coupé
+    /// au dernier octet utile du flux.
+    fn compose_tronque() -> (Vec<u8>, Vec<u8>) {
+        const S: usize = 512;
+        let flux: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8 + 1).collect();
+        let n = flux.len().div_ceil(S);
+        let mut f = vec![0u8; S * (3 + n)];
+        f[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+        let put16 = |f: &mut [u8], o: usize, v: u16| f[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let put32 = |f: &mut [u8], o: usize, v: u32| f[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        put16(&mut f, 0x18, 0x3E);
+        put16(&mut f, 0x1A, 3);
+        put16(&mut f, 0x1C, 0xFFFE);
+        put16(&mut f, 0x1E, 9);
+        put16(&mut f, 0x20, 6);
+        put32(&mut f, 0x2C, 1);
+        put32(&mut f, 0x30, 1);
+        put32(&mut f, 0x38, 4096);
+        put32(&mut f, 0x3C, END);
+        put32(&mut f, 0x44, END);
+        for i in 0..109 {
+            put32(&mut f, 0x4C + i * 4, if i == 0 { 0 } else { FREE });
+        }
+        // FAT (secteur 0, à l'octet 512).
+        for i in 0..S / 4 {
+            let v = match i {
+                0 => 0xFFFF_FFFD,
+                1 => END,
+                i if i >= 2 && i < 2 + n - 1 => i as u32 + 1,
+                i if i == 2 + n - 1 => END,
+                _ => FREE,
+            };
+            put32(&mut f, S + i * 4, v);
+        }
+        // Répertoire (secteur 1, à l'octet 1024) : racine puis le flux « S ».
+        let dir = 2 * S;
+        for e in 0..4 {
+            let o = dir + e * 128;
+            for k in [68, 72, 76] {
+                put32(&mut f, o + k, FREE);
+            }
+            put32(&mut f, o + 116, END);
+        }
+        for (i, c) in "Root Entry".encode_utf16().enumerate() {
+            put16(&mut f, dir + i * 2, c);
+        }
+        put16(&mut f, dir + 64, 22);
+        f[dir + 66] = 5;
+        put32(&mut f, dir + 76, 1);
+        put16(&mut f, dir + 128, b'S' as u16);
+        put16(&mut f, dir + 128 + 64, 4);
+        f[dir + 128 + 66] = 2;
+        put32(&mut f, dir + 128 + 116, 2);
+        put32(&mut f, dir + 128 + 120, flux.len() as u32);
+        f[3 * S..3 * S + flux.len()].copy_from_slice(&flux);
+        f.truncate(3 * S + flux.len());
+        (f, flux)
+    }
+
+    #[test]
+    fn dernier_secteur_incomplet() {
+        let (f, flux) = compose_tronque();
+        assert_ne!(f.len() % 512, 0);
+        let c = Compound::parse(&f).expect("paquet lu");
+        assert_eq!(c.streams.get("S"), Some(&flux));
+        let chemin = std::env::temp_dir().join(format!("wlx-cfb-{}.msi", std::process::id()));
+        std::fs::write(&chemin, &f).unwrap();
+        let c = Compound::open(&chemin, &|_, _| true).expect("paquet lu depuis le disque");
+        std::fs::remove_file(&chemin).ok();
+        assert_eq!(c.streams.get("S"), Some(&flux));
     }
 }

@@ -80,6 +80,19 @@ fn navigation_notee_et_methode_absente_marquee() {
             std::mem::transmute(method(wb, 11));
         assert_eq!(nav(wb, url.as_ptr()), S_OK);
         assert_eq!(state(from(wb, SLOT_BROWSER)).url, "file:///C:/licence.html");
+        // get_LocationURL (entrée 30) rend l'adresse en BSTR.
+        let loc: unsafe extern "win64" fn(usize, *mut usize) -> i32 =
+            std::mem::transmute(method(wb, 30));
+        let mut b = 0usize;
+        assert_eq!(loc(wb, &mut b), S_OK);
+        let mut n = 0;
+        while *(b as *const u16).add(n) != 0 {
+            n += 1;
+        }
+        assert_eq!(
+            String::from_utf16_lossy(std::slice::from_raw_parts(b as *const u16, n)),
+            "file:///C:/licence.html"
+        );
         // Navigate2 : VARIANT VT_BSTR, la chaîne à +8.
         let url2: Vec<u16> = "about:blank\0".encode_utf16().collect();
         let mut v = super::super::comobj::Aligned::<24>::default();
@@ -176,18 +189,42 @@ fn adresses_de_page_lues() {
         assert!(load("https://example.com/").is_err());
         // Ressource absente : refus nommé, pas de plantage.
         assert!(load("res://module-absent.dll/licence.htm").is_err());
+        // La requête d'une adresse file: n'entre pas dans le chemin (#116).
+        let why = load("file:///C:/absent-1218.html?file=fre.js&isDarkMode=n").unwrap_err();
+        assert!(why.contains("absent-1218.html »"), "{why}");
     }
 }
 
 // Abonné qui note les événements reçus par IDispatch::Invoke.
 static EVENTS: Mutex<Vec<(i32, usize, String)>> = Mutex::new(Vec::new());
+/// Compte propre au récepteur d'événements : partagé avec SINK, il
+/// faussait `abonnement_aux_evenements_du_navigateur` quand les deux tests
+/// tournaient en même temps (Forgejo #626).
+static EVENT_SINK_REFS: AtomicU32 = AtomicU32::new(1);
+unsafe extern "win64" fn event_sink_qi(this: usize, iid: *const Guid, out: *mut usize) -> i32 {
+    let g = *iid;
+    if g == IID_IUNKNOWN || g == IID_IDISPATCH || g == DIID_DWEB_BROWSER_EVENTS2 {
+        EVENT_SINK_REFS.fetch_add(1, Ordering::SeqCst);
+        *out = this;
+        S_OK
+    } else {
+        *out = 0;
+        E_NOINTERFACE
+    }
+}
+extern "win64" fn event_sink_add_ref(_this: usize) -> u32 {
+    EVENT_SINK_REFS.fetch_add(1, Ordering::SeqCst) + 1
+}
+extern "win64" fn event_sink_release(_this: usize) -> u32 {
+    EVENT_SINK_REFS.fetch_sub(1, Ordering::SeqCst) - 1
+}
 static EVENT_SINK_VT: VTable<7> = VTable([
-    sink_qi as *const (),
-    sink_add_ref as *const (),
-    sink_release as *const (),
-    sink_release as *const (), // GetTypeInfoCount (non appelé)
-    sink_release as *const (), // GetTypeInfo (non appelé)
-    sink_release as *const (), // GetIDsOfNames (non appelé)
+    event_sink_qi as *const (),
+    event_sink_add_ref as *const (),
+    event_sink_release as *const (),
+    event_sink_release as *const (), // GetTypeInfoCount (non appelé)
+    event_sink_release as *const (), // GetTypeInfo (non appelé)
+    event_sink_release as *const (), // GetIDsOfNames (non appelé)
     event_invoke as *const (),
 ]);
 static EVENT_SINK: Sink = Sink {

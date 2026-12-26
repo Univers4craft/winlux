@@ -80,9 +80,7 @@ gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/free
     check("org.freedesktop.FileManager1.service\" \"$stage/usr/share/dbus-1/services/" in stage, "service copié dans l'image")
     check("grep -l '^Name=org.freedesktop.FileManager1$'" in stage and 'rm -f "$other"' in stage, "service de Thunar retiré")
     check('cp -a "$project/integration/native/." "$stage/usr/share/winlux/native/"' in stage, "script copié dans l'image")
-    check("inode/directory=winlux-explorer.desktop;" in stage and "xfce-mimeapps.list" in stage, "inode/directory dans les listes XDG et XFCE")
-    helpers = (ROOT / "integration/native/config/xfce4/helpers.rc").read_text()
-    check("FileManager=winlux-explorer" in helpers, "exo-open : gestionnaire de fichiers = Explorateur")
+    check("inode/directory=winlux-explorer.desktop;" in stage and "xfce-mimeapps.list" not in stage, "inode/directory dans la liste XDG (plus de liste XFCE, #799)")
     desktop = (ROOT / "integration/native/applications/winlux-explorer.desktop").read_text()
     check("MimeType=inode/directory;" in desktop and "Exec=/usr/bin/winlux-shell-app explorer %f" in desktop, "lanceur de l'Explorateur")
 
