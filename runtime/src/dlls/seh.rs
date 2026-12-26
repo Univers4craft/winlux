@@ -1703,10 +1703,13 @@ pub unsafe extern "win64" fn raise_exception(
 }
 
 /// Petit code exécutable hors des modules, avec sa table de déroulement
-/// Windows (une entrée) : `code` à l'offset 0, `unwind` (UNWIND_INFO) à 0x40.
-/// Renvoie son adresse, 0 en cas d'échec.
+/// Windows (une entrée) : `code` à l'offset 0, `unwind` (UNWIND_INFO) à 0x40,
+/// ou juste après le code quand il est plus long. Renvoie son adresse, 0 en
+/// cas d'échec.
 pub(crate) fn code_stub(code: &[u8], unwind: &[u8]) -> usize {
-    assert!(code.len() <= 0x40 && unwind.len() <= 0x20);
+    let uoff = ((code.len() + 7) & !7).max(0x40);
+    let rfoff = (uoff + unwind.len() + 3) & !3;
+    assert!(unwind.len() <= 0x20 && rfoff + 12 <= 4096);
     unsafe {
         let page = libc::mmap(
             std::ptr::null_mut(),
@@ -1721,16 +1724,16 @@ pub(crate) fn code_stub(code: &[u8], unwind: &[u8]) -> usize {
         }
         let p = page as *mut u8;
         std::ptr::copy_nonoverlapping(code.as_ptr(), p, code.len());
-        std::ptr::copy_nonoverlapping(unwind.as_ptr(), p.add(0x40), unwind.len());
+        std::ptr::copy_nonoverlapping(unwind.as_ptr(), p.add(uoff), unwind.len());
         // RUNTIME_FUNCTION { début, fin, UNWIND_INFO } relatif à la page.
-        let rf = p.add(0x60) as *mut u32;
+        let rf = p.add(rfoff.max(0x60)) as *mut u32;
         rf.write(0);
         rf.add(1).write(code.len() as u32);
-        rf.add(2).write(0x40);
+        rf.add(2).write(uoff as u32);
         if libc::mprotect(page, 4096, libc::PROT_READ | libc::PROT_EXEC) != 0 {
             return 0;
         }
-        rtl_add_function_table(page as usize + 0x60, 1, page as u64);
+        rtl_add_function_table(rf as usize, 1, page as u64);
         super::pe_image::register_runtime_code(page as usize, code.len());
         page as usize
     }
@@ -2094,6 +2097,11 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "RemoveVectoredContinueHandler" => fn rtl_remove_vectored_continue_handler,
     };
     m.insert("RaiseException", raise_exception_export());
+    // kernel32 x64 le sert aussi (vers ntdll) : le chargeur d'UPX le résout
+    // par GetProcAddress sur kernel32 (#587).
+    if let Some(&f) = crate::dlls::cxx_eh::exports().get("__C_specific_handler") {
+        m.insert("__C_specific_handler", f);
+    }
     m
 }
 

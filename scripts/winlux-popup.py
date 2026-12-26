@@ -202,6 +202,30 @@ def device_label(device):
     return ""
 
 
+def distinct_labels(devices, label=None):
+    """Noms affichés d'une liste de sorties ou d'entrées : deux cartes PCI
+    s'appellent toutes deux « Audio interne » chez WirePlumber (#3484). Un nom
+    en double reçoit le nom de sa carte, puis un numéro s'il le faut."""
+    label = label or device_label
+    names = [label(d) for d in devices]
+    original = list(names)
+    for i, device in enumerate(devices):
+        if original.count(original[i]) < 2 or not names[i]:
+            continue
+        props = device.get("properties") or {}
+        for key in ("alsa.card_name", "device.product.name", "alsa.long_card_name"):
+            extra = str(props.get(key) or "").strip()
+            if extra and extra.lower() not in names[i].lower():
+                names[i] = f"{names[i]} ({extra})"
+                break
+    seen = {}
+    for i, name in enumerate(names):
+        seen[name] = seen.get(name, 0) + 1
+        if seen[name] > 1:
+            names[i] = f"{name} {seen[name]}"
+    return names
+
+
 def audio():
     """(moteur, volume, muet, nom de la sortie) ; moteur None sans sortie réelle.
 
@@ -212,10 +236,11 @@ def audio():
         sinks = _run(["pactl", "-f", "json", "list", "sinks"])
         if default and default != "auto_null" and sinks:
             try:
-                for sink in json.loads(sinks):
+                listed = json.loads(sinks)
+                for sink, name in zip(listed, distinct_labels(listed)):
                     if sink.get("name") == default:
                         return ("pactl", min(100, _percent(sink.get("volume"))), bool(sink.get("mute")),
-                                device_label(sink) or default)
+                                name or default)
             except (ValueError, TypeError, AttributeError):
                 pass
     if shutil.which("wpctl"):
@@ -612,12 +637,14 @@ class Popup(Gtk.Application):
         GLib.idle_add(self.activate_seat)
 
     def place(self,*_):
-        """Coin de l'écran côté barre : en bas à droite, en haut si la barre y est."""
+        """Coin de l'écran côté barre : en bas à droite, en haut si la barre y est,
+        en bas à gauche avec une barre verticale à gauche (#110)."""
         if not self.anchor or not self.window.get_visible():return
         area,screen=self.anchor
         width,height=self.window.get_size()
         top=area.y>screen.y  # la zone utile commence sous une barre placée en haut
-        x=area.x+area.width-width-12
+        left=area.x>screen.x  # barre verticale à gauche (#110) : près de l'heure, en bas à gauche
+        x=area.x+12 if left else area.x+area.width-width-12
         y=area.y+12 if top else area.y+area.height-height-12
         if self.window.get_position()!=(x,y):self.window.move(x,y)
 
