@@ -60,6 +60,9 @@ bar = importlib.util.module_from_spec(spec)
 loader.exec_module(bar)
 
 
+ok(bar.FLOAT_RADIUS == 6, "capsules flottantes : coins de 6 px, pas 10 (#1053)")
+
+
 def write_conf(**values):
     (config / "winlux/taskbar.conf").write_text("".join(f"{key}={value}\n" for key, value in values.items()))
 
@@ -118,6 +121,11 @@ ok(bar.palette(True, "#6a3df0")["bar"] == "#1c1a26" and bar.palette(False, "#6a3
    "couleurs de la barre : sombre #1c1a26, claire #f3f0f9")
 source = (HERE / "winlux-taskbar.py").read_text(encoding="utf-8")
 ok("xfce" not in source.lower().replace("xfce4-panel", ""), "aucune dépendance à XFCE dans winlux-taskbar")
+# Clic droit sur le fond (#1449) : Gestionnaire de tâches et réglages de la barre, en quatre langues.
+ok([command for _, _, command in bar.BAR_MENU] == ["/usr/bin/winlux-shell-app taskmgr", "/usr/bin/winlux-settings 21"]
+   and all(len(others) == 3 and all(others) for _, others, _ in bar.BAR_MENU)
+   and "self.connect(\"button-press-event\", self.on_bar_press)" in source,
+   "clic droit sur le fond : menu Gestionnaire de tâches et réglages de la barre")
 geometry = subprocess.run([sys.executable, str(HERE / "winlux-taskbar.py"), "--geometry", "0,0,1920,1080"],
                           capture_output=True, text=True, env=dict(os.environ, **{"XDG_CONFIG_HOME": str(work / "vide")}))
 ok(geometry.returncode == 0 and json.loads(geometry.stdout) == {"bar": [0, 1040, 1920, 40, "bottom"]},
@@ -364,6 +372,12 @@ Gtk.main()
                        env=env, capture_output=True, timeout=20)
         current = wait(lambda s: not s["tray_arrow"] and s["tray_shown"] == 1)
         ok(not current.get("tray_arrow") and current.get("tray_shown") == 1, "ressortie : de nouveau dans la barre")
+        spawn([sys.executable, "-c", ICON, "nm-applet"])
+        current = wait(lambda s: s["tray"] == 2)
+        time.sleep(1.0)
+        current = wait(lambda s: s["tray"] == 2)
+        ok(current.get("tray") == 2 and current.get("tray_shown") == 1 and not current.get("tray_arrow"),
+           f"nm-applet accueilli mais jamais montré, sans flèche : il doublait l'icône réseau (#1158) ({current.get('tray_shown')})")
 
         time.sleep(2.0)
         stat = Path(f"/proc/{taskbar.pid}/stat")

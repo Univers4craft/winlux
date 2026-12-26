@@ -1,0 +1,7 @@
+# Winlux (#230) : un clavier, une souris ou une manette branchés pendant la
+# session reviennent au seul compte à l'écran (winlux-seat, ACL posée par
+# root). Sans logind, la balise uaccess ne fait rien ici, et le groupe input
+# n'a plus aucun compte. winlux-seat ignore les hidraw hors des fabricants de
+# 70-winlux-manettes.rules et 71-winlux-eclairage.rules.
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event[0-9]*|js[0-9]*", RUN+="/usr/bin/winlux-seat device $devnode"
+ACTION=="add|change", SUBSYSTEM=="hidraw", KERNEL=="hidraw[0-9]*", RUN+="/usr/bin/winlux-seat device $devnode"
