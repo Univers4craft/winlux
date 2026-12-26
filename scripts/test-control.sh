@@ -60,7 +60,12 @@ case "$*" in
   show) printf 'Controller 00:11:22:33:44:55 (public)\n\tAlias: winlux-vm\n\tPowered: %s\n\tDiscovering: no\n' "$(cat "$state" 2>/dev/null || echo no)" ;;
   devices) printf 'Device AA:BB:CC:DD:EE:01 Casque|Test\nDevice AA:BB:CC:DD:EE:02 Souris\n' ;;
   'info AA:BB:CC:DD:EE:01') printf '\tName: Casque|Test\n\tIcon: audio-headset\n\tPaired: yes\n\tConnected: yes\n' ;;
-  'info AA:BB:CC:DD:EE:02') printf '\tName: Souris\n\tIcon: input-mouse\n\tPaired: no\n\tConnected: no\n' ;;
+  'info AA:BB:CC:DD:EE:02') printf '\tName: Souris\n\tIcon: input-mouse\n\tPaired: %s\n\tConnected: %s\n' \
+      "$(test -e "$WINLUX_CONTROL_ROOT/bt-paired-02" && echo yes || echo no)" \
+      "$(test -e "$WINLUX_CONTROL_ROOT/bt-connected-02" && echo yes || echo no)" ;;
+  'info AA:BB:CC:DD:EE:03') printf '\tName: Clavier\n\tIcon: input-keyboard\n\tPaired: no\n\tConnected: no\n' ;;
+  *'pair AA:BB:CC:DD:EE:02') : > "$WINLUX_CONTROL_ROOT/bt-paired-02"; printf 'bluetoothctl %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG" ;;
+  *'connect AA:BB:CC:DD:EE:02') : > "$WINLUX_CONTROL_ROOT/bt-connected-02"; printf 'bluetoothctl %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG" ;;
   'power on') echo yes > "$state" ;;
   'power off') echo no > "$state" ;;
   *) printf 'bluetoothctl %s\n' "$*" >> "$WINLUX_CONTROL_TEST_LOG" ;;
@@ -103,6 +108,13 @@ grep -q '^XKB_LAYOUT=us$' "$work/root/etc/winlux/input.conf"
 grep -q '^setxkbmap -layout us$' "$work/commands"
 if WINLUX_TEST_KEYBOARD_FAIL=1 control keyboard-fr; then echo 'ERROR: failed-layout accepted' >&2; exit 1; fi
 grep -q '^XKB_LAYOUT=us$' "$work/root/etc/winlux/input.conf"
+# Claviers proposés par l'installeur (#480) : acceptés aussi ensuite.
+for layout in ch ca br; do
+    control "keyboard-$layout"
+    grep -q "^XKB_LAYOUT=$layout$" "$work/root/etc/winlux/input.conf"
+    grep -q "^setxkbmap -layout $layout$" "$work/commands"
+done
+control keyboard-us
 control tap-on
 grep -q '^TAP_TO_CLICK=1$' "$work/root/etc/winlux/input.conf"
 cat > "$work/bin/xfconf-query" <<'MOCK'
@@ -117,9 +129,9 @@ export XDG_CONFIG_HOME="$work/config"
 control align-center
 grep -qx 'ALIGN=center' "$work/config/winlux/taskbar.conf"
 grep -qx 'TASKBAR_ALIGN=center' "$work/root/etc/winlux/preferences.conf"
-grep -q 'xfconf -c xfce4-panel -p /plugins/plugin-3/expand -s true' "$work/commands"
 control align-left
-grep -q 'xfconf -c xfce4-panel -p /plugins/plugin-3/expand -s false' "$work/commands"
+# La barre de Winlux (#799) relit taskbar.conf : plus rien n'est écrit dans xfconf.
+if grep -q 'xfconf -c xfce4-panel' "$work/commands"; then echo 'ERROR: xfce4-panel still configured' >&2; exit 1; fi
 grep -qx 'ALIGN=left' "$work/config/winlux/taskbar.conf"
 control theme-light
 grep -q '^TASKBAR_ALIGN=left$' "$work/root/etc/winlux/preferences.conf"
@@ -288,6 +300,11 @@ grep -qx 'device=AA:BB:CC:DD:EE:02|Souris|souris|0|0' "$work/root/run/winlux/blu
 control bluetooth-pair AA:BB:CC:DD:EE:02
 grep -q 'pair AA:BB:CC:DD:EE:02' "$work/commands"
 grep -qx 'bluetoothctl trust AA:BB:CC:DD:EE:02' "$work/commands"
+# Un appairage qui n'aboutit pas (délai dépassé, appareil hors de portée) :
+# bluetoothctl sort avec 0, l'échec doit pourtant remonter (Forgejo #170).
+if control bluetooth-pair AA:BB:CC:DD:EE:03; then echo 'ERROR: failed pairing reported as success' >&2; exit 1; fi
+grep -q "appairage n'a pas abouti" "$work/root/run/winlux/action.log"
+grep -qx 'Échec de l’opération. Le journal indique la cause.' "$work/root/run/winlux/action.txt"
 control bluetooth-disconnect AA:BB:CC:DD:EE:01
 grep -qx 'bluetoothctl disconnect AA:BB:CC:DD:EE:01' "$work/commands"
 if control bluetooth-remove 'AA;reboot'; then echo 'ERROR: invalid Bluetooth address accepted' >&2; exit 1; fi
