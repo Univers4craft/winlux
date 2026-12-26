@@ -70,6 +70,12 @@ for pid in profiles.ORDER:
 low = profiles.build_config("gaming", {"results": {"ram": {"total_bytes": 2 * GiB}}})
 assert low["sysctl"]["vm.swappiness"] == 60 and low["notes"]
 assert profiles.build_config("dev", None, install_apps=False)["apps"] == []
+# Les applications du profil vont à l'init du premier démarrage (#1441).
+office = profiles.build_config("office", None)
+assert profiles.first_boot_packages(["vlc", "evince"], office) == ["vlc", "evince", "libreoffice", "simple-scan"]
+assert profiles.first_boot_packages([], profiles.build_config("office", None, install_apps=False)) == []
+installer = (project / "scripts/winlux-installer.py").read_text()
+assert "winlux_profiles.first_boot_packages(" in installer and 'f"{etc}/first-boot-packages"' in installer
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp) / "target"

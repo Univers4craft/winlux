@@ -161,17 +161,22 @@ fi
 if test -x /usr/sbin/pcscd && ! test -S /run/pcscd/pcscd.comm; then
     /usr/sbin/pcscd --foreground >/run/winlux/pcscd.log 2>&1 &
 fi
-has_bluetooth=false
-if test "$(cat /run/winlux/hw/has-bluetooth 2>/dev/null)" = 1; then
-    has_bluetooth=true
-elif test -d /sys/class/bluetooth && test -n "$(ls -A /sys/class/bluetooth/ 2>/dev/null)"; then
-    has_bluetooth=true
+# Bluetooth : bluetoothd tourne même sans adaptateur au démarrage. Une clé
+# Bluetooth branchée ensuite (ou un adaptateur que le firmware réveille tard)
+# n'avait aucun démon et restait inutilisable jusqu'au redémarrage
+# (Forgejo #168). Sans adaptateur, il attend sans rien faire.
+# Nom vu par les téléphones et casques : celui du PC, pas « BlueZ 5.x »
+# (Forgejo #169). BlueZ ne remplace pas %h : une copie de main.conf
+# dans /run porte le nom du PC ; un nom choisi dans main.conf est gardé.
+bt_conf=/etc/bluetooth/main.conf
+if test -r "$bt_conf" && ! grep -q '^Name[[:space:]]*=' "$bt_conf"; then
+    pc_name=$(hostname 2>/dev/null | cut -d. -f1 | tr -cd 'A-Za-z0-9-')
+    case "$pc_name" in ""|localhost) pc_name=Winlux ;; esac
+    sed "s/^#Name = BlueZ\$/Name = $pc_name/" "$bt_conf" >/run/winlux/bluetooth-main.conf && bt_conf=/run/winlux/bluetooth-main.conf
 fi
-if "$has_bluetooth"; then
-    for bluetooth in /usr/lib/bluetooth/bluetoothd /usr/libexec/bluetooth/bluetoothd; do
-        if test -x "$bluetooth"; then "$bluetooth" -n >/run/winlux/bluetooth.log 2>&1 & break; fi
-    done
-fi
+for bluetooth in /usr/lib/bluetooth/bluetoothd /usr/libexec/bluetooth/bluetoothd; do
+    if test -x "$bluetooth"; then "$bluetooth" -n -f "$bt_conf" >/run/winlux/bluetooth.log 2>&1 & break; fi
+done
 # Luminosité : sans rétroéclairage (PC de bureau), on cherche un écran réglable
 # par son câble (DDC/CI). En arrière-plan : ddcutil met quelques secondes.
 if test -x /usr/bin/winlux-brightness && test -x /usr/bin/ddcutil && \

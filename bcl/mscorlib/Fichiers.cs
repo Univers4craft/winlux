@@ -95,6 +95,9 @@ namespace System.IO
         internal static extern int FixerAttributs(string chemin, int attributs);
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern int FixerDateEcriture(string chemin, long fileTime);
+        // FixerDate(chemin, quelle, FILETIME) : 0 création, 1 accès, 2 écriture.
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern int FixerDate(string chemin, int quelle, long fileTime);
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern int CreerDossier(string chemin);
         [MethodImpl(MethodImplOptions.InternalCall)]
@@ -542,6 +545,60 @@ namespace System.IO
         }
 
         public static void SetLastWriteTime(string path, DateTime lastWriteTime) { SetLastWriteTimeUtc(path, lastWriteTime.ToUniversalTime()); }
+
+        public static void SetCreationTimeUtc(string path, DateTime creationTimeUtc)
+        {
+            Verifier(path, "path");
+            Natif.Verifier(Natif.FixerDate(path, 0, creationTimeUtc.ToFileTimeUtc()), path);
+        }
+
+        public static void SetCreationTime(string path, DateTime creationTime) { SetCreationTimeUtc(path, creationTime.ToUniversalTime()); }
+
+        public static void SetLastAccessTimeUtc(string path, DateTime lastAccessTimeUtc)
+        {
+            Verifier(path, "path");
+            Natif.Verifier(Natif.FixerDate(path, 1, lastAccessTimeUtc.ToFileTimeUtc()), path);
+        }
+
+        public static void SetLastAccessTime(string path, DateTime lastAccessTime) { SetLastAccessTimeUtc(path, lastAccessTime.ToUniversalTime()); }
+
+        // Learn « File.GetAccessControl » : descripteur de sécurité du
+        // fichier, lu par notre advapi32 (GetFileSecurityW).
+        public static System.Security.AccessControl.FileSecurity GetAccessControl(string path)
+        {
+            return GetAccessControl(path, System.Security.AccessControl.AccessControlSections.Access | System.Security.AccessControl.AccessControlSections.Owner | System.Security.AccessControl.AccessControlSections.Group);
+        }
+
+        public static System.Security.AccessControl.FileSecurity GetAccessControl(string path, System.Security.AccessControl.AccessControlSections includeSections)
+        {
+            Verifier(path, "path");
+            return new System.Security.AccessControl.FileSecurity(path, includeSections);
+        }
+
+        public static void SetAccessControl(string path, System.Security.AccessControl.FileSecurity fileSecurity)
+        {
+            Verifier(path, "path");
+            if (fileSecurity == null) throw new ArgumentNullException("fileSecurity");
+            fileSecurity.Appliquer(path);
+        }
+
+        [System.Runtime.InteropServices.DllImport("advapi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern int EncryptFileW(string lpFileName);
+        [System.Runtime.InteropServices.DllImport("advapi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern int DecryptFileW(string lpFileName, int dwReserved);
+
+        // Chiffrement EFS, demandé à notre advapi32.
+        public static void Encrypt(string path)
+        {
+            Verifier(path, "path");
+            if (EncryptFileW(path) == 0) throw new IOException(string.Concat("The file '", path, "' could not be encrypted."));
+        }
+
+        public static void Decrypt(string path)
+        {
+            Verifier(path, "path");
+            if (DecryptFileW(path, 0) == 0) throw new IOException(string.Concat("The file '", path, "' could not be decrypted."));
+        }
     }
 
     public static class Directory

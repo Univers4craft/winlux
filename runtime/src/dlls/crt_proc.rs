@@ -445,6 +445,19 @@ pub unsafe extern "win64" fn wsystem(command: *const u16) -> i32 {
     }
 }
 
+/// _popen / _wpopen : pas de tube vers un FILE* ; échec documenté (NULL,
+/// errno EINVAL) plutôt qu'une importation absente qui arrête le programme
+/// (Double Commander, #593).
+pub extern "win64" fn popen_unsupported(_command: usize, _mode: usize) -> usize {
+    crate::dlls::crt_runtime::set_errno_value(22); // EINVAL
+    0
+}
+/// _pclose : aucun flux ouvert par _popen.
+pub extern "win64" fn pclose_unsupported(_stream: usize) -> i32 {
+    crate::dlls::crt_runtime::set_errno_value(22);
+    -1
+}
+
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "__fpe_flt_rounds" => fn fpe_flt_rounds, "__control87_2" => fn control87_2,
@@ -456,12 +469,23 @@ pub fn exports() -> crate::dlls::Exports {
         "_wspawnv" => fn wspawnv, "_wspawnve" => fn wspawnve,
         "_wexecv" => fn wexecv, "_wexecve" => fn wexecve,
         "_cwait" => fn cwait, "_wsystem" => fn wsystem,
+        "_popen" => fn popen_unsupported, "_wpopen" => fn popen_unsupported,
+        "_pclose" => fn pclose_unsupported,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #593 : _wpopen et _pclose existent et échouent proprement.
+    #[test]
+    fn popen_echoue_proprement() {
+        let ex = exports();
+        assert!(ex.contains_key("_wpopen") && ex.contains_key("_pclose"));
+        assert_eq!(popen_unsupported(0, 0), 0);
+        assert_eq!(pclose_unsupported(0), -1);
+    }
 
     #[test]
     fn arrondi_flottant_selon_le_mot_de_controle() {

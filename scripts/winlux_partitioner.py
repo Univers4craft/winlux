@@ -27,10 +27,11 @@ SHRINKABLE_FS = {"ext2", "ext3", "ext4", "ntfs"}
 GROWABLE_FS = {"ext2", "ext3", "ext4", "ntfs"}
 PARTED_FS_HINT = {"ext4": "ext4", "xfs": "xfs", "btrfs": "btrfs", "vfat": "fat32",
                   "swap": "linux-swap", "ntfs": "ntfs"}
+# No discard at format time: slow on SD cards and some eMMC/USB disks (#1218).
 MKFS = {
-    "ext4": lambda p, label: ["mkfs.ext4", "-F"] + (["-L", label] if label else []) + [p],
-    "xfs": lambda p, label: ["mkfs.xfs", "-f"] + (["-L", label] if label else []) + [p],
-    "btrfs": lambda p, label: ["mkfs.btrfs", "-f"] + (["-L", label] if label else []) + [p],
+    "ext4": lambda p, label: ["mkfs.ext4", "-F", "-E", "nodiscard"] + (["-L", label] if label else []) + [p],
+    "xfs": lambda p, label: ["mkfs.xfs", "-f", "-K"] + (["-L", label] if label else []) + [p],
+    "btrfs": lambda p, label: ["mkfs.btrfs", "-f", "--nodiscard"] + (["-L", label] if label else []) + [p],
     "vfat": lambda p, label: ["mkfs.fat", "-F32"] + (["-n", label[:11].upper()] if label else []) + [p],
     "swap": lambda p, label: ["mkswap"] + (["-L", label] if label else []) + [p],
     "ntfs": lambda p, label: ["mkfs.ntfs", "-Q", "-F"] + (["-L", label] if label else []) + [p],
