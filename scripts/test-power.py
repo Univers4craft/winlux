@@ -85,9 +85,9 @@ with tempfile.TemporaryDirectory() as temp:
         assert module["serve"]() == 0
 
     # Fenêtres à fermer : ni le bureau, ni la barre des tâches, ni les fenêtres collantes.
-    listing = ("0x01 -1 10 xfdesktop.Xfdesktop host Bureau\n"
-               "0x02 0 11 xfce4-panel.Xfce4-panel host xfce4-panel\n"
-               "0x03 0 12 mousepad.Mousepad host Rapport.txt - Bloc-notes\n"
+    listing = ("0x01 -1 10 winlux-desktop.Winlux-desktop host Bureau\n"
+               "0x02 0 11 winlux-taskbar.Winlux-taskbar host winlux-taskbar\n"
+               "0x03 0 12 winlux-notepad.Winlux-notepad host Rapport.txt - Bloc-notes\n"
                "0x04 0 13 winlux.Notepad.exe host Sans titre - Bloc-notes\n")
     with patch.object(namespace["subprocess"], "check_output", return_value=listing):
         windows = module["open_windows"]()

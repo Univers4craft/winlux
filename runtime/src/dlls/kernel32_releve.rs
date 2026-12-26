@@ -448,20 +448,26 @@ const HFILE_ERROR: i32 = -1;
 /// Accès et partage d'un style OF_* de _lopen.
 fn hfile_access_share(style: u32) -> (u32, u32) {
     let access = match style & 3 {
-        1 => 0x4000_0000u32,         // OF_WRITE
-        2 => 0xC000_0000,            // OF_READWRITE
-        _ => 0x8000_0000,            // OF_READ
+        1 => 0x4000_0000u32, // OF_WRITE
+        2 => 0xC000_0000,    // OF_READWRITE
+        _ => 0x8000_0000,    // OF_READ
     };
     let share = match style & 0x70 {
-        0x10 => 0,                   // OF_SHARE_EXCLUSIVE
-        0x20 => 1,                   // OF_SHARE_DENY_WRITE
-        0x30 => 2,                   // OF_SHARE_DENY_READ
-        _ => 3,                      // OF_SHARE_DENY_NONE, OF_SHARE_COMPAT
+        0x10 => 0, // OF_SHARE_EXCLUSIVE
+        0x20 => 1, // OF_SHARE_DENY_WRITE
+        0x30 => 2, // OF_SHARE_DENY_READ
+        _ => 3,    // OF_SHARE_DENY_NONE, OF_SHARE_COMPAT
     };
     (access, share)
 }
 
-unsafe fn hfile_create(name: *const u8, access: u32, share: u32, disposition: u32, attrs: u32) -> i32 {
+unsafe fn hfile_create(
+    name: *const u8,
+    access: u32,
+    share: u32,
+    disposition: u32,
+    attrs: u32,
+) -> i32 {
     if name.is_null() {
         set_last_error(ERROR_INVALID_PARAMETER);
         return HFILE_ERROR;
@@ -560,7 +566,15 @@ pub unsafe extern "win64" fn l_llseek(h: i32, offset: i32, origin: i32) -> i32 {
 }
 
 pub unsafe extern "win64" fn l_close(h: i32) -> i32 {
-    if api!("kernel32", "CloseHandle", fn(usize) -> i32, h as u32 as usize).unwrap_or(0) != 0 {
+    if api!(
+        "kernel32",
+        "CloseHandle",
+        fn(usize) -> i32,
+        h as u32 as usize
+    )
+    .unwrap_or(0)
+        != 0
+    {
         0
     } else {
         HFILE_ERROR
@@ -655,6 +669,18 @@ pub unsafe extern "win64" fn get_binary_type_w(path: *const u16, kind: *mut u32)
         }
         None => fail(ERROR_BAD_EXE_FORMAT),
     }
+}
+
+/// Version ANSI de GetBinaryTypeW.
+pub unsafe extern "win64" fn get_binary_type_a(path: *const u8, kind: *mut u32) -> i32 {
+    if path.is_null() || kind.is_null() {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    let w: Vec<u16> = cstr(path)
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    get_binary_type_w(w.as_ptr(), kind)
 }
 
 // ---------------------------------------------------------------------
@@ -1332,6 +1358,37 @@ fn coord(c: u32) -> (i32, i32) {
 }
 
 /// WriteConsoleOutputW(h, CHAR_INFO[], taille, origine, région).
+/// WriteConsoleOutputA : CHAR_INFO dont le caractère est un octet ANSI
+/// (bas du premier mot) ; converti en UTF-16 puis écrit par la forme large.
+/// Le chargeur d'UPX la résout par GetProcAddress (#587).
+pub unsafe extern "win64" fn write_console_output_a(
+    h: usize,
+    cells: *const u16,
+    size: u32,
+    origin: u32,
+    region: *mut i16,
+) -> i32 {
+    if !is_console_out(h) {
+        return fail(ERROR_INVALID_HANDLE);
+    }
+    if cells.is_null() || region.is_null() {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    let (w, hgt) = coord(size);
+    let n = (w.max(0) * hgt.max(0)) as usize;
+    let mut wide = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let byte = std::ptr::read_unaligned(cells.add(i * 2)) as u8;
+        let ch = crate::dlls::decode_ansi(&[byte])
+            .encode_utf16()
+            .next()
+            .unwrap_or(0x20);
+        wide.push(ch);
+        wide.push(std::ptr::read_unaligned(cells.add(i * 2 + 1)));
+    }
+    write_console_output_w(h, wide.as_ptr(), size, origin, region)
+}
+
 pub unsafe extern "win64" fn write_console_output_w(
     h: usize,
     cells: *const u16,
@@ -2159,6 +2216,7 @@ pub fn exports() -> Exports {
         "_lclose" => fn l_close,
         "CreateFile2" => fn create_file_2,
         "GetBinaryTypeW" => fn get_binary_type_w,
+        "GetBinaryTypeA" => fn get_binary_type_a,
         "CopyFileTransactedW" => fn copy_file_transacted_w,
         "CreateDirectoryTransactedW" => fn create_directory_transacted_w,
         "CreateFileTransactedW" => fn create_file_transacted_w,
@@ -2181,13 +2239,21 @@ pub fn exports() -> Exports {
         "BackupWrite" => fn backup_write,
         "BackupSeek" => fn backup_seek,
         "DefineDosDeviceW" => fn not_supported,
+        // Rufus la cherche par GetProcAddress au démarrage (#1059).
+        "DefineDosDeviceA" => fn not_supported,
         "DeleteVolumeMountPointW" => fn access_denied,
+        // Rufus la résout par GetProcAddress au démarrage (#576).
+        "DeleteVolumeMountPointA" => fn access_denied,
         "SetVolumeMountPointW" => fn access_denied,
         "SetVolumeLabelW" => fn access_denied,
+        "DeleteVolumeMountPointA" => fn access_denied,
+        "SetVolumeMountPointA" => fn access_denied,
+        "SetVolumeLabelA" => fn access_denied,
         "CreateConsoleScreenBuffer" => fn create_console_screen_buffer,
         "SetConsoleActiveScreenBuffer" => fn set_console_active_screen_buffer,
         "SetConsoleWindowInfo" => fn set_console_window_info,
         "WriteConsoleOutputW" => fn write_console_output_w,
+        "WriteConsoleOutputA" => fn write_console_output_a,
         "WriteConsoleOutputCharacterW" => fn write_console_output_character_w,
         "WriteConsoleOutputAttribute" => fn write_console_output_attribute,
         "ReadConsoleOutputAttribute" => fn read_console_output_unsupported,
@@ -2280,6 +2346,28 @@ mod tests {
             assert_eq!(l_open(b"Z:\\nexiste\\pas.bin\0".as_ptr(), 0), HFILE_ERROR);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #576 : la version ANSI existe et refuse comme la version large.
+    #[test]
+    fn delete_volume_mount_point_a_exportee() {
+        assert!(exports().contains_key("DeleteVolumeMountPointA"));
+    }
+
+    /// #587 : WriteConsoleOutputA existe et vérifie son handle comme la forme
+    /// large ; __C_specific_handler est aussi servi par kernel32.
+    #[test]
+    fn imports_d_upx() {
+        crate::process::init_thread();
+        assert!(exports().contains_key("WriteConsoleOutputA"));
+        let mut region = [0i16; 4];
+        let cells = [0x41u16, 7];
+        let r = unsafe {
+            write_console_output_a(0x1234, cells.as_ptr(), 1 | 1 << 16, 0, region.as_mut_ptr())
+        };
+        assert_eq!(r, 0);
+        assert_eq!(crate::process::last_error(), ERROR_INVALID_HANDLE);
+        assert!(crate::dlls::seh::kernel32_exports().contains_key("__C_specific_handler"));
     }
 
     /// Octets lus par ce fil (rchar de /proc/thread-self/io).

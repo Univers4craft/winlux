@@ -217,12 +217,46 @@ namespace System.Drawing
         // Learn : une nouvelle poignée, que l'appelant libère par DeleteObject.
         public IntPtr ToHfont() { return Creer(); }
 
+        // Police GDI+ (Graphics.DrawString, MeasureString) tirée de la police
+        // GDI, créée à la première demande (#733).
+        private IntPtr _gdip;
+
+        internal IntPtr Gdip
+        {
+            get
+            {
+                if (_gdip == IntPtr.Zero)
+                {
+                    System.Drawing.Gdip.Demarrer();
+                    IntPtr hdc = Gdi.GetDC(IntPtr.Zero);
+                    IntPtr avant = Gdi.SelectObject(hdc, Hfont);
+                    IntPtr f;
+                    int st = System.Drawing.Gdip.GdipCreateFontFromDC(hdc, out f);
+                    Gdi.SelectObject(hdc, avant);
+                    Gdi.ReleaseDC(IntPtr.Zero, hdc);
+                    System.Drawing.Gdip.Verifier(st);
+                    _gdip = f;
+                }
+                return _gdip;
+            }
+        }
+
+        // Learn « Font.FromHfont » et « Font.ToLogFont » : par le LOGFONTW.
+        public static Font FromHfont(IntPtr hfont)
+        {
+            Font f = DepuisGdi(hfont, null);
+            if (f == null) throw new ArgumentException("Only TrueType fonts are supported. This is not a TrueType font.");
+            return f;
+        }
+
         public object Clone() { return new Font(_famille, _taille, _style, _unite, _jeu, _vertical); }
 
         public void Dispose()
         {
             if (_hfont != IntPtr.Zero) Gdi.DeleteObject(_hfont);
             _hfont = IntPtr.Zero;
+            if (_gdip != IntPtr.Zero) System.Drawing.Gdip.GdipDeleteFont(_gdip);
+            _gdip = IntPtr.Zero;
         }
 
         public override bool Equals(object obj)
@@ -283,5 +317,23 @@ namespace System.Drawing
 
         public static Font MessageBoxFont { get { return DefaultFont; } }
         public static Font DialogFont { get { return DefaultFont; } }
+        // Les polices du thème (titres, menus, barre d'état, icônes) sont
+        // celles de l'interface chez Winlux.
+        public static Font IconTitleFont { get { return DefaultFont; } }
+        public static Font StatusFont { get { return DefaultFont; } }
+        public static Font MenuFont { get { return DefaultFont; } }
+        public static Font SmallCaptionFont { get { return DefaultFont; } }
+        public static Font CaptionFont { get { return new Font(DefaultFont, FontStyle.Bold); } }
+
+        public static Font GetFontByName(string systemFontName)
+        {
+            switch (systemFontName)
+            {
+                case "DefaultFont": case "DialogFont": case "MessageBoxFont": case "IconTitleFont":
+                case "StatusFont": case "MenuFont": case "SmallCaptionFont": return DefaultFont;
+                case "CaptionFont": return CaptionFont;
+                default: return null;
+            }
+        }
     }
 }

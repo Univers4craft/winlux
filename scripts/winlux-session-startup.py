@@ -1,9 +1,13 @@
 #!/usr/bin/python3
 """Launch explicit per-user XDG startup applications once per session."""
+import os
 from pathlib import Path
+import os
 import shutil
 from gi.repository import Gio, GLib
 
+# Bureau de la session : « Winlux » (#799), plus XFCE.
+DESKTOPS=set(filter(None,os.environ.get("XDG_CURRENT_DESKTOP","Winlux").split(":"))) or {"Winlux"}
 for path in sorted((Path.home()/".config/autostart").glob("*.desktop")):
     try:
         key=GLib.KeyFile();key.load_from_file(str(path),GLib.KeyFileFlags.NONE)
@@ -12,8 +16,8 @@ for path in sorted((Path.home()/".config/autostart").glob("*.desktop")):
             except GLib.Error:return ""
         if field("Hidden").lower()=="true" or field("X-GNOME-Autostart-enabled").lower()=="false":continue
         if field("TryExec") and not shutil.which(field("TryExec")):continue
-        if field("OnlyShowIn") and "XFCE" not in field("OnlyShowIn").split(";"):continue
-        if "XFCE" in field("NotShowIn").split(";"):continue
+        if field("OnlyShowIn") and not DESKTOPS.intersection(field("OnlyShowIn").split(";")):continue
+        if DESKTOPS.intersection(field("NotShowIn").split(";")):continue
         app=Gio.DesktopAppInfo.new_from_filename(str(path))
         if app:app.launch([],None)
     except (GLib.Error,OSError) as error:print(f"{path.name}: {error}")
@@ -33,7 +37,10 @@ if shutil.which("winlux-report"):
 # Envoi automatique des plantages (#438) : attend 2 minutes, priorité
 # minimale, aucune fenêtre ; ne fait rien si l'envoi est coupé dans Paramètres.
 if shutil.which("winlux-report"):
-    try:Gio.Subprocess.new(["winlux-report","--background"],
+    # Depuis son bytecode en cache (#3107) : le service attend des heures.
+    command=["winlux-report","--background"]
+    if os.access("/usr/lib/winlux/winlux-python",os.X_OK):command=["/usr/lib/winlux/winlux-python",shutil.which("winlux-report"),"--background"]
+    try:Gio.Subprocess.new(command,
                            Gio.SubprocessFlags.STDOUT_SILENCE|Gio.SubprocessFlags.STDERR_SILENCE)
     except GLib.Error as error:print(f"winlux-report: {error}")
 

@@ -6,7 +6,17 @@ from pathlib import Path
 import runpy
 import subprocess
 import tempfile
+import shutil
+import sys
 import time
+
+# Bus D-Bus privé obligatoire : sur le bus de la session, les notifications
+# du test arrivaient sur le bureau de l'utilisateur (Forgejo #188).
+if os.environ.get("WINLUX_TEST_PRIVATE_BUS") != "1":
+    if not shutil.which("dbus-run-session"): sys.exit("SKIP: dbus-run-session missing")
+    command = ["dbus-run-session", "--", sys.executable, "-B", __file__, *sys.argv[1:]]
+    if not os.environ.get("DISPLAY") and shutil.which("xvfb-run"): command = ["xvfb-run", "-a", *command]
+    os.execvpe(command[0], command, dict(os.environ, WINLUX_TEST_PRIVATE_BUS="1"))
 from gi.repository import Gio, GLib
 
 project=Path(__file__).resolve().parent
@@ -21,7 +31,9 @@ with tempfile.TemporaryDirectory(prefix="winlux-desktop-check.") as temporary:
         def call(interface,method,params=None):
             return bus.call_sync("org.freedesktop.Notifications","/org/freedesktop/Notifications",interface,method,
                 params,None,Gio.DBusCallFlags.NONE,3000,None)
-        for attempt in range(40):
+        # Le service démarre lentement sur un bus neuf (moniteurs de volumes
+        # gvfs activés à la demande) : jusqu'à 20 s.
+        for attempt in range(400):
             try:
                 call("org.freedesktop.Notifications","GetCapabilities");break
             except GLib.Error:
