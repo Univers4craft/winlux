@@ -3564,7 +3564,7 @@ pub unsafe extern "win64" fn get_file_time(
 pub unsafe extern "win64" fn set_file_time(
     h: usize,
     _creation: *const FileTime,
-    _access: *const FileTime,
+    access: *const FileTime,
     write: *const FileTime,
 ) -> i32 {
     let f = {
@@ -3575,12 +3575,23 @@ pub unsafe extern "win64" fn set_file_time(
         };
         f.clone()
     };
-    let Some(ft) = filetime_value(write) else {
+    // Dernier accès et dernière écriture (#832) ; Linux ne permet pas de
+    // fixer la date de création, qui est ignorée.
+    let mut times = std::fs::FileTimes::new();
+    let mut any = false;
+    if let Some(ft) = filetime_value(access) {
+        times = times.set_accessed(system_time_from_filetime(ft));
+        any = true;
+    }
+    if let Some(ft) = filetime_value(write) {
+        times = times.set_modified(system_time_from_filetime(ft));
+        any = true;
+    }
+    if !any {
         return 1;
-    };
-    let when = system_time_from_filetime(ft);
+    }
     let file = lock(&f);
-    let result = file.set_modified(when);
+    let result = file.set_times(times);
     match result {
         Ok(()) => 1,
         Err(e) => {
