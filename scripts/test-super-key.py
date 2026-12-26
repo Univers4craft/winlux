@@ -76,7 +76,7 @@ else:
         (tmp / "openbox").mkdir()
         rc_copy = tmp / "openbox/rc.xml"
         shutil.copy(ROOT / "integration/native/config/openbox/rc.xml", rc_copy)
-        processes.append(subprocess.Popen(["openbox", "--config-file", str(rc_copy)], env=env,
+        processes.append(subprocess.Popen(["openbox", "--sm-disable", "--config-file", str(rc_copy)], env=env,
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         time.sleep(1.5)
     else:
