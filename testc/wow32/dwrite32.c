@@ -389,8 +389,6 @@ void entry(void) {
                   && sk_bad == 0);
 
     /* Étape 5 : passerelle GDI, LOGFONTW dans les deux sens. */
-    /* Le nom rendu est celui de la police réelle : une famille Windows de la
-       collection (Segoe UI, #3078) revient sous le nom de sa remplaçante. */
     CHECK(58, CALL1(f, F_GDIINTEROP, &gdi) >= 0 && gdi != 0);
     for (ai = 0; ai < sizeof lf; ai++) ((BYTE *)&lf)[ai] = 0;
     lf.weight = 700;
@@ -399,7 +397,7 @@ void entry(void) {
                   && (UINT)CALL0(gfont, FO_WEIGHT) >= 600);
     lf2.guard = GUARD;
     CHECK(60, CALL3(gdi, GI_FONTTOLF, gfont, &lf2.lf, &system) >= 0 && system == 1
-                  && lf2.lf.weight >= 600 && lf2.lf.face[0] != 0 && lf2.guard == GUARD);
+                  && lf2.lf.weight >= 600 && lf2.lf.face[0] == lf.face[0] && lf2.guard == GUARD);
     lf3.guard = GUARD;
     CHECK(61, CALL2(gdi, GI_FACETOLF, face, &lf3.lf) >= 0 && lf3.lf.face[0] != 0
                   && lf3.guard == GUARD);
