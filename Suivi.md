@@ -266,6 +266,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] In a virtual machine, winlux --display watch no longer undoes a game's temporary resolution (ChangeDisplaySettings) while its restore guard runs; checked in a VM, 1024x768 held for 8 s then restored (#1305)
 - [x] Lock screen never greets the web sandbox account (winlux-web) or the screensaver account: session_account() skips them, in the live session as on an installed system. Test: test-lock-compte-service.py (#1307)
 - [x] Reset "Tout supprimer": the new account no longer inherits automatic login from the old installation, so the PC asks for its password (restoration bench, #1394).
+- [x] Bienvenue : l'étape « Vos premiers logiciels » met d'abord à jour les listes apt d'un système neuf, elle n'est plus vide en ligne (Forgejo #1034, vu en VM neuve le 22/12).
 - [x] Modal dialogs without a display wait up to 5 s for the thread's timers before being cancelled (#1436).
 - [x] Update: systems installed with XFCE (v0.2.22) can update again; winlux-desktop keeps XFCE out of APT with a pin (priority -1) instead of a Conflicts that dpkg refused, and the XFCE programs left after that update are purged in the background at boot (#1443, #1445).
 - [x] Notepad and the other shell apps act on Enter once: the WM_CHAR 13 that follows the VK_RETURN key-down no longer adds a second line break or a second submit (#1437).
