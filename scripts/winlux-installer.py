@@ -699,11 +699,11 @@ TRANSLATIONS = {
         "import_scanning": "Recherche des installations Windows...",
         "import_wallpaper": "Fond d'écran",
         "import_bookmarks": "Favoris navigateur ({browser})",
-        "import_documents": "Documents ({count} fichiers, {size})",
-        "import_pictures": "Images ({count} fichiers, {size})",
-        "import_music": "Musique ({count} fichiers, {size})",
-        "import_videos": "Vidéos ({count} fichiers, {size})",
-        "import_desktop": "Fichiers du Bureau ({count} fichiers, {size})",
+        "import_documents": "Documents ({files}, {size})",
+        "import_pictures": "Images ({files}, {size})",
+        "import_music": "Musique ({files}, {size})",
+        "import_videos": "Vidéos ({files}, {size})",
+        "import_desktop": "Fichiers du Bureau ({files}, {size})",
         "import_select_all": "Tout sélectionner",
         "import_select_none": "Tout désélectionner",
         "import_partition": "Partition Windows : {partition} ({size})",
@@ -894,11 +894,11 @@ TRANSLATIONS = {
         "import_scanning": "Scanning for Windows installations...",
         "import_wallpaper": "Wallpaper",
         "import_bookmarks": "Browser bookmarks ({browser})",
-        "import_documents": "Documents ({count} files, {size})",
-        "import_pictures": "Pictures ({count} files, {size})",
-        "import_music": "Music ({count} files, {size})",
-        "import_videos": "Videos ({count} files, {size})",
-        "import_desktop": "Desktop files ({count} files, {size})",
+        "import_documents": "Documents ({files}, {size})",
+        "import_pictures": "Pictures ({files}, {size})",
+        "import_music": "Music ({files}, {size})",
+        "import_videos": "Videos ({files}, {size})",
+        "import_desktop": "Desktop files ({files}, {size})",
         "import_select_all": "Select all",
         "import_select_none": "Deselect all",
         "import_partition": "Windows partition: {partition} ({size})",
@@ -1089,11 +1089,11 @@ TRANSLATIONS = {
         "import_scanning": "Suche nach Windows-Installationen...",
         "import_wallpaper": "Hintergrundbild",
         "import_bookmarks": "Browser-Lesezeichen ({browser})",
-        "import_documents": "Dokumente ({count} Dateien, {size})",
-        "import_pictures": "Bilder ({count} Dateien, {size})",
-        "import_music": "Musik ({count} Dateien, {size})",
-        "import_videos": "Videos ({count} Dateien, {size})",
-        "import_desktop": "Desktop-Dateien ({count} Dateien, {size})",
+        "import_documents": "Dokumente ({files}, {size})",
+        "import_pictures": "Bilder ({files}, {size})",
+        "import_music": "Musik ({files}, {size})",
+        "import_videos": "Videos ({files}, {size})",
+        "import_desktop": "Desktop-Dateien ({files}, {size})",
         "import_select_all": "Alle auswählen",
         "import_select_none": "Auswahl aufheben",
         "import_partition": "Windows-Partition: {partition} ({size})",
@@ -1284,11 +1284,11 @@ TRANSLATIONS = {
         "import_scanning": "Buscando instalaciones de Windows...",
         "import_wallpaper": "Fondo de pantalla",
         "import_bookmarks": "Marcadores del navegador ({browser})",
-        "import_documents": "Documentos ({count} archivos, {size})",
-        "import_pictures": "Imágenes ({count} archivos, {size})",
-        "import_music": "Música ({count} archivos, {size})",
-        "import_videos": "Vídeos ({count} archivos, {size})",
-        "import_desktop": "Archivos del escritorio ({count} archivos, {size})",
+        "import_documents": "Documentos ({files}, {size})",
+        "import_pictures": "Imágenes ({files}, {size})",
+        "import_music": "Música ({files}, {size})",
+        "import_videos": "Vídeos ({files}, {size})",
+        "import_desktop": "Archivos del escritorio ({files}, {size})",
         "import_select_all": "Seleccionar todo",
         "import_select_none": "Deseleccionar todo",
         "import_partition": "Partición de Windows: {partition} ({size})",
@@ -1479,11 +1479,11 @@ TRANSLATIONS = {
         "import_scanning": "Ricerca delle installazioni di Windows...",
         "import_wallpaper": "Sfondo",
         "import_bookmarks": "Segnalibri del browser ({browser})",
-        "import_documents": "Documenti ({count} file, {size})",
-        "import_pictures": "Immagini ({count} file, {size})",
-        "import_music": "Musica ({count} file, {size})",
-        "import_videos": "Video ({count} file, {size})",
-        "import_desktop": "File del desktop ({count} file, {size})",
+        "import_documents": "Documenti ({files}, {size})",
+        "import_pictures": "Immagini ({files}, {size})",
+        "import_music": "Musica ({files}, {size})",
+        "import_videos": "Video ({files}, {size})",
+        "import_desktop": "File del desktop ({files}, {size})",
         "import_select_all": "Seleziona tutto",
         "import_select_none": "Deseleziona tutto",
         "import_partition": "Partizione Windows: {partition} ({size})",
@@ -1674,11 +1674,11 @@ TRANSLATIONS = {
         "import_scanning": "Procurando instalações do Windows...",
         "import_wallpaper": "Papel de parede",
         "import_bookmarks": "Favoritos do navegador ({browser})",
-        "import_documents": "Documentos ({count} arquivos, {size})",
-        "import_pictures": "Imagens ({count} arquivos, {size})",
-        "import_music": "Músicas ({count} arquivos, {size})",
-        "import_videos": "Vídeos ({count} arquivos, {size})",
-        "import_desktop": "Arquivos da área de trabalho ({count} arquivos, {size})",
+        "import_documents": "Documentos ({files}, {size})",
+        "import_pictures": "Imagens ({files}, {size})",
+        "import_music": "Músicas ({files}, {size})",
+        "import_videos": "Vídeos ({files}, {size})",
+        "import_desktop": "Arquivos da área de trabalho ({files}, {size})",
         "import_select_all": "Selecionar tudo",
         "import_select_none": "Desmarcar tudo",
         "import_partition": "Partição do Windows: {partition} ({size})",
@@ -1709,6 +1709,28 @@ TRANSLATIONS = {
 
 EXTRA_TRANSLATIONS = {
     "fr_FR": {
+        "import_files_one": "1 fichier",
+        "import_files_many": "{count} fichiers",
+        "err_tool_missing": "Le programme « {tool} », nécessaire à l'installation, manque sur ce support. Utilisez une clé créée à partir d'une image Winlux plus récente.",
+        "error_subtitle_kept": "Winlux n'a pas pu être installé. Windows et vos autres partitions restent en place et démarrent comme avant : corrigez la cause ci-dessous, puis réessayez.",
+        "part_type_full_erase_os": "Utiliser le disque entier (efface Windows et tous ses fichiers)",
+        "part_type_dualboot_recommended": "Installation en dual-boot (recommandé : Windows est conservé)",
+        "error_subtitle_untouched": "Winlux n'a pas pu être installé. Rien n'a encore été écrit sur le disque : corrigez la cause ci-dessous, puis réessayez.",
+        "error_subtitle_written": "Winlux n'a pas pu être installé. Le disque ne démarrera pas tant que l'installation n'aura pas réussi : réessayez, ou choisissez un autre disque.",
+        "step_failed": "Échec",
+        "err_disk_too_small": "Le disque {disk} ({size}) est trop petit pour Winlux : il faut au moins {need}. Choisissez un disque plus grand ; rien n'a été effacé.",
+        "err_no_space_hint": "Le disque est plein : il n'y a plus de place pour copier le système. Choisissez un disque ou une partition plus grande.",
+        "err_tool_details": "Détails techniques (message de l'outil) :",
+        "err_disk_io_hint": "Le disque a signalé une erreur de lecture ou d'écriture : il est peut-être abîmé. Essayez un autre disque, ou vérifiez son câble et son état (SMART), puis cliquez sur « Réessayer ».",
+        "err_disk_ro_hint": "Le disque est en lecture seule (protection matérielle, carte SD verrouillée ou disque en fin de vie) : Winlux ne peut pas y écrire.",
+        "btn_retry": 'Réessayer',
+        "err_disk_timeout": "Le disque {device} n'a pas répondu à temps : « {command} » tournait encore au bout de {seconds} secondes. Le disque est peut-être très lent, fatigué ou en train de réessayer des secteurs abîmés.",
+        "err_disk_kernel": 'Derniers messages du système sur ce disque :',
+        "err_disk_failed": "La commande « {command} » a échoué (code {code}). Message de l'outil :",
+        "err_disk_in_use_hint": "Une partition de ce disque est encore utilisée (montée, swap ou autre volume). Fermez les fenêtres de l'explorateur ouvertes sur ce disque, puis cliquez sur « Réessayer ».",
+        "err_disk_busy": "Le disque {device} est encore utilisé et ne peut pas être réécrit :\n{uses}\nFermez ce qui s'en sert, puis cliquez sur « Réessayer ».",
+        "err_command_failed": 'La commande « {command} » a échoué (code {code}).',
+        "err_command_timeout": "La commande « {command} » ne s'est pas terminée en {seconds} secondes.",
         "browser_title": 'Navigateur web',
         "browser_subtitle": "Winlux ne fournit ni n'impose aucun navigateur, dans l'esprit des règles européennes sur le choix du navigateur. Celui que vous choisissez est téléchargé sur le site officiel de son éditeur, vérifié et installé au premier démarrage (connexion Internet requise).",
         "browser_later": 'Choisir plus tard (Paramètres > Navigateurs)',
@@ -1786,7 +1808,7 @@ EXTRA_TRANSLATIONS = {
         "part_dualboot_need_uefi": "Le dual-boot nécessite un démarrage UEFI et un disque GPT avec une partition système EFI.",
         "part_dualboot_bitlocker": "BitLocker est actif sur {partition} : désactivez-le depuis Windows avant d'installer Winlux.",
         "part_dualboot_no_room": "Pas assez d'espace libre dans Windows (20 Go minimum pour Winlux, 10 Go laissés à Windows).",
-        "part_dualboot_tools": "ntfsresize est absent de cette image : le dual-boot est indisponible.",
+        "part_dualboot_tools": "Outils absents de ce support ({tools}) : le dual-boot est indisponible, rien ne sera modifié sur Windows.",
         "part_windows_keep": "Windows conservera {size}.",
         "encrypt_boot_note": "Une petite partition /boot de 1 Go reste non chiffrée : elle contient seulement le noyau et l'écran de déverrouillage.",
         "encrypt_unsupported": "Cette image Winlux ne contient pas cryptsetup : le chiffrement n'est pas disponible.",
@@ -1798,6 +1820,28 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Redimensionnement de Windows (peut prendre plusieurs minutes)...",
     },
     "en_US": {
+        "import_files_one": "1 file",
+        "import_files_many": "{count} files",
+        "err_tool_missing": "The program “{tool}”, needed by the installation, is missing from this medium. Use a key made from a newer Winlux image.",
+        "error_subtitle_kept": "Winlux could not be installed. Windows and your other partitions stay in place and start as before: fix the cause below, then try again.",
+        "part_type_full_erase_os": "Use the entire disk (erases Windows and all its files)",
+        "part_type_dualboot_recommended": "Dual-boot installation (recommended: Windows is kept)",
+        "error_subtitle_untouched": "Winlux could not be installed. Nothing has been written to the disk yet: fix the cause below, then try again.",
+        "error_subtitle_written": "Winlux could not be installed. The disk will not start until an installation succeeds: try again, or choose another disk.",
+        "step_failed": "Failed",
+        "err_disk_too_small": "The disk {disk} ({size}) is too small for Winlux: it needs at least {need}. Choose a larger disk; nothing was erased.",
+        "err_no_space_hint": "The disk is full: there is no room left to copy the system. Choose a larger disk or partition.",
+        "err_tool_details": "Technical details (message from the tool):",
+        "err_disk_io_hint": "The disk reported a read or write error: it may be damaged. Try another disk, or check its cable and health (SMART), then click \u201cTry again\u201d.",
+        "err_disk_ro_hint": "The disk is read-only (hardware protection, locked SD card or failing disk): Winlux cannot write to it.",
+        "btn_retry": 'Try again',
+        "err_disk_timeout": 'The disk {device} did not answer in time: “{command}” was still running after {seconds} seconds. The disk may be very slow, worn out or retrying damaged sectors.',
+        "err_disk_kernel": 'Latest system messages about this disk:',
+        "err_disk_failed": 'The command “{command}” failed (code {code}). Message from the tool:',
+        "err_disk_in_use_hint": 'A partition of this disk is still in use (mounted, swap or another volume). Close any file windows open on this disk, then click “Try again”.',
+        "err_disk_busy": 'The disk {device} is still in use and cannot be rewritten:\n{uses}\nClose what uses it, then click “Try again”.',
+        "err_command_failed": 'The command “{command}” failed (code {code}).',
+        "err_command_timeout": 'The command “{command}” did not finish within {seconds} seconds.',
         "browser_title": 'Web browser',
         "browser_subtitle": "Winlux neither ships nor imposes any browser, in the spirit of the European rules on browser choice. The one you choose is downloaded from its publisher's official website, checked and installed at first startup (Internet connection required).",
         "browser_later": 'Choose later (Settings > Browsers)',
@@ -1875,7 +1919,7 @@ EXTRA_TRANSLATIONS = {
         "part_dualboot_need_uefi": "Dual-boot requires UEFI boot and a GPT disk with an EFI system partition.",
         "part_dualboot_bitlocker": "BitLocker is active on {partition}: turn it off from Windows before installing Winlux.",
         "part_dualboot_no_room": "Not enough free space in Windows (20 GB minimum for Winlux, 10 GB left to Windows).",
-        "part_dualboot_tools": "ntfsresize is missing from this image: dual-boot is unavailable.",
+        "part_dualboot_tools": "Tools missing from this medium ({tools}): dual-boot is unavailable, nothing will be changed on Windows.",
         "part_windows_keep": "Windows will keep {size}.",
         "encrypt_boot_note": "A small 1 GB /boot partition stays unencrypted: it only holds the kernel and the unlock screen.",
         "encrypt_unsupported": "This Winlux image does not include cryptsetup: encryption is not available.",
@@ -1887,6 +1931,28 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Resizing Windows (may take several minutes)...",
     },
     "de_DE": {
+        "import_files_one": "1 Datei",
+        "import_files_many": "{count} Dateien",
+        "err_tool_missing": "Das für die Installation benötigte Programm „{tool}“ fehlt auf diesem Medium. Verwenden Sie einen Stick, der aus einem neueren Winlux-Image erstellt wurde.",
+        "error_subtitle_kept": "Winlux konnte nicht installiert werden. Windows und Ihre anderen Partitionen bleiben erhalten und starten wie bisher: Beheben Sie die unten genannte Ursache und versuchen Sie es erneut.",
+        "part_type_full_erase_os": "Gesamte Festplatte verwenden (löscht Windows und alle seine Dateien)",
+        "part_type_dualboot_recommended": "Dual-Boot-Installation (empfohlen: Windows bleibt erhalten)",
+        "error_subtitle_untouched": "Winlux konnte nicht installiert werden. Auf den Datenträger wurde noch nichts geschrieben: Beheben Sie die unten genannte Ursache und versuchen Sie es erneut.",
+        "error_subtitle_written": "Winlux konnte nicht installiert werden. Der Datenträger startet erst, wenn eine Installation gelingt: Versuchen Sie es erneut oder wählen Sie einen anderen Datenträger.",
+        "step_failed": "Fehlgeschlagen",
+        "err_disk_too_small": "Der Datenträger {disk} ({size}) ist zu klein für Winlux: Es werden mindestens {need} benötigt. Wählen Sie einen größeren Datenträger; es wurde nichts gelöscht.",
+        "err_no_space_hint": "Der Datenträger ist voll: Es ist kein Platz mehr, um das System zu kopieren. Wählen Sie einen größeren Datenträger oder eine größere Partition.",
+        "err_tool_details": "Technische Details (Meldung des Werkzeugs):",
+        "err_disk_io_hint": "Der Datenträger hat einen Lese- oder Schreibfehler gemeldet: Er ist vielleicht beschädigt. Versuchen Sie einen anderen Datenträger oder prüfen Sie Kabel und Zustand (SMART) und klicken Sie dann auf \u201eErneut versuchen\u201c.",
+        "err_disk_ro_hint": "Der Datenträger ist schreibgeschützt (Hardwareschutz, gesperrte SD-Karte oder defekter Datenträger): Winlux kann nicht darauf schreiben.",
+        "btn_retry": 'Erneut versuchen',
+        "err_disk_timeout": 'Der Datenträger {device} hat nicht rechtzeitig geantwortet: „{command}“ lief nach {seconds} Sekunden noch. Der Datenträger ist vielleicht sehr langsam, verschlissen oder wiederholt beschädigte Sektoren.',
+        "err_disk_kernel": 'Letzte Systemmeldungen zu diesem Datenträger:',
+        "err_disk_failed": 'Der Befehl „{command}“ ist fehlgeschlagen (Code {code}). Meldung des Werkzeugs:',
+        "err_disk_in_use_hint": 'Eine Partition dieses Datenträgers wird noch verwendet (eingehängt, Swap oder anderes Volume). Schließen Sie geöffnete Dateifenster auf diesem Datenträger und klicken Sie dann auf „Erneut versuchen“.',
+        "err_disk_busy": 'Der Datenträger {device} wird noch verwendet und kann nicht neu geschrieben werden:\n{uses}\nBeenden Sie, was ihn verwendet, und klicken Sie dann auf „Erneut versuchen“.',
+        "err_command_failed": 'Der Befehl „{command}“ ist fehlgeschlagen (Code {code}).',
+        "err_command_timeout": 'Der Befehl „{command}“ wurde nicht innerhalb von {seconds} Sekunden beendet.',
         "browser_title": "Webbrowser",
         "browser_subtitle": "Winlux liefert und erzwingt keinen Browser, im Sinne der europäischen Regeln zur Browserwahl. Der gewählte Browser wird beim ersten Start von der offiziellen Website des Herstellers heruntergeladen, geprüft und installiert (Internetverbindung erforderlich).",
         "browser_later": "Später auswählen (Einstellungen > Browser)",
@@ -1964,7 +2030,7 @@ EXTRA_TRANSLATIONS = {
         "part_dualboot_need_uefi": "Dual-Boot erfordert UEFI-Start und eine GPT-Festplatte mit EFI-Systempartition.",
         "part_dualboot_bitlocker": "BitLocker ist auf {partition} aktiv: Deaktivieren Sie es in Windows, bevor Sie Winlux installieren.",
         "part_dualboot_no_room": "Nicht genug freier Speicher in Windows (mindestens 20 GB für Winlux, 10 GB bleiben für Windows).",
-        "part_dualboot_tools": "ntfsresize fehlt in diesem Image: Dual-Boot ist nicht verfügbar.",
+        "part_dualboot_tools": "Auf diesem Medium fehlen Werkzeuge ({tools}): Dual-Boot ist nicht verfügbar, an Windows wird nichts geändert.",
         "part_windows_keep": "Windows behält {size}.",
         "encrypt_boot_note": "Eine kleine /boot-Partition (1 GB) bleibt unverschlüsselt: Sie enthält nur den Kernel und den Entsperrbildschirm.",
         "encrypt_unsupported": "Dieses Winlux-Image enthält kein cryptsetup: Verschlüsselung ist nicht verfügbar.",
@@ -1976,6 +2042,28 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Windows wird verkleinert (kann einige Minuten dauern)...",
     },
     "es_ES": {
+        "import_files_one": "1 archivo",
+        "import_files_many": "{count} archivos",
+        "err_tool_missing": "Falta en este medio el programa «{tool}», necesario para la instalación. Use una memoria creada con una imagen de Winlux más reciente.",
+        "error_subtitle_kept": "No se pudo instalar Winlux. Windows y sus demás particiones siguen en su sitio y arrancan como antes: corrija la causa indicada abajo y vuelva a intentarlo.",
+        "part_type_full_erase_os": "Usar todo el disco (borra Windows y todos sus archivos)",
+        "part_type_dualboot_recommended": "Instalación en dual-boot (recomendado: se conserva Windows)",
+        "error_subtitle_untouched": "No se pudo instalar Winlux. Todavía no se ha escrito nada en el disco: corrija la causa indicada abajo y vuelva a intentarlo.",
+        "error_subtitle_written": "No se pudo instalar Winlux. El disco no arrancará hasta que una instalación se complete: vuelva a intentarlo o elija otro disco.",
+        "step_failed": "Fallida",
+        "err_disk_too_small": "El disco {disk} ({size}) es demasiado pequeño para Winlux: se necesitan al menos {need}. Elija un disco más grande; no se ha borrado nada.",
+        "err_no_space_hint": "El disco está lleno: no queda espacio para copiar el sistema. Elija un disco o una partición más grande.",
+        "err_tool_details": "Detalles técnicos (mensaje de la herramienta):",
+        "err_disk_io_hint": "El disco ha indicado un error de lectura o escritura: puede estar dañado. Pruebe otro disco o compruebe su cable y su estado (SMART) y pulse «Reintentar».",
+        "err_disk_ro_hint": "El disco es de solo lectura (protección física, tarjeta SD bloqueada o disco averiado): Winlux no puede escribir en él.",
+        "btn_retry": 'Reintentar',
+        "err_disk_timeout": 'El disco {device} no respondió a tiempo: «{command}» seguía en curso después de {seconds} segundos. Puede que el disco sea muy lento, esté desgastado o esté reintentando sectores dañados.',
+        "err_disk_kernel": 'Últimos mensajes del sistema sobre este disco:',
+        "err_disk_failed": 'El comando «{command}» ha fallado (código {code}). Mensaje de la herramienta:',
+        "err_disk_in_use_hint": 'Una partición de este disco sigue en uso (montada, swap u otro volumen). Cierre las ventanas de archivos abiertas en este disco y pulse «Reintentar».',
+        "err_disk_busy": 'El disco {device} sigue en uso y no se puede reescribir:\n{uses}\nCierre lo que lo usa y pulse «Reintentar».',
+        "err_command_failed": 'El comando «{command}» ha fallado (código {code}).',
+        "err_command_timeout": 'El comando «{command}» no terminó en {seconds} segundos.',
         "browser_title": "Navegador web",
         "browser_subtitle": "Winlux no incluye ni impone ningún navegador, en el espíritu de las normas europeas sobre la elección del navegador. El que elija se descarga del sitio oficial de su editor, se comprueba y se instala en el primer arranque (se requiere conexión a Internet).",
         "browser_later": "Elegir más tarde (Configuración > Navegadores)",
@@ -2053,7 +2141,7 @@ EXTRA_TRANSLATIONS = {
         "part_dualboot_need_uefi": "El arranque dual requiere arranque UEFI y un disco GPT con partición de sistema EFI.",
         "part_dualboot_bitlocker": "BitLocker está activo en {partition}: desactívelo desde Windows antes de instalar Winlux.",
         "part_dualboot_no_room": "No hay suficiente espacio libre en Windows (mínimo 20 GB para Winlux, 10 GB para Windows).",
-        "part_dualboot_tools": "ntfsresize no está en esta imagen: el arranque dual no está disponible.",
+        "part_dualboot_tools": "Faltan herramientas en este medio ({tools}): el arranque dual no está disponible, no se modificará nada en Windows.",
         "part_windows_keep": "Windows conservará {size}.",
         "encrypt_boot_note": "Una pequeña partición /boot de 1 GB queda sin cifrar: solo contiene el núcleo y la pantalla de desbloqueo.",
         "encrypt_unsupported": "Esta imagen de Winlux no incluye cryptsetup: el cifrado no está disponible.",
@@ -2065,6 +2153,28 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Redimensionando Windows (puede tardar varios minutos)...",
     },
     "it_IT": {
+        "import_files_one": "1 file",
+        "import_files_many": "{count} file",
+        "err_tool_missing": "Su questo supporto manca il programma «{tool}», necessario per l'installazione. Usa una chiavetta creata da un'immagine Winlux più recente.",
+        "error_subtitle_kept": "Impossibile installare Winlux. Windows e le altre partizioni restano al loro posto e si avviano come prima: risolvi la causa indicata sotto, poi riprova.",
+        "part_type_full_erase_os": "Usa l'intero disco (cancella Windows e tutti i suoi file)",
+        "part_type_dualboot_recommended": "Installazione dual-boot (consigliata: Windows viene conservato)",
+        "error_subtitle_untouched": "Impossibile installare Winlux. Sul disco non è ancora stato scritto nulla: risolvi la causa indicata sotto, poi riprova.",
+        "error_subtitle_written": "Impossibile installare Winlux. Il disco non si avvierà finché un'installazione non sarà riuscita: riprova oppure scegli un altro disco.",
+        "step_failed": "Non riuscita",
+        "err_disk_too_small": "Il disco {disk} ({size}) è troppo piccolo per Winlux: servono almeno {need}. Scegli un disco più grande; non è stato cancellato nulla.",
+        "err_no_space_hint": "Il disco è pieno: non c'è più spazio per copiare il sistema. Scegli un disco o una partizione più grande.",
+        "err_tool_details": "Dettagli tecnici (messaggio dello strumento):",
+        "err_disk_io_hint": "Il disco ha segnalato un errore di lettura o scrittura: potrebbe essere danneggiato. Prova un altro disco o controlla il cavo e lo stato (SMART), poi fai clic su «Riprova».",
+        "err_disk_ro_hint": "Il disco è di sola lettura (protezione hardware, scheda SD bloccata o disco guasto): Winlux non può scriverci.",
+        "btn_retry": 'Riprova',
+        "err_disk_timeout": 'Il disco {device} non ha risposto in tempo: «{command}» era ancora in corso dopo {seconds} secondi. Il disco potrebbe essere molto lento, usurato o stare ritentando settori danneggiati.',
+        "err_disk_kernel": 'Ultimi messaggi di sistema su questo disco:',
+        "err_disk_failed": 'Il comando «{command}» non è riuscito (codice {code}). Messaggio dello strumento:',
+        "err_disk_in_use_hint": 'Una partizione di questo disco è ancora in uso (montata, swap o altro volume). Chiudi le finestre dei file aperte su questo disco, poi fai clic su «Riprova».',
+        "err_disk_busy": 'Il disco {device} è ancora in uso e non può essere riscritto:\n{uses}\nChiudi ciò che lo usa, poi fai clic su «Riprova».',
+        "err_command_failed": 'Il comando «{command}» non è riuscito (codice {code}).',
+        "err_command_timeout": 'Il comando «{command}» non è terminato entro {seconds} secondi.',
         "browser_title": "Browser web",
         "browser_subtitle": "Winlux non include né impone alcun browser, nello spirito delle norme europee sulla scelta del browser. Quello scelto viene scaricato dal sito ufficiale del suo editore, verificato e installato al primo avvio (connessione Internet richiesta).",
         "browser_later": "Scegli più tardi (Impostazioni > Browser)",
@@ -2142,7 +2252,7 @@ EXTRA_TRANSLATIONS = {
         "part_dualboot_need_uefi": "Il dual-boot richiede l'avvio UEFI e un disco GPT con partizione di sistema EFI.",
         "part_dualboot_bitlocker": "BitLocker è attivo su {partition}: disattivalo da Windows prima di installare Winlux.",
         "part_dualboot_no_room": "Spazio libero insufficiente in Windows (minimo 20 GB per Winlux, 10 GB lasciati a Windows).",
-        "part_dualboot_tools": "ntfsresize non è presente in questa immagine: il dual-boot non è disponibile.",
+        "part_dualboot_tools": "Su questo supporto mancano alcuni strumenti ({tools}): il dual-boot non è disponibile, Windows non verrà modificato.",
         "part_windows_keep": "Windows manterrà {size}.",
         "encrypt_boot_note": "Una piccola partizione /boot da 1 GB resta non cifrata: contiene solo il kernel e la schermata di sblocco.",
         "encrypt_unsupported": "Questa immagine di Winlux non include cryptsetup: la cifratura non è disponibile.",
@@ -2154,6 +2264,28 @@ EXTRA_TRANSLATIONS = {
         "progress_resize": "Ridimensionamento di Windows (potrebbe richiedere diversi minuti)...",
     },
     "pt_BR": {
+        "import_files_one": "1 arquivo",
+        "import_files_many": "{count} arquivos",
+        "err_tool_missing": "O programa “{tool}”, necessário para a instalação, não está nesta mídia. Use um pendrive criado a partir de uma imagem mais recente do Winlux.",
+        "error_subtitle_kept": "Não foi possível instalar o Winlux. O Windows e suas outras partições continuam no lugar e iniciam como antes: corrija a causa indicada abaixo e tente novamente.",
+        "part_type_full_erase_os": "Usar o disco inteiro (apaga o Windows e todos os seus arquivos)",
+        "part_type_dualboot_recommended": "Instalação em dual-boot (recomendado: o Windows é mantido)",
+        "error_subtitle_untouched": "Não foi possível instalar o Winlux. Nada foi gravado no disco ainda: corrija a causa indicada abaixo e tente novamente.",
+        "error_subtitle_written": "Não foi possível instalar o Winlux. O disco não vai iniciar até que uma instalação seja concluída: tente novamente ou escolha outro disco.",
+        "step_failed": "Falhou",
+        "err_disk_too_small": "O disco {disk} ({size}) é pequeno demais para o Winlux: são necessários pelo menos {need}. Escolha um disco maior; nada foi apagado.",
+        "err_no_space_hint": "O disco está cheio: não há mais espaço para copiar o sistema. Escolha um disco ou uma partição maior.",
+        "err_tool_details": "Detalhes técnicos (mensagem da ferramenta):",
+        "err_disk_io_hint": "O disco informou um erro de leitura ou gravação: ele pode estar danificado. Tente outro disco ou verifique o cabo e o estado (SMART) e clique em \u201cTentar novamente\u201d.",
+        "err_disk_ro_hint": "O disco é somente leitura (proteção física, cartão SD travado ou disco com defeito): o Winlux não consegue gravar nele.",
+        "btn_retry": 'Tentar novamente',
+        "err_disk_timeout": 'O disco {device} não respondeu a tempo: “{command}” ainda estava em execução após {seconds} segundos. O disco pode estar muito lento, desgastado ou tentando novamente setores danificados.',
+        "err_disk_kernel": 'Últimas mensagens do sistema sobre este disco:',
+        "err_disk_failed": 'O comando “{command}” falhou (código {code}). Mensagem da ferramenta:',
+        "err_disk_in_use_hint": 'Uma partição deste disco ainda está em uso (montada, swap ou outro volume). Feche as janelas de arquivos abertas neste disco e clique em “Tentar novamente”.',
+        "err_disk_busy": 'O disco {device} ainda está em uso e não pode ser regravado:\n{uses}\nFeche o que o está usando e clique em “Tentar novamente”.',
+        "err_command_failed": 'O comando “{command}” falhou (código {code}).',
+        "err_command_timeout": 'O comando “{command}” não terminou em {seconds} segundos.',
         "browser_title": "Navegador web",
         "browser_subtitle": "O Winlux não inclui nem impõe nenhum navegador, no espírito das regras europeias sobre a escolha do navegador. O que você escolher é baixado do site oficial do editor, verificado e instalado na primeira inicialização (conexão com a Internet necessária).",
         "browser_later": "Escolher depois (Configurações > Navegadores)",
@@ -2231,7 +2363,7 @@ EXTRA_TRANSLATIONS = {
         "part_dualboot_need_uefi": "O dual-boot requer inicialização UEFI e um disco GPT com partição de sistema EFI.",
         "part_dualboot_bitlocker": "O BitLocker está ativo em {partition}: desative-o no Windows antes de instalar o Winlux.",
         "part_dualboot_no_room": "Espaço livre insuficiente no Windows (mínimo de 20 GB para o Winlux, 10 GB deixados ao Windows).",
-        "part_dualboot_tools": "O ntfsresize não está nesta imagem: o dual-boot não está disponível.",
+        "part_dualboot_tools": "Faltam ferramentas nesta mídia ({tools}): o dual-boot não está disponível, nada será alterado no Windows.",
         "part_windows_keep": "O Windows manterá {size}.",
         "encrypt_boot_note": "Uma pequena partição /boot de 1 GB fica sem criptografia: ela contém apenas o kernel e a tela de desbloqueio.",
         "encrypt_unsupported": "Esta imagem do Winlux não inclui o cryptsetup: a criptografia não está disponível.",
@@ -2407,13 +2539,16 @@ def page_name(key):
 
 
 def human_size(size_bytes):
+    """A size in the installer's language: « 3,0 Go », « 3.0 GB », « 3,0 GB » (#1227)."""
     if size_bytes is None:
         return "?"
-    for unit in ("o", "Ko", "Mo", "Go", "To"):
-        if abs(size_bytes) < 1024:
-            return f"{size_bytes:.1f} {unit}"
+    lang = getattr(tr, "_lang", "fr_FR") or "fr_FR"
+    units = ("o", "Ko", "Mo", "Go", "To", "Po") if lang.startswith("fr") else ("B", "KB", "MB", "GB", "TB", "PB")
+    for unit in units:
+        if abs(size_bytes) < 1024 or unit == units[-1]:
+            text = f"{size_bytes:.1f}"
+            return f"{text if lang.startswith('en') else text.replace('.', ',')} {unit}"
         size_bytes /= 1024
-    return f"{size_bytes:.1f} Po"
 
 
 def live_medium_disk(mounts="/proc/self/mounts", sysfs="/sys"):
@@ -2618,9 +2753,172 @@ def wait_for_block(path, timeout=20):
 
 
 def reread_partitions(device):
-    subprocess.run(["partprobe", device], check=True, timeout=30)
+    run_disk_tool(["partprobe", device], device, timeout=DISK_TOOL_TIMEOUT)
     if shutil.which("udevadm"):
-        subprocess.run(["udevadm", "settle"], timeout=30)
+        subprocess.run(["udevadm", "settle", "--timeout=60"], timeout=90)
+
+
+# An old hard disk (HP ProBook 6450b, 2010) can take far longer than 30 s for
+# one parted call: each write ends with a cache flush, and a tired disk retries
+# its sectors before answering. Five minutes per call, then a clear message.
+DISK_TOOL_TIMEOUT = 300
+
+
+def command_failure_text(error):
+    """A failed command, in the installer's language, with the tool's own reason."""
+    output = error.stderr or error.output or ""
+    if isinstance(output, bytes):
+        output = output.decode("utf-8", "replace")
+    text = tr("err_command_failed", command=" ".join(map(str, error.cmd)), code=error.returncode)
+    output = output.strip()
+    if NO_SPACE.search(output):
+        text += "\n\n" + tr("err_no_space_hint")
+    return f"{text}\n\n{output[-600:]}" if output else text
+
+
+# cp, rsync and tar say so in the session's language (#1225).
+NO_SPACE = re.compile(r"No space left|Aucun espace disponible|Kein Platz|No queda espacio|"
+                      r"spazio sul dispositivo|Não há espaço", re.IGNORECASE)
+
+LIVE_ROOT = "/run/winlux/live/lower"
+DUALBOOT_TOOLS = ("ntfsresize", "sfdisk")
+
+
+def missing_tools(tools):
+    return [tool for tool in tools if not shutil.which(tool)]
+# ext4 metadata, the boot partitions, the swap file and the first updates
+# come on top of the copied system.
+INSTALL_SPACE_MARGIN = 2 * 1024**3
+_system_size = {}
+_system_size_lock = threading.Lock()
+
+
+def system_size_bytes(live_root=LIVE_ROOT):
+    """Space the live system takes once copied; 0 when it cannot be measured."""
+    with _system_size_lock:
+        if live_root not in _system_size:
+            size = 0
+            if os.path.isdir(live_root):
+                try:
+                    out = subprocess.run(["du", "-s", "-x", "-B1", live_root], capture_output=True,
+                                         text=True, timeout=300).stdout
+                    size = int(out.split()[0])
+                except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+                    size = 0
+            _system_size[live_root] = size
+        return _system_size[live_root]
+
+
+def required_disk_bytes(system_size, luks=False):
+    """Smallest disk the full-disk install fits on; 0 when the system size is unknown."""
+    if not system_size:
+        return 0
+    boot = BOOT_PART_MIB * 1024**2 if luks else 0
+    return int(system_size * 1.1) + 515 * 1024**2 + boot + INSTALL_SPACE_MARGIN
+
+
+# parted and wipefs speak the session's language: English and French wordings.
+DISK_IN_USE = re.compile(r"unable to inform the kernel|being used|in use|busy|"
+                         r"en cours d.utilisation|occupé|informer le noyau", re.IGNORECASE)
+
+
+DISK_REASONS = (
+    (DISK_IN_USE, "err_disk_in_use_hint"),
+    (re.compile(r"I/O error|Input/output|entrée/sortie|Ein-/Ausgabe|entrada/salida|ingresso/uscita",
+                re.IGNORECASE), "err_disk_io_hint"),
+    (re.compile(r"read-only|read only|lecture seule|schreibgeschützt|sólo lectura|solo lectura|"
+                r"sola lettura|somente leitura", re.IGNORECASE), "err_disk_ro_hint"),
+)
+
+
+class DiskError(RuntimeError):
+    """Partitioning failure already worded for the error page."""
+
+
+def disk_kernel_messages(device, limit=6):
+    """Last kernel lines about this disk or its ATA link (I/O errors, resets)."""
+    name = os.path.basename(os.path.realpath(device))
+    try:
+        out = subprocess.run(["dmesg"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    pattern = re.compile(rf"\b{re.escape(name)}\b|\bata\d+(\.\d+)?:|I/O error", re.IGNORECASE)
+    lines = [line.strip() for line in out.splitlines() if pattern.search(line)]
+    return "\n".join(lines[-limit:])
+
+
+def run_disk_tool(argv, device, timeout=DISK_TOOL_TIMEOUT, stdin=None):
+    """Run a partitioning tool; a timeout or a failure says what happened and why."""
+    command = " ".join(map(str, argv))
+    try:
+        return subprocess.run(argv, input=stdin, text=True, capture_output=True, check=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired:
+        message = tr("err_disk_timeout", device=device, command=command, seconds=timeout)
+        kernel = disk_kernel_messages(device)
+        if kernel:
+            message += "\n\n" + tr("err_disk_kernel") + "\n" + kernel
+        raise DiskError(message) from None
+    except subprocess.CalledProcessError as e:
+        output = ((e.stderr or "") + (e.stdout or "")).strip()
+        message = tr("err_disk_failed", command=command, code=e.returncode)
+        for pattern, hint in DISK_REASONS:
+            if pattern.search(output):
+                message += "\n\n" + tr(hint)
+                break
+        if output:
+            message += "\n\n" + tr("err_tool_details") + "\n" + output[-600:]
+        raise DiskError(message) from None
+
+
+def disk_uses(device):
+    """[(partition, use)] still holding the disk: mounts, swap, other volumes."""
+    uses = []
+    try:
+        out = subprocess.check_output(["lsblk", "-lnpJ", "-o", "PATH,MOUNTPOINTS,MAJ:MIN", device],
+                                      text=True, timeout=10)
+        nodes = json.loads(out).get("blockdevices", [])
+    except (OSError, subprocess.SubprocessError, ValueError):
+        nodes = []
+    paths = {node.get("path") for node in nodes}
+    for node in nodes:
+        for mount in node.get("mountpoints") or []:
+            if mount:
+                uses.append((node["path"], mount))
+        holders = f"/sys/dev/block/{node.get('maj:min')}/holders"
+        if os.path.isdir(holders):
+            for holder in sorted(os.listdir(holders)):
+                uses.append((node["path"], f"/dev/{holder}"))
+    try:
+        with open("/proc/swaps") as f:
+            for line in f.readlines()[1:]:
+                name = line.split()[0] if line.split() else ""
+                if name in paths:
+                    uses.append((name, "swap"))
+    except OSError:
+        pass
+    return uses
+
+
+def release_disk(device):
+    """Unmount and swapoff every partition of the disk before it is rewritten.
+
+    The live session may hold a partition: the Windows import mount, a file
+    manager, a swap partition picked up by « swapon -a ». parted then cannot
+    tell the kernel about the new table and stops with code 1."""
+    for path, use in disk_uses(device):
+        if use == "swap":
+            subprocess.run(["swapoff", path], capture_output=True, timeout=120)
+        elif use.startswith("/") and not use.startswith("/dev/"):
+            result = subprocess.run(["umount", use], capture_output=True, timeout=120)
+            if result.returncode != 0:
+                subprocess.run(["umount", "-l", use], capture_output=True, timeout=60)
+    if shutil.which("udevadm"):
+        subprocess.run(["udevadm", "settle", "--timeout=60"], timeout=90)
+    left = disk_uses(device)
+    if left:
+        raise DiskError(tr("err_disk_busy", device=device,
+                           uses="\n".join(f"{path} : {use}" for path, use in left)))
 
 
 def blkid_value(path, tag):
@@ -3425,6 +3723,8 @@ class InstallerApp(Gtk.Application):
         self.detected_os = {}
         self.dualboot_alloc_mb = 0
         self.dualboot_target = None
+        self.type_chosen = False  # the user picked the install type
+        self.type_auto = False
         self.luks_supported = False
         self.detect_done = False
         self.install_thread = None
@@ -3715,6 +4015,7 @@ class InstallerApp(Gtk.Application):
             self.disk_partitions[disk["path"]] = parts
             self.detected_os[disk["path"]] = detect_existing_os(parts)
         self.luks_supported = self.detect_luks_support()
+        self.system_size = system_size_bytes()
         self.detect_done = True
         GLib.idle_add(self.refresh_partition_page)
         GLib.idle_add(self.apply_answer_disk)
@@ -3844,7 +4145,7 @@ class InstallerApp(Gtk.Application):
         elif key == "disk":
             itype = self.config["install_type"]
             ok = self.config["disk"] is not None and (
-                itype == "full"
+                (itype == "full" and not self.disk_too_small_text(self.config["disk"]))
                 or (itype == "dualboot" and self.dualboot_target is not None)
                 or (itype == "manual" and self.manual_ready()))
         elif key == "import":
@@ -3957,6 +4258,10 @@ class InstallerApp(Gtk.Application):
         tr._lang = self.config["language"]
         # Modules du benchmark, des profils et du transfert : même langue que l'installateur.
         os.environ["WINLUX_LANG"] = tr._lang[:2]
+        # Disk tools (parted, wipefs, mkfs…) answer in the chosen language when
+        # their catalog is on the medium, English otherwise; our own sentence
+        # that explains the failure is always in the chosen language.
+        os.environ["LANGUAGE"] = f"{tr._lang}:{tr._lang[:2]}"
         steps = tr("steps")
         for i, lbl in enumerate(self.step_labels):
             if i < len(steps):
@@ -4537,6 +4842,8 @@ class InstallerApp(Gtk.Application):
         self.dualboot_scale.set_value_pos(Gtk.PositionType.RIGHT)
         self.dualboot_scale.connect("format-value", self._format_scale_mb)
         self.dualboot_scale.connect("value-changed", self._on_dualboot_scale)
+        # The wheel scrolls the page; the size changes only by drag or keyboard (#1231).
+        self.dualboot_scale.connect("scroll-event", self._scroll_page_not_scale)
         self.dualboot_slider_box.pack_start(self.dualboot_scale, False, False, 0)
         self.dualboot_keep_label = Gtk.Label(label="", xalign=0)
         self.dualboot_keep_label.get_style_context().add_class("card-detail")
@@ -4578,6 +4885,11 @@ class InstallerApp(Gtk.Application):
 
     def _format_scale_mb(self, scale, value):
         return human_size(value * MIB)
+
+    @staticmethod
+    def _scroll_page_not_scale(scale, _event):
+        scale.stop_emission_by_name("scroll-event")
+        return False
 
     def _on_dualboot_scale(self, scale):
         self.dualboot_alloc_mb = int(scale.get_value())
@@ -4641,8 +4953,10 @@ class InstallerApp(Gtk.Application):
             reason = tr("part_dualboot_need_uefi")
         elif win["bitlocker"]:
             reason = tr("part_dualboot_bitlocker", partition=win["partition"])
-        elif not shutil.which("ntfsresize"):
-            reason = tr("part_dualboot_tools")
+        elif missing_tools(DUALBOOT_TOOLS):
+            # ntfsresize shrinks Windows, sfdisk shrinks its partition: without
+            # both, nothing is touched (#1229).
+            reason = tr("part_dualboot_tools", tools=", ".join(missing_tools(DUALBOOT_TOOLS)))
         else:
             boot_mib = BOOT_PART_MIB if self.config["luks_enabled"] else 0
             free = win["size"] - (win["min_size"] or win["size"]) - WINDOWS_MARGIN
@@ -4661,6 +4975,15 @@ class InstallerApp(Gtk.Application):
         self.type_dualboot_rb.set_sensitive(self.dualboot_target is not None)
         if self.dualboot_target is None and self.config["install_type"] == "dualboot":
             self.type_full_rb.set_active(True)
+        # With Windows on the disk, keeping it is the default and erasing it
+        # says so (#1230); the user's own choice of type is left alone.
+        self.type_full_rb.set_label(tr("part_type_full_erase_os") if win else tr("part_type_full"))
+        self.type_dualboot_rb.set_label(tr("part_type_dualboot_recommended") if self.dualboot_target
+                                        else tr("part_type_dualboot"))
+        if self.dualboot_target is not None and not self.type_chosen:
+            self.type_auto = True
+            self.type_dualboot_rb.set_active(True)
+            self.type_auto = False
 
         if self.config["install_type"] == "manual":
             self.manual_editor.set_disk(disk)
@@ -4688,9 +5011,17 @@ class InstallerApp(Gtk.Application):
                                   self.config["luks_enabled"], dualboot)
         self.partition_bar_after.set_data(disk["size"], segments)
         if itype == "full":
-            self.part_erase_warn.set_text(tr("part_erase_warn"))
+            self.part_erase_warn.set_text(self.disk_too_small_text(disk) or tr("part_erase_warn"))
         else:
             self.part_erase_warn.set_text("")
+
+    def disk_too_small_text(self, disk):
+        """Why the whole disk cannot hold Winlux, or None when it fits (#1225)."""
+        need = required_disk_bytes(getattr(self, "system_size", 0), self.config["luks_enabled"])
+        if need and disk["size"] < need:
+            return tr("err_disk_too_small", disk=disk["path"], size=human_size(disk["size"]),
+                      need=human_size(need))
+        return None
 
     @staticmethod
     def _reveal(box, visible):
@@ -4705,6 +5036,8 @@ class InstallerApp(Gtk.Application):
     def on_type_toggle(self, btn, install_type):
         if not btn.get_active():
             return
+        if not self.type_auto:
+            self.type_chosen = True
         self.config["install_type"] = install_type
         self._reveal(self.dualboot_slider_box, install_type == "dualboot")
         if install_type == "dualboot":
@@ -4837,7 +5170,9 @@ class InstallerApp(Gtk.Application):
             f = data["folders"].get(key)
             if f:
                 count = f"{f['count']}{'+' if f['partial'] else ''}"
-                entries.append((key, tr(f"import_{key}", count=count, size=human_size(f["size"])), not on_target))
+                entries.append((key, tr(f"import_{key}", count=count, size=human_size(f["size"]),
+                                      files=tr("import_files_one" if count == 1 else "import_files_many",
+                                               count=count)), not on_target))
         if not entries:
             lbl = Gtk.Label(label=tr("import_none"), xalign=0)
             lbl.get_style_context().add_class("card-detail")
@@ -5627,6 +5962,14 @@ class InstallerApp(Gtk.Application):
         reboot_btn.connect("clicked", self.on_reboot)
         self.done_reboot_btn = reboot_btn
         btn_box.pack_start(reboot_btn, False, False, 0)
+        # Shown only after a failure: back to the summary, from where
+        # « Installer » starts again from scratch (nothing kept from the try).
+        retry_btn = Gtk.Button(label=tr("btn_retry"))
+        retry_btn.get_style_context().add_class("btn-primary")
+        retry_btn.connect("clicked", self.on_retry_install)
+        retry_btn.set_no_show_all(True)
+        self.done_retry_btn = retry_btn
+        btn_box.pack_start(retry_btn, False, False, 0)
         close_btn = Gtk.Button(label=tr("btn_close"))
         close_btn.get_style_context().add_class("btn-secondary")
         close_btn.connect("clicked", lambda _: self.quit())
@@ -5638,6 +5981,22 @@ class InstallerApp(Gtk.Application):
         notice.set_margin_top(24)
         box.pack_start(notice, False, False, 0)
         self.pages.add_named(box, page_name("done"))
+
+    def on_retry_install(self, _btn):
+        """Error page → summary: the install starts over once « Installer » is pressed."""
+        self.done_icon.set_text("✓")
+        style = self.done_icon.get_style_context()
+        style.remove_class("error-icon")
+        style.add_class("success-icon")
+        self.done_title.set_text(tr("done_title"))
+        self.done_sub.set_text(tr("done_subtitle"))
+        self.done_retry_btn.hide()
+        self.done_reboot_btn.set_no_show_all(False)
+        self.done_reboot_btn.show()
+        steps = tr("steps")
+        self.step_labels[-1].set_text(f"  {len(self.step_labels)}. {steps[len(self.step_labels) - 1]}")
+        self.current_step = step_index("summary")
+        self.update_step()
 
     def on_reboot(self, _btn):
         try:
@@ -5759,6 +6118,7 @@ class InstallerApp(Gtk.Application):
         self.install_thread.start()
 
     def run_installation(self):
+        self.disk_written = False
         disk = self.config["disk"]
         if not disk:
             self.install_error(tr("err_no_disk"))
@@ -5802,7 +6162,14 @@ class InstallerApp(Gtk.Application):
                 self.copy_live_boot_files(work)
             if self.config["luks_enabled"] and not initramfs_supports_luks(f"{work}/initramfs.gz"):
                 raise RuntimeError(tr("error_luks_initramfs"))
+            if self.config["install_type"] == "full" and not (iso_path and os.path.isfile(iso_path)):
+                # The answer file skips the disk page: check here, before erasing anything.
+                self.system_size = system_size_bytes(live_root)
+                too_small = self.disk_too_small_text(disk)
+                if too_small:
+                    raise DiskError(too_small)
             self.set_progress(0.05, tr("progress_partitioning"))
+            self.disk_written = True
             layout = self.prepare_disk(device)
             self.set_progress(0.12, tr("progress_formatting"))
             self.format_layout(layout)
@@ -5812,7 +6179,9 @@ class InstallerApp(Gtk.Application):
                 split_root = self.copy_from_iso(iso_path, work)
             else:
                 self.set_progress(0.20, tr("progress_copying"))
-                subprocess.run(["cp", "-a", f"{live_root}/.", f"{target}/"], check=True, timeout=1800)
+                # stderr kept so the error page can say why the copy stopped (#1225).
+                subprocess.run(["cp", "-a", f"{live_root}/.", f"{target}/"], check=True, timeout=1800,
+                               stderr=subprocess.PIPE, text=True, errors="replace")
                 split_root = True
             self.set_progress(0.70, tr("progress_kernel"))
             os.makedirs(f"{target}/boot", exist_ok=True)
@@ -5836,7 +6205,17 @@ class InstallerApp(Gtk.Application):
             self.finalize_target()
         except subprocess.CalledProcessError as e:
             self.release_target()
-            self.install_error(f"{tr('error_title')} : {' '.join(map(str, e.cmd[:2]))} ({e.returncode})")
+            self.install_error(command_failure_text(e))
+            return
+        except subprocess.TimeoutExpired as e:
+            self.release_target()
+            self.install_error(tr("err_command_timeout", command=" ".join(map(str, e.cmd)),
+                                  seconds=int(e.timeout or 0)))
+            return
+        except FileNotFoundError as e:
+            # A program the installer runs is not on this medium (#1229).
+            self.release_target()
+            self.install_error(tr("err_tool_missing", tool=os.path.basename(str(e.filename or "?"))))
             return
         except Exception as e:
             self.release_target()
@@ -5903,6 +6282,7 @@ class InstallerApp(Gtk.Application):
         if plan is None or plan.device != device or plan.validate():
             raise RuntimeError(tr("err_manual_plan"))
         self.set_progress(0.06, tr("progress_manual_apply"))
+        release_disk(device)
         winlux_partitioner.run_steps(plan.build_steps(), log=lambda cmd: self.set_progress(0.07, cmd))
         if not winlux_partitioner.wait_for_partitions(plan):
             raise RuntimeError(tr("err_partitions_missing"))
@@ -5918,21 +6298,19 @@ class InstallerApp(Gtk.Application):
                 "plan": plan}
 
     def partition_full_disk(self, device, luks):
-        subprocess.run(["wipefs", "-a", device], check=True, timeout=60)
-        cmds = [
-            ["parted", "-s", device, "--", "mklabel", "gpt"],
-            ["parted", "-s", device, "--", "mkpart", "BIOS", "1MiB", "3MiB", "set", "1", "bios_grub", "on"],
-            ["parted", "-s", device, "--", "mkpart", "ESP", "fat32", "3MiB", "515MiB", "set", "2", "esp", "on"],
-        ]
+        release_disk(device)
+        run_disk_tool(["wipefs", "-a", device], device)
+        # One parted call writes the whole table: a single flush and a single
+        # kernel update, instead of four, each of which an old disk made slow.
+        script = ["mklabel", "gpt",
+                  "mkpart", "BIOS", "1MiB", "3MiB", "set", "1", "bios_grub", "on",
+                  "mkpart", "ESP", "fat32", "3MiB", "515MiB", "set", "2", "esp", "on"]
         if luks:
-            cmds.append(["parted", "-s", device, "--", "mkpart", "WINLUX_BOOT", "ext4",
-                         "515MiB", f"{515 + BOOT_PART_MIB}MiB"])
-            cmds.append(["parted", "-s", device, "--", "mkpart", "WINLUX_ROOT",
-                         f"{515 + BOOT_PART_MIB}MiB", "100%"])
+            script += ["mkpart", "WINLUX_BOOT", "ext4", "515MiB", f"{515 + BOOT_PART_MIB}MiB",
+                       "mkpart", "WINLUX_ROOT", f"{515 + BOOT_PART_MIB}MiB", "100%"]
         else:
-            cmds.append(["parted", "-s", device, "--", "mkpart", "WINLUX_ROOT", "ext4", "515MiB", "100%"])
-        for cmd in cmds:
-            subprocess.run(cmd, check=True, timeout=30)
+            script += ["mkpart", "WINLUX_ROOT", "ext4", "515MiB", "100%"]
+        run_disk_tool(["parted", "-s", device, "--", *script], device)
         reread_partitions(device)
         esp = wait_for_block(partition_path(device, 2))
         if luks:
@@ -5956,6 +6334,7 @@ class InstallerApp(Gtk.Application):
         if win["min_size"] is None or new_size < win["min_size"] + WINDOWS_MARGIN:
             raise RuntimeError(tr("part_dualboot_no_room"))
         self.set_progress(0.06, tr("progress_resize"))
+        release_disk(device)
         check = subprocess.run(["ntfsresize", "--no-action", "--size", str(new_size), win["partition"]],
                                capture_output=True, text=True, timeout=600)
         if check.returncode != 0:
@@ -5976,11 +6355,11 @@ class InstallerApp(Gtk.Application):
         boot = None
         if luks:
             boot_end = start + BOOT_PART_MIB * MIB
-            subprocess.run(["parted", "-s", device, "--", "unit", "B", "mkpart", "WINLUX_BOOT", "ext4",
-                            f"{start}B", f"{boot_end - 1}B"], check=True, timeout=30)
+            run_disk_tool(["parted", "-s", device, "--", "unit", "B", "mkpart", "WINLUX_BOOT", "ext4",
+                           f"{start}B", f"{boot_end - 1}B"], device)
             start = boot_end
-        subprocess.run(["parted", "-s", device, "--", "unit", "B", "mkpart", "WINLUX_ROOT", "ext4",
-                        f"{start}B", f"{region_end - 1}B"], check=True, timeout=30)
+        run_disk_tool(["parted", "-s", device, "--", "unit", "B", "mkpart", "WINLUX_ROOT", "ext4",
+                       f"{start}B", f"{region_end - 1}B"], device)
         reread_partitions(device)
         created = sorted(set(disk_partitions_sysfs(device)) - before,
                          key=lambda n: disk_partitions_sysfs(device)[n]["start"])
@@ -6234,15 +6613,20 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
                 efi_args = ["--removable", "--no-nvram"]
             else:
                 # Shared with Windows: own directory and firmware entry, never EFI/BOOT.
-                efi_args = ["--bootloader-id=winlux"]
-                if not efi_variables_writable():
-                    # Services UEFI indisponibles (ancien efi=noruntime, #2747) : pas de variables,
-                    # donc pas d'entrée de démarrage (docs/SECURE-BOOT.md).
-                    efi_args.append("--no-nvram")
+                # grub-install would name the entry "GRUB": ours is "Winlux" (#1233),
+                # created below by efi_boot_entry (which skips it without UEFI
+                # variables, #2747, docs/SECURE-BOOT.md).
+                efi_args = ["--bootloader-id=winlux", "--no-nvram"]
             for efi_target in efi_grub_targets(layout["own_esp"]):
                 subprocess.run(["grub-install", f"--target={efi_target}", f"--efi-directory={efi_dir}",
                                 f"--boot-directory={target}/boot", "--recheck", *efi_args],
                                check=True, timeout=120)
+            if not layout["own_esp"]:
+                shared_loader = ("\\EFI\\winlux\\grubia32.efi" if efi_target == "i386-efi"
+                                 else "\\EFI\\winlux\\grubx64.efi")
+                if not efi_boot_entry(layout["esp"], shared_loader):
+                    print("Entrée UEFI « Winlux » non créée : choisir Winlux dans le menu du micrologiciel",
+                          file=sys.stderr)
             # The Secure Boot chain goes to EFI/BOOT, which belongs to Windows on a shared ESP.
             if layout["own_esp"] and SECUREBOOT_SH and os.path.exists("/usr/lib/shim/shimx64.efi.signed"):
                 subprocess.run(["sh", SECUREBOOT_SH, "install-esp", efi_dir, search_uuid], check=True, timeout=60)
@@ -6854,10 +7238,20 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
             style.add_class("error-icon")
             self.done_reboot_btn.set_no_show_all(True)
             self.done_reboot_btn.hide()
+            self.done_retry_btn.show()
             self.done_title.set_text(tr("error_title"))
-            self.done_sub.set_text(f"{tr('error_subtitle')}\n\n{message}")
+            # What the page says matches what happened and its Retry button (#1226).
+            if not getattr(self, "disk_written", False):
+                lead = tr("error_subtitle_untouched")
+            elif self.config.get("install_type") in ("dualboot", "manual"):
+                # Windows and the other partitions keep their own boot entry.
+                lead = tr("error_subtitle_kept")
+            else:
+                lead = tr("error_subtitle_written")
+            self.done_sub.set_text(f"{lead}\n\n{message}")
             self.current_step = step_index("done")
             self.update_step()
+            self.step_labels[-1].set_text(f"  {len(self.step_labels)}. {tr('step_failed')}")
         GLib.idle_add(do)
 
 
