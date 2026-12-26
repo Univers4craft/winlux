@@ -241,7 +241,17 @@ def same_files(pid, tid):
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
     result = libc.syscall(SYS_KCMP, pid, tid, KCMP_FILES, 0, 0)
-    return None if result < 0 else result == 0
+    if result < 0:
+        global KCMP_TOLD
+        if not KCMP_TOLD:
+            KCMP_TOLD = True
+            print(f"winlux-seat : kcmp indisponible ({os.strerror(ctypes.get_errno())}) : "
+                  "descripteurs des fils tenus pour à part", file=sys.stderr)
+        return None
+    return result == 0
+
+
+KCMP_TOLD = False
 
 
 def holders(paths, only=None):
@@ -293,18 +303,16 @@ def holders(paths, only=None):
             hits = scan(task / "fd")
             if not hits:
                 continue
-            shared = same_files(pid, tid)
-            if shared:
+            # Sans réponse de kcmp, fermé par défaut : les descripteurs du fil
+            # sont signalés même s'ils ressemblent à ceux du processus (même
+            # numéro, même appareil), et le programme sera arrêté.
+            if same_files(pid, tid):
                 continue  # même table que le processus, déjà vue
             try:
                 task_uid = proc_uids(task)  # un fil peut changer ses propres uid
             except (OSError, StopIteration, ValueError):
                 task_uid = uid
             for fd, target in hits:
-                # Sans kcmp, un descripteur déjà vu dans la table du processus
-                # est tenu pour le même (comportement d'avant).
-                if shared is None and (fd, target) in main:
-                    continue
                 found.append((pid, uid | task_uid, (tid, fd), target))
     return found
 
@@ -692,12 +700,32 @@ def node_ids(paths):
     return ids
 
 
-def mapped_node(pid, ids):
-    """Premier appareil du siège projeté par ce processus, ou None."""
+def process_maps(pid):
+    """Projections du processus. Fil principal sorti (zombie), sa table
+    est vide : celle d'un fil encore vivant, qui partage la mémoire (#1453)."""
     try:
         maps = Path(ROOT + f"/proc/{pid}/maps").read_text()
     except OSError:
-        return None
+        maps = ""
+    if maps:
+        return maps
+    try:
+        tasks = sorted(t for t in Path(ROOT + f"/proc/{pid}/task").iterdir() if t.name.isdigit())
+    except OSError:
+        return ""
+    for task in tasks:
+        try:
+            maps = (task / "maps").read_text()
+        except OSError:
+            continue
+        if maps:
+            return maps
+    return ""
+
+
+def mapped_node(pid, ids):
+    """Premier appareil du siège projeté par ce processus, ou None."""
+    maps = process_maps(pid)
     for line in maps.splitlines():
         parts = line.split(None, 5)
         if len(parts) < 5:
@@ -714,11 +742,22 @@ def mapped_node(pid, ids):
 
 
 def uids_of(pid):
+    """uid du processus et de chacun de ses fils (un fil peut changer ses
+    propres uid, #1453)."""
     try:
-        status = Path(ROOT + f"/proc/{pid}/status").read_text()
-        return {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
+        uids = proc_uids(Path(ROOT + f"/proc/{pid}"))
     except (OSError, StopIteration, ValueError):
         return None
+    try:
+        tasks = list(Path(ROOT + f"/proc/{pid}/task").iterdir())
+    except OSError:
+        tasks = []
+    for task in tasks:
+        try:
+            uids |= proc_uids(task)
+        except (OSError, StopIteration, ValueError):
+            continue
+    return uids
 
 
 def mappers(paths, keep_uid):

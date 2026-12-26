@@ -32,12 +32,17 @@ time.sleep(60)
 """
 with tempfile.NamedTemporaryFile() as handle:
     target = os.path.realpath(handle.name)
-    for mode in ("unshare", "zombie"):
+    for mode in ("shared", "unshare", "zombie"):
         child = subprocess.Popen([sys.executable, "-c", CHILD, target, mode], stdout=subprocess.PIPE, text=True)
         try:
             assert child.stdout.readline().strip() == "prêt"
             time.sleep(0.3)
             hits = [h for h in seat["holders"]([target]) if h[0] == child.pid]
+            if mode == "shared":
+                # Fil qui partage la table du processus : kcmp le dit, il n'est
+                # vu qu'une fois, dans la table du processus (révocable).
+                assert [type(h[2]) for h in hits] == [int], (mode, hits)
+                continue
             assert len(hits) == 1 and isinstance(hits[0][2], tuple), (mode, hits)
             pid, _uids, fd, path = hits[0]
             assert os.readlink(seat["fd_link"](pid, fd)) == target
@@ -47,4 +52,5 @@ with tempfile.NamedTemporaryFile() as handle:
         finally:
             if child.poll() is None:
                 child.kill()
+                child.wait(timeout=10)
 print("test-input-seat-threads : ok")
