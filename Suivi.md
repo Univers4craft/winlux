@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Recovery menu shown and typed on the screen (tty1): with `console=ttyS0` last, it ran on the serial port only and PCs with a COM port (and VMs) showed just the kernel log (restoration bench, #1391).
 - [x] Mouse: a window that appears under a still pointer gets WM_MOUSEMOVE with the pointer position (X11 EnterNotify); OpenTTD 15.3 no longer ignores its first clicks. Test: scripts/test-souris-apparition.sh (souris_apparition.exe under Xvfb).
 - [x] Installer: ticking automatic login greys out, empties and skips the password fields; Next requires matching passwords otherwise; with automatic login the account is a standard one without password and an administrator (root) password is required (Forgejo #1200)
+- [x] Bienvenue : l'étape « Vos premiers logiciels » met d'abord à jour les listes apt d'un système neuf, elle n'est plus vide en ligne (Forgejo #1034, vu en VM neuve le 22/12).
 - [x] Modal dialogs without a display wait up to 5 s for the thread's timers before being cancelled (#1436).
 - [x] Update: systems installed with XFCE (v0.2.22) can update again; winlux-desktop keeps XFCE out of APT with a pin (priority -1) instead of a Conflicts that dpkg refused, and the XFCE programs left after that update are purged in the background at boot (#1443, #1445).
 - [x] Notepad and the other shell apps act on Enter once: the WM_CHAR 13 that follows the VK_RETURN key-down no longer adds a second line break or a second submit (#1437).
