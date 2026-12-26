@@ -58,6 +58,7 @@ CompareStringOrdinal
 CompareStringW
 ConnectNamedPipe
 ContinueDebugEvent
+ConvertDefaultLocale
 ConvertFiberToThread
 ConvertThreadToFiber
 ConvertThreadToFiberEx
@@ -475,6 +476,7 @@ GetSystemTimeAdjustment
 GetSystemTimeAsFileTime
 GetSystemTimePreciseAsFileTime
 GetSystemTimes
+GetSystemWindowsDirectoryA
 GetSystemWindowsDirectoryW
 GetSystemWow64DirectoryA
 GetSystemWow64DirectoryW
