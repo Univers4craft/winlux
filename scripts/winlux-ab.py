@@ -243,6 +243,14 @@ def prepare(package, version, kernel=None, new_initramfs=None, release=""):
     if state.get("state") == "trial":
         raise RuntimeError("La version précédente est encore à l’essai : redémarrez et attendez sa validation.")
     current_version = (ROOT / "usr/share/winlux/version").read_text().strip() if (ROOT / "usr/share/winlux/version").is_file() else ""
+    # Jamais une version plus ancienne (#1260) : le retour en arrière passe
+    # par la réserve (rollback), pas par une préparation.
+    offered = subprocess.run(["dpkg-deb", "-f", str(package), "Version"], capture_output=True, text=True).stdout.strip()
+    if current_version and offered and subprocess.run(
+            ["dpkg", "--compare-versions", offered, "gt", current_version.removeprefix("v")],
+            stderr=subprocess.DEVNULL).returncode != 0:
+        raise RuntimeError(f"Le paquet {offered} n’est pas plus récent que la version installée "
+                           f"{current_version} : préparation refusée. Rien n’a été modifié.")
     # L'ancienne réserve laisse la place : on ne garde qu'une version précédente.
     DIR.mkdir(mode=0o700, exist_ok=True)
     os.chmod(DIR, 0o700)

@@ -308,6 +308,22 @@ def save_notes(work, data):
     for old in sorted(NOTES.glob("*.md"), key=lambda path: path.stat().st_mtime)[:-NOTES_KEEP]:
         old.unlink(missing_ok=True)
 
+def bare(version):
+    return version.strip().removeprefix("v")
+
+def newer(candidate, installed=None):
+    """Vrai si `candidate` est strictement plus récente que la version
+    installée (#1260). Une version publiée plus ancienne (release GitHub
+    antérieure à l'ISO installée, ou vieux manifeste signé rejoué) n'est
+    jamais une mise à jour : le retour en arrière passe par --rollback."""
+    installed = installed_version() if installed is None else installed
+    if not bare(installed): return True
+    try:
+        return subprocess.run(["dpkg", "--compare-versions", bare(candidate), "gt", bare(installed)],
+                              stderr=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        return False
+
 def state():
     """État lisible par la page Mises à jour : une clé=valeur par ligne."""
     installed = read("/usr/share/winlux/version")
@@ -316,7 +332,7 @@ def state():
     if cached:
         try:
             data = manifest(cached)
-            if data["version"] != installed:
+            if newer(data["version"], installed):
                 values.update(available=data["version"], download_bytes=data["download_bytes"],
                               unpacked_kib=data["unpacked_kib"])
                 if (NOTES / f"{data['version']}.md").is_file(): values["notes"] = data["version"]
@@ -515,7 +531,7 @@ def listing():
     cached = read(STATE / "available-manifest")
     if cached:
         data = manifest(cached)
-        if data["version"] == read("/usr/share/winlux/version"):
+        if not newer(data["version"], read("/usr/share/winlux/version")):
             # À jour : ni taille ni composants, qui laissaient croire à une
             # mise à jour en attente (« Taille à télécharger : 463 Mo »).
             print("Winlux est à jour.")
@@ -1064,13 +1080,16 @@ def main():
                     data, _ = release_metadata(work)
                     shutil.copy2(work / "manifest", STATE / "available-manifest")
                     public_write(LAST_CHECK, str(int(time.time())) + "\n")
-                    if data["version"] != read("/usr/share/winlux/version"):
+                    if not newer(data["version"]) and bare(data["version"]) != bare(installed_version()):
+                        print(f"Version publiée {data['version']} plus ancienne que la version installée "
+                              f"{installed_version()} : ignorée (#1260).", file=sys.stderr)
+                    if newer(data["version"]):
                         save_notes(work, data)
                         published = fields(read(NOTICE))
                         if (published.get("kind"), published.get("version")) != ("available", data["version"]):
                             notice("available", data["version"])
                     listing()
-                    if args == ["--check"] or data["version"] == read("/usr/share/winlux/version"):
+                    if args == ["--check"] or not newer(data["version"]):
                         phase("idle", 100, "Recherche terminée")
                         return 0
                     if automatic and skipped_automatically(data["version"]):
