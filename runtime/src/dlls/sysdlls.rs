@@ -7,6 +7,9 @@
 //!   mêmes droits que `AccessCheck` (#1392) ;
 //! - avicap32 : Video for Windows de ffmpeg et panda3d ; les pilotes sont les
 //!   caméras V4L2 présentes, la capture elle-même reste à brancher (#1391) ;
+//! - avifil32 : fichiers AVI de Video for Windows, importés par les vieux
+//!   ffmpeg (avformat-54 de Hedgewars, #563) ; aucun gestionnaire de
+//!   fichier : l'ouverture échoue avec AVIERR_UNSUPPORTED ;
 //! - credui : analyse des noms et invite en console (win32cred, #1393) ;
 //! - evr : échantillon vidéo du greffon multimédia de Qt ;
 //! - ktmw32, sfc, loadperf, rasapi32, ntdsapi, query : modules de pywin32
@@ -657,6 +660,102 @@ pub fn authz_exports() -> crate::dlls::Exports {
     }
 }
 
+// --------------------------------------------------------------------------
+// avifil32
+// --------------------------------------------------------------------------
+
+/// MAKE_AVIERR(101), (108) et (115) de vfw.h : SEVERITY_ERROR,
+/// FACILITY_ITF, 0x4000 + code.
+const AVIERR_UNSUPPORTED: i32 = 0x8004_4065_u32 as i32;
+const AVIERR_BADHANDLE: i32 = 0x8004_406C_u32 as i32;
+const AVIERR_NODATA: i32 = 0x8004_4073_u32 as i32;
+
+pub extern "win64" fn avi_file_init() {}
+pub extern "win64" fn avi_file_exit() {}
+
+/// AVIFileOpenA/W(ppfile, szFile, uMode, lpHandler) : pas de gestionnaire.
+pub unsafe extern "win64" fn avi_file_open(
+    out: *mut usize,
+    _file: usize,
+    _mode: u32,
+    _handler: usize,
+) -> i32 {
+    if !out.is_null() {
+        *out = 0;
+    }
+    AVIERR_UNSUPPORTED
+}
+
+/// AVIFileGetStream(pfile, ppavi, fccType, lParam).
+pub unsafe extern "win64" fn avi_file_get_stream(
+    _file: usize,
+    out: *mut usize,
+    _kind: u32,
+    _param: i32,
+) -> i32 {
+    if !out.is_null() {
+        *out = 0;
+    }
+    AVIERR_NODATA
+}
+
+/// AVIFileInfoA/W, AVIStreamInfoA/W(objet, info, taille).
+pub extern "win64" fn avi_info(_obj: usize, _info: usize, _size: i32) -> i32 {
+    AVIERR_BADHANDLE
+}
+
+/// AVIStreamRead(pavi, lStart, lSamples, lpBuffer, cbBuffer, plBytes, plSamples).
+pub unsafe extern "win64" fn avi_stream_read(
+    _stream: usize,
+    _start: i32,
+    _samples: i32,
+    _buffer: usize,
+    _size: i32,
+    bytes: *mut i32,
+    samples: *mut i32,
+) -> i32 {
+    if !bytes.is_null() {
+        *bytes = 0;
+    }
+    if !samples.is_null() {
+        *samples = 0;
+    }
+    AVIERR_BADHANDLE
+}
+
+/// AVIStreamReadFormat(pavi, lPos, lpFormat, lpcbFormat).
+pub extern "win64" fn avi_stream_read_format(
+    _stream: usize,
+    _pos: i32,
+    _format: usize,
+    _size: usize,
+) -> i32 {
+    AVIERR_BADHANDLE
+}
+
+/// AVIFileRelease, AVIStreamRelease : aucun objet n'existe.
+pub extern "win64" fn avi_release(_obj: usize) -> u32 {
+    0
+}
+
+pub fn avifil32_exports() -> crate::dlls::Exports {
+    crate::exports! {
+        "AVIFileInit" => fn avi_file_init,
+        "AVIFileExit" => fn avi_file_exit,
+        "AVIFileOpenA" => fn avi_file_open,
+        "AVIFileOpenW" => fn avi_file_open,
+        "AVIFileGetStream" => fn avi_file_get_stream,
+        "AVIFileInfoA" => fn avi_info,
+        "AVIFileInfoW" => fn avi_info,
+        "AVIStreamInfoA" => fn avi_info,
+        "AVIStreamInfoW" => fn avi_info,
+        "AVIStreamRead" => fn avi_stream_read,
+        "AVIStreamReadFormat" => fn avi_stream_read_format,
+        "AVIFileRelease" => fn avi_release,
+        "AVIStreamRelease" => fn avi_release,
+    }
+}
+
 pub fn avicap32_exports() -> crate::dlls::Exports {
     crate::exports! {
         "capGetDriverDescriptionA" => fn cap_get_driver_description_a,
@@ -859,6 +958,8 @@ mod tests {
         for (dll, f) in [
             ("authz", "AuthzAccessCheck"),
             ("avicap32", "capGetDriverDescriptionA"),
+            ("avifil32", "AVIFileOpenA"),
+            ("avifil32", "AVIStreamReadFormat"),
             ("credui", "CredUIParseUserNameW"),
             ("evr", "MFCreateVideoSampleFromSurface"),
             ("ktmw32", "CreateTransaction"),
@@ -874,6 +975,16 @@ mod tests {
             assert!(crate::dlls::lookup(&n, f).is_some(), "{dll}!{f}");
         }
         unsafe {
+            // avifil32 : aucun fichier AVI ne s'ouvre, sans objet laissé.
+            let mut f = 1usize;
+            assert_eq!(avi_file_open(&mut f, 0, 0, 0), AVIERR_UNSUPPORTED);
+            assert_eq!(f, 0);
+            let (mut b, mut n) = (5i32, 5i32);
+            assert_eq!(
+                avi_stream_read(0, 0, 1, 0, 0, &mut b, &mut n),
+                AVIERR_BADHANDLE
+            );
+            assert_eq!((b, n), (0, 0));
             let mut n = 0u32;
             assert_eq!(ras_enum_connections_w(0, std::ptr::null_mut(), &mut n), 0);
             assert_eq!(n, 0);

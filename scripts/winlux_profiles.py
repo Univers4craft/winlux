@@ -160,6 +160,17 @@ def sysctl_text(config):
     return "\n".join(lines) + "\n"
 
 
+def first_boot_packages(packages, config):
+    """Paquets à installer au premier démarrage avec réseau (Forgejo #1441).
+
+    Ceux du fichier de réponse, puis les applications recommandées du profil
+    quand l'utilisateur les a gardées : l'init du système installé lit
+    /etc/winlux/first-boot-packages ; recommended-apps.txt seul n'était lu
+    par rien, et la case de l'installateur n'installait rien.
+    """
+    return list(dict.fromkeys([*packages, *config["apps"]]))
+
+
 def write_config(root, config, benchmark=None):
     """Écrit le profil dans le système cible monté sur `root`."""
     etc = os.path.join(root, "etc")

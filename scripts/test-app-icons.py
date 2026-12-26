@@ -72,6 +72,10 @@ for exe, name in catalogue.BUILTIN_ICONS.items():
     if not resolves(name):
         missing.append(f"{exe} : icône {name} absente du thème Winlux")
 
+# #89 : la visionneuse ouverte depuis l'Explorateur, rangée avec les tests dans l'ISO.
+if "imageviewer.exe" not in catalogue.BUILTIN_ICONS or Path("/opt/winlux/tests") not in catalogue.BUILTIN_DIRS:
+    missing.append("imageviewer.exe : pas d'icône de visionneuse (BUILTIN_ICONS, BUILTIN_DIRS)")
+
 assert not missing, "Applications sans icône Prisme :\n  " + "\n  ".join(missing)
 
 player = (project / "integration/winlux-mediaplayer.desktop").read_text(encoding="utf-8")
