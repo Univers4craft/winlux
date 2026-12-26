@@ -28,7 +28,7 @@ static mut CRASH_EXE_PATH: [u8; CRASH_PATH_CAP] = [0; CRASH_PATH_CAP];
 static mut CRASH_EXE_PATH_LEN: usize = 0;
 /// Tube servant à tester la lisibilité d'une adresse sans faute.
 static mut PROBE: [i32; 2] = [-1, -1];
-const MAX_FRAMES: usize = 16;
+const MAX_FRAMES: usize = 48;
 
 /// Chemin Linux complet du programme, recopié dans le dump (masqué ensuite
 /// par `winlux-report` avant tout envoi).
@@ -151,6 +151,9 @@ unsafe fn collect_frames(
     rbp: usize,
     frames: &mut [(usize, bool); MAX_FRAMES],
 ) -> usize {
+    if in_x86_module(rip) {
+        return collect_frames_x86(rip, rsp, rbp, frames);
+    }
     let mut count = 0;
     frames[count] = (rip, true);
     count += 1;
@@ -190,6 +193,72 @@ unsafe fn collect_frames(
                 count += 1;
             }
             at += 8;
+        }
+    }
+    count
+}
+
+/// Mot de 32 bits lu sans risque (dans le mot de 8 octets aligné qui le
+/// contient).
+unsafe fn safe_read32(addr: usize) -> Option<u32> {
+    let w = safe_read(addr & !7)?;
+    Some((w >> ((addr & 4) * 8)) as u32)
+}
+
+/// Faute dans le code d'une image x86 (programme 32 bits sous wow32).
+unsafe fn in_x86_module(rip: usize) -> bool {
+    rip <= u32::MAX as usize
+        && crate::loader::MODULES
+            .try_lock()
+            .ok()
+            .is_some_and(|m| m.iter().any(|m| m.contains(rip) && m.pe.x86))
+}
+
+/// Pile d'appels d'un fil x86 : la chaîne des EBP est faite de mots de 4
+/// octets ([ebp] = EBP précédent, [ebp+4] = retour). Lue en mots de 8
+/// octets, elle s'arrêtait au premier cadre, et le balayage de secours ne
+/// voyait que les adresses de retour qu'un mot nul suivait par hasard : le
+/// rapport d'un NOTREACHED de Chromium 32 bits citait des chaînes de
+/// caractères comme cadres. Balayage de secours au pas de 4 octets.
+unsafe fn collect_frames_x86(
+    rip: usize,
+    rsp: usize,
+    rbp: usize,
+    frames: &mut [(usize, bool); MAX_FRAMES],
+) -> usize {
+    let mut count = 1;
+    frames[0] = (rip, true);
+    let rsp = rsp & 0xffff_ffff;
+    let mut fp = rbp & 0xffff_ffff;
+    while count < MAX_FRAMES && fp >= rsp && fp - rsp < 8 * 1024 * 1024 {
+        let (Some(next), Some(ret)) = (safe_read32(fp), safe_read32(fp + 4)) else {
+            break;
+        };
+        let mut tmp = [0u8; 96];
+        if ret == 0 || locate(ret as usize, &mut tmp) == 0 {
+            break;
+        }
+        frames[count] = (ret as usize, true);
+        count += 1;
+        if next as usize <= fp {
+            break;
+        }
+        fp = next as usize;
+    }
+    if count < 3 {
+        let mut at = rsp & !3;
+        let limit = at + 4096 * 4;
+        while count < MAX_FRAMES && at < limit {
+            let Some(word) = safe_read32(at) else {
+                break;
+            };
+            let word = word as usize;
+            let mut tmp = [0u8; 96];
+            if word != frames[count - 1].0 && likely_code(word) && locate(word, &mut tmp) != 0 {
+                frames[count] = (word, false);
+                count += 1;
+            }
+            at += 4;
         }
     }
     count
@@ -360,6 +429,36 @@ pub(crate) unsafe fn report(sig: i32, info: *mut libc::siginfo_t, ctx: *mut libc
             ];
             for (name, value) in values {
                 write_heap_page(name, value);
+            }
+        }
+
+        // Modules dont le bloc TLS manque dans ce fil : un accès à une
+        // variable __declspec(thread) y lirait l'adresse 0.
+        write_missing_tls();
+        // WINLUX_CRASH_STRINGS=1 : textes visés par la pile et les
+        // registres (nom de module ou de méthode appelé par un script…).
+        if crash_strings_wanted() {
+            let g = |r: i32| (*uc).uc_mcontext.gregs[r as usize] as usize;
+            for r in [
+                libc::REG_RBX,
+                libc::REG_RCX,
+                libc::REG_RDX,
+                libc::REG_RSI,
+                libc::REG_RDI,
+                libc::REG_R8,
+                libc::REG_R9,
+                libc::REG_R12,
+                libc::REG_R13,
+                libc::REG_R14,
+                libc::REG_R15,
+            ] {
+                write_text_at(g(r), 1);
+            }
+            let mut at = rsp & !7;
+            for _ in 0..4096 {
+                let Some(w) = safe_read(at) else { break };
+                write_text_at(w, 2);
+                at += 8;
             }
         }
 
@@ -623,6 +722,98 @@ unsafe fn write_heap_page(name: &[u8], value: usize) {
     }
 }
 
+fn crash_strings_wanted() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("WINLUX_CRASH_STRINGS").is_some())
+}
+
+/// Écrit `winlux: texte@0x… « … »` si `p` (ou, à `depth` > 1, le pointeur
+/// lu en `p`) vise au moins six caractères ASCII imprimables, ou UTF-16.
+unsafe fn write_text_at(p: usize, depth: u32) {
+    if p < 0x10000 || p & 1 != 0 {
+        return;
+    }
+    let mut buf = [0u8; 64];
+    let mut n = 0;
+    let mut wide = false;
+    'scan: for w in 0..8 {
+        let Some(word) = safe_read(p + w * 8) else {
+            break;
+        };
+        for b in word.to_le_bytes() {
+            if n == 1 && b == 0 && buf[0] != 0 {
+                wide = true;
+            }
+            if wide {
+                if (n % 2 == 1) != (b == 0) && !(n % 2 == 0 && (0x20..0x7f).contains(&b)) {
+                    break 'scan;
+                }
+                if n % 2 == 0 && !(0x20..0x7f).contains(&b) {
+                    break 'scan;
+                }
+            } else if !(0x20..0x7f).contains(&b) {
+                break 'scan;
+            }
+            if n < buf.len() {
+                buf[n] = b;
+            }
+            n += 1;
+        }
+    }
+    let chars = if wide { n / 2 } else { n };
+    if chars >= 6 {
+        write_literal(b"winlux: texte@0x");
+        write_hex(p);
+        write_literal(b" ");
+        let mut out = [0u8; 64];
+        let mut k = 0;
+        for (i, &b) in buf[..n.min(64)].iter().enumerate() {
+            if !wide || i % 2 == 0 {
+                out[k] = b;
+                k += 1;
+            }
+        }
+        write_literal(&out[..k]);
+        write_literal(b"\n");
+    } else if depth > 1 {
+        if let Some(q) = safe_read(p) {
+            write_text_at(q, depth - 1);
+        }
+    }
+}
+
+/// `winlux: TLS absent dans ce fil : <module>` pour chaque module à TLS
+/// statique dont l'entrée du tableau ThreadLocalStoragePointer est nulle.
+/// Sans allocation ; la liste des modules est prise par try_lock.
+unsafe fn write_missing_tls() {
+    let teb = crate::process::teb();
+    if teb == 0 {
+        return;
+    }
+    let Some(array) = safe_read(teb + crate::process::TEB_TLS_POINTER) else {
+        return;
+    };
+    let Ok(mods) = crate::loader::MODULES.try_lock() else {
+        return;
+    };
+    for m in mods.iter() {
+        let Some(t) = &m.tls else { continue };
+        if t.slot >= crate::loader::TLS_MODULE_SLOTS {
+            continue;
+        }
+        let entry = if array == 0 {
+            None
+        } else {
+            safe_read(array + t.slot * 8)
+        };
+        if entry.unwrap_or(0) == 0 {
+            write_literal(b"winlux: TLS absent dans ce fil : ");
+            write_literal(m.name.as_bytes());
+            write_literal(b"\n");
+        }
+    }
+}
+
 /// `winlux: fil <tid> @<secondes>.<microsecondes>` (CLOCK_MONOTONIC).
 /// Async-signal-safe : gettid et clock_gettime sont des appels système.
 unsafe fn write_fault_thread() {
@@ -698,7 +889,51 @@ pub fn record_unhandled_exception(code: u32, detail: &str, offer: bool) {
     write_failure("UNHANDLED_EXCEPTION", code, detail, offer);
 }
 
+/// Cadres utiles d'une pile Rust affichée (`N: symbole` puis `at fichier:ligne`),
+/// sans la mécanique de la panique elle-même ; 40 au plus.
+pub fn panic_frames(text: &str) -> Vec<String> {
+    let mut frames: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(at) = t.strip_prefix("at ") {
+            if let Some(last) = frames.last_mut() {
+                let at = at.rsplit("/src/").next().unwrap_or(at);
+                last.push_str(&format!(" ({at})"));
+            }
+            continue;
+        }
+        let Some((num, symbol)) = t.split_once(": ") else {
+            continue;
+        };
+        if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        frames.push(symbol.to_string());
+    }
+    let noise = |f: &String| {
+        f.starts_with("std::panicking")
+            || f.starts_with("core::panicking")
+            || f.starts_with("std::backtrace")
+            || f.starts_with("std::rt::")
+            || f.starts_with("std::sys::backtrace")
+            || f.contains("rust_begin_unwind")
+            || f.contains("crash::install::{{closure}}")
+            || f.starts_with("<alloc::boxed::Box<F,A> as core::ops::function::Fn")
+    };
+    let start = frames.iter().position(|f| !noise(f)).unwrap_or(0);
+    frames
+        .into_iter()
+        .skip(start)
+        .filter(|f| !noise(f))
+        .take(40)
+        .collect()
+}
+
 fn write_failure(exception: &str, code: u32, detail: &str, offer: bool) {
+    write_failure_frames(exception, code, detail, &[], offer);
+}
+
+fn write_failure_frames(exception: &str, code: u32, detail: &str, frames: &[String], offer: bool) {
     use std::io::Write;
     let Some(dir) = crate::journal::dir() else {
         return;
@@ -723,6 +958,14 @@ fn write_failure(exception: &str, code: u32, detail: &str, offer: bool) {
     }
     for line in detail.lines().take(40) {
         entry.push_str(&format!("  detail={line}\n"));
+    }
+    for (i, frame) in frames.iter().enumerate() {
+        let frame: String = frame
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(300)
+            .collect();
+        entry.push_str(&format!("  frame#{i} {frame}\n"));
     }
     use std::os::unix::fs::OpenOptionsExt;
     if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -950,7 +1193,10 @@ pub fn install() {
                 ));
             }
             eprintln!("winlux: erreur interne : {detail}");
-            record_failure("WINLUX_INTERNAL_ERROR", &detail);
+            // Pile de la panique, toujours : le rapport se suffit, sans
+            // reproduire (fichier:ligne grâce à debug = 1).
+            let frames = panic_frames(&std::backtrace::Backtrace::force_capture().to_string());
+            write_failure_frames("WINLUX_INTERNAL_ERROR", 0, &detail, &frames, true);
         }));
         let size = 64 * 1024;
         let stack = libc::mmap(
@@ -988,6 +1234,31 @@ pub fn install() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Panique : la pile utile, sans la mécanique de std (rapport sans
+    /// reproduction).
+    #[test]
+    fn pile_de_panique_sans_la_mecanique() {
+        let texte = "   0: std::backtrace::Backtrace::force_capture
+             at /rustc/abc/library/std/src/backtrace.rs:312:13
+   1: winlux::crash::install::{{closure}}
+             at ./runtime/src/crash.rs:950:26
+   2: std::panicking::rust_panic_with_hook
+   3: core::panicking::panic_fmt
+   4: winlux::dlls::user32::CreateWindowExW
+             at ./runtime/src/dlls/user32.rs:1200:9
+   5: winlux::main
+             at ./runtime/src/main.rs:40:5
+   6: std::rt::lang_start_internal";
+        let pile = panic_frames(texte);
+        assert_eq!(
+            pile,
+            vec![
+                "winlux::dlls::user32::CreateWindowExW (dlls/user32.rs:1200:9)".to_string(),
+                "winlux::main (main.rs:40:5)".to_string()
+            ]
+        );
+    }
 
     /// Variable qui fait de `fastfail_enfant` le processus enfant (#2287).
     const FASTFAIL_ENFANT: &str = "WINLUX_TEST_FASTFAIL_ENFANT";
@@ -1173,9 +1444,14 @@ mod tests {
     /// puis une page lisible portant une adresse de retour dans notre code.
     /// Aucun vrai débordement : le résultat ne dépend ni du compilateur ni
     /// de la pile de signal.
-    #[test]
-    fn appelants_releves_au_dessus_de_la_garde() {
-        unsafe {
+    /// Tube de sondage commun aux tests, ouvert une seule fois et tenu par
+    /// un seul test à la fois : deux tests en parallèle remplaçaient PROBE
+    /// ou lisaient le mot l'un de l'autre (#1264).
+    fn probe_for_test() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        static OPEN: std::sync::Once = std::sync::Once::new();
+        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        OPEN.call_once(|| unsafe {
             if PROBE[0] < 0 {
                 let mut fds = [-1i32; 2];
                 assert_eq!(
@@ -1184,6 +1460,14 @@ mod tests {
                 );
                 PROBE = fds;
             }
+        });
+        guard
+    }
+
+    #[test]
+    fn appelants_releves_au_dessus_de_la_garde() {
+        unsafe {
+            let _probe = probe_for_test();
             let base = libc::mmap(
                 std::ptr::null_mut(),
                 3 * 4096,
@@ -1203,6 +1487,21 @@ mod tests {
             libc::munmap(base as *mut _, 3 * 4096);
             assert!(n >= 2, "{:?}", &frames[..n]);
             assert_eq!(frames[1], (retour, false));
+        }
+    }
+
+    #[test]
+    fn mots_de_pile_x86_lus_par_moitie() {
+        unsafe {
+            let _probe = probe_for_test();
+            // Cadre x86 : [ebp] = EBP précédent, [ebp+4] = retour.
+            let pile: [u32; 4] = [0x7f68_64ac, 0x6296_b2af, 0, 0];
+            let at = pile.as_ptr() as usize;
+            assert_eq!(safe_read32(at), Some(0x7f68_64ac));
+            assert_eq!(safe_read32(at + 4), Some(0x6296_b2af));
+            assert_eq!(safe_read32(0), None);
+            // Hors image x86 : la marche 64 bits reste celle d'avant.
+            assert!(!in_x86_module(locate as *const () as usize));
         }
     }
 

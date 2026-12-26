@@ -28,6 +28,15 @@ first() {
     else printf '%s\n' "${2-}"; fi
 }
 pref() { value "$config/preferences.conf" "$@"; }
+# Alignement de la barre propre au compte (#32) : ALIGN de taskbar.conf, à
+# défaut celui du système (TASKBAR_ALIGN), qui ne sert plus que de valeur par
+# défaut aux comptes qui n'ont encore rien choisi et au bureau Win32.
+account_taskbar_conf() { printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/winlux/taskbar.conf"; }
+account_align() {
+    _aa=
+    if test -r "$(account_taskbar_conf)"; then _aa=$(value "$(account_taskbar_conf)" ALIGN); fi
+    case "$_aa" in left|center) printf '%s\n' "$_aa" ;; *) pref TASKBAR_ALIGN ;; esac
+}
 overlay() { value "$config/overlay.conf" "$@"; }
 # Les jeux lancés par l'utilisateur lisent ce fichier : il reste lisible.
 save_overlay() { save_public "$config/overlay.conf" "$1" "$2"; }
@@ -74,57 +83,6 @@ demand_status() {
     fi
     : >"$demand" 2>/dev/null || true
 }
-# Relance de la barre des tâches (xfce4-panel -r). Le panneau relancé
-# abandonne (« There is already a running instance ») s'il trouve encore
-# l'ancien sur le bus de session : sur une machine chargée, la barre
-# disparaissait jusqu'à la session suivante (#848). On attend qu'un nouveau
-# panneau tienne une seconde, sinon on en lance un.
-restart_panel() {
-    uid=$(id -u)
-    # « xfce4-panel -r » envoyé à une barre qui n'a pas encore pris son nom
-    # sur le bus ouvrait la même boîte D-Bus que --plugin-event (#42, #52) :
-    # on attend qu'elle y soit, 10 s au plus (panel_on_bus, plus bas).
-    if have gdbus; then
-        for attempt in $(seq 1 50); do
-            panel_on_bus && break
-            sleep 0.2
-        done
-    fi
-    old=" $(pgrep -u "$uid" -x xfce4-panel | tr '\n' ' ') "
-    if ! have gdbus || panel_on_bus; then
-        # Sans barre à relancer, xfce4-panel -r peut rester au premier plan
-        # (Forgejo #186) : 15 s au plus.
-        if have timeout; then
-            timeout 15 xfce4-panel -r >/dev/null 2>&1 || true
-        else
-            xfce4-panel -r >/dev/null 2>&1 || true
-        fi
-    fi
-    last= stable=0
-    for attempt in $(seq 1 50); do
-        sleep 0.2
-        alive=
-        for pid in $(pgrep -u "$uid" -x xfce4-panel); do
-            case "$old" in *" $pid "*) continue ;; esac
-            case "$(ps -o stat= -p "$pid" 2>/dev/null)" in Z*|'') continue ;; esac
-            alive=$pid
-        done
-        if test -n "$alive" && test "$alive" = "$last"; then stable=$((stable + 1)); else stable=0; fi
-        last=$alive
-        # Toujours là une seconde après : il a passé le contrôle d'instance.
-        test "$stable" -ge 5 && return 0
-    done
-    setsid -f xfce4-panel --disable-wm-check </dev/null >/dev/null 2>&1 || true
-}
-# La barre répond-elle sur le bus de session ? Le processus xfce4-panel
-# existe un moment avant de prendre son nom org.xfce.Panel : un
-# « xfce4-panel --plugin-event » envoyé entre les deux ouvrait la boîte
-# « Impossible d'envoyer un message D-Bus » au démarrage de la session.
-panel_on_bus() {
-    have gdbus || return 1
-    gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
-        --method org.freedesktop.DBus.NameHasOwner --timeout 2 org.xfce.Panel 2>/dev/null | grep -q true
-}
 trust_desktop() {
     chmod 755 "$1" || return
     if have gio; then gio set -t string "$1" metadata::trusted true 2>/dev/null || true; fi
@@ -137,10 +95,10 @@ trust_desktop() {
 uid=$(id -u)
 if { test -z "$root" || test "${WINLUX_CONTROL_PER_ACCOUNT:-0}" = 1; } && test "$uid" != 0; then
     mine="$run/control-$uid"
-    if ! test -d "$mine"; then
-        mkdir -p "$mine"
-        chmod 755 "$mine" 2>/dev/null || true
-    fi
+    # Relevé d'état, messages et journaux du compte : lus par lui seul (et
+    # root) ; un autre compte n'y voit ni son état ni ses actions (#74).
+    if ! test -d "$mine"; then mkdir -p "$mine"; fi
+    if test -O "$mine"; then chmod 700 "$mine" 2>/dev/null || true; fi
 else
     mine=$run
 fi
@@ -187,8 +145,15 @@ cached() {
     test -z "$cache_tmp" || rm -f "$cache_tmp" 2>/dev/null || true
     "$@" 2>/dev/null || true
 }
+# Relevé d'état (#74) : celui du compte dans control-<uid>, l'unique
+# /run/winlux/control.txt restant celui de root (session live, init).
+# Partagé, il appartenait au premier compte connecté : le second ne pouvait
+# pas le remplacer (dossier collant), et ses fenêtres affichaient l'état du
+# premier (thème, barre, son, écran, navigateur).
+status_file="$run/control.txt"
+if test "$mine" != "$run"; then status_file="$mine/control.txt"; fi
 status() {
-    control_tmp=$(fresh "$run/control.txt") || return
+    control_tmp=$(fresh "$status_file") || return
     # Calculé ici, hors des $(…) : un sous-shell perdrait la valeur.
     if test "${WINLUX_CONTROL_PERIODIC:-0}" = 1; then
         fresh_cache=$(find "$mine/status-cache" -maxdepth 1 -type f -mmin -1 2>/dev/null || true)
@@ -208,7 +173,7 @@ status() {
         printf 'layout=%s\n' "$(input XKB_LAYOUT fr)"
         printf 'tap=%s\n' "$(input TAP_TO_CLICK 0)"
         printf 'mouse_speed=%s\n' "$(input MOUSE_SPEED 50)"
-        printf 'align=%s\n' "$(pref TASKBAR_ALIGN)"
+        printf 'align=%s\n' "$(account_align)"
         printf 'theme=%s\n' "$(pref THEME)"
         printf 'lang=%s\n' "$(value "$config/locale.conf" LANG fr)"
         # Le fuseau réel : /etc/timezone, sinon la cible de /etc/localtime,
@@ -278,11 +243,18 @@ status() {
         done
         printf 'cameras=%s\n' "$cams"
         printf 'microphone='
-        if have wpctl && mic=$(wpctl inspect @DEFAULT_AUDIO_SOURCE@ 2>/dev/null | sed -n '/.*node.description = "\(.*\)".*/{s//\1/p;q;}') && test -n "$mic"; then
+        # Sans vraie entrée, la source par défaut de PipeWire est le moniteur
+        # d'une sortie (« Dummy Output ») : ce n'est pas un micro (#783).
+        mic=
+        if have wpctl && source=$(wpctl inspect @DEFAULT_AUDIO_SOURCE@ 2>/dev/null) \
+            && printf '%s\n' "$source" | grep -q 'media.class = "Audio/Source'; then
+            mic=$(printf '%s\n' "$source" | sed -n '/.*node.description = "\(.*\)".*/{s//\1/p;q;}')
+        fi
+        if test -n "$mic"; then
             printf '%s\n' "$mic"
         elif test -r "$root/proc/asound/pcm" && grep -q 'capture' "$root/proc/asound/pcm"; then
             grep 'capture' "$root/proc/asound/pcm" | head -n 1 | cut -d: -f3 | sed 's/^ *//'
-        else printf 'Aucun micro detecte\n'; fi
+        else printf 'Aucun micro détecté\n'; fi
         bluetooth="$run/bluetooth.txt"
         # Sans adaptateur, l'état « absent » déjà publié reste vrai : le relevé
         # périodique ne relance pas winlux-bluetooth pour rien.
@@ -347,7 +319,7 @@ status() {
         if have winlux-display; then winlux-display status 2>/dev/null || true; fi
         if winlux-update --busy 2>/dev/null; then printf 'update_busy=1\n'; else printf 'update_busy=0\n'; fi
     } > "$control_tmp"
-    publish "$control_tmp" "$run/control.txt"
+    publish "$control_tmp" "$status_file"
     cpu_status
     drivers_status
     # --list lit seulement le manifeste deja en cache, sans acces reseau.
@@ -431,6 +403,13 @@ esac
 # verrou, ni message, ni etat (le bureau s'en charge de son cote).
 relayed=0
 if test "${WINLUX_CONTROL_RELAYED:-}" = 1 && test "$(id -u)" = 0; then relayed=1; umask 022; fi
+# Relevés en lecture seule (share-status, transfer-status… lancés par les
+# pages des Paramètres à leur ouverture) : ni message ni journal d'action.
+# Sinon « Opération terminée. » s'affichait sur une page où l'on n'avait
+# rien fait, et le journal de la dernière vraie action était écrasé (#780).
+probe=0
+case "${1:-}" in *-status|*-list|backup-drives) probe=1 ;; esac
+if test "$probe" = 1; then message() { :; }; fi
 if test "$relayed" = 0; then
 # Une seule action a la fois. Le bureau reste reactif pendant les appels
 # reseau et voit le journal quand la commande detachee se termine.
@@ -438,7 +417,7 @@ if ! mkdir "$mine/control.lock" 2>/dev/null; then message 'Une opération est d�
 trap 'rmdir "$mine/control.lock" 2>/dev/null || true' EXIT HUP INT TERM
 fi
 action=$1
-# Alias accepte par les menus XFCE (whiskermenu) : « shutdown » = poweroff.
+# Alias « shutdown » = poweroff (anciens menus et scripts).
 case "$action" in shutdown) action=poweroff ;; esac
 test "$relayed" = 1 || message 'Opération en cours…'
 # Actions du bureau lui-meme (X, son, dossier personnel) : sous le compte.
@@ -533,7 +512,7 @@ perform() {
             elif have amixer; then
                 case "$action" in volume-up) amixer set Master 5%+ ;; volume-down) amixer set Master 5%- ;; volume-set) amixer set Master "$level%" unmute ;; *) amixer set Master toggle ;; esac
             else echo 'Aucun mixeur audio installe.' >&2; return 1; fi ;;
-        keyboard-fr|keyboard-us|keyboard-de|keyboard-es|keyboard-gb|keyboard-it|keyboard-pt|keyboard-be)
+        keyboard-fr|keyboard-us|keyboard-de|keyboard-es|keyboard-gb|keyboard-it|keyboard-pt|keyboard-be|keyboard-br|keyboard-ch|keyboard-ca)
             layout=${action#keyboard-}
             have setxkbmap || { echo 'setxkbmap indisponible' >&2; return 1; }
             setxkbmap -layout "$layout" || return
@@ -573,201 +552,25 @@ perform() {
             save "$config/input.conf" MOUSE_SPEED "$speed" ;;
         align-left|align-center)
             alignment=${action#align-}
-            if have xfconf-query; then
-                # XFConf conserve les propriétés en mémoire : modifier le XML
-                # derrière son dos ne change pas le panneau en cours.
-                for spec in 'plugin-8:string:separator' 'plugin-8/style:uint:0' 'plugin-8/expand:bool:true' 'plugin-9:string:genmon' \
-                    'plugin-9/command:string:/usr/bin/winlux-tray notifications' 'plugin-9/use-label:bool:false' \
-                    'plugin-9/update-period:int:5000' 'plugin-13:string:genmon' 'plugin-13/command:string:/usr/bin/winlux-tray balance' \
-                    'plugin-13/use-label:bool:false' 'plugin-13/update-period:int:2000' 'plugin-46:string:genmon' \
-                    'plugin-46/command:string:/usr/bin/winlux-tray edge' 'plugin-46/use-label:bool:false' \
-                    'plugin-46/update-period:int:600000'; do
-                    property=${spec%%:*}; rest=${spec#*:}; kind=${rest%%:*}; setting=${rest#*:}
-                    if ! xfconf-query -c xfce4-panel -p "/plugins/$property" >/dev/null 2>&1; then
-                        xfconf-query -c xfce4-panel -p "/plugins/$property" -n -t "$kind" -s "$setting" || return
-                    fi
-                done
-                # Garder la zone de notification des programmes Windows (#154).
-                tray=
-                if test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-10 2>/dev/null)" = systray; then tray='-t int -s 10'; fi
-                # Valeurs déjà en place (cas de chaque ouverture de session) :
-                # rien n'est réécrit, la barre ne reconstruit pas ses greffons.
-                # Bouton Widgets (winlux-widgets set button on) : à gauche de
-                # la barre centrée, près des icônes de la barre à gauche.
-                widgets=
-                if test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-11 2>/dev/null)" = genmon; then widgets=11; fi
-                # Bouton de l'assistant IA (#286), présent seulement une fois activé.
-                assistant=
-                assistant=$(sed -n 's/^panel_plugin=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/winlux/assistant.conf" 2>/dev/null || true)
-                case "$assistant" in
-                    ''|*[!0-9]*) assistant= ;;
-                    *) test "$(xfconf-query -c xfce4-panel -p "/plugins/plugin-$assistant" 2>/dev/null)" = launcher || assistant= ;;
-                esac
-                # Icône du clavier tactile (winlux-osk panel), avant le réseau.
-                keyboard=
-                if test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-12 2>/dev/null)" = genmon; then keyboard=12; fi
-                # Boutons Rechercher et Vue des tâches (#459), juste après
-                # Démarrer comme dans Windows 11 : numéros libres de 14 à 29.
-                # La recherche est un genmon `winlux-tray search` depuis #703
-                # (zone « Rechercher » ou loupe), un lanceur avant.
-                search= taskview=
-                for number in $(seq 14 29); do
-                    case "$(xfconf-query -c xfce4-panel -p "/plugins/plugin-$number/items" 2>/dev/null)" in
-                        *winlux-search.desktop*) search=$number ;;
-                        *winlux-taskview.desktop*) taskview=$number ;;
-                    esac
-                    # La barre recopie souvent le lanceur sous un nom numéroté
-                    # (launcher-15/17941231871.desktop) : Vue des tâches et
-                    # Rechercher se reconnaissent alors à leur fichier source (#885).
-                    for launcher in "${XDG_CONFIG_HOME:-$HOME/.config}/xfce4/panel/launcher-$number"/*.desktop; do
-                        test -f "$launcher" || continue
-                        case "$(sed -n 's/^\(X-XFCE-Source\|Exec\)=//p' "$launcher" 2>/dev/null)" in
-                            *winlux-taskview*) taskview=$number ;;
-                            *winlux-search*) search=$number ;;
-                        esac
-                    done
-                    case "$(xfconf-query -c xfce4-panel -p "/plugins/plugin-$number/command" 2>/dev/null)" in
-                        *'winlux-tray search'*) search=$number ;;
-                    esac
-                done
-                # Personnalisation > Barre des tâches (#703) : recherche masquée,
-                # barre classique ou flottante.
-                taskbar_conf=${XDG_CONFIG_HOME:-$HOME/.config}/winlux/taskbar.conf
-                if test "$(sed -n 's/^SEARCH=//p' "$taskbar_conf" 2>/dev/null | head -n 1)" = hidden; then search=; fi
-                floating=0
-                if test "$(sed -n 's/^STYLE=//p' "$taskbar_conf" 2>/dev/null | head -n 1)" = floating; then floating=1; fi
-                buttons="${search:+$search }${taskview:+$taskview }"
-                # Bloc de droite (#703) : réseau, son et batterie réunis dans le
-                # genmon 4 ; 5 et 6 ne restent que sur un compte pas encore
-                # migré. L'heure puis la cloche, comme Windows 11.
-                status=4
-                for number in 5 6; do
-                    if test "$(xfconf-query -c xfce4-panel -p "/plugins/plugin-$number" 2>/dev/null)" = genmon; then status="$status $number"; fi
-                done
-                right="$status 7 9"
-                # Greffon 13 : contrepoids de largeur égale au bloc de droite
-                # (winlux-tray balance), sans quoi le groupe centré tombe trop
-                # à gauche de la moitié de ce bloc. Barre à gauche : il reste
-                # à la même place, large d'un pixel, pour ne pas relancer la
-                # barre (#920). Greffon 46 : repère d'un pixel au début du bloc
-                # de droite, seule mesure de son bord quand il commence par un
-                # greffon interne sans fenêtre (bouton de l'assistant, #2467).
-                status_ids=
-                if test "$floating" = 1; then
-                    # Barre flottante (#889), maquette 5-B : deux capsules. Au
-                    # centre (ou à gauche) Démarrer, Rechercher, Vue des tâches
-                    # et les fenêtres ; en bas à droite, un second panneau avec
-                    # la zone de notification, l'état, l'heure et la cloche ; pas
-                    # de contrepoids 13. Les greffons sont posés sur toute la
-                    # largeur du panneau, marge transparente comprise : aux
-                    # deux bouts, un séparateur (3, 8, 40, 41) occupe cette
-                    # marge et un second (44, 45, 42, 43) garde le coin arrondi
-                    # libre, qu'un greffon externe (genmon) peindrait en carré.
-                    ids="3 44 ${widgets:+11 }1 ${buttons}2 ${assistant:+$assistant }45 8"
-                    status_ids="40 42 ${tray:+10 }${keyboard:+12 }$right 43 41"
-                    for number in 40 41 42 43 44 45; do
-                        for spec in "plugin-$number:string:separator" "plugin-$number/style:uint:0" "plugin-$number/expand:bool:false"; do
-                            property=${spec%%:*}; rest=${spec#*:}; kind=${rest%%:*}; setting=${rest#*:}
-                            if ! xfconf-query -c xfce4-panel -p "/plugins/$property" >/dev/null 2>&1; then
-                                xfconf-query -c xfce4-panel -p "/plugins/$property" -n -t "$kind" -s "$setting" || return
-                            fi
-                        done
-                    done
-                elif test "$alignment" = center; then
-                    ids="${widgets:+11 }3 13 1 ${buttons}2 8 46 ${assistant:+$assistant }${tray:+10 }${keyboard:+12 }$right"
-                else
-                    # Même ordre qu'au centre (#920) : la bascule ne change que
-                    # plugin-3/expand et la largeur du contrepoids (1 px à
-                    # gauche), sans relancer la barre. Seul le bouton Widgets
-                    # change de côté, comme sous Windows 11.
-                    ids="3 13 1 ${buttons}2 8 46 ${widgets:+11 }${assistant:+$assistant }${tray:+10 }${keyboard:+12 }$right"
+            # Choix du compte dans son taskbar.conf (#32). Le réglage système
+            # n'est réécrit que sur un choix de l'utilisateur, jamais quand
+            # l'ouverture de session remet l'alignement du compte en place
+            # (WINLUX_ALIGN_RESTORE=1) : un autre compte n'en change plus.
+            save_align() {
+                mkdir -p "$(dirname "$(account_taskbar_conf)")" || return
+                if test "$(value "$(account_taskbar_conf)" ALIGN 2>/dev/null)" != "$1"; then
+                    save "$(account_taskbar_conf)" ALIGN "$1" || return
                 fi
-                current=$(xfconf-query -c xfce4-panel -p /panels/panel-1/plugin-ids 2>/dev/null | grep -E '^[0-9]+$' | tr '\n' ' ' || true)
-                panels=$(xfconf-query -c xfce4-panel -p /panels 2>/dev/null | grep -E '^[0-9]+$' | tr '\n' ' ' || true)
-                status_current=
-                case " $panels" in *' 2 '*) status_current=$(xfconf-query -c xfce4-panel -p /panels/panel-2/plugin-ids 2>/dev/null | grep -E '^[0-9]+$' | tr '\n' ' ' || true) ;; esac
-                if test "$current" != "$ids " || test "$status_current" != "${status_ids:+$status_ids }"; then
-                    if test -n "$status_ids"; then
-                        # Panneau 2 : longueur ajustée à son contenu, ancré en bas
-                        # à droite (p=4), même hauteur que la barre.
-                        size=$(xfconf-query -c xfce4-panel -p /panels/panel-1/size 2>/dev/null || echo 40)
-                        for spec in "position:string:p=4;x=0;y=0" "position-locked:bool:true" "length:uint:1" \
-                            "length-adjust:bool:true" "size:uint:$size" "nrows:uint:1" "mode:uint:0"; do
-                            property=${spec%%:*}; rest=${spec#*:}; kind=${rest%%:*}; setting=${rest#*:}
-                            xfconf-query -c xfce4-panel -p "/panels/panel-2/$property" -s "$setting" 2>/dev/null ||
-                                xfconf-query -c xfce4-panel -p "/panels/panel-2/$property" -n -t "$kind" -s "$setting" || return
-                        done
-                        set --
-                        for id in $status_ids; do set -- "$@" -t int -s "$id"; done
-                        xfconf-query -c xfce4-panel -p /panels/panel-2/plugin-ids -n -a "$@" 2>/dev/null ||
-                            xfconf-query -c xfce4-panel -p /panels/panel-2/plugin-ids -a "$@" || return
-                        test "$panels" = "1 2 " || xfconf-query -c xfce4-panel -p /panels -a -t int -s 1 -t int -s 2 || return
-                    elif test -n "$status_current"; then
-                        # Retour au style classique : le panneau 2 disparaît, son
-                        # contenu revient dans la barre (ids ci-dessus).
-                        xfconf-query -c xfce4-panel -p /panels -a -t int -s 1 || return
-                    fi
-                    set --
-                    for id in $ids; do set -- "$@" -t int -s "$id"; done
-                    xfconf-query -c xfce4-panel -p /panels/panel-1/plugin-ids -a "$@" || return
-                    # Une barre déjà lancée ne charge pas un greffon ajouté
-                    # après coup, et ne déplace pas non plus correctement ceux
-                    # qu'elle a déjà : le contrepoids 13 restait au bout de la
-                    # barre, zone de notification décalée de sa largeur et
-                    # Démarrer au quart de l'écran (#651). Relance dès que l'ordre
-                    # change ; à l'ouverture de session, il est déjà en place.
-                    if test -n "$current" && pgrep -u "$(id -u)" -x xfce4-panel >/dev/null 2>&1; then
-                        restart_panel
-                    fi
+                if test "${WINLUX_ALIGN_RESTORE:-}" != 1 && test "$(pref TASKBAR_ALIGN)" != "$1"; then
+                    save "$config/preferences.conf" TASKBAR_ALIGN "$1" || return
                 fi
-                expand=false; test "$alignment" != center || expand=true
-                # Bascule en direct (#920) : l'alignement est enregistré d'abord,
-                # puis le contrepoids (genmon 13) est rafraîchi tout de suite,
-                # sans attendre sa période de 2 s, juste avant d'étirer ou non
-                # le séparateur 3 : les deux changements arrivent ensemble.
-                save "$config/preferences.conf" TASKBAR_ALIGN "$alignment"
-                # Seulement si la barre est déjà sur le bus : celle qui démarre
-                # lit l'alignement enregistré ci-dessus d'elle-même.
-                if test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-3/expand 2>/dev/null || true)" != "$expand" &&
-                    panel_on_bus; then
-                    # La sortie déposée par le service résident date de
-                    # l'alignement précédent (1 px à gauche) : servie telle
-                    # quelle, le groupe sautait le temps du calcul suivant
-                    # (#2467). Sans elle, le lecteur calcule tout de suite.
-                    rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/winlux/tray-out/out-balance"
-                    xfce4-panel --plugin-event=genmon-13:refresh:bool:true >/dev/null 2>&1 || true
-                fi
-                # Barre flottante : elle épouse son contenu (aucun séparateur
-                # extensible) et se centre d'elle-même.
-                spread=true
-                if test "$floating" = 1; then expand=false; spread=false; fi
-                if test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-3/expand 2>/dev/null || true)" != "$expand"; then
-                    xfconf-query -c xfce4-panel -p /plugins/plugin-3/expand -s "$expand" || return
-                fi
-                if test "$(xfconf-query -c xfce4-panel -p /plugins/plugin-8/expand 2>/dev/null || true)" != "$spread"; then
-                    xfconf-query -c xfce4-panel -p /plugins/plugin-8/expand -s "$spread" || return
-                fi
-                # Longueur et ancrage de la barre : capsule à la longueur de son
-                # contenu (au centre, ou en bas à gauche) en flottant, toute la
-                # largeur sinon. Réécrits seulement s'ils changent.
-                if test "$floating" = 1; then
-                    length=1 adjust=true position='p=10;x=0;y=0'
-                    test "$alignment" = center || position='p=8;x=0;y=0'
-                else
-                    length=100 adjust=false position='p=10;x=0;y=0'
-                fi
-                for spec in "length:uint:$length" "length-adjust:bool:$adjust" "position:string:$position"; do
-                    property=${spec%%:*}; rest=${spec#*:}; kind=${rest%%:*}; setting=${rest#*:}
-                    if test "$(xfconf-query -c xfce4-panel -p "/panels/panel-1/$property" 2>/dev/null || true)" != "$setting"; then
-                        xfconf-query -c xfce4-panel -p "/panels/panel-1/$property" -s "$setting" 2>/dev/null ||
-                            xfconf-query -c xfce4-panel -p "/panels/panel-1/$property" -n -t "$kind" -s "$setting" || return
-                    fi
-                done
-            fi
+            }
+            # La barre de Winlux (#799) lit ALIGN dans taskbar.conf et suit le
+            # changement en direct.
             # Windows + X s'ouvre au-dessus du bouton Démarrer, pas sous le
             # pointeur : position réécrite dans le rc.xml du compte.
             if have winlux-run; then winlux-run place-menu "$alignment" >/dev/null 2>&1 || true; fi
-            save "$config/preferences.conf" TASKBAR_ALIGN "$alignment" ;;
+            save_align "$alignment" ;;
         desktop-icon-recycle)
             mkdir -p "$HOME/Bureau"
             printf '%s\n' '[Desktop Entry]' 'Type=Link' 'Name=Corbeille' 'Icon=user-trash' 'URL=trash:///' > "$HOME/Bureau/winlux-recycle-bin.desktop"
@@ -995,12 +798,17 @@ fi
 log="$mine/action.log"
 case "$action" in update-*) log="$mine/update.log" ;; sysupdate-*) log="$mine/sysupdate.log" ;; esac
 case "$action" in update-check|update-apply|update-rollback) rm -f "$run/update-error-phase" ;; esac
+test "$probe" = 0 || log="$mine/probe.log"
 if perform "$@" > "$log" 2>&1; then
     message 'Opération terminée.'
     result=0
 else
     result=$?
-    if test "$result" = 75; then
+    if test "$result" = 199; then
+        # Contrôle de compte annulé (ERROR_CANCELLED, 1223 % 256) : comme
+        # Windows, rien à signaler ; « Opération en cours… » s'efface (#786).
+        message ''
+    elif test "$result" = 75; then
         # Reporté faute de réseau (navigateur, boutique) : pas une panne.
         message 'Pas de connexion Internet : ce sera fait automatiquement au prochain démarrage connecté.'
     elif test "${action#update-}" != "$action" || test "${action#sysupdate-}" != "$action"; then

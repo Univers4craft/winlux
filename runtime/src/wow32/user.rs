@@ -194,9 +194,11 @@ pub(super) fn override_for(n: &str, func: &str) -> Option<Override> {
         "TrackMouseEvent" | "_TrackMouseEvent" => raw(track_mouse_event, t?, 1),
         // POINT par valeur : deux cases x86, un registre de 8 octets en x64.
         "DragDetect" => raw(drag_detect, t?, 3),
-        // Une procédure de crochet x86 ne peut pas être appelée en win64 :
-        // handle factice, sans enregistrement, comme avant #938.
-        "SetWindowsHookExA" | "SetWindowsHookExW" => raw(inert_hook, 0, 4),
+        // Crochets x86 tenus ici : WH_GETMESSAGE est appelé par
+        // GetMessage et PeekMessage avec le MSG x86 (#572).
+        "SetWindowsHookExA" | "SetWindowsHookExW" => raw(set_hook, 0, 4),
+        "UnhookWindowsHookEx" => raw(unhook, t?, 1),
+        "CallNextHookEx" => raw(call_next_hook, t?, 4),
         _ => return None,
     })
 }
@@ -882,12 +884,124 @@ extern "win64" fn get_message(args: u32, s: usize) -> u64 {
     let peek = s.nargs == 5;
     if out != 0 && ((peek && r as u32 != 0) || (!peek && r as i32 != -1)) {
         msg_to32(p, out);
+        // GetMessage retire toujours le message ; PeekMessage selon PM_REMOVE.
+        let remove = if peek { slots[4] as u32 & 1 } else { 1 };
+        call_get_message_hooks32(out, remove);
         // PeekMessage sans PM_REMOVE laisse le message en file : il reviendra.
         if !peek || slots[4] as u32 & 1 != 0 {
             retenir_marque(p, out);
         }
     }
     r
+}
+
+// ---------------------------------------------------------------------
+// Crochets WH_GETMESSAGE x86
+// ---------------------------------------------------------------------
+
+/// Crochet WH_GETMESSAGE d'un programme x86 (#572). Qt 5 y remet à zéro
+/// son drapeau de réveil et y relance la livraison de ses événements
+/// différés : sans lui, une fenêtre Qt 32 bits s'affiche, ses minuteries
+/// tournent, mais elle ne se redessine plus et ignore la souris (Hedgewars).
+/// Le crochet reçoit le MSG x86 que GetMessage ou PeekMessage va rendre et
+/// peut le modifier.
+#[derive(Clone, Copy)]
+struct Hook32 {
+    handle: u32,
+    proc32: u32,
+    /// Fil visé ; 0 : tous les fils du processus.
+    thread: u32,
+}
+
+const WH_GETMESSAGE: u32 = 3;
+
+static HOOKS32: Mutex<Vec<Hook32>> = Mutex::new(Vec::new());
+static NEXT_HOOK32: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x00F8_0000);
+
+thread_local! {
+    /// Crochet x86 en cours sur ce fil : CallNextHookEx part de lui.
+    static CURRENT_HOOK32: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Crochet x86 qui suit `after` (0 : le premier) pour ce fil.
+fn next_hook32(after: u32) -> Option<Hook32> {
+    let tid = crate::dlls::kernel32::get_current_thread_id();
+    let list = HOOKS32.lock().unwrap_or_else(|e| e.into_inner());
+    let mut mine = list.iter().filter(|h| h.thread == 0 || h.thread == tid);
+    if after == 0 {
+        return mine.next().copied();
+    }
+    mine.skip_while(|h| h.handle != after).nth(1).copied()
+}
+
+fn run_hook32(h: Hook32, code: u32, wparam: u32, lparam: u32) -> u64 {
+    let prev = CURRENT_HOOK32.with(|c| c.replace(h.handle));
+    let r = super::call32(h.proc32 as usize, &[code, wparam, lparam]);
+    CURRENT_HOOK32.with(|c| c.set(prev));
+    r
+}
+
+/// Passe le MSG x86 rendu par GetMessage/PeekMessage aux crochets
+/// WH_GETMESSAGE du fil (HC_ACTION, wParam = PM_REMOVE ou PM_NOREMOVE).
+fn call_get_message_hooks32(msg: u32, remove: u32) {
+    if let Some(h) = next_hook32(0) {
+        run_hook32(h, 0, remove, msg);
+    }
+}
+
+/// SetWindowsHookEx(idHook, lpfn, hmod, dwThreadId) : WH_GETMESSAGE est
+/// retenu ; les autres types gardent un handle sans effet, comme avant.
+extern "win64" fn set_hook(args: u32, _aux: usize) -> u64 {
+    let (id, proc32, thread) = (arg(args, 0), arg(args, 1), arg(args, 3));
+    let handle = NEXT_HOOK32.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if id == WH_GETMESSAGE && proc32 != 0 {
+        // Le plus récent passe en premier, comme sous Windows.
+        HOOKS32.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            0,
+            Hook32 {
+                handle,
+                proc32,
+                thread,
+            },
+        );
+    }
+    handle as u64
+}
+
+/// UnhookWindowsHookEx : un handle x86 est retiré ici, les autres passent
+/// au runtime.
+extern "win64" fn unhook(args: u32, target: usize) -> u64 {
+    let h = arg(args, 0);
+    if (0x00F8_0000..0x00F9_0000).contains(&h) {
+        HOOKS32
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|k| k.handle != h);
+        return 1;
+    }
+    call64(target, &[ext(h) as u64])
+}
+
+/// CallNextHookEx depuis un crochet x86 : le crochet x86 suivant du fil,
+/// sinon 0 ; hors d'un crochet x86, le runtime.
+extern "win64" fn call_next_hook(args: u32, target: usize) -> u64 {
+    let (code, wparam, lparam) = (arg(args, 1), arg(args, 2), arg(args, 3));
+    let current = CURRENT_HOOK32.with(|c| c.get());
+    if current == 0 {
+        return call64(
+            target,
+            &[
+                ext(arg(args, 0)) as u64,
+                code as i32 as i64 as u64,
+                wparam as u64,
+                lparam as i32 as i64 as u64,
+            ],
+        );
+    }
+    match next_hook32(current) {
+        Some(h) => run_hook32(h, code, wparam, lparam),
+        None => 0,
+    }
 }
 
 /// Fonctions qui lisent un MSG (rang `s.at`).
@@ -1161,12 +1275,8 @@ extern "win64" fn with_proc(args: u32, s: usize) -> u64 {
     call64(s.target, &slots)
 }
 
-/// TRACKMOUSEEVENT : cbSize, dwFlags, hwndTrack, dwHoverTime (16 octets en
-/// x86, 24 en x64).
-extern "win64" fn inert_hook(_args: u32, _aux: usize) -> u64 {
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x00F8_0000);
-    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as u64
-}
+// TRACKMOUSEEVENT : cbSize, dwFlags, hwndTrack, dwHoverTime (16 octets en
+// x86, 24 en x64).
 
 /// DragDetect(HWND, POINT) : x et y réunis dans le registre du POINT.
 extern "win64" fn drag_detect(args: u32, target: usize) -> u64 {
@@ -1411,6 +1521,36 @@ mod tests {
         let mut back = [0u32; 12];
         unsafe { MENUITEMINFO.to32(p as *const u8, back.as_mut_ptr() as usize) };
         assert_eq!(&back[1..], &x86[1..]);
+    }
+
+    #[test]
+    fn crochets_getmessage_x86_tenus_572() {
+        // SetWindowsHookExW, CallNextHookEx et UnhookWindowsHookEx ont leur
+        // version x86 ; WH_GETMESSAGE est retenu pour le fil, le plus récent
+        // d'abord, les autres types non.
+        for f in ["SetWindowsHookExW", "UnhookWindowsHookEx", "CallNextHookEx"] {
+            assert!(override_for("user32", f).is_some(), "{f}");
+        }
+        let tid = crate::dlls::kernel32::get_current_thread_id();
+        let low = crate::wow32::alloc_low(4096, false) as u32;
+        let pose = |id: u32, proc32: u32| {
+            for (i, v) in [id, proc32, 0, tid].into_iter().enumerate() {
+                wr(low + 4 * i as u32, v);
+            }
+            set_hook(low, 0) as u32
+        };
+        let a = pose(WH_GETMESSAGE, 0x0041_1000);
+        let b = pose(WH_GETMESSAGE, 0x0041_2000);
+        let cbt = pose(5, 0x0041_3000);
+        assert!(a != b && b != cbt);
+        assert_eq!(next_hook32(0).map(|h| h.proc32), Some(0x0041_2000));
+        assert_eq!(next_hook32(b).map(|h| h.proc32), Some(0x0041_1000));
+        assert!(next_hook32(a).is_none(), "WH_CBT n'est pas retenu");
+        for h in [b, a] {
+            wr(low, h);
+            assert_eq!(unhook(low, 0), 1);
+        }
+        assert!(next_hook32(0).is_none());
     }
 
     #[test]
