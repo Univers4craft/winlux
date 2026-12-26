@@ -1,0 +1,20 @@
+a 1 WINLUX_BOOT_MS=3610 WINLUX_BOOT_PHASES=init:1010,recovery:120,drivers:790,hardware:330,services:40,xorg:1240,session:40,desktop:40  load=3.37
+b 1 WINLUX_BOOT_MS=3790 WINLUX_BOOT_PHASES=init:1020,recovery:120,drivers:740,hardware:200,services:50,xorg:1570,session:50,desktop:40  load=2.86
+b 2 WINLUX_BOOT_MS=3440 WINLUX_BOOT_PHASES=init:910,recovery:170,drivers:690,hardware:190,services:70,xorg:1300,session:50,desktop:60  load=2.27
+a 2 WINLUX_BOOT_MS=3540 WINLUX_BOOT_PHASES=init:1030,recovery:120,drivers:620,hardware:230,services:70,xorg:1380,session:40,desktop:50  load=1.72
+a 3 WINLUX_BOOT_MS=3350 WINLUX_BOOT_PHASES=init:1140,recovery:130,drivers:610,hardware:170,services:40,xorg:1170,session:50,desktop:40  load=2.00
+b 3 WINLUX_BOOT_MS=3780 WINLUX_BOOT_PHASES=init:1010,recovery:100,drivers:750,hardware:200,services:50,xorg:1550,session:50,desktop:70  load=1.61
+b 4 WINLUX_BOOT_MS=3680 WINLUX_BOOT_PHASES=init:950,recovery:90,drivers:730,hardware:240,services:90,xorg:1460,session:40,desktop:80  load=1.63
+a 4 WINLUX_BOOT_MS=3480 WINLUX_BOOT_PHASES=init:1040,recovery:130,drivers:680,hardware:210,services:60,xorg:1290,session:40,desktop:30  load=2.01
+a 5 WINLUX_BOOT_MS=3280 WINLUX_BOOT_PHASES=init:1010,recovery:150,drivers:600,hardware:190,services:30,xorg:1190,session:50,desktop:60  load=1.81
+b 5 WINLUX_BOOT_MS=3670 WINLUX_BOOT_PHASES=init:1010,recovery:120,drivers:640,hardware:200,services:50,xorg:1470,session:130,desktop:50  load=1.66
+b 6 WINLUX_BOOT_MS=3260 WINLUX_BOOT_PHASES=init:890,recovery:70,drivers:610,hardware:200,services:30,xorg:1350,session:40,desktop:70  load=1.55
+a 6 WINLUX_BOOT_MS=3220 WINLUX_BOOT_PHASES=init:990,recovery:130,drivers:660,hardware:170,services:40,xorg:1160,session:30,desktop:40  load=1.61
+a 7 WINLUX_BOOT_MS=3170 WINLUX_BOOT_PHASES=init:950,recovery:110,drivers:650,hardware:200,services:30,xorg:1140,session:50,desktop:40  load=1.67
+b 7 WINLUX_BOOT_MS=3470 WINLUX_BOOT_PHASES=init:1010,recovery:120,drivers:640,hardware:170,services:30,xorg:1390,session:40,desktop:70  load=1.49
+b 8 WINLUX_BOOT_MS=3190 WINLUX_BOOT_PHASES=init:900,recovery:70,drivers:630,hardware:130,services:50,xorg:1290,session:50,desktop:70  load=1.68
+a 8 WINLUX_BOOT_MS=3310 WINLUX_BOOT_PHASES=init:1030,recovery:150,drivers:680,hardware:180,services:50,xorg:1130,session:40,desktop:50  load=1.23
+a 9 WINLUX_BOOT_MS=3250 WINLUX_BOOT_PHASES=init:1010,recovery:140,drivers:680,hardware:160,services:40,xorg:1110,session:50,desktop:60  load=0.81
+b 9 WINLUX_BOOT_MS=3390 WINLUX_BOOT_PHASES=init:940,recovery:70,drivers:730,hardware:190,services:50,xorg:1300,session:40,desktop:70  load=0.68
+b 10 WINLUX_BOOT_MS=3220 WINLUX_BOOT_PHASES=init:910,recovery:100,drivers:620,hardware:140,services:50,xorg:1270,session:50,desktop:80  load=0.85
+a 10 WINLUX_BOOT_MS=3260 WINLUX_BOOT_PHASES=init:1120,recovery:130,drivers:670,hardware:170,services:40,xorg:990,session:90,desktop:50  load=1.10

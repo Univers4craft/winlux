@@ -68,7 +68,10 @@ D1; option C roughly doubles phases 4, 5 and 11 and adds a permanent cost.
 - [ ] CORE-2.8 Windows runtime suites and VM benches green on our kernel
 - [ ] CORE-2.9 Performance and hardware comparison with the Ubuntu kernel (same protocol as CORE-0.6)
   - 23/12/2026 first pass in a VM: [KERNEL_AB_2026-12-23.md](KERNEL_AB_2026-12-23.md). Same RAM, boot 0.6–3 s slower in the `init` phase, launch times blurred by a loaded host; module BTF bloat found (#1156). To redo on kernel v3 and a quiet host.
+  - 26/12/2026 kernel v3 on a quiet host: [KERNEL_AB_2026-12-26.md](KERNEL_AB_2026-12-26.md). Same RAM (16 MiB less), same launch and run times; over 10 alternating boots each, the desktop comes 160 ms later at the median, all of it in the X server start (#1433).
+  - Still to do: hardware comparison on real PCs.
 - [ ] CORE-2.10 Rollback: previous kernel kept as a GRUB entry, documented restore procedure
+  - 25/12/2026: on master for installed PCs (#182, PR 1361): a new kernel is tried once by GRUB and promoted at the desktop, and the previous one stays in the menu. Still to do: the encrypted install (LUKS, AZERTY) on the update bench.
 - [ ] CORE-2.11 Signing infrastructure (D2 short term): Winlux keys, kernel and modules signed, MOK enrolment documented; Secure Boot off still boots; the Ubuntu-based Secure Boot path untouched
 - [ ] CORE-2.12 NVIDIA via DKMS against our kernel, modules signed with our key
 - [ ] CORE-2.13 Automatic detection of new LTS releases and kernel security fixes (opens Forgejo issues)
