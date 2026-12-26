@@ -260,6 +260,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] Écrans X protégés par un jeton à root (`winlux-xcookie`, Xorg lancé avec `-auth`) : seuls root et le compte de la session s'y connectent (`xhost +si:localuser`) ; un autre compte ne voit plus les fenêtres ni le clavier d'une session ouverte en même temps ; vérifié en VM (neuf et camille refusés sur :0, testeur refusé sur :1) ; `test-x-acces.sh` (Xvfb) et `test-sessions.sh` en CI (Forgejo #71).
+- [x] Lighter image: firmware for data-centre switches, server adapters and Qualcomm ARM SoCs, Qt 5/6 and the preinstalled Disks tool removed (about 290 MB) (#1430).
 - [x] cmd: `time /t` shows a two-digit hour before 10:00 (« 00:33 », not « 0:33 ») (#1428).
 - [x] Loader: a 64-bit image whose ImageBase lies above the 128 TB user address space is relocated below it, as on Windows (#1422).
 - [x] Native session: a window manager that stops before taking the display is started again while the session waits for it (#1424).
@@ -850,6 +851,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Ajouter une page Localisation dans les Paramètres (choix langue, 8 claviers, 12 fuseaux horaires).
 - [x] Remplacer les chaînes françaises codées en dur par des appels `tr()` dans le bureau, l'explorateur et le gestionnaire de fenêtres.
 - [x] Étendre winlux-control.sh avec les actions lang-*/tz-* et 8 dispositions clavier.
+- [x] Accessibilité : l’interrupteur « Sous-titres en direct » suit Windows + Ctrl + L sans quitter la page (#907).
 - [x] Clavier, pavé tactile et souris réappliqués aussi pour un compte ouvert par « Changer d’utilisateur » (#876).
 - [x] Ajouter un compte : l’erreur nomme le champ fautif, en rouge, à place réservée ; « Bob » propose « bob » (#866).
 - [x] Supprimer un compte : boîte titrée, icône d’avertissement, « Nom complet (identifiant) », bouton « Supprimer » (#867).
