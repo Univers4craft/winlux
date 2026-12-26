@@ -481,7 +481,8 @@ unsafe fn read_small_file(path: &core::ffi::CStr, out: &mut [u8]) -> usize {
 /// la langue choisie dans Paramètres, sinon `LANG`.
 unsafe fn load_preferences() {
     let mut buf = [0u8; 4096];
-    let n = read_small_file(c"Z:\\run\\winlux\\control.txt", &mut buf);
+    let mut status = [0u8; 160];
+    let n = read_small_file(control_status_path(&mut status), &mut buf);
     for line in buf[..n].split(|&c| c == b'\n') {
         match line {
             b"theme=light" => DARK = false,

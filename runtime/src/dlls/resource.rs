@@ -18,14 +18,20 @@ fn rd32(b: &[u8], o: usize) -> Option<u32> {
     pe::rd32(b, o)
 }
 
-/// Trouve le répertoire de ressources du module.
-fn resource_root(base: usize) -> Option<(usize, &'static [u8])> {
+/// Module (image ou image de données) qui commence à `base`.
+fn module_at(base: usize) -> Option<loader::Module> {
     let base = base & !loader::DATA_HANDLE_BITS;
-    let m = {
+    {
         let mods = loader::MODULES.lock().unwrap();
         mods.iter().find(|m| m.base == base).cloned()
     }
-    .or_else(|| loader::data_image(base))?;
+    .or_else(|| loader::data_image(base))
+}
+
+/// Trouve le répertoire de ressources du module.
+fn resource_root(base: usize) -> Option<(usize, &'static [u8])> {
+    let base = base & !loader::DATA_HANDLE_BITS;
+    let m = module_at(base)?;
     let d = m.pe.dir(DIR_RESOURCE);
     if d.rva == 0 || d.size == 0 {
         return None;
@@ -125,7 +131,13 @@ fn find_resource_data(
 ) -> Option<(u32, u32)> {
     let entry = find_resource_entry(base, type_id, name_id, type_is_str, name_is_str)?;
     // SAFETY: find_resource_entry a vérifié que l'entrée est dans la section.
-    unsafe { Some(read_data_entry(entry)) }
+    let (rva, size) = unsafe { read_data_entry(entry) };
+    // L'entrée vient du fichier : un .exe abîmé peut y annoncer n'importe
+    // quelle RVA ou taille, et les appelants (manifeste lu au lancement,
+    // icônes, ressources D3DX) lisent ces octets. Les données doivent tenir
+    // dans l'image projetée.
+    let end = (rva as usize).checked_add(size as usize)?;
+    (end <= module_at(base)?.size).then_some((rva, size))
 }
 
 /// RVA et taille lues dans une IMAGE_RESOURCE_DATA_ENTRY en mémoire.
@@ -247,6 +259,19 @@ fn choose_language(ids: &[(u16, usize)], lang: u16, thread_lang: u16) -> Option<
 }
 
 /// Manifeste d'application (RT_MANIFEST, identifiant 1) d'un module chargé.
+/// Manifeste d'une DLL : ressource RT_MANIFEST 2
+/// (ISOLATIONAWARE_MANIFEST_RESOURCE_ID) ou 3, à défaut 1 (Learn,
+/// « Using Side-by-side Assemblies as a Resource »).
+pub fn dll_manifest(base: usize) -> Option<String> {
+    let (rva, size) = [2, 3, 1]
+        .into_iter()
+        .find_map(|id| find_resource_data(base, 24, id, false, false))?;
+    // SAFETY: find_resource_data a vérifié que la section est dans l'image.
+    let bytes =
+        unsafe { std::slice::from_raw_parts((base + rva as usize) as *const u8, size as usize) };
+    Some(String::from_utf8_lossy(bytes).into_owned())
+}
+
 pub fn manifest(base: usize) -> Option<String> {
     let (rva, size) = find_resource_data(base, 24, 1, false, false)?;
     // SAFETY: find_resource_data a vérifié que la section est dans l'image.
@@ -936,6 +961,34 @@ mod tests {
             0
         );
         assert_eq!(crate::process::last_error(), ERROR_RESOURCE_NAME_NOT_FOUND);
+    }
+
+    /// Données de ressource annoncées hors de l'image (taille ou RVA
+    /// abîmées) : refusées au lieu d'être lues au-delà de la projection.
+    #[test]
+    fn donnees_de_ressource_hors_de_l_image_refusees() {
+        let _teb = crate::process::test_teb();
+        let mut r = section_rsrc();
+        let h = image_de_donnees_avec(&r, "valide");
+        assert_eq!(resource_bytes(h, 5, 10).map(<[u8]>::len), Some(4));
+        loader::free_data(h);
+        for (cas, rva, taille) in [
+            ("taille", 0x1000u32, 0xffff_0000u32),
+            ("rva", 0x7fff_0000, 4),
+            ("débordement", 0xffff_fff0, 0x20),
+            ("bord", 0x1ffd, 4),
+        ] {
+            r[0x60..0x64].copy_from_slice(&rva.to_le_bytes());
+            r[0x64..0x68].copy_from_slice(&taille.to_le_bytes());
+            let h = image_de_donnees_avec(&r, cas);
+            assert_eq!(resource_bytes(h, 5, 10).map(<[u8]>::len), None, "{cas}");
+            loader::free_data(h);
+        }
+        // Dernier octet de l'image : encore lisible.
+        r[0x60..0x64].copy_from_slice(&0x1ffcu32.to_le_bytes());
+        let h = image_de_donnees_avec(&r, "fin");
+        assert_eq!(resource_bytes(h, 5, 10).map(<[u8]>::len), Some(4));
+        loader::free_data(h);
     }
 
     /// Type 10, nom 5, en deux langues rangées en-US (0x409, données en

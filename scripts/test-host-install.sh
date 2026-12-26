@@ -17,6 +17,13 @@ fail() { echo "ÉCHEC : $*" >&2; exit 1; }
 ok() { echo "  OK     $*"; }
 
 test "$(id -u)" = 0 || fail "à lancer en root (sudo)"
+# Conteneur sans privilège (runner Forgejo) : binfmt_misc n'y est ni monté
+# ni montable, l'enregistrement ne peut pas y être vérifié (#567). Sur une
+# vraie machine, son absence reste un échec.
+if test -e /.dockerenv && ! test -w "$binfmt/register"; then
+    echo "ignoré : binfmt_misc indisponible dans ce conteneur (pas de $binfmt/register)"
+    exit 0
+fi
 test -x "$root/target/release/winlux" || fail "target/release/winlux absent (cargo build --release -p winlux)"
 test -f "$testdir/hello.exe" || fail "hello.exe absent ($testdir)"
 test ! -e "$binfmt/winlux" || fail "une entrée binfmt winlux existe déjà : machine non vierge"

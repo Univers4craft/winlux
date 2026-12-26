@@ -12,7 +12,7 @@ l'openbox d'Ubuntu 3.6.1-12ubuntu3 : 10 fenêtres bloquées sur 10.
 
 Ici, à chaque tour : Xvfb neuf, openbox avec le rc.xml de la session, une fenêtre GTK affichée dès que
 _NET_SUPPORTING_WM_CHECK apparaît, et rien d'autre ne touche l'écran. Elle doit
-être gérée (dans _NET_CLIENT_LIST) en moins de 5 s, à chaque tour.
+être gérée (dans _NET_CLIENT_LIST) en moins de 30 s (machine chargée), à chaque tour.
 
     WINLUX_OPENBOX=build/openbox/openbox python3 scripts/test-openbox-demarrage.py
 """
@@ -47,7 +47,9 @@ try:
             break
     w.show_all(); Gdk.flush()
     debut = time.monotonic()
-    while time.monotonic() - debut < 5:
+    # 30 s : sur une machine chargée, openbox met plusieurs secondes à finir
+    # de démarrer ; le défaut #3190 retient la fenêtre pour toujours.
+    while time.monotonic() - debut < 30:
         while Gtk.events_pending(): Gtk.main_iteration()
         if sys.argv[2] in subprocess.run(["wmctrl", "-l"], capture_output=True, text=True).stdout:
             print(f"gérée en {(time.monotonic() - debut) * 1000:.0f} ms"); sys.exit(0)
@@ -57,6 +59,32 @@ try:
 finally:
     openbox.kill(); openbox.wait()
 """
+
+
+def un_tour():
+    lu, ecrit = os.pipe()
+    xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(ecrit), "-screen", "0", "1024x600x24", "-nolisten", "tcp"],
+                            pass_fds=(ecrit,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.close(ecrit)
+    # Xvfb écrit le numéro puis le saut de ligne en deux fois, et s'arrête
+    # (« Cannot write display number to fd ») si le tube est déjà fermé :
+    # lire jusqu'au saut de ligne avant de le fermer.
+    lu_xvfb = b""
+    while not lu_xvfb.endswith(b"\n"):
+        morceau = os.read(lu, 16)
+        if not morceau:
+            break
+        lu_xvfb += morceau
+    ecran = lu_xvfb.decode().strip()
+    os.close(lu)
+    try:
+        env = dict(os.environ, DISPLAY=f":{ecran}", NO_AT_BRIDGE="1")
+        r = subprocess.run([sys.executable, "-c", SONDE, str(OPENBOX), TITRE, str(RC)], env=env,
+                           capture_output=True, text=True, timeout=120)
+        sortie = (r.stdout + r.stderr).strip().splitlines()
+        return r.returncode == 0, sortie[-1] if sortie else str(r.returncode)
+    finally:
+        xvfb.kill(); xvfb.wait()
 
 
 def main():
@@ -71,21 +99,9 @@ def main():
         return 1
     echecs = 0
     for tour in range(1, TOURS + 1):
-        lu, ecrit = os.pipe()
-        xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(ecrit), "-screen", "0", "1024x600x24", "-nolisten", "tcp"],
-                                pass_fds=(ecrit,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        os.close(ecrit)
-        ecran = os.read(lu, 16).decode().strip()
-        os.close(lu)
-        try:
-            env = dict(os.environ, DISPLAY=f":{ecran}", NO_AT_BRIDGE="1")
-            r = subprocess.run([sys.executable, "-c", SONDE, str(OPENBOX), TITRE, str(RC)], env=env,
-                               capture_output=True, text=True, timeout=60)
-            sortie = (r.stdout + r.stderr).strip().splitlines()
-            print(f"tour {tour} : {sortie[-1] if sortie else r.returncode}")
-            echecs += r.returncode != 0
-        finally:
-            xvfb.kill(); xvfb.wait()
+        ok, texte = un_tour()
+        print(f"tour {tour} : {texte}")
+        echecs += not ok
     if echecs:
         print(f"ÉCHEC : {echecs} fenêtre(s) sur {TOURS} affichée(s) pendant le démarrage d'openbox jamais gérée(s) (#3190)")
         return 1
