@@ -27,6 +27,9 @@ on:
       - scripts/fetch-ovmf-ia32.sh
       - scripts/install.sh
       - scripts/test-install-vm-guest.sh
+      # Le test QEMU de l'ISO et le test terminal embarqué dans l'image (#3317).
+      - scripts/test-live-iso-qemu.sh
+      - scripts/test-terminal-guest.sh
       # Tout ce qui change le contenu de l'image : #359 a retiré Thunar via
       # stage-desktop-components.sh sans que l'ISO soit reconstruite ici.
       - scripts/build-live-iso.sh
@@ -42,13 +45,20 @@ on:
 
 permissions:
   contents: write
+  # core/main only: download the Winlux kernel built by kernel.yml.
+  actions: read
 
+# Sur Forgejo (la 302, 10 Go), Release et apt-base démarrent chacune des VM
+# de 3 Go : elles partagent un seul groupe pour ne jamais tourner ensemble
+# (#1381), et la CI de PR s'en passe, puisque chaque PR est testée sur GitHub
+# dans son lot. Sur GitHub, rien ne change.
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.server_url != 'https://github.com' && 'lourd-302' || format('release-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.server_url == 'https://github.com' }}
 
 jobs:
   release:
+    if: github.server_url == 'https://github.com' || github.event_name != 'pull_request'
     # The desktop packages and native libraries are built against Ubuntu Resolute.
     runs-on: ubuntu-26.04
     env:
@@ -76,14 +86,30 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      # Paquets .deb gardés d'une exécution à l'autre (#1329) : une Release
+      # suivante ne retélécharge presque rien.
+      - name: Cache des paquets apt
+        # Jamais pour une publication (tag) : elle télécharge tout elle-même.
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/cache@v4
+        with:
+          path: ~/apt-archives
+          key: apt-release-${{ runner.os }}-${{ hashFiles('.github/workflows/release.yml') }}
+          restore-keys: apt-release-${{ runner.os }}-
+
       - name: Installer les outils système
-        # Miroir lent (#1256) : une heure au plus, et apt-get réessaie un
-        # téléchargement figé au lieu d'attendre la limite de 6 h du job.
+        # Miroir lent (#1256, #1329) : le miroir le plus rapide est choisi,
+        # une heure au plus, et apt-get réessaie un téléchargement figé.
         timeout-minutes: 60
         run: |
           printf 'Acquire::http::Timeout "60";\nAcquire::https::Timeout "60";\nAcquire::Retries "5";\n' | sudo tee /etc/apt/apt.conf.d/80winlux-timeout >/dev/null
+          mkdir -p "$HOME/apt-archives/partial"
+          # Seulement pour les installations ci-dessous, pas pour apt en
+          # général (prepare-desktop-packages.py a son propre Dir::Cache).
+          arch="-o Dir::Cache::Archives=$HOME/apt-archives"
+          sh scripts/ci-apt-mirror.sh
           sudo apt-get update -q
-          sudo apt-get install -y -q \
+          sudo apt-get $arch install -y -q \
             xorriso squashfs-tools grub-pc-bin grub-efi-amd64-bin grub-efi-ia32-bin \
             linux-image-generic xserver-xorg-core \
             x11-xserver-utils xinput gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 \
@@ -97,12 +123,15 @@ jobs:
             python3-gi gir1.2-gtk-3.0 \
             clang lld llvm \
             dotnet-runtime-10.0
-          sudo apt-get install -y -q openbox wmctrl xdotool x11-utils
+          sudo apt-get $arch install -y -q openbox wmctrl xdotool x11-utils
           # Openbox de Winlux (#3064), construit par build-live-iso.sh.
-          sudo apt-get install -y -q autoconf automake libtool gettext autopoint pkg-config \
+          sudo apt-get $arch install -y -q autoconf automake libtool gettext autopoint pkg-config \
             libglib2.0-dev libxml2-dev libpango1.0-dev libx11-dev libxft-dev libxrandr-dev \
             libxinerama-dev libxcursor-dev libstartup-notification0-dev libsm-dev libxext-dev \
             libimlib2-dev librsvg2-dev libxi-dev
+          # Le cache est enregistré par l'utilisateur du job, pas par root.
+          sudo rm -rf "$HOME/apt-archives/partial" "$HOME/apt-archives/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/apt-archives"
           # UEFI 32 bits pour QEMU : Ubuntu 26.04 n a plus ovmf-ia32 (paquet 24.04 vérifié par SHA-256).
           ovmf32=$(sh scripts/fetch-ovmf-ia32.sh "$RUNNER_TEMP/ovmf-ia32")
           echo "WINLUX_OVMF32=$ovmf32/OVMF32_CODE_4M.fd" >>"$GITHUB_ENV"
@@ -134,6 +163,39 @@ jobs:
           done
           xvfb-run -a -s '-screen 0 1920x1080x24 -noreset' /usr/bin/python3 -B scripts/test-window-performance.py
 
+      # Experimental branch core/main (CORE-2.7): the image is built on the
+      # Winlux kernel of the latest green kernel.yml run instead of Ubuntu's,
+      # then goes through the same boot and installation checks.
+      - name: Installer le noyau Winlux (core/main)
+        if: github.ref == 'refs/heads/core/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow kernel.yml --branch core/main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          test -n "$run"
+          # Only a run of this repository's own core/main, on a commit this
+          # checkout contains (no fork, no other branch).
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.head_repository.full_name, .head_branch, .event, .head_sha] | @tsv' >"$RUNNER_TEMP/kernel-run"
+          IFS="$(printf '\t')" read -r repo branch event sha <"$RUNNER_TEMP/kernel-run"
+          test "$repo" = "$GITHUB_REPOSITORY" && test "$branch" = core/main && test "$event" = push
+          git merge-base --is-ancestor "$sha" HEAD
+          echo "Winlux kernel from run $run"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/winlux-kernel-run"
+          deb=$(find "$RUNNER_TEMP/winlux-kernel-run" -name 'linux-image-*-winlux_*.deb' | head -1)
+          test -n "$deb"
+          (cd "$(dirname "$deb")" && sha256sum -c --ignore-missing SHA256SUMS)
+          root="$RUNNER_TEMP/winlux-kernel-root"
+          dpkg-deb -x "$deb" "$root"
+          release=$(ls "$root/lib/modules" 2>/dev/null || ls "$root/usr/lib/modules")
+          test "$(printf '%s\n' "$release" | wc -l)" -eq 1
+          printf '%s\n' "$release" | grep -Eqx '[0-9]+\.[0-9]+(\.[0-9]+)?-winlux'
+          modules="$root/lib/modules/$release"; test -d "$modules" || modules="$root/usr/lib/modules/$release"
+          sudo cp -a "$modules" "/lib/modules/$release"
+          sudo depmod "$release"
+          sudo install -m 644 "$root/boot/vmlinuz-$release" "/boot/vmlinuz-$release"
+          echo "WINLUX_TEST_KERNEL=/boot/vmlinuz-$release" >>"$GITHUB_ENV"
+          echo "Kernel $release installed for the image build"
+
       - name: Autoriser KVM
         # Without it QEMU falls back to TCG: the APT base install and the VM
         # validations are then far slower than their timeouts.
@@ -153,7 +215,7 @@ jobs:
         run: |
           # The runner boots a cloud (Azure) kernel without built-in virtio
           # disk support; the APT base VM and real PCs need the generic one.
-          kernel=$(find /boot -maxdepth 1 -name 'vmlinuz-*-generic' | sort -V | tail -1)
+          kernel=${WINLUX_TEST_KERNEL:-$(find /boot -maxdepth 1 -name 'vmlinuz-*-generic' | sort -V | tail -1)}
           test -n "$kernel"
           release=$(basename "$kernel" | sed 's/^vmlinuz-//')
           # Ubuntu restricts /boot to root; copy only the kernel, then build
@@ -261,6 +323,10 @@ jobs:
             sh scripts/sign-update-manifest.sh build/winlux-update-manifest.txt ||
               echo "::warning::Manifeste de validation non signé : les PC avec la clé publique le refuseront."
             cp build/winlux-update-manifest.txt "build/$asset" build/iso-validation/
+            for key in kernel_asset initramfs_asset; do
+              file=$(sed -n "s/^$key=//p" build/winlux-update-manifest.txt)
+              if test -n "$file"; then cp "build/$file" build/iso-validation/; fi
+            done
             if test -f build/winlux-update-manifest.txt.sig; then cp build/winlux-update-manifest.txt.sig build/iso-validation/; fi
           else
             echo "::warning::Paquet de mise à jour non construit : l'artefact ne contient que l'ISO."
@@ -282,6 +348,24 @@ jobs:
 
       # Gardés aussi quand le run est vert (#3203) : sans un démarrage réussi
       # (qemu-uefi32.log…) on ne peut rien comparer à un démarrage qui panique.
+      # core/main: what the image looks like on the Winlux kernel, booted
+      # normally in BIOS, UEFI and 32-bit UEFI (screenshots only).
+      - name: Captures de l'ISO sur le noyau Winlux (core/main)
+        if: ${{ !cancelled() && github.ref == 'refs/heads/core/main' && steps.iso.outcome == 'success' }}
+        run: |
+          # The validation step has moved the ISO into build/iso-validation.
+          iso=build/winlux-live-$RELEASE_NAME.iso
+          test -f "$iso" || iso=build/iso-validation/winlux-live-$RELEASE_NAME.iso
+          sh core/kernel/screenshots.sh "$iso" build/winlux-kernel-shots
+
+      - name: Conserver les captures (core/main)
+        if: ${{ !cancelled() && github.ref == 'refs/heads/core/main' && steps.iso.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: winlux-kernel-screenshots-${{ github.run_number }}
+          retention-days: 30
+          path: build/winlux-kernel-shots/
+
       - name: Conserver les journaux de validation
         if: always()
         uses: actions/upload-artifact@v4
@@ -337,6 +421,11 @@ jobs:
           if grep -q '^notes_asset=' build/winlux-update-manifest.txt; then
             set -- "$@" build/winlux-release-notes.txt
           fi
+          # Noyau et initramfs livrés avec la mise à jour (#182).
+          for key in kernel_asset initramfs_asset; do
+            file=$(sed -n "s/^$key=//p" build/winlux-update-manifest.txt)
+            if test -n "$file"; then set -- "$@" "build/$file"; fi
+          done
           if [ "$SKIP_ISO" = "false" ]; then
             set -- "$@" "build/winlux-live-$GITHUB_REF_NAME.iso" "build/winlux-live-$GITHUB_REF_NAME.iso.sha256" build/sources-gpl.tsv
           fi
@@ -374,4 +463,8 @@ jobs:
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > published-assets.txt
           grep -qx "$asset" published-assets.txt
           grep -qx "$asset.sha256" published-assets.txt
+          for key in kernel_asset initramfs_asset; do
+            file=$(sed -n "s/^$key=//p" published-manifest.txt)
+            if test -n "$file"; then grep -qx "$file" published-assets.txt; fi
+          done
           echo "Mise à jour publiée : $(cat published-manifest.txt | tr '\n' ' ')"
