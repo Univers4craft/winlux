@@ -64,10 +64,6 @@ CODEX_ACCOUNT = ACCOUNTS / "chatgpt"
 JOURNAL = Path(os.environ.get("WINLUX_JOURNAL_DIR") or ("/run/winlux/journal" if os.geteuid() == 0 else f"/run/winlux/journal-{os.geteuid()}"))
 DESKTOP_FILE = "/usr/share/applications/winlux-assistant.desktop"
 MODEL = os.environ.get("WINLUX_ASSISTANT_MODEL", "sonnet")
-FIRST_PLUGIN = 30  # 1 à 11 sont livrés ou réservés (11 = Widgets) : loin d'eux.
-PANEL_AFTER = 8  # séparateur qui pousse les icônes à droite : le bouton vient juste après.
-BALANCE_EDGE = 46  # repère d'un pixel du début du bloc de droite (#2467) : le bouton vient après lui
-FLOAT_CORNER = 45  # barre flottante : séparateur gardant le coin droit de la capsule libre (#889)
 NPM_REGISTRY = os.environ.get("WINLUX_NPM_REGISTRY", "https://registry.npmjs.org").rstrip("/")
 # Révisions figées, empreinte SHA-256 écrite ici (#911) : jamais « la dernière
 # publiée » (« latest » de llama.cpp, v0.9.0, n'avait même aucun binaire).
@@ -1186,123 +1182,18 @@ def account_name(status):
     return ""
 
 
-# ── Bouton de la barre des tâches (greffon lanceur xfce4-panel) ─────────────
-
-def _xfconf(*args):
-    try:
-        return subprocess.run(["xfconf-query", "-c", "xfce4-panel", *args], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def _panel_ids():
-    """Ordre des greffons ; xfconf-query l'écrit après « Value is an array with N items: »."""
-    result = _xfconf("-p", "/panels/panel-1/plugin-ids")
-    if result is None or result.returncode:
-        return None
-    return [int(line) for line in result.stdout.splitlines() if line.strip().isdigit()]
-
-
-def _set_panel_ids(ids):
-    args = []
-    for number in ids:
-        args += ["-t", "int", "-s", str(number)]
-    result = _xfconf("-p", "/panels/panel-1/plugin-ids", "-a", *args)
-    return result is not None and not result.returncode
-
-
-def _plugin_type(number):
-    result = _xfconf("-p", f"/plugins/plugin-{number}")
-    return result.stdout.strip() if result is not None and not result.returncode else None
-
-
-def _plugin_is_ours(number):
-    result = _xfconf("-p", f"/plugins/plugin-{number}/items")
-    return result is not None and not result.returncode and "winlux-assistant.desktop" in result.stdout
-
-
-def _panel_on_bus(wait=10.0):
-    """Vrai quand la barre tient son nom org.xfce.Panel sur le bus de session.
-    À l'ouverture de session le processus existe avant d'avoir pris ce nom :
-    « xfce4-panel -r » envoyé trop tôt affichait « Impossible d'envoyer un
-    message D-Bus » sur le bureau (Forgejo #42, #52). Attend jusqu'à `wait` s."""
-    if not shutil.which("gdbus"):
-        return True
-    deadline = time.monotonic() + wait
-    while True:
-        try:
-            out = subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
-                                  "--object-path", "/org/freedesktop/DBus",
-                                  "--method", "org.freedesktop.DBus.NameHasOwner", "--timeout", "2",
-                                  "org.xfce.Panel"], capture_output=True, text=True, timeout=5)
-            if "true" in out.stdout:
-                return True
-        except (OSError, subprocess.SubprocessError):
-            return False
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.2)
-
-
-def _panel_restart():
-    """La barre en cours ne charge un greffon ajouté ou retiré qu'en redémarrant."""
-    if not shutil.which("xfce4-panel"):
-        return
-    try:
-        if subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "xfce4-panel"], capture_output=True,
-                          timeout=5).returncode == 0 and _panel_on_bus():
-            subprocess.run(["xfce4-panel", "-r"], capture_output=True, timeout=15)
-    except (OSError, subprocess.SubprocessError):
-        pass
-
+# ── Bouton de la barre des tâches ───────────────────────────────────────────
 
 def panel_add():
-    """Ajoute le bouton de l'assistant juste à gauche des icônes de la barre (un seul,
-    quel que soit le nombre d'assistants activés)."""
-    # Barre de Winlux (winlux-taskbar, #799) : elle lit ce drapeau et suit le
-    # fichier, sans greffon ni redémarrage.
+    """Bouton de l'assistant dans la barre, juste à gauche des icônes (un seul,
+    quel que soit le nombre d'assistants activés). La barre de Winlux (#799)
+    lit ce drapeau et suit le fichier, sans greffon ni redémarrage."""
     write_config(panel_button=1)
-    if not shutil.which("xfconf-query"):
-        return True
-    ids = _panel_ids()
-    if ids is None:
-        return False
-    number = read_config().get("panel_plugin", "")
-    if not (number.isdigit() and _plugin_type(number) == "launcher" and _plugin_is_ours(number)):
-        # 40 à 49 : marges de la barre flottante (winlux-control, #889).
-        number = next(str(n) for n in range(FIRST_PLUGIN, 400) if not 40 <= n < 50 and _plugin_type(n) is None)
-        for prop, kind, value in ((f"/plugins/plugin-{number}", "string", "launcher"),
-                                  (f"/plugins/plugin-{number}/show-label", "bool", "false")):
-            _xfconf("-p", prop, "-n", "-t", kind, "-s", value)
-        _xfconf("-p", f"/plugins/plugin-{number}/items", "-n", "-a", "-t", "string", "-s", DESKTOP_FILE)
-    write_config(panel_plugin=number)
-    if int(number) not in ids:
-        if FLOAT_CORNER in ids:  # barre flottante (#889) : avant la réserve du coin droit
-            position = ids.index(FLOAT_CORNER)
-        else:
-            after = BALANCE_EDGE if BALANCE_EDGE in ids else PANEL_AFTER
-            position = ids.index(after) + 1 if after in ids else max(len(ids) - 1, 0)
-        ids.insert(position, int(number))
-        if not _set_panel_ids(ids):
-            return False
-        _panel_restart()
     return True
 
 
 def panel_remove():
-    number = read_config().get("panel_plugin", "")
-    write_config(panel_button=None)
-    if not number.isdigit() or not shutil.which("xfconf-query"):
-        return True
-    ids = _panel_ids()
-    shown = ids is not None and int(number) in ids
-    if shown:
-        _set_panel_ids([n for n in ids if n != int(number)])
-    if _plugin_is_ours(number):
-        _xfconf("-p", f"/plugins/plugin-{number}", "-r", "-R")
-    write_config(panel_plugin=None)
-    if shown:
-        _panel_restart()
+    write_config(panel_button=None, panel_plugin=None)
     return True
 
 
@@ -1456,7 +1347,8 @@ def read_system():
     except (OSError, StopIteration, ValueError):
         pass
     try:
-        status = dict(line.split("=", 1) for line in Path("/run/winlux/control.txt").read_text().splitlines()
+        status = dict(line.split("=", 1) for line in Path(f"/run/winlux/control-{os.getuid()}/control.txt" if os.getuid()
+                                             else "/run/winlux/control.txt").read_text().splitlines()
                       if "=" in line)
         for key, label in (("gpu", "Carte graphique"), ("display_mode", "Écran"), ("virtual_machine", "Machine virtuelle")):
             if status.get(key):

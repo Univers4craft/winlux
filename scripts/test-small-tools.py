@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory() as folder:
 for key, row in rename["_TR"].items():
     assert len(row) == 3 and all(row), key
 
-# ── Branchements : raccourcis, migration, image, Explorateur, Thunar ──
+# ── Branchements : raccourcis, migration, image, Explorateur, Bureau ──
 ns = "{http://openbox.org/3.4/rc}"
 rc = ET.parse(ROOT / "integration/native/config/openbox/rc.xml").getroot()
 bindings = {k.get("key"): k.findtext(f"{ns}action/{ns}command") for k in rc.iter(f"{ns}keybind")}
@@ -105,9 +105,9 @@ assert '"W-C-t"' in config and '"W-S-c"' in config
 stage = (HERE / "stage-desktop-components.sh").read_text()
 for name in ("colorpicker", "rename"):
     assert f"'winlux-{name}.py:winlux-{name}'" in stage, name
-uca = ET.parse(ROOT / "integration/native/config/Thunar/uca.xml").getroot()
-action = next(a for a in uca.iter("action") if (a.findtext("command") or "").startswith("winlux-rename"))
-assert {n.get("{http://www.w3.org/XML/1998/namespace}lang") for n in action.iter("name")} == {None, "en", "es", "de"}
+# Bureau de Winlux (Thunar n'est plus là, #799) : clic droit sur plusieurs fichiers.
+shell = (HERE / "winlux-desktop-shell.py").read_text()
+assert 'program("winlux-rename")' in shell and '"Renommer plusieurs fichiers…": (' in shell
 explorer = (ROOT / "testexe/src/shell/explorer.rs").read_text(encoding="utf-8")
 assert "Item::BulkRename" in explorer and 'b"winlux-rename"' in explorer
 desktop = (ROOT / "integration/native/applications/winlux-colorpicker.desktop").read_text()
