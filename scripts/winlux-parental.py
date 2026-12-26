@@ -2448,6 +2448,7 @@ class ParentalPanel:
         label.get_style_context().add_class("section")
         self.box.pack_start(label, False, False, 0)
         standard = [account for account in answer.get("accounts", []) if not account["admin"]]
+        self.titles = {}
         if not standard:
             box = self.card()
             self.line(box, _t("Aucun compte standard sur ce PC. Créez d’abord un compte pour l’enfant dans Comptes."),
@@ -2456,6 +2457,7 @@ class ParentalPanel:
             box = self.card()
             name = account["name"]
             title = f"{account['fullname']} ({name})" if account["fullname"] and account["fullname"] != name else name
+            self.titles[name] = title
             today = account.get("today") or {}
             if account["enabled"]:
                 used = duration(today.get("used", 0))
@@ -2495,6 +2497,12 @@ class ParentalPanel:
         back = self.button(_t("‹ Tous les comptes"), self.load_accounts, "parental-back")
         back.set_halign(Gtk.Align.START)
         self.box.pack_start(back, False, False, 0)
+        # Le compte réglé, en tête de page : sans lui, rien ne disait à qui
+        # s'appliquaient les limites quand plusieurs enfants sont surveillés (#890).
+        heading = self.Gtk.Label(label=getattr(self, "titles", {}).get(self.user, self.user), xalign=0)
+        heading.get_style_context().add_class("section")
+        heading.set_name("parental-account")
+        self.box.pack_start(heading, False, False, 0)
         self.message = self.text("", "error", name="parental-message")
         self.message.set_no_show_all(True)
         self.time_section(report.get("today") or {})

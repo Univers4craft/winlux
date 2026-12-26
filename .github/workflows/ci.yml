@@ -418,8 +418,11 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-signin|')
         run: python3 -B scripts/test-signin.py
       - name: Vérifier le contrôle parental (le compte surveillé ne lève pas sa restriction, #661)
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-parental|')
-        run: python3 -B scripts/test-parental.py
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-parental|') || contains(env.CI_TESTS, '|test-parental-account-name|')
+        run: |
+          python3 -B scripts/test-parental.py
+          sudo apt-get install -y -q xvfb xauth python3-gi gir1.2-gtk-3.0
+          xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-parental-account-name.py
       - name: Vérifier que le Xorg de l'init a sa session (changement d'utilisateur, VT)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-xorg-session|')
         run: python3 -B scripts/test-xorg-session.py
