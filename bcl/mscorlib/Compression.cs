@@ -7,9 +7,9 @@
 // DEFLATE) et la spécification APPNOTE.TXT de PKWARE (format ZIP, Zip64).
 // Aucun code de Microsoft, de Mono, de Wine ni de zlib.
 //
-// Limites, nommées : pas de compression (Compress et les modes Create/Update
-// lèvent NotSupportedException) ; DeflateStream décompresse tout son flux
-// source au premier Read ; pas de contrôle du CRC-32, comme .NET Framework 4.x.
+// Limites, nommées : ZipArchive ne fait que lire (Create/Update lèvent
+// NotSupportedException) ; DeflateStream décompresse tout son flux source au
+// premier Read, et compresse tout à sa fermeture (CompressionEcriture.cs).
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Text;
@@ -233,15 +233,20 @@ namespace System.IO.Compression
         private Stream _source;
         private readonly bool _laisserOuvert;
         private MemoryStream _clair;
+        private MemoryStream _aEcrire; // mode Compress : tout est compressé à la fermeture
 
         public DeflateStream(Stream stream, CompressionMode mode) : this(stream, mode, false) { }
 
         public DeflateStream(Stream stream, CompressionMode mode, bool leaveOpen)
         {
             if (stream == null) throw new ArgumentNullException("stream");
-            if (mode != CompressionMode.Decompress)
-                throw new NotSupportedException("Winlux: DeflateStream compression is not implemented.");
-            if (!stream.CanRead) throw new ArgumentException("Stream does not support reading.", "stream");
+            if (mode == CompressionMode.Compress)
+            {
+                if (!stream.CanWrite) throw new ArgumentException("Stream does not support writing.", "stream");
+                _aEcrire = new MemoryStream();
+            }
+            else if (mode != CompressionMode.Decompress) throw new ArgumentException("Enum value was out of legal range.", "mode");
+            else if (!stream.CanRead) throw new ArgumentException("Stream does not support reading.", "stream");
             _source = stream;
             _laisserOuvert = leaveOpen;
         }
@@ -250,9 +255,9 @@ namespace System.IO.Compression
         public DeflateStream(Stream stream, CompressionLevel compressionLevel, bool leaveOpen) : this(stream, CompressionMode.Compress, leaveOpen) { }
 
         public Stream BaseStream { get { return _source; } }
-        public override bool CanRead { get { return _source != null; } }
+        public override bool CanRead { get { return _source != null && _aEcrire == null; } }
         public override bool CanSeek { get { return false; } }
-        public override bool CanWrite { get { return false; } }
+        public override bool CanWrite { get { return _source != null && _aEcrire != null; } }
         public override long Length { get { throw new NotSupportedException("This operation is not supported."); } }
         public override long Position
         {
@@ -263,11 +268,17 @@ namespace System.IO.Compression
         public override void Flush() { }
         public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException("This operation is not supported."); }
         public override void SetLength(long value) { throw new NotSupportedException("This operation is not supported."); }
-        public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException("This operation is not supported."); }
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (_source == null) throw new ObjectDisposedException("DeflateStream");
+            if (_aEcrire == null) throw new InvalidOperationException("Writing to the compression stream is not supported.");
+            _aEcrire.Write(buffer, offset, count);
+        }
 
         public override int Read(byte[] buffer, int offset, int count)
         {
             if (_source == null) throw new ObjectDisposedException("DeflateStream");
+            if (_aEcrire != null) throw new InvalidOperationException("Reading from the compression stream is not supported.");
             if (buffer == null) throw new ArgumentNullException("buffer");
             if (offset < 0 || count < 0 || offset + count > buffer.Length) throw new ArgumentOutOfRangeException("count");
             if (_clair == null)
@@ -281,9 +292,22 @@ namespace System.IO.Compression
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && _source != null && !_laisserOuvert) _source.Dispose();
-            _source = null;
-            base.Dispose(disposing);
+            try
+            {
+                if (disposing && _source != null && _aEcrire != null)
+                {
+                    byte[] c = Deflateur.Compresser(_aEcrire.ToArray());
+                    _source.Write(c, 0, c.Length);
+                    _source.Flush();
+                }
+            }
+            finally
+            {
+                if (disposing && _source != null && !_laisserOuvert) _source.Dispose();
+                _source = null;
+                _aEcrire = null;
+                base.Dispose(disposing);
+            }
         }
     }
 

@@ -105,6 +105,14 @@ impl Interpreter {
                             gen: Gen::default(),
                         };
                     }
+                    // Comme le runtime de référence, la méthode se cherche
+                    // aussi dans les parents du type nommé (#741) : un
+                    // programme compilé contre une bibliothèque où elle est
+                    // redéclarée (`new`) la trouve plus haut dans la nôtre.
+                    if let Some(c) = self.find_method_in_parents(asm, type_row, &name, mr.signature)
+                    {
+                        return c;
+                    }
                 }
                 let tr = self.assembly.get_type_ref(prow);
                 external(
@@ -156,6 +164,49 @@ impl Interpreter {
             },
             _ => external(String::new(), String::new()),
         }
+    }
+
+    /// Méthode héritée : cherchée dans les parents successifs du type
+    /// `type_row` de l'assembly `asm` (#741).
+    fn find_method_in_parents(
+        &self,
+        asm: usize,
+        type_row: u32,
+        name: &str,
+        sig_blob: u32,
+    ) -> Option<Callee> {
+        let mut id = self.domain[asm]
+            .type_ids
+            .get(type_row as usize)
+            .copied()
+            .flatten()?;
+        for _ in 0..64 {
+            let (parent, def, args) = types::with_types(|reg| {
+                let parent = reg.get(id).map_or(0, |t| t.parent);
+                let p = reg.get(parent);
+                (
+                    parent,
+                    p.and_then(|t| t.def),
+                    p.map(|t| t.type_args.clone()).unwrap_or_default(),
+                )
+            });
+            if parent == 0 || parent == id {
+                return None;
+            }
+            if let Some((pasm, prow)) = def {
+                if let Some(m) = self.find_method_in(pasm, prow, name, sig_blob) {
+                    return Some(Callee {
+                        target: Target::Managed(pasm, m),
+                        gen: Gen {
+                            t: args,
+                            m: Vec::new(),
+                        },
+                    });
+                }
+            }
+            id = parent;
+        }
+        None
     }
 
     /// Méthode `name` du type `type_row` de l'assembly `asm` dont la
@@ -298,7 +349,7 @@ fn sig_key(a: &Assembly, blob: &[u8]) -> String {
     key
 }
 
-fn type_key(a: &Assembly, et: &ElementType) -> String {
+pub(crate) fn type_key(a: &Assembly, et: &ElementType) -> String {
     let named = |coded: u32| {
         let (table, row) = CodedIndex::TypeDefOrRef.decode(coded);
         let (ns, name) = match table {

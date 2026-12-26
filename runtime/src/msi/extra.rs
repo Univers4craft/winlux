@@ -604,6 +604,24 @@ pub fn undo(m: &Manifest) -> Vec<RegEdit> {
         .collect()
 }
 
+/// Termine l'expansion d'une valeur REG_EXPAND_SZ avec les variables
+/// Windows par défaut : lue avant qu'elles soient posées, `%SystemRoot%`
+/// restait tel quel (`%ComSpec%` valait `%SystemRoot%\system32\cmd.exe`).
+fn expand_with_defaults(text: &str) -> String {
+    if !text.contains('%') {
+        return text.to_string();
+    }
+    let defaults = crate::paths::windows_env();
+    let mut out = text.to_string();
+    for (name, value) in &defaults {
+        let pattern = format!("%{name}%");
+        while let Some(at) = out.to_ascii_lowercase().find(&pattern.to_ascii_lowercase()) {
+            out.replace_range(at..at + pattern.len(), value);
+        }
+    }
+    out
+}
+
 /// Variables d'environnement Windows (registre) visibles par les .exe :
 /// celles du système puis de l'utilisateur, sans écraser l'environnement
 /// Linux déjà présent (PATH, HOME…).
@@ -618,7 +636,7 @@ pub fn apply_registry_environment() {
                 if crate::registry::is_string(v.kind) && !v.name.is_empty() {
                     let text = crate::registry::string_of(&v.bytes);
                     let text = if v.kind == 2 {
-                        crate::registry::expand(&text)
+                        expand_with_defaults(&crate::registry::expand(&text))
                     } else {
                         text
                     };
@@ -641,6 +659,18 @@ pub fn apply_registry_environment() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expansion_avec_les_variables_par_defaut() {
+        assert_eq!(
+            expand_with_defaults("%SystemRoot%\\system32\\cmd.exe"),
+            "C:\\Windows\\system32\\cmd.exe"
+        );
+        assert_eq!(
+            expand_with_defaults("%windir%;%Inconnue%"),
+            "C:\\Windows;%Inconnue%"
+        );
+    }
 
     #[test]
     fn ini() {

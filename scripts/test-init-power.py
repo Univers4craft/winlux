@@ -8,7 +8,9 @@ safe_power de l'init (scripts/build-live-iso.sh) avec un faux BusyBox :
 - cas normal : sync, remontage en lecture seule, puis « reboot -f » ;
 - sync bloqué : le garde-fou écrit s, u puis b (ou o pour l'arrêt) dans
   /proc/sysrq-trigger ;
-- mise à jour en cours : rien n'est arrêté.
+- mise à jour en cours : rien n'est arrêté ;
+- programmes déjà sortis : pas d'attente de 5 s (#383) ; un programme qui
+  reste : 50 tours de 0,1 s au plus, puis la suite.
 """
 import os
 import pathlib
@@ -26,7 +28,7 @@ assert function, "safe_power introuvable dans l'init"
 function = function.group(0)
 
 
-def run(action, sync_hangs=False, busy=False):
+def run(action, sync_hangs=False, busy=False, procs=None):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         log = tmp / "log"
@@ -35,18 +37,25 @@ def run(action, sync_hangs=False, busy=False):
         fake.write_text(f"""#!/bin/sh
 echo "$*" >> {log}
 case "$1" in
-    sleep) case "$2" in 25) sleep 0.6 ;; 5) sleep 0.1 ;; *) sleep 0.05 ;; esac ;;
+    sleep) case "$2" in 25) sleep 2 ;; 5) sleep 0.1 ;; 0.1) sleep 0.01 ;; *) sleep 0.05 ;; esac ;;
     sync) {'sleep 30' if sync_hangs else ':'} ;;
 esac
 exit 0
 """)
+        # Faux /proc : {pid: "état ppid"} ; vide = plus aucun programme.
+        proc = tmp / "proc"
+        for pid, fields in (procs or {}).items():
+            (proc / str(pid)).mkdir(parents=True)
+            (proc / str(pid) / "stat").write_text(f"{pid} (prog x) {fields} 0 0 0\n")
+        proc.mkdir(exist_ok=True)
         update = tmp / "winlux-update"
         update.write_text(f"#!/bin/sh\nexit {0 if busy else 1}\n")
         for path in (fake, update):
             path.chmod(path.stat().st_mode | stat.S_IEXEC)
         body = (function.replace("/bin/busybox", str(fake))
                 .replace("/usr/bin/winlux-update", str(update))
-                .replace(">/proc/sysrq-trigger", ">>" + str(sysrq)))
+                .replace(">/proc/sysrq-trigger", ">>" + str(sysrq))
+                .replace("/proc/[0-9]*", str(proc) + "/[0-9]*"))
         script = body + f"\nsafe_power {action}\n"
         process = subprocess.Popen(["sh", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, start_new_session=True)
@@ -79,6 +88,16 @@ print("sync bloqué : redémarrage forcé par le noyau (s, u, b)")
 calls, keys, out = run("poweroff", sync_hangs=True)
 assert keys.split() == ["s", "u", "o"], f"garde-fou absent : {keys!r}\n{out}"
 print("sync bloqué : arrêt forcé par le noyau (s, u, o)")
+
+calls, keys, out = run("poweroff", procs={2: "S 0", 40: "I 2", 77: "Z 1"})
+assert "sleep 5" not in calls and "sleep 0.1" not in calls, calls
+assert "poweroff -f" in calls, calls
+print("programmes sortis (threads du noyau, zombie) : arrêt sans attente")
+
+calls, keys, out = run("poweroff", procs={500: "S 1"})
+assert calls.count("sleep 0.1") == 50, calls.count("sleep 0.1")
+assert "poweroff -f" in calls, calls
+print("programme qui reste : 5 s au plus (50 × 0,1 s), puis l'arrêt")
 
 calls, keys, out = run("reboot", busy=True)
 assert "kill" not in calls and not keys, calls

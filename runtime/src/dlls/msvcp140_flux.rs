@@ -259,6 +259,10 @@ static ID_CODECVT_C: AtomicUsize = AtomicUsize::new(0);
 static ID_CODECVT_W: AtomicUsize = AtomicUsize::new(0);
 static ID_COLLATE_C: AtomicUsize = AtomicUsize::new(0);
 static ID_TIME_PUT_C: AtomicUsize = AtomicUsize::new(0);
+// numpunct<char> et numpunct<wchar_t> : facettes construites dans le .exe
+// (en-têtes), seul leur identifiant vient de msvcp140.
+static ID_NUMPUNCT_C: AtomicUsize = AtomicUsize::new(0);
+static ID_NUMPUNCT_W: AtomicUsize = AtomicUsize::new(0);
 
 /// `locale::id::_Get_index` : numéro attribué au premier usage.
 fn id_index(id: &AtomicUsize) -> usize {
@@ -493,6 +497,37 @@ unsafe extern "win64" fn getgloballocale() -> P {
     GLOBAL.load(Ordering::Acquire) as P
 }
 
+/// `static locale locale::global(const locale&)` (Transmission 4.1, Qt 6) :
+/// la locale donnée devient la locale globale, celle qu'un `locale()` par
+/// défaut copie, et l'ancienne est rendue par valeur. En x64, le résultat
+/// d'une classe rendue par valeur est construit dans `ret`, que la fonction
+/// rend aussi. La locale « C » de la bibliothèque n'est pas changée : nos
+/// facettes ne lisent pas setlocale.
+unsafe extern "win64" fn locale_global(ret: *mut usize, loc: *const usize) -> *mut usize {
+    locale_init(false);
+    let _g = Held::new(LOCK_LOCALE);
+    let old = GLOBAL.load(Ordering::Acquire) as P;
+    // L'ancienne globale, rendue avec sa propre référence.
+    *ret = 0;
+    *ret.add(LOC_PTR) = old as usize;
+    incref(old);
+    let new = if loc.is_null() {
+        old
+    } else {
+        *loc.add(LOC_PTR) as P
+    };
+    if !new.is_null() && new != old {
+        incref(new);
+        GLOBAL.store(new as usize, Ordering::Release);
+        // La référence que tenait la globale. La locale « C » la partage
+        // avec `classic()` et n'est jamais libérée.
+        if old as usize != CLASSIC.load(Ordering::Acquire) {
+            release(old);
+        }
+    }
+    ret
+}
+
 unsafe extern "win64" fn locale_classic() -> *const AtomicUsize {
     if CLASSIC.load(Ordering::Acquire) == 0 {
         locale_init(false);
@@ -606,6 +641,54 @@ unsafe extern "win64" fn locinfo_getcoll(_this: P, out: P) -> P {
     wr(out, 0, 0u32);
     wr(out, 8, std::ptr::null_mut::<u16>());
     out
+}
+
+/// `_Cvtvec` de la locale « C » (Transmission 4.1, Qt 6), rendu par valeur
+/// dans `out` : page 0, un octet au plus par caractère, locale « C », aucun
+/// octet de tête. Disposition de xlocinfo.h : `_Page` (unsigned int),
+/// `_Mbcurmax` (unsigned int, +4), `_Isclocale` (int, +8), `_Isleadbyte[32]`
+/// (+12) ; 44 octets. Transmission ne réserve que 48 octets sur sa pile avant
+/// le cookie de /GS : en écrire davantage le fait s'arrêter
+/// (STATUS_STACK_BUFFER_OVERRUN).
+unsafe extern "win64" fn locinfo_getcvt(_this: P, out: P) -> P {
+    std::ptr::write_bytes(out, 0, CVTVEC_SIZE);
+    wr(out, 0, 0u32);
+    wr(out, 4, 1u32);
+    wr(out, 8, 1i32);
+    out
+}
+const CVTVEC_SIZE: usize = 44;
+
+/// Noms des booléens de la locale « C » (`numpunct::truename`/`falsename`).
+unsafe extern "win64" fn locinfo_gettrue(_this: P) -> *const u8 {
+    c"true".as_ptr().cast()
+}
+unsafe extern "win64" fn locinfo_getfalse(_this: P) -> *const u8 {
+    c"false".as_ptr().cast()
+}
+
+/// `_Mbrtowc(pwc, s, n, state, cvt)` : un caractère multioctet en `wchar_t`.
+/// Notre `_Getcvt` ne rend que la locale « C » (un octet par caractère) :
+/// chaque octet devient le `wchar_t` de même valeur. Rend 0 pour le
+/// caractère nul, 1 sinon, -2 si `n` vaut 0 (caractère incomplet).
+unsafe extern "win64" fn mbrtowc_cvt(
+    pwc: *mut u16,
+    s: *const u8,
+    n: usize,
+    _state: P,
+    _cvt: P,
+) -> i32 {
+    if s.is_null() {
+        return 0;
+    }
+    if n == 0 {
+        return -2;
+    }
+    let b = *s;
+    if !pwc.is_null() {
+        *pwc = b as u16;
+    }
+    i32::from(b != 0)
 }
 
 // ---------- ctype<char> ----------
@@ -1021,6 +1104,13 @@ unsafe extern "win64" fn getcat_codecvt_c(ppf: *mut P, _ploc: *const usize) -> u
 
 // ---------- codecvt<wchar_t, char, mbstate_t> ----------
 
+unsafe extern "win64" fn getcat_codecvt_w(ppf: *mut P, _ploc: *const usize) -> usize {
+    if !ppf.is_null() && (*ppf).is_null() {
+        *ppf = new_codecvt_w();
+    }
+    2
+}
+
 unsafe fn new_codecvt_w() -> P {
     let p = alloc_zeroed(64);
     codecvt_w_ctor(p, 0)
@@ -1231,6 +1321,33 @@ unsafe extern "win64" fn time_put_do_put(
     }
     *out = it;
     out
+}
+
+/// `put(dest, ios, fill, tm, spec, modifier)` : un seul champ, par le
+/// `do_put` virtuel de la facette.
+#[allow(clippy::too_many_arguments)]
+unsafe extern "win64" fn time_put_put_one(
+    this: P,
+    out: *mut Obi,
+    dest: *const Obi,
+    ios: P,
+    fill: u8,
+    tm: *const [i32; 9],
+    spec: u8,
+    modifier: u8,
+) -> *mut Obi {
+    type DoPut = unsafe extern "win64" fn(
+        P,
+        *mut Obi,
+        *const Obi,
+        P,
+        u8,
+        *const [i32; 9],
+        u8,
+        u8,
+    ) -> *mut Obi;
+    let do_put: DoPut = std::mem::transmute(slot(this, 3));
+    do_put(this, out, dest, ios, fill, tm, spec, modifier)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3182,6 +3299,14 @@ pub fn exports() -> Exports {
         "??1_Locinfo@std@@QEAA@XZ" => fn locinfo_dtor,
         "?_Getname@_Locinfo@std@@QEBAPEBDXZ" => fn locinfo_getname,
         "?_Getcoll@_Locinfo@std@@QEBA?AU_Collvec@@XZ" => fn locinfo_getcoll,
+        "?_Getcvt@_Locinfo@std@@QEBA?AU_Cvtvec@@XZ" => fn locinfo_getcvt,
+        "?_Gettrue@_Locinfo@std@@QEBAPEBDXZ" => fn locinfo_gettrue,
+        "?_Getfalse@_Locinfo@std@@QEBAPEBDXZ" => fn locinfo_getfalse,
+        "_Mbrtowc" => fn mbrtowc_cvt,
+        "?id@?$numpunct@D@std@@2V0locale@2@A" => data ID_NUMPUNCT_C,
+        "?id@?$numpunct@_W@std@@2V0locale@2@A" => data ID_NUMPUNCT_W,
+        "?_Getcat@?$codecvt@_WDU_Mbstatet@@@std@@SA_KPEAPEBVfacet@locale@2@PEBV42@@Z" => fn getcat_codecvt_w,
+        "?put@?$time_put@DV?$ostreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@QEBA?AV?$ostreambuf_iterator@DU?$char_traits@D@std@@@2@V32@AEAVios_base@2@DPEBUtm@@DD@Z" => fn time_put_put_one,
         "??4?$_Yarn@D@std@@QEAAAEAV01@PEBD@Z" => fn yarn_assign,
         "?c_str@?$_Yarn@D@std@@QEBAPEBDXZ" => fn yarn_c_str,
         "??0facet@locale@std@@IEAA@_K@Z" => fn facet_ctor,
@@ -3192,6 +3317,7 @@ pub fn exports() -> Exports {
         "?_Init@locale@std@@CAPEAV_Locimp@12@_N@Z" => fn locale_init,
         "?_Getgloballocale@locale@std@@CAPEAV_Locimp@12@XZ" => fn getgloballocale,
         "?classic@locale@std@@SAAEBV12@XZ" => fn locale_classic,
+        "?global@locale@std@@SA?AV12@AEBV12@@Z" => fn locale_global,
         "?_Locimp_Addfac@_Locimp@locale@std@@CAXPEAV123@PEAVfacet@23@_K@Z" => fn locimp_addfac,
         "?_Makeloc@_Locimp@locale@std@@CAPEAV123@AEBV_Locinfo@3@HPEAV123@PEBV23@@Z" => fn makeloc,
         "?_New_Locimp@_Locimp@locale@std@@CAPEAV123@AEBV123@@Z" => fn new_locimp_copy,
