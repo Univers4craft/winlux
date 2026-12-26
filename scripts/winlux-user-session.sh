@@ -157,6 +157,42 @@ if test -x /usr/bin/pipewire && test -x /usr/bin/wireplumber && ! pgrep -u "$uid
     start wireplumber.log /usr/bin/wireplumber
     if test -x /usr/bin/pipewire-pulse; then start pipewire-pulse.log /usr/bin/pipewire-pulse; fi
 fi
+# Le son suit la session au premier plan (#336) : quand un autre compte
+# passe à l'écran, le siège arrête le PipeWire de celui-ci (aucun compte en
+# arrière-plan ne garde le micro). Il est relancé dès que le compte retrouve
+# la carte son, pas avant : lancé sans accès, il resterait sans appareil.
+audio_access() {
+    found=
+    for node in /dev/snd/controlC*; do
+        test -c "$node" || continue
+        found=1
+        if test -r "$node" && test -w "$node"; then return 0; fi
+    done
+    test -z "$found"
+}
+if test -x /usr/bin/pipewire && test -x /usr/bin/wireplumber; then
+    (
+        children=
+        trap 'kill $children 2>/dev/null; exit 0' TERM INT HUP
+        while sleep 2; do
+            if pgrep -u "$uid" -x pipewire >/dev/null 2>&1 || ! audio_access; then
+                continue
+            fi
+            pkill -u "$uid" -x wireplumber 2>/dev/null
+            pkill -u "$uid" -x pipewire-pulse 2>/dev/null
+            echo "$(date +%T) relance du son : le compte a retrouvé la carte son" >>"$logs/pipewire.log"
+            /usr/bin/pipewire >>"$logs/pipewire.log" 2>&1 &
+            children="$!"
+            /usr/bin/wireplumber >>"$logs/wireplumber.log" 2>&1 &
+            children="$children $!"
+            if test -x /usr/bin/pipewire-pulse; then
+                /usr/bin/pipewire-pulse >>"$logs/pipewire-pulse.log" 2>&1 &
+                children="$children $!"
+            fi
+        done
+    ) &
+    pids="$pids $!"
+fi
 # Raccourcis du Bureau approuvés en arrière-plan : seule leur ouverture en
 # dépend, pas l'affichage du bureau.
 if test -x /usr/bin/winlux-trust-shortcuts; then (/usr/bin/winlux-trust-shortcuts </dev/null >"$logs/trust-shortcuts.log" 2>&1 &); fi
@@ -500,15 +536,18 @@ gtk_scale() {
 # Le bureau (fond d'écran, icônes) est relancé s'il s'arrête ; la session
 # vit tant que son gestionnaire de fenêtres vit.
 while kill -0 "$wm_pid" 2>/dev/null; do
+    # Clavier, pavé tactile et souris appliqués pendant que le bureau se
+    # dessine, dans CHAQUE session : un compte ouvert par « Changer
+    # d'utilisateur » a son propre serveur X, qui ne reçoit rien d'autre
+    # (#876 : sa vitesse du pointeur revenait à la normale à chaque ouverture).
+    keyboard_layout=$(sed -n 's/^XKB_LAYOUT=//p' /etc/winlux/input.conf 2>/dev/null || true)
+    (
+        case "$keyboard_layout" in fr|us|de|es|gb|it|pt|be|br|ch|ca) /usr/bin/setxkbmap "$keyboard_layout" 2>/dev/null || true ;; esac
+        if test -x /usr/bin/winlux-touchpad; then /usr/bin/winlux-touchpad apply 2>/dev/null || true; fi
+        # Souris : précision, défilement, gaucher, double-clic, couleur, traînée.
+        if test -x /usr/bin/winlux-mouse; then /usr/bin/winlux-mouse apply 2>/dev/null || true; fi
+    ) </dev/null >/dev/null 2>&1 &
     if test "$primary" = 1; then
-        keyboard_layout=$(sed -n 's/^XKB_LAYOUT=//p' /etc/winlux/input.conf 2>/dev/null || true)
-        # Clavier et pavé tactile appliqués pendant que le bureau se dessine.
-        (
-            case "$keyboard_layout" in fr|us|de|es|gb|it|pt|be|br|ch|ca) /usr/bin/setxkbmap "$keyboard_layout" 2>/dev/null || true ;; esac
-            if test -x /usr/bin/winlux-touchpad; then /usr/bin/winlux-touchpad apply 2>/dev/null || true; fi
-            # Souris : précision, défilement, gaucher, double-clic, couleur, traînée.
-            if test -x /usr/bin/winlux-mouse; then /usr/bin/winlux-mouse apply 2>/dev/null || true; fi
-        ) </dev/null >/dev/null 2>&1 &
         ui_scale=$(/usr/bin/winlux-display session-scale 2>/dev/null || true)
         case "$ui_scale" in 1|1.25|1.5|1.75|2|2.5|3) ;; *) ui_scale=1 ;; esac
         WINLUX_THEME=$(sed -n 's/^THEME=//p' /etc/winlux/preferences.conf 2>/dev/null || true)

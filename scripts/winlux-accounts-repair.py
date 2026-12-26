@@ -158,16 +158,17 @@ def repair(etc="/etc", home="/home", config=None):
 
 
 def empty_input_group(tables, fixes):
-    """Plus aucun compte dans le groupe input (#230) : quiconque en était
-    lisait les frappes de la personne à l'écran. Le siège (winlux-seat)
+    """Plus aucun compte dans les groupes input (#230), audio et video
+    (#336) : quiconque en était lisait les frappes de la personne à l'écran,
+    enregistrait son micro ou filmait par sa webcam. Le siège (winlux-seat)
     donne ces appareils au seul compte actif."""
     for kind in ("group", "gshadow"):
         if kind not in tables:
             continue
         entries = tables[kind][0]
         for fields in entries:
-            if fields[0] == "input" and fields[3]:
-                fixes.append(f"{tables[kind][2]} : comptes retirés du groupe input ({fields[3]})")
+            if fields[0] in ("input", "audio", "video") and fields[3]:
+                fixes.append(f"{tables[kind][2]} : comptes retirés du groupe {fields[0]} ({fields[3]})")
                 fields[3] = ""
                 if kind == "gshadow":
                     fields[2] = ""

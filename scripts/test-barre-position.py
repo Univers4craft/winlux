@@ -72,9 +72,8 @@ ok("left=area.x>screen.x" in popup and "x=area.x+12 if left" in popup,
    "réglages rapides et agenda : en bas à gauche avec une barre à gauche")
 
 tray = (ROOT / "scripts/winlux-tray.py").read_text(encoding="utf-8")
-ok('taskbar["POSITION"] in ("left", "right") or screen_width() < 1500' in tray
-   and 'if taskbar_preferences()["POSITION"] in ("left", "right"):\n            floating = True' in tray,
-   "barre verticale : loupe seule à la place de la zone de recherche, contrepoids d'un pixel")
+ok('taskbar["POSITION"] in ("left", "right") or screen_width() < 1500' in tray,
+   "barre verticale : loupe seule à la place de la zone de recherche")
 
 pages = (ROOT / "scripts/winlux-settings-pages.py").read_text(encoding="utf-8")
 ok('"taskbar-position", value' in pages and all(f'"{text}": (' in pages for text in

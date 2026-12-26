@@ -81,6 +81,13 @@ def palette(dark):
     """(fond, texte, surface) des fenêtres et de la barre de titre."""
     return ("#181b24","#ecedf5","#242a38") if dark else ("#f3f5fa","#202430","#ffffff")
 
+# Pictogrammes des boutons Réduire, Agrandir et Fermer en mode clair (#103) : ceux
+# du thème sont prévus pour une barre de titre sombre (#e5d7f3 sur blanc : 1,3:1).
+TITLE_BUTTONS_LIGHT={"window.active.button.unpressed.image.color":"#202430",
+                     "window.inactive.button.unpressed.image.color":"#6b6676",
+                     "window.active.button.disabled.image.color":"#a8a2b2",
+                     "window.inactive.button.disabled.image.color":"#c4bfcc"}
+
 def openbox_themerc(source,dark,accent):
     """Thème openbox du compte (Winlux-user) : couleurs du mode et de l'accent.
     Poignée basse (redimensionnement) et coins de la couleur de la barre de
@@ -93,6 +100,7 @@ def openbox_themerc(source,dark,accent):
                   "window.inactive.border.color":"#343b4b" if dark else "#c9cdd8",
                   "window.active.handle.bg.color":surface,"window.active.grip.bg.color":surface,
                   "window.inactive.handle.bg.color":bg,"window.inactive.grip.bg.color":bg}
+    if not dark: replacements.update(TITLE_BUTTONS_LIGHT)
     lines=[]
     for line in source.splitlines():
         key=line.split(":",1)[0]
@@ -143,72 +151,15 @@ def mix(color,other,amount):
     a=[int(color[i:i+2],16) for i in (1,3,5)];b=[int(other[i:i+2],16) for i in (1,3,5)]
     return "#"+"".join(f"{round(x+(y-x)*amount):02x}" for x,y in zip(a,b))
 
-def panel_css(dark,accent,floating=False,position="bottom"):
-    """Barre des tâches (#703) : suit le thème clair/sombre et l'accent.
-
-    Dans le thème GTK du compte, rechargé par la barre dès que xsettings
-    change de nom : le passage clair/sombre et le style flottant s'appliquent
-    sans relancer xfce4-panel. Le bloc « Winlux panel » de ~/.config/gtk-3.0/
-    gtk.css ne garde que la forme (priorité utilisateur, sans couleur).
-    Repères sous les fenêtres : point gris = ouverte, trait d'accent = active."""
-    if dark: bar,fg,hover,active,dot,line=("#1c1a26","#f3f0fa","rgba(255,255,255,0.08)","rgba(255,255,255,0.12)","#9a93ad","rgba(255,255,255,0.09)")
-    else: bar,fg,hover,active,dot,line=("#f3f0f9","#1d1a24","rgba(0,0,0,0.05)","rgba(255,255,255,0.95)","#8c8698","rgba(0,0,0,0.10)")
-    mark=mix(accent,"#ffffff",0.45) if dark else accent
-    # Filet de séparation du côté du bureau (#110) : au-dessus d'une barre en
-    # bas, dessous en haut, sur le bord intérieur d'une barre verticale.
-    edge={"top":"bottom","left":"right","right":"left"}.get(position,"top")
-    css=(f".xfce4-panel {{background-color:{bar}; background-image:none; color:{fg}; border-{edge}:1px solid {line};}} "
-         f".xfce4-panel label, .xfce4-panel button, .xfce4-panel button label {{color:{fg}; text-shadow:none;}} "
-         f".xfce4-panel box, .xfce4-panel button {{background-color:transparent;}} "
-         f".xfce4-panel button:hover {{background-color:{hover};}} "
-         f".xfce4-panel button:checked, .xfce4-panel button:active {{background-color:{active};}} "
-         f".xfce4-panel .tasklist button {{background-image:linear-gradient({dot},{dot}); background-size:6px 3px; "
-         f"background-position:50% 100%; background-repeat:no-repeat;}} "
-         f".xfce4-panel .tasklist button:checked {{background-color:{active}; background-image:linear-gradient({mark},{mark}); background-size:16px 3px;}} "
-         )
-    if floating:
-        # Barre flottante (#889, maquette 5-B) : deux capsules (barre et
-        # panneau 2 en bas à droite), décollées du bord. La fenêtre de chaque
-        # panneau garde toute sa hauteur (réservation d'écran intacte) ; une
-        # bordure transparente (FLOAT_MARGIN) l'entoure et seul l'intérieur
-        # est peint, arrondi sur les quatre coins. xfce4-panel 4.20 ne tient
-        # pas compte de cette bordure : il peint sa fenêtre jusqu'à ses bords,
-        # le rayon s'applique donc tel quel au bord de la capsule. Un rayon en
-        # ellipse (16 px en largeur, 11 et 14 en hauteur) faisait une capsule
-        # presque ronde en taille Petite et carrée en Grande (#81) : un seul
-        # rayon, en cercle, garde les mêmes coins à toutes les tailles. picom rend le reste
-        # transparent. Les greffons externes (genmon) ont leur propre fenêtre,
-        # posée dans celle du panneau : un vide transparent y perce un trou
-        # jusqu'au bureau. xfce4-panel 4.20 peint sa fenêtre jusqu'au bord de
-        # l'écran ; un vide sous les seuls greffons externes crénelait le bas
-        # de la capsule (#70). Leur fenêtre est donc peinte sur toute sa
-        # hauteur, avec le trait du bas de la capsule. Les boutons gardent la
-        # même marge (survol et repères dans la capsule).
-        top,side,bottom=FLOAT_MARGIN
-        # Capsule en haut de l'écran (#110) : le plus grand vide côté bureau.
-        if position=="top": top,bottom=bottom,top
-        css+=(f"#XfcePanelWindow.xfce4-panel {{background-color:{bar}; background-image:none; background-clip:padding-box; "
-              f"border-style:solid; border-color:transparent; border-width:{top}px {side}px {bottom}px {side}px; "
-              f"border-radius:{FLOAT_RADIUS}px; "
-              f"box-shadow:inset 0 0 0 1px {line};}} "
-              f"#XfcePanelWindowWrapper.xfce4-panel {{background-color:{bar}; background-image:none; background-clip:padding-box; "
-              f"border:none; border-radius:0; box-shadow:inset 0 -1px 0 {line};}} "
-              f".xfce4-panel button {{margin-top:{top}px; margin-bottom:{bottom}px;}} ")
-    else:
-        css+="#XfcePanelWindowWrapper.xfce4-panel {border:none;} "
-    return css
-
 def appearance_css(dark,accent,floating=None):
     """gtk.css commun à toutes les applications GTK (priorité « utilisateur »)."""
+    # La barre de Winlux (#799) a ses propres couleurs : plus de règles
+    # .xfce4-panel ici (#1152). floating est gardé pour les appels existants.
     bg,fg,surface=palette(dark)
-    # Barre verticale (#110) : toujours classique, sans capsule.
-    taskbar=taskbar_preferences()
-    if floating is None:
-        floating=taskbar["STYLE"] in ("floating","statusbar") and taskbar["POSITION"] in ("bottom","top")
     # Pas de « window box » : les fenêtres qui ont leurs propres couleurs (UAC,
     # autorisations, signalement) gardaient des boîtes repeintes sous leur texte.
     on_accent=text_on(accent)
-    return f"window, list, viewport {{background-color:{bg}; color:{fg};}} #sidebar, #sidebar list {{background-color:{surface}; color:{fg};}} #sidebar row:selected, #sidebar row:selected label, selection {{background-color:{accent}; color:{on_accent};}} button {{background:{surface}; color:{fg}; border-color:{accent};}} entry {{background:{surface}; color:{fg};}} .card {{background:{surface};color:{fg};}} "+panel_css(dark,accent,floating,taskbar["POSITION"])
+    return f"window, list, viewport {{background-color:{bg}; color:{fg};}} #sidebar, #sidebar list {{background-color:{surface}; color:{fg};}} #sidebar row:selected, #sidebar row:selected label, selection {{background-color:{accent}; color:{on_accent};}} button {{background:{surface}; color:{fg}; border-color:{accent};}} entry {{background:{surface}; color:{fg};}} .card {{background:{surface};color:{fg};}} "
 
 THEMES=HOME/".local/share/themes"
 MARKER="/* Winlux appearance */"

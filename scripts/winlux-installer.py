@@ -6280,8 +6280,9 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
         uid = 1000
         gid = 1000
         passwd_line = f"{username}:x:{uid}:{gid}:{fullname}:/home/{username}:/bin/bash\n"
-        # Pas de groupe input (#230) : le siège (winlux-seat) s'en charge.
-        groups_to_join = ["sudo", "audio", "video", "plugdev", "netdev", "bluetooth",
+        # Pas de groupe input (#230), ni audio ni video (#336) : le siège
+        # (winlux-seat) s'en charge.
+        groups_to_join = ["sudo", "plugdev", "netdev", "bluetooth",
                           "dialout", "cdrom", "floppy"]
         # Comptes écrits par fichier temporaire + fsync + rename, avec leur
         # copie de sauvegarde (passwd-…) : une coupure juste après

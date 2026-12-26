@@ -98,6 +98,14 @@ mkdir -p \
 
 cd "$root"
 cargo build --release -p winlux
+# Une image doit dire de quel commit elle vient : sans lui, un rapport de
+# plantage ne se relie plus aux sources (#398). WINLUX_COMMIT l'impose quand
+# l'arbre n'est pas un dépôt git.
+case "$("$root/target/release/winlux" --version 2>/dev/null)" in
+    *"(commit inconnu)"*|"")
+        echo "build: le commit de construction est inconnu (pas de dépôt git lisible). Relancez avec WINLUX_COMMIT=<commit>." >&2
+        exit 1 ;;
+esac
 bash scripts/build-tests.sh
 
 cp "$root/target/release/winlux" "$stage/usr/bin/winlux"
@@ -602,6 +610,8 @@ cp "$root/integration/71-winlux-eclairage.rules" "$stage/usr/lib/udev/rules.d/71
 # Siège (#230) : appareils branchés pendant la session, au compte à l'écran.
 # Dans /usr/lib : la mise à jour ne livre jamais /etc (#396).
 cp "$root/integration/72-winlux-siege.rules" "$stage/usr/lib/udev/rules.d/72-winlux-siege.rules"
+# Siège (#336) : son, webcam et carte graphique branchés pendant la session.
+cp "$root/integration/73-winlux-siege-media.rules" "$stage/usr/lib/udev/rules.d/73-winlux-siege-media.rules"
 # Type MIME pour les .exe.
 mkdir -p "$stage/usr/share/mime/packages"
 cp "$root/integration/x-ms-dos-executable.xml" "$stage/usr/share/mime/packages/winlux.xml"
@@ -693,6 +703,32 @@ run_request() {
 }
 /bin/busybox rm -f /run/winlux/boot-times /run/winlux/boot-recorded
 boot_mark init
+# Bureau ou démarrage en échec (#234) : jamais de shell root sans mot de passe
+# sur /dev/console (le port série quand console=ttyS0 vient en dernier). Le
+# shell de dépannage ne s'ouvre qu'avec winlux.debug=1 ajouté à la main dans
+# GRUB, et dans les démarrages d'essai de la CI. Sinon l'écran de secours dit
+# quoi faire (Redémarrer, Éteindre) au lieu d'un écran figé, et s'il n'y a pas
+# d'écran graphique, un message reste sur la console.
+failure_stop() {
+    if /bin/busybox grep -qwE 'winlux\.(debug|smoke|native-smoke)=1' /proc/cmdline; then
+        /bin/sh
+        return
+    fi
+    while :; do
+        if test -x /usr/bin/winlux-rescue-screen && test -n "${xorg_pid:-}" && \
+            /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
+            # En arrière-plan puis wait : un signal à l'init (Redémarrer,
+            # Éteindre) n'est traité qu'après la commande au premier plan, et
+            # l'écran de secours reste ouvert pendant l'arrêt.
+            DISPLAY=:0 /usr/bin/winlux-rescue-screen "$@" >>/run/winlux/rescue-screen.log 2>&1 &
+            wait $! || { /bin/busybox sleep 5 & wait $!; }
+        else
+            echo 'Winlux ne peut pas continuer. Redémarrez ; si cela revient, choisissez « Winlux secours » dans le menu de démarrage.'
+            /bin/busybox sleep 3600 &
+            wait $!
+        fi
+    done </dev/null
+}
 # « Redémarrer sur le menu de secours » (Paramètres > Récupération) ne vaut
 # que pour un démarrage, même si l'on a choisi le bureau dans le menu GRUB.
 /bin/busybox rm -f /boot/winlux-next-recovery 2>/dev/null || true
@@ -801,7 +837,7 @@ while ! (umask 022; /usr/bin/winlux-update --boot) >/run/winlux/boot-update.log 
         /bin/busybox sync
         /bin/busybox poweroff -f
     fi
-    /bin/sh
+    failure_stop /run/winlux/boot-update.log
 done
 boot_mark recovery
 # Anciennes copies de nos règles udev dans /etc (installations d'avant #396) :
@@ -824,21 +860,60 @@ kernel_modules=/lib/modules/$(/bin/busybox uname -r)
 /bin/busybox insmod "$kernel_modules"/hid-generic.ko 2>/dev/null || true
 /bin/busybox insmod "$kernel_modules"/serio-raw.ko 2>/dev/null || true
 /bin/busybox insmod "$kernel_modules"/psmouse.ko 2>/dev/null || true
-# Pilotes des cartes PCI présentes (réseau, son, affichage bochs/qxl/vmwgfx
-# des VM…) en un seul appel, d'après leur modalias, au lieu de 13 modprobe à
-# l'aveugle ; udev complète ensuite pour l'USB et le reste.
+# Pilotes des cartes PCI présentes, d'après leur modalias, au lieu de 13
+# modprobe à l'aveugle. Seuls ceux dont l'affichage dépend précèdent Xorg :
+# cartes de stockage (0x01), réseau (0x02) et graphiques (0x03), puis les
+# événements udev des écrans, des entrées et des disques. Le reste (son,
+# USB, Bluetooth, capteurs, CUDA…) se charge pendant que Xorg démarre :
+# sur le PC de référence, Xorg attendait 4,7 s de pilotes dont il ne se
+# sert pas (#3415). /run/winlux/pilotes.done marque la fin ; les
+# services système et la session l'attendent (wait_drivers). La suite (droits
+# des périphériques, inventaire, services des paquets) est enchaînée par un
+# tube nommé, sans boucle d'attente qui réveille la machine.
+pci_modalias() {
+    for pci_dev in /sys/bus/pci/devices/*; do
+        read -r pci_class 2>/dev/null <"$pci_dev/class" || continue
+        case "$pci_class" in
+            0x01*|0x02*|0x03*) test "$1" = affichage && /bin/busybox cat "$pci_dev/modalias" 2>/dev/null ;;
+            *) test "$1" = reste && /bin/busybox cat "$pci_dev/modalias" 2>/dev/null ;;
+        esac
+    done
+}
+/bin/busybox rm -f /run/winlux/pilotes.done /run/winlux/udev.done /run/winlux/pilotes.fifo
+/bin/busybox mkfifo -m 600 /run/winlux/pilotes.fifo
 if test -x /usr/sbin/modprobe; then
-    /bin/busybox cat /sys/bus/pci/devices/*/modalias 2>/dev/null | /bin/busybox xargs /usr/sbin/modprobe -a -b -q 2>/dev/null || true
+    pci_modalias affichage | /bin/busybox xargs /usr/sbin/modprobe -a -b -q 2>/dev/null || true
+    /usr/bin/udevadm trigger --action=add --subsystem-match=drm --subsystem-match=graphics \
+        --subsystem-match=input --subsystem-match=block 2>/dev/null || true
+    /usr/bin/udevadm settle --timeout=3 2>/dev/null || true
+    (
+        pci_modalias reste | /bin/busybox xargs /usr/sbin/modprobe -a -b -q 2>/dev/null || true
+        /bin/busybox mdev -s 2>/dev/null || true
+        /usr/bin/udevadm trigger --action=add 2>/dev/null || true
+        /usr/bin/udevadm settle --timeout=3 2>/dev/null || true
+        read -r udev_uptime udev_idle </proc/uptime 2>/dev/null
+        echo "${udev_uptime:-?}" >/run/winlux/udev.done
+        # Bloque sans rien consommer jusqu'à ce que la suite lise le tube.
+        echo pret >/run/winlux/pilotes.fifo
+    ) &
 else
     for driver in virtio_net e1000 e1000e r8169 igb igc snd_hda_intel snd_intel8x0 snd_hda_codec_realtek snd_usb_audio bochs qxl vmwgfx; do /bin/busybox modprobe "$driver" 2>/dev/null || true; done
+    /bin/busybox mdev -s 2>/dev/null || true
+    /usr/bin/udevadm trigger --action=add 2>/dev/null || true
+    /usr/bin/udevadm settle --timeout=3 2>/dev/null || true
+    echo 0 >/run/winlux/udev.done
+    (echo pret >/run/winlux/pilotes.fifo) &
 fi
-/bin/busybox mdev -s 2>/dev/null || true
-/usr/bin/udevadm trigger --action=add 2>/dev/null || true
-/usr/bin/udevadm settle --timeout=3 2>/dev/null || true
-# mdev -s recrée /dev/fuse en 0660 root:root, et udev ne réapplique pas sa
-# règle static_node (0666) : sans ce droit, les AppImage téléchargées ne se
-# montent pas sous le compte de l'utilisateur (#395).
-test -c /dev/fuse && /bin/busybox chmod 0666 /dev/fuse
+# Fin du chargement des pilotes, droits des périphériques compris : au plus
+# 30 s, puis on continue (un pilote bloqué n'empêche pas d'ouvrir la session).
+wait_drivers() {
+    drivers_wait=0
+    while ! test -e /run/winlux/pilotes.done && test "$drivers_wait" -lt 300; do
+        /bin/busybox sleep 0.1
+        drivers_wait=$((drivers_wait + 1))
+    done
+    test -e /run/winlux/pilotes.done || echo "Winlux : pilotes pas prêts après 30 s, on continue" >&2
+}
 boot_mark drivers
 # Partitions supplémentaires choisies à l'installation (/home, swap…).
 if test -s /etc/fstab; then
@@ -928,7 +1003,9 @@ fi
 # précède Xorg ; le reste de l'inventaire, le contrôle des firmwares et le
 # profil d'utilisation (sysctl, gouverneur CPU, E/S) suivent en arrière-plan.
 /usr/bin/winlux-hardware display >/dev/null 2>&1 || true
-(
+# Inventaire du son, du Wi-Fi, du Bluetooth…, une fois leurs pilotes chargés
+# (lancé par la suite des pilotes, plus bas).
+hardware_rest() {
     /usr/bin/winlux-hardware rest >/dev/null 2>&1 || true
     /usr/bin/winlux-firmware >/dev/null 2>&1 || true
     # Système installé : microcode et pilotes suivis à chaque démarrage, puis
@@ -944,16 +1021,26 @@ fi
     if test -x /usr/bin/winlux-profile && test -f /etc/winlux/profile.json; then
         /usr/bin/winlux-profile --apply-boot >/run/winlux/profile.log 2>&1 || true
     fi
-) &
+}
 boot_mark hardware
+/bin/busybox chmod 666 /dev/null /dev/zero /dev/random /dev/urandom /dev/ptmx /dev/tty
+# Droits des périphériques, une fois tous les pilotes chargés (lancé plus bas,
+# en arrière-plan, après les comptes : le groupe kvm touche /etc/group).
+device_access() {
 echo "Winlux input devices detected:"
 /bin/busybox cat /proc/bus/input/devices 2>/dev/null || true
 /bin/busybox mdev -s 2>/dev/null || true
 # Existing installations retain /etc, including an older mdev configuration.
 /bin/busybox chmod 666 /dev/null /dev/zero /dev/random /dev/urandom /dev/ptmx /dev/tty
+# mdev -s recrée /dev/fuse en 0660 root:root, et udev ne réapplique pas sa
+# règle static_node (0666) : sans ce droit, les AppImage téléchargées ne se
+# montent pas sous le compte de l'utilisateur (#395).
+test -c /dev/fuse && /bin/busybox chmod 0666 /dev/fuse
 # Bureau sous le compte : mdev -s remet les périphériques en root:root 660
-# et il n'y a pas de logind pour donner l'accès au siège. Son, carte
-# graphique, webcam et manettes reviennent aux groupes du compte.
+# et il n'y a pas de logind pour donner l'accès au siège. Les groupes audio,
+# video et input n'ont plus aucun compte (#230, #336) : seul le compte à
+# l'écran reçoit son, carte graphique, webcam et manettes, par l'ACL que
+# pose winlux-seat.
 if test -n "$desktop_user"; then
     for node in /dev/snd/*; do test -c "$node" && /bin/busybox chgrp audio "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null
     for node in /dev/dri/card* /dev/video* /dev/media*; do test -c "$node" && /bin/busybox chgrp video "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null
@@ -982,6 +1069,7 @@ if test -n "$desktop_user" && { test -c /dev/kvm || test -c /dev/net/tun; }; the
     fi
     for node in /dev/kvm /dev/net/tun; do test -c "$node" && /bin/busybox chgrp kvm "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null
 fi
+}
 # Enregistrer binfmt pour les .exe (MZ) : « ./programme.exe » dans un
 # terminal lance winlux. Une règle par écriture et sans les commentaires du
 # fichier : le noyau refusait tout le bloc, donc rien n'était enregistré en
@@ -1088,6 +1176,22 @@ fi
                 echo "Winlux : dossier personnel $home_dir en $home_mode, remis en 700 (#1722)"
         fi
     done
+# Comptes à jour (winlux-web, réparation) : les droits des périphériques
+# suivent la fin du chargement des pilotes.
+(
+    read -r drivers_ready </run/winlux/pilotes.fifo
+    device_access
+    /bin/busybox touch /run/winlux/pilotes.done
+    hardware_rest &
+    # Services des paquets APT et réseau sans NetworkManager : après les
+    # pilotes (USB, Wi-Fi en clé…), sans retenir l'affichage.
+    if test -x /usr/bin/systemctl; then /usr/bin/systemctl --boot-start; fi
+    if ! test -x /usr/sbin/NetworkManager; then /usr/bin/winlux-network start & fi
+    wait
+) &
+# Démarrages de test (sans bureau) : tous les pilotes d'abord, comme avant
+# #3415, pour que les tests ne partagent pas la machine avec udev.
+/bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline || wait_drivers
 # Aucun navigateur à installer au démarrage : l'utilisateur choisit le sien.
 browser_setup_pid=
 echo "WINLUX_SYSTEM_VERSION=$(/bin/busybox cat /usr/share/winlux/version)"
@@ -1095,8 +1199,7 @@ echo "WINLUX_SYSTEM_VERSION=$(/bin/busybox cat /usr/share/winlux/version)"
 # BusyBox poweroff/reboot signal PID 1. A shell init must handle those signals
 # explicitly so the graphical power button really shuts down the guest.
 # Démarrer les services systemd activés par les paquets APT.
-if test -x /usr/bin/systemctl; then /usr/bin/systemctl --boot-start; fi
-if ! test -x /usr/sbin/NetworkManager; then /usr/bin/winlux-network start & fi
+# (lancés par la suite des pilotes, plus haut : #3415)
 # Services maison : pare-feu (nftables, journal des blocages, alertes) et
 # planificateur de tâches (déclencheurs horaires, démarrage, événements).
 /usr/bin/winlux --firewall daemon >>/run/winlux/firewall.log 2>&1 &
@@ -1424,6 +1527,8 @@ Journal : /run/winlux/xorg-secours" ;;
     (
         if test -d /usr/lib/locale/fr_FR.utf8; then LANG=fr_FR.UTF-8; else LANG=C.UTF-8; fi
         export LANG DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/0
+        # Bluetooth, son, réseau : détectés une fois leurs pilotes chargés.
+        wait_drivers
         if test -n "$desktop_user"; then
             if /usr/bin/winlux-system-services; then
                 /bin/busybox touch /run/winlux/session-early.done
@@ -1466,15 +1571,14 @@ Journal : /run/winlux/xorg-secours" ;;
         fi
         (setsid /usr/bin/winlux-power serve >/run/winlux/power-serve.log 2>&1 &)
         (setsid /usr/bin/winlux-root serve >/run/winlux/root-relay.log 2>&1 &)
-    elif export XDG_RUNTIME_DIR=/run/user/0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/winlux/session-bus && \
+    elif wait_drivers && export XDG_RUNTIME_DIR=/run/user/0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/winlux/session-bus && \
         ! /usr/bin/winlux-native-session >/run/winlux/native-session.log 2>&1; then
         /bin/busybox cat /run/winlux/native-session.log >&2
         # Une version tout juste installée qui n'ouvre pas le bureau est
         # remplacée par la précédente, puis la machine redémarre.
         /usr/bin/winlux-update --boot-failed >>/run/winlux/boot-update.log 2>&1 || true
         # Sinon un écran lisible dit quoi faire, au lieu d'un écran noir.
-        test -x /usr/bin/winlux-rescue-screen && /usr/bin/winlux-rescue-screen >/run/winlux/rescue-screen.log 2>&1
-        /bin/sh
+        failure_stop
     fi
     boot_mark session
     # Bureau ouvert et stable pendant une minute : la mise à jour est validée.
@@ -1570,9 +1674,13 @@ Journal : /run/winlux/xorg-secours" ;;
                 /usr/bin/winlux --boot-time record 2>/dev/null || true
                 echo "WINLUX_BOOT_PHASES=$(/usr/bin/winlux --boot-time | /bin/busybox sed -n 's/^boot_phases=//p')"
             fi
-            while /bin/busybox kill -0 "$session_pid" 2>/dev/null; do
-                request=$(run_request session-action "$user_uid")
-                update=$(run_request update-action)
+            # Un tour par seconde, en commandes internes du shell (kill, test) :
+            # pour un bureau immobile il ne reste qu'un processus, le sleep, qui fait
+            # aussi récolter les orphelins par l'init. run_request (propriétaire du
+            # fichier vérifié) n'est appelé que si une demande existe.
+            while kill -0 "$session_pid" 2>/dev/null; do
+                request=; test -f /run/winlux/session-action && request=$(run_request session-action "$user_uid")
+                update=; test -f /run/winlux/update-action && update=$(run_request update-action)
                 # « Se déconnecter » (#1564) : la session se ferme, applications
                 # comprises, et la suivante s'ouvre sur l'écran de connexion.
                 if test "$request" = logoff-session; then
@@ -1594,10 +1702,18 @@ Journal : /run/winlux/xorg-secours" ;;
                 fi
                 # Changement de terminal (autre compte, Ctrl+Alt+Fn) : le siège
                 # suit la session au premier plan.
-                active_vt=$(/bin/busybox cat /sys/class/tty/tty0/active 2>/dev/null)
+                # Lu par read, commande interne : pas de cat à chaque tour (#3312).
+                active_vt=; read -r active_vt </sys/class/tty/tty0/active 2>/dev/null || :
                 if test "$active_vt" != "$seat_vt"; then
                     seat_vt=$active_vt
                     DISPLAY=:0 /usr/bin/winlux-sessions list >/dev/null 2>&1 || true
+                fi
+                # Micro ou webcam reçus après coup par un compte en arrière-plan
+                # (descripteur en transit pendant le changement, #336) :
+                # contrôle toutes les 3 secondes.
+                seat_tick=$(( ${seat_tick:-0} + 1 ))
+                if test $((seat_tick % 3)) = 0 && test -x /usr/bin/winlux-seat; then
+                    /usr/bin/winlux-seat watch >/dev/null 2>&1 || true
                 fi
                 /bin/busybox sleep 1
             done
@@ -1661,9 +1777,13 @@ Journal : /run/winlux/xorg-secours" ;;
             /usr/bin/winlux --boot-time record 2>/dev/null || true
             echo "WINLUX_BOOT_PHASES=$(/usr/bin/winlux --boot-time | /bin/busybox sed -n 's/^boot_phases=//p')"
         fi
-        while /bin/busybox kill -0 "$desktop_pid" 2>/dev/null; do
-            request=$(run_request session-action)
-            update=$(run_request update-action)
+        # Un tour par seconde, en commandes internes du shell (kill, test) :
+        # pour un bureau immobile il ne reste qu'un processus, le sleep, qui fait
+        # aussi récolter les orphelins par l'init. run_request (propriétaire du
+        # fichier vérifié) n'est appelé que si une demande existe.
+        while kill -0 "$desktop_pid" 2>/dev/null; do
+            request=; test -f /run/winlux/session-action && request=$(run_request session-action)
+            update=; test -f /run/winlux/update-action && update=$(run_request update-action)
             if test "$request" = restart-session && ! /usr/bin/winlux-update --busy; then
                 /bin/busybox rm -f /run/winlux/session-action
                 if test "$update" = restart-session; then /bin/busybox rm -f /run/winlux/update-action; fi
@@ -1675,7 +1795,7 @@ Journal : /run/winlux/xorg-secours" ;;
         wait "$desktop_pid" 2>/dev/null || true
         /bin/busybox sleep 1
     done
-    /bin/sh
+    failure_stop
 fi
 
 echo "Winlux live test: headless PE suite"
