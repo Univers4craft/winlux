@@ -864,6 +864,13 @@ unsafe extern "win64" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam:
             }
             0
         }
+        // Alt+Entrée arrive en WM_SYSKEYDOWN (Alt tenu) : le passer à
+        // l'application native (Propriétés dans l'Explorateur). Les autres
+        // touches système (Alt+F4…) restent à DefWindowProc.
+        0x0104 if wparam == 0x0D && wm::native_app().is_some() => {
+            wm::native_key(hwnd, 0x0D, 0);
+            0
+        }
         WM_DROPFILES if wm::native_app() == Some(wm::APP_EXPLORER) => {
             on_drop_files(wparam);
             InvalidateRect(hwnd, core::ptr::null(), 0);
