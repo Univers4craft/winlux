@@ -1372,19 +1372,15 @@ def run(args, timeout=5, env=None):
 
 # ── xsettings (winlux-xsettings) et Openbox ──────────────────────────────────────
 
-def xfconf_get(channel, prop):
-    if channel == "xsettings":
-        # Réglages XSETTINGS du compte : winlux-xsettings (xsettingsd).
-        result = run(["winlux-xsettings", "get", prop], timeout=5) if have("winlux-xsettings") else None
-        return result.stdout.strip() if result else None
-    return None
+def xsettings_get(prop):
+    """Réglage XSETTINGS du compte, servi par xsettingsd (winlux-xsettings)."""
+    result = run(["winlux-xsettings", "get", prop], timeout=5) if have("winlux-xsettings") else None
+    return result.stdout.strip() if result else None
 
 
-def xfconf_set(channel, prop, kind, value):
-    if channel == "xsettings":
-        if not have("winlux-xsettings"): return False
-        return run(["winlux-xsettings", "set", prop, kind, str(value)], timeout=10) is not None
-    return False
+def xsettings_set(prop, kind, value):
+    if not have("winlux-xsettings"): return False
+    return run(["winlux-xsettings", "set", prop, kind, str(value)], timeout=10) is not None
 
 
 OPENBOX_NS = "http://openbox.org/3.4/rc"
@@ -3170,15 +3166,15 @@ class ExtraPages:
             return
         # « Adwaita-dark » n'est pas un thème GTK 3 installé (rendu clair).
         if theme is None: theme = "Adwaita"
-        xfconf_set("xsettings", "/Net/ThemeName", "string", theme)
+        xsettings_set("/Net/ThemeName", "string", theme)
 
     def set_pointer(self, size):
         a11y_write(pointer_size=size)
-        xfconf_set("xsettings", "/Gtk/CursorThemeSize", "int", POINTER_SIZES[max(1, min(5, size)) - 1])
+        xsettings_set("/Gtk/CursorThemeSize", "int", POINTER_SIZES[max(1, min(5, size)) - 1])
 
     def set_animations(self, on):
         a11y_write(animations=on)
-        xfconf_set("xsettings", "/Gtk/EnableAnimations", "bool", str(on).lower())
+        xsettings_set("/Gtk/EnableAnimations", "bool", str(on).lower())
         if openbox_get("theme", "animateIconify") is not None or OPENBOX_RC.is_file():
             openbox_set("theme", "animateIconify", "yes" if on else "no")
 
@@ -3196,14 +3192,14 @@ class ExtraPages:
             self.switch(box, _t("Afficher le contenu des fenêtres pendant le redimensionnement"),
                         openbox_get("resize", "drawContents") != "no",
                         lambda on: openbox_set("resize", "drawContents", "yes" if on else "no"))
-        antialias = xfconf_get("xsettings", "/Xft/Antialias")
+        antialias = xsettings_get("/Xft/Antialias")
         if antialias is not None or have("winlux-xsettings"):
             self.switch(box, _t("Lisser les polices de l’écran"), antialias != "0",
-                        lambda on: xfconf_set("xsettings", "/Xft/Antialias", "int", 1 if on else 0))
-            hint = xfconf_get("xsettings", "/Xft/HintStyle") or "hintslight"
+                        lambda on: xsettings_set("/Xft/Antialias", "int", 1 if on else 0))
+            hint = xsettings_get("/Xft/HintStyle") or "hintslight"
             self.combo(box, _t("Rendu des polices"), [("hintslight", _t("Lissage léger")), ("hintfull", _t("Lissage complet")),
                                                       ("hintnone", _t("Sans ajustement"))], hint,
-                       lambda value: xfconf_set("xsettings", "/Xft/HintStyle", "string", value))
+                       lambda value: xsettings_set("/Xft/HintStyle", "string", value))
 
     # ── Programmes Windows ──
 

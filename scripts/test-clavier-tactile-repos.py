@@ -3,15 +3,15 @@
 
 Avant : le greffon genmon n° 12 lançait `winlux-osk tray`, un Python neuf,
 toutes les 5 s (10 en 60 s sur le vrai PC de damien, ≈ 52 ms de CPU chacun).
-Après : `winlux-tray serve`, déjà lancé pour la barre, calcule la même ligne
-et le lecteur en sh `winlux-tray osk` la recopie sans démarrer Python.
+Après : la barre de Winlux (#799) garde winlux-tray chargé et calcule la
+même ligne dans son propre processus, sans démarrer de Python.
 
 Vérifié, sans affichage :
-1. La ligne du service est celle de `winlux-osk tray`, avec et sans clavier
-   physique, réglage auto, toujours et jamais, et suit un clavier branché.
-2. Le lecteur sert la sortie `osk` du service sans lancer le programme.
-3. `winlux-osk panel` règle le greffon sur ce lecteur quand il est installé,
-   et garde l'ancienne commande sans lui.
+1. La ligne de winlux-tray est celle de `winlux-osk tray`, avec et sans
+   clavier physique, réglage auto, toujours et jamais, et suit un clavier
+   branché.
+2. `winlux-osk panel` n'a plus de greffon à régler, et la barre affiche
+   l'icône.
 """
 import os
 from pathlib import Path
@@ -59,7 +59,6 @@ def direct():
 
 
 # 1. Même ligne que l'ancien Python, et elle suit l'état.
-ok("osk" in tray["SERVED"] and tray["SERVED"]["osk"] <= 5, "l'icône du clavier tactile est servie par winlux-tray serve, au moins toutes les 5 s (#3419)")
 cases = [("auto", POWER, True), ("auto", POWER + KEYBOARD, False), ("always", POWER + KEYBOARD, True), ("never", POWER, False)]
 for mode, text, shown in cases:
     conf.write_text(f"OSK_ICON={mode}\n")
@@ -68,29 +67,7 @@ for mode, text, shown in cases:
     ok(line == direct() and ("<img>" in line) == shown,
        f"réglage {mode}, {'clavier branché' if KEYBOARD in text else 'sans clavier'} : même ligne que winlux-osk tray (#3419)")
 
-# 2. Le lecteur sert la ligne du service, sans lancer le programme.
-out = tmp / "cache/winlux/tray-out"
-out.mkdir(parents=True, exist_ok=True)
-fake = tmp / "bin/winlux-tray"
-fake.parent.mkdir()
-shutil.copy("/bin/sleep", fake)
-service = subprocess.Popen([str(fake), "60"])
-try:
-    (out / "serve.pid").write_text(f"{service.pid}\n")
-    (out / "out-osk").write_text("<txt></txt><tool></tool>\n")
-    marker = tmp / "programme-lance"
-    program = tmp / "programme"
-    program.write_text(f"#!/bin/sh\ntouch {marker}\n")
-    program.chmod(0o755)
-    read = subprocess.run(["sh", str(HERE / "winlux-tray-read.sh"), "osk"], capture_output=True, text=True, timeout=10,
-                          env=dict(os.environ, WINLUX_TRAY_PROGRAM=str(program), WINLUX_TRAY_NO_SERVE="1"))
-    ok(read.stdout == "<txt></txt><tool></tool>\n" and not marker.exists(),
-       "winlux-tray osk recopie la sortie du service sans démarrer de programme (#3419)")
-finally:
-    service.kill()
-    service.wait()
-
-# 3. winlux-osk panel ne règle plus aucun greffon : la barre de Winlux (#799)
+# 2. winlux-osk panel ne règle plus aucun greffon : la barre de Winlux (#799)
 # lit l'icône par winlux-tray elle-même.
 osk = runpy.run_path(str(HERE / "winlux-osk.py"), run_name="osk_panel_test")
 ok(osk["set_panel"](True) is True and osk["set_panel"](False) is True, "winlux-osk panel : sans greffon XFCE, rien à régler (#799)")

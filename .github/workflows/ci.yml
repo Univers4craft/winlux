@@ -662,7 +662,7 @@ jobs:
         run: python3 -I scripts/check-store-editeurs.py
 
       - name: Valider le réseau et les commandes des paramètres
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-control|') || contains(env.CI_TESTS, '|test-control-status-cost|') || contains(env.CI_TESTS, '|test-display|') || contains(env.CI_TESTS, '|test-fonts|') || contains(env.CI_TESTS, '|test-install-safety|') || contains(env.CI_TESTS, '|test-network|') || contains(env.CI_TESTS, '|test-panel-tooltips|') || contains(env.CI_TESTS, '|test-power|') || contains(env.CI_TESTS, '|test-power-lock-handover|') || contains(env.CI_TESTS, '|test-power-reboot-guard|') || contains(env.CI_TESTS, '|test-power-terminal-hangup|') || contains(env.CI_TESTS, '|test-quick-menu-position|') || contains(env.CI_TESTS, '|test-second-session-taskbar|') || contains(env.CI_TESTS, '|test-speak|') || contains(env.CI_TESTS, '|test-store|') || contains(env.CI_TESTS, '|test-store-appstream-listes|') || contains(env.CI_TESTS, '|test-store-apt-reel|') || contains(env.CI_TESTS, '|test-store-catalogs|') || contains(env.CI_TESTS, '|test-store-compagnons-autorisation|') || contains(env.CI_TESTS, '|test-store-declencheurs|') || contains(env.CI_TESTS, '|test-store-description-windows|') || contains(env.CI_TESTS, '|test-store-editeurs|') || contains(env.CI_TESTS, '|test-store-installe-hors-boutique|') || contains(env.CI_TESTS, '|test-store-libreoffice-traductions|') || contains(env.CI_TESTS, '|test-store-licence|') || contains(env.CI_TESTS, '|test-store-listes-neuves|') || contains(env.CI_TESTS, '|test-store-locale-session|') || contains(env.CI_TESTS, '|test-store-paquet-systeme|') || contains(env.CI_TESTS, '|test-systemctl-power|') || contains(env.CI_TESTS, '|test-touchpad|') || contains(env.CI_TESTS, '|test-tray-serve|')
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-control|') || contains(env.CI_TESTS, '|test-control-status-cost|') || contains(env.CI_TESTS, '|test-display|') || contains(env.CI_TESTS, '|test-fonts|') || contains(env.CI_TESTS, '|test-install-safety|') || contains(env.CI_TESTS, '|test-network|') || contains(env.CI_TESTS, '|test-power|') || contains(env.CI_TESTS, '|test-power-lock-handover|') || contains(env.CI_TESTS, '|test-power-reboot-guard|') || contains(env.CI_TESTS, '|test-power-terminal-hangup|') || contains(env.CI_TESTS, '|test-quick-menu-position|') || contains(env.CI_TESTS, '|test-second-session-taskbar|') || contains(env.CI_TESTS, '|test-speak|') || contains(env.CI_TESTS, '|test-store|') || contains(env.CI_TESTS, '|test-store-appstream-listes|') || contains(env.CI_TESTS, '|test-store-apt-reel|') || contains(env.CI_TESTS, '|test-store-catalogs|') || contains(env.CI_TESTS, '|test-store-compagnons-autorisation|') || contains(env.CI_TESTS, '|test-store-declencheurs|') || contains(env.CI_TESTS, '|test-store-description-windows|') || contains(env.CI_TESTS, '|test-store-editeurs|') || contains(env.CI_TESTS, '|test-store-installe-hors-boutique|') || contains(env.CI_TESTS, '|test-store-libreoffice-traductions|') || contains(env.CI_TESTS, '|test-store-licence|') || contains(env.CI_TESTS, '|test-store-listes-neuves|') || contains(env.CI_TESTS, '|test-store-locale-session|') || contains(env.CI_TESTS, '|test-store-paquet-systeme|') || contains(env.CI_TESTS, '|test-systemctl-power|') || contains(env.CI_TESTS, '|test-touchpad|')
         run: |
           sh scripts/test-install-safety.sh
           sh scripts/test-network.sh
@@ -671,8 +671,6 @@ jobs:
           python3 -B scripts/test-control-status-cost.py
           python3 -B scripts/test-second-session-taskbar.py
           python3 -B scripts/test-releve-par-compte.py
-          python3 -B scripts/test-tray-serve.py
-          python3 -B scripts/test-panel-tooltips.py
           python3 -B scripts/test-quick-menu-position.py
           python3 -B scripts/test-power.py
           python3 -B scripts/test-power-reboot-guard.py
@@ -1035,10 +1033,6 @@ jobs:
       - name: Applications du shell, aucune ligne de test sur la sortie standard (#2896)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-shell-sortie-muette-xvfb|')
         run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-shell-sortie-muette-xvfb.py
-
-      - name: Barre des tâches sans infobulle « (genmon) » ni trait doublé à côté de Démarrer
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-panel-tooltips|')
-        run: xvfb-run -a -s '-screen 0 1920x1080x24' /usr/bin/python3 -B scripts/test-panel-tooltips.py --barre
 
 
 

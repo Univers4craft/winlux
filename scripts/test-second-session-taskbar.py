@@ -107,7 +107,7 @@ import os, runpy, sys
 from pathlib import Path
 os.environ['WINLUX_TRAY_DIR'] = {str(blocked)!r}
 os.chmod({str(blocked)!r}, 0o555)
-sys.argv = ['winlux-tray', 'balance']
+sys.argv = ['winlux-tray', 'notifications']
 try:
     runpy.run_path({str(ROOT / 'scripts/winlux-tray.py')!r}, run_name='__main__')
 except SystemExit:
@@ -116,9 +116,9 @@ except SystemExit:
     os.chmod(blocked, 0o755)
     out = probe.stdout.strip()
     if os.getuid() == 0:
-        ok(probe.returncode == 0 and "spacer-0.svg" in out, f"winlux-tray balance sans erreur ({out or probe.stderr[-200:]})")
+        ok(probe.returncode == 0 and "<img>" in out, f"winlux-tray notifications sans erreur ({out or probe.stderr[-200:]})")
     else:
-        ok(probe.returncode == 0 and f"{home}/cache/winlux/tray/spacer-0.svg" in out,
+        ok(probe.returncode == 0 and f"<img>{home}/cache/winlux/tray/" in out,
            f"dossier d'icônes non inscriptible : repli dans ~/.cache, pas de PermissionError ({out or probe.stderr[-300:]})")
 
 # Ordre des greffons, contrepoids et capsules de xfce4-panel (#885, #887, #889,
