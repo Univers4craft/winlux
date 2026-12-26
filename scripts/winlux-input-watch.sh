@@ -26,7 +26,7 @@ interval=${WINLUX_INPUT_INTERVAL:-2}
 apply() {
     layout=$(sed -n 's/^XKB_LAYOUT=//p' "$root/etc/winlux/input.conf" 2>/dev/null | tail -n 1)
     case "$layout" in
-        fr|us|de|es|gb|it|pt|be|ch) setxkbmap "$layout" 2>/dev/null || true ;;
+        fr|us|de|es|gb|it|pt|be|br|ch|ca) setxkbmap "$layout" 2>/dev/null || true ;;
     esac
     if command -v winlux-touchpad >/dev/null 2>&1; then winlux-touchpad apply >/dev/null 2>&1 || true; fi
     if command -v winlux-mouse >/dev/null 2>&1; then winlux-mouse apply >/dev/null 2>&1 || true; fi

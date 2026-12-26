@@ -33,6 +33,9 @@ namespace System
 
 namespace System.Threading
 {
+    // Modèle d'appartement COM d'un fil (Thread.GetApartmentState).
+    public enum ApartmentState { STA = 0, MTA = 1, Unknown = 2 }
+
     public class AbandonedMutexException : SystemException
     {
         public AbandonedMutexException() : base("The wait completed due to an abandoned mutex.") { }
@@ -423,6 +426,121 @@ namespace System.Security.Principal
 
 namespace System.Security.AccessControl
 {
+    [Flags]
+    public enum AccessControlSections
+    {
+        None = 0,
+        Audit = 1,
+        Access = 2,
+        Owner = 4,
+        Group = 8,
+        All = 15,
+    }
+
+    // Learn « ObjectSecurity » : un descripteur de sécurité gardé sous sa
+    // forme binaire auto-relative ; les règles d'accès détaillées ne sont
+    // pas encore lues.
+    public abstract class ObjectSecurity
+    {
+        internal byte[] _descripteur;
+        internal AccessControlSections _sections;
+
+        protected ObjectSecurity() { }
+
+        public byte[] GetSecurityDescriptorBinaryForm()
+        {
+            return _descripteur == null ? new byte[0] : (byte[])_descripteur.Clone();
+        }
+
+        public void SetSecurityDescriptorBinaryForm(byte[] binaryForm)
+        {
+            SetSecurityDescriptorBinaryForm(binaryForm, AccessControlSections.All);
+        }
+
+        public void SetSecurityDescriptorBinaryForm(byte[] binaryForm, AccessControlSections includeSections)
+        {
+            if (binaryForm == null) throw new ArgumentNullException("binaryForm");
+            _descripteur = (byte[])binaryForm.Clone();
+            _sections = includeSections;
+        }
+
+        // SECURITY_INFORMATION de chaque section.
+        internal static int Informations(AccessControlSections s)
+        {
+            int i = 0;
+            if ((s & AccessControlSections.Owner) != 0) i |= 1;
+            if ((s & AccessControlSections.Group) != 0) i |= 2;
+            if ((s & AccessControlSections.Access) != 0) i |= 4;
+            if ((s & AccessControlSections.Audit) != 0) i |= 8;
+            return i;
+        }
+    }
+
+    public abstract class CommonObjectSecurity : ObjectSecurity
+    {
+        protected CommonObjectSecurity() { }
+    }
+
+    public abstract class NativeObjectSecurity : CommonObjectSecurity
+    {
+        protected NativeObjectSecurity() { }
+    }
+
+    public abstract class FileSystemSecurity : NativeObjectSecurity
+    {
+        [System.Runtime.InteropServices.DllImport("advapi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern int GetFileSecurityW(string lpFileName, int requestedInformation, byte[] pSecurityDescriptor, int nLength, out int lpnLengthNeeded);
+        [System.Runtime.InteropServices.DllImport("advapi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern int SetFileSecurityW(string lpFileName, int securityInformation, byte[] pSecurityDescriptor);
+
+        internal FileSystemSecurity() { }
+
+        internal void Lire(string chemin, AccessControlSections sections)
+        {
+            int info = Informations(sections);
+            int besoin;
+            GetFileSecurityW(chemin, info, null, 0, out besoin);
+            if (besoin <= 0)
+            {
+                if (!System.IO.File.Exists(chemin) && !System.IO.Directory.Exists(chemin))
+                    throw new System.IO.FileNotFoundException(string.Concat("Could not find file '", chemin, "'."), chemin);
+                throw new UnauthorizedAccessException(string.Concat("Access to the path '", chemin, "' is denied."));
+            }
+            byte[] sd = new byte[besoin];
+            if (GetFileSecurityW(chemin, info, sd, sd.Length, out besoin) == 0)
+                throw new UnauthorizedAccessException(string.Concat("Access to the path '", chemin, "' is denied."));
+            _descripteur = sd;
+            _sections = sections;
+        }
+
+        internal void Appliquer(string chemin)
+        {
+            if (_descripteur == null || _descripteur.Length == 0) return;
+            if (SetFileSecurityW(chemin, Informations(_sections), _descripteur) == 0)
+                throw new UnauthorizedAccessException(string.Concat("Access to the path '", chemin, "' is denied."));
+        }
+    }
+
+    public sealed class FileSecurity : FileSystemSecurity
+    {
+        public FileSecurity() { }
+        public FileSecurity(string fileName, AccessControlSections includeSections)
+        {
+            if (fileName == null) throw new ArgumentNullException("fileName");
+            Lire(fileName, includeSections);
+        }
+    }
+
+    public sealed class DirectorySecurity : FileSystemSecurity
+    {
+        public DirectorySecurity() { }
+        public DirectorySecurity(string name, AccessControlSections includeSections)
+        {
+            if (name == null) throw new ArgumentNullException("name");
+            Lire(name, includeSections);
+        }
+    }
+
     public enum AccessControlType
     {
         Allow = 0,

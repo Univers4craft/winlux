@@ -1548,7 +1548,6 @@ unsafe extern "win64" fn builder_create(this: *mut BuilderObj, out: *mut *mut c_
 unsafe fn builder_add_path(this: *mut BuilderObj, path: std::path::PathBuf) -> i32 {
     let faces: Vec<FaceInfo> = super::super::gdi32_fonts::parse_font_file(&path)
         .iter()
-        .filter(|f| !f.cff)
         .map(super::info)
         .collect();
     if faces.is_empty() {
