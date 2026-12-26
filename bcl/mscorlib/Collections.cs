@@ -30,6 +30,14 @@ namespace System
         int CompareTo(T other);
     }
 
+    // Learn « OutOfMemoryException » (#733).
+    public class OutOfMemoryException : SystemException
+    {
+        public OutOfMemoryException() : base("Insufficient memory to continue the execution of the program.") { }
+        public OutOfMemoryException(string message) : base(message) { }
+        public OutOfMemoryException(string message, Exception innerException) : base(message, innerException) { }
+    }
+
     public class NotSupportedException : SystemException
     {
         public NotSupportedException() { }
@@ -303,6 +311,34 @@ namespace System.Collections.Generic
             {
                 e.Dispose();
             }
+        }
+
+        public void InsertRange(int index, IEnumerable<T> collection)
+        {
+            if (collection == null)
+                throw new ArgumentNullException("collection");
+            if ((uint)index > (uint)_size)
+                throw new ArgumentOutOfRangeException("index");
+            List<T> copie = new List<T>();
+            copie.AddRange(collection);
+            for (int i = 0; i < copie.Count; i++)
+                Insert(index + i, copie[i]);
+        }
+
+        public void RemoveRange(int index, int count)
+        {
+            if (index < 0 || count < 0)
+                throw new ArgumentOutOfRangeException(index < 0 ? "index" : "count");
+            if (_size - index < count)
+                throw new ArgumentException("Offset and length were out of bounds for the array or count is greater than the number of elements from index to the end of the source collection.");
+            if (count == 0)
+                return;
+            for (int i = index; i + count < _size; i++)
+                _items[i] = _items[i + count];
+            for (int i = _size - count; i < _size; i++)
+                _items[i] = default(T);
+            _size -= count;
+            _version++;
         }
 
         public void Insert(int index, T item)

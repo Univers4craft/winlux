@@ -211,12 +211,35 @@ pub fn with_gc<T>(f: impl FnOnce(&mut GcHeap) -> T) -> T {
 }
 
 /// Type d'un objet managé, ou `None` si `ptr` n'est pas un objet du tas.
+/// Marque d'un tableau de références dont le type déclaré des éléments
+/// est connu (`newarr string`) : pour le moteur, il reste un tableau de
+/// références (0) ; seule la réflexion lit ce type (#733).
+pub const REF_ELEM: u32 = 0x8000_0000;
+
 /// Type des éléments d'un tableau créé par `alloc_array_of` (0 : références).
 pub fn array_elem_type(ptr: *mut u8) -> u32 {
     if ptr.is_null() {
         return 0;
     }
-    unsafe { (*(ptr.sub(HEADER) as *const ObjHeader)).extra }
+    let extra = unsafe { (*(ptr.sub(HEADER) as *const ObjHeader)).extra };
+    if extra & REF_ELEM != 0 {
+        0
+    } else {
+        extra
+    }
+}
+
+/// Type déclaré des éléments d'un tableau, références comprises, pour
+/// `GetType()` ; `None` s'il n'est pas connu.
+pub fn array_declared_elem(ptr: *mut u8) -> Option<u32> {
+    if ptr.is_null() {
+        return None;
+    }
+    let extra = unsafe { (*(ptr.sub(HEADER) as *const ObjHeader)).extra };
+    match extra & !REF_ELEM {
+        0 => None,
+        id => Some(id),
+    }
 }
 
 /// Bornes (borne inférieure, longueur) de chaque dimension d'un tableau

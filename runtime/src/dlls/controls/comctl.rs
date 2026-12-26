@@ -1924,6 +1924,31 @@ unsafe extern "win64" fn lv_edit_proc(hwnd: usize, msg: u32, wp: usize, lp: isiz
     gui::call_wndproc(prev, hwnd, msg, wp, lp)
 }
 
+/// LVM_GETSUBITEMRECT : rectangle de la cellule (`item`, `rect.top`) en
+/// coordonnées client ; `rect.top` = 0 désigne la ligne entière, comme
+/// LVM_GETITEMRECT. Sert à poser un champ d'édition sur une cellule.
+unsafe fn lv_subitem_rect(hwnd: usize, item: i32, rect: *mut [i32; 4]) -> bool {
+    if rect.is_null() {
+        return false;
+    }
+    let sub = (*rect)[1];
+    if sub == 0 {
+        return lv_item_rect(hwnd, item, rect);
+    }
+    let s = common_snapshot(hwnd);
+    let Some(c) = snapshot(hwnd) else {
+        return false;
+    };
+    if item < 0 || item as usize >= s.rows.len() || sub < 0 || sub as usize >= s.columns.len() {
+        return false;
+    }
+    let rh = lv_row_h(&c);
+    let top = header_h(hwnd, &c) + 2 + (item - s.lv_top) * rh;
+    let left: i32 = s.columns[..sub as usize].iter().map(|c| c.1).sum();
+    *rect = [left, top, left + s.columns[sub as usize].1, top + rh];
+    true
+}
+
 /// LVM_GETITEMRECT : rectangle de la ligne `item` en coordonnées client.
 /// `rect.left` donne la partie : LVIR_BOUNDS (0), LVIR_ICON (1),
 /// LVIR_LABEL (2), LVIR_SELECTBOUNDS (3). 7-Zip y place le menu ouvert au
@@ -2152,6 +2177,7 @@ unsafe fn listview_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<i
             1
         }
         0x100E => lv_item_rect(hwnd, wp as i32, lp as *mut [i32; 4]) as isize, // GETITEMRECT
+        0x1038 => lv_subitem_rect(hwnd, wp as i32, lp as *mut [i32; 4]) as isize, // GETSUBITEMRECT
         0x100C => {
             // GETNEXTITEM : wp = départ (-1), lp = LVNI_*
             let s = common_snapshot(hwnd);
@@ -2203,7 +2229,19 @@ unsafe fn listview_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<i
             *((lp as *mut u32).add(2)) = if i >= 0 { 0x6 } else { 1 };
             *((lp as *mut i32).add(3)) = i;
             if msg == 0x1039 {
-                *((lp as *mut i32).add(4)) = 0;
+                // Colonne sous le point (#868) : -1 à droite de la dernière.
+                let x = *(lp as *const i32);
+                let s = common_snapshot(hwnd);
+                let mut sub = if s.columns.is_empty() { 0 } else { -1 };
+                let mut left = 0;
+                for (k, c) in s.columns.iter().enumerate() {
+                    if x >= left && x < left + c.1 {
+                        sub = k as i32;
+                        break;
+                    }
+                    left += c.1;
+                }
+                *((lp as *mut i32).add(4)) = sub;
             }
             i as isize
         }

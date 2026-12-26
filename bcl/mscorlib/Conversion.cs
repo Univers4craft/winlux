@@ -40,6 +40,52 @@ namespace System
 
     public static class Convert
     {
+        // Learn « ChangeType » : conversion vers un type de base.
+        public static object ChangeType(object value, Type conversionType) { return ChangeType(value, conversionType, null); }
+
+        public static object ChangeType(object value, TypeCode typeCode) { return ChangeType(value, typeCode, null); }
+
+        public static object ChangeType(object value, Type conversionType, IFormatProvider provider)
+        {
+            if ((object)conversionType == null) throw new ArgumentNullException("conversionType");
+            if (value == null)
+            {
+                if (conversionType.IsValueType) throw new InvalidCastException("Null object cannot be converted to a value type.");
+                return null;
+            }
+            if (conversionType.IsInstanceOfType(value)) return value;
+            if (conversionType.IsEnum) return Enum.ToObject(conversionType, ChangeType(value, Type.GetTypeCode(Enum.GetUnderlyingType(conversionType)), provider));
+            TypeCode code = Type.GetTypeCode(conversionType);
+            if (code == TypeCode.Object) throw new InvalidCastException("Invalid cast from '" + value.GetType().FullName + "' to '" + conversionType.FullName + "'.");
+            return ChangeType(value, code, provider);
+        }
+
+        public static object ChangeType(object value, TypeCode typeCode, IFormatProvider provider)
+        {
+            switch (typeCode)
+            {
+                case TypeCode.Empty: return null;
+                case TypeCode.Object: return value;
+                case TypeCode.DBNull: return DBNull.Value;
+                case TypeCode.Boolean: return ToBoolean(value, provider);
+                case TypeCode.Char: return ToChar(value, provider);
+                case TypeCode.SByte: return ToSByte(value, provider);
+                case TypeCode.Byte: return ToByte(value, provider);
+                case TypeCode.Int16: return ToInt16(value, provider);
+                case TypeCode.UInt16: return ToUInt16(value, provider);
+                case TypeCode.Int32: return ToInt32(value, provider);
+                case TypeCode.UInt32: return ToUInt32(value, provider);
+                case TypeCode.Int64: return ToInt64(value, provider);
+                case TypeCode.UInt64: return ToUInt64(value, provider);
+                case TypeCode.Single: return ToSingle(value, provider);
+                case TypeCode.Double: return ToDouble(value, provider);
+                case TypeCode.Decimal: return value is string ? decimal.Parse((string)value, provider) : (decimal)ToDouble(value, provider);
+                case TypeCode.DateTime: return value is DateTime ? value : DateTime.Parse(ToString(value, provider), provider);
+                case TypeCode.String: return ToString(value, provider);
+            }
+            throw new ArgumentException("Unknown TypeCode value.");
+        }
+
         private static OverflowException Overflow(string typeName)
         {
             return new OverflowException(string.Concat("Value was either too large or too small for ",
@@ -218,6 +264,7 @@ namespace System
         public static sbyte ToSByte(object value, IFormatProvider provider)
         {
             if (value == null) return (sbyte)0;
+            if (value is Enum) value = Enum.ValeurBrute(value); // Learn : une énumération se convertit par sa valeur.
             string s = value as string;
             if ((object)s != null) return sbyte.Parse(s, provider);
             if (value is bool) return ToSByte((bool)value);
@@ -262,6 +309,7 @@ namespace System
         public static byte ToByte(object value, IFormatProvider provider)
         {
             if (value == null) return (byte)0;
+            if (value is Enum) value = Enum.ValeurBrute(value); // Learn : une énumération se convertit par sa valeur.
             string s = value as string;
             if ((object)s != null) return byte.Parse(s, provider);
             if (value is bool) return ToByte((bool)value);
@@ -306,6 +354,7 @@ namespace System
         public static short ToInt16(object value, IFormatProvider provider)
         {
             if (value == null) return (short)0;
+            if (value is Enum) value = Enum.ValeurBrute(value); // Learn : une énumération se convertit par sa valeur.
             string s = value as string;
             if ((object)s != null) return short.Parse(s, provider);
             if (value is bool) return ToInt16((bool)value);
@@ -350,6 +399,7 @@ namespace System
         public static ushort ToUInt16(object value, IFormatProvider provider)
         {
             if (value == null) return (ushort)0;
+            if (value is Enum) value = Enum.ValeurBrute(value); // Learn : une énumération se convertit par sa valeur.
             string s = value as string;
             if ((object)s != null) return ushort.Parse(s, provider);
             if (value is bool) return ToUInt16((bool)value);
@@ -394,6 +444,7 @@ namespace System
         public static int ToInt32(object value, IFormatProvider provider)
         {
             if (value == null) return (int)0;
+            if (value is Enum) value = Enum.ValeurBrute(value); // Learn : une énumération se convertit par sa valeur.
             string s = value as string;
             if ((object)s != null) return int.Parse(s, provider);
             if (value is bool) return ToInt32((bool)value);
@@ -438,6 +489,7 @@ namespace System
         public static uint ToUInt32(object value, IFormatProvider provider)
         {
             if (value == null) return (uint)0;
+            if (value is Enum) value = Enum.ValeurBrute(value); // Learn : une énumération se convertit par sa valeur.
             string s = value as string;
             if ((object)s != null) return uint.Parse(s, provider);
             if (value is bool) return ToUInt32((bool)value);
@@ -482,6 +534,7 @@ namespace System
         public static long ToInt64(object value, IFormatProvider provider)
         {
             if (value == null) return (long)0;
+            if (value is Enum) value = Enum.ValeurBrute(value); // Learn : une énumération se convertit par sa valeur.
             string s = value as string;
             if ((object)s != null) return long.Parse(s, provider);
             if (value is bool) return ToInt64((bool)value);
@@ -526,6 +579,7 @@ namespace System
         public static ulong ToUInt64(object value, IFormatProvider provider)
         {
             if (value == null) return (ulong)0;
+            if (value is Enum) value = Enum.ValeurBrute(value); // Learn : une énumération se convertit par sa valeur.
             string s = value as string;
             if ((object)s != null) return ulong.Parse(s, provider);
             if (value is bool) return ToUInt64((bool)value);
@@ -570,6 +624,7 @@ namespace System
         public static double ToDouble(object value, IFormatProvider provider)
         {
             if (value == null) return (double)0;
+            if (value is Enum) value = Enum.ValeurBrute(value); // Learn : une énumération se convertit par sa valeur.
             string s = value as string;
             if ((object)s != null) return double.Parse(s, provider);
             if (value is bool) return (bool)value ? (double)1 : (double)0;
@@ -606,6 +661,7 @@ namespace System
         public static float ToSingle(object value, IFormatProvider provider)
         {
             if (value == null) return (float)0;
+            if (value is Enum) value = Enum.ValeurBrute(value); // Learn : une énumération se convertit par sa valeur.
             string s = value as string;
             if ((object)s != null) return float.Parse(s, provider);
             if (value is bool) return (bool)value ? (float)1 : (float)0;
@@ -642,6 +698,7 @@ namespace System
         public static bool ToBoolean(object value, IFormatProvider provider)
         {
             if (value == null) return false;
+            if (value is Enum) value = Enum.ValeurBrute(value); // Learn : une énumération se convertit par sa valeur.
             string s = value as string;
             if ((object)s != null) return bool.Parse(s);
             if (value is bool) return (bool)value;
@@ -677,6 +734,7 @@ namespace System
         public static char ToChar(object value, IFormatProvider provider)
         {
             if (value == null) return '\0';
+            if (value is Enum) value = Enum.ValeurBrute(value); // Learn : une énumération se convertit par sa valeur.
             string s = value as string;
             if ((object)s != null) return ToChar(s);
             if (value is char) return (char)value;

@@ -19,6 +19,8 @@ pub const INNER_SLOT: usize = 8;
 /// Dictionnaire `Exception.Data`, créé à la première lecture par notre
 /// mscorlib (#2361).
 pub const DATA_SLOT: usize = 16;
+/// `Exception.Source`, posé par le programme (#733).
+pub const SOURCE_SLOT: usize = 24;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ClrException {
