@@ -591,8 +591,12 @@ def _palette():
     except (OSError, ValueError, AttributeError):
         theme = "dark"
     if theme == "light":
-        return {"bg": "rgba(249,249,251,0.97)", "fg": "#1b1b1f", "sub": "#5d5d66", "accent": "#6a3df0", "border": "rgba(0,0,0,0.12)"}
-    return {"bg": "rgba(32,32,36,0.96)", "fg": "#ffffff", "sub": "#c8c8d0", "accent": "#b69cff", "border": "rgba(255,255,255,0.10)"}
+        return {"bg": "rgba(249,249,251,0.97)", "fg": "#1b1b1f", "sub": "#5d5d66", "accent": "#6a3df0", "on_accent": "#ffffff",
+                "border": "rgba(0,0,0,0.12)"}
+    # Accent clair du thème sombre : texte foncé dessus, comme la zone de
+    # notification ; le blanc n'atteignait pas 2:1 (#888).
+    return {"bg": "rgba(32,32,36,0.96)", "fg": "#ffffff", "sub": "#c8c8d0", "accent": "#b69cff", "on_accent": "#1c1a26",
+            "border": "rgba(255,255,255,0.10)"}
 
 
 def _gtk():
@@ -607,7 +611,8 @@ def _gtk():
     .winlux-speech .sub {{ color: {colors['sub']}; font-size: 0.9em; }}
     .winlux-speech label.caption {{ font-size: 22px; }}
     .winlux-speech button {{ border-radius: 6px; padding: 2px 10px; }}
-    .winlux-speech button.accent {{ background: {colors['accent']}; color: #ffffff; border: none; }}
+    .winlux-speech button.accent {{ background: {colors['accent']}; color: {colors['on_accent']}; border: none; }}
+    .winlux-speech button.accent label {{ color: {colors['on_accent']}; }}
     """
     provider = Gtk.CssProvider()
     provider.load_from_data(css.encode())

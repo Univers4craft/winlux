@@ -671,6 +671,15 @@ _TR = {
     "Les réglages s’appliquent au prochain lancement du programme.": ("Settings apply the next time the program starts.", "Los ajustes se aplican la próxima vez que se inicie el programa.", "Die Einstellungen gelten beim nächsten Programmstart."),
     # Presse-papiers
     'Historique du presse-papiers': ('Clipboard history', 'Historial del portapapeles', 'Zwischenablageverlauf'),
+    'Notifications': ('Notifications', 'Notificaciones', 'Benachrichtigungen'),
+    'Recevoir les notifications des applications': ('Get notifications from apps', 'Recibir notificaciones de las aplicaciones', 'Benachrichtigungen von Apps erhalten'),
+    'Coupées : rien ne s’affiche et rien n’est gardé dans le centre de notifications.': ('Off: nothing is shown and nothing is kept in the notification centre.', 'Desactivadas: no se muestra nada y no se guarda nada en el centro de notificaciones.', 'Aus: Es wird nichts angezeigt und nichts in der Mitteilungszentrale behalten.'),
+    'Ne pas déranger': ('Do not disturb', 'No molestar', 'Nicht stören'),
+    'Les notifications restent dans le centre, sans bulle ni son.': ('Notifications stay in the centre, with no banner or sound.', 'Las notificaciones se quedan en el centro, sin aviso ni sonido.', 'Benachrichtigungen bleiben in der Zentrale, ohne Banner und Ton.'),
+    'Notifications des applications': ('Notifications from apps', 'Notificaciones de las aplicaciones', 'Benachrichtigungen von Apps'),
+    'Les applications apparaissent ici après leur première notification.': ('Apps appear here after their first notification.', 'Las aplicaciones aparecen aquí tras su primera notificación.', 'Apps erscheinen hier nach ihrer ersten Benachrichtigung.'),
+    'Afficher les bulles': ('Show banners', 'Mostrar avisos', 'Banner anzeigen'),
+    'Jouer un son': ('Play a sound', 'Reproducir un sonido', 'Ton wiedergeben'),
     'Gardez plusieurs éléments copiés et retrouvez-les avec Windows + V.': ('Keep several copied items and find them with Windows + V.', 'Guarde varios elementos copiados y encuéntrelos con Windows + V.', 'Behalten Sie mehrere kopierte Elemente und finden Sie sie mit Windows + V.'),
     'Copier le texte d’une image': ('Copy text from an image', 'Copiar el texto de una imagen', 'Text aus einem Bild kopieren'),
     'Windows + Maj + T encadre une zone de l’écran et copie son texte ; la visionneuse d’images et le clic droit sur une image le proposent aussi.': (
@@ -988,6 +997,7 @@ PAGE_INSTALLED = 39
 PAGE_VPN = 40
 PAGE_HOTSPOT = 41
 PAGE_PARENTAL = 42
+PAGE_NOTIFICATIONS = 43
 PHONE_CONFIG = Path(os.environ.get("WINLUX_PHONE_CONFIG", Path.home() / ".config/winlux/phone"))
 PHONE_RUNTIME = Path(os.environ.get("WINLUX_PHONE_RUNTIME") or (Path(os.environ["XDG_RUNTIME_DIR"]) / "winlux-phone" if os.environ.get("XDG_RUNTIME_DIR") else Path.home() / ".cache/winlux/phone"))
 
@@ -1238,15 +1248,43 @@ def have(command):
     return shutil.which(command) is not None
 
 
-# Icônes spéciales du bureau (xfdesktop) : clé, libellé, présence par défaut.
+# Icônes spéciales du bureau : clé, libellé, présence par défaut. Le bureau de
+# Winlux (#799) les lit dans ~/.config/winlux/desktop.json (« icons ») et suit
+# le fichier.
 DESKTOP_ICONS = [("trash", "Corbeille"), ("filesystem", "Ce PC (système de fichiers)"),
                  ("home", "Dossier de l’utilisateur"), ("removable", "Lecteurs amovibles et réseau")]
 DESKTOP_ICON_DEFAULTS = {"trash": True, "filesystem": False, "home": False, "removable": False}
 
 
+DESKTOP_STORE = HOME / ".config/winlux/desktop.json"
+
+
+def _desktop_store():
+    try:
+        data = json.loads(DESKTOP_STORE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def desktop_icon_shown(key):
-    value = xfconf_get("xfce4-desktop", f"/desktop-icons/file-icons/show-{key}")
-    return DESKTOP_ICON_DEFAULTS[key] if value is None else value == "true"
+    value = (_desktop_store().get("icons") or {}).get(key)
+    return DESKTOP_ICON_DEFAULTS[key] if not isinstance(value, bool) else value
+
+
+def desktop_icon_set(key, shown):
+    data = _desktop_store()
+    icons = data.get("icons") if isinstance(data.get("icons"), dict) else {}
+    icons[key] = bool(shown)
+    data["icons"] = icons
+    try:
+        DESKTOP_STORE.parent.mkdir(parents=True, exist_ok=True)
+        temporary = DESKTOP_STORE.with_name(DESKTOP_STORE.name + f".{os.getpid()}")
+        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(DESKTOP_STORE)
+        return True
+    except OSError:
+        return False
 
 
 def ambiance_tool():
@@ -1334,23 +1372,15 @@ def run(args, timeout=5, env=None):
 
 # ── xsettings (winlux-xsettings) et Openbox ──────────────────────────────────────
 
-def xfconf_get(channel, prop):
-    if channel == "xsettings":
-        # Réglages XSETTINGS du compte : winlux-xsettings (xsettingsd).
-        result = run(["winlux-xsettings", "get", prop], timeout=5) if have("winlux-xsettings") else None
-        return result.stdout.strip() if result else None
-    result = run(["xfconf-query", "-c", channel, "-p", prop], timeout=2) if have("xfconf-query") else None
+def xsettings_get(prop):
+    """Réglage XSETTINGS du compte, servi par xsettingsd (winlux-xsettings)."""
+    result = run(["winlux-xsettings", "get", prop], timeout=5) if have("winlux-xsettings") else None
     return result.stdout.strip() if result else None
 
 
-def xfconf_set(channel, prop, kind, value):
-    if channel == "xsettings":
-        if not have("winlux-xsettings"): return False
-        return run(["winlux-xsettings", "set", prop, kind, str(value)], timeout=10) is not None
-    if not have("xfconf-query"): return False
-    args = ["xfconf-query", "-c", channel, "-p", prop]
-    create = [] if run(args, timeout=2) else ["-n", "-t", kind]
-    return run(args + create + ["-s", str(value)], timeout=2) is not None
+def xsettings_set(prop, kind, value):
+    if not have("winlux-xsettings"): return False
+    return run(["winlux-xsettings", "set", prop, kind, str(value)], timeout=10) is not None
 
 
 OPENBOX_NS = "http://openbox.org/3.4/rc"
@@ -1647,14 +1677,21 @@ def screen_height():
 
 
 def desktop_wallpaper():
-    """Fond affiché par le bureau (xfdesktop, premier écran) : celui d'un
-    compte neuf, que appearance.json ne nomme pas tant qu'on n'a pas choisi
-    de fond ; la page annonçait alors « Couleur unie » (#101)."""
-    listing = run(["xfconf-query", "-c", "xfce4-desktop", "-l"], timeout=2) if have("xfconf-query") else None
-    for prop in sorted(listing.stdout.split() if listing else []):
-        if prop.startswith("/backdrop/") and prop.endswith("/last-image"):
-            value = xfconf_get("xfce4-desktop", prop)
-            if value and Path(value).is_file(): return value
+    """Fond affiché par le bureau de Winlux : celui de wallpaper.json (commun,
+    puis premier écran), que le bureau lit (#799). Un compte neuf n'en a pas :
+    appearance.json ne nomme pas non plus le fond tant qu'on n'en a pas
+    choisi, et la page annonçait alors « Couleur unie » (#101) ; c'est alors
+    le fond par défaut du bureau."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "winlux/wallpaper.json"
+    try: stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError): stored = {}
+    outputs = stored.get("outputs") if isinstance(stored, dict) and isinstance(stored.get("outputs"), dict) else {}
+    candidates = [stored.get("default") if isinstance(stored, dict) else None] + [outputs[k] for k in sorted(outputs)]
+    for value in candidates:
+        if isinstance(value, str) and Path(value).is_file(): return value
+    share = Path(os.environ.get("WINLUX_SHARE", "/usr/share/winlux"))
+    for candidate in (share / "wallpapers/winlux-prisme-aurore.png", share / "wallpapers/winlux-prisme-nuit.png"):
+        if candidate.is_file(): return str(candidate)
     return ""
 
 
@@ -2195,7 +2232,7 @@ class ExtraPages:
                    PAGE_CERTS: "page_certificates", PAGE_PHONE: "page_phone",
                    PAGE_BACKUP: "page_backup", PAGE_INSTALLED: "page_installed",
                    PAGE_VPN: "page_vpn", PAGE_HOTSPOT: "page_hotspot",
-                   PAGE_PARENTAL: "page_parental"}
+                   PAGE_PARENTAL: "page_parental", PAGE_NOTIFICATIONS: "page_notifications"}
     # Pages gardant leur cadre d’état, complétées par des réglages en dessous.
     EXTRA_SECTIONS = {9: "sections_about", 8: "sections_display", 2: "sections_network", 7: "sections_recovery", 19: "sections_cpu", 24: "sections_graphics"}
 
@@ -2580,7 +2617,7 @@ class ExtraPages:
                    _t("Barre verticale : toujours classique. « Centré » place ses boutons au milieu de la hauteur, « À gauche » en haut.") if vertical else None)
         sizes = [("32", _t("Petite")), ("40", _t("Moyenne")), ("48", _t("Grande")), ("56", _t("Très grande"))]
         # Barre verticale : largeur fixe (76 px), la taille choisie va aux icônes.
-        size = prefs.get("panel-size", "40") if vertical else xfconf_get("xfce4-panel", "/panels/panel-1/size") or prefs.get("panel-size", "40")
+        size = prefs.get("panel-size", "40")
         self.combo(box, _t("Taille"), sizes, size, lambda value: self.tool(["winlux-personalize", "panel-size", value]))
         style_hint = {"floating": _t("Flottante : la barre prend la largeur de ses boutons, coins arrondis, au centre ou à gauche selon l’alignement."),
                       "statusbar": _t("En haut : l’heure, l’état et les notifications ; en bas : Démarrer, la recherche et les fenêtres.")}
@@ -2610,22 +2647,16 @@ class ExtraPages:
             self.widget_settings()
         self.section(_t("Icônes du bureau"))
         box = self.card()
-        if have("xfconf-query"):
-            # Icônes du bureau d'XFCE : Windows 11 démarre avec la Corbeille seule.
-            for key, title in DESKTOP_ICONS:
-                self.switch(box, _t(title), desktop_icon_shown(key),
-                            lambda on, k=key: xfconf_set("xfce4-desktop", f"/desktop-icons/file-icons/show-{k}",
-                                                         "bool", str(on).lower()))
-        else:
-            self.actions(box, [(_t("Corbeille"), lambda: self.execute("desktop-icon-recycle")),
-                               (_t("Ce PC"), lambda: self.execute("desktop-icon-computer"))])
+        # Icônes du bureau : Windows 11 démarre avec la Corbeille seule.
+        for key, title in DESKTOP_ICONS:
+            self.switch(box, _t(title), desktop_icon_shown(key),
+                        lambda on, k=key: desktop_icon_set(k, on))
         self.actions(box, [(_t("Explorateur"), lambda: self.execute("desktop-icon-explorer")),
                            (_t("Documents"), lambda: self.execute("desktop-icon-documents"))])
         self.hint(_t("Les raccourcis ajoutés se retirent d’un clic droit. Un clic droit sur une application du menu Démarrer crée aussi son raccourci."), box)
         # Les icônes restent sur une grille : seul le rangement automatique
-        # est proposé (bureau de Winlux, #799 ; xfdesktop sur une ancienne image).
-        arrange = ["winlux-desktop-shell", "--arrange"] if have("winlux-desktop-shell") else \
-            ["xfdesktop", "--arrange"] if have("xfdesktop") else None
+        # est proposé (bureau de Winlux, #799).
+        arrange = ["winlux-desktop-shell", "--arrange"] if have("winlux-desktop-shell") else None
         if arrange:
             self.actions(box, [(_t("Réorganiser les icônes"), lambda: self.spawn(arrange))])
 
@@ -3135,15 +3166,15 @@ class ExtraPages:
             return
         # « Adwaita-dark » n'est pas un thème GTK 3 installé (rendu clair).
         if theme is None: theme = "Adwaita"
-        xfconf_set("xsettings", "/Net/ThemeName", "string", theme)
+        xsettings_set("/Net/ThemeName", "string", theme)
 
     def set_pointer(self, size):
         a11y_write(pointer_size=size)
-        xfconf_set("xsettings", "/Gtk/CursorThemeSize", "int", POINTER_SIZES[max(1, min(5, size)) - 1])
+        xsettings_set("/Gtk/CursorThemeSize", "int", POINTER_SIZES[max(1, min(5, size)) - 1])
 
     def set_animations(self, on):
         a11y_write(animations=on)
-        xfconf_set("xsettings", "/Gtk/EnableAnimations", "bool", str(on).lower())
+        xsettings_set("/Gtk/EnableAnimations", "bool", str(on).lower())
         if openbox_get("theme", "animateIconify") is not None or OPENBOX_RC.is_file():
             openbox_set("theme", "animateIconify", "yes" if on else "no")
 
@@ -3161,14 +3192,14 @@ class ExtraPages:
             self.switch(box, _t("Afficher le contenu des fenêtres pendant le redimensionnement"),
                         openbox_get("resize", "drawContents") != "no",
                         lambda on: openbox_set("resize", "drawContents", "yes" if on else "no"))
-        antialias = xfconf_get("xsettings", "/Xft/Antialias")
+        antialias = xsettings_get("/Xft/Antialias")
         if antialias is not None or have("winlux-xsettings"):
             self.switch(box, _t("Lisser les polices de l’écran"), antialias != "0",
-                        lambda on: xfconf_set("xsettings", "/Xft/Antialias", "int", 1 if on else 0))
-            hint = xfconf_get("xsettings", "/Xft/HintStyle") or "hintslight"
+                        lambda on: xsettings_set("/Xft/Antialias", "int", 1 if on else 0))
+            hint = xsettings_get("/Xft/HintStyle") or "hintslight"
             self.combo(box, _t("Rendu des polices"), [("hintslight", _t("Lissage léger")), ("hintfull", _t("Lissage complet")),
                                                       ("hintnone", _t("Sans ajustement"))], hint,
-                       lambda value: xfconf_set("xsettings", "/Xft/HintStyle", "string", value))
+                       lambda value: xsettings_set("/Xft/HintStyle", "string", value))
 
     # ── Programmes Windows ──
 
@@ -3446,6 +3477,72 @@ class ExtraPages:
             self.row(box, _t("Reconnaissance de texte"), None,
                      _t("Téléchargée à la première utilisation (environ 15 Mo), en français, anglais, espagnol et allemand."))
             self.actions(box, [(_t("Télécharger"), lambda: self.tool(ocr + ["install"]))])
+
+    # ── Notifications (#812) ──
+
+    def page_notifications(self):
+        """Système › Notifications : tout couper, Ne pas déranger, et pour chaque
+        application vue dans l’historique : notifications, bulles, son. Le
+        service de notifications relit ces fichiers à chaque message."""
+        config = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "winlux"
+        state = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "winlux"
+        off, quiet, rules_file = config / "notifications-off", config / "do-not-disturb", config / "notifications-apps.json"
+
+        def flag(path, on):
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if on: path.touch(mode=0o600)
+                else: path.unlink(missing_ok=True)
+            except OSError as error:
+                self.show_error(_t("L’opération a échoué"), str(error))
+
+        try: rules = json.loads(rules_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError): rules = {}
+        if not isinstance(rules, dict): rules = {}
+
+        def save(app, key, value):
+            rule = rules.setdefault(app, {})
+            if not isinstance(rule, dict): rule = rules[app] = {}
+            rule[key] = value
+            try:
+                rules_file.parent.mkdir(parents=True, exist_ok=True)
+                temporary = rules_file.with_suffix(".tmp")
+                temporary.write_text(json.dumps(rules, ensure_ascii=False, indent=1), encoding="utf-8")
+                temporary.chmod(0o600)
+                temporary.replace(rules_file)
+            except OSError as error:
+                self.show_error(_t("L’opération a échoué"), str(error))
+
+        box = self.card()
+        self.switch(box, _t("Recevoir les notifications des applications"), not off.exists(),
+                    lambda on: flag(off, not on),
+                    _t("Coupées : rien ne s’affiche et rien n’est gardé dans le centre de notifications."))
+        self.switch(box, _t("Ne pas déranger"), quiet.exists(), lambda on: flag(quiet, on),
+                    _t("Les notifications restent dans le centre, sans bulle ni son."))
+        try: history = json.loads((state / "notifications.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError): history = []
+        names = {item.get("app") for item in history if isinstance(item, dict)} if isinstance(history, list) else set()
+        names = sorted({name for name in names | set(rules) if isinstance(name, str) and name.strip()}, key=str.casefold)
+        self.section(_t("Notifications des applications"))
+        if not names:
+            self.hint(_t("Les applications apparaissent ici après leur première notification."))
+            return
+        for name in names:
+            rule = rules.get(name) if isinstance(rules.get(name), dict) else {}
+            box = self.card()
+            self.switch(box, name, rule.get("show") is not False, lambda on, name=name: save(name, "show", on))
+            line = Gtk.Box(spacing=18, margin_start=12)
+            banner = Gtk.CheckButton(label=_t("Afficher les bulles"), active=rule.get("banner") is not False)
+            sound = Gtk.CheckButton(label=_t("Jouer un son"), active=rule.get("sound") is not False)
+            sound.set_sensitive(banner.get_active())  # le son accompagne la bulle
+            def banner_toggled(widget, name=name, sound=sound):
+                save(name, "banner", widget.get_active())
+                sound.set_sensitive(widget.get_active())
+            banner.connect("toggled", banner_toggled)
+            sound.connect("toggled", lambda widget, name=name: save(name, "sound", widget.get_active()))
+            line.pack_start(banner, False, False, 0)
+            line.pack_start(sound, False, False, 0)
+            box.pack_start(line, False, False, 0)
 
     # ── Comptes ──
 

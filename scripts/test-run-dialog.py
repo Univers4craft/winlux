@@ -98,8 +98,9 @@ with tempfile.TemporaryDirectory() as folder:
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     migrated = {item.get("key") for item in ET.parse(home / ".config/openbox/rc.xml").getroot().iter(f"{namespace}keybind")}
     assert {"W-i", "W-s", "W-r", "W-x", "W-p"} <= migrated, migrated
+    # Sans XFCE (#799), les raccourcis d'xfconf ne sont plus réécrits : ils
+    # restent tels quels, le raccourci personnel compris.
     custom = {item.get("name"): item.get("value") for item in ET.parse(channel / "xfce4-keyboard-shortcuts.xml").getroot().iter("property")}
-    assert custom["<Super>r"] == "winlux-run", custom
     assert custom["<Super>p"] == "mon-outil", "raccourci personnel conservé"
 print("raccourcis Windows et boîte Exécuter (logique) : OK")
 

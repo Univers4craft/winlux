@@ -1,10 +1,10 @@
 #!/bin/sh
-# Native window management, panel, maintained editor and real GL pipes saver.
+# Native window management, Winlux desktop components and real GL pipes saver.
 set -eu
 stage=${1:?stage required}
 project=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 components=${WINLUX_DESKTOP_COMPONENTS:-"$project/build/desktop-components/root"}
-for program in openbox xfdesktop xfce4-panel mousepad Thunar xscreensaver xscreensaver-command wmctrl xdotool dbus-daemon python3; do
+for program in openbox xscreensaver xscreensaver-command wmctrl xdotool dbus-daemon python3; do
     test -x "$components/usr/bin/$program" || { echo "Composant natif absent : $program ; préparez les paquets du bureau." >&2; exit 1; }
 done
 # Never follow a pre-existing BusyBox applet link while copying a real tool.
@@ -87,7 +87,7 @@ grep -l '^Name=org.freedesktop.FileManager1$' "$stage"/usr/share/dbus-1/services
     rm -f "$other"
 done
 cp "$project/integration/native/dbus/org.freedesktop.FileManager1.service" "$stage/usr/share/dbus-1/services/"
-mkdir -p "$stage/usr/share/themes" "$stage/usr/share/xfce4/helpers"
+mkdir -p "$stage/usr/share/themes"
 cp -a "$project/integration/native/themes/." "$stage/usr/share/themes/"
 # Identité Winlux : icônes Prisme claires (Winlux) et sombres (Winlux-Sombre,
 # hérite de Winlux), complétées par Adwaita, et sons système.
@@ -97,12 +97,7 @@ for icon_theme in Winlux Winlux-Sombre; do
     cp -a "$project/integration/native/icons/$icon_theme" "$stage/usr/share/icons/$icon_theme"
 done
 cp "$project"/assets/sounds/*.wav "$stage/usr/share/winlux/sounds/"
-cp -a "$project/integration/native/helpers/." "$stage/usr/share/xfce4/helpers/"
 cp -a "$project/integration/native/applications/." "$stage/usr/share/applications/"
-# « Gestionnaire de fichiers » (exo) n'ouvrait que l'Explorateur Winlux :
-# doublon retiré du menu (#721). exo-open --launch FileManager reste réglé
-# sur l'Explorateur par helpers.rc.
-rm -f "$stage/usr/share/applications/xfce4-file-manager.desktop"
 # Archives (zip, 7z, rar, tar…) : double-clic = Explorer, qui les ouvre comme
 # un dossier avec « Extraire tout », comme sous Windows 11. Un choix de
 # l'utilisateur (~/.config/mimeapps.list) reste prioritaire.
@@ -118,8 +113,7 @@ while IFS= read -r type; do
 done
 # Textes et images : Bloc-notes et Visionneuse d'images de Winlux (Mousepad
 # et Ristretto retirés, #799). Un choix de l'utilisateur reste prioritaire.
-# Aussi dans la liste propre à XFCE, lue avant tant que la session s'annonce XFCE.
-for list in "$mimeapps" "$stage/etc/xdg/xfce-mimeapps.list" "$stage/usr/share/applications/xfce-mimeapps.list"; do
+for list in "$mimeapps"; do
     test -f "$list" || continue
     grep -q '^\[Default Applications\]' "$list" || printf '[Default Applications]\n' >>"$list"
     for handler in winlux-notepad winlux-photos; do
@@ -132,14 +126,14 @@ for list in "$mimeapps" "$stage/etc/xdg/xfce-mimeapps.list" "$stage/usr/share/ap
     done
 done
 # Dossiers : toujours l'Explorateur (xdg-open, GIO, liens des navigateurs et
-# des .exe), y compris dans la liste propre à XFCE, qui passe avant.
-for list in "$mimeapps" "$stage/etc/xdg/xfce-mimeapps.list" "$stage/usr/share/applications/xfce-mimeapps.list"; do
+# des .exe).
+for list in "$mimeapps"; do
     test -f "$list" || continue
     sed -i '/^inode\/directory=/d' "$list"
     grep -q '^\[Default Applications\]' "$list" || printf '[Default Applications]\n' >>"$list"
     sed -i '/^\[Default Applications\]/a inode/directory=winlux-explorer.desktop;' "$list"
 done
-# Icônes des .exe et des raccourcis .lnk (Bureau, Explorateur, Thunar) via tumbler.
+# Icônes des .exe et des raccourcis .lnk (Bureau, Explorateur) : vignetteur livré.
 mkdir -p "$stage/usr/share/thumbnailers"
 cp "$project/integration/native/thumbnailers/winlux-windows.thumbnailer" "$stage/usr/share/thumbnailers/"
 cp --remove-destination "$components/usr/libexec/xscreensaver/xscreensaver-gfx" "$stage/usr/libexec/xscreensaver/xscreensaver-gfx.real"
@@ -167,8 +161,8 @@ mkdir -p "$stage/usr/lib/python3/dist-packages"
 cp --remove-destination "$project/scripts/winlux_crashhook.py" "$stage/usr/lib/python3/dist-packages/winlux_crashhook.py"
 cp --remove-destination "$project/integration/winlux-crashhook.pth" "$stage/usr/lib/python3/dist-packages/winlux-crashhook.pth"
 chmod 644 "$stage/usr/lib/python3/dist-packages/winlux_crashhook.py" "$stage/usr/lib/python3/dist-packages/winlux-crashhook.pth"
-# Barre des tâches : /usr/bin/winlux-tray lit les sorties du service résident
-# (winlux-tray-read.sh), le calcul en Python est installé ici.
+# Barre des tâches : /usr/bin/winlux-tray (winlux-tray-read.sh) appelle le
+# calcul en Python, installé ici.
 mkdir -p "$stage/usr/lib/winlux"
 cp --remove-destination "$project/scripts/winlux-tray.py" "$stage/usr/lib/winlux/winlux-tray"
 chmod 755 "$stage/usr/lib/winlux/winlux-tray"

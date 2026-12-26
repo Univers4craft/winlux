@@ -8,6 +8,8 @@ aperçu du bureau aux couleurs du mode et de l'accentuation, fond et couleur
 choisis marqués par un liseré. Textes nouveaux en quatre langues.
 """
 from pathlib import Path
+import json
+import os
 import runpy
 import sys
 import tempfile
@@ -42,28 +44,28 @@ for glyph in ("ethernet", "wifi", "offline", "vpn", "hotspot", "drive", "share",
     icon = pages["svg_pixbuf"](pages["line_svg"](glyph, "#6a3df0"), 24)
     check(tile.get_width() == 64 and icon.get_width() == 24, f"pictogramme {glyph}")
 
-# Compte neuf (#101) : appearance.json ne nomme pas le fond, la page lit celui du bureau.
+# Compte neuf (#101) : appearance.json ne nomme pas le fond, la page lit celui
+# du bureau, wallpaper.json (#799), sinon le fond par défaut.
 with tempfile.TemporaryDirectory() as tmp:
     image = Path(tmp) / "fond.png"
     image.write_bytes(b"png")
-    props = {"/backdrop/screen0/monitorVirtual-1/workspace0/last-image": str(image),
-             "/backdrop/screen0/monitorVirtual-1/workspace0/image-style": "5"}
-
-    class Done:
-        def __init__(self, out): self.stdout = out
-
-    def fake_run(args, timeout=None):
-        if args[-1] == "-l": return Done("\n".join(props) + "\n")
-        return Done(props.get(args[-1], "") + "\n")
-    globals_ = pages["desktop_wallpaper"].__globals__
-    saved = globals_["run"], globals_["have"]
-    globals_["run"], globals_["have"] = fake_run, lambda name: True
+    share = Path(tmp) / "share"
+    (share / "wallpapers").mkdir(parents=True)
+    (share / "wallpapers/winlux-prisme-aurore.png").write_bytes(b"png")
+    config = Path(tmp) / "config"
+    (config / "winlux").mkdir(parents=True)
+    saved_env = {k: os.environ.get(k) for k in ("XDG_CONFIG_HOME", "WINLUX_SHARE")}
+    os.environ["XDG_CONFIG_HOME"], os.environ["WINLUX_SHARE"] = str(config), str(share)
     try:
-        check(pages["desktop_wallpaper"]() == str(image), "#101 : fond du bureau lu dans xfconf")
-        props["/backdrop/screen0/monitorVirtual-1/workspace0/last-image"] = str(Path(tmp) / "absent.png")
-        check(pages["desktop_wallpaper"]() == "", "#101 : fond absent ignoré")
+        (config / "winlux/wallpaper.json").write_text(json.dumps({"outputs": {"Virtual-1": str(image)}}))
+        check(pages["desktop_wallpaper"]() == str(image), "#101 : fond du bureau lu dans wallpaper.json")
+        (config / "winlux/wallpaper.json").write_text(json.dumps({"default": str(Path(tmp) / "absent.png")}))
+        check(pages["desktop_wallpaper"]() == str(share / "wallpapers/winlux-prisme-aurore.png"),
+              "#101 : fond absent ignoré, fond par défaut du bureau")
     finally:
-        globals_["run"], globals_["have"] = saved
+        for k, v in saved_env.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
 source = (HERE / "winlux-settings-pages.py").read_text()
 check('current = prefs.get("wallpaper") or desktop_wallpaper()' in source, "#101 : la page Fond d'écran retombe sur le fond du bureau")
 
