@@ -504,6 +504,15 @@ pub unsafe extern "win64" fn send_request(
             request.expected = total;
             request.options.context = context;
             request.sent = true;
+            crate::trace!(
+                "WinHttpSendRequest {} {}://{}:{}{}",
+                request.verb,
+                if request.secure { "https" } else { "http" },
+                request.host,
+                request.port,
+                // Sans la requête (?…) : elle peut porter des jetons.
+                request.path.split('?').next().unwrap_or("")
+            );
             request.response = None;
             if request.options.asynchronous {
                 asynchrone::later(handle, |handle| {
@@ -1182,7 +1191,7 @@ pub unsafe extern "win64" fn set_option(
     let Some(entry) = entries.get_mut(&handle) else {
         return fail(6);
     };
-    if value.is_null() {
+    if value.is_null() && option != 47 {
         return fail(87);
     }
     // WINHTTP_OPTION_CONTEXT_VALUE : DWORD_PTR, 4 octets en x86.
@@ -1273,6 +1282,38 @@ pub unsafe extern "win64" fn set_option(
         }
         options_mut(&mut entry.kind).redirect_policy = policy as u8;
         return 1;
+    }
+    // WINHTTP_OPTION_CLIENT_CERT_CONTEXT (47) sur une requête avec
+    // WINHTTP_NO_CLIENT_CERT_CONTEXT (NULL, taille 0) : pas de certificat
+    // client, ce que fait déjà Winlux (Microsoft Learn, « Option Flags »).
+    // Un vrai certificat client reste refusé (Forgejo #458).
+    if option == 47 && value.is_null() && size == 0 {
+        if !matches!(entry.kind, Kind::Request(_)) {
+            return fail(12018);
+        }
+        return 1;
+    }
+    // WINHTTP_OPTION_PROXY (38), sur une session ou une requête :
+    // WINHTTP_PROXY_INFO { DWORD dwAccessType; LPWSTR lpszProxy;
+    // LPWSTR lpszProxyBypass } (Microsoft Learn, « WINHTTP_PROXY_INFO »).
+    // Winlux se connecte toujours en direct : WINHTTP_ACCESS_TYPE_NO_PROXY
+    // (1) et _DEFAULT_PROXY (0) sont acceptés sans effet ; un mandataire
+    // nommé (3) reste refusé plutôt qu'ignoré en silence. OneDrive pose
+    // NO_PROXY sur chaque requête et abandonne la requête si l'option
+    // échoue (Forgejo #455).
+    if option == 38 {
+        if matches!(entry.kind, Kind::Connection(..)) {
+            return fail(12018);
+        }
+        let ptr = crate::wow32::pointer_size() as u32;
+        // DWORD, alignement, puis deux pointeurs.
+        if size < ptr + 2 * ptr {
+            return fail(87);
+        }
+        return match std::ptr::read_unaligned(value.cast::<u32>()) {
+            0 | 1 => 1,
+            _ => fail(50),
+        };
     }
     // In particular, do not silently honor certificate-validation bypass flags.
     fail(50)
@@ -1497,9 +1538,23 @@ mod asynchrone {
         let spawned = std::thread::Builder::new()
             .name("winhttp-async".into())
             .spawn(move || {
+                // Programme 64 bits : le rappel est du code Windows qui lit
+                // ses variables TLS (__declspec(thread)). Le fil reçoit son
+                // TEB, ses blocs TLS et DLL_THREAD_ATTACH, comme un fil de
+                // CreateThread ; sans cela, FileSyncSessions.dll de
+                // OneDrive faisait une faute dans le rappel
+                // SENDREQUEST_COMPLETE (Forgejo #458).
+                let x64 = crate::wow32::pointer_size() == 8;
+                if x64 {
+                    crate::process::thread_attach_current();
+                }
                 op(handle);
-                // TEB reçu pour le rappel (code Windows) : rendu avec le fil.
-                crate::process::free_current_teb();
+                if x64 {
+                    crate::process::thread_detach_current();
+                } else {
+                    // TEB reçu pour le rappel (code Windows) : rendu avec le fil.
+                    crate::process::free_current_teb();
+                }
             });
         if spawned.is_err() {
             crate::log_warn!("winhttp", "fil de travail asynchrone non créé");
@@ -1778,6 +1833,75 @@ mod tests {
             let connection = connect(session, w("127.0.0.1").as_ptr(), 80, 0);
             assert_ne!(connection, 0);
             assert_eq!(set_option(connection, 84, (&v as *const u32).cast(), 4), 0);
+            assert_eq!(crate::process::last_error(), 12018);
+            assert_eq!(close(session), 1);
+        }
+    }
+
+    /// Forgejo #455 : WINHTTP_OPTION_PROXY (38) accepte un accès direct
+    /// (NO_PROXY, DEFAULT_PROXY), refuse un mandataire nommé, une taille
+    /// trop courte et une connexion.
+    #[test]
+    fn option_mandataire_acces_direct() {
+        let _teb = crate::process::test_teb();
+        #[repr(C)]
+        struct ProxyInfo {
+            access: u32,
+            proxy: *const u16,
+            bypass: *const u16,
+        }
+        unsafe {
+            let session = open(w("Winlux test").as_ptr(), 1, null(), null(), 0);
+            assert_ne!(session, 0);
+            let size = std::mem::size_of::<ProxyInfo>() as u32;
+            let direct = ProxyInfo {
+                access: 1,
+                proxy: null(),
+                bypass: null(),
+            };
+            assert_eq!(
+                set_option(session, 38, (&direct as *const ProxyInfo).cast(), size),
+                1
+            );
+            let connection = connect(session, w("127.0.0.1").as_ptr(), 80, 0);
+            assert_ne!(connection, 0);
+            let request = open_request(
+                connection,
+                w("GET").as_ptr(),
+                w("/").as_ptr(),
+                null(),
+                null(),
+                null(),
+                0,
+            );
+            assert_ne!(request, 0);
+            assert_eq!(
+                set_option(request, 38, (&direct as *const ProxyInfo).cast(), size),
+                1
+            );
+            let nomme = ProxyInfo {
+                access: 3,
+                proxy: w("proxy:8080").as_ptr(),
+                bypass: null(),
+            };
+            assert_eq!(
+                set_option(request, 38, (&nomme as *const ProxyInfo).cast(), size),
+                0
+            );
+            assert_eq!(crate::process::last_error(), 50);
+            assert_eq!(
+                set_option(request, 38, (&direct as *const ProxyInfo).cast(), 4),
+                0
+            );
+            assert_eq!(crate::process::last_error(), 87);
+            assert_eq!(
+                set_option(connection, 38, (&direct as *const ProxyInfo).cast(), size),
+                0
+            );
+            assert_eq!(crate::process::last_error(), 12018);
+            // Forgejo #458 : pas de certificat client sur la requête.
+            assert_eq!(set_option(request, 47, null(), 0), 1);
+            assert_eq!(set_option(session, 47, null(), 0), 0);
             assert_eq!(crate::process::last_error(), 12018);
             assert_eq!(close(session), 1);
         }

@@ -1,20 +1,4 @@
-.xfdesktop-icon-view { text-shadow: none; }
-/* Winlux panel */
-/* Forme de la barre des tâches (#703). Ses couleurs (claire ou sombre, accent,
-   style flottant) sont dans le thème GTK du compte écrit par winlux-personalize,
-   que la barre recharge en direct ; ici, rien que la forme, sans couleur.
-   Resynchronisé par winlux-native-config. */
-.xfce4-panel button { border: 0; border-radius: 6px; margin: 4px 1px; padding: 4px 6px; box-shadow: none; text-shadow: none; }
-.xfce4-panel #clock-button label { min-width: 80px; padding: 0 4px; }
-/* Boutons de fenêtres sans libellé : la barre leur donne un carré de la
-   hauteur de la barre. Avec les marges du thème (8 px de chaque côté) et
-   celles de l'icône (3 px), le contenu dépassait du carré et GTK le collait
-   à gauche : l'icône débordait à droite. Sans marge, elle est centrée. */
-.xfce4-panel .tasklist button { padding: 0; min-width: 0; min-height: 0; margin: 4px 2px; }
-.xfce4-panel .tasklist button image { padding: 0; }
-/* Greffons externes (genmon : contrepoids de la barre centrée, réseau, son,
-   horloge…) : leur fenêtre porte aussi la classe xfce4-panel et redessinait
-   la bordure du haut sous la bordure de la barre. Ce trait doublé formait une
-   « micro-barre » à côté de Démarrer (#645). Seule la barre garde sa bordure. */
-#XfcePanelWindowWrapper { border-top: none; }
-/* End Winlux panel */
+/* gtk.css livré aux comptes. Les règles de xfdesktop et de xfce4-panel sont
+   parties avec XFCE (#799, #1152) : la barre et le bureau de Winlux ont leurs
+   propres couleurs, et les couleurs des applications GTK sont dans le thème
+   du compte écrit par winlux-personalize. */

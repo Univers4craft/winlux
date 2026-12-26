@@ -36,6 +36,14 @@ namespace System.ComponentModel
         void Remove(IComponent component);
     }
 
+    // Initialisation groupée des propriétés d'un composant (code produit
+    // par le concepteur de formulaires : BeginInit, propriétés, EndInit).
+    public interface ISupportInitialize
+    {
+        void BeginInit();
+        void EndInit();
+    }
+
     public interface ISite : IServiceProvider
     {
         IComponent Component { get; }

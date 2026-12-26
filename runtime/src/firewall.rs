@@ -583,6 +583,17 @@ pub fn ruleset(
             }
         }
     }
+    // Découverte du réseau (imprimantes, partages, appareils annoncés en
+    // mDNS) sur les réseaux privés et de domaine : les annonces et réponses
+    // arrivent en multidiffusion de 5353 vers 5353 et ne font partie
+    // d'aucune connexion établie. Fermée sur un réseau public (Forgejo #196).
+    // Après les règles de l'utilisateur : un blocage explicite l'emporte.
+    // Limitée au lien local : mDNS envoie ses paquets avec un TTL de 255
+    // (RFC 6762), qu'un paquet venu d'un autre réseau ne peut plus avoir.
+    if PROFILES[p] != "public" {
+        input.push("ip ttl 255 udp sport 5353 udp dport 5353 accept".into());
+        input.push("ip6 hoplimit 255 udp sport 5353 udp dport 5353 accept".into());
+    }
     // Point d'accès sans fil mobile : les téléphones connectés demandent leur
     // adresse (DHCP) et leurs noms (DNS) au dnsmasq que NetworkManager lance
     // sur 10.42.x.1 en mode partagé. Sans ces règles ils rejoignent le Wi-Fi
@@ -2187,6 +2198,36 @@ mod tests {
             .contains("th dport { 9000 } accept"));
         cfg.enabled[2] = false;
         assert!(ruleset(&cfg, &BTreeMap::new(), false).is_none());
+    }
+
+    #[test]
+    fn ruleset_opens_mdns_discovery_on_private_networks_only() {
+        // Forgejo #196 : imprimantes réseau découvertes en privé et en domaine.
+        let mut cfg = Config::default();
+        for (profile, open) in [(0, true), (1, true), (2, false)] {
+            cfg.profile = profile;
+            let rs = ruleset(&cfg, &BTreeMap::new(), false).unwrap();
+            assert_eq!(
+                rs.contains("ip ttl 255 udp sport 5353 udp dport 5353 accept"),
+                open,
+                "{rs}"
+            );
+            assert_eq!(
+                rs.contains("ip6 hoplimit 255 udp sport 5353 udp dport 5353 accept"),
+                open,
+                "{rs}"
+            );
+        }
+        // Un blocage de l'utilisateur sur 5353 passe avant.
+        cfg.profile = 1;
+        cfg.rules
+            .push(rule(1, Dir::In, Verdict::Block, Proto::Udp, "5353", ""));
+        let rs = ruleset(&cfg, &BTreeMap::new(), false).unwrap();
+        assert!(
+            rs.find("udp dport { 5353 } drop").unwrap()
+                < rs.find("udp sport 5353 udp dport 5353 accept").unwrap(),
+            "{rs}"
+        );
     }
 
     #[test]
