@@ -1039,8 +1039,18 @@ def settings_section(host):
     entry.connect("activate", renamed)
     entry.connect("focus-out-event", lambda *_: renamed() or False)
     host.row(box, _t("Nom de ce PC pour les autres"), entry)
-    folder_label = Gtk.Label(label=str(receive_folder()), xalign=1, ellipsize=3, max_width_chars=28)
+    # Chemin entier, dossier personnel abrégé en « ~ », renvoyé à la ligne
+    # plutôt que coupé : un libellé tronqué cachait le dossier (allemand).
+    folder_label = Gtk.Label(xalign=1, wrap=True, max_width_chars=28)
+    folder_label.set_line_wrap_mode(2)  # Pango.WrapMode.WORD_CHAR
     folder_label.set_name("nearby-folder")
+
+    def show_folder(path):
+        path = str(path)
+        home = str(Path.home())
+        folder_label.set_text("~" + path[len(home):] if path == home or path.startswith(home + "/") else path)
+        folder_label.set_tooltip_text(path)
+    show_folder(receive_folder())
     change = Gtk.Button(label=_t("Changer…"))
 
     def pick(*_):
@@ -1049,7 +1059,7 @@ def settings_section(host):
             saved = load_settings()
             saved["folder"] = chooser.get_filename()
             save_settings(saved)
-            folder_label.set_text(chooser.get_filename())
+            show_folder(chooser.get_filename())
         chooser.destroy()
     change.connect("clicked", pick)
     line = Gtk.Box(spacing=8)
