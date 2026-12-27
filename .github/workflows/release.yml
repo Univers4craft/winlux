@@ -167,8 +167,9 @@ jobs:
       # 27/12/2026), built by kernel.yml on GitHub's runners, never on the
       # build machine. The run is the newest green one whose core/kernel tree
       # is exactly this checkout's, so the kernel always matches its sources.
-      # No match (artifact expired, kernel sources changed): the job fails;
-      # start kernel.yml on this branch, then this workflow again.
+      # Accepted runs: master, or core/main except for tags, on a commit
+      # still on that branch. No match (artifact expired, kernel sources
+      # changed): the job fails; run kernel.yml on master, then this again.
       - name: Installer le noyau Winlux
         if: github.server_url == 'https://github.com'
         env:
@@ -185,8 +186,22 @@ jobs:
             IFS="$(printf '\t')" read -r repo branch event sha <"$RUNNER_TEMP/kernel-run"
             test "$repo" = "$GITHUB_REPOSITORY" || continue
             case "$event" in push|workflow_dispatch) ;; *) continue ;; esac
-            git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q --no-tags origin "$sha" 2>/dev/null || continue
+            # Only master; core/main (the kernel lab) also for runs that are
+            # not a tag, i.e. never for a published release.
+            case "$branch" in
+              master) ;;
+              core/main) case "$GITHUB_REF" in refs/tags/*) continue ;; esac ;;
+              *) continue ;;
+            esac
+            # The commit must still be on that branch (no commit fetched
+            # from elsewhere), with the same kernel sources as this checkout,
+            # and for a tag the same kernel.yml recipe.
+            git fetch -q --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null || continue
+            git merge-base --is-ancestor "$sha" "refs/remotes/origin/$branch" 2>/dev/null || continue
             test "$(git rev-parse "$sha:core/kernel" 2>/dev/null)" = "$want" || continue
+            case "$GITHUB_REF" in refs/tags/*)
+              test "$(git rev-parse "$sha:.github/workflows/kernel.yml")" = "$(git rev-parse HEAD:.github/workflows/kernel.yml)" || continue ;;
+            esac
             rm -rf "$RUNNER_TEMP/winlux-kernel-run"
             gh run download "$run" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/winlux-kernel-run" 2>/dev/null || continue
             found=$run; break
