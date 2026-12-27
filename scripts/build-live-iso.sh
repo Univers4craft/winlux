@@ -298,7 +298,7 @@ chmod 755 \
     "$stage/opt/winlux/scripts/test-runtime.sh" \
     "$stage/opt/winlux/scripts/run-tls-suite.sh" \
     "$stage/opt/winlux/scripts/test-runtime-parallel.sh"
-for name in hello exitcode p1_suite dll_import dll_deps ntdll_exports register_wait fil_etranger taches_compte chromium_compat cabinet_lz delay_import findfiles crt_suite gui_suite controls_suite gui_demo explorer_regression imageviewer voicerecorder power_api audio_suite d3d_suite gl_vk_suite system32_suite tls_suite print_suite winpaths uac_suite comctl_suite bars_suite commdlg_suite menu_suite calc palette_suite libelle_vide_suite; do
+for name in hello exitcode p1_suite dll_import dll_deps ntdll_exports register_wait fil_etranger taches_compte chromium_compat cabinet_lz delay_import findfiles crt_suite gui_suite controls_suite gui_demo explorer_regression imageviewer voicerecorder power_api audio_suite d3d_suite gl_vk_suite system32_suite tls_suite print_suite winpaths uac_suite comctl_suite bars_suite commdlg_suite menu_suite calc palette_suite libelle_vide_suite cadre_menu_suite; do
     cp "$root/target/x86_64-pc-windows-msvc/release/$name.exe" "$stage/opt/winlux/tests/$name.exe"
 done
 # Calculatrice (calculatrice, chronomètre, minuteur, réveil) au menu Démarrer
@@ -1103,6 +1103,11 @@ if test -n "$desktop_user"; then
     # /run/winlux/journal (0755). Avant, un journal 1777 aux fichiers 0666
     # laissait n'importe quel compte effacer ou falsifier les plantages
     # d'un autre, que winlux-report envoie sur GitHub.
+    # Marqueurs de verrouillage (un par écran) : dossier collant à root,
+    # créé ici, pour qu'aucun compte n'en soit propriétaire et ne puisse
+    # effacer ou remplacer les marqueurs des autres (#1301).
+    /bin/busybox rm -rf /run/winlux/lock
+    /bin/busybox mkdir -m 1777 /run/winlux/lock
     /bin/busybox mkdir -p /run/winlux/journal
     /bin/busybox chown 0:0 /run/winlux/journal
     /bin/busybox chmod 0755 /run/winlux/journal

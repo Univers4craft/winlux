@@ -11,6 +11,7 @@ sélectionne, un clic ailleurs garde le propriétaire.
 À lancer avec xvfb-run (xdotool requis).
 """
 import gc
+import json
 import os
 from pathlib import Path
 import runpy
@@ -58,10 +59,13 @@ relay.bind(str(tmp / "run/winlux-root.sock"))
 relay.listen(5)
 
 
+requests = []
+
+
 def serve():
     while True:
         client, _ = relay.accept()
-        client.makefile().readline()
+        requests.append(client.makefile().readline())
         time.sleep(0.5)
         client.sendall(b'{"ok": false}\n')
         client.close()
@@ -116,11 +120,17 @@ def scenario():
         bob = centre(buttons[1])
         click_at(*bob)
         check(app.user == "bob", "un clic sur « Bob Neuf » le sélectionne")
+        # #343 : le mot de passe de Bob ne se tape pas sur l'écran d'alice.
+        check(app.entry is None and not app.password_row.get_visible(),
+              "autre compte : aucun champ de mot de passe sur l'écran du compte verrouillé")
         subprocess.run(["xdotool", "type", "faux"], check=True, timeout=5)
         subprocess.run(["xdotool", "key", "Return"], check=True, timeout=5)
         pump(1.5)
-        check(app.user == "bob" and "incorrect" in app.error.get_text(),
-              "mot de passe refusé : Bob reste sélectionné, message affiché")
+        sent = [json.loads(r) for r in requests if r.strip()]
+        check(sent and sent[-1] == {"op": "switch", "user": "bob", "locked": True},
+              f"« Se connecter » demande la session de Bob verrouillée, sans secret : {sent}")
+        check(app.user == "bob" and "bob" in app.error.get_text(),
+              "bascule refusée : Bob reste sélectionné, message affiché")
         # 30 s sans saisie : retour à l'horloge, propriétaire sélectionné.
         app.last_typing -= 31
         pump(1.5)

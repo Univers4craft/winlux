@@ -5,7 +5,7 @@
 # sont refusées.
 import re
 racine = SCRIPTS.parent
-publics = [racine / nom for nom in ("README.md", "README.fr.md", "ROADMAP.md", "CONTRIBUTING.md", "Suivi.md", "TODO.md", "TRACKING.md", "INTERFACE.md",
+publics = [racine / nom for nom in ("README.md", "README.fr.md", "README.es.md", "README.it.md", "README.de.md", "ROADMAP.md", "CONTRIBUTING.md", "Suivi.md", "TODO.md", "TRACKING.md", "INTERFACE.md",
                                     "COMPATIBILITY.md", "PROJECTS_IMPORT.md")]
 publics += sorted((racine / "docs").glob("*.md")) + sorted((racine / "wiki").glob("*.md"))
 publics += sorted((racine / "site/content").glob("*/*.md"))
