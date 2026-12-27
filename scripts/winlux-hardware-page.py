@@ -88,7 +88,6 @@ _TR = {
     "Tous les pilotes recommandés sont installés.": ("All recommended drivers are installed.", "Todos los controladores recomendados están instalados.", "Alle empfohlenen Treiber sind installiert."),
     "Installer automatiquement les pilotes recommandés": ("Install recommended drivers automatically", "Instalar automáticamente los controladores recomendados", "Empfohlene Treiber automatisch installieren"),
     "Au premier démarrage et après une mise à jour du noyau.": ("At first startup and after a kernel update.", "En el primer inicio y después de una actualización del núcleo.", "Beim ersten Start und nach einem Kernel-Update."),
-    "Mémoire": ("Memory", "Memoria", "Arbeitsspeicher"),
     "Compression de la mémoire (zram)": ("Memory compression (zram)", "Compresión de memoria (zram)", "Speicherkomprimierung (zram)"),
     "Garde les applications ouvertes quand la mémoire manque, au prix d’un peu de processeur. Automatique : activée sous 3 Go de mémoire.": ("Keeps apps open when memory runs short, at the cost of some processor time. Automatic: on below 3 GB of memory.", "Mantiene las aplicaciones abiertas cuando falta memoria, a cambio de algo de procesador. Automático: activada por debajo de 3 GB de memoria.", "Hält Apps offen, wenn der Speicher knapp wird, und kostet etwas Prozessorzeit. Automatisch: unter 3 GB Arbeitsspeicher aktiv."),
     "Active en ce moment.": ("On now.", "Activa ahora.", "Gerade aktiv."),
