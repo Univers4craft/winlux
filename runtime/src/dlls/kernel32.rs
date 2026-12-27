@@ -216,6 +216,10 @@ impl IoOperation {
     /// Résultat noté : l'OVERLAPPED n'est plus « en cours » pour une
     /// nouvelle opération (Internal déjà écrit par l'appelant).
     fn note_result(&self, bytes: u32, error: u32) {
+        crate::dlls::named_pipes::note_io(
+            self.file_handle,
+            format_args!("overlapped I/O done: {bytes} bytes, error {error}"),
+        );
         let mut state = lock(&self.state);
         state.bytes = bytes;
         state.error = error;
@@ -2430,6 +2434,29 @@ pub unsafe extern "win64" fn write_file(
     written: *mut u32,
     ov: usize,
 ) -> i32 {
+    let r = write_file_inner(h, buf, len, written, ov);
+    crate::dlls::named_pipes::note_io(
+        h,
+        format_args!(
+            "WriteFile({len}, overlapped {}) = {r}, {} bytes, error {}",
+            ov != 0,
+            if written.is_null() { 0 } else { *written },
+            if r == 0 {
+                crate::process::last_error()
+            } else {
+                0
+            }
+        ),
+    );
+    r
+}
+unsafe fn write_file_inner(
+    h: usize,
+    buf: *const u8,
+    len: u32,
+    written: *mut u32,
+    ov: usize,
+) -> i32 {
     let h = canon_std(h);
     if !written.is_null() {
         *written = 0;
@@ -2510,6 +2537,23 @@ pub unsafe extern "win64" fn read_file(
     read: *mut u32,
     ov: usize,
 ) -> i32 {
+    let r = read_file_inner(h, buf, len, read, ov);
+    crate::dlls::named_pipes::note_io(
+        h,
+        format_args!(
+            "ReadFile({len}, overlapped {}) = {r}, {} bytes, error {}",
+            ov != 0,
+            if read.is_null() { 0 } else { *read },
+            if r == 0 {
+                crate::process::last_error()
+            } else {
+                0
+            }
+        ),
+    );
+    r
+}
+unsafe fn read_file_inner(h: usize, buf: *mut u8, len: u32, read: *mut u32, ov: usize) -> i32 {
     let h = canon_std(h);
     if !read.is_null() {
         *read = 0;
@@ -8072,7 +8116,25 @@ unsafe fn create_process_common(
     } else {
         None
     };
+    if pseudo_console {
+        crate::thunks::api_topic(
+            "pseudoconsole",
+            format_args!("CreateProcess on a pseudo console: {cmd:?}"),
+        );
+    }
     let spawned = cmd.spawn();
+    if pseudo_console {
+        match spawned.as_ref() {
+            Ok(c) => crate::thunks::api_topic(
+                "pseudoconsole",
+                format_args!("pseudo console program pid {}", c.id()),
+            ),
+            Err(e) => crate::thunks::api_topic(
+                "pseudoconsole",
+                format_args!("pseudo console program not started: {e}"),
+            ),
+        }
+    }
     match spawned.as_ref() {
         Ok(c) => remember_code_file(c.id(), code_file),
         Err(_) => {
@@ -13182,6 +13244,7 @@ pub unsafe extern "win64" fn duplicate_handle(
                 close_handle(src_handle);
             }
             crate::trace!("DuplicateHandle({src_handle:#x}) vers le processus {pid} : {sent:?}");
+            note_dup(src_handle, &format!("to process {pid}"), options, &sent);
             match sent {
                 Ok(h) => done(h),
                 Err(code) => fail(code),
@@ -13190,6 +13253,7 @@ pub unsafe extern "win64" fn duplicate_handle(
         (DupSide::Other(pid, _), Some(DupSide::Me)) => {
             let got = broker::get(pid, src_handle, access, options, inherit != 0);
             crate::trace!("DuplicateHandle({src_handle:#x}) depuis le processus {pid} : {got:?}");
+            note_dup(src_handle, &format!("from process {pid}"), options, &got);
             match got {
                 Ok(h) => done(h),
                 Err(code) => fail(code),
@@ -13210,12 +13274,35 @@ pub unsafe extern "win64" fn duplicate_handle(
                     suspended,
                 )
             };
+            note_dup(
+                src_handle,
+                &format!("from process {from} to process {to}"),
+                options,
+                &r,
+            );
             match r {
                 Ok(h) => done(h),
                 Err(code) => fail(code),
             }
         }
     }
+}
+
+/// Note de trace d'API d'un DuplicateHandle entre deux processus (#653) :
+/// handle d'origine (et nom du tube s'il est suivi), sens, options, et
+/// numéro obtenu ou code d'erreur.
+fn note_dup(src: usize, way: &str, options: u32, result: &Result<usize, u32>) {
+    let label = crate::dlls::named_pipes::watched_label(src)
+        .map(|l| format!(" ({l})"))
+        .unwrap_or_default();
+    let result = match result {
+        Ok(h) => format!("{h:#x}"),
+        Err(code) => format!("error {code}"),
+    };
+    crate::thunks::api_topic(
+        crate::dlls::handle_broker::TRACE_TOPIC,
+        format_args!("DuplicateHandle({src:#x}{label}) {way}, options {options:#x} = {result}"),
+    );
 }
 
 /// DuplicateHandle à l'intérieur du processus courant.
