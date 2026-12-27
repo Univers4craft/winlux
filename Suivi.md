@@ -289,6 +289,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Reset: packages of the image still waiting for their dpkg triggers count as present, so "Applications supprimées.txt" no longer lists system packages that are still installed (restoration bench, #1396).
 - [x] Display: `winlux-display status` reads the known X state (`xrandr --current`) instead of probing the screens; with the PE taskbar it ran every 3 s, re-read the EDID and grew /tmp/Xorg.0.log by ~75 MB a day (endurance bench, #1370).
 - [x] Bienvenue : l'étape « Vos premiers logiciels » met d'abord à jour les listes apt d'un système neuf, elle n'est plus vide en ligne (Forgejo #1034, vu en VM neuve le 22/12).
+- [x] Reset "Conserver mes fichiers": each kept account's Winlux and desktop settings (`~/.config/winlux`, `~/.config/xfce4`) go back to the defaults as promised, moved aside to `~/.config/winlux-reglages-avant-reinitialisation`, links never followed (restoration bench, #1398).
 - [x] Modal dialogs without a display wait up to 5 s for the thread's timers before being cancelled (#1436).
 - [x] Update: systems installed with XFCE (v0.2.22) can update again; winlux-desktop keeps XFCE out of APT with a pin (priority -1) instead of a Conflicts that dpkg refused, and the XFCE programs left after that update are purged in the background at boot (#1443, #1445).
 - [x] Notepad and the other shell apps act on Enter once: the WM_CHAR 13 that follows the VK_RETURN key-down no longer adds a second line break or a second submit (#1437).
