@@ -1,7 +1,10 @@
 #!/usr/bin/python3
 """Contrôle de compte d'utilisateur Winlux.
 
-Usage : winlux-uac [--elevate] --app NOM [--path CHEMIN_WINDOWS] [--publisher ÉDITEUR]
+Usage : winlux-uac [--elevate] (--app NOM | --command COMMANDE) [--path CHEMIN_WINDOWS] [--publisher ÉDITEUR]
+
+--command : commande hors Winlux (terminal, script) qui demande les droits ;
+elle est affichée telle quelle, sans « Éditeur reconnu : Winlux » (#790).
 
 --publisher : éditeur dont le runtime a vérifié la signature Authenticode
 (sinon « Éditeur : inconnu »).
@@ -52,6 +55,7 @@ _TR = {
         "This app is asking to change the system. Allow it?",
         "Esta aplicación pide modificar el sistema. ¿Lo permites?",
         "Diese App möchte das System ändern. Erlauben?"),
+    "Commande : {command}": ("Command: {command}", "Comando: {command}", "Befehl: {command}"),
     "Éditeur : non identifié": ("Publisher: not identified", "Editor: sin identificar", "Herausgeber: nicht ermittelt"),
     "Éditeur reconnu : Winlux": ("Recognised publisher: Winlux", "Editor reconocido: Winlux", "Bekannter Herausgeber: Winlux"),
     "Éditeur reconnu : {name}": (
@@ -239,7 +243,7 @@ def verify(user, password):
     return False
 
 
-def run_dialog(app, win_path, elevate=False, publisher=""):
+def run_dialog(app, win_path, elevate=False, publisher="", command=""):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
@@ -305,7 +309,9 @@ def run_dialog(app, win_path, elevate=False, publisher=""):
     # relais root ; comme Windows pour ses composants, l'éditeur est connu.
     # Sinon, l'éditeur est celui dont le runtime a vérifié la signature
     # Authenticode (#1382) ; un binaire non signé ou mal signé reste inconnu.
-    if elevate:
+    if command:
+        shown = _t("Commande : {command}", command=command)
+    elif elevate:
         shown = _t("Éditeur reconnu : Winlux")
     elif publisher:
         shown = _t("Éditeur reconnu : {name}", name=publisher)
@@ -421,7 +427,7 @@ def osk_run(command, verb):
 
 
 def main(argv):
-    app, win_path, elevate, publisher = "", "", False, ""
+    app, win_path, elevate, publisher, command = "", "", False, "", ""
     args = list(argv[1:])
     while args:
         flag = args.pop(0)
@@ -433,10 +439,15 @@ def main(argv):
             win_path = args.pop(0)
         elif flag == "--publisher" and args:
             publisher = args.pop(0)
+        elif flag == "--command" and args:
+            command = args.pop(0)
         else:
             print(__doc__.strip(), file=sys.stderr)
             return 2
-    return 0 if run_dialog(app or "?", win_path, elevate, publisher) else 1
+    # Le programme lancé sert de nom, la ligne complète est montrée dessous.
+    if command and not app:
+        app = os.path.basename(command.split()[0]) if command.split() else ""
+    return 0 if run_dialog(app or "?", win_path, elevate, publisher, command) else 1
 
 
 if __name__ == "__main__":

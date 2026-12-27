@@ -27,6 +27,7 @@ import ctypes
 import ctypes.util
 import hmac
 import os
+import json
 import signal
 import subprocess
 import sys
@@ -283,7 +284,22 @@ def power_request_pid():
     return pid
 
 
+def own_marker(marker):
+    """Marqueur posé par ce compte : un autre compte peut créer d'avance le
+    marqueur d'un écran qui n'est pas le sien (dossier partagé), pour faire
+    croire à un verrou déjà en place (#1301)."""
+    try:
+        info = os.lstat(marker)
+    except OSError:
+        return False
+    import stat as _stat
+    # Root compte aussi : winlux-power lance le verrou en root avant la veille.
+    return _stat.S_ISREG(info.st_mode) and info.st_uid in (os.geteuid(), 0)
+
+
 def is_locked():
+    if not own_marker(active_file()):
+        return False
     try:
         pid = int(active_file().read_text().strip())
     except (OSError, ValueError):
@@ -311,6 +327,11 @@ def _passwd():
     return entries
 
 
+# Comptes internes de Winlux (navigateur isolé, économiseur d'écran) : jamais
+# ceux d'une personne, même avec un UID ≥ 1000 et un shell (#1307).
+SERVICE_ACCOUNTS = ("winlux-web", "winlux-saver")
+
+
 def session_account():
     """Compte dont la session est verrouillée.
 
@@ -325,7 +346,8 @@ def session_account():
             if uid == os.geteuid():
                 return name
     for name, uid, _home, shell in _passwd():
-        if 1000 <= uid < 60000 and not shell.endswith(("nologin", "false")):
+        if (1000 <= uid < 60000 and not shell.endswith(("nologin", "false"))
+                and name not in SERVICE_ACCOUNTS):
             return name
     return "root"
 
@@ -426,6 +448,22 @@ def relay_switch(user, password, pin=None, answer_out=None):
         PARENTAL_REFUSED[:] = [answer["parental"]] if answer.get("parental") else []
         if answer_out is not None and isinstance(answer, dict):
             answer_out.update(answer)
+        return bool(answer.get("ok"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def relay_switch_locked(user):
+    """Bascule vers la session d'un autre compte, verrouillée (#343) : son
+    mot de passe se tape sur son propre écran, jamais sur celui-ci."""
+    import json
+    import socket
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(90)
+            client.connect(str(path(RELAY)))
+            client.sendall((json.dumps({"op": "switch", "user": user, "locked": True}) + "\n").encode())
+            answer = json.loads(client.makefile("r", encoding="utf-8").readline() or "{}")
         return bool(answer.get("ok"))
     except (OSError, ValueError, AttributeError):
         return False
@@ -590,14 +628,13 @@ def status():
 # ── Interface ───────────────────────────────────────────────────────────────
 
 def wallpaper_file():
+    # Fond du bureau (#799) : wallpaper.json, écrit par Personnalisation.
     try:
-        out = subprocess.run(["xfconf-query", "-c", "xfce4-desktop", "-l", "-v"], capture_output=True,
-                             text=True, timeout=2).stdout
-        for line in out.splitlines():
-            key, _, value = line.partition(" ")
-            if key.endswith("/last-image") and Path(value.strip()).is_file():
-                return value.strip()
-    except (OSError, subprocess.SubprocessError):
+        home = Path(os.environ.get("HOME") or Path.home())
+        value = json.loads((home / ".config/winlux/wallpaper.json").read_text(encoding="utf-8")).get("default")
+        if isinstance(value, str) and Path(value).is_file():
+            return value
+    except (OSError, ValueError, AttributeError):
         pass
     for candidate in ("/usr/share/winlux/wallpaper.bmp", "/usr/share/winlux/wallpaper.png"):
         if path(candidate).is_file():
@@ -891,20 +928,38 @@ def run_lock(start="clock"):
             """Autres comptes en bas à gauche : un clic change de compte."""
             self.accounts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, halign=Gtk.Align.START,
                                     valign=Gtk.Align.END, margin_start=28, margin_bottom=28)
-            self.account_names = [self.owner] + other_accounts(self.owner)
-            if len(self.account_names) > 1:
-                for name in self.account_names:
+            self.account_names = []
+            self.fill_accounts()
+            return self.accounts
+
+        def fill_accounts(self):
+            """Boutons des comptes, relus à chaque réveil de l'écran : un écran
+            verrouillé depuis longtemps oubliait un compte créé entre-temps, et
+            offrait encore un compte supprimé (#886)."""
+            names = [self.owner] + other_accounts(self.owner)
+            if names == self.account_names:
+                return
+            self.account_names = names
+            for child in self.accounts.get_children():
+                self.accounts.remove(child)
+            if len(names) > 1:
+                for name in names:
                     button = Gtk.Button(label=display_name(name))
                     button.get_style_context().add_class("lock-signin")
                     button.get_accessible().set_name(_t("Autre compte : {name}").format(name=display_name(name)))
                     button.connect("clicked", lambda _b, n=name: self.select_account(n))
                     self.accounts.pack_start(button, False, False, 0)
-            return self.accounts
+            if getattr(self, "user", self.owner) not in names:
+                self.select_account(self.owner)
 
         def select_account(self, name):
             """Compte affiché au centre : celui de la session ou un autre."""
             self.user = name
-            self.password = requires_password(name)
+            # Autre compte (#343) : ni mot de passe, ni code PIN, ni doigt sur
+            # cet écran, qui appartient au compte verrouillé (ses programmes X
+            # verraient les touches). « Se connecter » bascule sur la session
+            # de ce compte, verrouillée, où il s'authentifie.
+            self.password = requires_password(name) if name == self.owner else False
             self.name_label.set_text(display_name(name))
             self.face = None
             home = account_home(name)
@@ -945,6 +1000,8 @@ def run_lock(start="clock"):
         def apply_methods(self, name, status):
             if name != self.user:
                 return False
+            if name != self.owner:
+                status = {}
             status = status or {}
             self.can_pin = bool(self.password and status.get("pin") and not status.get("pin_locked"))
             self.can_finger = bool(self.password and status.get("reader") and status.get("fingers"))
@@ -1262,6 +1319,7 @@ def run_lock(start="clock"):
                 return
             self.view = "signin"
             self.last_typing = time.monotonic()
+            self.fill_accounts()
             self.clock.hide()
             self.signin.show()
             self.password_row.set_visible(self.password)
@@ -1411,7 +1469,7 @@ def run_lock(start="clock"):
             """Compte sans mot de passe : sa session, ou celle d'un autre."""
             if self.user == self.owner:
                 self.unlock()
-            elif relay_switch(self.user, ""):
+            elif relay_switch_locked(self.user):
                 self.show_clock()
             elif PARENTAL_REFUSED:
                 self.error.set_text(_t("Contrôle parental : ce compte ne peut pas être utilisé maintenant. Un adulte peut accorder du temps."))
@@ -1452,6 +1510,13 @@ def claim_marker(marker):
                 marker.unlink()
             except OSError:
                 pass
+            if os.path.lexists(marker):
+                # Marqueur inamovible sans verrou vivant derrière (d'un autre
+                # compte, ou de root avec un pid mort) : le verrou s'affiche
+                # quand même, sans marqueur (#1301). Jamais « déjà verrouillé »
+                # sans verrou vivant.
+                print(f"winlux-lock : marqueur inamovible ignoré : {marker}", file=sys.stderr)
+                return True
             continue
         except OSError:
             # /run indisponible (tests) : on verrouille sans marqueur.
@@ -1459,7 +1524,9 @@ def claim_marker(marker):
         with os.fdopen(fd, "w") as handle:
             handle.write(f"{os.getpid()}\n")
         return True
-    return False
+    # Deux essais perdus contre un autre verrou qui vient de naître : seul un
+    # verrou vivant laisse renoncer.
+    return not is_locked()
 
 
 def lock_now(start="clock"):
@@ -1474,7 +1541,8 @@ def lock_now(start="clock"):
     finally:
         for done in (shown_file(), marker):
             try:
-                done.unlink()
+                if own_marker(done):
+                    done.unlink()
             except OSError:
                 pass
     return 0

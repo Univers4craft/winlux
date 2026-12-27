@@ -27,6 +27,11 @@ winlux-signin) et op « switch » avec « pin » ou « finger » au lieu du mot 
 passe. Un compte ne touche qu'à son propre code et à ses propres empreintes,
 et confirme d'abord son mot de passe pour les créer ou les effacer.
 
+Son propre mot de passe (#763) : op « own-password » avec « current » (le
+mot de passe actuel, vérifié ici) et « password » (le nouveau). Aucun
+administrateur n'est demandé, et l'action « account-password » sur son
+propre compte est refusée, délai de grâce de l'élévation compris.
+
 Le relais vérifie l'appelant par SO_PEERCRED : root, ou un compte du bureau
 (/etc/winlux/users.conf, UID ≥ 1000) ; le compte isolé du navigateur n'y a
 pas accès. Les actions « admin » (installer un logiciel, partager un dossier,
@@ -50,6 +55,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -92,6 +98,7 @@ CONTROL_POLICY = (
     (r"cpu-profile-(performance|balanced|powersave)|game-mode-(auto|off)", "user"),
     (r"cpu-hybrid-[a-z]+|cpu-fan-[a-z]+|cpu-restore", "user"),
     (r"gpu-set", "admin"),
+    (r"memory-zram-(on|off|auto)", "admin"),
     (r"drivers-(refresh|firmware-check|auto-on|auto-off)", "user"),
     (r"drivers-(install-[a-z-]+|remove-nvidia|firmware-update)", "admin"),
     (r"display-[a-z0-9x-]+", "user"),
@@ -107,7 +114,10 @@ CONTROL_POLICY = (
     (r"restore-(list|status)", "user"),
     (r"restore-(create|restore|delete)", "admin"),
     (r"backup-(status|request|list|prune|drives|run|set|add|remove|share|browse|versions|restore)", "user"),
-    (r"session-(register|unregister|switch|logoff|list|display)", "user"),
+    # register/unregister : réservés à l'init (root). Relayés, ils laissaient
+    # un compte se déclarer au premier plan sur l'écran d'un autre, et le
+    # siège (clavier, micro) le suivait.
+    (r"session-(switch|logoff|list|display)", "user"),
     (r"remote-[a-z-]+", "admin"),
     (r"share-(status|list|state|ensure)", "user"),
     (r"share-[a-z-]+", "admin"),
@@ -115,6 +125,7 @@ CONTROL_POLICY = (
     # root, elle lisait le fichier qu'un compte standard désignait et
     # travaillait dans le dossier de root (#239).
     (r"phone-firewall-(on|off)", "user"),
+    (r"nearby-firewall-(on|off)", "user"),
     # Type de réseau (#1103) : passer en Public ne fait que fermer ; Privé
     # ouvre partage et découverte, donc un administrateur confirme.
     (r"firewall-profile-public", "user"),
@@ -663,7 +674,7 @@ def run_command(command, fds, extra, env, peer_uid, cwd="/"):
 
 # Fichiers d'état écrits pendant une action relayée et réécrits ensuite par
 # le bureau : ils sont rendus au compte (le dossier /run/winlux est collant).
-GIVE_BACK = ("updates.txt", "update-state.txt", "networks.txt", "cpu.txt", "control.txt", "action.txt", "sessions.txt",
+GIVE_BACK = ("updates.txt", "update-state.txt", "networks.txt", "cpu.txt", "action.txt", "sessions.txt",
              "update-error-phase", "browser.log", "sysupdate.txt", "remote-state.txt", "drivers.txt",
              "drivers.log")
 
@@ -695,6 +706,21 @@ def switch_request(uid, name, request, connection=None):
     if not isinstance(user, str) or not NAME.match(user) or user not in users_conf() or \
             not isinstance(password, str):
         return {"ok": False}
+    if request.get("locked") is True:
+        # Écran verrouillé d'un autre compte (#343) : son mot de passe ne se
+        # tape jamais ici, sur l'écran du compte qui a verrouillé (ses
+        # programmes X, et l'écran de verrouillage lui-même, qui tourne sous
+        # son compte, le verraient). On bascule sur la session de ce compte,
+        # verrouillée, où il s'authentifie sur son propre écran.
+        throttle(uid)
+        FAILURES[uid] = FAILURES.get(uid, 0) + 1
+        try:
+            result = run_waited([CONTROL, "session-switch-locked", user], env=root_env(request, name),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=90)
+        except (OSError, subprocess.SubprocessError):
+            return {"ok": False}
+        return {"ok": result.returncode == 0}
     if "pin" in request:
         if password_ok(user, ""):
             return {"ok": False, "error": "no-password"}
@@ -725,6 +751,30 @@ def switch_request(uid, name, request, connection=None):
         return {"ok": False}
     if result.returncode == 0:
         release_lock(user)
+    return {"ok": result.returncode == 0}
+
+
+def own_password_request(uid, name, request):
+    """Changer son propre mot de passe (#763) : le mot de passe actuel du
+    compte suffit, comme sous Windows. Un compte standard n'a pas besoin d'un
+    administrateur, et un administrateur ne profite pas du délai de grâce de
+    l'élévation : l'ancien mot de passe est toujours demandé."""
+    current = request.get("current", "")
+    new = request.get("password", "")
+    if not isinstance(current, str) or not isinstance(new, str) or "\n" in new or "\r" in new or \
+            not NAME.match(name) or name not in users_conf():
+        return {"ok": False}
+    throttle(uid)
+    if not password_ok(name, current):
+        FAILURES[uid] = FAILURES.get(uid, 0) + 1
+        return {"ok": False, "error": "wrong-password"}
+    FAILURES.pop(uid, None)
+    try:
+        result = run_waited([CONTROL, "account-password", name], env=root_env(request, name),
+                            input=new + "\n", text=True, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return {"ok": False}
     return {"ok": result.returncode == 0}
 
 
@@ -948,6 +998,11 @@ def effective_level(op, args, uid, name):
     # passe par l'écran de verrouillage (op « switch »), sinon un administrateur.
     if op == "control" and args[0] in ("session-switch", "session-logoff") and len(args) > 1 and args[1] != name:
         level = "admin"
+    # Son propre mot de passe passe par l'op « own-password », qui demande
+    # l'actuel (#763) : sans cela, le délai de grâce de l'élévation laissait
+    # n'importe qui devant une session ouverte le remplacer.
+    if op == "control" and args[0] == "account-password" and len(args) > 1 and args[1] == name:
+        return None
     # Compte surveillé : changer de fuseau horaire décalerait ses horaires.
     if op == "control" and re.match(r"(tz|timezone)-", args[0]) and supervised(name):
         level = "admin"
@@ -960,6 +1015,8 @@ def handle(connection, uid, name, request, fds, admitted_here=False):
         return check_request(uid, name, request)
     if op == "switch":
         return switch_request(uid, name, request, connection)
+    if op == "own-password":
+        return own_password_request(uid, name, request)
     if op == "signin":
         return signin_prepare(uid, name, request) or signin_child(connection, uid, name, request)
     if op == "conf":
@@ -1175,12 +1232,27 @@ def available():
     return os.path.exists(SOCKET)
 
 
-def ask_elevation():
+def elevation_subject(op="control", args=()):
+    """Ce que le Contrôle de compte d'utilisateur annonce (#790).
+
+    Un outil de Winlux se nomme par WINLUX_ROOT_APP ; « control » et les
+    outils winlux-* sont ceux de Paramètres. Toute autre commande (tapée dans
+    un terminal, lancée par un script) est montrée telle quelle, sans se
+    présenter comme un outil vérifié de Winlux."""
+    app = os.environ.get("WINLUX_ROOT_APP")
+    if app:
+        return ["--app", app]
+    program = os.path.basename(args[0]) if args else ""
+    if op != "exec" or not program or program.startswith("winlux-"):
+        return ["--app", "Paramètres Winlux"]
+    return ["--command", shlex.join(args)]
+
+
+def ask_elevation(op="control", args=()):
     """Contrôle de compte d'utilisateur ; True si un administrateur a confirmé."""
     uac = shutil.which("winlux-uac") or "/usr/bin/winlux-uac"
-    app = os.environ.get("WINLUX_ROOT_APP", "Paramètres Winlux")
     try:
-        return subprocess.run([uac, "--elevate", "--app", app]).returncode == 0
+        return subprocess.run([uac, "--elevate", *elevation_subject(op, args)]).returncode == 0
     except OSError:
         return False
 
@@ -1206,7 +1278,7 @@ def run_relayed(op, args):
             print("winlux-root : le service système ne répond pas", file=sys.stderr)
             return 125
         if answer.get("auth") == "required" and attempt == 0 and os.environ.get("DISPLAY"):
-            if not ask_elevation():
+            if not ask_elevation(op, args):
                 print("Opération annulée : confirmation d'un administrateur refusée.", file=sys.stderr)
                 return 1223 % 256
             continue

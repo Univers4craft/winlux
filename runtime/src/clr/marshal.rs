@@ -100,6 +100,23 @@ struct Field {
     item: Item,
 }
 
+/// Copie native d'un argument de fonction native (#749).
+pub(super) struct NativeCopy {
+    buf: Vec<u64>,
+    layout: Layout,
+    obj: *mut u8,
+}
+
+impl NativeCopy {
+    pub(super) fn ptr(&mut self) -> *mut u8 {
+        self.buf.as_mut_ptr() as *mut u8
+    }
+
+    pub(super) fn size(&self) -> usize {
+        self.layout.size
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Layout {
     asm: usize,
@@ -537,6 +554,52 @@ impl Interpreter {
                     ),
                 )
             })
+    }
+
+    /// Copie native d'une structure ou d'une classe formatée passée à une
+    /// fonction native (#749) : `None` quand le type n'a pas de forme native
+    /// ou qu'un type valeur a déjà la même disposition des deux côtés.
+    pub(super) fn native_copy(
+        &mut self,
+        obj: *mut u8,
+        id: TypeId,
+        is_class: bool,
+    ) -> Option<NativeCopy> {
+        let layout = self.native_layout(id, 0).ok()?;
+        if !is_class {
+            let size = types::with_types(|reg| reg.get(id).map_or(0, |t| t.instance_size));
+            let same = layout.size == size
+                && layout
+                    .fields
+                    .iter()
+                    .all(|f| matches!(f.item.how, Native::Plain) && f.native == f.managed);
+            if same {
+                return None;
+            }
+        }
+        let words = layout.size.div_ceil(8).max(1);
+        let mut buf = vec![0u64; words];
+        unsafe { self.write_fields(&layout, obj, buf.as_mut_ptr() as *mut u8) };
+        Some(NativeCopy { buf, layout, obj })
+    }
+
+    /// Après l'appel : ce que le code natif a écrit revient dans l'objet
+    /// (sauf les tableaux et les délégués, gardés tels quels), puis les
+    /// chaînes natives sont libérées.
+    pub(super) fn native_copy_back(&mut self, copy: &mut NativeCopy) {
+        let src = copy.buf.as_mut_ptr() as *mut u8;
+        unsafe {
+            for f in &copy.layout.fields {
+                if matches!(
+                    f.item.how,
+                    Native::NullPtr | Native::FnPtr { .. } | Native::ByValArray { .. }
+                ) {
+                    continue;
+                }
+                self.read_item(&f.item, f.kind, src.add(f.native), copy.obj.add(f.managed));
+            }
+            self.destroy_fields(&copy.layout, src);
+        }
     }
 
     unsafe fn write_fields(&mut self, layout: &Layout, src: *const u8, dst: *mut u8) {

@@ -18,8 +18,13 @@ document décrit ce que l'image embarque, comment c'est vérifié et ce qui rest
 3. **On exclut seulement ce qu'aucun PC n'a** : réseaux de centres de
    données (Mellanox, Chelsio, QLogic…), cartes SAN Fibre Channel, bus des
    systèmes embarqués (CAN, 802.15.4), systèmes de fichiers de grappe.
-4. **Les firmwares** viennent en entier de `linux-firmware` (Ubuntu les pose
-   dans `/usr/lib/firmware`, et `/lib/firmware` pointe dessus depuis #376).
+4. **Les firmwares** viennent des paquets de `linux-firmware` (Ubuntu les pose
+   dans `/usr/lib/firmware`, et `/lib/firmware` pointe dessus depuis #376),
+   pris un par un dans `LINUX_FIRMWARE` (`scripts/prepare-desktop-packages.py`).
+   Ne sont pas dans l'image, faute de PC qui les porte : commutateurs
+   Mellanox Spectrum et Marvell Prestera, cartes de serveurs Netronome et
+   QLogic, puces Qualcomm ARM (`qualcomm-misc`), environ 230 Mo (#1430). Le
+   Wi-Fi et le Bluetooth Qualcomm et Atheros restent.
 5. **Ce qui ne tient pas dans l'image s'installe après coup**, depuis les
    dépôts Ubuntu signés : Paramètres > Matériel et pilotes (pilotes complets
    du noyau, NVIDIA, VA-API, microcode, fwupd, empreintes, scanners, pilotes
@@ -103,6 +108,14 @@ modules compressés manquants.
 compressés.** L'ISO passe d'environ 1,27 Go à environ 1,32 Go, et à moins de
 1,4 Go avec le Wi-Fi de #398.
 
+Ajouts du 18 décembre 2026 (#3487, #3488) : `arch/x86/kvm` (`/dev/kvm`
+pour les machines virtuelles), compteurs RAPL et états du processeur, `msr`,
+`cpuid`, stockage UFS (`drivers/ufs`, sans lequel le disque de certains
+portables est invisible), webcams AMD Ryzen AI 300 (`amd_isp4_capture`) et
+NPU Intel et AMD (`intel_vpu`, `amdxdna`). Environ 1 Mio compressé. Restent
+hors de l'image : boîtiers d'acquisition vidéo, tuners TV, infrarouge et NFC
+(#3488).
+
 ## Après l'installation
 
 - **Pilotes complets du noyau** (`winlux-drivers install modules`, installé
@@ -136,6 +149,14 @@ diagnostic. L'outil liste :
   batterie, luminosité, Wi-Fi et interrupteur, Bluetooth, capteur de
   rotation, Thunderbolt non autorisé, webcam (dont les MIPI non prises en
   charge), disques et mode RAID.
+
+Certains appareils USB n'ont jamais de pilote du noyau : une application
+les sert directement (téléphones et appareils photo en MTP/PTP par gvfs,
+lecteurs de cartes à puce par pcscd, imprimantes IPP sur USB par ipp-usb,
+lecteurs d'empreintes par fprintd, interfaces DFU par fwupd). Le diagnostic
+les compte comme pris en charge quand l'application est là, et nomme
+l'application qui manque sinon ; il ne propose jamais les pilotes complets
+pour eux (#3477).
 
 Le code de sortie vaut 1 s'il y a au moins un problème. Rien n'est modifié.
 

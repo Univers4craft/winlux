@@ -562,6 +562,11 @@ pub unsafe fn native_tick(hwnd: Handle) {
     if slow {
         NATIVE_SLOW_AT = now;
     }
+    if NATIVE_CLOSE {
+        NATIVE_CLOSE = false;
+        PostMessageA(hwnd, 0x0010, 0, 0); // WM_CLOSE
+        return;
+    }
     let changed = slow && (crate::settings::system_tick() | crate::gfx::a11y_reload());
     if app_tick(NATIVE_APP, &native_frame(hwnd)) || changed {
         InvalidateRect(hwnd, core::ptr::null(), 0);
@@ -1349,7 +1354,16 @@ pub unsafe fn minimize(app: usize) {
     refresh_active();
 }
 
+/// Fenêtre seule (session native) : une appli a demandé sa propre fermeture
+/// (« Commencer » ou « Passer la visite » de Bienvenue…). Le prochain tic
+/// envoie WM_CLOSE à la vraie fenêtre, comme le bouton ✕ ; sans cela seule
+/// l'animation interne changeait et la fenêtre restait ouverte.
+static mut NATIVE_CLOSE: bool = false;
+
 pub unsafe fn close(app: usize) {
+    if native_session() && app == NATIVE_APP {
+        NATIVE_CLOSE = true;
+    }
     let w = &mut WINS[app];
     if !w.open {
         return;
@@ -2909,7 +2923,12 @@ pub unsafe fn on_key(vk: u32, ch: u16) -> bool {
             }
             return true;
         }
-        if ch == 13 || vk == 0x0D {
+        // Entrée arrive deux fois : WM_KEYDOWN (VK_RETURN) puis le WM_CHAR 13
+        // de TranslateMessage. On n'agit que sur la touche.
+        if ch == 13 && vk != 0x0D {
+            return true;
+        }
+        if vk == 0x0D {
             run_submit();
             return true;
         }

@@ -113,6 +113,31 @@ winlux_reset_apply() {
         "$B" sync
     fi
     winlux_reset_say remove
+    # « Conserver mes fichiers » : les réglages Winlux et du bureau de chaque
+    # compte reviennent d'origine (#1398). Ils sont mis de côté dans
+    # ~/.config/winlux-reglages-avant-reinitialisation, jamais effacés. Les
+    # dossiers appartiennent au compte : aucun lien n'est suivi.
+    if test "$winlux_reset_mode" = keep && test -s "$winlux_reset_state/reset-settings"; then
+        while IFS=: read -r uid home; do
+            case "$home" in /home/*) ;; *) continue ;; esac
+            case "$home" in *..*) continue ;; esac
+            config="$winlux_reset_root$home/.config"
+            for dir in "$winlux_reset_root$home" "$config"; do
+                test -d "$dir" && ! test -L "$dir" || continue 2
+            done
+            backup="$config/winlux-reglages-avant-reinitialisation"
+            moved=0
+            for name in winlux xfce4; do
+                test -d "$config/$name" && ! test -L "$config/$name" || continue
+                if test "$moved" = 0; then
+                    "$B" rm -rf "$backup"
+                    "$B" mkdir -p "$backup" && "$B" chown "$uid" "$backup" 2>/dev/null
+                    moved=1
+                fi
+                "$B" mv "$config/$name" "$backup/$name"
+            done
+        done <"$winlux_reset_state/reset-settings"
+    fi
     # Liste des applications retirées, sur le bureau de chaque compte gardé.
     if test -s "$winlux_reset_state/removed-apps.txt" && test -s "$winlux_reset_state/removed-apps"; then
         while IFS=: read -r uid gid destination; do

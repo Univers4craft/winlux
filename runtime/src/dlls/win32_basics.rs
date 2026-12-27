@@ -223,6 +223,32 @@ pub unsafe extern "win64" fn get_volume_path_name_w(
     1
 }
 
+/// GetVolumePathNameA : même réponse que la version W (#1059, Rufus).
+pub unsafe extern "win64" fn get_volume_path_name_a(
+    path: *const u8,
+    out: *mut u8,
+    len: u32,
+) -> i32 {
+    if path.is_null() {
+        set_last_error(87);
+        return 0;
+    }
+    let wide: Vec<u16> = cstr(path).encode_utf16().chain(Some(0)).collect();
+    let mut root = [0u16; 8];
+    if get_volume_path_name_w(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) == 0 {
+        return 0;
+    }
+    let n = root.iter().position(|&c| c == 0).unwrap_or(0);
+    if out.is_null() || (len as usize) <= n {
+        set_last_error(206);
+        return 0;
+    }
+    for (i, c) in root[..=n].iter().enumerate() {
+        *out.add(i) = *c as u8;
+    }
+    1
+}
+
 /// Nom de volume `\\?\Volume{GUID}\` de la racine d'un lecteur : GUID
 /// stable, tiré de la lettre et du périphérique Linux qui porte le lecteur.
 fn volume_name_for_root(root: &str) -> Result<String, u32> {
@@ -2104,6 +2130,7 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "GetLogicalDriveStringsA" => fn get_logical_drive_strings_a,
         "GetLogicalDriveStringsW" => fn get_logical_drive_strings_w,
         "GetVolumePathNameW" => fn get_volume_path_name_w,
+        "GetVolumePathNameA" => fn get_volume_path_name_a,
         "GetVolumeNameForVolumeMountPointW" => fn get_volume_name_for_volume_mount_point_w,
         "GetVolumeNameForVolumeMountPointA" => fn get_volume_name_for_volume_mount_point_a,
         "QueryFullProcessImageNameA" => fn query_full_process_image_name_a,

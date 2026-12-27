@@ -413,6 +413,20 @@ unsafe fn resolve_name(name: *const u16) -> Option<&'static Locale> {
 pub extern "win64" fn get_user_default_lcid() -> u32 {
     locale::current().lcid
 }
+/// ConvertDefaultLocale (Learn, winnls.h) : LOCALE_USER_DEFAULT,
+/// LOCALE_SYSTEM_DEFAULT et LOCALE_NEUTRAL deviennent la langue de la
+/// session ; une langue à sous-langue neutre prend sa sous-langue par
+/// défaut (SUBLANG_DEFAULT). CPU-Z l'importe (#1057).
+pub extern "win64" fn convert_default_locale(lcid: u32) -> u32 {
+    let lang = lcid & 0xFFFF;
+    if lcid & !0xFFFF == 0 && (lang & 0x3FF) == 0 {
+        return get_user_default_lcid();
+    }
+    if lcid & !0xFFFF == 0 && lang >> 10 == 0 {
+        return lang | (1 << 10);
+    }
+    lcid
+}
 pub extern "win64" fn get_user_default_lang_id() -> u16 {
     locale::current().lcid as u16
 }
@@ -756,7 +770,7 @@ fn locale_info(l: &Locale, lctype: u32) -> Option<Info> {
         0x7B => T(l.name.into()),            // LOCALE_SSORTLOCALE
         0x1001 => T(lang.english.into()),    // LOCALE_SENGLISHLANGUAGENAME
         0x1002 => T(l.country_english.into()), // LOCALE_SENGLISHCOUNTRYNAME
-        0x1003 => T(String::new()),          // LOCALE_STIMEMARKERPOSN… non utilisé
+        0x1003 => T(l.time_format.into()),   // LOCALE_STIMEFORMAT (#851)
         0x1004 => N(l.ansi_cp),              // LOCALE_IDEFAULTANSICODEPAGE
         0x1005 => N(0),                      // LOCALE_ITIMEMARKPOSN
         0x1006 => T(l.year_month.into()),    // LOCALE_SYEARMONTH
@@ -766,7 +780,7 @@ fn locale_info(l: &Locale, lctype: u32) -> Option<Info> {
         0x100B => N(0),                      // LOCALE_IOPTIONALCALENDAR
         0x100C => N(l.first_day),            // LOCALE_IFIRSTDAYOFWEEK
         0x100D => N(if l.first_day == 0 { 2 } else { 0 }), // LOCALE_IFIRSTWEEKOFYEAR
-        0x1010 => N(1),                      // LOCALE_IDIGITSUBSTITUTION
+        0x1010 => N(1),                      // LOCALE_INEGNUMBER : « -1,1 »
         0x1011 => N(10000),                  // LOCALE_IDEFAULTMACCODEPAGE
         0x1012 => N(500),                    // LOCALE_IDEFAULTEBCDICCODEPAGE
         0x1013 => T(String::new()),          // LOCALE_SSORTNAME
@@ -1619,6 +1633,7 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
         "MultiByteToWideChar" => fn multi_byte_to_wide_char,
         "WideCharToMultiByte" => fn wide_char_to_multi_byte,
         "GetUserDefaultLCID" => fn get_user_default_lcid,
+        "ConvertDefaultLocale" => fn convert_default_locale,
         "GetSystemDefaultLCID" => fn get_user_default_lcid,
         "GetThreadLocale" => fn get_user_default_lcid,
         "SetThreadLocale" => fn set_thread_locale,
@@ -1968,6 +1983,7 @@ mod tests {
         assert_eq!(text(fr, 0x1004), "1252");
         assert_eq!(text(fr, 0x0B), "850");
         assert_eq!(text(fr, 0x03), "FRA");
+        assert_eq!(text(fr, 0x1003), "HH:mm:ss", "LOCALE_STIMEFORMAT (#851)");
         let us = locale::from_tag("en-US").unwrap();
         assert_eq!(text(us, 0x23), "0");
         assert_eq!(text(us, 0x21), "0");
@@ -2133,5 +2149,21 @@ mod tests {
                 usize::from_str_radix(&klid, 16).unwrap() & 0xFFFF
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod convert_default_locale_tests {
+    use super::*;
+    /// #1057 : valeurs par défaut, langue neutre, LCID déjà précis.
+    #[test]
+    fn locales_par_defaut() {
+        let me = get_user_default_lcid();
+        assert_eq!(convert_default_locale(0x0400), me);
+        assert_eq!(convert_default_locale(0x0800), me);
+        assert_eq!(convert_default_locale(0), me);
+        assert_eq!(convert_default_locale(0x000C), 0x040C);
+        assert_eq!(convert_default_locale(0x040C), 0x040C);
+        assert_eq!(convert_default_locale(0x0001_0407), 0x0001_0407);
     }
 }

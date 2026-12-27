@@ -108,6 +108,8 @@ _TR = {
     'Système Linux': ('Linux system', 'Sistema Linux', 'Linux-System'),
     'Applications installées': ('Installed apps', 'Aplicaciones instaladas', 'Installierte Apps'),
     'Contrôle parental': ('Parental controls', 'Control parental', 'Jugendschutz'),
+    'Notifications': ('Notifications', 'Notificaciones', 'Benachrichtigungen'),
+    'Stockage': ('Storage', 'Almacenamiento', 'Speicher'),
     'Gérer les applications': ('Manage apps', 'Administrar aplicaciones', 'Apps verwalten'),
     'Réseau': ('Network', 'Red', 'Netzwerk'),
     'Clavier et souris': ('Keyboard & mouse', 'Teclado y mouse', 'Tastatur und Maus'),
@@ -240,7 +242,22 @@ def _t(text):
 
 
 STATE = Path.home() / ".config/winlux/start.json"
-DEFAULTS = ["winlux-explorer.desktop", "winlux-browser.desktop", "winlux-store.desktop", "org.xfce.mousepad.desktop",
+
+def write_private_text(path, text):
+    """Fichier né en 0600 (#3082), jamais lisible par un autre compte, puis
+    substitué d'un bloc."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out: out.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try: tmp.unlink()
+        except OSError: pass
+        raise
+
+DEFAULTS = ["winlux-explorer.desktop", "winlux-browser.desktop", "winlux-store.desktop", "winlux-notepad.desktop",
             "winlux-settings.desktop", "winlux-terminal.desktop", "winlux-updates.desktop"]
 # Pages des Paramètres trouvées par la recherche (#461) : titre de la page et
 # mots-clés dans les quatre langues, quelle que soit la langue du bureau
@@ -277,6 +294,7 @@ SETTINGS_INDEX = [
     (29, "Jeux", "jeux bibliotheque manette temps de jeu games gaming gamepad library juegos mando biblioteca Spiele Controller Bibliothek"),
     (30, "Assistant IA", "assistant ia intelligence artificielle claude chatgpt ai assistant asistente ia KI Assistent"),
     (31, "Récupération", "recuperation reinitialiser restaurer recovery reset restore recuperacion restablecer restaurar Wiederherstellung zurucksetzen"),
+    (43, "Notifications", "notifications ne pas deranger bulles son des applications notifications do not disturb banners app notifications notificaciones no molestar avisos Benachrichtigungen nicht storen Banner"),
     (32, "Presse-papiers", "presse papiers historique copier coller clipboard history portapapeles historial Zwischenablage Verlauf"),
     (33, "Comptes", "comptes compte utilisateur utilisateurs mot de passe connexion famille accounts account user password sign in cuentas cuenta usuario contrasena Konten Konto Benutzer Kennwort Anmeldung"),
     (34, "Matériel et pilotes", "materiel pilotes peripheriques gestionnaire de peripheriques hardware drivers devices device manager controladores hardware administrador de dispositivos Treiber Hardware Gerate-Manager"),
@@ -287,6 +305,7 @@ SETTINGS_INDEX = [
     (37, "Appareils mobiles", "appareils mobiles telephone smartphone android mobile devices phone dispositivos moviles telefono movil Mobilgerate Telefon Handy Smartphone"),
     (38, "Sauvegarde", "sauvegarde sauvegarder documents copie de securite disque externe restaurer backup back up external drive restore copia de seguridad disco externo restaurar Sicherung sichern externe Festplatte wiederherstellen"),
     (42, "Contrôle parental", "controle parental famille enfant temps d ecran limite horaires bloquer sites applications parental controls family child screen time limit block control parental familia nino tiempo de pantalla Jugendschutz Familie Kind Bildschirmzeit sperren"),
+    (44, "Stockage", "stockage disque espace libre nettoyage automatique nettoyer fichiers temporaires corbeille telechargements storage disk free space automatic cleanup clean temporary files recycle bin downloads almacenamiento disco espacio libre limpieza automatica papelera descargas Speicher Datentrager Speicherplatz automatische Bereinigung Papierkorb"),
 ]
 SETTINGS = [(_t(label), page) for page, label, _ in SETTINGS_INDEX]
 # Une seule application Paramètres : les panneaux de réglages du bureau XFCE et
@@ -339,7 +358,7 @@ MENU_CSS = Template("""
   #winlux-start { background: $bg; color: $fg; border: 1px solid $border; border-radius: 8px; }
   #winlux-start box, #winlux-start scrolledwindow, #winlux-start viewport { background: transparent; }
   #winlux-start label, #winlux-start image, #winlux-start button { color: $fg; text-shadow: none; -gtk-icon-shadow: none; }
-  #winlux-start entry { border-radius: 18px; background: $field; color: $fg; padding: 9px 14px; border: 1px solid $border;
+  #winlux-start entry { border-radius: 8px; background: $field; color: $fg; padding: 9px 14px; border: 1px solid $border;
                         border-bottom: 2px solid $accent; box-shadow: none; }
   #winlux-start entry image { color: $dim; }
   #winlux-start entry selection { background: $selected; color: $on_selected; }
@@ -487,10 +506,9 @@ class Start(Gtk.Application):
         self.state["pins"] = migrate_pins(self.state.get("pins", DEFAULTS))
 
     def save(self):
+        # Programmes récents : privés au compte (#3082).
         STATE.parent.mkdir(parents=True, exist_ok=True)
-        temporary = STATE.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self.state, ensure_ascii=False))
-        temporary.replace(STATE)
+        write_private_text(STATE, json.dumps(self.state, ensure_ascii=False))
 
     def do_activate(self):
         if self.preloading:
@@ -501,6 +519,14 @@ class Start(Gtk.Application):
             return
         if self.window and self.window.get_visible():
             self.hide()
+            return
+        # Langue de l'interface changée depuis le préchargement (Paramètres >
+        # Heure et langue) : le menu resté en mémoire gardait l'ancienne. Il
+        # se relance dans la nouvelle et s'ouvre aussitôt. Après la réponse
+        # à l'activation : sans elle, le « winlux-start-menu » qui l'a demandée
+        # restait seul, sans menu.
+        if _interface_lang() != _LANG:
+            GLib.idle_add(os.execv, sys.executable, [sys.executable, os.path.abspath(sys.argv[0])])
             return
         # Écran verrouillé : rien ne s'ouvre par-dessus (#2994).
         if screen_locked():
@@ -535,6 +561,7 @@ class Start(Gtk.Application):
         # milieu. Deviner d'après le pointeur ramenait le menu au centre dès
         # que le clic tombait dans la zone de travail (#732).
         self.menu_left = taskbar_on_left()
+        self.menu_side = taskbar_side()
         self.opened_at = time.monotonic()
         self.place(keyboard_shown)
         self.window.show_all()
@@ -632,8 +659,18 @@ class Start(Gtk.Application):
         self.window.set_default_size(width, height)
         self.window.set_size_request(width, height)
         self.window.resize(width, height)
-        x = area.x + 12 if getattr(self, "menu_left", False) else area.x + (area.width - width) // 2
-        self.window.move(x, area.y + area.height - height - 10)
+        side = getattr(self, "menu_side", "bottom")
+        if side in ("left", "right"):
+            # Barre verticale (#110) : le menu se pose contre elle (la zone de
+            # travail commence ou s'arrête à son bord), en haut si Démarrer y
+            # est, au milieu de la hauteur si la barre est centrée.
+            x = area.x + 12 if side == "left" else area.x + area.width - width - 12
+            y = area.y + 12 if getattr(self, "menu_left", False) else area.y + (area.height - height) // 2
+            self.window.move(x, y)
+        else:
+            x = area.x + 12 if getattr(self, "menu_left", False) else area.x + (area.width - width) // 2
+            # Barre en haut : le menu descend juste sous elle.
+            self.window.move(x, area.y + 10 if side == "top" else area.y + area.height - height - 10)
         self.render()
 
     # ── Clavier tactile intégré (tablette sans clavier) ──
@@ -1257,6 +1294,12 @@ class Start(Gtk.Application):
             data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
             recent = recent_files(data_home / "recently-used.xbel", limit=200)
             files = recent[:3]
+            # Les programmes de Winlux n'écrivent pas recently-used.xbel (#1467) :
+            # on complète, comme « Récents » de l'Explorateur, avec les fichiers
+            # modifiés le plus récemment dans les dossiers personnels.
+            if len(files) < 3:
+                known = {path for path, _, _ in files}
+                files += [entry for entry in modified_files(now=now) if entry[0] not in known][:3 - len(files)]
             opened = {path for path, _, _ in recent}
             todo = todo_items(downloads_dir(), opened, set(state.get("dismissed", [])), now, update_ready(),
                               done=installers_done())
@@ -1340,7 +1383,7 @@ class Start(Gtk.Application):
         for path, application, when in data["files"]:
             detail = " · ".join(part for part in (self.app_label(application), ago(when, now)) if part)
             row = self.side_row(file_icon(path), path.name, detail, lambda target=path: self.open_file(target),
-                                tooltip=str(path))
+                                tooltip=file_tooltip(path))
             row.connect("button-press-event", lambda widget, event, target=path: self.file_context(widget, event, target))
             body.pack_start(row, False, False, 0)
         if not data["files"]:
@@ -1652,7 +1695,11 @@ class Start(Gtk.Application):
 
 # Anciennes épingles par défaut remplacées : l'épingle Edge des premières
 # versions devient le « Navigateur » générique (aucune marque imposée).
-RENAMED_PINS = {"winlux-browser-edge.desktop": "winlux-browser.desktop"}
+# Mousepad et Ristretto retirés (#799) : leurs épingles vont au Bloc-notes et à
+# la Visionneuse d'images de Winlux.
+RENAMED_PINS = {"winlux-browser-edge.desktop": "winlux-browser.desktop",
+                "org.xfce.mousepad.desktop": "winlux-notepad.desktop",
+                "org.xfce.ristretto.desktop": "winlux-photos.desktop"}
 
 # Durée d'une tranche du parcours des fichiers sur la boucle principale (ms).
 FILE_SLICE_MS = 3
@@ -1713,7 +1760,7 @@ def words(text):
 
 # Textes du menu (noms, mots-clés des applications, pages des Paramètres)
 # déjà repliés : chaque frappe repliait de nouveau tous les noms, ~10 ms par
-# frappe sous Xvfb pour 150 applications et 43 pages (#3040). Borné : vidé
+# frappe sous Xvfb pour 150 applications et 44 pages (#3040). Borné : vidé
 # au-delà de 20 000 textes. Les noms de fichiers n'y passent pas (cache=False).
 _INDEX = {}
 _QUERY = [(None, [])]
@@ -1951,6 +1998,17 @@ def taskbar_on_left():
     return align == "left"
 
 
+def taskbar_side():
+    """Position de la barre du compte : bottom, top, left ou right (#110)."""
+    try:
+        conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/taskbar.conf"
+        for line in conf.read_text(encoding="utf-8").splitlines():
+            if line.startswith("POSITION=") and line[9:].strip() in ("top", "left", "right"): return line[9:].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
+    return "bottom"
+
+
 def for_you_enabled(state):
     """Volet affiché sauf s'il a été coupé (Paramètres ou « Masquer »)."""
     return state.get("for_you", True) is not False
@@ -2019,6 +2077,14 @@ def _stamp(text):
         return int(datetime.datetime.fromisoformat(text).timestamp())
     except ValueError:
         return 0
+
+
+def file_tooltip(path, home=None):
+    """Infobulle d'un fichier du volet « Pour vous » : son dossier tel que la
+    recherche l'affiche (#2905), jamais le chemin brut, qui montrerait
+    AppData ou Microsoft (#1473)."""
+    place = file_place(path, home)
+    return place + " › " + Path(path).name if place.startswith("~") else place
 
 
 def file_place(path, home=None):
@@ -2126,6 +2192,48 @@ def human_size(size):
             return f"{text.replace('.', ',') if _LANG in ('fr', 'es', 'de') else text} {unit if _LANG == 'fr' else {'o': 'B', 'Ko': 'KB', 'Mo': 'MB', 'Go': 'GB', 'To': 'TB'}[unit]}"
         size /= 1024
     return ""
+
+
+def user_dirs(home=None):
+    """Dossiers personnels (user-dirs.dirs), Téléchargements à part : le volet
+    a sa propre liste pour ce qui vient d'arriver."""
+    home = Path(home or Path.home())
+    found = []
+    try:
+        for line in (home / ".config/user-dirs.dirs").read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition("=")
+            if key in ("XDG_DESKTOP_DIR", "XDG_DOCUMENTS_DIR", "XDG_PICTURES_DIR", "XDG_MUSIC_DIR", "XDG_VIDEOS_DIR"):
+                folder = Path(value.strip().strip('"').replace("$HOME", str(home)))
+                if folder != home: found.append(folder)
+    except OSError:
+        pass
+    if not found:
+        found = [home / name for name in ("Bureau", "Desktop", "Documents", "Images", "Pictures", "Musique", "Music",
+                                          "Vidéos", "Videos")]
+    return [folder for folder in dict.fromkeys(found) if folder.is_dir()]
+
+
+def modified_files(home=None, now=None, limit=3, days=30):
+    """Fichiers modifiés le plus récemment au premier niveau des dossiers
+    personnels (#1467) : (chemin, "", date), le plus récent d'abord."""
+    now = time.time() if now is None else now
+    found = []
+    for folder in user_dirs(home):
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name.startswith(".") or entry.name.endswith((".desktop", "~")): continue
+            try:
+                if not entry.is_file(follow_symlinks=False): continue
+                when = entry.stat().st_mtime
+            except OSError:
+                continue
+            if now - days * DAY <= when <= now + 60:
+                found.append((Path(entry.path), "", when))
+    found.sort(key=lambda item: -item[2])
+    return found[:limit]
 
 
 def downloads_dir(home=None):
