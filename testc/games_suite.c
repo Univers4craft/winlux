@@ -151,7 +151,16 @@ int main(void) {
     RAWINPUTDEVICE rid = {1, 2, 0, NULL};
     CHECK("RegisterRawInputDevices", RegisterRawInputDevices(&rid, 1, sizeof rid));
     UINT count = 99;
-    CHECK("GetRawInputDeviceList", GetRawInputDeviceList(NULL, &count, sizeof(RAWINPUTDEVICELIST)) == 0 && count == 0);
+    /* Aucun périphérique evdev lisible ici. Depuis #1383, les claviers evdev
+       sont réservés à root : seul le clavier virtuel alimenté par le serveur
+       X peut alors apparaître, et rien d'autre. */
+    BOOL listed = GetRawInputDeviceList(NULL, &count, sizeof(RAWINPUTDEVICELIST)) == 0 && count <= 1;
+    if (listed && count == 1) {
+        RAWINPUTDEVICELIST one;
+        UINT n = 1;
+        listed = GetRawInputDeviceList(&one, &n, sizeof one) == 1 && one.dwType == RIM_TYPEKEYBOARD;
+    }
+    CHECK("GetRawInputDeviceList", listed);
 
     /* hid, dnsapi, crypto, winhttp */
     GUID hid;
