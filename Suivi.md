@@ -67,6 +67,7 @@
 
 
 - [x] Low-disk warning (#225): new `winlux-disk-watch`, checked every minute by the session (Python only starts when `df` sees a disk under the winlux-report threshold, 2 GiB or 5 %): one notification per disk and per session, re-armed once space is back. The notification server no longer stays silent when its history cannot be written (full disk: `Notify` never replied). Found in the VM stress run. Test: `scripts/test-disk-watch.py`.
+- [x] Each installed system gets its own identity (#229): the image carried one `/etc/machine-id` and one snakeoil TLS key pair shared by every install of a release (same values found on a VM installed from v0.2.16 and in the v0.2.16 image). `winlux-system-services` now drops both once per system (marker `/var/lib/winlux/machine-identity`) and `dbus-uuidgen` writes a fresh id. Test: `scripts/test-machine-identity.py`.
 - [x] Restore points survive a power cut (#223): `winlux-restore create` builds the point in a hidden folder and renames it after `sync`; `list`/`status` skip incomplete points and `restore` refuses them, and any point with an empty account file. Found in the VM stress run: power cut right after an update started left a listed point with empty `/etc/passwd` and `/etc/shadow`. Test: `scripts/test-restore-point.py`.
 - [x] `/root` is private again (#228): the image created it 0755 with `mkdir -p`, so every account could list root's files. The build sets 0700 and `BASE_MODES` (version 4) fixes installed systems at the next boot after the update. Found in the VM stress run (security part). Test: `scripts/test-su-sudo.py`.
 - [x] Own wording for the administrator permission window (#226): `winlux-uac` no longer reuses the sentences and the feature name of the Windows prompt (AGENTS.md, clean room, "Texts"); new French source and en/es/de translations, buttons "Autoriser"/"Refuser". Test: `scripts/test-uac.py`.
@@ -569,6 +570,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] GetLongPathName et GetShortPathName échouent sur un chemin absent (2, ou 3 quand le parent manque) (#2117).
 - [x] MoveFileW vers une destination existante rend ERROR_ALREADY_EXISTS (183), comme MoveFileA et MoveFileEx (#2118).
 - [x] Profil neuf : C:\Program Files, C:\Program Files (x86), C:\ProgramData et le dossier Programmes commun du menu Démarrer existent dès le premier lancement (#2478).
+
+- [x] Startup sound at sign-in (Forgejo #605, PR 607, 19/12/2026): « Éveil », chosen by damien among five candidates synthesized by `scripts/render-startup-sounds.py`, in `assets/sounds/startup/eveil.ogg`. Played once by `winlux-startup-sound` from `winlux-session-startup`, on by default, never when system sounds are off or the output is muted, never louder than the output at 40 % even at full volume; switch and Listen button in Settings > System > Sound. Test: `scripts/test-startup-sound.py` (stub players, silent).
 
 ### Tri des issues GitHub (07/11/2026, PR #564)
 
