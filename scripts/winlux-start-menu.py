@@ -1383,7 +1383,7 @@ class Start(Gtk.Application):
         for path, application, when in data["files"]:
             detail = " · ".join(part for part in (self.app_label(application), ago(when, now)) if part)
             row = self.side_row(file_icon(path), path.name, detail, lambda target=path: self.open_file(target),
-                                tooltip=str(path))
+                                tooltip=file_tooltip(path))
             row.connect("button-press-event", lambda widget, event, target=path: self.file_context(widget, event, target))
             body.pack_start(row, False, False, 0)
         if not data["files"]:
@@ -2077,6 +2077,14 @@ def _stamp(text):
         return int(datetime.datetime.fromisoformat(text).timestamp())
     except ValueError:
         return 0
+
+
+def file_tooltip(path, home=None):
+    """Infobulle d'un fichier du volet « Pour vous » : son dossier tel que la
+    recherche l'affiche (#2905), jamais le chemin brut, qui montrerait
+    AppData ou Microsoft (#1473)."""
+    place = file_place(path, home)
+    return place + " › " + Path(path).name if place.startswith("~") else place
 
 
 def file_place(path, home=None):

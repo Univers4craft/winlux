@@ -17,7 +17,7 @@ import runpy
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-tmp = Path(tempfile.mkdtemp(prefix="winlux-start-recherche-"))
+tmp = Path(tempfile.mkdtemp(prefix="winlux-start-appdata-"))
 home = tmp / "home"
 os.environ.update(HOME=str(home), WINLUX_LANG="fr", WINLUX_OSK_ROOT=str(tmp), XDG_DATA_HOME=str(home / ".local/share"))
 os.environ.pop("XDG_CONFIG_HOME", None)
@@ -32,6 +32,13 @@ group.mkdir(parents=True)
 (home / "Documents").mkdir()
 (home / "Documents/putty-notes.txt").write_text("x")
 (home / ".local/share/applications").mkdir(parents=True)
+# Fichier récent rangé dans AppData (#1473) : le volet « Reprendre où vous en
+# étiez » le montre sans son chemin brut.
+(home / "AppData/Roaming/Editeur").mkdir(parents=True)
+(home / "AppData/Roaming/Editeur/reglages.ini").write_text("x")
+(home / ".local/share/recently-used.xbel").write_text(
+    '<?xml version="1.0"?><xbel version="1.0"><bookmark href="file://%s" added="2026-12-27T10:00:00Z" '
+    'modified="2026-12-27T10:00:00Z" visited="2026-12-27T10:00:00Z"/></xbel>' % (home / "AppData/Roaming/Editeur/reglages.ini"))
 (home / ".config/winlux").mkdir(parents=True)
 (home / ".config/winlux/start.json").write_text(json.dumps({"pins": [], "recent": []}))
 
@@ -69,6 +76,7 @@ def check():
         assert "putty.exe" in names and "putty-notes.txt" in names, names
         shown = texts(app.window, [])
         assert "Données des programmes › PuTTY" in shown and "~/Documents" in shown, shown
+        assert "Données des programmes › Editeur" in shown, shown  # #1473 : le fichier récent est bien affiché
         leaks = [text for text in shown if "microsoft" in text.casefold() or "appdata" in text.casefold()]
         assert not leaks, leaks
     except AssertionError as error:
