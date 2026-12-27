@@ -298,8 +298,11 @@ def ssid_ok(ssid):
 
 def default_settings():
     """Nom et mot de passe proposés la première fois, comme Windows."""
-    host = re.sub(r"[^A-Za-z0-9-]", "", (SYS_ROOT / "etc/hostname").read_text().strip()
-                  if (SYS_ROOT / "etc/hostname").is_file() else "")[:16] or "WINLUX"
+    # Nom court du PC (avant le premier point) ; « localhost » du système
+    # live n'est pas un nom (« localhostlocaldo 7323 », Forgejo #173).
+    full = (SYS_ROOT / "etc/hostname").read_text().strip() if (SYS_ROOT / "etc/hostname").is_file() else ""
+    host = re.sub(r"[^A-Za-z0-9-]", "", full.split(".")[0])[:16]
+    if host.lower() in ("", "localhost"): host = "WINLUX"
     rng = random.SystemRandom()
     alphabet = string.ascii_letters + string.digits
     alphabet = "".join(char for char in alphabet if char not in "0O1lI")

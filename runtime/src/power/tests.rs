@@ -754,4 +754,12 @@ fn verrouillage_de_toutes_les_sessions_avant_la_veille() {
         "écran déjà verrouillé relancé : {calls:?}"
     );
     assert!(f.0.join("run/winlux/lock/shown-1").is_file());
+    // Un lien ou un dossier posé à la place du marqueur ne compte pas (#1301).
+    let planted = f.0.join("run/winlux/lock/shown-7");
+    std::os::unix::fs::symlink(f.0.join("run/winlux/lock/shown-1"), &planted).unwrap();
+    assert!(!sleep::shown_by(&planted, None));
+    assert!(sleep::shown_by(
+        &f.0.join("run/winlux/lock/shown-1"),
+        Some(u32::MAX)
+    ));
 }

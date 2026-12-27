@@ -24,6 +24,7 @@ cat > "$work/bin/desktop" <<MOCK
 echo \$\$ >> "$work/pids"
 printf '%s %s %s\n' "\$DISPLAY" "\$WINLUX_SESSION_USER" "\$HOME" > "$work/desktop-\$WINLUX_SESSION_USER"
 printf '%s|%s\n' "\${WINLUX_CONTROL_RELAYED:-}" "\${WINLUX_PEER_USER:-}" > "$work/env-\$WINLUX_SESSION_USER"
+printf '%s\n' "\${WINLUX_LOCK_AT_START:-}" > "$work/lock-\$WINLUX_SESSION_USER"
 exec sleep 600
 MOCK
 chmod 755 "$work/bin/"*
@@ -52,6 +53,7 @@ attendre grep -q '^:1 alice /home/alice$' "$work/desktop-alice"
 grep -q '^:1 alice /home/alice$' "$work/desktop-alice" || fail "bureau d'alice mal lancé"
 test -d "$root/home/alice/Documents" || fail "dossiers personnels absents"
 grep -qx '|' "$work/env-alice" || fail "bureau d'alice lancé avec l'environnement du relais root (#825)"
+grep -qx '0' "$work/lock-alice" || fail "bureau d'alice ouvert verrouillé sans raison"
 WINLUX_TEST_VT=2 sessions list
 grep -qx 'session=alice|:1|2|active' "$root/run/winlux/sessions.txt" || fail "session alice absente"
 grep -qx 'session=root|:0|1|background' "$root/run/winlux/sessions.txt" || fail "session root perdue"
@@ -94,6 +96,15 @@ DISPLAY=:0 WINLUX_TEST_VT=2 sessions register root
 : > "$work/log"
 WINLUX_TEST_VT=2 sessions switch bob
 if grep -qx 'chvt 2' "$work/log"; then fail "second bureau lancé sur le terminal du premier"; fi
+WINLUX_TEST_VT=3 sessions logoff bob
+# Depuis l'écran verrouillé d'un autre compte (#343) : la session s'ouvre
+# verrouillée, le mot de passe se tape sur son propre écran.
+: > "$work/log"
+rm -f "$work/lock-bob"
+WINLUX_TEST_VT=2 sessions switch-locked bob
+attendre test -s "$work/lock-bob"
+grep -qx '1' "$work/lock-bob" || fail "session ouverte depuis l'écran d'un autre compte sans verrou (#343)"
+grep -q '^chvt ' "$work/log" || fail "pas de bascule vers la session verrouillée"
 WINLUX_TEST_VT=3 sessions logoff bob
 # Second compte : temps réel pour PipeWire comme le premier (sans RTKit).
 grep -q 'exec prlimit --rtprio=20 --nice=31 setpriv --reuid=' "$(dirname "$0")/winlux-sessions.sh" || fail "second compte sans priorité temps réel"
