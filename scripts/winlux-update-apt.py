@@ -1202,4 +1202,7 @@ def main():
 if __name__ == "__main__":
     try: sys.exit(main())
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        # La cause en dernière ligne du journal (#1357) : la sortie standard,
+        # tamponnée, passait après elle et « tail -n 1 » montrait la liste.
+        sys.stdout.flush()
         print(str(error), file=sys.stderr); sys.exit(1)
