@@ -1727,9 +1727,10 @@ def _rgba(color, alpha=255):
     return (r << 24) | (g << 16) | (b << 8) | alpha
 
 
-def desktop_preview(path, dark, accent, width=240, height=135):
+def desktop_preview(path, dark, accent, width=240, height=135, align="center"):
     """Aperçu du bureau (#898) : le fond choisi, une fenêtre et la barre des
-    tâches aux couleurs du mode et de l'accentuation."""
+    tâches aux couleurs du mode et de l'accentuation, ses icônes au centre ou
+    à gauche comme la vraie barre (#1276)."""
     base = pixbuf_file(path, width * 2, height * 2) if path else None
     if base is not None:
         base = base.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR)
@@ -1743,8 +1744,9 @@ def desktop_preview(path, dark, accent, width=240, height=135):
     window.new_subpixbuf(10, 18, width // 5, 6).fill(_rgba(accent))
     taskbar = base.new_subpixbuf(0, height - 14, width, 14)
     taskbar.fill(_rgba(title))
+    first = 6 if align == "left" else width // 2 - 30
     for n in range(4):
-        icon = base.new_subpixbuf(width // 2 - 30 + n * 16, height - 11, 9, 8)
+        icon = base.new_subpixbuf(first + n * 16, height - 11, 9, 8)
         icon.fill(_rgba(accent if n == 0 else mix(title, "#888888", 0.6)))
     return base
 
@@ -2558,7 +2560,8 @@ class ExtraPages:
         preview = Gtk.Box(spacing=20)
         preview.get_style_context().add_class("card")
         preview.get_style_context().add_class("hero")
-        preview.pack_start(Gtk.Image.new_from_pixbuf(desktop_preview(current if Path(current).is_file() else None, dark, accent)),
+        preview.pack_start(Gtk.Image.new_from_pixbuf(desktop_preview(current if Path(current).is_file() else None, dark, accent,
+                                                                     align=self.status.get("align") or "center")),
                            False, False, 0)
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
         heading = Gtk.Label(label=_t(named[current]) if current in named else (Path(current).name if current else _t("Couleur unie")),
