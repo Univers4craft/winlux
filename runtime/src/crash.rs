@@ -75,6 +75,11 @@ fn is_stack_overflow(addr: usize, rsp: usize) -> bool {
 
 /// Lit un mot mémoire sans risquer une nouvelle faute : `write` sur un tube
 /// renvoie EFAULT pour une adresse non lisible. Async-signal-safe.
+///
+/// Le tube ne sert qu'à vérifier que l'adresse est lisible ; le mot est lu
+/// en mémoire. Plusieurs fils peuvent sonder en même temps (un test, le
+/// gestionnaire de faute d'un autre fil) : leurs octets se mélangent dans le
+/// tube, et rendre ce qu'on y relit donnait parfois le mot d'un autre (#1481).
 unsafe fn safe_read(addr: usize) -> Option<usize> {
     if PROBE[0] < 0 || addr == 0 || !addr.is_multiple_of(std::mem::size_of::<usize>()) {
         return None;
@@ -83,9 +88,11 @@ unsafe fn safe_read(addr: usize) -> Option<usize> {
     if n != 8 {
         return None;
     }
-    let mut out = 0usize;
-    let r = libc::read(PROBE[0], (&mut out as *mut usize).cast(), 8);
-    (r == 8).then_some(out)
+    // Vide le tube de 8 octets, les nôtres ou ceux d'un autre fil : chaque
+    // sondage écrit 8 octets avant d'en lire 8, le tube ne se remplit pas.
+    let mut drained = 0usize;
+    let _ = libc::read(PROBE[0], (&mut drained as *mut usize).cast(), 8);
+    Some(std::ptr::read_volatile(addr as *const usize))
 }
 
 extern "C" {
@@ -1176,8 +1183,11 @@ pub fn install() {
     crate::dlls::seh_hw::init();
     crate::journal::prepare_signal_paths();
     unsafe {
+        // Un seul tube pour tout le processus : `install` est rappelé par
+        // chaque `call_dll_export`, et changer de tube pendant qu'un autre fil
+        // sonde lui faisait perdre sa lecture (#1481).
         let mut fds = [-1i32; 2];
-        if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) == 0 {
+        if PROBE[0] < 0 && libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) == 0 {
             PROBE = fds;
         }
         // Erreur interne du runtime (panique Rust) : même chemin de signalement.
@@ -1503,6 +1513,26 @@ mod tests {
             // Hors image x86 : la marche 64 bits reste celle d'avant.
             assert!(!in_x86_module(locate as *const () as usize));
         }
+    }
+
+    #[test]
+    fn sondage_simultane_rend_le_mot_de_chaque_fil_1481() {
+        let _probe = probe_for_test();
+        // Deux fils sondent sans verrou, comme un gestionnaire de faute
+        // d'un autre fil : chacun doit relire son propre mot.
+        let fils: Vec<_> = (1..=4u64)
+            .map(|k| {
+                std::thread::spawn(move || {
+                    let mot = Box::new(0x5a5a_0000_0000_0000u64 | k);
+                    let at = &*mot as *const u64 as usize;
+                    (0..20_000)
+                        .filter(|_| unsafe { safe_read(at) } != Some(*mot as usize))
+                        .count()
+                })
+            })
+            .collect();
+        let faux: usize = fils.into_iter().map(|f| f.join().unwrap()).sum();
+        assert_eq!(faux, 0, "lectures rendues avec le mot d'un autre fil");
     }
 
     #[test]
