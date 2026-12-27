@@ -88,6 +88,12 @@ _TR = {
     "Tous les pilotes recommandés sont installés.": ("All recommended drivers are installed.", "Todos los controladores recomendados están instalados.", "Alle empfohlenen Treiber sind installiert."),
     "Installer automatiquement les pilotes recommandés": ("Install recommended drivers automatically", "Instalar automáticamente los controladores recomendados", "Empfohlene Treiber automatisch installieren"),
     "Au premier démarrage et après une mise à jour du noyau.": ("At first startup and after a kernel update.", "En el primer inicio y después de una actualización del núcleo.", "Beim ersten Start und nach einem Kernel-Update."),
+    "Mémoire": ("Memory", "Memoria", "Arbeitsspeicher"),
+    "Compression de la mémoire (zram)": ("Memory compression (zram)", "Compresión de memoria (zram)", "Speicherkomprimierung (zram)"),
+    "Garde les applications ouvertes quand la mémoire manque, au prix d’un peu de processeur. Automatique : activée sous 3 Go de mémoire.": ("Keeps apps open when memory runs short, at the cost of some processor time. Automatic: on below 3 GB of memory.", "Mantiene las aplicaciones abiertas cuando falta memoria, a cambio de algo de procesador. Automático: activada por debajo de 3 GB de memoria.", "Hält Apps offen, wenn der Speicher knapp wird, und kostet etwas Prozessorzeit. Automatisch: unter 3 GB Arbeitsspeicher aktiv."),
+    "Active en ce moment.": ("On now.", "Activa ahora.", "Gerade aktiv."),
+    "Inactive en ce moment.": ("Off now.", "Inactiva ahora.", "Gerade inaktiv."),
+    "Revenir au réglage automatique": ("Back to the automatic setting", "Volver al ajuste automático", "Zur automatischen Einstellung zurück"),
     "Pilotes complets du noyau": ("Complete kernel drivers", "Controladores completos del núcleo", "Vollständige Kernel-Treiber"),
     "Tous les pilotes Ubuntu pour ce noyau (environ 160 Mo) : cartes Wi-Fi, son, capteurs et appareils peu courants.": ("Every Ubuntu driver for this kernel (about 160 MB): Wi-Fi cards, sound, sensors and less common devices.", "Todos los controladores de Ubuntu para este núcleo (unos 160 MB): tarjetas Wi-Fi, sonido, sensores y dispositivos poco comunes.", "Alle Ubuntu-Treiber für diesen Kernel (etwa 160 MB): WLAN-Karten, Sound, Sensoren und seltenere Geräte."),
     "Pilote NVIDIA {version}": ("NVIDIA driver {version}", "Controlador NVIDIA {version}", "NVIDIA-Treiber {version}"),
@@ -237,6 +243,30 @@ def tool():
 
 def available():
     return tool() is not None
+
+
+def memory_status():
+    """État de la compression de la mémoire (winlux-memory status, #242)."""
+    found = shutil.which("winlux-memory") or str(Path(__file__).resolve().with_name("winlux-memory.sh"))
+    try:
+        text = subprocess.run(["/bin/sh", found, "status"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+
+def memory_section(w):
+    m = memory_status()
+    if not m:
+        return
+    w.section(_t("Mémoire"))
+    box = w.card()
+    state = _t("Active en ce moment.") if m.get("zram_active") == "1" else _t("Inactive en ce moment.")
+    w.switch(box, _t("Compression de la mémoire (zram)"), m.get("zram_wanted") == "1",
+             lambda on: w.execute("memory-zram-on" if on else "memory-zram-off"),
+             _t("Garde les applications ouvertes quand la mémoire manque, au prix d’un peu de processeur. Automatique : activée sous 3 Go de mémoire.") + " " + state)
+    if m.get("zram_setting") in ("on", "off"):
+        w.actions(box, [(_t("Revenir au réglage automatique"), lambda: w.execute("memory-zram-auto"), True)])
 
 
 def report():
@@ -1048,6 +1078,7 @@ def page(w):
         w.switch(box, _t("Installer automatiquement les pilotes recommandés"), r.get("drivers_auto", "1") != "0",
                  lambda on: w.execute("drivers-auto-on" if on else "drivers-auto-off"),
                  _t("Au premier démarrage et après une mise à jour du noyau."))
+    memory_section(w)
     rows = devices(r)
     if rows:
         w.section(_t("Appareils"))
