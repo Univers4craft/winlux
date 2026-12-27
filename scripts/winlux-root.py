@@ -119,6 +119,7 @@ CONTROL_POLICY = (
     # root, elle lisait le fichier qu'un compte standard désignait et
     # travaillait dans le dossier de root (#239).
     (r"phone-firewall-(on|off)", "user"),
+    (r"nearby-firewall-(on|off)", "user"),
     # Type de réseau (#1103) : passer en Public ne fait que fermer ; Privé
     # ouvre partage et découverte, donc un administrateur confirme.
     (r"firewall-profile-public", "user"),

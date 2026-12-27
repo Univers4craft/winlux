@@ -1590,8 +1590,29 @@ unsafe fn open_with(path: &[u8]) {
 /// chemins sélectionnés (le runtime les traduit en chemins Linux).
 static mut BULK_LINE: [u16; 32768] = [0; 32768];
 unsafe fn bulk_rename(p: &Pane) {
+    if !run_on_selection(p, b"winlux-rename", b"") {
+        notify(tr4(&[b"Impossible d'ouvrir le renommage.", b"Could not open the rename tool.", b"No se pudo abrir la herramienta de cambio de nombre.", b"Das Umbenennen konnte nicht ge\xF6ffnet werden."]));
+    }
+}
+
+/// « Envoyer à un PC à proximité… » (#1328) : la fenêtre d'envoi reçoit les
+/// éléments sélectionnés.
+unsafe fn send_nearby(p: &Pane) {
+    if !run_on_selection(p, b"winlux-nearby", b"send ") {
+        notify(tr4(&[b"Impossible d'ouvrir le partage de proximit\xE9.", b"Could not open nearby sharing.", b"No se pudo abrir el uso compartido en proximidad.", b"Die nahe Freigabe konnte nicht ge\xF6ffnet werden."]));
+    }
+}
+
+/// Lance `program` avec `prefix` puis les éléments sélectionnés entre
+/// guillemets ; faux si rien n'est sélectionné ou si le lancement échoue.
+unsafe fn run_on_selection(p: &Pane, program_name: &[u8], prefix: &[u8]) -> bool {
     let line = &mut *core::ptr::addr_of_mut!(BULK_LINE);
     let mut n = 0;
+    for &c in prefix {
+        line[n] = c as u16;
+        n += 1;
+    }
+    let start = n;
     for v in 0..p.nview {
         let i = p.view[v] as usize;
         if !is_sel(p, i) {
@@ -1602,7 +1623,7 @@ unsafe fn bulk_rename(p: &Pane) {
         if len == 0 || n + len + 4 >= line.len() {
             continue;
         }
-        if n > 0 {
+        if n > start {
             line[n] = b' ' as u16;
             n += 1;
         }
@@ -1615,12 +1636,12 @@ unsafe fn bulk_rename(p: &Pane) {
         line[n] = b'"' as u16;
         n += 1;
     }
-    if n == 0 {
-        return;
+    if n == start {
+        return false;
     }
     line[n] = 0;
     let mut wprogram = [0u16; PATH_LEN + NAME_LEN + 2];
-    let program = wstr(&mut wprogram, b"winlux-rename");
+    let program = wstr(&mut wprogram, program_name);
     let wopen: [u16; 5] = [b'o' as u16, b'p' as u16, b'e' as u16, b'n' as u16, 0];
     let r = ShellExecuteW(
         core::ptr::null_mut(),
@@ -1630,9 +1651,7 @@ unsafe fn bulk_rename(p: &Pane) {
         core::ptr::null(),
         1,
     );
-    if (r as isize) <= 32 {
-        notify(tr4(&[b"Impossible d'ouvrir le renommage.", b"Could not open the rename tool.", b"No se pudo abrir la herramienta de cambio de nombre.", b"Das Umbenennen konnte nicht ge\xF6ffnet werden."]));
-    }
+    (r as isize) > 32
 }
 
 /// Ouvre un fichier audio/vidéo dans le lecteur multimédia de Winlux.
@@ -3550,6 +3569,7 @@ enum Item {
     Restore,
     EmptyTrash,
     BulkRename,
+    SendNearby,
 }
 
 fn item_label(i: Item) -> &'static [u8] {
@@ -3654,6 +3674,12 @@ fn item_label(i: Item) -> &'static [u8] {
             b"Cambiar el nombre de varios archivos...",
             b"Mehrere Dateien umbenennen...",
         ]),
+        Item::SendNearby => t4([
+            b"Envoyer \xE0 un PC \xE0 proximit\xE9...",
+            b"Send to a nearby PC...",
+            b"Enviar a un PC cercano...",
+            b"An einen PC in der N\xE4he senden...",
+        ]),
         Item::Share => t4([
             b"Partager ce dossier...",
             b"Share this folder...",
@@ -3744,6 +3770,7 @@ unsafe fn menu_items(out: &mut [Item; MENU_MAX]) -> usize {
             Item::Sep,
             Item::CopyPath,
             Item::Share,
+            Item::SendNearby,
             Item::Sep,
             Item::CompressZip,
             Item::Compress7z,
@@ -3831,6 +3858,13 @@ unsafe fn menu_items(out: &mut [Item; MENU_MAX]) -> usize {
             }
             // Fichier seulement : programmes Linux et Windows qui savent l'ouvrir.
             Item::OpenWith => !in_pc && first_sel(p).is_some_and(|i| !p.entries[i].dir),
+            // Fichiers et dossiers d'un vrai dossier, outil de partage de proximité installé (#1328).
+            Item::SendNearby => {
+                sel_count(p) >= 1
+                    && !in_pc
+                    && !p.loc.is(TRASH)
+                    && GetFileAttributesA(c"Z:\\usr\\bin\\winlux-nearby".as_ptr()) != u32::MAX
+            }
             // Dossier seulement, et seulement si le partage existe (Samba).
             Item::Share => {
                 !in_pc
@@ -3989,7 +4023,7 @@ unsafe fn draw_menu(g: &mut Gfx, geo: &Geo, f: &Frame) {
             }
             Item::Mount => Some(Glyph::DiskImage),
             Item::Eject => Some(Glyph::Eject),
-            Item::ConnectNet | Item::Share => Some(Glyph::NetDrive),
+            Item::ConnectNet | Item::Share | Item::SendNearby => Some(Glyph::NetDrive),
             _ => None,
         };
         if let Some(gl) = gl {
@@ -5412,6 +5446,7 @@ unsafe fn run_item(it: Item, geo: &Geo) {
         }
         Item::Delete => delete_selection(),
         Item::BulkRename => bulk_rename(p),
+        Item::SendNearby => send_nearby(p),
         Item::Restore => restore_selection(),
         Item::EmptyTrash => copy::ask_empty_trash(),
         Item::Refresh => reload(p),
