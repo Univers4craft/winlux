@@ -277,6 +277,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] Start menu: the tooltip of a recent file names its folder like the search does, never the raw AppData path (#1473).
+- [x] Screen capture: Windows + Print Screen saves the whole screen and Alt + Print Screen the active window (winlux-snip window, #1474).
 - [x] Browsers: Edge installs on a 3 GB live session. `dpkg-deb -x` decoded its single 256 MiB-dictionary xz block with liblzma's multi-threaded decoder (1.17 GB peak) and was killed; winlux-browsers now extracts the data member with a single-threaded decoder (285 MB peak, same tree), and hard-links the verified package instead of copying it (#1469).
 - [x] Seat: devices held from a thread's own fd table, or by a process whose main thread exited, are found and their program stopped (#1453).
 - [x] Start menu: « Reprendre où vous en étiez » also lists the files last modified in the personal folders, as the Explorer does, since Winlux's own programs don't write recently-used.xbel (#1467).

@@ -7,7 +7,8 @@ tout de suite. Dans les deux cas l'image est copiée dans le presse-papiers,
 enregistrée dans Images › Captures d'écran, et une notification le dit.
 
     winlux-snip              encadrer une zone (Windows + Maj + S)
-    winlux-snip full         tout l'écran (Impr. écran)
+    winlux-snip full         tout l'écran (Impr. écran, Windows + Impr. écran)
+    winlux-snip window       la fenêtre active (Alt + Impr. écran, #1474)
     winlux-snip folder       dossier où vont les captures (tests)
     winlux-snip name         nom du prochain fichier (tests)
 
@@ -103,6 +104,29 @@ def screenshot():
     Gdk, _, _ = _gtk()
     root = Gdk.get_default_root_window()
     return Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
+
+
+def active_window_box():
+    """Cadre de la fenêtre active (bordures comprises), en pixels de l'écran,
+    ou None s'il n'y en a pas (#1474)."""
+    Gdk, _, _ = _gtk()
+    screen = Gdk.Screen.get_default()
+    window = screen.get_active_window() if screen is not None else None
+    if window is None:
+        return None
+    frame = window.get_frame_extents()
+    return frame.x, frame.y, frame.width, frame.height
+
+
+def crop(shot, box):
+    """Partie de la capture couverte par box, bornée à l'écran ; None si
+    rien n'en reste."""
+    x, y, width, height = box
+    left, top = max(0, x), max(0, y)
+    right, bottom = min(shot.get_width(), x + width), min(shot.get_height(), y + height)
+    if right <= left or bottom <= top:
+        return None
+    return shot.new_subpixbuf(left, top, right - left, bottom - top)
 
 
 def select_region(shot):
@@ -254,14 +278,19 @@ def main(argv):
     if command == "name":
         print(file_name())
         return 0
-    if command not in ("region", "full"):
+    if command not in ("region", "full", "window"):
         print(__doc__, file=sys.stderr)
         return 2
     shot = screenshot()
     if shot is None:
         notify(_t("Capture impossible"), "")
         return 1
-    image = shot if command == "full" else select_region(shot)
+    if command == "window":
+        # Pas de fenêtre active (bureau seul) : tout l'écran.
+        box = active_window_box()
+        image = (crop(shot, box) if box else None) or shot
+    else:
+        image = shot if command == "full" else select_region(shot)
     if image is None:
         return 0
     try:
