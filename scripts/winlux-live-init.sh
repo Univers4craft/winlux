@@ -186,7 +186,10 @@ else
     "$B" mkdir -p /cow/upper /cow/work
     "$B" mount -t overlay overlay -o lowerdir=/lower,upperdir=/cow/upper,workdir=/cow/work /newroot || fail 'cannot create live overlay'
     "$B" mkdir -p /newroot/run
-    "$B" mount -t tmpfs -o mode=0755 tmpfs /newroot/run
+    # Quota par compte sur /run (#1351) : un compte standard ne peut plus le
+    # remplir seul ; noyau sans quota tmpfs : montage sans limite.
+    "$B" mount -t tmpfs -o mode=0755,usrquota,usrquota_block_hardlimit=64m,usrquota_inode_hardlimit=200000 tmpfs /newroot/run 2>/dev/null ||
+        "$B" mount -t tmpfs -o mode=0755 tmpfs /newroot/run
     "$B" mkdir -p /newroot/run/winlux/live/media /newroot/run/winlux/live/lower /newroot/run/winlux/live/cow
     "$B" chmod 700 /newroot/run/winlux
     "$B" mount --move /media /newroot/run/winlux/live/media
