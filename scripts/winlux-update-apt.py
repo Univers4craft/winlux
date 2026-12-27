@@ -1020,6 +1020,11 @@ def stage_kernel_in_place(kernel, files, version, sets=None):
     keep = {os.uname().release, values.get("wlx_stable_release", ""), values.get("wlx_prev_release", "")}
     keep = {release for release in keep if release and (MODULES / release).is_dir() and not (MODULES / release).is_symlink()}
     release = kernel["kernel_release"]
+    # /boot/vmlinuz est le jeu d'origine (entrée « noyau précédent » une fois
+    # le nouveau promu) : le paquet winlux-kernel l'écrase sur place, il est
+    # remis tel quel. winlux-ab, lui, installe le paquet dans B et jette B/boot.
+    boot_kernel = sets.kernel("")
+    original = boot_kernel.read_bytes() if boot_kernel.is_file() else None
     saved = Path(tempfile.mkdtemp(prefix=".winlux-keep-", dir=MODULES))
     try:
         for name in sorted(keep):
@@ -1034,6 +1039,8 @@ def stage_kernel_in_place(kernel, files, version, sets=None):
             for name in sorted(keep):
                 if not (MODULES / name).exists():
                     os.replace(saved / name, MODULES / name)
+            if original is not None and (not boot_kernel.is_file() or boot_kernel.read_bytes() != original):
+                sets.durable_replace(boot_kernel, original)
     finally:
         shutil.rmtree(saved, ignore_errors=True)
     if KERNEL_RESULT: return KERNEL_RESULT
@@ -1073,11 +1080,22 @@ def kernel_catch_up():
         data = manifest(read(STATE / "available-manifest"))
     except ValueError:
         return
-    if not kernel_pending(data) or busy(): return
+    if not kernel_pending(data) or busy() or paused_until(): return
     print("Noyau de " + data["version"] + " pas encore posé : installation en arrière-plan")
-    log = open(RUN / "kernel-catch-up.log", "ab") if RUN.is_dir() else subprocess.DEVNULL
-    subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), "--apply"], stdin=subprocess.DEVNULL,
-                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    # Journal dans /var/lib/winlux (root seul), jamais dans /run/winlux, collant
+    # et ouvert à tous : pas de lien posé d'avance suivi en root.
+    try:
+        log = os.open(STATE / "kernel-catch-up.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o640)
+    except OSError:
+        log = subprocess.DEVNULL
+    # --apply-kernel : seulement ce noyau ; une version plus récente publiée
+    # entre-temps n'est jamais installée par ce chemin (pause, heures
+    # d'activité et version écartée restent au chemin normal).
+    try:
+        subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), "--apply-kernel"], stdin=subprocess.DEVNULL,
+                         stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    finally:
+        if isinstance(log, int) and log >= 0: os.close(log)
 
 def cache_copy(source, destination):
     with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".package-", delete=False) as handle:
@@ -1108,6 +1126,8 @@ def main():
         if paused_until(): return 0
         if in_active_hours(): return 0
         args = ["--apply"]
+    kernel_only = args == ["--apply-kernel"]
+    if kernel_only: args = ["--apply"]
     allowed = [["--check"], ["--apply"], ["--rollback"], ["--boot"], ["--auto", "enable"], ["--auto", "disable"],
                ["--confirm-boot"], ["--boot-failed"], ["--resume"]]
     if len(args) == 2 and args[0] == "--pause" and args[1].isdigit() and int(args[1]) in PAUSE_WEEKS:
@@ -1241,6 +1261,10 @@ def main():
                             phase("ready", 100, "Noyau Winlux posé ; redémarrage conseillé")
                         else:
                             phase("idle", 100, "Recherche terminée")
+                        return 0
+                    if kernel_only:
+                        print("Pas de noyau à poser pour la version installée")
+                        phase("idle", 100, "Recherche terminée")
                         return 0
                     if args == ["--check"] or not newer(data["version"]):
                         phase("idle", 100, "Recherche terminée")

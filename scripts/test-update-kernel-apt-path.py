@@ -29,7 +29,9 @@ class Sets:
     """winlux-kernel-sets simulé : note ce qu'on lui demande."""
     def __init__(self, root, values):
         self.ENV = root / "grubenv"; self.ENV.write_text("x"); self.values = dict(values)
-        self.staged = None; self.cleared = False; self.booted = ""
+        self.staged = None; self.cleared = False; self.booted = ""; self.boot = root / "boot"
+    def kernel(self, suffix=""): return self.boot / f"vmlinuz{suffix}"
+    def durable_replace(self, path, data): Path(path).write_bytes(data)
     def read_env(self): return dict(self.values)
     def stage(self, vmlinuz, initramfs, version, release):
         self.staged = (Path(vmlinuz).read_text(), version, release)
@@ -49,9 +51,12 @@ with tempfile.TemporaryDirectory() as temporary:
     g["phase"] = lambda *a: None
     g["public_write"] = lambda path, text: Path(path).write_text(text)
 
+    (root / "boot").mkdir(); (root / "boot/vmlinuz").write_text("noyau ubuntu")
     def install_like_dpkg(package):
-        # dpkg remplace winlux-kernel : l'ancien arbre part, le nouveau arrive.
+        # dpkg remplace winlux-kernel : l'ancien arbre part, le nouveau arrive,
+        # et le paquet écrit son noyau dans /boot/vmlinuz.
         subprocess.run(["rm", "-rf", str(stable)], check=True)
+        (root / "boot/vmlinuz").write_text("noyau winlux")
         new = modules / "6.18.70-winlux"; new.mkdir()
         (new / "vmlinuz").write_text("noyau winlux")
     g["install_kernel_package"] = install_like_dpkg
@@ -63,6 +68,8 @@ with tempfile.TemporaryDirectory() as temporary:
     check((stable / "kernel/virtio.ko.zst").read_text() == "module stable",
           "modules du noyau stable remis après le remplacement du paquet (repli de GRUB)")
     check(sets.staged == ("noyau winlux", "v0.2.23", "6.18.70-winlux"), "vmlinuz du paquet passé à winlux-kernel-sets")
+    check((root / "boot/vmlinuz").read_text() == "noyau ubuntu",
+          "/boot/vmlinuz d'origine remis : l'entrée « noyau précédent » garde l'ancien noyau")
     check(g["KERNEL_STAGED"].read_text() == g["kernel_marker"](KERNEL), "noyau noté : pas retéléchargé")
     check(not any(p.name.startswith(".winlux-keep-") for p in modules.iterdir()), "copie de garde retirée")
 
@@ -109,5 +116,23 @@ with tempfile.TemporaryDirectory() as temporary:
     trial = Sets(root, {"wlx_try_set": "-v0.2.23"}); trial.booted = "-v0.2.23"
     g["kernel_sets"] = lambda: trial
     check(g["session_failed"]() is True and trial.cleared and restarted, "bureau en échec sur le noyau à l'essai : noyau écarté, redémarrage")
+
+    # Rattrapage : mode --apply-kernel (jamais --apply), journal hors de /run/winlux.
+    started = []
+    g["STATE"] = state
+    g["read"] = lambda path: ("format=3" if str(path).endswith("available-manifest") else "")
+    g["manifest"] = lambda text: data
+    g["kernel_pending"] = lambda d: KERNEL
+    g["busy"] = lambda: False
+    g["paused_until"] = lambda: 0
+    class Popen:
+        def __init__(self, command, **options): started.append((command, options))
+    g["subprocess"] = type("S", (), {"Popen": Popen, "DEVNULL": subprocess.DEVNULL, "STDOUT": subprocess.STDOUT})
+    g["kernel_catch_up"]()
+    check(started and started[0][0][-1] == "--apply-kernel", "rattrapage lancé en --apply-kernel, pas --apply")
+    check((state / "kernel-catch-up.log").is_file(), "journal du rattrapage dans le dossier d'état root")
+    started.clear(); g["paused_until"] = lambda: 1
+    g["kernel_catch_up"]()
+    check(not started, "mises à jour en pause : pas de rattrapage")
 
 raise SystemExit(1 if failures else 0)
