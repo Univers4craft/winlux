@@ -4,7 +4,8 @@
 Windows + Maj + T fige l'écran : on encadre une zone à la souris, son texte
 est copié dans le presse-papiers et montré dans une petite fenêtre où il peut
 être retouché. « Copier le texte » de la visionneuse d'images, du clic droit
-sur une image (Thunar) et de l'outil Capture appellent la même commande.
+sur une image (Thunar) et de l'outil Capture du bureau PE appellent la même
+commande. Les captures de la session native : winlux-snip (#765).
 
 Le moteur (Tesseract, paquet Ubuntu) et ses données en français, anglais,
 espagnol et allemand se téléchargent à la première utilisation, par le Store
