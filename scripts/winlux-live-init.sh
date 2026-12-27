@@ -70,12 +70,20 @@ if test -n "$luks_device"; then
     test -c /dev/tty1 && tty=/dev/tty1
     unlocked=0
     for attempt in 1 2 3 4 5; do
-        echo 'Winlux : saisissez la phrase secrète du disque chiffré' >"$tty"
-        if /bin/cryptsetup open --type luks --tries 1 "$device" winlux_crypt <"$tty" >"$tty" 2>&1; then
+        # Our own prompt only: cryptsetup's English "Enter passphrase for
+        # /dev/…" no longer shows (#1258). The phrase goes through a pipe.
+        printf 'Winlux : saisissez la phrase secrète du disque chiffré : ' >"$tty"
+        "$B" stty -echo <"$tty" 2>/dev/null
+        IFS= read -r phrase <"$tty"
+        "$B" stty echo <"$tty" 2>/dev/null
+        echo >"$tty"
+        if printf '%s' "$phrase" | /bin/cryptsetup open --type luks --key-file=- "$device" winlux_crypt >"$tty" 2>/dev/null; then
             unlocked=1
             break
         fi
+        echo 'Phrase secrète incorrecte, réessayez.' >"$tty"
     done
+    phrase=
     test "$unlocked" = 1 || fail 'déverrouillage du disque chiffré impossible'
 fi
 if test -n "$root_device"; then
