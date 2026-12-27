@@ -278,7 +278,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
-- [x] Crash report: `safe_read` reads the word from memory and only uses the probe pipe to check the address, so threads probing at the same time no longer swap words; `crash::install()` keeps the existing pipe (#1481).
+- [x] Crash report: `safe_read` copies the word with `process_vm_readv` on its own process (a pipe opened for that call only if the kernel refuses), so threads probing at the same time no longer swap words; the shared probe pipe is gone (#1481).
 - [x] Update: the Winlux kernel arrives with the first update even when the desktop installs with APT in place (new Ubuntu packages needed, every v0.2.22): the kernel package is installed in place, keeping the stable kernel's modules, and staged on trial; a desktop updated by an older client gets its kernel in the next session, validated like an A/B trial (#1478). The kernel is no longer downloaded again at every update (#1479).
 - [x] Install test in VM: `test-install-vm-guest.sh` runs `ldd` with `LC_ALL=C`, so a host with a French locale no longer stops on the localized "not a dynamic executable" message (#1476).
 - [x] Start menu: the tooltip of a recent file names its folder like the search does, never the raw AppData path (#1473).

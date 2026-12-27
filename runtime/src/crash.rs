@@ -26,8 +26,6 @@ pub fn set_exe_name(name: &str) {
 const CRASH_PATH_CAP: usize = 1024;
 static mut CRASH_EXE_PATH: [u8; CRASH_PATH_CAP] = [0; CRASH_PATH_CAP];
 static mut CRASH_EXE_PATH_LEN: usize = 0;
-/// Tube servant à tester la lisibilité d'une adresse sans faute.
-static mut PROBE: [i32; 2] = [-1, -1];
 const MAX_FRAMES: usize = 48;
 
 /// Chemin Linux complet du programme, recopié dans le dump (masqué ensuite
@@ -73,26 +71,50 @@ fn is_stack_overflow(addr: usize, rsp: usize) -> bool {
     limit != 0 && addr < limit + page && addr + 64 * page >= limit && rsp < limit + 64 * page
 }
 
-/// Lit un mot mémoire sans risquer une nouvelle faute : `write` sur un tube
-/// renvoie EFAULT pour une adresse non lisible. Async-signal-safe.
+/// Lit un mot mémoire sans risquer une nouvelle faute. Async-signal-safe.
 ///
-/// Le tube ne sert qu'à vérifier que l'adresse est lisible ; le mot est lu
-/// en mémoire. Plusieurs fils peuvent sonder en même temps (un test, le
-/// gestionnaire de faute d'un autre fil) : leurs octets se mélangent dans le
-/// tube, et rendre ce qu'on y relit donnait parfois le mot d'un autre (#1481).
+/// Le noyau fait la copie (`process_vm_readv` sur soi-même) : une adresse
+/// non lisible donne EFAULT, et le mot n'est jamais lu en espace
+/// utilisateur, même si un autre fil libère la page entre-temps. Si
+/// l'appel est refusé (filtre seccomp), un tube propre à cet appel fait la
+/// même copie. L'ancien tube commun mélangeait les mots de deux fils qui
+/// sondaient en même temps (#1481).
 unsafe fn safe_read(addr: usize) -> Option<usize> {
-    if PROBE[0] < 0 || addr == 0 || !addr.is_multiple_of(std::mem::size_of::<usize>()) {
+    if addr == 0 || !addr.is_multiple_of(std::mem::size_of::<usize>()) {
         return None;
     }
-    let n = libc::write(PROBE[1], addr as *const libc::c_void, 8);
-    if n != 8 {
+    let mut out = 0usize;
+    let local = libc::iovec {
+        iov_base: (&mut out as *mut usize).cast(),
+        iov_len: 8,
+    };
+    let remote = libc::iovec {
+        iov_base: addr as *mut libc::c_void,
+        iov_len: 8,
+    };
+    let n = libc::process_vm_readv(libc::getpid(), &local, 1, &remote, 1, 0);
+    if n == 8 {
+        return Some(out);
+    }
+    if n >= 0 || *libc::__errno_location() == libc::EFAULT {
         return None;
     }
-    // Vide le tube de 8 octets, les nôtres ou ceux d'un autre fil : chaque
-    // sondage écrit 8 octets avant d'en lire 8, le tube ne se remplit pas.
-    let mut drained = 0usize;
-    let _ = libc::read(PROBE[0], (&mut drained as *mut usize).cast(), 8);
-    Some(std::ptr::read_volatile(addr as *const usize))
+    safe_read_by_pipe(addr)
+}
+
+/// Copie par un tube ouvert pour ce seul appel : `write` renvoie EFAULT
+/// pour une adresse non lisible.
+unsafe fn safe_read_by_pipe(addr: usize) -> Option<usize> {
+    let mut fds = [-1i32; 2];
+    if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) != 0 {
+        return None;
+    }
+    let mut out = 0usize;
+    let ok = libc::write(fds[1], addr as *const libc::c_void, 8) == 8
+        && libc::read(fds[0], (&mut out as *mut usize).cast(), 8) == 8;
+    libc::close(fds[0]);
+    libc::close(fds[1]);
+    ok.then_some(out)
 }
 
 extern "C" {
@@ -1183,13 +1205,6 @@ pub fn install() {
     crate::dlls::seh_hw::init();
     crate::journal::prepare_signal_paths();
     unsafe {
-        // Un seul tube pour tout le processus : `install` est rappelé par
-        // chaque `call_dll_export`, et changer de tube pendant qu'un autre fil
-        // sonde lui faisait perdre sa lecture (#1481).
-        let mut fds = [-1i32; 2];
-        if PROBE[0] < 0 && libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) == 0 {
-            PROBE = fds;
-        }
         // Erreur interne du runtime (panique Rust) : même chemin de signalement.
         std::panic::set_hook(Box::new(|info| {
             let mut detail = format!("{info}");
@@ -1454,24 +1469,11 @@ mod tests {
     /// puis une page lisible portant une adresse de retour dans notre code.
     /// Aucun vrai débordement : le résultat ne dépend ni du compilateur ni
     /// de la pile de signal.
-    /// Tube de sondage commun aux tests, ouvert une seule fois et tenu par
-    /// un seul test à la fois : deux tests en parallèle remplaçaient PROBE
-    /// ou lisaient le mot l'un de l'autre (#1264).
+    /// Un seul test de sondage à la fois (#1264). Le sondage n'a plus
+    /// d'état commun (#1481) ; le verrou garde les pages préparées des tests.
     fn probe_for_test() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        static OPEN: std::sync::Once = std::sync::Once::new();
-        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        OPEN.call_once(|| unsafe {
-            if PROBE[0] < 0 {
-                let mut fds = [-1i32; 2];
-                assert_eq!(
-                    libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK),
-                    0
-                );
-                PROBE = fds;
-            }
-        });
-        guard
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     #[test]
@@ -1533,6 +1535,29 @@ mod tests {
             .collect();
         let faux: usize = fils.into_iter().map(|f| f.join().unwrap()).sum();
         assert_eq!(faux, 0, "lectures rendues avec le mot d'un autre fil");
+    }
+
+    #[test]
+    fn copie_par_tube_quand_le_noyau_refuse_1481() {
+        unsafe {
+            let page = 4096;
+            let base = libc::mmap(
+                std::ptr::null_mut(),
+                2 * page,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            ) as usize;
+            assert_ne!(base, libc::MAP_FAILED as usize);
+            *(base as *mut usize) = 0x1481_0000_beef;
+            libc::mprotect((base + page) as *mut _, page, libc::PROT_NONE);
+            assert_eq!(safe_read_by_pipe(base), Some(0x1481_0000_beef));
+            assert_eq!(safe_read_by_pipe(base + page), None);
+            assert_eq!(safe_read(base), Some(0x1481_0000_beef));
+            assert_eq!(safe_read(base + page), None);
+            libc::munmap(base as *mut _, 2 * page);
+        }
     }
 
     #[test]
