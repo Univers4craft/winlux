@@ -152,7 +152,7 @@ if os.environ.get("DISPLAY") and shutil.which("openbox") and shutil.which("xdoto
     shown = dict(env, PATH=f"{bin_dir}:{guards}:{os.environ.get('PATH', '/usr/bin:/bin')}", HOME=str(tmp / "home"),
                  XDG_RUNTIME_DIR=str(tmp / "runtime"), PULSE_SERVER="unix:/nonexistent", PIPEWIRE_REMOTE="/nonexistent")
     shown.pop("WINLUX_VOLUME_NO_OSD")
-    wm = subprocess.Popen(["openbox", "--config-file", str(ROOT / "integration/native/config/openbox/rc.xml")], env=shown,
+    wm = subprocess.Popen(["openbox", "--sm-disable", "--config-file", str(ROOT / "integration/native/config/openbox/rc.xml")], env=shown,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(1.5)

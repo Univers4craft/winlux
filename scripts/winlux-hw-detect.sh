@@ -287,8 +287,12 @@ echo ''
 echo '[battery]'
 
 bat_found=0
-for bat in /sys/class/power_supply/BAT*; do
+for bat in /sys/class/power_supply/*; do
     test -d "$bat" || continue
+    # Toute batterie de la machine, quel que soit son nom (BAT0, CMB0,
+    # axp288_fuel_gauge…), mais pas celle d'une souris ou d'une manette (scope Device).
+    test "$(cat "$bat/type" 2>/dev/null)" = Battery || continue
+    test "$(cat "$bat/scope" 2>/dev/null)" = Device && continue
     bat_found=1
     bat_name=$(basename "$bat")
     status=$(read_sys "$bat/status")
