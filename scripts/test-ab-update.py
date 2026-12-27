@@ -78,6 +78,13 @@ with tempfile.TemporaryDirectory() as temp:
     ok(full.returncode == 1 and "Espace insuffisant" in full.stderr and not (root / ".winlux-ab/b").exists(),
        f"espace insuffisant : refus clair, rien n'est écrit ({full.stderr.strip()[:120]})")
 
+    # #1260 : jamais une version plus ancienne, ni la même, par une préparation.
+    for older in ("0.2.9", "0.3.0"):
+        refused = ab(root, "prepare", deb(work, older), "v" + older)
+        ok(refused.returncode == 1 and "pas plus récent" in refused.stderr and not (root / ".winlux-ab/b").exists()
+           and read(root / "usr/share/winlux/version") == "v0.3.0",
+           f"version {older} refusée sans rien écrire ({refused.stderr.strip()[:120]})")
+
     prepared = ab(root, "prepare", deb(work, "0.3.1"), "v0.3.1")
     ok(prepared.returncode == 0, f"mise à jour préparée ({prepared.stderr.strip()[-300:]})")
     slot = root / ".winlux-ab/b"
@@ -136,6 +143,13 @@ ok("prepared = ab_prepare(package" in client and "if not prepared:\n            
    "client : A/B d'abord, APT sur place en repli, pas de second compteur d'essai")
 ok('ab("rollback"' in client and "ab_rolled_back()" in client and 'ab("confirm")' in client,
    "client : retour, échec du bureau et validation passent par winlux-ab")
+# #1283 : avec un compte, la version à l'essai n'est validée que si la session tient une minute.
+init = (project / "scripts/build-live-iso.sh").read_text()
+loop = init[init.index("update_trial=0"):init.index("session_failed\n", init.index("update_trial=0"))]
+ok("state=trial" in loop and "-ge 60" in loop and "--confirm-boot" in loop and "-lt 60" in loop,
+   "init : validation par la session du compte, sortie avant 60 s = échec pendant l'essai")
+ok('if test -z "$desktop_user"; then\n        (\n            /bin/busybox sleep 60' in init,
+   "init : validation par Xorg seulement sans compte")
 # #1265 : le raccourci shell de --boot ne saute jamais un retour A/B pas encore noté.
 wrapper = (project / "scripts/winlux-update.sh").read_text()
 fast = wrapper[wrapper.index("ab_quiet=1"):wrapper.index("exit 0\n    fi")]

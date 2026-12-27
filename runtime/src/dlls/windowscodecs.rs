@@ -2428,6 +2428,8 @@ unsafe extern "win64" fn create_component_info(
 // des composants des types demandés (WICComponentType). PhotoSauce
 // MagicScaler, dont Paint.NET se sert pour mettre ses vignettes à
 // l'échelle, énumère ainsi les formats de pixel ; sans énumérateur,
+// l'enregistrement au format .pdn plantait (#3456). Sont énumérés les
+
 // l'enregistrement au format .pdn plantait (#3456), et Paint.NET 5.2.1
 // plantait dès l'affichage du canevas (Forgejo #119). Sont énumérés les
 // décodeurs et encodeurs intégrés et les formats de pixel ; il n'y a ni

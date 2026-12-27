@@ -135,6 +135,45 @@ pub fn lock_shown_marker(root: &Path, display: &str) -> std::path::PathBuf {
     root.join(format!("run/winlux/lock/shown{suffix}"))
 }
 
+/// UID d'un compte, lu dans `<root>/etc/passwd`.
+fn account_uid(root: &Path, account: &str) -> Option<u32> {
+    let text = fs::read_to_string(root.join("etc/passwd")).ok()?;
+    text.lines().find_map(|line| {
+        let mut fields = line.split(':');
+        (fields.next()? == account).then_some(())?;
+        fields.nth(1)?.parse().ok()
+    })
+}
+
+/// Marqueur `shown` posé par le verrou de cette session : fichier ordinaire
+/// à root ou au compte de la session. `/run/winlux/lock` est partagé : un
+/// autre compte pouvait y créer d'avance le marqueur d'un écran qui n'est
+/// pas le sien, et la mise en veille croyait cet écran déjà verrouillé (#1301).
+pub(crate) fn shown_by(shown: &Path, owner: Option<u32>) -> bool {
+    let Ok(info) = fs::symlink_metadata(shown) else {
+        return false;
+    };
+    // SAFETY: geteuid ne fait que lire l'identité du processus (root en service).
+    let me = unsafe { libc::geteuid() };
+    if !(info.file_type().is_file()
+        && (info.uid() == me || info.uid() == 0 || Some(info.uid()) == owner))
+    {
+        return false;
+    }
+    // Et un verrou vivant derrière : un marqueur resté d'un verrou disparu
+    // ne dispense pas d'en lancer un. Un marqueur vide (anciens verrous,
+    // tests) compte encore.
+    let text = fs::read_to_string(shown).unwrap_or_default();
+    match text.trim().parse::<i32>() {
+        Ok(pid) if pid > 0 => {
+            // SAFETY: kill(pid, 0) ne fait que vérifier l'existence du processus.
+            let r = unsafe { libc::kill(pid, 0) };
+            r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        }
+        _ => text.trim().is_empty(),
+    }
+}
+
 /// Affiche l'écran de verrouillage de chaque session avant la mise en
 /// veille, pour que son bureau ne soit jamais visible au réveil. Attend au
 /// plus trois secondes que chaque écran ait pris le clavier (marqueur
@@ -150,7 +189,8 @@ pub(crate) fn lock_before_sleep(root: &Path) -> Vec<(String, std::io::Error)> {
     let mut waiting = Vec::new();
     for (display, account) in lock_targets_at(root) {
         let shown = lock_shown_marker(root, &display);
-        if shown.is_file() {
+        let owner = account.as_deref().and_then(|a| account_uid(root, a));
+        if shown_by(&shown, owner) {
             continue;
         }
         let mut command = std::process::Command::new(&program);
@@ -172,7 +212,7 @@ pub(crate) fn lock_before_sleep(root: &Path) -> Vec<(String, std::io::Error)> {
                 std::thread::spawn(move || {
                     let _ = child.wait();
                 });
-                waiting.push(shown);
+                waiting.push((shown, owner));
             }
             Err(error) => {
                 eprintln!("winlux-power : écran de verrouillage de {display} non lancé : {error}");
@@ -181,7 +221,7 @@ pub(crate) fn lock_before_sleep(root: &Path) -> Vec<(String, std::io::Error)> {
         }
     }
     for _ in 0..30 {
-        if waiting.iter().all(|shown| shown.is_file()) {
+        if waiting.iter().all(|(shown, owner)| shown_by(shown, *owner)) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));

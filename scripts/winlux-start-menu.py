@@ -109,6 +109,7 @@ _TR = {
     'Applications installées': ('Installed apps', 'Aplicaciones instaladas', 'Installierte Apps'),
     'Contrôle parental': ('Parental controls', 'Control parental', 'Jugendschutz'),
     'Notifications': ('Notifications', 'Notificaciones', 'Benachrichtigungen'),
+    'Stockage': ('Storage', 'Almacenamiento', 'Speicher'),
     'Gérer les applications': ('Manage apps', 'Administrar aplicaciones', 'Apps verwalten'),
     'Réseau': ('Network', 'Red', 'Netzwerk'),
     'Clavier et souris': ('Keyboard & mouse', 'Teclado y mouse', 'Tastatur und Maus'),
@@ -304,6 +305,7 @@ SETTINGS_INDEX = [
     (37, "Appareils mobiles", "appareils mobiles telephone smartphone android mobile devices phone dispositivos moviles telefono movil Mobilgerate Telefon Handy Smartphone"),
     (38, "Sauvegarde", "sauvegarde sauvegarder documents copie de securite disque externe restaurer backup back up external drive restore copia de seguridad disco externo restaurar Sicherung sichern externe Festplatte wiederherstellen"),
     (42, "Contrôle parental", "controle parental famille enfant temps d ecran limite horaires bloquer sites applications parental controls family child screen time limit block control parental familia nino tiempo de pantalla Jugendschutz Familie Kind Bildschirmzeit sperren"),
+    (44, "Stockage", "stockage disque espace libre nettoyage automatique nettoyer fichiers temporaires corbeille telechargements storage disk free space automatic cleanup clean temporary files recycle bin downloads almacenamiento disco espacio libre limpieza automatica papelera descargas Speicher Datentrager Speicherplatz automatische Bereinigung Papierkorb"),
 ]
 SETTINGS = [(_t(label), page) for page, label, _ in SETTINGS_INDEX]
 # Une seule application Paramètres : les panneaux de réglages du bureau XFCE et
@@ -517,6 +519,14 @@ class Start(Gtk.Application):
             return
         if self.window and self.window.get_visible():
             self.hide()
+            return
+        # Langue de l'interface changée depuis le préchargement (Paramètres >
+        # Heure et langue) : le menu resté en mémoire gardait l'ancienne. Il
+        # se relance dans la nouvelle et s'ouvre aussitôt. Après la réponse
+        # à l'activation : sans elle, le « winlux-start-menu » qui l'a demandée
+        # restait seul, sans menu.
+        if _interface_lang() != _LANG:
+            GLib.idle_add(os.execv, sys.executable, [sys.executable, os.path.abspath(sys.argv[0])])
             return
         # Écran verrouillé : rien ne s'ouvre par-dessus (#2994).
         if screen_locked():
@@ -1744,7 +1754,7 @@ def words(text):
 
 # Textes du menu (noms, mots-clés des applications, pages des Paramètres)
 # déjà repliés : chaque frappe repliait de nouveau tous les noms, ~10 ms par
-# frappe sous Xvfb pour 150 applications et 43 pages (#3040). Borné : vidé
+# frappe sous Xvfb pour 150 applications et 44 pages (#3040). Borné : vidé
 # au-delà de 20 000 textes. Les noms de fichiers n'y passent pas (cache=False).
 _INDEX = {}
 _QUERY = [(None, [])]

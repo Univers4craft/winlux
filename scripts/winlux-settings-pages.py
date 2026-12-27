@@ -217,6 +217,9 @@ _TR = {
     'Son bureau et ses réglages disparaissent de ce PC. Ses fichiers sont gardés, sauf si vous cochez la case ci-dessous.': ('Their desktop and settings are removed from this PC. Their files are kept unless you tick the box below.', 'Su escritorio y su configuración desaparecen de este equipo. Sus archivos se conservan, salvo si marca la casilla de abajo.', 'Desktop und Einstellungen werden von diesem PC entfernt. Die Dateien bleiben erhalten, außer Sie aktivieren das Kästchen unten.'),
     'Session ouverte': ('Signed in', 'Sesión iniciada', 'Angemeldet'),
     'Nouveau mot de passe pour {name}': ('New password for {name}', 'Nueva contraseña para {name}', 'Neues Kennwort für {name}'),
+    'Changer votre mot de passe': ('Change your password', 'Cambiar su contraseña', 'Ihr Kennwort ändern'),
+    'Nouveau mot de passe': ('New password', 'Nueva contraseña', 'Neues Kennwort'),
+    'Le mot de passe actuel est incorrect.': ('The current password is incorrect.', 'La contraseña actual no es correcta.', 'Das aktuelle Kennwort ist falsch.'),
     'Annuler': ('Cancel', 'Cancelar', 'Abbrechen'),
     'Valider': ('OK', 'Aceptar', 'OK'),
     'Aucun autre compte sur ce PC.': ('No other account on this PC.', 'No hay otras cuentas en este equipo.', 'Keine anderen Konten auf diesem PC.'),
@@ -593,6 +596,11 @@ _TR = {
     "Volume": ("Volume", "Volumen", "Lautstärke"),
     "Muet": ("Mute", "Silencio", "Stumm"),
     "Mélangeur de volume": ("Volume mixer", "Mezclador de volumen", "Lautstärkemixer"),
+    "Son de démarrage": ("Startup sound", "Sonido de inicio", "Startsound"),
+    "Jouer un son à l’ouverture de session": ("Play a sound when you sign in", "Reproducir un sonido al iniciar sesión", "Beim Anmelden einen Ton abspielen"),
+    "Un son court et doux, une fois par session.": ("A short, soft sound, once per session.", "Un sonido corto y suave, una vez por sesión.", "Ein kurzer, sanfter Ton, einmal pro Sitzung."),
+    "Son": ("Sound", "Sonido", "Sound"),
+    "Écouter": ("Listen", "Escuchar", "Anhören"),
     "Aucune application ne joue de son pour l’instant.": ("No app is playing sound right now.", "Ninguna aplicación reproduce sonido ahora.", "Zurzeit gibt keine App Ton wieder."),
     # Gestionnaire de fichiers
     "Explorateur de fichiers": ("File Explorer", "Explorador de archivos", "Datei-Explorer"),
@@ -705,6 +713,9 @@ _TR = {
     'Dossier des images': ('Picture folder', 'Carpeta de imágenes', 'Bildordner'),
     'Aucun dossier choisi.': ('No folder chosen.', 'No se eligió ninguna carpeta.', 'Kein Ordner ausgewählt.'),
     'Changer d’image toutes les': ('Change picture every', 'Cambiar de imagen cada', 'Bild wechseln alle'),
+    '10 secondes': ('10 seconds', '10 segundos', '10 Sekunden'),
+    '20 secondes': ('20 seconds', '20 segundos', '20 Sekunden'),
+    '30 secondes': ('30 seconds', '30 segundos', '30 Sekunden'),
     '1 minute': ('1 minute', '1 minuto', '1 Minute'),
     '10 minutes': ('10 minutes', '10 minutos', '10 Minuten'),
     '30 minutes': ('30 minutes', '30 minutos', '30 Minuten'),
@@ -998,6 +1009,7 @@ PAGE_VPN = 40
 PAGE_HOTSPOT = 41
 PAGE_PARENTAL = 42
 PAGE_NOTIFICATIONS = 43
+PAGE_STORAGE = 44
 PHONE_CONFIG = Path(os.environ.get("WINLUX_PHONE_CONFIG", Path.home() / ".config/winlux/phone"))
 PHONE_RUNTIME = Path(os.environ.get("WINLUX_PHONE_RUNTIME") or (Path(os.environ["XDG_RUNTIME_DIR"]) / "winlux-phone" if os.environ.get("XDG_RUNTIME_DIR") else Path.home() / ".cache/winlux/phone"))
 
@@ -1349,6 +1361,14 @@ def speech_tool():
     return ["/usr/bin/python3", str(script)] if script.is_file() else None
 
 
+def startup_sound_tool():
+    if have("winlux-startup-sound"): return ["winlux-startup-sound"]
+    script = Path(__file__).resolve().with_name("winlux-startup-sound.py")
+    return ["/usr/bin/python3", str(script)] if script.is_file() else None
+
+
+# Noms affichés des sons de démarrage (#605) : noms propres, comme « Prisme ».
+STARTUP_SOUND_NAMES = {"eveil": "Éveil"}
 def captions_running():
     """Bande des sous-titres ouverte pour ce compte : même fichier d'état que
     winlux-speech (runtime_dir, speech-captions.pid), sans lancer l'outil (#907)."""
@@ -1724,9 +1744,10 @@ def _rgba(color, alpha=255):
     return (r << 24) | (g << 16) | (b << 8) | alpha
 
 
-def desktop_preview(path, dark, accent, width=240, height=135):
+def desktop_preview(path, dark, accent, width=240, height=135, align="center"):
     """Aperçu du bureau (#898) : le fond choisi, une fenêtre et la barre des
-    tâches aux couleurs du mode et de l'accentuation."""
+    tâches aux couleurs du mode et de l'accentuation, ses icônes au centre ou
+    à gauche comme la vraie barre (#1276)."""
     base = pixbuf_file(path, width * 2, height * 2) if path else None
     if base is not None:
         base = base.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR)
@@ -1740,8 +1761,9 @@ def desktop_preview(path, dark, accent, width=240, height=135):
     window.new_subpixbuf(10, 18, width // 5, 6).fill(_rgba(accent))
     taskbar = base.new_subpixbuf(0, height - 14, width, 14)
     taskbar.fill(_rgba(title))
+    first = 6 if align == "left" else width // 2 - 30
     for n in range(4):
-        icon = base.new_subpixbuf(width // 2 - 30 + n * 16, height - 11, 9, 8)
+        icon = base.new_subpixbuf(first + n * 16, height - 11, 9, 8)
         icon.fill(_rgba(accent if n == 0 else mix(title, "#888888", 0.6)))
     return base
 
@@ -1791,7 +1813,8 @@ def page_available(page, status=None):
         return accounts_module() is not None and not Path(os.environ.get(
             "WINLUX_LIVE_FLAG", "/etc/winlux/live-session")).exists()
     if page == PAGE_SHARING:
-        return have("winlux-share") or have("winlux-transfer") or (RUN / "shares.txt").is_file()
+        return (have("winlux-share") or have("winlux-transfer") or (RUN / "shares.txt").is_file()
+                or (nearby_page() is not None and nearby_page().available()))
     if page == PAGE_GAMES:
         return games_module() is not None
     if page == PAGE_ASSISTANT:
@@ -1823,6 +1846,8 @@ def page_available(page, status=None):
         # Carte Wi-Fi capable de point d’accès (mode AP), dnsmasq : sinon pas de page.
         module = hotspot_page()
         return module is not None and module.available()
+    if page == PAGE_STORAGE:
+        return storage_page() is not None
     if page == PAGE_PHONE:
         # Rien d’associé : pas de page (l’application Téléphone connecté associe).
         return bool(phone_devices())
@@ -1918,6 +1943,21 @@ def account_label(account):
     la liste « Autres utilisateurs » et dans la boîte de suppression (#867)."""
     fullname = account.get("fullname") or ""
     return f"{fullname} ({account['name']})" if fullname and fullname != account["name"] else account["name"]
+
+
+def own_password(current, new):
+    """Relais root, op « own-password » (#763) : change le mot de passe du
+    compte qui appelle après vérification de l'actuel. Réponse du relais."""
+    import socket
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(150)
+            client.connect(os.environ.get("WINLUX_ROOT_SOCKET", "/run/winlux-root.sock"))
+            client.sendall((json.dumps({"op": "own-password", "current": current, "password": new}) + "\n").encode())
+            answer = json.loads(client.makefile("r", encoding="utf-8").readline() or "{}")
+        return answer if isinstance(answer, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def accounts_module():
@@ -2105,6 +2145,19 @@ def hotspot_page():
     return _side_module(_HOTSPOT, "winlux-hotspot", "winlux_hotspot_page")
 
 
+_STORAGE, _NEARBY = [], []
+
+
+def nearby_page():
+    """Partage de proximité (winlux-nearby, #1328) : section de la page Partage et transfert."""
+    return _side_module(_NEARBY, "winlux-nearby", "winlux_nearby_page")
+
+
+def storage_page():
+    """Page Stockage et nettoyage automatique (winlux-storage, #1327)."""
+    return _side_module(_STORAGE, "winlux-storage", "winlux_storage_page")
+
+
 _CERTS = []
 
 
@@ -2245,7 +2298,8 @@ class ExtraPages:
                    PAGE_CERTS: "page_certificates", PAGE_PHONE: "page_phone",
                    PAGE_BACKUP: "page_backup", PAGE_INSTALLED: "page_installed",
                    PAGE_VPN: "page_vpn", PAGE_HOTSPOT: "page_hotspot",
-                   PAGE_PARENTAL: "page_parental", PAGE_NOTIFICATIONS: "page_notifications"}
+                   PAGE_PARENTAL: "page_parental", PAGE_NOTIFICATIONS: "page_notifications",
+                   PAGE_STORAGE: "page_storage"}
     # Pages gardant leur cadre d’état, complétées par des réglages en dessous.
     EXTRA_SECTIONS = {9: "sections_about", 8: "sections_display", 2: "sections_network", 7: "sections_recovery", 19: "sections_cpu", 24: "sections_graphics"}
 
@@ -2555,7 +2609,8 @@ class ExtraPages:
         preview = Gtk.Box(spacing=20)
         preview.get_style_context().add_class("card")
         preview.get_style_context().add_class("hero")
-        preview.pack_start(Gtk.Image.new_from_pixbuf(desktop_preview(current if Path(current).is_file() else None, dark, accent)),
+        preview.pack_start(Gtk.Image.new_from_pixbuf(desktop_preview(current if Path(current).is_file() else None, dark, accent,
+                                                                     align=self.status.get("align") or "center")),
                            False, False, 0)
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
         heading = Gtk.Label(label=_t(named[current]) if current in named else (Path(current).name if current else _t("Couleur unie")),
@@ -2615,6 +2670,16 @@ class ExtraPages:
             swatch.connect("clicked", lambda *_, c=color: self.tool(["winlux-personalize", "accent", c]))
             palette.pack_start(swatch, False, False, 0)
         custom = Gtk.ColorButton(title=_t("Personnalisée…"))
+        # #1273 : le bouton montre la couleur en place et dit ce qu'il fait ;
+        # sa boîte s'ouvre sur elle, pas sur le noir (un « Sélectionner »
+        # sans rien toucher garde l'accentuation).
+        current = Gdk.RGBA()
+        if not current.parse(accent): current.parse(ACCENTS[0])
+        custom.set_rgba(current)
+        custom.set_use_alpha(False)
+        custom.set_tooltip_text(_t("Personnalisée…"))
+        custom.get_accessible().set_name(_t("Personnalisée…"))
+        if accent.lower() not in ACCENTS: custom.get_style_context().add_class("chosen")
         custom.connect("color-set", lambda w: self.tool(["winlux-personalize", "accent", "#%02x%02x%02x" % tuple(
             round(v * 255) for v in (w.get_rgba().red, w.get_rgba().green, w.get_rgba().blue))]))
         palette.pack_start(custom, False, False, 0)
@@ -2738,16 +2803,23 @@ class ExtraPages:
 
         def pick(*_):
             dialog = Gtk.FileChooserNative.new(_t("Choisir un dossier"), self, Gtk.FileChooserAction.SELECT_FOLDER, None, None)
-            if folder: dialog.set_current_folder(folder)
+            # #1274 : sans dossier choisi, la boîte s'ouvrait sur « Récents »,
+            # une liste vide où « Ouvrir » reste grisé : le dossier Images du
+            # compte, là où sont les photos, à défaut le dossier personnel.
+            start = folder or GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or str(Path.home())
+            if not Path(start).is_dir(): start = str(Path.home())
+            dialog.set_current_folder(start)
             if dialog.run() == Gtk.ResponseType.ACCEPT and dialog.get_filename():
                 self.tool(tool + ["set", "SLIDE_FOLDER", dialog.get_filename()], refresh=False, after=reopen)
             dialog.destroy()
         chooser.connect("clicked", pick)
         self.row(box, _t("Dossier des images"), chooser, folder or _t("Aucun dossier choisi."))
         self.combo(box, _t("Changer d’image toutes les"),
-                   [("1", _t("1 minute")), ("10", _t("10 minutes")), ("30", _t("30 minutes")), ("60", _t("1 heure")),
-                    ("360", _t("6 heures")), ("1440", _t("1 jour"))], moods.get("slide_minutes", "30"),
-                   lambda value: self.tool(tool + ["set", "SLIDE_MINUTES", value], refresh=False))
+                   [("10", _t("10 secondes")), ("20", _t("20 secondes")), ("30", _t("30 secondes")),
+                    ("60", _t("1 minute")), ("600", _t("10 minutes")), ("1800", _t("30 minutes")),
+                    ("3600", _t("1 heure")), ("21600", _t("6 heures")), ("86400", _t("1 jour"))],
+                   moods.get("slide_seconds", "1800"),
+                   lambda value: self.tool(tool + ["set", "SLIDE_SECONDS", value], refresh=False))
         self.switch(box, _t("Ordre aléatoire"), moods.get("slide_shuffle") == "on",
                     lambda on: self.tool(tool + ["set", "SLIDE_SHUFFLE", "on" if on else "off"], refresh=False))
         self.actions(box, [(_t("Image suivante"), lambda: self.tool(tool + ["next"], refresh=False), bool(folder))])
@@ -2973,6 +3045,29 @@ class ExtraPages:
             name = props.get("application.name") or props.get("application.process.binary") or props.get("media.name") or "?"
             self.volume_row(box, name, volume_percent(stream),
                             lambda v, i=stream.get("index"): run(["pactl", "set-sink-input-volume", str(i), f"{v}%"]))
+        self.section_startup_sound()
+
+    def section_startup_sound(self):
+        """Son « Éveil » à l’ouverture de session (#605), activé par défaut."""
+        tool = startup_sound_tool()
+        result = run(tool + ["status"]) if tool else None
+        state = keyvals(result.stdout) if result else {}
+        sounds = [name for name in state.get("sounds", "").split(",") if name]
+        if not sounds: return
+        choice = {"sound": state.get("sound") if state.get("sound") in sounds else sounds[0],
+                  "on": state.get("enabled") == "1"}
+
+        def save(**changes):
+            choice.update(changes)
+            run(tool + ["set", "on" if choice["on"] else "off", choice["sound"]])
+        self.section(_t("Son de démarrage"))
+        box = self.card()
+        self.switch(box, _t("Jouer un son à l’ouverture de session"), choice["on"], lambda on: save(on=on),
+                    _t("Un son court et doux, une fois par session."))
+        if len(sounds) > 1:
+            self.combo(box, _t("Son"), [(name, STARTUP_SOUND_NAMES.get(name, name)) for name in sounds],
+                       choice["sound"], lambda name: save(sound=name))
+        self.actions(box, [(_t("Écouter"), lambda: self.spawn(tool + ["preview", choice["sound"]]))])
 
     def volume_row(self, parent, title, value, changed):
         scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
@@ -3601,8 +3696,11 @@ class ExtraPages:
             return False
         GLib.timeout_add(200, wait)
 
-    def account_dialog(self, title, name_field, admin_field):
-        """Boîte « Ajouter un compte » / « Changer le mot de passe »."""
+    def account_dialog(self, title, name_field, admin_field, current_field=False, check=None):
+        """Boîte « Ajouter un compte » / « Changer le mot de passe ». Pour son
+        propre compte (#763), current_field ajoute le mot de passe actuel et
+        check(values) applique le changement : il rend un message d'erreur, ou
+        None quand c'est fait (la boîte reste ouverte sur une erreur)."""
         dialog = Gtk.Dialog(title=title, transient_for=self, modal=True)
         dialog.add_button(_t("Annuler"), Gtk.ResponseType.CANCEL)
         dialog.add_button(_t("Valider"), Gtk.ResponseType.OK)
@@ -3622,13 +3720,16 @@ class ExtraPages:
         if name_field:
             entry("name", _t("Nom du compte"), hint=_t("Lettres minuscules, chiffres, - et _ (32 au plus), en commençant par une lettre."))
             entry("fullname", _t("Nom complet (facultatif)"))
-        entry("password", _t("Mot de passe"), True, _t("Laissez vide pour un compte sans mot de passe."))
+        if current_field:
+            entry("current", _t("Mot de passe actuel"), True)
+        entry("password", _t("Nouveau mot de passe") if current_field else _t("Mot de passe"), True,
+              _t("Laissez vide pour un compte sans mot de passe."))
         entry("confirm", _t("Confirmer le mot de passe"), True)
         if admin_field:
-            check = Gtk.CheckButton(label=_t("Administrateur de ce PC"))
-            area.pack_start(check, False, False, 0)
+            admin_box = Gtk.CheckButton(label=_t("Administrateur de ce PC"))
+            area.pack_start(admin_box, False, False, 0)
             self.hint(_t("Un administrateur installe des logiciels et change les réglages du système ; un compte standard en a besoin pour ces actions."), area)
-            fields["admin"] = check
+            fields["admin"] = admin_box
         # Place réservée pour deux lignes de message, comme les boîtes du
         # code PIN (#1501) : Valider ne bouge pas quand l’erreur s’affiche.
         error = Gtk.Label(xalign=0, yalign=0, wrap=True, width_chars=44, max_width_chars=60)
@@ -3641,6 +3742,8 @@ class ExtraPages:
             values = {key: (w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_text()) for key, w in fields.items()}
             for widget in fields.values(): widget.get_style_context().remove_class("error")
             problem = account_form_problem(values, existing, name_field)
+            if problem is None and check is not None and (message := check(values)):
+                problem = ("current", message)
             if problem is None:
                 dialog.destroy()
                 return values
@@ -3659,8 +3762,28 @@ class ExtraPages:
         self.account_action(args, values["password"])
 
     def change_password(self, name):
+        if name == self.current_user():
+            self.change_own_password()
+            return
         values = self.account_dialog(_t("Nouveau mot de passe pour {name}").format(name=name), False, False)
         if values is not None: self.account_action(["account-password", name], values["password"])
+
+    @staticmethod
+    def current_user():
+        import pwd
+        try: return pwd.getpwuid(os.getuid()).pw_name
+        except KeyError: return os.environ.get("USER", "")
+
+    def change_own_password(self):
+        """Son propre mot de passe (#763) : l'actuel suffit, vérifié par le
+        relais root (op « own-password ») ; aucun administrateur n'est demandé."""
+        def apply(values):
+            answer = own_password(values["current"], values["password"])
+            if answer.get("ok"): return None
+            if answer.get("error") == "wrong-password": return _t("Le mot de passe actuel est incorrect.")
+            return _t("Échec de l’opération. Le journal indique la cause.")
+        if self.account_dialog(_t("Changer votre mot de passe"), False, False, current_field=True, check=apply) is not None:
+            self.extra_refresh()
 
     def change_type(self, account):
         others = [a for a in accounts_module().accounts() if a["admin"] and a["name"] != account["name"]]
@@ -4229,6 +4352,11 @@ class ExtraPages:
         module = hotspot_page()
         if module is not None:
             self.hotspot_panel = module.page(self)
+
+    def page_storage(self):
+        module = storage_page()
+        if module is not None:
+            self.storage_panel = module.page(self)
 
     # ── Wi-Fi : réseaux, clé de sécurité, WPS, réseaux cachés (winlux-wifi) ──
 
@@ -4873,6 +5001,9 @@ class ExtraPages:
                 folders.destroy()
             self.actions(box, [(_t("Partager un dossier…"), pick)])
             self.hint(_t("Droits par compte : clic droit sur le dossier › « Partager ce dossier… »."), box)
+        nearby = nearby_page()
+        if nearby is not None and nearby.available():
+            self.nearby_switch = nearby.settings_section(self)
         if not have("winlux-transfer") and not run_file("transfer.txt").is_file(): return
         transfer = read(run_file("transfer.txt"))
         if have("winlux-control"):

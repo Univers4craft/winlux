@@ -57,7 +57,7 @@ def idle_rate(proc, seconds=3.0):
     return (wakeups(proc.pid) - before) / seconds
 
 
-wm = subprocess.Popen(["openbox"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+wm = subprocess.Popen(["openbox", "--sm-disable"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
 procs = []
 try:

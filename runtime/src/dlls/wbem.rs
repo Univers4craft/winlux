@@ -609,10 +609,19 @@ mod data {
             .collect()
     }
 
+    /// Portable : une batterie de la machine, quel que soit son nom (BAT0,
+    /// CMB0, axp288_fuel_gauge…) ; celle d'une souris sans fil (scope
+    /// Device) ne compte pas.
     fn laptop() -> bool {
         std::fs::read_dir("/sys/class/power_supply").is_ok_and(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("BAT"))
+            d.flatten().any(|e| {
+                let read = |f: &str| {
+                    std::fs::read_to_string(e.path().join(f))
+                        .map(|t| t.trim().to_string())
+                        .unwrap_or_default()
+                };
+                read("type") == "Battery" && read("scope") != "Device"
+            })
         })
     }
 

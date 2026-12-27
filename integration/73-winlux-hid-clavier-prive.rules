@@ -1,0 +1,15 @@
+# Winlux (#1385) : les règles 70 et 71 ouvrent au groupe input (donc à chaque
+# compte) les nœuds hidraw de fabricants qui font aussi des claviers. Leur
+# interface clavier porte toutes les touches tapées : elle reste à root.
+# Les interfaces d'éclairage, de réglage et les manettes restent ouvertes.
+# Fermé sauf réponse « 0 » explicite de l'aide (aide absente ou en échec :
+# root seul) ; valeur remise à zéro avant, jamais reprise d'un passage ancien.
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ENV{WINLUX_HID_KEYBOARD}=""
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", IMPORT{program}="/usr/lib/winlux/winlux-hid-clavier /sys%p/device/report_descriptor"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ENV{WINLUX_HID_KEYBOARD}!="0", GROUP="root", MODE="0600", TAG-="uaccess"
+# Récepteurs Logitech Unifying/Lightspeed : les touches des claviers appairés
+# passent dans des rapports constructeur que le descripteur ne marque pas.
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", DRIVERS=="logitech-djreceiver", GROUP="root", MODE="0600", TAG-="uaccess"
+# Claviers analogiques Wooting (31E3) : l'interface constructeur porte la
+# position de chaque touche, donc tout ce qui est tapé. Nœuds réservés à root.
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", KERNELS=="*:31E3:*", GROUP="root", MODE="0600", TAG-="uaccess"

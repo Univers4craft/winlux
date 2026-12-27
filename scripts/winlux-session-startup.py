@@ -6,6 +6,13 @@ import os
 import shutil
 from gi.repository import Gio, GLib
 
+# Son de démarrage « Éveil » (#605) : activé par défaut, se coupe dans Paramètres > Son. Lancé
+# en premier et en arrière-plan : il attend le serveur son sans rien retarder.
+if shutil.which("winlux-startup-sound"):
+    try:Gio.Subprocess.new(["winlux-startup-sound","play"],
+                           Gio.SubprocessFlags.STDOUT_SILENCE|Gio.SubprocessFlags.STDERR_SILENCE)
+    except GLib.Error as error:print(f"winlux-startup-sound: {error}")
+
 # Bureau de la session : « Winlux » (#799), plus XFCE.
 DESKTOPS=set(filter(None,os.environ.get("XDG_CURRENT_DESKTOP","Winlux").split(":"))) or {"Winlux"}
 for path in sorted((Path.home()/".config/autostart").glob("*.desktop")):

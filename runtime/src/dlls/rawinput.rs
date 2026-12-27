@@ -3,10 +3,13 @@
 //!
 //! Les jeux de tir lisent la souris en déplacements relatifs (WM_INPUT),
 //! sans accélération et sans être bloqués au bord de l'écran. Winlux lit
-//! pour cela les souris et claviers evdev de l'hôte (/dev/input/event*, que
-//! le groupe input ouvre à chaque compte) dans un fil, et poste WM_INPUT à
-//! la fenêtre inscrite tant que l'application a le focus (ou toujours avec
-//! RIDEV_INPUTSINK).
+//! pour cela les souris evdev de l'hôte (/dev/input/event*, que le groupe
+//! input ouvre à chaque compte) dans un fil, et poste WM_INPUT à la fenêtre
+//! inscrite tant que l'application a le focus (ou toujours avec
+//! RIDEV_INPUTSINK). Les claviers evdev sont réservés à root (#1383 : un
+//! autre compte y lirait les mots de passe tapés) : les touches viennent
+//! alors du serveur X, donc seulement quand une fenêtre de l'application a
+//! le focus, par un clavier virtuel « X11 ».
 #![allow(non_snake_case)]
 
 use std::collections::VecDeque;
@@ -464,6 +467,27 @@ pub struct RawDevice {
 
 const MOUSE_BASE: usize = 0x1_0000;
 const KEYBOARD_BASE: usize = 0x2_0000;
+/// Clavier virtuel alimenté par les touches du serveur X (#1383), présent
+/// quand aucun clavier evdev n'est lisible.
+const X_KEYBOARD: usize = KEYBOARD_BASE + 0xFFFF;
+const X_KEYBOARD_PATH: &str = r"\\?\WINLUX#X11KEYBOARD#0#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
+static EVDEV_KEYBOARDS: AtomicUsize = AtomicUsize::new(0);
+
+/// Touche reçue du serveur X (KeyPress/KeyRelease d'une fenêtre Winlux) :
+/// WM_INPUT du clavier virtuel quand aucun clavier evdev n'est ouvert.
+pub fn x_key(x11_keycode: u8, down: bool) {
+    if EVDEV_KEYBOARDS.load(Ordering::Relaxed) != 0 || crate::dlls::lock(&REGISTERED).is_empty() {
+        return;
+    }
+    let Some(code) = (x11_keycode as u16).checked_sub(8) else {
+        return;
+    };
+    if let Some((hwnd, sink)) = target(1, 6) {
+        if let Some(p) = keyboard_packet(X_KEYBOARD, sink, code, down) {
+            deliver(hwnd, sink, p);
+        }
+    }
+}
 const HID_BASE: usize = 0x3_0000;
 
 const EV_SYN: u16 = 0;
@@ -569,6 +593,17 @@ pub fn devices() -> Vec<RawDevice> {
                 product,
             });
         }
+    }
+    let keyboards = out.iter().filter(|d| d.kind == RIM_TYPEKEYBOARD).count();
+    EVDEV_KEYBOARDS.store(keyboards, Ordering::Relaxed);
+    if keyboards == 0 {
+        out.push(RawDevice {
+            handle: X_KEYBOARD,
+            kind: RIM_TYPEKEYBOARD,
+            path: PathBuf::from(X_KEYBOARD_PATH),
+            vendor: 0,
+            product: 0,
+        });
     }
     for d in crate::dlls::hid::devices() {
         out.push(RawDevice {
@@ -795,7 +830,10 @@ fn reader() {
     loop {
         if rescan.elapsed() > std::time::Duration::from_secs(2) {
             rescan = std::time::Instant::now();
-            for d in devices().into_iter().filter(|d| d.kind != RIM_TYPEHID) {
+            for d in devices()
+                .into_iter()
+                .filter(|d| d.kind != RIM_TYPEHID && d.handle != X_KEYBOARD)
+            {
                 if open.iter().any(|(o, _, _)| o.handle == d.handle) {
                     continue;
                 }
