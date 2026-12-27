@@ -126,6 +126,8 @@ cp "$root/scripts/winlux-journal.sh" "$stage/usr/bin/winlux-journal"
 cp "$root/scripts/winlux-restore.sh" "$stage/usr/bin/winlux-restore"
 cp "$root/scripts/winlux-sysupdate.sh" "$stage/usr/bin/winlux-sysupdate"
 chmod 755 "$stage/usr/bin/winlux-sysupdate"
+cp "$root/scripts/winlux-efi-entry.sh" "$stage/usr/bin/winlux-efi-entry"
+chmod 755 "$stage/usr/bin/winlux-efi-entry"
 cp "$root/scripts/winlux-network.sh" "$stage/usr/bin/winlux-network"
 cp "$root/scripts/winlux-bluetooth.sh" "$stage/usr/bin/winlux-bluetooth"
 chmod 755 "$stage/usr/bin/winlux-bluetooth"
@@ -1412,6 +1414,8 @@ gamemode_active() {
 if /bin/busybox grep -q ' /run/winlux/live/lower ' /proc/mounts; then
     echo "mises à jour automatiques : coupées en session live"
 else
+# Entrée UEFI « Winlux » effacée par le micrologiciel : remise en place (#1360).
+/usr/bin/winlux-efi-entry repair >>/run/winlux/efi-entry.log 2>&1 &
 (
     while :; do
         # Pas de mise à jour automatique pendant une partie (mode jeu).

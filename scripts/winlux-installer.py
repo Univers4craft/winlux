@@ -112,6 +112,52 @@ def efi_boot_entry(esp_partition, loader, label="Winlux", run=None):
     return True
 
 
+SHELL_STARTUP = """@echo -off
+# Winlux (#1360): the firmware lost its boot entry and opened its shell.
+# Start Winlux from the EFI partition that carries its mark.
+for %i in 0 1 2 3 4 5 6 7 8 9 A B C D E F
+  if exist fs%i:\\EFI\\{dir}\\WINLUX.ID then
+    fs%i:
+    if exist \\EFI\\{dir}\\{x64} then
+      \\EFI\\{dir}\\{x64}
+    endif
+    if exist \\EFI\\{dir}\\{ia32} then
+      \\EFI\\{dir}\\{ia32}
+    endif
+  endif
+endfor
+"""
+
+
+def remember_efi_entry(path, partuuid, loader, label="Winlux"):
+    """What winlux-efi-entry needs to recreate the entry at boot (#1360)."""
+    if not partuuid or not loader:
+        return False
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(f"PARTUUID={partuuid}\nLOADER={loader}\nLABEL={label}\n")
+    return True
+
+
+def write_shell_startup(efi_dir, directory):
+    """startup.nsh at the root of the EFI partition, run by the UEFI shell (#1360).
+
+    Never replaces a startup.nsh that is not ours."""
+    names = {"BOOT": ("BOOTX64.EFI", "BOOTIA32.EFI"), "winlux": ("grubx64.efi", "grubia32.efi")}[directory]
+    os.makedirs(f"{efi_dir}/EFI/{directory}", exist_ok=True)
+    with open(f"{efi_dir}/EFI/{directory}/WINLUX.ID", "w") as f:
+        f.write("Winlux\r\n")
+    startup = f"{efi_dir}/startup.nsh"
+    if os.path.exists(startup):
+        with open(startup, errors="replace") as f:
+            if "Winlux" not in f.read():
+                return False
+    text = SHELL_STARTUP.replace("{dir}", directory).replace("{x64}", names[0]).replace("{ia32}", names[1])
+    with open(startup, "w", newline="\r\n") as f:
+        f.write(text)
+    return True
+
+
 def efi_grub_targets(own_esp, grub_dir="/usr/lib/grub"):
     """Chargeurs UEFI à installer : un processeur 64 bits peut avoir un micrologiciel 32 bits.
 
@@ -7038,6 +7084,11 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
                 loader = "\\EFI\\BOOT\\BOOTIA32.EFI" if firmware_efi_bits() == 32 else "\\EFI\\BOOT\\BOOTX64.EFI"
                 if not efi_boot_entry(layout["esp"], loader):
                     print("Entrée UEFI non créée : démarrage par le chemin de secours EFI/BOOT", file=sys.stderr)
+            # Firmware that drops our entry (#1360): the system puts it back at
+            # boot, and the UEFI shell finds Winlux by itself in the meantime.
+            remember_efi_entry(f"{target}/etc/winlux/efi-entry", blkid_value(layout["esp"], "PARTUUID"),
+                               loader if layout["own_esp"] else shared_loader)
+            write_shell_startup(efi_dir, "BOOT" if layout["own_esp"] else "winlux")
         if split_root:
             with open(f"{target}/boot/winlux-split-root", "w") as f:
                 f.write("1\n")

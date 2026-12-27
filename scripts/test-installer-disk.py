@@ -362,6 +362,25 @@ live_init = open(os.path.join(HERE, "winlux-live-init.sh"), encoding="utf-8").re
 ok("--key-file=-" in live_init and "--tries 1" not in live_init and "stty -echo" in live_init
    and "Phrase secrète incorrecte" in live_init, "déverrouillage : invite Winlux seule, sans écho")
 
+# 4n. Firmware that drops the « Winlux » entry (#1360).
+esp = tempfile.mkdtemp(prefix="winlux-esp-")
+ok(installer.write_shell_startup(esp, "BOOT") and os.path.isfile(f"{esp}/EFI/BOOT/WINLUX.ID"),
+   "startup.nsh posé avec la marque Winlux")
+nsh = open(f"{esp}/startup.nsh", newline="").read()
+ok("\r\n" in nsh and "fs%i:\\EFI\\BOOT\\WINLUX.ID" in nsh and "\\EFI\\BOOT\\BOOTX64.EFI" in nsh
+   and "endfor" in nsh, "le shell UEFI relance BOOTX64.EFI de la partition marquée")
+open(f"{esp}/startup.nsh", "w").write("echo autre\r\n")
+ok(not installer.write_shell_startup(esp, "BOOT") and open(f"{esp}/startup.nsh").read() == "echo autre\n",
+   "un startup.nsh étranger n'est pas remplacé")
+installer.write_shell_startup(esp, "winlux")
+ok(os.path.isfile(f"{esp}/EFI/winlux/WINLUX.ID"), "partition partagée : marque dans EFI/winlux")
+etc = tempfile.mkdtemp(prefix="winlux-etc-")
+ok(installer.remember_efi_entry(f"{etc}/winlux/efi-entry", "9766dd5e-02", "\\EFI\\BOOT\\BOOTX64.EFI")
+   and open(f"{etc}/winlux/efi-entry").read() == "PARTUUID=9766dd5e-02\nLOADER=\\EFI\\BOOT\\BOOTX64.EFI\nLABEL=Winlux\n",
+   "partition EFI et chargeur notés pour winlux-efi-entry")
+ok(not installer.remember_efi_entry(f"{etc}/x", "", "y"), "sans PARTUUID : rien d'écrit")
+ok("winlux-efi-entry repair" in init and "winlux-efi-entry.sh" in init, "entrée réparée à chaque démarrage du système installé")
+
 # 5. Translations in the 6 languages.
 for key in ("btn_retry", "err_disk_timeout", "err_disk_failed", "err_disk_busy", "err_disk_in_use_hint",
             "err_disk_kernel", "err_command_failed", "err_command_timeout", "err_tool_details",
