@@ -45,7 +45,7 @@ on:
 
 permissions:
   contents: write
-  # core/main only: download the Winlux kernel built by kernel.yml.
+  # Download the Winlux kernel built by kernel.yml.
   actions: read
 
 # Sur Forgejo (la 302, 10 Go), Release et apt-base démarrent chacune des VM
@@ -163,24 +163,36 @@ jobs:
           done
           xvfb-run -a -s '-screen 0 1920x1080x24 -noreset' /usr/bin/python3 -B scripts/test-window-performance.py
 
-      # Experimental branch core/main (CORE-2.7): the image is built on the
-      # Winlux kernel of the latest green kernel.yml run instead of Ubuntu's,
-      # then goes through the same boot and installation checks.
-      - name: Installer le noyau Winlux (core/main)
-        if: github.ref == 'refs/heads/core/main'
+      # The ISO boots the Winlux kernel (CORE-2.7, damien's go-ahead of
+      # 27/12/2026), built by kernel.yml on GitHub's runners, never on the
+      # build machine. The run is the newest green one whose core/kernel tree
+      # is exactly this checkout's, so the kernel always matches its sources.
+      # No match (artifact expired, kernel sources changed): the job fails;
+      # start kernel.yml on this branch, then this workflow again.
+      - name: Installer le noyau Winlux
+        if: github.server_url == 'https://github.com'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow kernel.yml --branch core/main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-          test -n "$run"
-          # Only a run of this repository's own core/main, on a commit this
-          # checkout contains (no fork, no other branch).
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.head_repository.full_name, .head_branch, .event, .head_sha] | @tsv' >"$RUNNER_TEMP/kernel-run"
-          IFS="$(printf '\t')" read -r repo branch event sha <"$RUNNER_TEMP/kernel-run"
-          test "$repo" = "$GITHUB_REPOSITORY" && test "$branch" = core/main && test "$event" = push
-          git merge-base --is-ancestor "$sha" HEAD
-          echo "Winlux kernel from run $run"
-          gh run download "$run" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/winlux-kernel-run"
+          want=$(git rev-parse HEAD:core/kernel)
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow kernel.yml --status success --limit 50 \
+            --json databaseId --jq '.[].databaseId' >"$RUNNER_TEMP/kernel-runs"
+          found=
+          while read -r run; do
+            # Only this repository's own branches, pushed or started by hand
+            # (no fork, no pull request).
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.head_repository.full_name, .head_branch, .event, .head_sha] | @tsv' >"$RUNNER_TEMP/kernel-run"
+            IFS="$(printf '\t')" read -r repo branch event sha <"$RUNNER_TEMP/kernel-run"
+            test "$repo" = "$GITHUB_REPOSITORY" || continue
+            case "$event" in push|workflow_dispatch) ;; *) continue ;; esac
+            git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q --no-tags origin "$sha" 2>/dev/null || continue
+            test "$(git rev-parse "$sha:core/kernel" 2>/dev/null)" = "$want" || continue
+            rm -rf "$RUNNER_TEMP/winlux-kernel-run"
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/winlux-kernel-run" 2>/dev/null || continue
+            found=$run; break
+          done <"$RUNNER_TEMP/kernel-runs"
+          test -n "$found" || { echo "::error::No green kernel.yml run with core/kernel tree $want and its packages: run kernel.yml on this branch first"; exit 1; }
+          echo "Winlux kernel from run $found ($branch, $sha)"
           deb=$(find "$RUNNER_TEMP/winlux-kernel-run" -name 'linux-image-*-winlux_*.deb' | head -1)
           test -n "$deb"
           (cd "$(dirname "$deb")" && sha256sum -c --ignore-missing SHA256SUMS)
@@ -195,6 +207,13 @@ jobs:
           sudo install -m 644 "$root/boot/vmlinuz-$release" "/boot/vmlinuz-$release"
           echo "WINLUX_TEST_KERNEL=/boot/vmlinuz-$release" >>"$GITHUB_ENV"
           echo "Kernel $release installed for the image build"
+
+      # The Forgejo has no access to GitHub's kernel artifacts: its runs
+      # check the image on Ubuntu's kernel, and say so.
+      - name: Noyau Ubuntu (Forgejo)
+        if: github.server_url != 'https://github.com'
+        run: |
+          echo "::warning::Forgejo run: the image is built on Ubuntu's kernel; published ISOs use the Winlux kernel (GitHub Release)"
 
       - name: Autoriser KVM
         # Without it QEMU falls back to TCG: the APT base install and the VM
@@ -348,18 +367,18 @@ jobs:
 
       # Gardés aussi quand le run est vert (#3203) : sans un démarrage réussi
       # (qemu-uefi32.log…) on ne peut rien comparer à un démarrage qui panique.
-      # core/main: what the image looks like on the Winlux kernel, booted
-      # normally in BIOS, UEFI and 32-bit UEFI (screenshots only).
-      - name: Captures de l'ISO sur le noyau Winlux (core/main)
-        if: ${{ !cancelled() && github.ref == 'refs/heads/core/main' && steps.iso.outcome == 'success' }}
+      # What the image looks like on the Winlux kernel, booted normally in
+      # BIOS, UEFI and 32-bit UEFI (screenshots only).
+      - name: Captures de l'ISO sur le noyau Winlux
+        if: ${{ !cancelled() && github.server_url == 'https://github.com' && steps.iso.outcome == 'success' }}
         run: |
           # The validation step has moved the ISO into build/iso-validation.
           iso=build/winlux-live-$RELEASE_NAME.iso
           test -f "$iso" || iso=build/iso-validation/winlux-live-$RELEASE_NAME.iso
           sh core/kernel/screenshots.sh "$iso" build/winlux-kernel-shots
 
-      - name: Conserver les captures (core/main)
-        if: ${{ !cancelled() && github.ref == 'refs/heads/core/main' && steps.iso.outcome == 'success' }}
+      - name: Conserver les captures
+        if: ${{ !cancelled() && github.server_url == 'https://github.com' && steps.iso.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: winlux-kernel-screenshots-${{ github.run_number }}
