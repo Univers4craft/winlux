@@ -93,6 +93,23 @@ assert recent[0][1] == "mousepad"
 assert module["recent_files"](tmp / "absent.xbel") == []
 (tmp / "casse.xbel").write_text("<xbel><bookmark")
 assert module["recent_files"](tmp / "casse.xbel") == []
+# Sans recently-used.xbel (programmes de Winlux, #1467) : fichiers modifiés
+# récemment au premier niveau des dossiers personnels, Téléchargements à part.
+alone = tmp / "seul"
+for folder in ("Documents", "Bureau", "Téléchargements", "Documents/sous"):
+    (alone / folder).mkdir(parents=True)
+(alone / ".config").mkdir()
+(alone / ".config/user-dirs.dirs").write_text('XDG_DESKTOP_DIR="$HOME/Bureau"\nXDG_DOCUMENTS_DIR="$HOME/Documents"\n'
+                                             'XDG_DOWNLOAD_DIR="$HOME/Téléchargements"\n')
+for name, age in (("Documents/n.txt", 60), ("Bureau/plan.odt", 3600), ("Documents/vieux.txt", 40 * DAY),
+                  ("Documents/.cache", 10), ("Documents/sous/profond.txt", 10), ("Téléchargements/setup.exe", 5),
+                  ("Bureau/corbeille.desktop", 5)):
+    (alone / name).write_text("x")
+    os.utime(alone / name, (now - age, now - age))
+modified = module["modified_files"](alone, now=now)
+assert [path.name for path, _, _ in modified] == ["n.txt", "plan.odt"], modified
+assert all(application == "" for _, application, _ in modified)
+assert module["modified_files"](tmp / "aucun", now=now) == []
 assert module["ago"](now - 30, now) == "à l’instant"
 assert module["ago"](now - 25 * 60, now) == "il y a 25 min"
 assert module["ago"](now - 3 * 3600, now) == "il y a 3 h"
