@@ -1742,8 +1742,10 @@ Journal : /run/winlux/xorg-secours" ;;
         quick_exits=0
         # Version à l'essai (mise à jour A/B ou APT pas encore validée) : une
         # session qui ne tient pas une minute compte comme un échec (#1283).
+        # Un noyau à l'essai posé seul (#1478) se valide de la même façon.
         update_trial=0
-        if test -e /var/lib/winlux/update-trial || /bin/busybox grep -qx 'state=trial' /.winlux-ab/state 2>/dev/null; then
+        if test -e /var/lib/winlux/update-trial || /bin/busybox grep -qx 'state=trial' /.winlux-ab/state 2>/dev/null \
+                || /bin/busybox grep -q '^wlx_try_set=-' /boot/grub/winlux-kernel.env 2>/dev/null; then
             update_trial=1
         fi
         session_limits=

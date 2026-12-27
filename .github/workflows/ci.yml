@@ -241,6 +241,12 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-update-signature|')
         run: python3 -B scripts/test-update-signature.py
 
+      - name: Vérifier le noyau livré par la mise à jour (A/B et APT sur place, #182 #1478)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-update-kernel|')
+        run: |
+          python3 -B scripts/test-update-kernel-assets.py
+          python3 -B scripts/test-update-kernel-apt-path.py
+
       - name: Vérifier les mises à jour A/B (emplacement B, bascule et réserve)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-ab-update|')
         run: python3 -B scripts/test-ab-update.py
