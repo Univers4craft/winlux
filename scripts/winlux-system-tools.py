@@ -768,7 +768,13 @@ class Tools(Gtk.Window):
         else:
             self.hardware = {"wifi": present("/sys/class/ieee80211") or present("/sys/class/net", "*/wireless"),
                              "bluetooth": present("/sys/class/bluetooth"), "backlight": present("/sys/class/backlight"),
-                             "battery": present("/sys/class/power_supply", "BAT*/capacity")}
+                             # Toute batterie de la machine, quel que soit son nom,
+                             # mais pas celle d'une souris (scope Device).
+                             "battery": any(
+                                 (d / "type").is_file() and (d / "capacity").is_file()
+                                 and (d / "type").read_text(errors="replace").strip() == "Battery"
+                                 and not ((d / "scope").is_file() and (d / "scope").read_text(errors="replace").strip() == "Device")
+                                 for d in (Path("/sys/class/power_supply").iterdir() if Path("/sys/class/power_supply").is_dir() else ()))}
             self.in_vm = False
         self.quick_values = {}
         self.updating = False

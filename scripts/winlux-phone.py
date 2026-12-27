@@ -401,13 +401,35 @@ def device_name():
     return clean_name(name)
 
 
-def device_type():
+def system_batteries(supplies):
+    """Fichiers « capacity » des batteries de la machine, quel que soit leur
+    nom (BAT0, CMB0, axp288_fuel_gauge…) ; jamais celle d'une souris, d'une
+    manette ou d'un casque sans fil (scope Device)."""
+    found = []
     try:
-        if any(p.name.startswith("BAT") for p in Path("/sys/class/power_supply").iterdir()):
-            return "laptop"
+        entries = sorted(Path(supplies).iterdir())
     except OSError:
-        pass
-    return "desktop"
+        return found
+    for entry in entries:
+        try:
+            if (entry / "type").read_text().strip() != "Battery":
+                continue
+        except OSError:
+            # Sans fichier « type » (arbre incomplet), seul le nom renseigne.
+            if not entry.name.startswith("BAT"):
+                continue
+        try:
+            if (entry / "scope").read_text().strip() == "Device":
+                continue
+        except OSError:
+            pass
+        if (entry / "capacity").is_file():
+            found.append(entry / "capacity")
+    return found
+
+
+def device_type():
+    return "laptop" if system_batteries("/sys/class/power_supply") else "desktop"
 
 
 def make_packet(kind, body, payload_size=None, port=None):

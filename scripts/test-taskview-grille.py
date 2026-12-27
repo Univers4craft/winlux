@@ -89,7 +89,7 @@ screen = Gdk.Screen.get_default()
 screen_w, screen_h = screen.get_width(), screen.get_height()
 home = Path(tempfile.mkdtemp(prefix="winlux-taskview-grille-"))
 env = dict(os.environ, HOME=str(home), NO_AT_BRIDGE="1", WINLUX_LANG="fr")
-wm = subprocess.Popen(["openbox", "--config-file", str(RC)], env=env,
+wm = subprocess.Popen(["openbox", "--sm-disable", "--config-file", str(RC)], env=env,
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 apps = []
 try:
