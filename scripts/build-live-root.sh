@@ -102,8 +102,13 @@ if mksquashfs -help 2>&1 | grep -q -- '-all-time'; then
     squash_time_options="-mkfs-time ${SOURCE_DATE_EPOCH:-0} -all-time ${SOURCE_DATE_EPOCH:-0}"
 fi
 # Device metadata must be recorded in the same fakeroot session as packing.
-# xz keeps the ISO under GitHub's 2 GiB per-file release limit (gzip was
-# 2.04 GiB at v0.2.10); the Ubuntu kernel's squashfs reads xz natively.
+# zstd level 19, 256 KiB blocks (#1199): booting from a USB stick was very
+# slow with xz and 1 MiB blocks. Every cold read, even of a 4 KiB file, made
+# the kernel decompress a whole 1 MiB xz block, and xz decompresses at about
+# 38 MB/s on one slow core, slower than the stick reads. zstd decompresses the
+# same data 7 times faster for a squashfs 7 % larger (1.51 GB instead of
+# 1.41 GB on 23/12/2026), still far under GitHub's 2 GiB per-file release
+# limit, which release.yml checks. The kernel squashfs reads zstd natively.
 fakeroot sh -c '
     set -eu
     rm -f "$1/dev/console" "$1/dev/null" "$1/dev/zero" "$1/dev/tty" "$1/dev/ttyS0"
@@ -113,7 +118,7 @@ fakeroot sh -c '
     mknod -m 666 "$1/dev/tty" c 5 0
     mknod -m 666 "$1/dev/ttyS0" c 4 64
     # shellcheck disable=SC2086 # $3 : options facultatives séparées par des espaces
-    mksquashfs "$1" "$2" -noappend -all-root -processors "$(nproc)" -comp xz -Xbcj x86 -Xdict-size 100% -b 1M -no-progress $3
+    mksquashfs "$1" "$2" -noappend -all-root -processors "$(nproc)" -comp zstd -Xcompression-level 19 -b 256K -no-progress $3
 ' sh "$stage" "$iso_root/boot/winlux-rootfs.squashfs" "$squash_time_options"
 # Garde-fou #2146 : aucun binaire de l'initramfs ne doit exiger AVX.
 sh "$project/scripts/check-initramfs-baseline.sh" "$tiny"

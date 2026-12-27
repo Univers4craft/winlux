@@ -3588,6 +3588,12 @@ fn item_label(i: Item) -> &'static [u8] {
         Item::Copy => tr(S_COPY),
         Item::Paste => tr(S_PASTE),
         Item::Rename => tr(S_RENAME),
+        Item::Delete if unsafe { pane().loc.is(TRASH) } => tr4(&[
+            b"Supprimer d\xE9finitivement",
+            b"Delete permanently",
+            b"Eliminar definitivamente",
+            b"Endg\xFCltig l\xF6schen",
+        ]),
         Item::Delete => tr(S_DELETE),
         Item::Restore => tr4(&[b"Restaurer", b"Restore", b"Restaurar", b"Wiederherstellen"]),
         Item::EmptyTrash => tr(S_EMPTY_TRASH),
@@ -3779,6 +3785,29 @@ unsafe fn menu_items(out: &mut [Item; MENU_MAX]) -> usize {
     let mut last_sep = true;
     for &item in list {
         if item == Item::ExeSettings && !executable {
+            continue;
+        }
+        // Corbeille : un élément s'y restaure ou s'y supprime pour de bon,
+        // rien d'autre (ni copier, ni renommer, ni compresser).
+        let in_trash = p.loc.is(TRASH);
+        if in_trash
+            && matches!(
+                item,
+                Item::OpenWith
+                    | Item::OpenTab
+                    | Item::ExtractAll
+                    | Item::ExtractHere
+                    | Item::Cut
+                    | Item::Copy
+                    | Item::Paste
+                    | Item::Rename
+                    | Item::CopyPath
+                    | Item::CompressZip
+                    | Item::Compress7z
+                    | Item::CompressTarGz
+                    | Item::CompressZipPw
+            )
+        {
             continue;
         }
         let keep = match item {
@@ -7242,6 +7271,11 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
     }
     if copy::dialog_open() {
         return copy::key(vk, ch);
+    }
+    // Échap ferme le menu ouvert (clic droit, Nouveau, Trier, Affichage…).
+    if MENU != Menu::None && (vk == 0x1B || ch == 27) {
+        MENU = Menu::None;
+        return true;
     }
     if MENU == Menu::None && pick::key(vk, ch) {
         return true;
