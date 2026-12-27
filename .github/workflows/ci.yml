@@ -162,6 +162,9 @@ jobs:
       - name: Vérifier les tables de traduction (aucune clé en double)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-translation-keys|')
         run: python3 -B scripts/test-translation-keys.py
+      - name: Vérifier l’ordre des sous-pages de Système (Windows 11, #892)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-settings-system-order|')
+        run: python3 -B scripts/test-settings-system-order.py
 
       - name: Vérifier les navigateurs hors ligne
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-browser-fetch|') || contains(env.CI_TESTS, '|test-browsers|')
@@ -227,6 +230,8 @@ jobs:
       - name: Vérifier la description du matériel (cœurs, modèles du processeur et de la carte graphique)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-benchmark-materiel|')
         run: python3 -B scripts/test-benchmark-materiel.py
+      - name: Memory compression on small machines only
+        run: python3 -B scripts/test-memory-zram.py
 
       - name: Vérifier l affichage des mises à jour (taille seulement si disponible)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-update-listing|')
@@ -528,6 +533,9 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-alarms|')
         run: python3 -B scripts/test-alarms.py
 
+      - name: Check the startup sound (Éveil on by default, Settings switch, silent stubs)
+        run: python3 -B scripts/test-startup-sound.py
+
       - name: Vérifier la barre des tâches redessinée (état groupé, recherche, thème clair ou sombre, style flottant)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-redesign|')
         run: python3 -B scripts/test-taskbar-redesign.py
@@ -542,6 +550,9 @@ jobs:
       - name: Vérifier « Copier le texte » d'une image ou de l'écran (Windows + Maj + T)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-ocr|')
         run: python3 -B scripts/test-ocr.py
+      - name: Vérifier la capture d'écran (Impr. écran, Windows + Maj + S)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-snip|')
+        run: python3 -B scripts/test-snip.py
 
       - name: Vérifier la dictée vocale et les sous-titres en direct (Windows + H, Windows + Ctrl + L)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-speech|') || contains(env.CI_TESTS, '|test-speech-contrast|')
@@ -649,6 +660,8 @@ jobs:
           bash scripts/test-updater.sh
           sh scripts/test-update-notes.sh
           python3 -B scripts/test-update-guard.py
+          python3 -B scripts/test-machine-identity.py
+          python3 -B scripts/test-disk-watch.py
           python3 -B scripts/test-restore-point.py
           python3 -B scripts/test-apt-metadata.py
           python3 -B scripts/test-update-first-boot.py

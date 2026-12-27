@@ -627,6 +627,7 @@ perform() {
         drivers-remove-nvidia) winlux-drivers remove nvidia ;;
         drivers-firmware-check) winlux-drivers firmware-check ;;
         drivers-firmware-update) winlux-drivers firmware-update ;;
+        memory-zram-on|memory-zram-off|memory-zram-auto) winlux-memory set "${action#memory-zram-}" ;;
         drivers-auto-on) winlux-drivers set-auto 1 ;;
         drivers-auto-off) winlux-drivers set-auto 0 ;;
         cpu-hybrid-auto|cpu-hybrid-heavy|cpu-hybrid-performance|cpu-hybrid-efficiency)

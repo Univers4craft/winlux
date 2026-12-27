@@ -358,7 +358,7 @@ MENU_CSS = Template("""
   #winlux-start { background: $bg; color: $fg; border: 1px solid $border; border-radius: 8px; }
   #winlux-start box, #winlux-start scrolledwindow, #winlux-start viewport { background: transparent; }
   #winlux-start label, #winlux-start image, #winlux-start button { color: $fg; text-shadow: none; -gtk-icon-shadow: none; }
-  #winlux-start entry { border-radius: 18px; background: $field; color: $fg; padding: 9px 14px; border: 1px solid $border;
+  #winlux-start entry { border-radius: 8px; background: $field; color: $fg; padding: 9px 14px; border: 1px solid $border;
                         border-bottom: 2px solid $accent; box-shadow: none; }
   #winlux-start entry image { color: $dim; }
   #winlux-start entry selection { background: $selected; color: $on_selected; }
@@ -1294,6 +1294,12 @@ class Start(Gtk.Application):
             data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
             recent = recent_files(data_home / "recently-used.xbel", limit=200)
             files = recent[:3]
+            # Les programmes de Winlux n'écrivent pas recently-used.xbel (#1467) :
+            # on complète, comme « Récents » de l'Explorateur, avec les fichiers
+            # modifiés le plus récemment dans les dossiers personnels.
+            if len(files) < 3:
+                known = {path for path, _, _ in files}
+                files += [entry for entry in modified_files(now=now) if entry[0] not in known][:3 - len(files)]
             opened = {path for path, _, _ in recent}
             todo = todo_items(downloads_dir(), opened, set(state.get("dismissed", [])), now, update_ready(),
                               done=installers_done())
@@ -1377,7 +1383,7 @@ class Start(Gtk.Application):
         for path, application, when in data["files"]:
             detail = " · ".join(part for part in (self.app_label(application), ago(when, now)) if part)
             row = self.side_row(file_icon(path), path.name, detail, lambda target=path: self.open_file(target),
-                                tooltip=str(path))
+                                tooltip=file_tooltip(path))
             row.connect("button-press-event", lambda widget, event, target=path: self.file_context(widget, event, target))
             body.pack_start(row, False, False, 0)
         if not data["files"]:
@@ -2073,6 +2079,14 @@ def _stamp(text):
         return 0
 
 
+def file_tooltip(path, home=None):
+    """Infobulle d'un fichier du volet « Pour vous » : son dossier tel que la
+    recherche l'affiche (#2905), jamais le chemin brut, qui montrerait
+    AppData ou Microsoft (#1473)."""
+    place = file_place(path, home)
+    return place + " › " + Path(path).name if place.startswith("~") else place
+
+
 def file_place(path, home=None):
     """Dossier d'un fichier trouvé, tel que le menu l'affiche : « ~ »,
     « ~/Documents/Impôts »… Les dossiers de données des programmes Windows
@@ -2178,6 +2192,48 @@ def human_size(size):
             return f"{text.replace('.', ',') if _LANG in ('fr', 'es', 'de') else text} {unit if _LANG == 'fr' else {'o': 'B', 'Ko': 'KB', 'Mo': 'MB', 'Go': 'GB', 'To': 'TB'}[unit]}"
         size /= 1024
     return ""
+
+
+def user_dirs(home=None):
+    """Dossiers personnels (user-dirs.dirs), Téléchargements à part : le volet
+    a sa propre liste pour ce qui vient d'arriver."""
+    home = Path(home or Path.home())
+    found = []
+    try:
+        for line in (home / ".config/user-dirs.dirs").read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition("=")
+            if key in ("XDG_DESKTOP_DIR", "XDG_DOCUMENTS_DIR", "XDG_PICTURES_DIR", "XDG_MUSIC_DIR", "XDG_VIDEOS_DIR"):
+                folder = Path(value.strip().strip('"').replace("$HOME", str(home)))
+                if folder != home: found.append(folder)
+    except OSError:
+        pass
+    if not found:
+        found = [home / name for name in ("Bureau", "Desktop", "Documents", "Images", "Pictures", "Musique", "Music",
+                                          "Vidéos", "Videos")]
+    return [folder for folder in dict.fromkeys(found) if folder.is_dir()]
+
+
+def modified_files(home=None, now=None, limit=3, days=30):
+    """Fichiers modifiés le plus récemment au premier niveau des dossiers
+    personnels (#1467) : (chemin, "", date), le plus récent d'abord."""
+    now = time.time() if now is None else now
+    found = []
+    for folder in user_dirs(home):
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name.startswith(".") or entry.name.endswith((".desktop", "~")): continue
+            try:
+                if not entry.is_file(follow_symlinks=False): continue
+                when = entry.stat().st_mtime
+            except OSError:
+                continue
+            if now - days * DAY <= when <= now + 60:
+                found.append((Path(entry.path), "", when))
+    found.sort(key=lambda item: -item[2])
+    return found[:limit]
 
 
 def downloads_dir(home=None):

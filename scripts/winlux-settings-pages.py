@@ -596,6 +596,11 @@ _TR = {
     "Volume": ("Volume", "Volumen", "Lautstärke"),
     "Muet": ("Mute", "Silencio", "Stumm"),
     "Mélangeur de volume": ("Volume mixer", "Mezclador de volumen", "Lautstärkemixer"),
+    "Son de démarrage": ("Startup sound", "Sonido de inicio", "Startsound"),
+    "Jouer un son à l’ouverture de session": ("Play a sound when you sign in", "Reproducir un sonido al iniciar sesión", "Beim Anmelden einen Ton abspielen"),
+    "Un son court et doux, une fois par session.": ("A short, soft sound, once per session.", "Un sonido corto y suave, una vez por sesión.", "Ein kurzer, sanfter Ton, einmal pro Sitzung."),
+    "Son": ("Sound", "Sonido", "Sound"),
+    "Écouter": ("Listen", "Escuchar", "Anhören"),
     "Aucune application ne joue de son pour l’instant.": ("No app is playing sound right now.", "Ninguna aplicación reproduce sonido ahora.", "Zurzeit gibt keine App Ton wieder."),
     # Gestionnaire de fichiers
     "Explorateur de fichiers": ("File Explorer", "Explorador de archivos", "Datei-Explorer"),
@@ -1356,6 +1361,14 @@ def speech_tool():
     return ["/usr/bin/python3", str(script)] if script.is_file() else None
 
 
+def startup_sound_tool():
+    if have("winlux-startup-sound"): return ["winlux-startup-sound"]
+    script = Path(__file__).resolve().with_name("winlux-startup-sound.py")
+    return ["/usr/bin/python3", str(script)] if script.is_file() else None
+
+
+# Noms affichés des sons de démarrage (#605) : noms propres, comme « Prisme ».
+STARTUP_SOUND_NAMES = {"eveil": "Éveil"}
 def captions_running():
     """Bande des sous-titres ouverte pour ce compte : même fichier d'état que
     winlux-speech (runtime_dir, speech-captions.pid), sans lancer l'outil (#907)."""
@@ -3032,6 +3045,29 @@ class ExtraPages:
             name = props.get("application.name") or props.get("application.process.binary") or props.get("media.name") or "?"
             self.volume_row(box, name, volume_percent(stream),
                             lambda v, i=stream.get("index"): run(["pactl", "set-sink-input-volume", str(i), f"{v}%"]))
+        self.section_startup_sound()
+
+    def section_startup_sound(self):
+        """Son « Éveil » à l’ouverture de session (#605), activé par défaut."""
+        tool = startup_sound_tool()
+        result = run(tool + ["status"]) if tool else None
+        state = keyvals(result.stdout) if result else {}
+        sounds = [name for name in state.get("sounds", "").split(",") if name]
+        if not sounds: return
+        choice = {"sound": state.get("sound") if state.get("sound") in sounds else sounds[0],
+                  "on": state.get("enabled") == "1"}
+
+        def save(**changes):
+            choice.update(changes)
+            run(tool + ["set", "on" if choice["on"] else "off", choice["sound"]])
+        self.section(_t("Son de démarrage"))
+        box = self.card()
+        self.switch(box, _t("Jouer un son à l’ouverture de session"), choice["on"], lambda on: save(on=on),
+                    _t("Un son court et doux, une fois par session."))
+        if len(sounds) > 1:
+            self.combo(box, _t("Son"), [(name, STARTUP_SOUND_NAMES.get(name, name)) for name in sounds],
+                       choice["sound"], lambda name: save(sound=name))
+        self.actions(box, [(_t("Écouter"), lambda: self.spawn(tool + ["preview", choice["sound"]]))])
 
     def volume_row(self, parent, title, value, changed):
         scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)

@@ -472,6 +472,15 @@ wait_desktop() {
                 test /run/winlux/update-notice -nt "$HOME/.local/state/winlux/update-notice-seen"; then
                 /usr/bin/winlux-update-page notify >>"$logs/update-notice.log" 2>&1 &
             fi
+            # Disque presque plein (seuil de winlux-report) : une minute sur
+            # douze tours ; Python ne démarre que si df voit un disque sous le
+            # seuil ou qu'un avis est noté.
+            disk_tick=$(( ${disk_tick:-0} % 12 + 1 ))
+            if test "$disk_tick" = 1 && test -x /usr/bin/winlux-disk-watch &&
+                { test -s "${XDG_RUNTIME_DIR:-/tmp/winlux-$uid}/winlux-disk-low" ||
+                  df -Pk / "$HOME" 2>/dev/null | awk 'NR > 1 && ($4 < 2097152 || $4 * 20 < $2) { low = 1 } END { exit !low }'; }; then
+                /usr/bin/winlux-disk-watch check >>"$logs/disk-watch.log" 2>&1 &
+            fi
             sleep 5
         done
     ) </dev/null >/dev/null 2>&1 &

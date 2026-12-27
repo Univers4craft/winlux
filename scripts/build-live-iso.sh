@@ -943,6 +943,11 @@ if test -s /etc/fstab; then
     else /bin/busybox mount -a 2>/dev/null || true; fi
     /sbin/swapon -a 2>/dev/null || /bin/busybox swapon -a 2>/dev/null || true
 fi
+# Compression de la mémoire (zram) des petites machines (#242) : réglage
+# ZRAM=auto|on|off de /etc/winlux/memory.conf, auto par défaut (sous 3 Gio).
+if test -x /usr/bin/winlux-memory; then
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/winlux-memory apply >/dev/null 2>&1 || true
+fi
 # Système installé : le bureau s'ouvre sous le compte créé à l'installation,
 # plus en root. Seuls les services système restent en root ; le bureau passe
 # par le relais winlux-root pour ce qui touche au système. winlux.root-session=1
