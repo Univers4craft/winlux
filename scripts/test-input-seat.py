@@ -10,7 +10,10 @@ compte n'est mis dans le groupe input.
 import os
 from pathlib import Path
 import runpy
+import shutil
 import struct
+import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
@@ -192,6 +195,19 @@ assert [(pid, target) for pid, _u, target in found] == [(777, pcm)], found
 assert seat["mappers"](seat["devices"](), 4343) == []
 (fake / "maps").write_text(maps_line(card) + f"7f10-7f20 rw-s 00000000 00:05 13 {pcm}\n")
 assert seat["mappers"](seat["devices"](), 4242) == []
+# Fil principal sorti (#1453) : sa table de projections est vide, celle
+# d'un fil encore vivant (même mémoire) montre le tampon du micro.
+(fake / "maps").write_text("")
+(fake / "task/778").mkdir(parents=True)
+(fake / "task/778/maps").write_text(maps_line(pcm))
+(fake / "task/778/status").write_text("Name:\tespion\nUid:\t4343\t4343\t4343\t4343\n")
+found = seat["mappers"](seat["devices"](), 4242)
+assert [(pid, target) for pid, _u, target in found] == [(777, pcm)], found
+# Un fil passé à un autre compte compte aussi : le compte du siège ne protège
+# pas un processus dont un fil est à quelqu'un d'autre.
+(fake / "status").write_text("Name:\tespion\nUid:\t4242\t4242\t4242\t4242\n")
+found = seat["mappers"](seat["devices"](), 4242)
+assert [(pid, target) for pid, _u, target in found] == [(777, pcm)], found
 
 # Verrou : un watch() pendant un apply() ne fait rien.
 held = seat["seat_lock"](True)
@@ -200,6 +216,35 @@ os.close(held)
 again = seat["seat_lock"](False)
 assert again is not None
 os.close(again)
+
+# Descripteur vu dans la table d'un fil seulement (#1453) : fil principal
+# sorti (zombie, /proc/<pid>/fd illisible) ou table propre au fil.
+proc = tmp / "proc/5000"
+(proc / "task/5001/fd").mkdir(parents=True)
+(proc / "status").write_text("Name:\tjeu\nUid:\t1001\t1001\t1001\t1001\n")
+(proc / "task/5001/status").write_text("Name:\tjeu\nUid:\t1001\t1001\t1001\t1001\n")
+keyboard = str(tmp / "dev/input/event0")
+(proc / "task/5001/fd/7").symlink_to(keyboard)
+found = [h for h in seat["holders"]([keyboard]) if h[0] == 5000]
+assert found == [(5000, {1001}, (5001, 7), keyboard)], found
+assert seat["fd_link"](5000, (5001, 7)) == "/proc/5000/task/5001/fd/7"
+assert seat["revoked"](5000, (5001, 7)) is False, "hors de portée de pidfd_getfd : à arrêter"
+# Le même descripteur aussi dans la table du processus. Sans kcmp (ici,
+# faux /proc), on ne sait pas si le fil partage cette table : fermé par
+# défaut, les deux sont signalés et le programme sera arrêté.
+(proc / "fd").mkdir()
+(proc / "fd/7").symlink_to(keyboard)
+found = sorted((h for h in seat["holders"]([keyboard]) if h[0] == 5000), key=str)
+assert found == sorted([(5000, {1001}, 7, keyboard), (5000, {1001}, (5001, 7), keyboard)], key=str), found
+shutil.rmtree(tmp / "proc")
+
+# Le même cas sur le vrai /proc (#1453), un fichier ordinaire à la place de
+# l'appareil : fil à table propre, puis fil principal sorti.
+if sys.platform.startswith("linux"):
+    env = {k: v for k, v in os.environ.items() if k != "WINLUX_SEAT_ROOT"}
+    run = subprocess.run([sys.executable, str(root / "scripts/test-input-seat-threads.py")], env=env,
+                         capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0 and run.stdout.strip().endswith("ok"), run.stdout + run.stderr
 
 # Contrôle périodique (descripteur reçu après le changement de compte).
 assert "/usr/bin/winlux-seat watch" in init and main(["winlux-seat", "watch"]) == 0

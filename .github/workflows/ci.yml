@@ -360,8 +360,10 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-pen-input|')
         run: python3 -B scripts/test-pen-input.py
       - name: Imprimantes du réseau (avahi-daemon lancé avant CUPS)
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-avahi-printers|')
-        run: python3 -B scripts/test-avahi-printers.py
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-avahi-printers|') || contains(env.CI_TESTS, '|test-nom-machine|')
+        run: |
+          python3 -B scripts/test-avahi-printers.py
+          python3 -B scripts/test-nom-machine.py
       - name: su et sudo (droits de la base Ubuntu, su par sudo)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-su-sudo|')
         run: python3 -B scripts/test-su-sudo.py
@@ -386,8 +388,11 @@ jobs:
       - name: Crashes reported with their stack, by themselves
         run: python3 -B scripts/test-crash-stacks.py
       - name: Udev rules shipped where updates deliver them
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-udev-rules-payload|')
-        run: python3 -B scripts/test-udev-rules-payload.py
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-udev-rules-payload|') || contains(env.CI_TESTS, '|test-clavier-prive|') || contains(env.CI_TESTS, '|test-hid-clavier|')
+        run: |
+          python3 -B scripts/test-udev-rules-payload.py
+          python3 -B scripts/test-clavier-prive.py
+          python3 -B scripts/test-hid-clavier.py
       - name: Images always know their build commit
         run: python3 -B scripts/test-build-commit.py
 
@@ -420,9 +425,10 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-signin|')
         run: python3 -B scripts/test-signin.py
       - name: Vérifier le contrôle parental (le compte surveillé ne lève pas sa restriction, #661)
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-parental|') || contains(env.CI_TESTS, '|test-parental-account-name|')
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-parental|') || contains(env.CI_TESTS, '|test-parental-copie-runtime|') || contains(env.CI_TESTS, '|test-parental-account-name|')
         run: |
           python3 -B scripts/test-parental.py
+          python3 -B scripts/test-parental-copie-runtime.py
           sudo apt-get install -y -q xvfb xauth python3-gi gir1.2-gtk-3.0
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-parental-account-name.py
       - name: Vérifier que le Xorg de l'init a sa session (changement d'utilisateur, VT)
@@ -457,6 +463,9 @@ jobs:
       - name: Vérifier l'installateur sous disque lent (UUID par udev) et sa page d'erreur
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-blkid|')
         run: python3 -B scripts/test-installer-blkid.py
+      - name: Vérifier l'installateur sur disque lent ou occupé (parted, page d'erreur, Réessayer)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-disk|')
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-installer-disk.py
       - name: Vérifier le libellé du clavier canadien de l'installeur
         run: python3 -B scripts/test-installer-keyboard-labels.py
       - name: Vérifier l'entrée de démarrage UEFI « Winlux » (NVRAM) en plus du chemin de secours
@@ -518,6 +527,9 @@ jobs:
       - name: Vérifier l'application Horloge (alarmes, minuteurs, concentration)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-alarms|')
         run: python3 -B scripts/test-alarms.py
+
+      - name: Check the startup sound (Éveil on by default, Settings switch, silent stubs)
+        run: python3 -B scripts/test-startup-sound.py
 
       - name: Vérifier la barre des tâches redessinée (état groupé, recherche, thème clair ou sombre, style flottant)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-redesign|')
@@ -596,7 +608,7 @@ jobs:
         run: python3 -B scripts/test-input-every-account.py
 
       - name: Vérifier le clavier tactile et les réglages avancés de la souris
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-input-devices|') || contains(env.CI_TESTS, '|test-installer-licence|') || contains(env.CI_TESTS, '|test-installer-osk|') || contains(env.CI_TESTS, '|test-lock-accounts|') || contains(env.CI_TESTS, '|test-lock-accounts-refresh|') || contains(env.CI_TESTS, '|test-lock-monitors|') || contains(env.CI_TESTS, '|test-lock-osk|') || contains(env.CI_TESTS, '|test-lock-signin|') || contains(env.CI_TESTS, '|test-lock-wake|') || contains(env.CI_TESTS, '|test-signin-page|') || contains(env.CI_TESTS, '|test-sound-devices|') || contains(env.CI_TESTS, '|test-wifi-image|')
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-input-devices|') || contains(env.CI_TESTS, '|test-installer-licence|') || contains(env.CI_TESTS, '|test-installer-autologin|') || contains(env.CI_TESTS, '|test-installer-osk|') || contains(env.CI_TESTS, '|test-lock-accounts|') || contains(env.CI_TESTS, '|test-lock-monitors|') || contains(env.CI_TESTS, '|test-lock-osk|') || contains(env.CI_TESTS, '|test-lock-signin|') || contains(env.CI_TESTS, '|test-lock-wake|') || contains(env.CI_TESTS, '|test-signin-page|') || contains(env.CI_TESTS, '|test-sound-devices|') || contains(env.CI_TESTS, '|test-wifi-image|') || contains(env.CI_TESTS, '|test-lock-accounts-refresh|') || contains(env.CI_TESTS, '|test-installer-password|')
         run: |
           sudo apt-get install -y -q xvfb xauth xdotool python3-gi python3-gi-cairo gir1.2-gtk-3.0
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-input-devices.py
@@ -612,6 +624,8 @@ jobs:
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-installer-osk.py
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-installer-osk.py --clavier
           xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-installer-licence.py
+          xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-installer-autologin.py
+          xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-installer-password.py
 
       - name: Vérifier les grandes images X11 en 1080p
         run: |
@@ -643,6 +657,7 @@ jobs:
           bash scripts/test-updater.sh
           sh scripts/test-update-notes.sh
           python3 -B scripts/test-update-guard.py
+          python3 -B scripts/test-machine-identity.py
           python3 -B scripts/test-restore-point.py
           python3 -B scripts/test-apt-metadata.py
           python3 -B scripts/test-update-first-boot.py
