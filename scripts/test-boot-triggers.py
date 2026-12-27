@@ -22,14 +22,16 @@ with tempfile.TemporaryDirectory() as tmp:
         fake.write_text("#!/bin/sh\nprintf '%s\\n' " + " ".join(values) + "\n")
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
     os.environ["PATH"] = tmp + os.pathsep + os.environ["PATH"]
-    states("installed", "triggers-pending", "triggers-awaited", "config-files")
+    states("'installed bash'", "'triggers-pending shared-mime-info'", "'triggers-awaited winlux-desktop'", "'config-files ancien'")
     assert only() is True
-    states("installed", "triggers-pending", "half-configured")
+    states("'installed bash'", "'triggers-pending shared-mime-info'", "'half-configured winlux-desktop'")
     assert only() is False, "half-configured package: configure before the desktop"
-    states("installed", "config-files")
+    states("'installed bash'", "'config-files ancien'")
     assert only() is False, "nothing pending"
-    states("installed", "unpacked")
+    states("'installed bash'", "'unpacked winlux-desktop'")
     assert only() is False
+    states("'installed bash'", "'triggers-pending libc-bin'")
+    assert only() is False, "ldconfig (libc-bin) runs before the desktop (#1268)"
 
 source = (ROOT / "scripts/winlux-update-apt.py").read_text(encoding="utf-8")
 assert "if audit and only_triggers_pending() and triggers_later():" in source

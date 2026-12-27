@@ -7,10 +7,11 @@
 //! (domaine public). Les comportements que la documentation ne fixe pas sont
 //! marqués « inférence » à l'endroit où ils sont choisis.
 //!
-//! PathCchSkipRoot et PathCchCombineEx restent dans kernel32_path.rs (#1383).
-//! PathCchCanonicalize(Ex), PathCchCombine, PathCchAppend(Ex) et
-//! PathAlloc* ne sont pas servies ici : leur règle de construction
-//! automatique des chemins « \\?\ » longs n'est pas documentée.
+//! PathCchSkipRoot, PathCchCombine(Ex), PathCchCanonicalize(Ex),
+//! PathAllocCanonicalize et PathAllocCombine sont dans kernel32_path.rs
+//! (#1383, LocalSend) ; la construction automatique d'un préfixe « \\?\ »
+//! pour les chemins longs n'y est pas faite, faute de règle documentée.
+//! PathCchAppend(Ex) n'est pas servie.
 
 const S_OK: i32 = 0;
 const S_FALSE: i32 = 1;

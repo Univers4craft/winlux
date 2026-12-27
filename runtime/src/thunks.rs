@@ -1079,6 +1079,16 @@ pub fn api_trace_missing(dll: &str, func: &str) {
     }
 }
 
+/// Ligne de diagnostic du journal d'API pour un sujet (`pseudoconsole`,
+/// `namedpipe`…), quand WINLUX_APITRACE le vise ou trace tout.
+pub fn api_topic(topic: &str, line: std::fmt::Arguments) {
+    let wanted = api_trace_filter()
+        .is_some_and(|f| f.is_empty() || f.iter().any(|x| topic.contains(x.as_str())));
+    if wanted {
+        api_log(&format!("winlux[api] {line}"));
+    }
+}
+
 /// Journalise le nom demandé à GetProcAddress (DLL du programme ou DLL
 /// intégrée trouvée), quand le traçage d'API vise GetProcAddress.
 pub fn api_trace_lookup(module: &str, func: &str, found: bool) {

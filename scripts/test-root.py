@@ -166,6 +166,19 @@ try:
     check(answer.get("ok") is False and log.read_text().splitlines()[-1].endswith("session-switch bob"),
           f"bascule ratée signalée comme ratée : {answer}")
     check(not (work / "run/winlux/lock/release-1").exists(), "bascule ratée : aucun verrou libéré")
+    # Depuis l'écran verrouillé d'un autre compte (#343) : aucun secret,
+    # bascule vers la session verrouillée de bob, aucun verrou libéré.
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.connect(str(work / "root.sock"))
+        sock.sendall(b'{"op": "switch", "user": "bob", "locked": true}\n')
+        answer = _json.loads(sock.makefile().readline())
+    check(log.read_text().splitlines()[-1].endswith("session-switch-locked bob"),
+          f"bascule verrouillée demandée à winlux-sessions : {log.read_text().splitlines()[-1]}")
+    check(not (work / "run/winlux/lock/release-1").exists(), "bascule verrouillée : aucun verrou libéré")
+    # register/unregister réservés à l'init : un compte ne se déclare pas
+    # au premier plan sur l'écran d'un autre (le siège le suivrait).
+    check(control(["session-register", "bob"]) is None and control(["session-unregister", "alice"]) is None,
+          "session-register et session-unregister refusés au relais")
     # Bascule réussie vers une session ouverte (#762) : son verrou est libéré
     # au nom du compte vérifié, sur son écran.
     os.environ["WINLUX_ROOT_PREFIX"] = str(work)
