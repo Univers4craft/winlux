@@ -570,6 +570,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] MoveFileW vers une destination existante rend ERROR_ALREADY_EXISTS (183), comme MoveFileA et MoveFileEx (#2118).
 - [x] Profil neuf : C:\Program Files, C:\Program Files (x86), C:\ProgramData et le dossier Programmes commun du menu Démarrer existent dès le premier lancement (#2478).
 
+- [x] Startup sound at sign-in (Forgejo #605, PR 607, 19/12/2026): « Éveil », chosen by damien among five candidates synthesized by `scripts/render-startup-sounds.py`, in `assets/sounds/startup/eveil.ogg`. Played once by `winlux-startup-sound` from `winlux-session-startup`, on by default, never when system sounds are off or the output is muted, never louder than the output at 40 % even at full volume; switch and Listen button in Settings > System > Sound. Test: `scripts/test-startup-sound.py` (stub players, silent).
+
 ### Tri des issues GitHub (07/11/2026, PR #564)
 
 - [x] Issues vérifiées une à une sur master 14d19b7 : #29, #30, #233, #266, #267, #270, #272 fermées (livrées sans avoir été closes), #498 fermée comme doublon de #521 ; #23, #28, #179, #183 commentées (partielles).
