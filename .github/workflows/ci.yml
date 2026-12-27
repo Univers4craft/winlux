@@ -230,6 +230,8 @@ jobs:
       - name: Vérifier la description du matériel (cœurs, modèles du processeur et de la carte graphique)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-benchmark-materiel|')
         run: python3 -B scripts/test-benchmark-materiel.py
+      - name: Memory compression on small machines only
+        run: python3 -B scripts/test-memory-zram.py
 
       - name: Vérifier l affichage des mises à jour (taille seulement si disponible)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-update-listing|')
