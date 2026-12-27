@@ -298,7 +298,7 @@ chmod 755 \
     "$stage/opt/winlux/scripts/test-runtime.sh" \
     "$stage/opt/winlux/scripts/run-tls-suite.sh" \
     "$stage/opt/winlux/scripts/test-runtime-parallel.sh"
-for name in hello exitcode p1_suite dll_import dll_deps ntdll_exports register_wait fil_etranger taches_compte chromium_compat cabinet_lz delay_import findfiles crt_suite gui_suite controls_suite gui_demo explorer_regression imageviewer voicerecorder power_api audio_suite d3d_suite gl_vk_suite system32_suite tls_suite print_suite winpaths uac_suite comctl_suite bars_suite commdlg_suite menu_suite calc palette_suite libelle_vide_suite; do
+for name in hello exitcode p1_suite dll_import dll_deps ntdll_exports register_wait fil_etranger taches_compte chromium_compat cabinet_lz delay_import findfiles crt_suite gui_suite controls_suite gui_demo explorer_regression imageviewer voicerecorder power_api audio_suite d3d_suite gl_vk_suite system32_suite tls_suite print_suite winpaths uac_suite comctl_suite bars_suite commdlg_suite menu_suite calc palette_suite libelle_vide_suite cadre_menu_suite; do
     cp "$root/target/x86_64-pc-windows-msvc/release/$name.exe" "$stage/opt/winlux/tests/$name.exe"
 done
 # Calculatrice (calculatrice, chronomètre, minuteur, réveil) au menu Démarrer
@@ -1103,6 +1103,11 @@ if test -n "$desktop_user"; then
     # /run/winlux/journal (0755). Avant, un journal 1777 aux fichiers 0666
     # laissait n'importe quel compte effacer ou falsifier les plantages
     # d'un autre, que winlux-report envoie sur GitHub.
+    # Marqueurs de verrouillage (un par écran) : dossier collant à root,
+    # créé ici, pour qu'aucun compte n'en soit propriétaire et ne puisse
+    # effacer ou remplacer les marqueurs des autres (#1301).
+    /bin/busybox rm -rf /run/winlux/lock
+    /bin/busybox mkdir -m 1777 /run/winlux/lock
     /bin/busybox mkdir -p /run/winlux/journal
     /bin/busybox chown 0:0 /run/winlux/journal
     /bin/busybox chmod 0755 /run/winlux/journal
@@ -1613,12 +1618,17 @@ Journal : /run/winlux/xorg-secours" ;;
     fi
     boot_mark session
     # Bureau ouvert et stable pendant une minute : la mise à jour est validée.
-    (
-        /bin/busybox sleep 60
-        if /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
-            /usr/bin/winlux-update --confirm-boot >>/run/winlux/boot-update.log 2>&1 || true
-        fi
-    ) &
+    # Avec un compte (#1283), c'est la session du compte qui doit tenir une
+    # minute (boucle de session plus bas), pas seulement Xorg : une session
+    # qui meurt toutes les 30 s validait la version cassée.
+    if test -z "$desktop_user"; then
+        (
+            /bin/busybox sleep 60
+            if /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
+                /usr/bin/winlux-update --confirm-boot >>/run/winlux/boot-update.log 2>&1 || true
+            fi
+        ) &
+    fi
     # Bureau à distance : relancé au démarrage s'il était activé.
     DISPLAY=:0 /usr/bin/winlux-remote-config ensure >/dev/null 2>&1 &
     # Dossiers partagés : serveur relancé s'il y a des partages actifs.
@@ -1677,6 +1687,12 @@ Journal : /run/winlux/xorg-secours" ;;
         lock_at_start=0
         test "$desktop_autologin" = 1 || lock_at_start=1
         quick_exits=0
+        # Version à l'essai (mise à jour A/B ou APT pas encore validée) : une
+        # session qui ne tient pas une minute compte comme un échec (#1283).
+        update_trial=0
+        if test -e /var/lib/winlux/update-trial || /bin/busybox grep -qx 'state=trial' /.winlux-ab/state 2>/dev/null; then
+            update_trial=1
+        fi
         session_limits=
         test -x /usr/bin/prlimit && session_limits='/usr/bin/prlimit --rtprio=20 --nice=31'
         while /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; do
@@ -1731,6 +1747,10 @@ Journal : /run/winlux/xorg-secours" ;;
                     /bin/busybox kill -KILL "-$session_pid" 2>/dev/null || true
                     break
                 fi
+                if test "$update_trial" = 1 && test $(( $(/bin/busybox date +%s) - session_started )) -ge 60; then
+                    update_trial=0
+                    (/usr/bin/winlux-update --confirm-boot >>/run/winlux/boot-update.log 2>&1 || true) &
+                fi
                 # Changement de terminal (autre compte, Ctrl+Alt+Fn) : le siège
                 # suit la session au premier plan.
                 # Lu par read, commande interne : pas de cat à chaque tour (#3312).
@@ -1755,7 +1775,8 @@ Journal : /run/winlux/xorg-secours" ;;
             # Une déconnexion demandée n'est pas un échec (#1564).
             if test "$logged_off" = 1; then
                 quick_exits=0
-            elif test $(( $(/bin/busybox date +%s) - session_started )) -lt 20; then
+            elif test $(( $(/bin/busybox date +%s) - session_started )) -lt 20 || \
+                { test "$update_trial" = 1 && test $(( $(/bin/busybox date +%s) - session_started )) -lt 60; }; then
                 quick_exits=$((quick_exits + 1))
                 if test "$quick_exits" -ge 3; then
                     /bin/busybox tail -n 40 "/run/winlux/session-$desktop_user.log" >&2

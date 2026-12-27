@@ -705,6 +705,9 @@ _TR = {
     'Dossier des images': ('Picture folder', 'Carpeta de imágenes', 'Bildordner'),
     'Aucun dossier choisi.': ('No folder chosen.', 'No se eligió ninguna carpeta.', 'Kein Ordner ausgewählt.'),
     'Changer d’image toutes les': ('Change picture every', 'Cambiar de imagen cada', 'Bild wechseln alle'),
+    '10 secondes': ('10 seconds', '10 segundos', '10 Sekunden'),
+    '20 secondes': ('20 seconds', '20 segundos', '20 Sekunden'),
+    '30 secondes': ('30 seconds', '30 segundos', '30 Sekunden'),
     '1 minute': ('1 minute', '1 minuto', '1 Minute'),
     '10 minutes': ('10 minutes', '10 minutos', '10 Minuten'),
     '30 minutes': ('30 minutes', '30 minutos', '30 Minuten'),
@@ -2633,6 +2636,16 @@ class ExtraPages:
             swatch.connect("clicked", lambda *_, c=color: self.tool(["winlux-personalize", "accent", c]))
             palette.pack_start(swatch, False, False, 0)
         custom = Gtk.ColorButton(title=_t("Personnalisée…"))
+        # #1273 : le bouton montre la couleur en place et dit ce qu'il fait ;
+        # sa boîte s'ouvre sur elle, pas sur le noir (un « Sélectionner »
+        # sans rien toucher garde l'accentuation).
+        current = Gdk.RGBA()
+        if not current.parse(accent): current.parse(ACCENTS[0])
+        custom.set_rgba(current)
+        custom.set_use_alpha(False)
+        custom.set_tooltip_text(_t("Personnalisée…"))
+        custom.get_accessible().set_name(_t("Personnalisée…"))
+        if accent.lower() not in ACCENTS: custom.get_style_context().add_class("chosen")
         custom.connect("color-set", lambda w: self.tool(["winlux-personalize", "accent", "#%02x%02x%02x" % tuple(
             round(v * 255) for v in (w.get_rgba().red, w.get_rgba().green, w.get_rgba().blue))]))
         palette.pack_start(custom, False, False, 0)
@@ -2756,16 +2769,23 @@ class ExtraPages:
 
         def pick(*_):
             dialog = Gtk.FileChooserNative.new(_t("Choisir un dossier"), self, Gtk.FileChooserAction.SELECT_FOLDER, None, None)
-            if folder: dialog.set_current_folder(folder)
+            # #1274 : sans dossier choisi, la boîte s'ouvrait sur « Récents »,
+            # une liste vide où « Ouvrir » reste grisé : le dossier Images du
+            # compte, là où sont les photos, à défaut le dossier personnel.
+            start = folder or GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or str(Path.home())
+            if not Path(start).is_dir(): start = str(Path.home())
+            dialog.set_current_folder(start)
             if dialog.run() == Gtk.ResponseType.ACCEPT and dialog.get_filename():
                 self.tool(tool + ["set", "SLIDE_FOLDER", dialog.get_filename()], refresh=False, after=reopen)
             dialog.destroy()
         chooser.connect("clicked", pick)
         self.row(box, _t("Dossier des images"), chooser, folder or _t("Aucun dossier choisi."))
         self.combo(box, _t("Changer d’image toutes les"),
-                   [("1", _t("1 minute")), ("10", _t("10 minutes")), ("30", _t("30 minutes")), ("60", _t("1 heure")),
-                    ("360", _t("6 heures")), ("1440", _t("1 jour"))], moods.get("slide_minutes", "30"),
-                   lambda value: self.tool(tool + ["set", "SLIDE_MINUTES", value], refresh=False))
+                   [("10", _t("10 secondes")), ("20", _t("20 secondes")), ("30", _t("30 secondes")),
+                    ("60", _t("1 minute")), ("600", _t("10 minutes")), ("1800", _t("30 minutes")),
+                    ("3600", _t("1 heure")), ("21600", _t("6 heures")), ("86400", _t("1 jour"))],
+                   moods.get("slide_seconds", "1800"),
+                   lambda value: self.tool(tool + ["set", "SLIDE_SECONDS", value], refresh=False))
         self.switch(box, _t("Ordre aléatoire"), moods.get("slide_shuffle") == "on",
                     lambda on: self.tool(tool + ["set", "SLIDE_SHUFFLE", "on" if on else "off"], refresh=False))
         self.actions(box, [(_t("Image suivante"), lambda: self.tool(tool + ["next"], refresh=False), bool(folder))])

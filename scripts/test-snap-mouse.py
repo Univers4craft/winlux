@@ -113,7 +113,7 @@ def drag(window, to, steps=12):
 
 
 try:
-    start("openbox", "--config-file", str(home / ".config/openbox/rc.xml"))
+    start("openbox", "--sm-disable", "--config-file", str(home / ".config/openbox/rc.xml"))
     time.sleep(1)
     script = ("import gi; gi.require_version('Gtk','3.0'); from gi.repository import Gtk;"
               "w=Gtk.Window(title='ancrage-souris'); w.set_default_size(500,300); w.move(300,200);"

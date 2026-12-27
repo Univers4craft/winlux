@@ -308,6 +308,22 @@ def save_notes(work, data):
     for old in sorted(NOTES.glob("*.md"), key=lambda path: path.stat().st_mtime)[:-NOTES_KEEP]:
         old.unlink(missing_ok=True)
 
+def bare(version):
+    return version.strip().removeprefix("v")
+
+def newer(candidate, installed=None):
+    """Vrai si `candidate` est strictement plus récente que la version
+    installée (#1260). Une version publiée plus ancienne (release GitHub
+    antérieure à l'ISO installée, ou vieux manifeste signé rejoué) n'est
+    jamais une mise à jour : le retour en arrière passe par --rollback."""
+    installed = installed_version() if installed is None else installed
+    if not bare(installed): return True
+    try:
+        return subprocess.run(["dpkg", "--compare-versions", bare(candidate), "gt", bare(installed)],
+                              stderr=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        return False
+
 def state():
     """État lisible par la page Mises à jour : une clé=valeur par ligne."""
     installed = read("/usr/share/winlux/version")
@@ -316,7 +332,7 @@ def state():
     if cached:
         try:
             data = manifest(cached)
-            if data["version"] != installed:
+            if newer(data["version"], installed):
                 values.update(available=data["version"], download_bytes=data["download_bytes"],
                               unpacked_kib=data["unpacked_kib"])
                 if (NOTES / f"{data['version']}.md").is_file(): values["notes"] = data["version"]
@@ -333,7 +349,9 @@ def state():
     values["rolled_reason"] = rolled.get("reason", "")
     values["trial"] = fields(read(TRIAL)).get("version", "")
     values["restore_point"] = fields(read(RESTORE_POINT)).get("date", "")
-    previous = package_version(CACHE / "previous.deb")
+    # Même règle que --list (#1262) : réserve A/B d'abord, jamais la version
+    # en cours ni une plus récente.
+    previous = kept_previous()
     values["previous"] = "v" + previous if previous else ""
     values["reboot"] = "1" if read(RUN / "update-action") == "reboot" else "0"
     for key, value in values.items(): print(f"{key}={value}")
@@ -515,7 +533,7 @@ def listing():
     cached = read(STATE / "available-manifest")
     if cached:
         data = manifest(cached)
-        if data["version"] == read("/usr/share/winlux/version"):
+        if not newer(data["version"], read("/usr/share/winlux/version")):
             # À jour : ni taille ni composants, qui laissaient croire à une
             # mise à jour en attente (« Taille à télécharger : 463 Mo »).
             print("Winlux est à jour.")
@@ -556,7 +574,9 @@ def kept_previous():
     if state.get("reserve") == "yes":
         return state.get("previous_version", "").removeprefix("v")
     previous = package_version(CACHE / "previous.deb")
-    return "" if previous == installed_version().removeprefix("v") else previous
+    # Après un retour A/B, previous.deb est la version en cours (#1262) ;
+    # une version « précédente » est toujours plus ancienne que l'installée.
+    return previous if previous and newer(installed_version(), previous) else ""
 
 def fields(text):
     return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
@@ -765,18 +785,34 @@ def refresh_desktop_caches_later(version, marker, log=RUN / "desktop-caches.log"
         print(f"Caches du bureau non relancés : {error}", file=sys.stderr)
         return False
 
+# Déclencheurs dpkg qui ne refont que des caches (MIME, applications,
+# icônes, pages de manuel) : l'emplacement B les a déjà refaits
+# (winlux-ab refresh_caches), le système peut démarrer sans les attendre.
+# Les autres (ldconfig de libc-bin, initramfs…) passent avant le bureau (#1268).
+DEFERRABLE_TRIGGERS = {"shared-mime-info", "desktop-file-utils", "hicolor-icon-theme", "man-db", "mailcap"}
+
 def only_triggers_pending():
-    """Vrai si dpkg n'attend que des déclencheurs (MIME, applications…).
+    """Vrai si dpkg n'attend que des déclencheurs de DEFERRABLE_TRIGGERS.
 
     L'emplacement B est installé avec --no-triggers puis ses caches refaits
     (winlux-ab) : au premier démarrage, dpkg --configure -a ne faisait plus
     que rejouer shared-mime-info et desktop-file-utils, 40 à 60 s logo seul à
-    l'écran (#240). Un paquet à moitié installé, lui, reste traité tout de suite."""
-    report = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Status}\n"],
-                            capture_output=True, text=True)
-    states = {line.strip() for line in report.stdout.splitlines() if line.strip()}
-    pending = states - {"installed", "not-installed", "config-files"}
-    return report.returncode == 0 and bool(pending) and pending <= {"triggers-pending", "triggers-awaited"}
+    l'écran (#240). Un paquet à moitié installé, ou un déclencheur qui n'est
+    pas un simple cache, reste traité tout de suite (#1268)."""
+    try:
+        report = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Status} ${binary:Package}\n"],
+                                capture_output=True, text=True)
+    except OSError:
+        return False
+    if report.returncode != 0:
+        return False
+    pending = []
+    for line in report.stdout.splitlines():
+        status, _, package = line.strip().partition(" ")
+        if not status or status in ("installed", "not-installed", "config-files", "triggers-awaited"): continue
+        if status != "triggers-pending": return False
+        pending.append(package.split(":")[0])
+    return bool(pending) and all(name in DEFERRABLE_TRIGGERS for name in pending)
 
 def triggers_later(log=RUN / "dpkg-triggers.log"):
     """Déclencheurs dpkg en arrière-plan, priorité basse, après le bureau."""
@@ -786,7 +822,7 @@ def triggers_later(log=RUN / "dpkg-triggers.log"):
     try:
         with open(log, "ab") as output:
             subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
-                             start_new_session=True)
+                             start_new_session=True, env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
         return True
     except OSError as error:
         print(f"Déclencheurs dpkg non relancés : {error}", file=sys.stderr)
@@ -1031,7 +1067,7 @@ def main():
                     if result.returncode != 0: raise RuntimeError(result.stderr.strip())
                     BLOCKED.write_text(installed_version() + "\n")
                 elif args == ["--rollback"]:
-                    if not (cache / "previous.deb").is_file(): raise RuntimeError("Aucune sauvegarde du paquet précédent n’est disponible")
+                    if not kept_previous(): raise RuntimeError("Aucune sauvegarde du paquet précédent n’est disponible")
                     phase("restoring", -1, "Restauration du paquet précédent")
                     left = installed_version()
                     install(cache / "previous.deb", rollback=True)
@@ -1048,13 +1084,16 @@ def main():
                     data, _ = release_metadata(work)
                     shutil.copy2(work / "manifest", STATE / "available-manifest")
                     public_write(LAST_CHECK, str(int(time.time())) + "\n")
-                    if data["version"] != read("/usr/share/winlux/version"):
+                    if not newer(data["version"]) and bare(data["version"]) != bare(installed_version()):
+                        print(f"Version publiée {data['version']} plus ancienne que la version installée "
+                              f"{installed_version()} : ignorée (#1260).", file=sys.stderr)
+                    if newer(data["version"]):
                         save_notes(work, data)
                         published = fields(read(NOTICE))
                         if (published.get("kind"), published.get("version")) != ("available", data["version"]):
                             notice("available", data["version"])
                     listing()
-                    if args == ["--check"] or data["version"] == read("/usr/share/winlux/version"):
+                    if args == ["--check"] or not newer(data["version"]):
                         phase("idle", 100, "Recherche terminée")
                         return 0
                     if automatic and skipped_automatically(data["version"]):
@@ -1163,4 +1202,7 @@ def main():
 if __name__ == "__main__":
     try: sys.exit(main())
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        # La cause en dernière ligne du journal (#1357) : la sortie standard,
+        # tamponnée, passait après elle et « tail -n 1 » montrait la liste.
+        sys.stdout.flush()
         print(str(error), file=sys.stderr); sys.exit(1)

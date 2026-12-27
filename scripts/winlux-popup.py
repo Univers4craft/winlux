@@ -624,6 +624,12 @@ class Popup(Gtk.Application):
 
     def do_activate(self):
         if self.window and self.window.get_visible():self.hide();return
+        # Langue changée depuis le lancement (Paramètres > Heure et langue) :
+        # le panneau resté en mémoire gardait l'ancienne ; il se relance.
+        # Après la réponse à l'activation, sinon le lanceur restait seul.
+        if _interface_lang()!=_LANG:
+            GLib.idle_add(os.execv,sys.executable,[sys.executable,os.path.abspath(sys.argv[0])]+sys.argv[1:])
+            return
         if not self.window:self.build()
         self.on_open()
         self.window.show_all()

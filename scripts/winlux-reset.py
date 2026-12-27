@@ -377,7 +377,10 @@ def add_account(new_root, user, fullname, hashed):
         data = json.loads(read_text(config) or "{}")
     except ValueError:
         data = {}
-    data.update({"username": user, "fullname": fullname, "packages": [],
+    # Nouveau compte avec mot de passe : la connexion automatique choisie à
+    # l'installation ne le suit pas (#1394). « Tout supprimer » sert souvent
+    # avant de donner le PC : il s'ouvrait sans mot de passe.
+    data.update({"username": user, "fullname": fullname, "packages": [], "autologin": False,
                  "reset_date": time.strftime("%Y-%m-%d %H:%M:%S")})
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -401,13 +404,22 @@ def copy_preserved(old_root, new_root, paths):
             shutil.copy2(source, target, follow_symlinks=False)
 
 
+# États dpkg d'un paquet dont les fichiers sont en place. L'image d'origine
+# garde des paquets en « triggers-pending » (déclencheurs lancés au premier
+# démarrage) : ils étaient comptés comme retirés et listés sur le bureau
+# alors qu'ils sont toujours là (#1396).
+PRESENT_STATES = ("installed", "triggers-pending", "triggers-awaited", "half-configured", "unpacked")
+
+
 def installed_packages(root):
     packages, name = set(), None
     for line in read_text(root / "var/lib/dpkg/status").splitlines():
         if line.startswith("Package: "):
             name = line[9:].strip()
-        elif line.startswith("Status: ") and line.endswith(" installed") and name:
-            packages.add(name)
+        elif line.startswith("Status: ") and name:
+            words = line.split()
+            if len(words) == 4 and words[1] == "install" and words[3] in PRESENT_STATES:
+                packages.add(name)
     return packages
 
 
@@ -830,6 +842,11 @@ def configure_new_system(new, args, password, keep_names):
     if args.mode == "keep":
         users = merge_accounts(old_etc, new_etc)
         copy_preserved(ROOT, new, USER_FILES)
+        # Réglages de chaque compte gardé (#1398) : remis d'origine comme
+        # promis, mais mis de côté au redémarrage, pas effacés.
+        settings = [f"{row[2]}:{row[5]}\n" for row in users
+                    if len(row) > 5 and row[5].startswith("/home/") and ".." not in row[5]]
+        (STATE / "reset-settings").write_text("".join(settings), encoding="utf-8")
         removed = sorted(installed_packages(ROOT) - installed_packages(new))
         removed = [name for name in removed if not name.startswith(("linux-", "winlux-"))]
         if removed:
