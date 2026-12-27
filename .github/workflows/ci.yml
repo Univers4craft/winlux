@@ -655,6 +655,7 @@ jobs:
           sh scripts/test-update-notes.sh
           python3 -B scripts/test-update-guard.py
           python3 -B scripts/test-machine-identity.py
+          python3 -B scripts/test-disk-watch.py
           python3 -B scripts/test-restore-point.py
           python3 -B scripts/test-apt-metadata.py
           python3 -B scripts/test-update-first-boot.py
