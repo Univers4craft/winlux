@@ -162,6 +162,9 @@ jobs:
       - name: Vérifier les tables de traduction (aucune clé en double)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-translation-keys|')
         run: python3 -B scripts/test-translation-keys.py
+      - name: Vérifier l’ordre des sous-pages de Système (Windows 11, #892)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-settings-system-order|')
+        run: python3 -B scripts/test-settings-system-order.py
 
       - name: Vérifier les navigateurs hors ligne
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-browser-fetch|') || contains(env.CI_TESTS, '|test-browsers|')
@@ -653,6 +656,7 @@ jobs:
           sh scripts/test-update-notes.sh
           python3 -B scripts/test-update-guard.py
           python3 -B scripts/test-machine-identity.py
+          python3 -B scripts/test-disk-watch.py
           python3 -B scripts/test-restore-point.py
           python3 -B scripts/test-apt-metadata.py
           python3 -B scripts/test-update-first-boot.py

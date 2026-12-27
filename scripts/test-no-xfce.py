@@ -140,27 +140,43 @@ def purge_leftovers():
         pin = tmp / "pin"
         pin.write_text(stager["xfce_pin"](base["XFCE_BLOCKED"]))
         (tmp / "bin").mkdir()
-        (tmp / "bin/dpkg-query").write_text('#!/bin/sh\nprintf "%s" "$FAKE_DPKG"\n')
+        (tmp / "bin/dpkg-query").write_text('#!/bin/sh\nshift 3\nif test $# = 0; then printf "%s" "$FAKE_DPKG"; exit 0; fi\n'
+                                            'for p; do printf "%s" "$FAKE_DPKG" | grep "^$p " ; done\nexit 0\n')
         (tmp / "bin/apt-get").write_text('#!/bin/sh\necho "$*" >> "$FAKE_LOG"\n'
-                                         'case "$*" in -s*) printf "%s" "$FAKE_PLAN" ;; esac\n')
-        for tool in ("dpkg-query", "apt-get"):
+                                         'case "$*" in -s*)\n'
+                                         '  if test -n "$FAKE_EXTRA_PLAN" && echo "$*" | grep -q libxfce4ui; then\n'
+                                         '    printf "%s" "$FAKE_EXTRA_PLAN"; else printf "%s" "$FAKE_PLAN"; fi ;;\n'
+                                         'esac\n')
+        (tmp / "bin/apt-mark").write_text('#!/bin/sh\nshift\nfor p; do printf "%s\\n" "$FAKE_AUTO" | grep -qx "$p" && echo "$p"; done\n'
+                                          'exit 0\n')
+        for tool in ("dpkg-query", "apt-get", "apt-mark"):
             (tmp / "bin" / tool).chmod(0o755)
+        both = "thunar installed\nxfce4-panel installed\nmousepad config-files\nlibxfce4ui-2-0 installed\nxfce4-helpers installed\n"
+        everything = "Purg thunar [4.20]\nPurg xfce4-panel [4.20]\nPurg libxfce4ui-2-0 [4.20]\nPurg xfce4-helpers [4.20]\n"
+        # (label, dpkg, auto, plan, plan when the libraries are in, purge expected)
         cases = (
-            ("nothing installed", "", "", False),
-            ("XFCE alone", "thunar installed\nxfce4-panel installed\nmousepad config-files\n",
-             "Purg thunar [4.20]\nPurg xfce4-panel [4.20]\nPurg libxfce4ui-2-0 [4.20]\n", True),
-            ("another package would go", "thunar installed\n", "Purg thunar [4.20]\nPurg gvfs [1.5]\n", False),
+            ("nothing installed", "", "", "", "", None),
+            # apt-get purge never takes dependencies: the libraries pulled
+            # only by XFCE go in the same call (#1470).
+            ("XFCE and its libraries", both, "libxfce4ui-2-0\nxfce4-helpers\nthunar", everything, "",
+             "purge -y xfce4-panel thunar libxfce4ui-2-0 xfce4-helpers"),
+            ("libraries left by an earlier purge", "xfce4-helpers installed\n", "xfce4-helpers",
+             "Purg xfce4-helpers [4.20]\n", "", "purge -y xfce4-helpers"),
+            ("library installed by hand", "libxfce4ui-2-0 installed\n", "", "", "", None),
+            ("library still used by another program", both, "libxfce4ui-2-0\nxfce4-helpers",
+             "Purg thunar [4.20]\nPurg xfce4-panel [4.20]\n", everything + "Purg mon-appli [1.0]\n",
+             "purge -y xfce4-panel thunar"),
+            ("another package would go", "thunar installed\n", "", "Purg thunar [4.20]\nPurg gvfs [1.5]\n", "", None),
         )
-        for label, dpkg, plan, purged in cases:
+        for label, dpkg, auto, plan, extra_plan, expected in cases:
             log = tmp / "log"
             log.write_text("")
             env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", WINLUX_XFCE_PIN=str(pin),
-                       FAKE_DPKG=dpkg, FAKE_PLAN=plan, FAKE_LOG=str(log))
+                       FAKE_DPKG=dpkg, FAKE_AUTO=auto, FAKE_PLAN=plan, FAKE_EXTRA_PLAN=extra_plan, FAKE_LOG=str(log))
             subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True)
             calls = log.read_text().splitlines()
             real = [call for call in calls if call.startswith("purge -y")]
-            check(bool(real) == purged and (not purged or real == ["purge -y thunar xfce4-panel"]),
-                  f"leftover XFCE purge: {label}", calls)
+            check(real == ([expected] if expected else []), f"leftover XFCE purge: {label}", calls)
     init = (ROOT / "scripts/build-live-iso.sh").read_text()
     components = (ROOT / "scripts/stage-desktop-components.sh").read_text()
     check("$low /usr/share/winlux/purge-xfce" in init and '"$stage/usr/share/winlux/purge-xfce"' in components,

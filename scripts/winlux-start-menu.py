@@ -358,7 +358,7 @@ MENU_CSS = Template("""
   #winlux-start { background: $bg; color: $fg; border: 1px solid $border; border-radius: 8px; }
   #winlux-start box, #winlux-start scrolledwindow, #winlux-start viewport { background: transparent; }
   #winlux-start label, #winlux-start image, #winlux-start button { color: $fg; text-shadow: none; -gtk-icon-shadow: none; }
-  #winlux-start entry { border-radius: 18px; background: $field; color: $fg; padding: 9px 14px; border: 1px solid $border;
+  #winlux-start entry { border-radius: 8px; background: $field; color: $fg; padding: 9px 14px; border: 1px solid $border;
                         border-bottom: 2px solid $accent; box-shadow: none; }
   #winlux-start entry image { color: $dim; }
   #winlux-start entry selection { background: $selected; color: $on_selected; }

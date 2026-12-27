@@ -66,6 +66,7 @@
 - [ ] **Centre de réglages rapides plus complet** (#12) : réseau, volume, batterie, luminosité et « Ethernet virtuel » livrés ; reste un vrai panneau (tuiles et curseurs, Windows+A) à la place de la liste de boutons.
 
 
+- [x] Low-disk warning (#225): new `winlux-disk-watch`, checked every minute by the session (Python only starts when `df` sees a disk under the winlux-report threshold, 2 GiB or 5 %): one notification per disk and per session, re-armed once space is back. The notification server no longer stays silent when its history cannot be written (full disk: `Notify` never replied). Found in the VM stress run. Test: `scripts/test-disk-watch.py`.
 - [x] Each installed system gets its own identity (#229): the image carried one `/etc/machine-id` and one snakeoil TLS key pair shared by every install of a release (same values found on a VM installed from v0.2.16 and in the v0.2.16 image). `winlux-system-services` now drops both once per system (marker `/var/lib/winlux/machine-identity`) and `dbus-uuidgen` writes a fresh id. Test: `scripts/test-machine-identity.py`.
 - [x] Restore points survive a power cut (#223): `winlux-restore create` builds the point in a hidden folder and renames it after `sync`; `list`/`status` skip incomplete points and `restore` refuses them, and any point with an empty account file. Found in the VM stress run: power cut right after an update started left a listed point with empty `/etc/passwd` and `/etc/shadow`. Test: `scripts/test-restore-point.py`.
 - [x] `/root` is private again (#228): the image created it 0755 with `mkdir -p`, so every account could list root's files. The build sets 0700 and `BASE_MODES` (version 4) fixes installed systems at the next boot after the update. Found in the VM stress run (security part). Test: `scripts/test-su-sudo.py`.
@@ -274,8 +275,10 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Browsers: Edge installs on a 3 GB live session. `dpkg-deb -x` decoded its single 256 MiB-dictionary xz block with liblzma's multi-threaded decoder (1.17 GB peak) and was killed; winlux-browsers now extracts the data member with a single-threaded decoder (285 MB peak, same tree), and hard-links the verified package instead of copying it (#1469).
 - [x] Seat: devices held from a thread's own fd table, or by a process whose main thread exited, are found and their program stopped (#1453).
 - [x] Start menu: « Reprendre où vous en étiez » also lists the files last modified in the personal folders, as the Explorer does, since Winlux's own programs don't write recently-used.xbel (#1467).
+- [x] XFCE purge after an update from v0.2.22: the libraries APT installed only for XFCE (xfce4-helpers, libxfce4ui, libexo… 18 packages, all marked auto) now go with the programs, and are cleaned on systems already purged (#1470).
 - [x] Crash dump reads the stack in 256-byte chunks: a stack overflow in a thread no longer faults the handler on the thread's small signal stack (#1455).
 - [x] Unit test enum_services_status_ex_a_donne_les_memes_noms_en_ansi takes REGISTRY_TEST_LOCK: no more race with the service tests (#1456).
 - [x] Diagnostic du matériel : un appareil USB servi par une application (téléphone ou appareil photo MTP/PTP, lecteur de cartes à puce, imprimante IPP sur USB, lecteur d'empreintes, DFU) n'est plus « sans pilote » ni ne fait proposer les pilotes complets du noyau ; quand l'application manque (pcscd, fprintd…), la raison la nomme. Mesuré en VM v0.2.21 (téléphone MTP branché à chaud, lecteur CCID) ; `test-hardware-image.py` (#3477).
@@ -906,6 +909,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Ajouter une page Localisation dans les Paramètres (choix langue, 8 claviers, 12 fuseaux horaires).
 - [x] Remplacer les chaînes françaises codées en dur par des appels `tr()` dans le bureau, l'explorateur et le gestionnaire de fenêtres.
 - [x] Étendre winlux-control.sh avec les actions lang-*/tz-* et 8 dispositions clavier.
+- [x] Paramètres > Système : Récupération, Bureau à distance, Presse-papiers puis À propos, comme dans Windows 11 (#892).
 - [x] Accessibilité : l’interrupteur « Sous-titres en direct » suit Windows + Ctrl + L sans quitter la page (#907).
 - [x] Clavier, pavé tactile et souris réappliqués aussi pour un compte ouvert par « Changer d’utilisateur » (#876).
 - [x] Ajouter un compte : l’erreur nomme le champ fautif, en rouge, à place réservée ; « Bob » propose « bob » (#866).
