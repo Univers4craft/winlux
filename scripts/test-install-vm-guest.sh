@@ -26,7 +26,7 @@ copy_binary() {
     name=$2
     # Les applets du stage sont des liens vers BusyBox : ne pas écraser leur cible.
     cp --remove-destination -L "$binary" "$guest/usr/bin/$name"
-    if ! dependencies=$(ldd "$binary" 2>&1); then
+    if ! dependencies=$(LC_ALL=C ldd "$binary" 2>&1); then
         case "$dependencies" in
             *'not a dynamic executable'*|*'statically linked'*) dependencies= ;;
             *) echo "$dependencies" >&2; exit 1 ;;
