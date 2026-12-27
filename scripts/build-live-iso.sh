@@ -608,6 +608,13 @@ cp "$root/integration/70-winlux-manettes.rules" "$stage/usr/lib/udev/rules.d/70-
 # Logiciels d'éclairage, claviers, souris et casques (#1522) : fabricants listés.
 mkdir -p "$stage/usr/lib/udev/rules.d"
 cp "$root/integration/71-winlux-eclairage.rules" "$stage/usr/lib/udev/rules.d/71-winlux-eclairage.rules"
+# Claviers réservés à root (#1383) : aucun compte ne lit les touches des autres.
+cp "$root/integration/72-winlux-clavier-prive.rules" "$stage/usr/lib/udev/rules.d/72-winlux-clavier-prive.rules"
+# Interface clavier des nœuds hidraw ouverts par 70 et 71 : à root (#1385).
+cp "$root/integration/73-winlux-hid-clavier-prive.rules" "$stage/usr/lib/udev/rules.d/73-winlux-hid-clavier-prive.rules"
+mkdir -p "$stage/usr/lib/winlux"
+cp "$root/scripts/winlux-hid-clavier.py" "$stage/usr/lib/winlux/winlux-hid-clavier"
+chmod 755 "$stage/usr/lib/winlux/winlux-hid-clavier"
 # Siège (#230) : appareils branchés pendant la session, au compte à l'écran.
 # Dans /usr/lib : la mise à jour ne livre jamais /etc (#396).
 cp "$root/integration/72-winlux-siege.rules" "$stage/usr/lib/udev/rules.d/72-winlux-siege.rules"
@@ -845,7 +852,7 @@ boot_mark recovery
 # à nom égal, /etc l'emporte sur /usr/lib et masquerait toute version livrée
 # par une mise à jour. Retirées seulement si c'est bien notre fichier
 # (première ligne « # Winlux (#… »), jamais une règle écrite à la main.
-for rule in 70-winlux-manettes.rules 71-winlux-eclairage.rules; do
+for rule in 70-winlux-manettes.rules 71-winlux-eclairage.rules 72-winlux-clavier-prive.rules 73-winlux-hid-clavier-prive.rules; do
     if test -f "/etc/udev/rules.d/$rule" && test -f "/usr/lib/udev/rules.d/$rule" \
         && /bin/busybox head -n 1 "/etc/udev/rules.d/$rule" | /bin/busybox grep -q '^# Winlux (#'; then
         /bin/busybox rm -f "/etc/udev/rules.d/$rule"
@@ -1046,7 +1053,25 @@ if test -n "$desktop_user"; then
     for node in /dev/snd/*; do test -c "$node" && /bin/busybox chgrp audio "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null
     for node in /dev/dri/card* /dev/video* /dev/media*; do test -c "$node" && /bin/busybox chgrp video "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null
     for node in /dev/dri/renderD* /dev/kfd; do test -c "$node" && /bin/busybox chmod 666 "$node"; done 2>/dev/null
-    for node in /dev/input/js* /dev/input/event*; do test -c "$node" && /bin/busybox chgrp input "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null
+    # Claviers exceptés (#1383) : à root seul, sinon tout compte lirait les
+    # touches tapées dans les autres sessions (règle udev 72 au branchement).
+    # Ouvert au groupe seulement ce qui est reconnu souris, pavé, tablette,
+    # écran tactile, capteur ou manette, et pas clavier ; dans le doute
+    # (udev muet, appareil inconnu), root seul.
+    for node in /dev/input/js* /dev/input/event*; do
+        test -c "$node" || continue
+        props=$(/usr/bin/udevadm info -q property -n "$node" 2>/dev/null)
+        open=
+        case "$node" in /dev/input/js*) open=1 ;; esac
+        case "$props" in *ID_INPUT_JOYSTICK=1*) open=1 ;; *ID_INPUT_KEYBOARD=1*) ;;
+            *ID_INPUT_MOUSE=1*|*ID_INPUT_TOUCHPAD=1*|*ID_INPUT_TABLET=1*|*ID_INPUT_TOUCHSCREEN=1*|*ID_INPUT_ACCELEROMETER=1*) open=1 ;;
+        esac
+        if test -n "$open"; then
+            /bin/busybox chgrp input "$node" && /bin/busybox chmod 660 "$node"
+        else
+            /bin/busybox chown root:root "$node" && /bin/busybox chmod 600 "$node"
+        fi
+    done 2>/dev/null
 fi
 # Virtualisation (#2069) : /dev/kvm et /dev/net/tun au groupe kvm en 0660,
 # jamais au monde. Le groupe est créé s'il manque, et le compte du bureau
