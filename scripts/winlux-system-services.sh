@@ -53,6 +53,19 @@ if test -r /sys/firmware/dmi/tables/DMI; then
     done
 fi
 if ! test -e /var/run && ! test -L /var/run; then ln -s /run /var/run; fi
+# Identité propre à chaque machine : l'image portait un machine-id et une clé
+# TLS « snakeoil » communs à toutes les installations d'une même version
+# (épreuve en VM du 19/12/2026). Une fois par système, au premier démarrage
+# qui passe ici : le marqueur d'abord, pour ne jamais recommencer à chaque
+# démarrage si /var est en lecture seule. La paire snakeoil n'est utilisée par
+# aucun service de Winlux ; make-ssl-cert en refera une propre si un paquet
+# qui en a besoin l'installe.
+identity_marker=/var/lib/winlux/machine-identity
+if ! test -e "$identity_marker" && mkdir -p /var/lib/winlux && : >"$identity_marker" 2>/dev/null; then
+    rm -f /etc/machine-id /var/lib/dbus/machine-id
+    find /etc/ssl/certs -maxdepth 1 -lname '*ssl-cert-snakeoil.pem' -delete 2>/dev/null || true
+    rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem
+fi
 /usr/bin/dbus-uuidgen --ensure=/etc/machine-id
 chmod 644 /etc/machine-id
 chmod 755 /var/lib/dbus
