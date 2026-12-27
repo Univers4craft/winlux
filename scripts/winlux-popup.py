@@ -357,6 +357,33 @@ def _present(relative, pattern="*"):
         return False
 
 
+def system_batteries(supplies):
+    """Fichiers « capacity » des batteries de la machine, quel que soit leur
+    nom (BAT0, CMB0, axp288_fuel_gauge…) ; jamais celle d'une souris, d'une
+    manette ou d'un casque sans fil (scope Device)."""
+    found = []
+    try:
+        entries = sorted(Path(supplies).iterdir())
+    except OSError:
+        return found
+    for entry in entries:
+        try:
+            if (entry / "type").read_text().strip() != "Battery":
+                continue
+        except OSError:
+            # Sans fichier « type » (arbre incomplet), seul le nom renseigne.
+            if not entry.name.startswith("BAT"):
+                continue
+        try:
+            if (entry / "scope").read_text().strip() == "Device":
+                continue
+        except OSError:
+            pass
+        if (entry / "capacity").is_file():
+            found.append(entry / "capacity")
+    return found
+
+
 def quick_hardware():
     """Tuiles et curseurs à proposer : jamais grisés, cachés sans matériel."""
     return {"wifi": _present("sys/class/ieee80211") or _present("sys/class/net", "*/wireless"),
@@ -364,7 +391,7 @@ def quick_hardware():
             # Luminosité : rétroéclairage, écran DDC/CI ou rampes gamma ;
             # winlux-brightness dit lequel (method=none : curseur caché).
             "backlight": brightness_tool() is not None,
-            "battery": _present("sys/class/power_supply", "BAT*/capacity"),
+            "battery": bool(system_batteries(SYS_ROOT / "sys/class/power_supply")),
             # VPN et point d'accès mobile (#660) : seulement s'ils marchent ici.
             "vpn": side_available("winlux-vpn"),
             "hotspot": side_available("winlux-hotspot")}
@@ -383,7 +410,7 @@ def virtual_machine():
 
 
 def battery_level():
-    for capacity in sorted((SYS_ROOT / "sys/class/power_supply").glob("BAT*/capacity")):
+    for capacity in system_batteries(SYS_ROOT / "sys/class/power_supply"):
         try:
             level = max(0, min(100, int(capacity.read_text().strip())))
             status = (capacity.parent / "status").read_text().strip()
@@ -952,7 +979,7 @@ class Popup(Gtk.Application):
         subprocess.Popen(["/usr/bin/winlux-power","ask",action],start_new_session=True)
 
     def refresh_power(self):
-        batteries=sorted(Path("/sys/class/power_supply").glob("BAT*/capacity"))
+        batteries=system_batteries("/sys/class/power_supply")
         if batteries:
             try:
                 level=int(batteries[0].read_text())
