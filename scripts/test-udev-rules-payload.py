@@ -13,7 +13,7 @@ import tempfile
 
 root = Path(__file__).resolve().parent.parent
 iso = (root / "scripts/build-live-iso.sh").read_text()
-for rule in ("70-winlux-manettes.rules", "71-winlux-eclairage.rules"):
+for rule in ("70-winlux-manettes.rules", "71-winlux-eclairage.rules", "72-winlux-clavier-prive.rules"):
     assert f'"$stage/usr/lib/udev/rules.d/{rule}"' in iso, rule
     assert f'"$stage/etc/udev/rules.d/{rule}"' not in iso, rule
     assert (root / "integration" / rule).read_text().startswith("# Winlux (#"), rule
@@ -23,7 +23,7 @@ tmp = Path(tempfile.mkdtemp())
 etc, lib = tmp / "etc/udev/rules.d", tmp / "usr/lib/udev/rules.d"
 etc.mkdir(parents=True)
 lib.mkdir(parents=True)
-for rule in ("70-winlux-manettes.rules", "71-winlux-eclairage.rules"):
+for rule in ("70-winlux-manettes.rules", "71-winlux-eclairage.rules", "72-winlux-clavier-prive.rules"):
     (lib / rule).write_text((root / "integration" / rule).read_text())
 (etc / "70-winlux-manettes.rules").write_text("# Winlux (#271) : ancienne version\n")
 (etc / "71-winlux-eclairage.rules").write_text("# règle écrite à la main\nSUBSYSTEM==\"hidraw\"\n")
