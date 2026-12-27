@@ -13,7 +13,8 @@ import tempfile
 
 root = Path(__file__).resolve().parent.parent
 iso = (root / "scripts/build-live-iso.sh").read_text()
-for rule in ("70-winlux-manettes.rules", "71-winlux-eclairage.rules", "72-winlux-clavier-prive.rules"):
+for rule in ("70-winlux-manettes.rules", "71-winlux-eclairage.rules", "72-winlux-clavier-prive.rules",
+             "73-winlux-hid-clavier-prive.rules"):
     assert f'"$stage/usr/lib/udev/rules.d/{rule}"' in iso, rule
     assert f'"$stage/etc/udev/rules.d/{rule}"' not in iso, rule
     assert (root / "integration" / rule).read_text().startswith("# Winlux (#"), rule
