@@ -63,6 +63,21 @@ pub struct Section {
     pub characteristics: u32,
 }
 
+impl Section {
+    /// Étendue de la section une fois chargée. Quand VirtualSize est
+    /// renseigné, c'est elle qui compte : les octets bruts au-delà ne sont
+    /// pas chargés. Les extracteurs autonomes (vcredist 2008 et 2010)
+    /// rangent toute leur charge utile dans les données brutes de `.rsrc`,
+    /// bien au-delà de SizeOfImage.
+    pub fn mapped_size(&self) -> u32 {
+        if self.virtual_size != 0 {
+            self.virtual_size
+        } else {
+            self.raw_size
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PeImage {
     pub characteristics: u16,
@@ -242,7 +257,7 @@ impl PeImage {
             return Err(PeError::Bad("SizeOfHeaders incohérent"));
         }
         for s in &img.sections {
-            let vend = s.rva as u64 + s.virtual_size.max(s.raw_size) as u64;
+            let vend = s.rva as u64 + s.mapped_size() as u64;
             if vend > img.size_of_image as u64 {
                 return Err(PeError::Bad("section hors de l'image"));
             }
@@ -384,6 +399,25 @@ mod tests {
         assert_eq!(img.image_base, 0x40_0000);
         // En lecture de ressources, aucun code ne sera lancé.
         assert!(!PeImage::parse_resources(&b).unwrap().x86);
+    }
+
+    #[test]
+    fn accepte_une_charge_utile_au_dela_de_virtualsize() {
+        // Extracteur autonome (vcredist 2008/2010) : .rsrc a des données
+        // brutes bien plus grandes que VirtualSize et que SizeOfImage.
+        let mut b = il_only_image(0);
+        let opt = 0x84 + 20;
+        b[opt + 96 + 14 * 8..opt + 104 + 14 * 8].fill(0);
+        let sec = opt + 224;
+        b[sec + 16..sec + 20].copy_from_slice(&0x43_c400u32.to_le_bytes());
+        let img = PeImage::parse(&b).unwrap();
+        assert_eq!(img.sections[0].mapped_size(), 0x200);
+        // VirtualSize lui-même hors de l'image : toujours refusé.
+        b[sec + 8..sec + 12].copy_from_slice(&0x8000u32.to_le_bytes());
+        assert!(matches!(
+            PeImage::parse(&b),
+            Err(PeError::Bad("section hors de l'image"))
+        ));
     }
 
     #[test]

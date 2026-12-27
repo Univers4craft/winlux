@@ -128,7 +128,7 @@ def main() -> int:
         print("test-pe-window-props : DISPLAY absent, lancez-le sous xvfb-run")
         return 2
     rc = ROOT / "integration/native/config/openbox/rc.xml"
-    wm = subprocess.Popen(["openbox", "--config-file", str(rc)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    wm = subprocess.Popen(["openbox", "--sm-disable", "--config-file", str(rc)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(40):
         root = subprocess.run(["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], capture_output=True, text=True).stdout
         if "window id" in root:
