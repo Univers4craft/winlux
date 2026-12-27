@@ -61,7 +61,7 @@ if test -f "$project/integration/native/keys/update-signing.pub"; then
     mkdir -p "$stage/usr/share/winlux"
     install -m 644 "$project/integration/native/keys/update-signing.pub" "$stage/usr/share/winlux/update-signing.pub"
 fi
-for name in winlux-ab winlux-kernel-sets winlux-deb-install winlux-system-tools winlux-assistant winlux-notifications winlux-personalize winlux-session-startup winlux-popup winlux-widgets winlux-update-apt winlux-update-progress winlux-signature winlux-power winlux-trust-shortcuts winlux-welcome winlux-report winlux-lock winlux-keyring winlux-permission winlux-uac winlux-signin winlux-root winlux-wifi winlux-vpn winlux-hotspot winlux-brightness winlux-volume winlux-certificates winlux-force-close winlux-close-watch winlux-maximized-watch winlux-phone winlux-parental winlux-webview winlux-screensaver-inhibit; do
+for name in winlux-ab winlux-kernel-sets winlux-deb-install winlux-system-tools winlux-assistant winlux-notifications winlux-personalize winlux-session-startup winlux-popup winlux-widgets winlux-update-apt winlux-update-progress winlux-signature winlux-power winlux-trust-shortcuts winlux-welcome winlux-report winlux-lock winlux-keyring winlux-permission winlux-uac winlux-signin winlux-root winlux-wifi winlux-vpn winlux-hotspot winlux-brightness winlux-volume winlux-certificates winlux-force-close winlux-close-watch winlux-maximized-watch winlux-phone winlux-parental winlux-webview winlux-screensaver-inhibit winlux-startup-sound; do
     cp --remove-destination "$project/scripts/$name.py" "$stage/usr/bin/$name"
     chmod 755 "$stage/usr/bin/$name"
 done
@@ -97,6 +97,9 @@ for icon_theme in Winlux Winlux-Sombre; do
     cp -a "$project/integration/native/icons/$icon_theme" "$stage/usr/share/icons/$icon_theme"
 done
 cp "$project"/assets/sounds/*.wav "$stage/usr/share/winlux/sounds/"
+# Son de démarrage (#605), joué par winlux-startup-sound sauf s'il est coupé.
+mkdir -p "$stage/usr/share/winlux/sounds/startup"
+cp "$project"/assets/sounds/startup/*.ogg "$stage/usr/share/winlux/sounds/startup/"
 cp -a "$project/integration/native/applications/." "$stage/usr/share/applications/"
 # Archives (zip, 7z, rar, tar…) : double-clic = Explorer, qui les ouvre comme
 # un dossier avec « Extraire tout », comme sous Windows 11. Un choix de

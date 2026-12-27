@@ -528,6 +528,9 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-alarms|')
         run: python3 -B scripts/test-alarms.py
 
+      - name: Check the startup sound (Éveil on by default, Settings switch, silent stubs)
+        run: python3 -B scripts/test-startup-sound.py
+
       - name: Vérifier la barre des tâches redessinée (état groupé, recherche, thème clair ou sombre, style flottant)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-redesign|')
         run: python3 -B scripts/test-taskbar-redesign.py
