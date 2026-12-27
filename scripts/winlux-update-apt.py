@@ -177,8 +177,8 @@ def manifest(text):
     return fields
 
 # Noyau et initramfs livrés avec la mise à jour (#182) : facultatifs, mais
-# tous ensemble. Ils ne servent qu'au chemin A/B (winlux-ab prepare --kernel),
-# jamais à une installation APT sur place.
+# tous ensemble. Chemin A/B : winlux-ab prepare --kernel. Installation APT sur
+# place (paquet Ubuntu nouveau requis) : stage_kernel_in_place (#1478).
 KERNEL_FIELDS = ("kernel_asset", "kernel_sha256", "kernel_bytes", "kernel_release",
                  "initramfs_asset", "initramfs_sha256", "initramfs_bytes")
 
@@ -735,9 +735,18 @@ def confirm_boot():
     if ab_state().get("state") == "trial":
         ab("confirm")
         print("Mise à jour validée : " + installed_version())
+    else:
+        # Noyau posé par une installation APT sur place (#1478) : hors A/B,
+        # c'est ici qu'il devient le noyau de référence.
+        sets = kernel_sets()
+        if sets is not None and sets.ENV.is_file():
+            outcome = sets.confirm()
+            if outcome == "promoted": print("Noyau : le nouveau devient le noyau de référence")
+            elif outcome == "failed": print("Noyau : le nouveau n’a pas atteint le bureau, l’ancien reste")
     if fields(read(TRIAL)).get("version") == installed_version():
         TRIAL.unlink(missing_ok=True)
         print("Mise à jour validée : " + installed_version())
+    kernel_catch_up()
 
 def session_failed():
     """Le bureau n'a pas pu s'ouvrir : retour immédiat si la version est à l'essai."""
@@ -745,6 +754,16 @@ def session_failed():
         if ab("rollback", "session").returncode != 0: return False
         restart()
         return True
+    # Démarré sur un noyau à l'essai posé sur place (#1478) : c'est lui qu'on
+    # écarte, comme winlux-ab rollback session ; le bureau installé reste.
+    sets = kernel_sets()
+    if sets is not None and sets.ENV.is_file():
+        values = sets.read_env()
+        if values.get("wlx_try_set") and sets.booted_suffix() == values["wlx_try_set"]:
+            sets.clear_try(values)
+            print("Nouveau noyau écarté : redémarrage sur le noyau de référence")
+            restart()
+            return True
     if not fields(read(TRIAL)).get("version") or fields(read(TRIAL))["version"] != installed_version(): return False
     if not rollback_offline("session"): return False
     restart()
@@ -949,6 +968,117 @@ def fetch_asset(local, version, asset, digest, size, cache, helper):
         target.unlink(); raise ValueError(f"Empreinte SHA-256 incorrecte : {asset} supprimé")
     return target
 
+KERNEL_SETS_TOOL = Path(os.environ.get("WINLUX_KERNEL_SETS_TOOL", "/usr/bin/winlux-kernel-sets"))
+MODULES = Path("/usr/lib/modules")
+
+def kernel_sets():
+    """winlux-kernel-sets chargé comme module (même code que winlux-ab)."""
+    import importlib.machinery, importlib.util
+    if not KERNEL_SETS_TOOL.is_file(): return None
+    loader = importlib.machinery.SourceFileLoader("winlux_kernel_sets", str(KERNEL_SETS_TOOL))
+    spec = importlib.util.spec_from_loader("winlux_kernel_sets", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+def install_kernel_package(package):
+    """Paquet winlux-kernel installé sur place, sans réseau ni suppression."""
+    if subprocess.check_output(["dpkg-deb", "-f", str(package), "Package"], text=True).strip() != "winlux-kernel":
+        raise ValueError("Le paquet du noyau n’est pas winlux-kernel")
+    staged = Path(package).with_name(Path(package).stem + ".deb")
+    staged.unlink(missing_ok=True)
+    os.link(package, staged)
+    try:
+        # --allow-downgrades : le paquet du noyau Ubuntu (7.0.0-48-generic) a un
+        # numéro plus grand que 6.18.70-winlux+…, qui vient pourtant du manifeste
+        # signé ; winlux-ab l'installe de même avec dpkg --install.
+        subprocess.run(["apt-get", "--no-remove", "--allow-downgrades", "-y", "-o", "Dpkg::Options::=--force-confold",
+                        "install", str(staged)],
+                       check=True, env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
+    finally:
+        staged.unlink(missing_ok=True)
+
+def stage_kernel_in_place(kernel, files, version, sets=None):
+    """Noyau de la mise à jour posé quand le bureau s'est installé avec APT
+    sur place (#1478) : sans cela, une machine qui a besoin d'un paquet
+    Ubuntu nouveau (toutes les v0.2.22) attendait la version suivante.
+
+    Le paquet winlux-kernel remplace l'ancien, qui emporterait les modules du
+    noyau stable (repli de GRUB) : ces arbres sont gardés par liens physiques
+    et remis s'ils ont disparu, comme winlux-ab les garde dans l'emplacement B.
+    Puis winlux-kernel-sets pose le jeu à l'essai une fois. Jamais bloquant :
+    le bureau reste installé si le noyau ne peut pas l'être."""
+    global KERNEL_RESULT
+    KERNEL_RESULT = ""
+    # Pas encore de bloc d'environnement (v0.2.22) : stage() migre le menu GRUB.
+    sets = sets or kernel_sets()
+    if sets is None:
+        print("Noyau : skipped: winlux-kernel-sets absent, noyau inchangé")
+        KERNEL_RESULT = "skipped"
+        return KERNEL_RESULT
+    values = sets.read_env()
+    keep = {os.uname().release, values.get("wlx_stable_release", ""), values.get("wlx_prev_release", "")}
+    keep = {release for release in keep if release and (MODULES / release).is_dir() and not (MODULES / release).is_symlink()}
+    release = kernel["kernel_release"]
+    saved = Path(tempfile.mkdtemp(prefix=".winlux-keep-", dir=MODULES))
+    try:
+        for name in sorted(keep):
+            subprocess.run(["cp", "-al", str(MODULES / name), str(saved / name)], check=True)
+        try:
+            phase("installing", -1, "Installation du noyau Winlux")
+            install_kernel_package(files[0])
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            print(f"Noyau : skipped: paquet du noyau non installé ({error})")
+            KERNEL_RESULT = "skipped"
+        finally:
+            for name in sorted(keep):
+                if not (MODULES / name).exists():
+                    os.replace(saved / name, MODULES / name)
+    finally:
+        shutil.rmtree(saved, ignore_errors=True)
+    if KERNEL_RESULT: return KERNEL_RESULT
+    vmlinuz = MODULES / release / "vmlinuz"
+    if not vmlinuz.is_file():
+        print(f"Noyau : skipped: {vmlinuz} absent du paquet winlux-kernel")
+        KERNEL_RESULT = "skipped"
+        return KERNEL_RESULT
+    result, detail = sets.stage(vmlinuz, files[1], version, release)
+    print(f"Noyau : {result}: {detail}")
+    KERNEL_RESULT = result
+    # Noté même refusé (/boot plein, menu non Winlux) : pas un nouveau
+    # téléchargement à chaque démarrage ; la version suivante retentera.
+    public_write(KERNEL_STAGED, kernel_marker(kernel))
+    return result
+
+def kernel_pending(data):
+    """Version installée = version publiée, mais son noyau n'est pas posé :
+    bureau installé par un ancien client (v0.2.22) qui ignorait le noyau, ou
+    noyau non posé la dernière fois (#1478)."""
+    if bare(data.get("version", "")) != bare(installed_version()): return None
+    kernel = kernel_fields(data)
+    if not kernel or read(KERNEL_STAGED) == kernel_marker(kernel).strip(): return None
+    sets = kernel_sets()
+    if sets is None: return None
+    values = sets.read_env()
+    if kernel["kernel_release"] in (values.get("wlx_stable_release", ""), values.get("wlx_try_release", "")):
+        return None
+    return kernel
+
+def kernel_catch_up():
+    """Après la validation du bureau : noyau encore attendu → winlux-update
+    --apply en arrière-plan, qui le télécharge, le vérifie et le pose
+    (actif au redémarrage suivant). Le manifeste est relu et sa signature
+    vérifiée de nouveau par --apply."""
+    try:
+        data = manifest(read(STATE / "available-manifest"))
+    except ValueError:
+        return
+    if not kernel_pending(data) or busy(): return
+    print("Noyau de " + data["version"] + " pas encore posé : installation en arrière-plan")
+    log = open(RUN / "kernel-catch-up.log", "ab") if RUN.is_dir() else subprocess.DEVNULL
+    subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), "--apply"], stdin=subprocess.DEVNULL,
+                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
 def cache_copy(source, destination):
     with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".package-", delete=False) as handle:
         temporary = Path(handle.name)
@@ -1093,6 +1223,25 @@ def main():
                         if (published.get("kind"), published.get("version")) != ("available", data["version"]):
                             notice("available", data["version"])
                     listing()
+                    pending = None if args == ["--check"] or newer(data["version"]) else kernel_pending(data)
+                    if pending:
+                        # Bureau déjà à cette version, noyau pas encore posé (#1478).
+                        local = local_manifest()
+                        helper = "/usr/bin/winlux-update-progress"
+                        phase("downloading", -1, "Téléchargement du noyau")
+                        files = [fetch_asset(local, data["version"], pending[name + "_asset"], pending[name + "_sha256"],
+                                             pending[name + "_bytes"], cache, helper) for name in ("kernel", "initramfs")]
+                        try:
+                            result = stage_kernel_in_place(pending, files, data["version"])
+                        finally:
+                            for path in files: path.unlink(missing_ok=True)
+                        if result == "staged":
+                            notice("reboot", data["version"])
+                            publish_run(RUN / "update-action", "reboot\n")
+                            phase("ready", 100, "Noyau Winlux posé ; redémarrage conseillé")
+                        else:
+                            phase("idle", 100, "Recherche terminée")
+                        return 0
                     if args == ["--check"] or not newer(data["version"]):
                         phase("idle", 100, "Recherche terminée")
                         return 0
@@ -1105,7 +1254,7 @@ def main():
                     # toujours dans le cache (#1337). Retirés avant le calcul
                     # de la place libre.
                     kernel = kernel_fields(data) if ab_possible() else None
-                    if kernel and read(KERNEL_STAGED) == kernel_marker(kernel):
+                    if kernel and read(KERNEL_STAGED) == kernel_marker(kernel).strip():
                         # Même noyau et même initramfs que le jeu déjà posé (ou
                         # déjà refusé) : pas 100 Mo de plus à chaque version.
                         print("Noyau inchangé depuis la dernière mise à jour : non téléchargé")
@@ -1156,12 +1305,18 @@ def main():
                             public_write(KERNEL_STAGED, kernel_marker(kernel))
                         if prepared and KERNEL_RESULT == "staged":
                             cache_copy(staged[0], CACHED_KERNEL); cache_copy(staged[1], CACHED_INITRAMFS)
-                        for path in staged[:2]: path.unlink(missing_ok=True)
+                        if prepared:
+                            for path in staged[:2]: path.unlink(missing_ok=True)
                     if not (staged and prepared and KERNEL_RESULT == "staged"):
                         CACHED_KERNEL.unlink(missing_ok=True); CACHED_INITRAMFS.unlink(missing_ok=True)
                     if not prepared:
                         phase("installing", -1, "Installation du paquet Winlux avec APT ; consultez le journal pour les détails")
-                        install(package, version=data["version"])
+                        try:
+                            install(package, version=data["version"])
+                        except BaseException:
+                            if staged:
+                                for path in staged[:2]: path.unlink(missing_ok=True)
+                            raise
                     if (cache / "installed.deb").exists(): cache_copy(cache / "installed.deb", cache / "previous.deb")
                     cache_copy(package, cache / "installed.deb")
                     package.unlink()
@@ -1177,6 +1332,12 @@ def main():
                             BLOCKED.write_text(data["version"] + "\n")
                             raise RuntimeError("Fichiers installés incorrects, version précédente remise en place :\n"
                                                + "\n".join(problems[:20]))
+                    if not prepared and staged:
+                        # Bureau installé avec APT sur place : le noyau suit (#1478).
+                        try:
+                            stage_kernel_in_place(kernel, staged, data["version"])
+                        finally:
+                            for path in staged[:2]: path.unlink(missing_ok=True)
                     BLOCKED.unlink(missing_ok=True); ROLLED_BACK.unlink(missing_ok=True)
                     # En A/B, c'est /init qui compte les démarrages à l'essai.
                     if not prepared:

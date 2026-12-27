@@ -287,6 +287,8 @@ step "scripts/test-control-status-cost.py" python3 -B scripts/test-control-statu
 step "scripts/test-notices.py" python3 -B scripts/test-notices.py
 step "scripts/test-native-catalogue.py (raccourcis du menu, #992)" python3 -B scripts/test-native-catalogue.py
 step "scripts/test-update-signature.py" python3 -B scripts/test-update-signature.py
+step "scripts/test-update-kernel-assets.py" python3 -B scripts/test-update-kernel-assets.py
+step "scripts/test-update-kernel-apt-path.py" python3 -B scripts/test-update-kernel-apt-path.py
 step "scripts/test-ab-update.py (mises à jour A/B)" python3 -B scripts/test-ab-update.py
 step "scripts/test-machine-identity.py (identité propre à chaque machine)" python3 -B scripts/test-machine-identity.py
 step "scripts/test-disk-watch.py (disque presque plein)" python3 -B scripts/test-disk-watch.py
