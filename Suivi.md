@@ -278,6 +278,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Install test in VM: `test-install-vm-guest.sh` runs `ldd` with `LC_ALL=C`, so a host with a French locale no longer stops on the localized "not a dynamic executable" message (#1476).
 - [x] Start menu: the tooltip of a recent file names its folder like the search does, never the raw AppData path (#1473).
 - [x] Screen capture: Windows + Print Screen saves the whole screen and Alt + Print Screen the active window (winlux-snip window, #1474).
 - [x] Browsers: Edge installs on a 3 GB live session. `dpkg-deb -x` decoded its single 256 MiB-dictionary xz block with liblzma's multi-threaded decoder (1.17 GB peak) and was killed; winlux-browsers now extracts the data member with a single-threaded decoder (285 MB peak, same tree), and hard-links the verified package instead of copying it (#1469).
