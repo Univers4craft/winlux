@@ -830,7 +830,10 @@ fn reader() {
     loop {
         if rescan.elapsed() > std::time::Duration::from_secs(2) {
             rescan = std::time::Instant::now();
-            for d in devices().into_iter().filter(|d| d.kind != RIM_TYPEHID && d.handle != X_KEYBOARD) {
+            for d in devices()
+                .into_iter()
+                .filter(|d| d.kind != RIM_TYPEHID && d.handle != X_KEYBOARD)
+            {
                 if open.iter().any(|(o, _, _)| o.handle == d.handle) {
                     continue;
                 }
