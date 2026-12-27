@@ -155,6 +155,80 @@ fetch_logged() {
     cat "$run/browser-fetch.last" >>"$run/browser-fetch.log" 2>/dev/null || true
     return "$status"
 }
+# Contenu d'un .deb, décompressé par un seul fil (#1469). dpkg-deb -x lit le
+# data.tar.xz d'Edge (un seul bloc, dictionnaire de 256 Mio) avec le décodeur
+# multifil de liblzma, qui garde le bloc entier en mémoire : 1,1 Gio, même
+# avec DPKG_DEB_THREADS_MAX=1. Dans une session live de 3 Go, dont les
+# fichiers sont eux aussi en mémoire, le noyau le tuait (« Fin prématurée
+# rencontrée dans l'archive »). Le décodeur simple de Python reste à ~260 Mio.
+deb_extract() {
+    /usr/bin/python3 -I - "$1" "$2" <<'PY'
+import lzma, subprocess, sys, zlib
+deb, target = sys.argv[1], sys.argv[2]
+with open(deb, "rb") as package:
+    if package.read(8) != b"!<arch>\n":
+        sys.exit("Paquet illisible : " + deb)
+    while True:
+        header = package.read(60)
+        if len(header) < 60:
+            sys.exit("Contenu absent du paquet : " + deb)
+        name = header[:16].decode("ascii", "replace").strip().rstrip("/")
+        size = int(header[48:58])
+        if name.startswith("data.tar"):
+            break
+        package.seek(size + (size & 1), 1)
+    if name == "data.tar.xz":
+        decoder = lzma.LZMADecompressor()
+    elif name == "data.tar.gz":
+        decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    elif name == "data.tar.zst":
+        decoder = None
+    elif name == "data.tar":
+        decoder = False
+    else:
+        sys.exit("Compression inconnue : " + name)
+    command = ["/usr/bin/tar", "-x", "-p", "--no-same-owner", "--warning=no-timestamp", "-C", target, "-f", "-"]
+    if decoder is None:
+        try:
+            zstd = subprocess.Popen(["zstd", "-d", "-q", "-c"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        except OSError:
+            sys.exit("zstd absent : paquet illisible : " + deb)
+        tar = subprocess.Popen(command, stdin=zstd.stdout)
+        zstd.stdout.close()
+        sink = zstd.stdin
+    else:
+        zstd = None
+        tar = subprocess.Popen(command, stdin=subprocess.PIPE)
+        sink = tar.stdin
+    left = size
+    try:
+        while left:
+            chunk = package.read(min(left, 1 << 20))
+            if not chunk:
+                sys.exit("Paquet tronqué : " + deb)
+            left -= len(chunk)
+            if not decoder:
+                sink.write(chunk)
+            elif name == "data.tar.xz":
+                # Sortie bornée à 4 Mio par appel : un bloc très compressible
+                # ne doit pas tout déplier d'un coup en mémoire.
+                sink.write(decoder.decompress(chunk, 1 << 22))
+                while not decoder.needs_input and not decoder.eof:
+                    sink.write(decoder.decompress(b"", 1 << 22))
+            else:
+                sink.write(decoder.decompress(chunk, 1 << 22))
+                while decoder.unconsumed_tail:
+                    sink.write(decoder.decompress(decoder.unconsumed_tail, 1 << 22))
+        if decoder and not decoder.eof:
+            sys.exit("Paquet tronqué : " + deb)
+    except (BrokenPipeError, lzma.LZMAError, zlib.error) as error:
+        sys.exit("Paquet illisible : %s (%s)" % (deb, error))
+    finally:
+        sink.close()
+    if (zstd and zstd.wait()) or tar.wait():
+        sys.exit("Extraction impossible : " + deb)
+PY
+}
 # Firefox dans la langue du système (fr, de, es ; l'anglais est intégré) :
 # paquets de langue officiels de Mozilla, vérifiés comme le navigateur.
 # Facultatifs : un paquet absent ou altéré est ignoré, Firefox reste en anglais.
@@ -176,7 +250,7 @@ add_langpacks() {
             "firefox-l10n-$lang"|"firefox-l10n-$lang"-[a-z][a-z]) ;;
             *) echo "Paquet de langue inattendu ignoré : $lang" >&2; continue ;;
         esac
-        /usr/bin/dpkg-deb -x "$pack.deb" "$1"
+        deb_extract "$pack.deb" "$1"
     done
     mkdir -p "$firefox_dir/distribution/extensions" "$firefox_dir/browser/extensions" "$firefox_dir/defaults/pref"
     find "$1" -name 'langpack-*.xpi' -type f | while IFS= read -r xpi; do
@@ -255,7 +329,9 @@ install_browser() {
     mkdir "$run/browser-install.lock" 2>/dev/null || { echo 'Installation navigateur déjà en cours' >&2; trap - EXIT HUP INT TERM; return 1; }
     lock_held=1
     work=$(mktemp -d "$installed/.install-$id.XXXXXX")
-    cp "$cache/$id.$format" "$work/package.$format"
+    # Lien plutôt que copie quand c'est possible : 200 Mio de moins en mémoire
+    # dans une session live (le paquet téléchargé y est déjà en mémoire).
+    ln "$cache/$id.$format" "$work/package.$format" 2>/dev/null || cp "$cache/$id.$format" "$work/package.$format"
     hash=$(cat "$cache/$id.sha256")
     printf '%s  %s\n' "$hash" "$work/package.$format" | sha256sum -c - || return 1
     mkdir "$work/root"
@@ -267,7 +343,7 @@ install_browser() {
     else
         expected_package "$id" "$(/usr/bin/dpkg-deb -f "$work/package.deb" Package)" || { echo 'Paquet inattendu' >&2; return 1; }
         test "$(/usr/bin/dpkg-deb -f "$work/package.deb" Architecture)" = amd64 || return 1
-        /usr/bin/dpkg-deb -x "$work/package.deb" "$work/root"
+        deb_extract "$work/package.deb" "$work/root" || return 1
         /usr/bin/dpkg-deb -f "$work/package.deb" Version > "$work/version"
     fi
     chmod 755 "$work/root"

@@ -275,7 +275,9 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Browsers: Edge installs on a 3 GB live session. `dpkg-deb -x` decoded its single 256 MiB-dictionary xz block with liblzma's multi-threaded decoder (1.17 GB peak) and was killed; winlux-browsers now extracts the data member with a single-threaded decoder (285 MB peak, same tree), and hard-links the verified package instead of copying it (#1469).
 - [x] Seat: devices held from a thread's own fd table, or by a process whose main thread exited, are found and their program stopped (#1453).
+- [x] XFCE purge after an update from v0.2.22: the libraries APT installed only for XFCE (xfce4-helpers, libxfce4ui, libexo… 18 packages, all marked auto) now go with the programs, and are cleaned on systems already purged (#1470).
 - [x] Crash dump reads the stack in 256-byte chunks: a stack overflow in a thread no longer faults the handler on the thread's small signal stack (#1455).
 - [x] Unit test enum_services_status_ex_a_donne_les_memes_noms_en_ansi takes REGISTRY_TEST_LOCK: no more race with the service tests (#1456).
 - [x] Diagnostic du matériel : un appareil USB servi par une application (téléphone ou appareil photo MTP/PTP, lecteur de cartes à puce, imprimante IPP sur USB, lecteur d'empreintes, DFU) n'est plus « sans pilote » ni ne fait proposer les pilotes complets du noyau ; quand l'application manque (pcscd, fprintd…), la raison la nomme. Mesuré en VM v0.2.21 (téléphone MTP branché à chaud, lecteur CCID) ; `test-hardware-image.py` (#3477).
