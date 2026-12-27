@@ -361,6 +361,11 @@ installer.tr._lang = "fr_FR"
 live_init = open(os.path.join(HERE, "winlux-live-init.sh"), encoding="utf-8").read()
 ok("--key-file=-" in live_init and "--tries 1" not in live_init and "stty -echo" in live_init
    and "Phrase secrète incorrecte" in live_init, "déverrouillage : invite Winlux seule, sans écho")
+# A VT resets echo when its last open file closes: stty and read share one open (#1461).
+prompt = live_init[live_init.index("saisissez la phrase secrète"):live_init.index("Phrase secrète incorrecte")]
+ok('stty -echo <"$tty"' not in prompt and 'read -r phrase <"$tty"' not in prompt
+   and prompt.index("{\n") < prompt.index("\"$B\" stty -echo") < prompt.index("read -r phrase") < prompt.index('} <"$tty"'),
+   "phrase masquée : stty et read dans une seule ouverture du terminal")
 
 # 4n. Firmware that drops the « Winlux » entry (#1360).
 esp = tempfile.mkdtemp(prefix="winlux-esp-")

@@ -200,6 +200,7 @@ Gros chantiers :
 Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de tests, 2e série), #264 (icônes de la barre des tâches centrées).
 
 ### Chantiers actifs (issue ouverte)
+- [x] Encrypted boot: the passphrase no longer shows while typing (Forgejo #1461, urgence 1). stty and read share one open of tty1, because a VT resets echo when its last open file closes. Checked in a VM on a master d91c5e041 ISO, AZERTY keyboard.
 - [ ] Kernel and initramfs updates on installed PCs (Forgejo #182): boot sets next to the stable kernel, tried once by GRUB (`/boot/grub/winlux-kernel.env`, panic=10), promoted when the desktop holds, previous kernel kept in the menu, two kernels kept at most (`scripts/winlux-kernel-sets.py`, `winlux-ab prepare --kernel`, `scripts/test-kernel-sets.py`, branch `claude/kernel-sets-182`). The client, the manifest and the VM bench are on the update thread (`claude/maj-banc`).
 
 - [x] Storage page and automatic disk cleanup (Forgejo #1327): Settings › System › Storage (page 43, `ms-settings:storagesense`), `scripts/winlux-storage.py`, off by default, temp files of Windows programs, Recycle Bin and Downloads each set on their own, no background process while off. Test: `scripts/test-storage.py`.

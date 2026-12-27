@@ -73,9 +73,14 @@ if test -n "$luks_device"; then
         # Our own prompt only: cryptsetup's English "Enter passphrase for
         # /dev/…" no longer shows (#1258). The phrase goes through a pipe.
         printf 'Winlux : saisissez la phrase secrète du disque chiffré : ' >"$tty"
-        "$B" stty -echo <"$tty" 2>/dev/null
-        IFS= read -r phrase <"$tty"
-        "$B" stty echo <"$tty" 2>/dev/null
+        # One open of the tty for stty and read: a VT resets its settings when
+        # its last open file closes, so a separate "stty -echo <tty" was undone
+        # before read and the phrase showed on screen (#1461).
+        {
+            "$B" stty -echo 2>/dev/null
+            IFS= read -r phrase
+            "$B" stty echo 2>/dev/null
+        } <"$tty"
         echo >"$tty"
         if printf '%s' "$phrase" | /bin/cryptsetup open --type luks --key-file=- "$device" winlux_crypt >"$tty" 2>/dev/null; then
             unlocked=1
