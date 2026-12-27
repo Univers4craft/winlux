@@ -79,6 +79,7 @@ ok(True, "notes des 5 dernières versions : balisage Pango valide")
 
 # ── États de la carte ───────────────────────────────────────────────────
 situation = module["situation"]
+space_shortage = module["space_shortage"]
 base = {"installed": "v0.2.20", "last_check": str(int(now - 600))}
 kind, title, subtitle, action = situation(base, {}, False, now=now)
 ok((kind, action) == ("uptodate", "check") and "Dernière recherche : aujourd’hui à 09:50" in subtitle, "à jour + dernière recherche (#882)")
@@ -92,6 +93,14 @@ ok(situation(dict(available, paused_until=str(int(now + 86400))), {}, False, now
 ok(situation(dict(available, paused_until=str(int(now - 1))), {}, False, now=now)[3] == "install", "pause échue : plus suspendu")
 ok(situation(dict(base, reboot="1", previous="v0.2.19"), {}, False, now=now)[3] == "reboot", "redémarrage nécessaire (#879)")
 ok(situation(base, {}, False, failed="downloading", now=now)[:2] == ("error", "La mise à jour a échoué"), "échec")
+# Disque plein (#1357) : la carte donne la cause et la place qui manque.
+plein = "Signature vérifiée.\nEspace insuffisant sur /var/lib/winlux : 826 Mio requis, 0 Mio disponibles\n"
+kind, _, subtitle, action = situation(available, {}, False, failed="checking", now=now, log=plein)
+ok(kind == "error" and action == "retry" and "826 Mo nécessaires, 0 Mo libres" in subtitle, f"disque plein : {subtitle}")
+ab = "Espace insuffisant pour préparer la mise à jour : 2048 Mio nécessaires, 300 Mio libres. Rien n’a été modifié."
+ok("2,0 Go nécessaires, 300 Mo libres" in situation(available, {}, False, failed="installing", now=now, log=ab)[2], "disque plein (A/B)")
+ok(space_shortage("Espace insuffisant sur / : 900000 Kio requis, 1024 Kio disponibles") == (900000 << 10, 1 << 20), "unités Kio")
+ok("Étape" in situation(available, {}, False, failed="downloading", now=now, log="curl: (6)")[2], "autre échec : l’étape")
 ok(module["progress_text"]({"phase": "downloading", "unit": "bytes", "done": "180000000", "total": "485490688"})
    == "Téléchargement · 171,7 Mo sur 463 Mo", "progression lisible")
 ok(module["legacy_state"]("Version installée : v0.2.19\nVersion disponible : v0.2.20\nTaille à télécharger : 10 octets\n")

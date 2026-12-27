@@ -16,7 +16,7 @@ Deux choix, puis la source de la réinstallation et un résumé à confirmer :
 | Dossiers personnels (`/home`, y compris une partition séparée) | gardés, jamais déplacés | effacés |
 | Programmes Windows installés dans le dossier personnel | gardés | effacés |
 | Applications de la Boutique (APT) | retirées, liste « Applications supprimées.txt » sur le bureau | retirées |
-| Réglages | remis d'origine | remis d'origine |
+| Réglages | remis d'origine ; ceux de chaque compte (`~/.config/winlux`, `~/.config/xfce4`) sont mis de côté dans `~/.config/winlux-reglages-avant-reinitialisation` | remis d'origine |
 | Wi-Fi enregistrés, sauvegardes de fichiers | gardés | effacés |
 | Nom du PC, langue, clavier, fuseau, proxy, clés Secure Boot | gardés | gardés |
 | Nettoyer le lecteur (zéros sur l'espace libre) | — | en option |

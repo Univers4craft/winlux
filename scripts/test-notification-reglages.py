@@ -12,6 +12,7 @@
 """
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import sys
@@ -35,7 +36,10 @@ os.environ.pop("DISPLAY", None)
 settings = (HERE / "winlux-settings.py").read_text(encoding="utf-8")
 pages = (HERE / "winlux-settings-pages.py").read_text(encoding="utf-8")
 start = (HERE / "winlux-start-menu.py").read_text(encoding="utf-8")
-check('_t("Contrôle parental"), _t("Notifications")]' in settings, "page 43 « Notifications » (numéros inchangés)")
+# Pages comptées dans la liste PAGES : les pages ajoutées ensuite (Stockage,
+# 44) viennent après sans changer les numéros.
+page_list = re.findall(r'_t\("([^"]+)"\)', settings.split("PAGES = [", 1)[1].split("]", 1)[0])
+check(page_list[42:44] == ["Contrôle parental", "Notifications"], "page 43 « Notifications » (numéros inchangés)")
 check('[8, 16, 43, 23,' in settings, "Système : Écran, Son, Notifications, Alimentation (ordre de Windows 11)")
 check('"notifications": 43' in settings, "winlux-settings notifications ouvre la page")
 check('PAGE_NOTIFICATIONS: "page_notifications"' in pages and "def page_notifications(self)" in pages,

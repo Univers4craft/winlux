@@ -169,7 +169,7 @@ def maximize(title, on):
 def display_checks():
     title = "winlux-coins-carres"
     with tempfile.TemporaryDirectory() as folder:
-        openbox = subprocess.Popen(["openbox", "--config-file", os.devnull], stdout=subprocess.DEVNULL,
+        openbox = subprocess.Popen(["openbox", "--sm-disable", "--config-file", os.devnull], stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, env=dict(os.environ, HOME=folder))
         processes = [openbox]
         try:
