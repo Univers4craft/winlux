@@ -217,6 +217,9 @@ _TR = {
     'Son bureau et ses réglages disparaissent de ce PC. Ses fichiers sont gardés, sauf si vous cochez la case ci-dessous.': ('Their desktop and settings are removed from this PC. Their files are kept unless you tick the box below.', 'Su escritorio y su configuración desaparecen de este equipo. Sus archivos se conservan, salvo si marca la casilla de abajo.', 'Desktop und Einstellungen werden von diesem PC entfernt. Die Dateien bleiben erhalten, außer Sie aktivieren das Kästchen unten.'),
     'Session ouverte': ('Signed in', 'Sesión iniciada', 'Angemeldet'),
     'Nouveau mot de passe pour {name}': ('New password for {name}', 'Nueva contraseña para {name}', 'Neues Kennwort für {name}'),
+    'Changer votre mot de passe': ('Change your password', 'Cambiar su contraseña', 'Ihr Kennwort ändern'),
+    'Nouveau mot de passe': ('New password', 'Nueva contraseña', 'Neues Kennwort'),
+    'Le mot de passe actuel est incorrect.': ('The current password is incorrect.', 'La contraseña actual no es correcta.', 'Das aktuelle Kennwort ist falsch.'),
     'Annuler': ('Cancel', 'Cancelar', 'Abbrechen'),
     'Valider': ('OK', 'Aceptar', 'OK'),
     'Aucun autre compte sur ce PC.': ('No other account on this PC.', 'No hay otras cuentas en este equipo.', 'Keine anderen Konten auf diesem PC.'),
@@ -1927,6 +1930,21 @@ def account_label(account):
     la liste « Autres utilisateurs » et dans la boîte de suppression (#867)."""
     fullname = account.get("fullname") or ""
     return f"{fullname} ({account['name']})" if fullname and fullname != account["name"] else account["name"]
+
+
+def own_password(current, new):
+    """Relais root, op « own-password » (#763) : change le mot de passe du
+    compte qui appelle après vérification de l'actuel. Réponse du relais."""
+    import socket
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(150)
+            client.connect(os.environ.get("WINLUX_ROOT_SOCKET", "/run/winlux-root.sock"))
+            client.sendall((json.dumps({"op": "own-password", "current": current, "password": new}) + "\n").encode())
+            answer = json.loads(client.makefile("r", encoding="utf-8").readline() or "{}")
+        return answer if isinstance(answer, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def accounts_module():
@@ -3642,8 +3660,11 @@ class ExtraPages:
             return False
         GLib.timeout_add(200, wait)
 
-    def account_dialog(self, title, name_field, admin_field):
-        """Boîte « Ajouter un compte » / « Changer le mot de passe »."""
+    def account_dialog(self, title, name_field, admin_field, current_field=False, check=None):
+        """Boîte « Ajouter un compte » / « Changer le mot de passe ». Pour son
+        propre compte (#763), current_field ajoute le mot de passe actuel et
+        check(values) applique le changement : il rend un message d'erreur, ou
+        None quand c'est fait (la boîte reste ouverte sur une erreur)."""
         dialog = Gtk.Dialog(title=title, transient_for=self, modal=True)
         dialog.add_button(_t("Annuler"), Gtk.ResponseType.CANCEL)
         dialog.add_button(_t("Valider"), Gtk.ResponseType.OK)
@@ -3663,13 +3684,16 @@ class ExtraPages:
         if name_field:
             entry("name", _t("Nom du compte"), hint=_t("Lettres minuscules, chiffres, - et _ (32 au plus), en commençant par une lettre."))
             entry("fullname", _t("Nom complet (facultatif)"))
-        entry("password", _t("Mot de passe"), True, _t("Laissez vide pour un compte sans mot de passe."))
+        if current_field:
+            entry("current", _t("Mot de passe actuel"), True)
+        entry("password", _t("Nouveau mot de passe") if current_field else _t("Mot de passe"), True,
+              _t("Laissez vide pour un compte sans mot de passe."))
         entry("confirm", _t("Confirmer le mot de passe"), True)
         if admin_field:
-            check = Gtk.CheckButton(label=_t("Administrateur de ce PC"))
-            area.pack_start(check, False, False, 0)
+            admin_box = Gtk.CheckButton(label=_t("Administrateur de ce PC"))
+            area.pack_start(admin_box, False, False, 0)
             self.hint(_t("Un administrateur installe des logiciels et change les réglages du système ; un compte standard en a besoin pour ces actions."), area)
-            fields["admin"] = check
+            fields["admin"] = admin_box
         # Place réservée pour deux lignes de message, comme les boîtes du
         # code PIN (#1501) : Valider ne bouge pas quand l’erreur s’affiche.
         error = Gtk.Label(xalign=0, yalign=0, wrap=True, width_chars=44, max_width_chars=60)
@@ -3682,6 +3706,8 @@ class ExtraPages:
             values = {key: (w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_text()) for key, w in fields.items()}
             for widget in fields.values(): widget.get_style_context().remove_class("error")
             problem = account_form_problem(values, existing, name_field)
+            if problem is None and check is not None and (message := check(values)):
+                problem = ("current", message)
             if problem is None:
                 dialog.destroy()
                 return values
@@ -3700,8 +3726,28 @@ class ExtraPages:
         self.account_action(args, values["password"])
 
     def change_password(self, name):
+        if name == self.current_user():
+            self.change_own_password()
+            return
         values = self.account_dialog(_t("Nouveau mot de passe pour {name}").format(name=name), False, False)
         if values is not None: self.account_action(["account-password", name], values["password"])
+
+    @staticmethod
+    def current_user():
+        import pwd
+        try: return pwd.getpwuid(os.getuid()).pw_name
+        except KeyError: return os.environ.get("USER", "")
+
+    def change_own_password(self):
+        """Son propre mot de passe (#763) : l'actuel suffit, vérifié par le
+        relais root (op « own-password ») ; aucun administrateur n'est demandé."""
+        def apply(values):
+            answer = own_password(values["current"], values["password"])
+            if answer.get("ok"): return None
+            if answer.get("error") == "wrong-password": return _t("Le mot de passe actuel est incorrect.")
+            return _t("Échec de l’opération. Le journal indique la cause.")
+        if self.account_dialog(_t("Changer votre mot de passe"), False, False, current_field=True, check=apply) is not None:
+            self.extra_refresh()
 
     def change_type(self, account):
         others = [a for a in accounts_module().accounts() if a["admin"] and a["name"] != account["name"]]
