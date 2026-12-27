@@ -17,7 +17,7 @@ import runpy
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-tmp = Path(tempfile.mkdtemp(prefix="winlux-start-appdata-"))
+tmp = Path(tempfile.mkdtemp(prefix="winlux-start-recherche-"))
 home = tmp / "home"
 os.environ.update(HOME=str(home), WINLUX_LANG="fr", WINLUX_OSK_ROOT=str(tmp), XDG_DATA_HOME=str(home / ".local/share"))
 os.environ.pop("XDG_CONFIG_HOME", None)
