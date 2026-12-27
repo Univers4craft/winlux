@@ -255,6 +255,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
   - part 7, start, where, timeout, choice, find, findstr, sort, more… (#690, !692).
   Parts 1 to 5 are proven in the VM (replay kit `rejeu.sh`, 35/35). Parts 6 and 7 pass on the host (45/45) and wait for their VM replay. #653 is closed after a real try of the VSCodium terminal in the VM.
 - [ ] Direct3D, suite de #92 : shaders DXBC/DXIL, profondeur et alias de ressources placées en D3D12, décodage matériel Media Foundation, codecs DXVA2 autres que H.264, validation sur vrai GPU (#137).
+- [ ] Chasse aux défauts de l'OS lui-même en VM (20/12/2026, hors programmes .exe) : capture d'écran de la session native, Impr. écran et Windows + Maj + S (`winlux-snip`, #765, `scripts/test-snip.py`).
 - [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Alt+Tab en rangée d'icônes centrée aux couleurs du thème (clair ou sombre), sans cadre noir, profils existants migrés (Forgejo #797).
 - [ ] Chasse aux défauts de l'OS lui-même en VM (20/12/2026, hors programmes .exe) : bureau, barre, Démarrer, Explorateur, verrouillage, arrêt, mises à jour, notifications, outils. Installateur : UUID lus par udev et blkid patient (#759), page d'erreur qui n'affiche plus ✓ ni « Redémarrer » (#760), `scripts/test-installer-blkid.py`.
 - [ ] Chasse aux défauts de l'OS en VM (20/12/2026) : Démarrer et le menu du bureau nomment l'Explorateur « Explorateur de fichiers », comme sa fenêtre (#769).
@@ -276,7 +277,9 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Browsers: Edge installs on a 3 GB live session. `dpkg-deb -x` decoded its single 256 MiB-dictionary xz block with liblzma's multi-threaded decoder (1.17 GB peak) and was killed; winlux-browsers now extracts the data member with a single-threaded decoder (285 MB peak, same tree), and hard-links the verified package instead of copying it (#1469).
 - [x] Seat: devices held from a thread's own fd table, or by a process whose main thread exited, are found and their program stopped (#1453).
+- [x] XFCE purge after an update from v0.2.22: the libraries APT installed only for XFCE (xfce4-helpers, libxfce4ui, libexo… 18 packages, all marked auto) now go with the programs, and are cleaned on systems already purged (#1470).
 - [x] Crash dump reads the stack in 256-byte chunks: a stack overflow in a thread no longer faults the handler on the thread's small signal stack (#1455).
 - [x] Unit test enum_services_status_ex_a_donne_les_memes_noms_en_ansi takes REGISTRY_TEST_LOCK: no more race with the service tests (#1456).
 - [x] Diagnostic du matériel : un appareil USB servi par une application (téléphone ou appareil photo MTP/PTP, lecteur de cartes à puce, imprimante IPP sur USB, lecteur d'empreintes, DFU) n'est plus « sans pilote » ni ne fait proposer les pilotes complets du noyau ; quand l'application manque (pcscd, fprintd…), la raison la nomme. Mesuré en VM v0.2.21 (téléphone MTP branché à chaud, lecteur CCID) ; `test-hardware-image.py` (#3477).
@@ -907,6 +910,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Ajouter une page Localisation dans les Paramètres (choix langue, 8 claviers, 12 fuseaux horaires).
 - [x] Remplacer les chaînes françaises codées en dur par des appels `tr()` dans le bureau, l'explorateur et le gestionnaire de fenêtres.
 - [x] Étendre winlux-control.sh avec les actions lang-*/tz-* et 8 dispositions clavier.
+- [x] Paramètres > Système : Récupération, Bureau à distance, Presse-papiers puis À propos, comme dans Windows 11 (#892).
 - [x] Accessibilité : l’interrupteur « Sous-titres en direct » suit Windows + Ctrl + L sans quitter la page (#907).
 - [x] Clavier, pavé tactile et souris réappliqués aussi pour un compte ouvert par « Changer d’utilisateur » (#876).
 - [x] Ajouter un compte : l’erreur nomme le champ fautif, en rouge, à place réservée ; « Bob » propose « bob » (#866).

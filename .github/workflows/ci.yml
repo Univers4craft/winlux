@@ -162,6 +162,9 @@ jobs:
       - name: Vérifier les tables de traduction (aucune clé en double)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-translation-keys|')
         run: python3 -B scripts/test-translation-keys.py
+      - name: Vérifier l’ordre des sous-pages de Système (Windows 11, #892)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-settings-system-order|')
+        run: python3 -B scripts/test-settings-system-order.py
 
       - name: Vérifier les navigateurs hors ligne
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-browser-fetch|') || contains(env.CI_TESTS, '|test-browsers|')
@@ -547,6 +550,9 @@ jobs:
       - name: Vérifier « Copier le texte » d'une image ou de l'écran (Windows + Maj + T)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-ocr|')
         run: python3 -B scripts/test-ocr.py
+      - name: Vérifier la capture d'écran (Impr. écran, Windows + Maj + S)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-snip|')
+        run: python3 -B scripts/test-snip.py
 
       - name: Vérifier la dictée vocale et les sous-titres en direct (Windows + H, Windows + Ctrl + L)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-speech|') || contains(env.CI_TESTS, '|test-speech-contrast|')

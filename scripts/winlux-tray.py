@@ -479,6 +479,8 @@ def render(kind, parent=None):
         # (Personnalisation > Barre des tâches). Masquée, le greffon n'est plus
         # dans la barre (winlux-control align-*). Une seule image, donc un seul
         # bouton : tout le cadre est cliquable. Loupe seule sous 1500 px.
+        # Coins de 6 px comme les boutons de la barre, pas une pilule (#1463) ;
+        # le nom de l'image a changé pour qu'un cache de l'ancienne ne reste pas.
         label = {"en": "Search", "es": "Buscar", "de": "Suchen"}.get(_LANG, "Rechercher")
         accent = "#b69cff" if DARK else "#6a3df0"
         glass = (f'<circle cx="10" cy="10" r="5.6" fill="none" stroke="{color}" stroke-width="1.7"/>'
@@ -490,10 +492,10 @@ def render(kind, parent=None):
         else:
             fill, stroke, text = ("#ffffff14", "#ffffff1f", "#c9c2da") if DARK else ("#ffffffd9", "#0000001a", "#5d566c")
             width = 196
-            body = (f'<rect x="0.5" y="0.5" width="{width - 1}" height="31" rx="15.5" fill="{fill}" stroke="{stroke}"/>'
+            body = (f'<rect x="0.5" y="0.5" width="{width - 1}" height="31" rx="6" fill="{fill}" stroke="{stroke}"/>'
                     f'<g transform="translate(10 4)">{glass}</g>'
                     f'<text x="38" y="20.5" font-family="Inter, Noto Sans, DejaVu Sans, sans-serif" font-size="13" fill="{text}">{html.escape(label)}</text>')
-            icon = svg_file(f"search-box-{_LANG}", width, 32, body)
+            icon = svg_file(f"search-field-{_LANG}", width, 32, body)
         return f"<img>{icon}</img><tool>{html.escape(label)} (Windows + S)</tool><click>/usr/bin/winlux-start-menu</click>"
     elif kind == "osk":
         # Icône du clavier tactile : calculée dans la barre, qui garde ce module
