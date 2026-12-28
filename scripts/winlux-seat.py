@@ -58,6 +58,8 @@ STATE_DIR = Path(ROOT + "/run/winlux-seat")
 STATE = STATE_DIR / "seat-uid"
 EVIOCREVOKE = 0x40044591  # _IOW('E', 0x91, int)
 SYS_PIDFD_GETFD = 438
+SYS_KCMP = 312  # x86_64
+KCMP_FILES = 2
 XATTR = "system.posix_acl_access"
 # Format de l'attribut étendu POSIX (linux/posix_acl_xattr.h).
 VERSION = 2
@@ -225,30 +227,101 @@ def save(uid):
     os.replace(tmp, STATE)
 
 
+def proc_uids(path):
+    """uid réel, effectif, sauvé et de système de fichiers (fichier status)."""
+    status = (path / "status").read_text()
+    return {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
+
+
+def same_files(pid, tid):
+    """Le fil tid partage-t-il la table de descripteurs du processus pid ?
+    (kcmp KCMP_FILES ; None si on ne peut le savoir.)"""
+    if ROOT:
+        return None
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    result = libc.syscall(SYS_KCMP, pid, tid, KCMP_FILES, 0, 0)
+    if result < 0:
+        global KCMP_TOLD
+        if not KCMP_TOLD:
+            KCMP_TOLD = True
+            print(f"winlux-seat : kcmp indisponible ({os.strerror(ctypes.get_errno())}) : "
+                  "descripteurs des fils tenus pour à part", file=sys.stderr)
+        return None
+    return result == 0
+
+
+KCMP_TOLD = False
+
+
 def holders(paths, only=None):
-    """(pid, uids, fd, chemin) des descripteurs ouverts sur ces appareils."""
+    """(pid, uids, fd, chemin) des descripteurs ouverts sur ces appareils.
+
+    fd est un entier pour la table du processus (celle que pidfd_getfd
+    atteint), et un couple (fil, fd) pour un descripteur vu seulement dans
+    la table d'un fil (#1453) : fil qui s'est fait sa propre table
+    (unshare CLONE_FILES), ou fil encore vivant d'un processus dont le fil
+    principal est sorti (zombie : /proc/<pid>/fd ne se lit plus). Un tel
+    descripteur ne se récupère pas par le pidfd du processus : son
+    programme est arrêté."""
     wanted = {os.path.realpath(p) for p in paths}
     found = []
     procs = [Path(ROOT + f"/proc/{only}")] if only else Path(ROOT + "/proc").glob("[0-9]*")
-    for proc in procs:
+
+    def scan(directory):
+        hits = []
         try:
-            # Pas le propriétaire de /proc/<pid> : un processus rendu non
-            # « dumpable » y apparaît comme root. Les uid réel, effectif,
-            # sauvé et de système de fichiers viennent de status.
-            status = (proc / "status").read_text()
-            uid = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
-            fds = list((proc / "fd").iterdir())
-        except (OSError, StopIteration, ValueError):
-            continue
+            fds = list(directory.iterdir())
+        except OSError:
+            return hits
         for fd in fds:
             try:
                 target = os.readlink(fd)
             except OSError:
                 continue
-            if target in wanted:
-                found.append((int(proc.name), uid, int(fd.name), target))
+            if target in wanted and fd.name.isdigit():
+                hits.append((int(fd.name), target))
+        return hits
+
+    for proc in procs:
+        try:
+            # Pas le propriétaire de /proc/<pid> : un processus rendu non
+            # « dumpable » y apparaît comme root. Les uid réel, effectif,
+            # sauvé et de système de fichiers viennent de status.
+            uid = proc_uids(proc)
+            pid = int(proc.name)
+        except (OSError, StopIteration, ValueError):
+            continue
+        main = scan(proc / "fd")
+        found += [(pid, uid, fd, target) for fd, target in main]
+        try:
+            tasks = [t for t in (proc / "task").iterdir() if t.name.isdigit() and int(t.name) != pid]
+        except OSError:
+            tasks = []
+        for task in tasks:
+            tid = int(task.name)
+            hits = scan(task / "fd")
+            if not hits:
+                continue
+            # Sans réponse de kcmp, fermé par défaut : les descripteurs du fil
+            # sont signalés même s'ils ressemblent à ceux du processus (même
+            # numéro, même appareil), et le programme sera arrêté.
+            if same_files(pid, tid):
+                continue  # même table que le processus, déjà vue
+            try:
+                task_uid = proc_uids(task)  # un fil peut changer ses propres uid
+            except (OSError, StopIteration, ValueError):
+                task_uid = uid
+            for fd, target in hits:
+                found.append((pid, uid | task_uid, (tid, fd), target))
     return found
 
+
+def fd_link(pid, fd):
+    """Chemin /proc du descripteur, dans la table du fil s'il y a lieu."""
+    if isinstance(fd, tuple):
+        return f"/proc/{pid}/task/{fd[0]}/fd/{fd[1]}"
+    return f"/proc/{pid}/fd/{fd}"
 
 WATCHDOG_DELAY = float(os.environ.get("WINLUX_SEAT_WATCHDOG", "3"))  # le garde-fou dégèle au bout de ce délai, siège mort ou pas
 FROZEN = STATE_DIR / "frozen"
@@ -373,7 +446,7 @@ def revoke_open(keep_uid):
             if kept_open(target):
                 continue  # manette (le jeu en arrière-plan garde la sienne) ou carte graphique
             line = f"pid={pid} uids={sorted(uid)} appareil={target} siège_à={keep_uid}"
-            if name.startswith("event"):
+            if name.startswith("event") and not isinstance(fd, tuple):
                 try:
                     pidfd = os.pidfd_open(pid)
                 except OSError:
@@ -493,9 +566,10 @@ def kill_holder(pid, fd, target, others):
     except OSError:
         return False
     try:
-        status = Path(f"/proc/{pid}/status").read_text()
-        uids = {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
-        if not others(uids) or os.readlink(f"/proc/{pid}/fd/{fd}") != target:
+        uids = proc_uids(Path(f"/proc/{pid}"))
+        if isinstance(fd, tuple):
+            uids |= proc_uids(Path(f"/proc/{pid}/task/{fd[0]}"))
+        if not others(uids) or os.readlink(fd_link(pid, fd)) != target:
             return False
         signal.pidfd_send_signal(pidfd, signal.SIGKILL)
         return True
@@ -522,6 +596,8 @@ def still_held(keep_uid):
 
 def revoked(pid, fd):
     """La description evdev de ce descripteur est-elle déjà révoquée ?"""
+    if isinstance(fd, tuple):
+        return False  # table d'un fil : hors de portée de pidfd_getfd (#1453)
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
     try:
@@ -624,12 +700,32 @@ def node_ids(paths):
     return ids
 
 
-def mapped_node(pid, ids):
-    """Premier appareil du siège projeté par ce processus, ou None."""
+def process_maps(pid):
+    """Projections du processus. Fil principal sorti (zombie), sa table
+    est vide : celle d'un fil encore vivant, qui partage la mémoire (#1453)."""
     try:
         maps = Path(ROOT + f"/proc/{pid}/maps").read_text()
     except OSError:
-        return None
+        maps = ""
+    if maps:
+        return maps
+    try:
+        tasks = sorted(t for t in Path(ROOT + f"/proc/{pid}/task").iterdir() if t.name.isdigit())
+    except OSError:
+        return ""
+    for task in tasks:
+        try:
+            maps = (task / "maps").read_text()
+        except OSError:
+            continue
+        if maps:
+            return maps
+    return ""
+
+
+def mapped_node(pid, ids):
+    """Premier appareil du siège projeté par ce processus, ou None."""
+    maps = process_maps(pid)
     for line in maps.splitlines():
         parts = line.split(None, 5)
         if len(parts) < 5:
@@ -646,11 +742,22 @@ def mapped_node(pid, ids):
 
 
 def uids_of(pid):
+    """uid du processus et de chacun de ses fils (un fil peut changer ses
+    propres uid, #1453)."""
     try:
-        status = Path(ROOT + f"/proc/{pid}/status").read_text()
-        return {int(x) for x in next(l for l in status.splitlines() if l.startswith("Uid:")).split()[1:]}
+        uids = proc_uids(Path(ROOT + f"/proc/{pid}"))
     except (OSError, StopIteration, ValueError):
         return None
+    try:
+        tasks = list(Path(ROOT + f"/proc/{pid}/task").iterdir())
+    except OSError:
+        tasks = []
+    for task in tasks:
+        try:
+            uids |= proc_uids(task)
+        except (OSError, StopIteration, ValueError):
+            continue
+    return uids
 
 
 def mappers(paths, keep_uid):

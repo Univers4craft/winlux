@@ -148,7 +148,7 @@ class ManualPartitionEditor(Gtk.Box):
 
     def errors(self):
         if self.plan is None:
-            return [("pm_no_disk", {})]
+            return [("pm_read_failed" if self.disk is not None else "pm_no_disk", {})]
         return self.plan.validate()
 
     def is_valid(self):

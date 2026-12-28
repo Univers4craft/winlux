@@ -60,7 +60,9 @@ SIZES = (32, 40, 48, 56)
 VERTICAL_WIDTH = 76        # barre à gauche ou à droite (#110)
 STATUSBAR_HEIGHT = 40      # barre d'état du style « statusbar »
 FLOAT_RADIUS = 6           # coins visibles des capsules flottantes (#889) ; 10 px faisait trop rond (#1053)
-FLOAT_MARGIN = (3, 8, 6)   # vide transparent autour d'une capsule : haut, côtés, bas
+FLOAT_MARGIN = (1, 8, 4)   # vide transparent autour d'une capsule : haut, côtés, bas
+FLOAT_PAD = 2              # fond de capsule au-dessus et au-dessous des boutons : sans lui,
+                           # le logo et la zone de recherche touchaient le bord (#1464)
 HIDDEN_EDGE = 2            # pixels laissés à l'écran par la barre masquée
 HIDE_DELAY = 700           # ms entre la sortie du pointeur et le masquage
 
@@ -231,6 +233,7 @@ def css(prefs):
     colors = palette(prefs["DARK"], prefs["ACCENT"])
     edge = margin(prefs["SIZE"])
     top, _side, bottom = FLOAT_MARGIN
+    top, bottom = top + FLOAT_PAD, bottom + FLOAT_PAD
     capsule = (bottom, top) if prefs["POSITION"] == "top" else (top, bottom)
     return f"""
 .winlux-taskbar {{ background: transparent; color: {colors['fg']}; }}
@@ -956,7 +959,7 @@ class BarWindow(Gtk.Window):
         self.inner = height - 2 * margin(height)
         if shape == "capsule":
             self.get_style_context().add_class("capsule")
-            self.inner = height - top - bottom
+            self.inner = height - top - bottom - 2 * FLOAT_PAD
             self.content.set_margin_start(side + 2)
             self.content.set_margin_end(side + 2)
         self.add(self.content)

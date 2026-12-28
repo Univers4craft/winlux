@@ -36,6 +36,11 @@ text = apt_listing("v0.2.14", "v0.2.14")
 assert "Winlux est à jour." in text, text
 for hidden in ("Taille à télécharger", "Taille décompressée", "Composants", "Version disponible"):
     assert hidden not in text, (hidden, text)
+# #1260 : une release plus ancienne que la version installée n'est pas une mise à jour.
+text = apt_listing("v0.2.22", "v0.2.21")
+assert "Winlux est à jour." in text and "Version disponible" not in text, text
+text = apt_listing("v0.2.22", "v0.2.23+maj1")
+assert "Version disponible : v0.2.23+maj1" in text, text
 text = apt_listing("v0.2.14", "v0.2.15")
 assert "Version disponible : v0.2.15" in text and "Taille à télécharger : 485490688 octets" in text, text
 assert "Winlux est à jour." not in text, text

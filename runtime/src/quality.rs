@@ -288,6 +288,96 @@ unsafe fn write_crash_fd(fd: i32, s: &[u8]) {
     let _ = libc::write(fd, s.as_ptr() as *const libc::c_void, s.len());
 }
 
+/// Octets de pile écrits dans un dump de plantage : `STACK_DUMP_BELOW`
+/// sous rsp (pile morte), puis la suite jusqu'à `STACK_DUMP_BYTES` en tout.
+const STACK_DUMP_BYTES: usize = 0x1800;
+const STACK_DUMP_BELOW: usize = 0x1000;
+
+/// Taille d'une lecture de pile dans le gestionnaire de signal : un
+/// multiple de 32 (une ligne), petit, parce que la pile de signal d'un fil
+/// lancé par la bibliothèque standard de Rust n'a que la taille minimale du
+/// système. Un tampon de 6 Kio y débordait et le gestionnaire fautait à son
+/// tour sur un débordement de pile d'un fil (#1455).
+const STACK_DUMP_CHUNK: usize = 256;
+
+/// Lit `len` octets de pile à `at` dans `buf` ; rend le nombre lu.
+unsafe fn read_stack(buf: &mut [u8; STACK_DUMP_CHUNK], at: usize, len: usize) -> usize {
+    let local = libc::iovec {
+        iov_base: buf.as_mut_ptr().cast(),
+        iov_len: len,
+    };
+    let remote = libc::iovec {
+        iov_base: at as *mut libc::c_void,
+        iov_len: len,
+    };
+    let got = libc::process_vm_readv(libc::getpid(), &local, 1, &remote, 1, 0);
+    if got > 0 {
+        got as usize
+    } else {
+        0
+    }
+}
+
+/// Écrit `len` octets de pile à partir de `rsp - below`, quatre mots par
+/// ligne, chaque ligne repérée par son écart à rsp (`-0x…` sous rsp). Sûr
+/// dans un gestionnaire de signal : rien n'est alloué, la lecture passe
+/// par process_vm_readv, qui échoue sans faute sur une page absente (le
+/// début est alors avancé jusqu'à rsp), et par morceaux de
+/// `STACK_DUMP_CHUNK` octets (#1455).
+unsafe fn write_stack_words(fd: i32, rsp: usize, below: usize, len: usize) {
+    let mut buf = [0u8; STACK_DUMP_CHUNK];
+    let len = len.min(STACK_DUMP_BYTES);
+    let mut below = below.min(len).min(rsp) / 8 * 8;
+    let first = len.min(STACK_DUMP_CHUNK);
+    let mut got = read_stack(&mut buf, rsp - below, first);
+    if got == 0 && below != 0 {
+        below = 0;
+        got = read_stack(&mut buf, rsp, first);
+    }
+    if got == 0 {
+        write_crash_fd(fd, b"  (unreadable)\n");
+        return;
+    }
+    let start = rsp - below;
+    let mut base = 0;
+    loop {
+        let got8 = got / 8 * 8;
+        let mut off = 0;
+        while off < got8 {
+            let at_line = base + off;
+            if at_line < below {
+                write_crash_fd(fd, b"  -0x");
+                write_hex_fd(fd, (below - at_line) as u64);
+            } else {
+                write_crash_fd(fd, b"  +0x");
+                write_hex_fd(fd, (at_line - below) as u64);
+            }
+            write_crash_fd(fd, b":");
+            for k in 0..4 {
+                let at = off + 8 * k;
+                if at + 8 > got8 {
+                    break;
+                }
+                let mut w = [0u8; 8];
+                w.copy_from_slice(&buf[at..at + 8]);
+                write_crash_fd(fd, b" ");
+                write_hex_fd(fd, u64::from_le_bytes(w));
+            }
+            write_crash_fd(fd, b"\n");
+            off += 32;
+        }
+        let asked = (len - base).min(STACK_DUMP_CHUNK);
+        base += asked;
+        if got < asked || base >= len {
+            return;
+        }
+        got = read_stack(&mut buf, start + base, (len - base).min(STACK_DUMP_CHUNK));
+        if got == 0 {
+            return;
+        }
+    }
+}
+
 unsafe fn write_hex_fd(fd: i32, mut n: u64) {
     let mut buf = [b'0'; 16];
     for i in (0..16).rev() {
@@ -467,6 +557,16 @@ extern "C" fn quality_crash_handler(sig: i32, info: *mut libc::siginfo_t, ctx: *
                 write_crash_fd(fd, b"\n");
             }
 
+            // Pile au moment de la faute, lue par process_vm_readv (sans
+            // risque de faute sur une page absente) : un témoin /GS écrasé
+            // (__fastfail(2), #717) y montre ce qui a été écrit à sa place.
+            // La pile morte sous rsp garde les cadres des dernières
+            // fonctions appelées, celles de Winlux comprises.
+            write_crash_fd(
+                fd,
+                b"\nStack memory (rsp + offset: 8-byte words, offset 0 = rsp):\n",
+            );
+            write_stack_words(fd, rsp as usize, STACK_DUMP_BELOW, STACK_DUMP_BYTES);
             write_crash_fd(fd, b"\nLoaded modules:\n");
             if let Ok(guard) = crate::loader::MODULES.try_lock() {
                 for m in guard.iter() {
@@ -826,6 +926,135 @@ mod tests {
             component: "test".into(),
             message: msg.into(),
         });
+    }
+
+    /// Le dump de plantage montre les mots de pile à partir de rsp, et
+    /// une adresse illisible ne fait pas fauter le gestionnaire (#717).
+    #[test]
+    fn dump_montre_la_pile_717() {
+        let path = std::env::temp_dir().join(format!("winlux-pile-717-{}", std::process::id()));
+        let words: [u64; 6] = [1, 0x1122334455667788, 3, 4, 0xdead_beef, 6];
+        let file = std::fs::File::create(&path).unwrap();
+        use std::os::fd::AsRawFd;
+        unsafe {
+            write_stack_words(file.as_raw_fd(), words.as_ptr() as usize + 16, 16, 48);
+            write_stack_words(file.as_raw_fd(), 8, 0, 64);
+        }
+        drop(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0],
+            "  -0x0000000000000010: 0000000000000001 1122334455667788 0000000000000003 0000000000000004"
+        );
+        assert_eq!(
+            lines[1],
+            "  +0x0000000000000010: 00000000deadbeef 0000000000000006"
+        );
+        assert_eq!(lines[2], "  (unreadable)");
+    }
+
+    /// #1455 : le dump de pile tient sur la pile de signal d'un fil lancé
+    /// par la bibliothèque standard (taille minimale du système, environ
+    /// 8 Kio). Avec un tampon de 6 Kio, le gestionnaire y débordait.
+    #[test]
+    fn dump_de_pile_sur_la_pile_de_signal_d_un_fil_1455() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static DONE: AtomicBool = AtomicBool::new(false);
+        extern "C" fn on_signal(_: i32) {
+            let marker = 0u64;
+            unsafe {
+                let fd = libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY);
+                write_stack_words(
+                    fd,
+                    &marker as *const u64 as usize,
+                    STACK_DUMP_BELOW,
+                    STACK_DUMP_BYTES,
+                );
+                libc::close(fd);
+            }
+            DONE.store(true, Ordering::SeqCst);
+        }
+        let signal = libc::SIGRTMAX() - 2;
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = on_signal as *const () as usize;
+            sa.sa_flags = libc::SA_ONSTACK;
+            assert_eq!(libc::sigaction(signal, &sa, std::ptr::null_mut()), 0);
+        }
+        std::thread::spawn(move || unsafe {
+            // Pile de signal posée par la bibliothèque standard sur ce fil.
+            let mut ss: libc::stack_t = std::mem::zeroed();
+            assert_eq!(libc::sigaltstack(std::ptr::null(), &mut ss), 0);
+            assert_eq!(ss.ss_flags & libc::SS_DISABLE, 0, "pas de pile de signal");
+            libc::pthread_kill(libc::pthread_self(), signal);
+        })
+        .join()
+        .unwrap();
+        assert!(DONE.load(Ordering::SeqCst));
+    }
+
+    /// #1455 : la pile se lit par petits morceaux (la pile de signal d'un
+    /// fil est petite) ; le résultat est le même qu'en une fois, et la
+    /// lecture s'arrête net au bord d'une page absente.
+    #[test]
+    fn dump_de_pile_par_morceaux_1455() {
+        let path = std::env::temp_dir().join(format!("winlux-pile-1455-{}", std::process::id()));
+        let words: Vec<u64> = (0..160u64).collect();
+        let file = std::fs::File::create(&path).unwrap();
+        use std::os::fd::AsRawFd;
+        unsafe {
+            // 1 Kio sous rsp et 256 octets au-dessus : cinq morceaux.
+            write_stack_words(file.as_raw_fd(), words.as_ptr() as usize + 1024, 1024, 1280);
+        }
+        let page = 4096usize;
+        let edge = unsafe {
+            let p = libc::mmap(
+                std::ptr::null_mut(),
+                2 * page,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            ) as usize;
+            assert_ne!(p, libc::MAP_FAILED as usize);
+            libc::munmap((p + page) as *mut libc::c_void, page);
+            for i in 0..8 {
+                *((p + page - 64 + 8 * i) as *mut u64) = 0x100 + i as u64;
+            }
+            p
+        };
+        unsafe {
+            // 64 octets lisibles puis la page absente, au milieu du premier morceau.
+            write_stack_words(file.as_raw_fd(), edge + page - 64, 0, 1024);
+            libc::munmap(edge as *mut libc::c_void, page);
+        }
+        drop(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 40 + 2, "{text}");
+        assert_eq!(
+            lines[0],
+            "  -0x0000000000000400: 0000000000000000 0000000000000001 0000000000000002 0000000000000003"
+        );
+        assert_eq!(
+            lines[8],
+            "  -0x0000000000000300: 0000000000000020 0000000000000021 0000000000000022 0000000000000023"
+        );
+        assert_eq!(
+            lines[32],
+            "  +0x0000000000000000: 0000000000000080 0000000000000081 0000000000000082 0000000000000083"
+        );
+        assert_eq!(
+            lines[39],
+            "  +0x00000000000000e0: 000000000000009c 000000000000009d 000000000000009e 000000000000009f"
+        );
+        assert_eq!(
+            lines[41],
+            "  +0x0000000000000020: 0000000000000104 0000000000000105 0000000000000106 0000000000000107"
+        );
     }
 
     #[test]

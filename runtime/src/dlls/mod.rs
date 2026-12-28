@@ -1472,6 +1472,12 @@ fn builtins() -> &'static Vec<Builtin> {
             },
             // Thunks de fenêtre d'ATL 14 (#2700), chargés par
             // LoadLibraryExA(…, LOAD_LIBRARY_SEARCH_SYSTEM32).
+            // conpty.dll d'un programme : remplacée par la nôtre (#653).
+            Builtin {
+                name: "conpty",
+                exports: console_input::conpty_exports(),
+                handle: 0,
+            },
             Builtin {
                 name: "atlthunk",
                 exports: atlthunk::exports(),
@@ -2338,6 +2344,11 @@ pub const KERNELBASE_ONLY: &[&str] = &[
     // api-ms-win-core-path (KernelBase), pas kernel32 (#1383).
     "PathCchCombineEx",
     "PathCchSkipRoot",
+    "PathCchCombine",
+    "PathCchCanonicalize",
+    "PathCchCanonicalizeEx",
+    "PathAllocCanonicalize",
+    "PathAllocCombine",
     // Reste de la famille PathCch (#2921).
     "PathCchRemoveFileSpec",
     "PathCchRemoveBackslash",
@@ -2720,6 +2731,26 @@ mod tests {
         kernel32_proc, kernelbase_handle, lookup, normalize, put_text_a, put_text_w,
         KERNELBASE_FROM_ADVAPI32,
     };
+
+    /// La conpty.dll livrée par VSCodium, chargée par son chemin complet,
+    /// est la nôtre, et sert les fonctions de pseudo-console de kernel32
+    /// (#653).
+    #[test]
+    fn conpty_dll_du_programme_remplacee_653() {
+        let h = super::module_handle(
+            "C:\\cat\\vscodium\\resources\\app\\node_modules.asar.unpacked\\node-pty\\build\\Release\\conpty.dll",
+        );
+        assert_eq!(h, super::module_handle("conpty"));
+        assert!(h.is_some());
+        for (ours, theirs) in [
+            ("ConptyCreatePseudoConsole", "CreatePseudoConsole"),
+            ("ConptyResizePseudoConsole", "ResizePseudoConsole"),
+            ("ConptyClosePseudoConsole", "ClosePseudoConsole"),
+        ] {
+            let a = lookup("conpty", ours).expect(ours);
+            assert_eq!(Some(a), kernel32_proc(theirs, false), "{ours}");
+        }
+    }
 
     /// Copies d'exports masquées, figées dans docs/compat/exports-masques.txt.
     /// Une nouvelle copie masquée fait échouer le test : corriger la copie

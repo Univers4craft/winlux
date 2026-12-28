@@ -1008,6 +1008,24 @@ pub fn exports() -> crate::dlls::Exports {
 mod tests {
     use super::*;
 
+    /// #677 : pas de profils par utilisateur, avec succès.
+    #[test]
+    fn pas_de_profils_par_utilisateur_677() {
+        let ecran: Vec<u16> = "\\\\.\\DISPLAY1".encode_utf16().chain([0]).collect();
+        let mut v = 7i32;
+        unsafe {
+            assert_eq!(
+                wcs_get_use_per_user_profiles(ecran.as_ptr(), 0x6d6e7472, &mut v),
+                1
+            );
+            assert_eq!(v, 0);
+            assert_eq!(
+                wcs_get_use_per_user_profiles(ecran.as_ptr(), 0, std::ptr::null_mut()),
+                0
+            );
+        }
+    }
+
     /// PhotoCraft 0.24 demande le profil par défaut de l'écran au démarrage :
     /// ces trois fonctions manquaient et le programme s'arrêtait (code 57).
     #[test]

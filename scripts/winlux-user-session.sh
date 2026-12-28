@@ -439,6 +439,10 @@ wait_desktop() {
     if test -x /usr/bin/winlux-ambiance; then start ambiance.log $py /usr/bin/winlux-ambiance daemon; fi
     # Ancrage à la souris : bords, coins, barre des dispositions, survol d'Agrandir (#460).
     if test -x /usr/bin/winlux-snap; then start snap-watch.log $py /usr/bin/winlux-snap watch; fi
+    # Nettoyage automatique (#1327) : veille seulement s'il est activé.
+    if test -x /usr/bin/winlux-storage && grep -q '"auto": true' "$HOME/.config/winlux/storage.json" 2>/dev/null; then start storage-watch.log $py /usr/bin/winlux-storage watch; fi
+    # Partage de proximité (#1328) : réception seulement si elle est activée.
+    if test -x /usr/bin/winlux-nearby && grep -q '"enabled": true' "$HOME/.config/winlux/nearby/settings.json" 2>/dev/null; then start nearby.log $py /usr/bin/winlux-nearby serve; fi
     # Écran gardé allumé pendant l'installation d'une mise à jour, même automatique (#634).
     if test -x /usr/bin/winlux-screensaver-inhibit; then start update-screen.log $py /usr/bin/winlux-screensaver-inhibit watch-updates; fi
     # Touche Windows seule : ouvre ou ferme Démarrer, sans gêner Windows+Gauche (#605).
@@ -467,6 +471,15 @@ wait_desktop() {
             if test -f /run/winlux/update-notice && test -x /usr/bin/winlux-update-page &&
                 test /run/winlux/update-notice -nt "$HOME/.local/state/winlux/update-notice-seen"; then
                 /usr/bin/winlux-update-page notify >>"$logs/update-notice.log" 2>&1 &
+            fi
+            # Disque presque plein (seuil de winlux-report) : une minute sur
+            # douze tours ; Python ne démarre que si df voit un disque sous le
+            # seuil ou qu'un avis est noté.
+            disk_tick=$(( ${disk_tick:-0} % 12 + 1 ))
+            if test "$disk_tick" = 1 && test -x /usr/bin/winlux-disk-watch &&
+                { test -s "${XDG_RUNTIME_DIR:-/tmp/winlux-$uid}/winlux-disk-low" ||
+                  df -Pk / "$HOME" 2>/dev/null | awk 'NR > 1 && ($4 < 2097152 || $4 * 20 < $2) { low = 1 } END { exit !low }'; }; then
+                /usr/bin/winlux-disk-watch check >>"$logs/disk-watch.log" 2>&1 &
             fi
             sleep 5
         done
