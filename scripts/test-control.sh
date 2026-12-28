@@ -11,6 +11,8 @@ printf 'XKB_LAYOUT=fr\nTAP_TO_CLICK=0\n' > "$work/root/etc/winlux/input.conf"
 printf 'v-test\n' > "$work/root/usr/share/winlux/version"
 printf '84\n' > "$work/root/sys/class/power_supply/BAT0/capacity"
 printf 'Charging\n' > "$work/root/sys/class/power_supply/BAT0/status"
+# Le noyau donne toujours le type d'une source d'alimentation (#1304).
+printf 'Battery\n' > "$work/root/sys/class/power_supply/BAT0/type"
 printf 'N: Name="Tablet"\nN: Name="Keyboard"\n' > "$work/root/proc/bus/input/devices"
 printf '/dev/vda / ext4 rw 0 0\n' > "$work/root/proc/mounts"
 cat > "$work/bin/ip" <<'MOCK'

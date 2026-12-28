@@ -65,6 +65,7 @@ D1; option C roughly doubles phases 4, 5 and 11 and adds a permanent cost.
 - [ ] CORE-2.5 Forgejo CI job on the 302 building the kernel (never on damien's PCs), artefacts kept
 - [ ] CORE-2.6 Our .deb packages: kernel image, modules, headers; `winlux-kernel` stays compatible with `stage-apt-root.py` and the init (`.ko.zst`, `kernel-version`)
 - [ ] CORE-2.7 Boot test of the **current** Ubuntu-based image with our kernel, our init and initramfs, in one VM; existing boot tests green
+  - 27/12/2026 (damien's go-ahead): the ISO is built on the Winlux kernel on every GitHub Release run, not only on core/main. release.yml takes the newest green kernel.yml run whose `core/kernel` tree matches the checkout, and fails if there is none. Forgejo runs still build on Ubuntu's kernel, with a warning, because they cannot reach GitHub's artifacts.
 - [ ] CORE-2.8 Windows runtime suites and VM benches green on our kernel
 - [ ] CORE-2.9 Performance and hardware comparison with the Ubuntu kernel (same protocol as CORE-0.6)
   - 23/12/2026 first pass in a VM: [KERNEL_AB_2026-12-23.md](KERNEL_AB_2026-12-23.md). Same RAM, boot 0.6–3 s slower in the `init` phase, launch times blurred by a loaded host; module BTF bloat found (#1156). To redo on kernel v3 and a quiet host.

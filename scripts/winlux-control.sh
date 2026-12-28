@@ -209,8 +209,12 @@ status() {
         # Aucune valeur de batterie inventee : en VM, CA signifie que
         # l'hyperviseur ne presente pas de batterie a l'invite.
         present=0
-        for bat in "$root"/sys/class/power_supply/BAT*; do
+        for bat in "$root"/sys/class/power_supply/*; do
             test -r "$bat/capacity" || continue
+            # Toute batterie de la machine, quel que soit son nom (BAT0, CMB0,
+            # axp288_fuel_gauge…), mais pas celle d'une souris (scope Device).
+            test "$(first "$bat/type")" = Battery || continue
+            test "$(first "$bat/scope")" = Device && continue
             capacity=$(first "$bat/capacity")
             case "$capacity" in ''|*[!0-9]*) continue ;; esac
             test "$capacity" -le 100 || continue
@@ -623,6 +627,7 @@ perform() {
         drivers-remove-nvidia) winlux-drivers remove nvidia ;;
         drivers-firmware-check) winlux-drivers firmware-check ;;
         drivers-firmware-update) winlux-drivers firmware-update ;;
+        memory-zram-on|memory-zram-off|memory-zram-auto) winlux-memory set "${action#memory-zram-}" ;;
         drivers-auto-on) winlux-drivers set-auto 1 ;;
         drivers-auto-off) winlux-drivers set-auto 0 ;;
         cpu-hybrid-auto|cpu-hybrid-heavy|cpu-hybrid-performance|cpu-hybrid-efficiency)
@@ -772,6 +777,15 @@ perform() {
             if test "$action" = phone-firewall-on; then
                 printf 'rule=9447\tTelephone connecte Winlux (TCP)\tin\tallow\ttcp\t1716,1739-1764\t\tprivate,domain\t1\n' >> "$tmp"
                 printf 'rule=9448\tTelephone connecte Winlux (UDP)\tin\tallow\tudp\t1716\t\tprivate,domain\t1\n' >> "$tmp"
+            fi
+            mv "$tmp" "$fw"; chmod 644 "$fw" ;;
+        # Partage de proximité (#1328) : découverte UDP 47640 et envoi TLS 47641, réseaux privés seulement.
+        nearby-firewall-on|nearby-firewall-off)
+            fw="$config/firewall.conf" tmp="$config/firewall.conf.$$"
+            if test -r "$fw"; then grep -v '^rule=94\(49\|50\)	' "$fw" > "$tmp" || true; else : > "$tmp"; fi
+            if test "$action" = nearby-firewall-on; then
+                printf 'rule=9449\tPartage de proximite Winlux (TCP)\tin\tallow\ttcp\t47641\t\tprivate,domain\t1\n' >> "$tmp"
+                printf 'rule=9450\tPartage de proximite Winlux (UDP)\tin\tallow\tudp\t47640\t\tprivate,domain\t1\n' >> "$tmp"
             fi
             mv "$tmp" "$fw"; chmod 644 "$fw" ;;
         # Type de réseau (#1103) : Public ferme le partage et la découverte,

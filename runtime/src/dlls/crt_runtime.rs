@@ -1145,8 +1145,23 @@ pub unsafe extern "win64" fn time64(out: *mut i64) -> i64 {
     }
     t
 }
+/// Heure sur 32 bits : au-delà du 19/01/2038 03:14:07 UTC (ou avant 1970),
+/// `_time32` rend -1 avec errno = EINVAL, au lieu d'une date de 1901.
+fn time32_of(t: i64) -> Option<i32> {
+    if (0..=i32::MAX as i64).contains(&t) {
+        Some(t as i32)
+    } else {
+        None
+    }
+}
 pub unsafe extern "win64" fn time32(out: *mut i32) -> i32 {
-    let t = libc::time(std::ptr::null_mut()) as i32;
+    let t = match time32_of(libc::time(std::ptr::null_mut()) as i64) {
+        Some(t) => t,
+        None => {
+            set_errno_value(22);
+            -1
+        }
+    };
     if !out.is_null() {
         *out = t;
     }
@@ -2157,6 +2172,15 @@ pub fn exports() -> crate::dlls::Exports {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn time32_rend_moins_un_apres_2038() {
+        assert_eq!(super::time32_of(1_700_000_000), Some(1_700_000_000));
+        assert_eq!(super::time32_of(i32::MAX as i64), Some(i32::MAX));
+        // 2039-01-01 00:00:00 UTC
+        assert_eq!(super::time32_of(2_177_452_800), None);
+        assert_eq!(super::time32_of(-1), None);
+    }
+
     use super::*;
 
     /// #1479 : `__dllonexit` remplit la table de la DLL, jamais la liste du

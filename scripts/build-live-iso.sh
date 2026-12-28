@@ -126,6 +126,8 @@ cp "$root/scripts/winlux-journal.sh" "$stage/usr/bin/winlux-journal"
 cp "$root/scripts/winlux-restore.sh" "$stage/usr/bin/winlux-restore"
 cp "$root/scripts/winlux-sysupdate.sh" "$stage/usr/bin/winlux-sysupdate"
 chmod 755 "$stage/usr/bin/winlux-sysupdate"
+cp "$root/scripts/winlux-efi-entry.sh" "$stage/usr/bin/winlux-efi-entry"
+chmod 755 "$stage/usr/bin/winlux-efi-entry"
 cp "$root/scripts/winlux-network.sh" "$stage/usr/bin/winlux-network"
 cp "$root/scripts/winlux-bluetooth.sh" "$stage/usr/bin/winlux-bluetooth"
 chmod 755 "$stage/usr/bin/winlux-bluetooth"
@@ -298,7 +300,7 @@ chmod 755 \
     "$stage/opt/winlux/scripts/test-runtime.sh" \
     "$stage/opt/winlux/scripts/run-tls-suite.sh" \
     "$stage/opt/winlux/scripts/test-runtime-parallel.sh"
-for name in hello exitcode p1_suite dll_import dll_deps ntdll_exports register_wait fil_etranger taches_compte chromium_compat cabinet_lz delay_import findfiles crt_suite gui_suite controls_suite gui_demo explorer_regression imageviewer voicerecorder power_api audio_suite d3d_suite gl_vk_suite system32_suite tls_suite print_suite winpaths uac_suite comctl_suite bars_suite commdlg_suite menu_suite calc palette_suite libelle_vide_suite; do
+for name in hello exitcode p1_suite dll_import dll_deps ntdll_exports register_wait fil_etranger taches_compte chromium_compat cabinet_lz delay_import findfiles crt_suite gui_suite controls_suite gui_demo explorer_regression imageviewer voicerecorder power_api audio_suite d3d_suite gl_vk_suite system32_suite tls_suite print_suite winpaths uac_suite comctl_suite bars_suite commdlg_suite menu_suite calc palette_suite libelle_vide_suite cadre_menu_suite; do
     cp "$root/target/x86_64-pc-windows-msvc/release/$name.exe" "$stage/opt/winlux/tests/$name.exe"
 done
 # Calculatrice (calculatrice, chronomètre, minuteur, réveil) au menu Démarrer
@@ -608,6 +610,13 @@ cp "$root/integration/70-winlux-manettes.rules" "$stage/usr/lib/udev/rules.d/70-
 # Logiciels d'éclairage, claviers, souris et casques (#1522) : fabricants listés.
 mkdir -p "$stage/usr/lib/udev/rules.d"
 cp "$root/integration/71-winlux-eclairage.rules" "$stage/usr/lib/udev/rules.d/71-winlux-eclairage.rules"
+# Claviers réservés à root (#1383) : aucun compte ne lit les touches des autres.
+cp "$root/integration/72-winlux-clavier-prive.rules" "$stage/usr/lib/udev/rules.d/72-winlux-clavier-prive.rules"
+# Interface clavier des nœuds hidraw ouverts par 70 et 71 : à root (#1385).
+cp "$root/integration/73-winlux-hid-clavier-prive.rules" "$stage/usr/lib/udev/rules.d/73-winlux-hid-clavier-prive.rules"
+mkdir -p "$stage/usr/lib/winlux"
+cp "$root/scripts/winlux-hid-clavier.py" "$stage/usr/lib/winlux/winlux-hid-clavier"
+chmod 755 "$stage/usr/lib/winlux/winlux-hid-clavier"
 # Siège (#230) : appareils branchés pendant la session, au compte à l'écran.
 # Dans /usr/lib : la mise à jour ne livre jamais /etc (#396).
 cp "$root/integration/72-winlux-siege.rules" "$stage/usr/lib/udev/rules.d/72-winlux-siege.rules"
@@ -667,10 +676,22 @@ fi
 /bin/busybox ln -sf /proc/self/fd/1 /dev/stdout
 /bin/busybox ln -sf /proc/self/fd/2 /dev/stderr
 /bin/busybox mkdir -p /dev/shm /dev/pts
-/bin/busybox mount -t tmpfs -o mode=1777 tmpfs /dev/shm 2>/dev/null || true
+# Dossiers en mémoire partagés (#1351) : sans limite, un compte standard
+# remplissait /run (1777 pour /run/winlux) ou /tmp à lui seul, prenait la
+# moitié de la RAM et plus aucune session ne s'ouvrait (écran noir) jusqu'au
+# redémarrage. Quota par compte (tmpfs usrquota) : root n'y est pas soumis.
+# Noyau sans quota tmpfs : montage d'avant, sans limite.
+mem_kib=$(/bin/busybox awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)
+quarter_kib=$(( ${mem_kib:-2097152} / 4 ))
+tmpfs_quota() {
+    # $1 dossier, $2 mode, $3 limite par compte en Kio ; vrai si monté.
+    /bin/busybox mount -t tmpfs -o "mode=$2,usrquota,usrquota_block_hardlimit=$3k,usrquota_inode_hardlimit=200000" tmpfs "$1" 2>/dev/null ||
+        /bin/busybox mount -t tmpfs -o "mode=$2" tmpfs "$1" 2>/dev/null
+}
+tmpfs_quota /dev/shm 1777 "$quarter_kib" || true
 /bin/busybox mount -t devpts devpts /dev/pts 2>/dev/null || true
-/bin/busybox awk '$2 == "/run" {mounted=1} END {exit !mounted}' /proc/mounts || /bin/busybox mount -t tmpfs -o mode=0755 tmpfs /run
-/bin/busybox mount -t tmpfs -o mode=1777 tmpfs /tmp 2>/dev/null || true
+/bin/busybox awk '$2 == "/run" {mounted=1} END {exit !mounted}' /proc/mounts || tmpfs_quota /run 0755 65536
+tmpfs_quota /tmp 1777 "$quarter_kib" || true
 /bin/busybox mkdir -p /run/winlux
 # Mises à jour A/B (#31) : la version préparée dans /.winlux-ab/b remplace
 # celle-ci, ou la réserve revient (essai jamais validé, retour demandé), avant
@@ -845,7 +866,7 @@ boot_mark recovery
 # à nom égal, /etc l'emporte sur /usr/lib et masquerait toute version livrée
 # par une mise à jour. Retirées seulement si c'est bien notre fichier
 # (première ligne « # Winlux (#… »), jamais une règle écrite à la main.
-for rule in 70-winlux-manettes.rules 71-winlux-eclairage.rules; do
+for rule in 70-winlux-manettes.rules 71-winlux-eclairage.rules 72-winlux-clavier-prive.rules 73-winlux-hid-clavier-prive.rules; do
     if test -f "/etc/udev/rules.d/$rule" && test -f "/usr/lib/udev/rules.d/$rule" \
         && /bin/busybox head -n 1 "/etc/udev/rules.d/$rule" | /bin/busybox grep -q '^# Winlux (#'; then
         /bin/busybox rm -f "/etc/udev/rules.d/$rule"
@@ -921,6 +942,11 @@ if test -s /etc/fstab; then
     if test -x /usr/bin/mount; then /usr/bin/mount -a 2>/dev/null || true
     else /bin/busybox mount -a 2>/dev/null || true; fi
     /sbin/swapon -a 2>/dev/null || /bin/busybox swapon -a 2>/dev/null || true
+fi
+# Compression de la mémoire (zram) des petites machines (#242) : réglage
+# ZRAM=auto|on|off de /etc/winlux/memory.conf, auto par défaut (sous 3 Gio).
+if test -x /usr/bin/winlux-memory; then
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/winlux-memory apply >/dev/null 2>&1 || true
 fi
 # Système installé : le bureau s'ouvre sous le compte créé à l'installation,
 # plus en root. Seuls les services système restent en root ; le bureau passe
@@ -1046,7 +1072,25 @@ if test -n "$desktop_user"; then
     for node in /dev/snd/*; do test -c "$node" && /bin/busybox chgrp audio "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null
     for node in /dev/dri/card* /dev/video* /dev/media*; do test -c "$node" && /bin/busybox chgrp video "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null
     for node in /dev/dri/renderD* /dev/kfd; do test -c "$node" && /bin/busybox chmod 666 "$node"; done 2>/dev/null
-    for node in /dev/input/js* /dev/input/event*; do test -c "$node" && /bin/busybox chgrp input "$node" && /bin/busybox chmod 660 "$node"; done 2>/dev/null
+    # Claviers exceptés (#1383) : à root seul, sinon tout compte lirait les
+    # touches tapées dans les autres sessions (règle udev 72 au branchement).
+    # Ouvert au groupe seulement ce qui est reconnu souris, pavé, tablette,
+    # écran tactile, capteur ou manette, et pas clavier ; dans le doute
+    # (udev muet, appareil inconnu), root seul.
+    for node in /dev/input/js* /dev/input/event*; do
+        test -c "$node" || continue
+        props=$(/usr/bin/udevadm info -q property -n "$node" 2>/dev/null)
+        open=
+        case "$node" in /dev/input/js*) open=1 ;; esac
+        case "$props" in *ID_INPUT_JOYSTICK=1*) open=1 ;; *ID_INPUT_KEYBOARD=1*) ;;
+            *ID_INPUT_MOUSE=1*|*ID_INPUT_TOUCHPAD=1*|*ID_INPUT_TABLET=1*|*ID_INPUT_TOUCHSCREEN=1*|*ID_INPUT_ACCELEROMETER=1*) open=1 ;;
+        esac
+        if test -n "$open"; then
+            /bin/busybox chgrp input "$node" && /bin/busybox chmod 660 "$node"
+        else
+            /bin/busybox chown root:root "$node" && /bin/busybox chmod 600 "$node"
+        fi
+    done 2>/dev/null
 fi
 # Virtualisation (#2069) : /dev/kvm et /dev/net/tun au groupe kvm en 0660,
 # jamais au monde. Le groupe est créé s'il manque, et le compte du bureau
@@ -1103,6 +1147,11 @@ if test -n "$desktop_user"; then
     # /run/winlux/journal (0755). Avant, un journal 1777 aux fichiers 0666
     # laissait n'importe quel compte effacer ou falsifier les plantages
     # d'un autre, que winlux-report envoie sur GitHub.
+    # Marqueurs de verrouillage (un par écran) : dossier collant à root,
+    # créé ici, pour qu'aucun compte n'en soit propriétaire et ne puisse
+    # effacer ou remplacer les marqueurs des autres (#1301).
+    /bin/busybox rm -rf /run/winlux/lock
+    /bin/busybox mkdir -m 1777 /run/winlux/lock
     /bin/busybox mkdir -p /run/winlux/journal
     /bin/busybox chown 0:0 /run/winlux/journal
     /bin/busybox chmod 0755 /run/winlux/journal
@@ -1376,6 +1425,14 @@ gamemode_active() {
     test -f /run/winlux/gamemode.active && test ! -L /run/winlux/gamemode.active &&
         test "$(/bin/busybox stat -c %u /run/winlux/gamemode.active 2>/dev/null)" = 0
 }
+# Session live (clé USB) : pas de mise à jour automatique. Tout est en RAM :
+# « apt-get update » y posait ~280 Mio de listes et de caches au bout de
+# 30 min, et sur 1,5 Go l'installateur ne pouvait plus s'ouvrir (#1248).
+if /bin/busybox grep -q ' /run/winlux/live/lower ' /proc/mounts; then
+    echo "mises à jour automatiques : coupées en session live"
+else
+# Entrée UEFI « Winlux » effacée par le micrologiciel : remise en place (#1360).
+/usr/bin/winlux-efi-entry repair >>/run/winlux/efi-entry.log 2>&1 &
 (
     while :; do
         # Pas de mise à jour automatique pendant une partie (mode jeu).
@@ -1385,6 +1442,7 @@ gamemode_active() {
         /bin/busybox sleep 1800
     done
 ) &
+fi
 (
     # Historique des fichiers : chaque utilisateur selon sa fréquence.
     while :; do
@@ -1613,12 +1671,17 @@ Journal : /run/winlux/xorg-secours" ;;
     fi
     boot_mark session
     # Bureau ouvert et stable pendant une minute : la mise à jour est validée.
-    (
-        /bin/busybox sleep 60
-        if /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
-            /usr/bin/winlux-update --confirm-boot >>/run/winlux/boot-update.log 2>&1 || true
-        fi
-    ) &
+    # Avec un compte (#1283), c'est la session du compte qui doit tenir une
+    # minute (boucle de session plus bas), pas seulement Xorg : une session
+    # qui meurt toutes les 30 s validait la version cassée.
+    if test -z "$desktop_user"; then
+        (
+            /bin/busybox sleep 60
+            if /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
+                /usr/bin/winlux-update --confirm-boot >>/run/winlux/boot-update.log 2>&1 || true
+            fi
+        ) &
+    fi
     # Bureau à distance : relancé au démarrage s'il était activé.
     DISPLAY=:0 /usr/bin/winlux-remote-config ensure >/dev/null 2>&1 &
     # Dossiers partagés : serveur relancé s'il y a des partages actifs.
@@ -1677,6 +1740,14 @@ Journal : /run/winlux/xorg-secours" ;;
         lock_at_start=0
         test "$desktop_autologin" = 1 || lock_at_start=1
         quick_exits=0
+        # Version à l'essai (mise à jour A/B ou APT pas encore validée) : une
+        # session qui ne tient pas une minute compte comme un échec (#1283).
+        # Un noyau à l'essai posé seul (#1478) se valide de la même façon.
+        update_trial=0
+        if test -e /var/lib/winlux/update-trial || /bin/busybox grep -qx 'state=trial' /.winlux-ab/state 2>/dev/null \
+                || /bin/busybox grep -q '^wlx_try_set=-' /boot/grub/winlux-kernel.env 2>/dev/null; then
+            update_trial=1
+        fi
         session_limits=
         test -x /usr/bin/prlimit && session_limits='/usr/bin/prlimit --rtprio=20 --nice=31'
         while /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; do
@@ -1731,6 +1802,10 @@ Journal : /run/winlux/xorg-secours" ;;
                     /bin/busybox kill -KILL "-$session_pid" 2>/dev/null || true
                     break
                 fi
+                if test "$update_trial" = 1 && test $(( $(/bin/busybox date +%s) - session_started )) -ge 60; then
+                    update_trial=0
+                    (/usr/bin/winlux-update --confirm-boot >>/run/winlux/boot-update.log 2>&1 || true) &
+                fi
                 # Changement de terminal (autre compte, Ctrl+Alt+Fn) : le siège
                 # suit la session au premier plan.
                 # Lu par read, commande interne : pas de cat à chaque tour (#3312).
@@ -1755,7 +1830,8 @@ Journal : /run/winlux/xorg-secours" ;;
             # Une déconnexion demandée n'est pas un échec (#1564).
             if test "$logged_off" = 1; then
                 quick_exits=0
-            elif test $(( $(/bin/busybox date +%s) - session_started )) -lt 20; then
+            elif test $(( $(/bin/busybox date +%s) - session_started )) -lt 20 || \
+                { test "$update_trial" = 1 && test $(( $(/bin/busybox date +%s) - session_started )) -lt 60; }; then
                 quick_exits=$((quick_exits + 1))
                 if test "$quick_exits" -ge 3; then
                     /bin/busybox tail -n 40 "/run/winlux/session-$desktop_user.log" >&2
@@ -1781,7 +1857,10 @@ Journal : /run/winlux/xorg-secours" ;;
         if /bin/busybox grep -qw 'winlux.debug=1' /proc/cmdline; then input_diag=1; fi
         tray_battery=0
         tray_battery_present=0
-        for capacity in /sys/class/power_supply/BAT*/capacity; do
+        for capacity in /sys/class/power_supply/*/capacity; do
+            # Batterie de la machine, quel que soit son nom ; pas celle d'une souris (scope Device).
+            test "$(/bin/busybox cat "${capacity%/capacity}/type" 2>/dev/null)" = Battery || continue
+            test "$(/bin/busybox cat "${capacity%/capacity}/scope" 2>/dev/null)" = Device && continue
             if test -r "$capacity"; then tray_battery=$(/bin/busybox cat "$capacity"); tray_battery_present=1; break; fi
         done
         tray_network=0

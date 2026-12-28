@@ -1031,13 +1031,24 @@ unsafe extern "win64" fn filelength(fd: i32) -> i32 {
     }
     n as i32
 }
-unsafe extern "win64" fn pipe(fds: *mut i32, _size: u32, _mode: i32) -> i32 {
+/// `_pipe(fds, size, mode)` : comme sous Windows, les deux descripteurs
+/// sont hérités par les processus enfants sauf si `mode` contient
+/// `_O_NOINHERIT` (0x80, documentation de `_pipe`). GIMP passe leurs
+/// numéros à ses greffons (« -gimp 279 289 288 ») : fermés à l'exec, les
+/// greffons sortaient aussitôt (#676).
+unsafe extern "win64" fn pipe(fds: *mut i32, _size: u32, mode: i32) -> i32 {
+    const O_NOINHERIT: i32 = 0x80;
     if fds.is_null() {
         *errno() = 22;
         return -1;
     }
+    let flags = if mode & O_NOINHERIT != 0 {
+        libc::O_CLOEXEC
+    } else {
+        0
+    };
     let mut p = [0i32; 2];
-    if libc::pipe2(p.as_mut_ptr(), libc::O_CLOEXEC) < 0 {
+    if libc::pipe2(p.as_mut_ptr(), flags) < 0 {
         return os_err();
     }
     *fds = p[0];
@@ -1792,6 +1803,24 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #676 : descripteurs de _pipe hérités, sauf avec _O_NOINHERIT.
+    #[test]
+    fn pipe_herite_sauf_noinherit_676() {
+        unsafe {
+            let mut fds = [0i32; 2];
+            assert_eq!(pipe(fds.as_mut_ptr(), 4096, 0x8000), 0);
+            for fd in fds {
+                assert_eq!(libc::fcntl(fd, libc::F_GETFD) & libc::FD_CLOEXEC, 0);
+                libc::close(fd);
+            }
+            assert_eq!(pipe(fds.as_mut_ptr(), 4096, 0x8000 | 0x80), 0);
+            for fd in fds {
+                assert_ne!(libc::fcntl(fd, libc::F_GETFD) & libc::FD_CLOEXEC, 0);
+                libc::close(fd);
+            }
+        }
+    }
 
     /// #539 : nexttoward suit nextafter, nexttowardf vise un double.
     #[test]
