@@ -2796,6 +2796,11 @@ def starter_resolve():
     """Clé retenue et état (i installé, a disponible) de chaque logiciel."""
     apt, fp, win = SOURCE_BY_NAME["apt"], SOURCE_BY_NAME["flatpak"], SOURCE_BY_NAME["windows"]
     apt_ok = apt.available()
+    # Système neuf : l'image est livrée sans listes apt (prepare-apt-base.py).
+    # Sans elles, l'appli Bienvenue n'offrait aucun logiciel courant, même en
+    # ligne (« Aucun logiciel disponible ») : les mettre à jour d'abord.
+    if apt_ok and not any(Path(ROOT + "/var/lib/apt/lists").glob("*_Packages*")):
+        apt.refresh_lists()
     apt_inst = apt.installed() if apt_ok else {}
     pkgs = [k[4:] for _, keys in STARTER for k in keys if k.startswith("apt:")]
     cands = apt.candidates([p for p in pkgs if p not in apt_inst]) if apt_ok else {}

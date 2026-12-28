@@ -2337,6 +2337,12 @@ mod tests {
 
     #[test]
     fn enum_services_status_ex_a_donne_les_memes_noms_en_ansi() {
+        // Les autres tests créent et suppriment des services (et changent de
+        // registre) sous ce verrou : sans lui, un service apparaissait entre
+        // l'appel W et l'appel A (#1456).
+        let _serial = crate::dlls::advapi32::REGISTRY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         unsafe {
             let m = open_sc_manager_w(std::ptr::null(), std::ptr::null(), 4);
             assert_ne!(m, 0);
