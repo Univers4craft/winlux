@@ -65,6 +65,22 @@ assert found == ["mail.desktop"], found
 reason = module["habit_reason"](now)
 assert reason == "D’après vos habitudes en semaine, le soir", reason
 
+
+def weekly_launches(ident, now):
+    """Lancements à la même heure, le même jour, 1, 2 et 3 semaines plus tôt.
+    Pas de décalage : 60 s de plus faisaient passer les lancements au lundi
+    quand le test tournait le dimanche à 23 h 59, et le samedi un vendredi à
+    23 h 59 ; semaine et week-end étant séparés, rien ne comptait (#1483)."""
+    return [[ident, now - week * 7 * DAY] for week in (1, 2, 3)]
+
+
+# La minute avant lundi : les lancements des dimanches passés comptent.
+before_monday = time.mktime((2026, 12, 27, 23, 59, 30, 0, 0, -1))       # dimanche
+assert time.localtime(before_monday).tm_wday == 6
+assert module["habit_apps"](weekly_launches("mail.desktop", before_monday), before_monday) == ["mail.desktop"]
+before_saturday = time.mktime((2026, 12, 25, 23, 59, 30, 0, 0, -1))     # vendredi
+assert module["habit_apps"](weekly_launches("mail.desktop", before_saturday), before_saturday) == ["mail.desktop"]
+
 # ── Fichiers récents de GTK : les plus récents, existants, dans le dossier personnel ──
 documents = home / "Documents"
 documents.mkdir(parents=True)
@@ -213,7 +229,7 @@ for ident, (name, categories) in names.items():
 (applications / "winlux-pe-winscp.desktop").write_text("[Desktop Entry]\nType=Application\nName=WinSCP\nExec=true\n")
 (applications / "winlux-pe-7zip.desktop").write_text("[Desktop Entry]\nType=Application\nName=7-Zip\nExec=true\n")
 real_now = time.time()
-usage = [["mail.desktop", real_now - week * 7 * DAY + 60] for week in (1, 2, 3)]
+usage = weekly_launches("mail.desktop", real_now)
 usage += [["texte.desktop", real_now - index * 3600] for index in range(8)]
 start_json.write_text(json.dumps({"pins": ["explorer.desktop", "photos.desktop"], "recent": [], "usage": usage,
                                   "seen": {f"{ident}.desktop": 0 for ident in names}}))
