@@ -159,7 +159,7 @@ def open_window(title, at, minimum=None):
 
 
 try:
-    start("openbox", "--config-file", str(home / ".config/openbox/rc.xml"))
+    start("openbox", "--sm-disable", "--config-file", str(home / ".config/openbox/rc.xml"))
     time.sleep(1)
     one = open_window("fenetre-un", (100, 100))
     two = open_window("fenetre-deux", (300, 200))

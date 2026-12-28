@@ -82,6 +82,15 @@ fn is_virtual_focus(detail: x11rb::protocol::xproto::NotifyDetail) -> bool {
 
 /// Vrai pour un FocusIn/FocusOut dû à un grab (menu, glisser) : le focus
 /// réel de la fenêtre n'a pas changé.
+/// Le pointeur entre dans une fenêtre sans avoir bougé (fenêtre qui
+/// apparaît ou se déplace sous lui) : Windows envoie alors WM_MOUSEMOVE, et
+/// les programmes qui ne lisent la position du curseur que dans ce message
+/// (OpenTTD 15.3) ignoraient les clics tant que la souris n'avait pas bougé.
+/// L'entrée liée à une prise du pointeur (menu, glisser) n'en est pas une.
+fn enter_moves_pointer(mode: x11rb::protocol::xproto::NotifyMode) -> bool {
+    mode == x11rb::protocol::xproto::NotifyMode::NORMAL
+}
+
 fn focus_is_grab(mode: x11rb::protocol::xproto::NotifyMode) -> bool {
     use x11rb::protocol::xproto::NotifyMode;
     matches!(mode, NotifyMode::GRAB | NotifyMode::UNGRAB)
@@ -3051,6 +3060,31 @@ impl X11Backend {
                     lparam,
                 })
             }
+            Event::EnterNotify(e) => {
+                if !enter_moves_pointer(e.mode) {
+                    return None;
+                }
+                gui::set_cursor_screen_pos(
+                    self.logical(e.root_x as i32),
+                    self.logical(e.root_y as i32),
+                );
+                let hwnd = *self.by_xwin.get(&e.event)?;
+                if self.is_frame(hwnd, e.event) {
+                    return None;
+                }
+                let x = self.logical(e.event_x as i32);
+                let y = self.logical(e.event_y as i32);
+                if input_diag() {
+                    eprintln!("Winlux X11 enter {x},{y} hwnd {hwnd:#x}");
+                }
+                let lparam = ((y as isize) << 16) | (x as isize & 0xFFFF);
+                Some(PendingEvent {
+                    hwnd,
+                    message: gui::WM_MOUSEMOVE,
+                    wparam: button_state(e.state),
+                    lparam,
+                })
+            }
             Event::FocusIn(e) => {
                 if input_diag() {
                     eprintln!(
@@ -3574,6 +3608,7 @@ impl X11Backend {
                     | x11rb::protocol::xproto::EventMask::BUTTON_PRESS
                     | x11rb::protocol::xproto::EventMask::BUTTON_RELEASE
                     | x11rb::protocol::xproto::EventMask::POINTER_MOTION
+                    | x11rb::protocol::xproto::EventMask::ENTER_WINDOW
                     | x11rb::protocol::xproto::EventMask::FOCUS_CHANGE
                     | x11rb::protocol::xproto::EventMask::KEY_PRESS
                     | x11rb::protocol::xproto::EventMask::KEY_RELEASE,
@@ -4467,6 +4502,14 @@ mod tests {
         assert!(!give_up_extents(true));
         // Gestionnaire qui ne la gère pas : plus d'attente à chaque fenêtre.
         assert!(give_up_extents(false));
+    }
+
+    #[test]
+    fn entree_du_pointeur_donne_un_wm_mousemove() {
+        use x11rb::protocol::xproto::NotifyMode;
+        assert!(super::enter_moves_pointer(NotifyMode::NORMAL));
+        assert!(!super::enter_moves_pointer(NotifyMode::GRAB));
+        assert!(!super::enter_moves_pointer(NotifyMode::UNGRAB));
     }
 
     /// #3054 : Alt tenu, la touche Alt et F10 sont des frappes système ;
@@ -5713,6 +5756,7 @@ impl gui::GuiBackend for X11Backend {
                 | x11rb::protocol::xproto::EventMask::BUTTON_PRESS
                 | x11rb::protocol::xproto::EventMask::BUTTON_RELEASE
                 | x11rb::protocol::xproto::EventMask::POINTER_MOTION
+                | x11rb::protocol::xproto::EventMask::ENTER_WINDOW
                 | x11rb::protocol::xproto::EventMask::FOCUS_CHANGE
                 | x11rb::protocol::xproto::EventMask::KEY_PRESS
                 | x11rb::protocol::xproto::EventMask::KEY_RELEASE
@@ -5938,6 +5982,7 @@ impl gui::GuiBackend for X11Backend {
                 | x11rb::protocol::xproto::EventMask::BUTTON_PRESS
                 | x11rb::protocol::xproto::EventMask::BUTTON_RELEASE
                 | x11rb::protocol::xproto::EventMask::POINTER_MOTION
+                | x11rb::protocol::xproto::EventMask::ENTER_WINDOW
                 | x11rb::protocol::xproto::EventMask::FOCUS_CHANGE
                 | x11rb::protocol::xproto::EventMask::KEY_PRESS
                 | x11rb::protocol::xproto::EventMask::KEY_RELEASE,

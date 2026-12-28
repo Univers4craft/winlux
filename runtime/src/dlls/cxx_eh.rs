@@ -972,6 +972,19 @@ struct ExceptionPointers {
     ctx: *mut u8,
 }
 
+/// `__C_specific_handler_noexcept` : même gestionnaire pour une fonction
+/// `noexcept` qui contient des blocs `__try` (OneDrive, Forgejo #111).
+/// Les blocs sont traités de la même façon ; une exception qui sortirait de
+/// la fonction continue sa recherche au lieu d'arrêter le programme.
+unsafe extern "win64" fn c_specific_handler_noexcept(
+    rec: *mut ExceptionRecord,
+    frame: u64,
+    ctx: *mut u8,
+    dc: *mut DispatcherContext,
+) -> i32 {
+    c_specific_handler(rec, frame, ctx, dc)
+}
+
 /// `__C_specific_handler` : blocs `__try/__except` et `__try/__finally`.
 pub unsafe extern "win64" fn c_specific_handler(
     rec: *mut ExceptionRecord,
@@ -1079,6 +1092,7 @@ pub fn exports() -> crate::dlls::Exports {
         "__CxxFrameHandler" => fn cxx_frame_handler3,
         "__CxxFrameHandler4" => fn cxx_frame_handler4,
         "__C_specific_handler" => fn c_specific_handler,
+        "__C_specific_handler_noexcept" => fn c_specific_handler_noexcept,
         "__current_exception" => fn current_exception,
         "__current_exception_context" => fn current_exception_context,
         "__uncaught_exceptions" => fn uncaught_exceptions,

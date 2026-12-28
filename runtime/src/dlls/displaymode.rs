@@ -703,6 +703,33 @@ pub unsafe extern "win64" fn GetDeviceGammaRamp(_hdc: usize, ramp: *mut u16) -> 
 //  Gardien : winlux --display-restore
 // ============================================================
 
+/// Vrai si un gardien `winlux --display-restore` tourne : un programme a
+/// changé la définition pour un temps (ChangeDisplaySettings) ou les rampes
+/// gamma, et la remettra à sa sortie. `winlux --display watch` ne doit pas
+/// remettre la définition enregistrée par-dessus celle du jeu (#1305). Le
+/// gardien peut appartenir à un autre compte que la surveillance : on le
+/// cherche donc dans /proc plutôt que dans un dossier d'état.
+pub fn temporary_mode_active() -> bool {
+    temporary_mode_active_in(std::path::Path::new("/proc"))
+}
+
+pub fn temporary_mode_active_in(proc_root: &std::path::Path) -> bool {
+    let Ok(dir) = std::fs::read_dir(proc_root) else {
+        return false;
+    };
+    dir.flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+        })
+        .any(|e| {
+            std::fs::read(e.path().join("cmdline"))
+                .is_ok_and(|c| c.split(|b| *b == 0).any(|arg| arg == b"--display-restore"))
+        })
+}
+
 /// Lit l'état d'origine sur l'entrée standard jusqu'à sa fermeture (fin du
 /// programme surveillé), puis remet définitions et rampes.
 pub fn restore_guard() -> i32 {
@@ -779,6 +806,34 @@ DP-1 connected primary 2560x1440+0+0 (normal left inverted right x axis y axis) 
    1920x1080i    60.00
 HDMI-1 disconnected (normal left inverted right x axis y axis)
 ";
+
+    #[test]
+    fn gardien_trouve_dans_proc() {
+        let root = std::env::temp_dir().join(format!("wlx-proc-garde-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("12")).unwrap();
+        std::fs::create_dir_all(root.join("self")).unwrap();
+        std::fs::write(
+            root.join("12/cmdline"),
+            b"/usr/bin/winlux\0--display\0watch\0",
+        )
+        .unwrap();
+        assert!(
+            !temporary_mode_active_in(&root),
+            "la surveillance seule n'est pas un gardien"
+        );
+        std::fs::create_dir_all(root.join("345")).unwrap();
+        std::fs::write(
+            root.join("345/cmdline"),
+            b"/usr/bin/winlux\0--display-restore\0",
+        )
+        .unwrap();
+        assert!(
+            temporary_mode_active_in(&root),
+            "gardien vivant : définition temporaire"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn query_en_cache_puis_oubliee_au_changement() {

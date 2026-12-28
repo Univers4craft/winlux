@@ -109,6 +109,54 @@ Même banc, compte installé avec connexion automatique, bureau visible :
 | 13 : démarrage décalé | 55,3 s | agents de la zone de notification, presse-papiers, lecteurs réseau, économiseur, verrouillage, catalogue, relevé d'état et suivi des écrans attendent le bureau visible |
 | 14-15 : Thunar non attendu, barre non reconstruite | 48,5 s | `align-*` ne réécrit plus `plugin-ids` identique |
 
+## Live boot from a USB stick (#1199, 23/12/2026)
+
+Booting the live ISO from a USB stick was very slow (damien, on the Acer
+tablet and on a second PC). The live root `boot/winlux-rootfs.squashfs` was
+packed in xz with 1 MiB blocks: every cold read, even of a 4 KiB file, made
+the kernel decompress a whole 1 MiB block, and xz decompresses slowly. The
+kernel squashfs also decompressed one block at a time (single decompressor by
+default on the Ubuntu kernel), so Xorg, the services and the session queued
+behind each other's reads.
+
+Fix: zstd level 19 with 256 KiB blocks (`scripts/build-live-root.sh`), and
+`threads=multi` on the live root mount (`scripts/winlux-live-init.sh`, with a
+plain mount as fallback).
+
+Decompression alone, one slow core (i5-1235U E-core, `unsquashfs
+-processors 1`, `/usr/lib/x86_64-linux-gnu` + `/usr/bin`, 1.3 GB):
+
+| Live root | Size | Decompression |
+|---|---|---|
+| xz, 1 MiB blocks (before) | 1.41 GB | 34.1 s |
+| xz, 256 KiB | 1.45 GB | 37.4 s |
+| zstd 19, 256 KiB (chosen) | 1.51 GB | 4.7 s |
+| zstd 19, 128 KiB | 1.54 GB | 4.8 s |
+| zstd 15, 1 MiB | 1.53 GB | 6.6 s |
+| lz4 HC, 256 KiB | 1.75 GB | 6.2 s |
+
+Full boot, emulated USB 2.0 stick: KVM guest on a Xeon E5-2640 v4, 2 vCPU,
+2.2 GB, UEFI, ISO as `usb-storage` on EHCI throttled to 25 MB/s and 1000
+read IOPS. Same ISO tree, only the squashfs and the initramfs change; three
+interleaved boots each, wall time from power-on (firmware and the 5 s GRUB
+menu included) to `WINLUX_BOOT_PHASES`:
+
+| ISO | Power-on to desktop (3 boots) | Kernel to desktop, median |
+|---|---|---|
+| xz 1 MiB (before) | 120.5 / 100.9 / 127.4 s | 91.7 s |
+| xz 1 MiB + threads=multi | 75.3 / 94.6 / 118.2 s | 68.9 s |
+| zstd 256 KiB | 106.6 / 58.8 / 69.0 s | 40.8 s |
+| zstd 256 KiB + threads=multi (chosen) | 64.3 / 63.7 / 67.1 s | 40.0 s |
+
+Median power-on to desktop: 120.5 s → 64.3 s. The phases that read the most
+from the live root shrink the most (median before → after): `recovery` 16.9 →
+5.1 s, `xorg` 28.8 → 12.3 s, `session` 31.8 → 12.0 s. zstd does most of the
+work; `threads=multi` mainly removes the slow outliers. The ISO grows by
+103 MB (1.46 → 1.56 GB), well under the 2 GiB GitHub limit checked by
+release.yml. A tablet's Atom core decompresses xz even slower than the bench
+core, so the gain there should be larger; it has not been measured on the
+real tablet yet.
+
 ## Temps de réponse des applications (#2889)
 
 Exigence de damien (22/11/2026) : quel que soit le type d'application, elle

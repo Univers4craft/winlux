@@ -957,3 +957,114 @@ fn ecriture_sans_relecture_garde_les_changements_d_une_autre_appli() {
     flush();
     assert!(crate::dlls::lock(&FLUSH_PENDING.0).is_none());
 }
+
+/// #2986 : TMP et TEMP du système (REG_EXPAND_SZ %SystemRoot%\TEMP) dans
+/// un registre neuf comme dans un registre créé avant, sans écraser une
+/// valeur déjà posée.
+#[test]
+fn variables_d_environnement_du_systeme() {
+    let key = "hklm\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment";
+    let d = defaults();
+    for name in ["TMP", "TEMP"] {
+        let v = d.get(key, name).expect(name);
+        assert_eq!(v.kind, REG_EXPAND_SZ);
+        assert_eq!(v.bytes, utf16z("%SystemRoot%\\TEMP"));
+    }
+    assert_eq!(d.get(key, "OS").unwrap().kind, REG_SZ);
+    assert_eq!(d.get(key, "PROCESSOR_ARCHITECTURE").unwrap().kind, REG_SZ);
+
+    let mut old = Data::empty();
+    old.set(key, "TMP", REG_EXPAND_SZ, utf16z("D:\\Tmp"));
+    add_later_defaults(&mut old);
+    assert_eq!(old.get(key, "TMP").unwrap().bytes, utf16z("D:\\Tmp"));
+    assert_eq!(
+        old.get(key, "TEMP").unwrap().bytes,
+        utf16z("%SystemRoot%\\TEMP")
+    );
+}
+
+/// #3471 : GetNamedSecurityInfoW sur une clé (SE_REGISTRY_KEY), nommée
+/// « MACHINE\… » comme le veut SE_OBJECT_TYPE ; clé absente : code 2.
+#[test]
+fn descripteur_d_une_cle_par_son_nom() {
+    let _s = Sandbox::new("sd-cle");
+    write(|d| {
+        d.ensure("hklm\\Software\\Microsoft\\OneDrive\\Update");
+        Ok(())
+    })
+    .unwrap();
+    let sec = crate::dlls::security::GetNamedSecurityInfoW;
+    let mut dacl = std::ptr::null_mut::<u8>();
+    let mut sd = std::ptr::null_mut::<u8>();
+    let name = wide("MACHINE\\Software\\Microsoft\\OneDrive\\Update");
+    let none = std::ptr::null_mut();
+    unsafe {
+        assert_eq!(
+            sec(name.as_ptr(), 4, 4, none, none, &mut dacl, none, &mut sd),
+            0
+        );
+        assert!(!sd.is_null());
+        assert!(!dacl.is_null());
+        let absent = wide("MACHINE\\Software\\Absente");
+        assert_eq!(
+            sec(absent.as_ptr(), 4, 4, none, none, &mut dacl, none, &mut sd),
+            2
+        );
+        let bad = wide("HKEY_LOCAL_MACHINE\\Software");
+        assert_eq!(
+            sec(bad.as_ptr(), 4, 4, none, none, &mut dacl, none, &mut sd),
+            87
+        );
+    }
+}
+
+/// #3476 : un programme 64 bits qui ouvre la vue 32 bits (KEY_WOW64_32KEY)
+/// pour y écrire ou supprimer ne retombe pas sur la vue 64 bits ; en
+/// lecture seule, le repli sur une clé posée par Winlux demeure.
+#[test]
+fn vue_32_bits_explicite_en_ecriture() {
+    let _s = Sandbox::new("wow-ecriture");
+    write(|d| {
+        d.set(
+            "hklm\\Software\\Microsoft\\OneDrive",
+            "CurrentVersionPath",
+            REG_SZ,
+            utf16z("C:\\Program Files\\Microsoft OneDrive\\26"),
+        );
+        d.ensure(
+            "hklm\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OneDriveSetup.exe",
+        );
+        Ok(())
+    })
+    .unwrap();
+    let hklm = 0xFFFF_FFFF_8000_0002usize;
+    let mut h = 0usize;
+    unsafe {
+        let key = wide("Software\\Microsoft\\OneDrive");
+        assert_eq!(
+            api::reg_open_key_ex_w(hklm, key.as_ptr(), 0, 0x1020b, &mut h),
+            ERROR_FILE_NOT_FOUND
+        );
+        assert_eq!(
+            api::reg_open_key_ex_w(hklm, key.as_ptr(), 0, 0x20219, &mut h),
+            0
+        );
+        api::reg_close_key(h);
+        let uninstall =
+            wide("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OneDriveSetup.exe");
+        assert_eq!(
+            api::reg_delete_key_ex_w(hklm, uninstall.as_ptr(), 0x200, 0),
+            ERROR_FILE_NOT_FOUND
+        );
+    }
+    read(|d| {
+        assert!(d
+            .get("hklm\\Software\\Microsoft\\OneDrive", "CurrentVersionPath")
+            .is_some());
+        assert!(d
+            .key("hklm\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OneDriveSetup.exe")
+            .is_some());
+        Ok(())
+    })
+    .unwrap();
+}

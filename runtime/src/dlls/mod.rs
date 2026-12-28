@@ -108,6 +108,7 @@ pub mod dwrite_glyphs;
 pub(crate) mod dx11_x86;
 pub mod dxbc;
 pub mod dxgi;
+pub(crate) mod dxgi_output;
 pub(crate) mod dxgi_private;
 pub mod dxva2;
 pub mod electron_win32;
@@ -251,11 +252,16 @@ pub mod rawinput;
 pub mod redist_dlls;
 pub mod tactile;
 // msvcp140_2 (#2187), rangée avec les autres redistribuables.
+pub mod cldapi;
+pub mod cryptxml;
+pub mod kernel32_differe;
 pub mod mdi;
 pub mod msvcp140_2;
 pub mod msvcp140_eptr;
 pub mod msvcp140_flux;
 pub mod msvcp140_ppl;
+pub mod ntdll_notification;
+
 pub mod oleaut32_ordinals;
 pub mod remote_vm;
 pub mod resource;
@@ -353,6 +359,8 @@ pub mod winrt_package_manager;
 pub mod winrt_ui;
 pub mod winrt_uri;
 pub mod winrt_wam;
+pub mod winrt_wam_comptes;
+pub mod winrt_wam_fenetre;
 pub mod winrt_wam_objets;
 pub mod winspool;
 pub mod wintab32;
@@ -362,9 +370,11 @@ pub mod wldap32;
 pub mod wpf_native;
 pub mod write_watch;
 pub mod ws2_32;
+pub mod xaml;
 pub mod xaudio2;
 pub mod xdnd;
 pub mod xinput;
+pub mod xmllite;
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -524,6 +534,7 @@ fn builtins() -> &'static Vec<Builtin> {
                     e.extend(winfile::exports());
                     e.extend(kernel32_misc::exports());
                     e.extend(kernel32_fold::exports());
+                    e.extend(kernel32_differe::exports());
                     e.extend(kernel32_namespace::exports());
                     e.extend(kernel32_fs::exports());
                     e.extend(kernel32_cpu::exports());
@@ -578,6 +589,7 @@ fn builtins() -> &'static Vec<Builtin> {
                     e.extend(kernel32_node::ntdll_exports());
                     e.extend(ntdll_file::exports());
                     e.extend(ntdll_atoms::exports());
+                    e.extend(ntdll_notification::exports());
                     for (name, addr) in wpf_native::ntdll_exports() {
                         e.entry(name).or_insert(addr);
                     }
@@ -928,6 +940,23 @@ fn builtins() -> &'static Vec<Builtin> {
                 exports: mfplat::exports(),
                 handle: 0,
             },
+            // Lecteur multimédia simple (MFPlay) : complété par lot_f_divers.
+            Builtin {
+                name: "mfplay",
+                exports: Exports::new(),
+                handle: 0,
+            },
+            // Boîtes OLE et HTTP Server API (LibreOffice) : lot_f_divers.
+            Builtin {
+                name: "oledlg",
+                exports: Exports::new(),
+                handle: 0,
+            },
+            Builtin {
+                name: "httpapi",
+                exports: Exports::new(),
+                handle: 0,
+            },
             // XmlLite (GIMP, libarchive) : lot_f_divers.
             Builtin {
                 name: "xmllite",
@@ -1049,6 +1078,31 @@ fn builtins() -> &'static Vec<Builtin> {
                 handle: 0,
             },
             Builtin {
+                name: "cldapi",
+                exports: cldapi::exports(),
+                handle: 0,
+            },
+            // Windows.UI.Xaml.dll : couche XAML de Winlux (Forgejo #46, #307).
+            Builtin {
+                name: "windows.ui.xaml",
+                exports: xaml::all()
+                    .into_iter()
+                    .next()
+                    .map(|e| e.1)
+                    .unwrap_or_default(),
+                handle: 0,
+            },
+            Builtin {
+                name: "cryptxml",
+                exports: cryptxml::exports(),
+                handle: 0,
+            },
+            Builtin {
+                name: "xmllite",
+                exports: xmllite::exports(),
+                handle: 0,
+            },
+            Builtin {
                 name: "wintrust",
                 exports: wintrust::exports(),
                 handle: 0,
@@ -1119,6 +1173,11 @@ fn builtins() -> &'static Vec<Builtin> {
             Builtin {
                 name: "avicap32",
                 exports: sysdlls::avicap32_exports(),
+                handle: 0,
+            },
+            Builtin {
+                name: "avifil32",
+                exports: sysdlls::avifil32_exports(),
                 handle: 0,
             },
             Builtin {
@@ -1413,6 +1472,12 @@ fn builtins() -> &'static Vec<Builtin> {
             },
             // Thunks de fenêtre d'ATL 14 (#2700), chargés par
             // LoadLibraryExA(…, LOAD_LIBRARY_SEARCH_SYSTEM32).
+            // conpty.dll d'un programme : remplacée par la nôtre (#653).
+            Builtin {
+                name: "conpty",
+                exports: console_input::conpty_exports(),
+                handle: 0,
+            },
             Builtin {
                 name: "atlthunk",
                 exports: atlthunk::exports(),
@@ -1903,6 +1968,10 @@ pub fn normalize(dll: &str) -> String {
             return dll.into();
         }
     }
+    // GetFileVersionInfoExW, VerQueryValueW… (Forgejo #38).
+    if base.starts_with("api-ms-win-core-version-l1-") {
+        return "version".into();
+    }
     if base.starts_with("api-ms-win-core-com-l1-") {
         return "ole32".into();
     }
@@ -2049,6 +2118,12 @@ pub fn normalize(dll: &str) -> String {
 pub fn prefers_real_file(normalized: &str) -> bool {
     // msvcp140_2 : la vraie DLL du redistribuable passe avant (#2187).
     if normalized == "msvcp140_2" {
+        return true;
+    }
+    // ICU : notre icuuc ne sert que l'API C de Qt6Core (#1792) ; un
+    // programme qui livre la sienne (Cyberpunk 2077, ICU 65) en importe les
+    // symboles C++ versionnés (#1388).
+    if normalized == "icuuc" {
         return true;
     }
     // Runtime MinGW (libstdc++, libgcc, winpthread) : la copie maison ne
@@ -2269,6 +2344,11 @@ pub const KERNELBASE_ONLY: &[&str] = &[
     // api-ms-win-core-path (KernelBase), pas kernel32 (#1383).
     "PathCchCombineEx",
     "PathCchSkipRoot",
+    "PathCchCombine",
+    "PathCchCanonicalize",
+    "PathCchCanonicalizeEx",
+    "PathAllocCanonicalize",
+    "PathAllocCombine",
     // Reste de la famille PathCch (#2921).
     "PathCchRemoveFileSpec",
     "PathCchRemoveBackslash",
@@ -2651,6 +2731,26 @@ mod tests {
         kernel32_proc, kernelbase_handle, lookup, normalize, put_text_a, put_text_w,
         KERNELBASE_FROM_ADVAPI32,
     };
+
+    /// La conpty.dll livrée par VSCodium, chargée par son chemin complet,
+    /// est la nôtre, et sert les fonctions de pseudo-console de kernel32
+    /// (#653).
+    #[test]
+    fn conpty_dll_du_programme_remplacee_653() {
+        let h = super::module_handle(
+            "C:\\cat\\vscodium\\resources\\app\\node_modules.asar.unpacked\\node-pty\\build\\Release\\conpty.dll",
+        );
+        assert_eq!(h, super::module_handle("conpty"));
+        assert!(h.is_some());
+        for (ours, theirs) in [
+            ("ConptyCreatePseudoConsole", "CreatePseudoConsole"),
+            ("ConptyResizePseudoConsole", "ResizePseudoConsole"),
+            ("ConptyClosePseudoConsole", "ClosePseudoConsole"),
+        ] {
+            let a = lookup("conpty", ours).expect(ours);
+            assert_eq!(Some(a), kernel32_proc(theirs, false), "{ours}");
+        }
+    }
 
     /// Copies d'exports masquées, figées dans docs/compat/exports-masques.txt.
     /// Une nouvelle copie masquée fait échouer le test : corriger la copie

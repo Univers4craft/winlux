@@ -51,7 +51,10 @@ winlux-display watch >/dev/null 2>&1 &
 # Battery and network for tray icons.
 tray_battery=0
 tray_battery_present=0
-for capacity in /sys/class/power_supply/BAT*/capacity; do
+for capacity in /sys/class/power_supply/*/capacity; do
+    # Batterie de la machine, quel que soit son nom ; pas celle d'une souris (scope Device).
+    test "$(cat "${capacity%/capacity}/type" 2>/dev/null)" = Battery || continue
+    test "$(cat "${capacity%/capacity}/scope" 2>/dev/null)" = Device && continue
     if test -r "$capacity"; then tray_battery=$(cat "$capacity"); tray_battery_present=1; break; fi
 done
 tray_network=0

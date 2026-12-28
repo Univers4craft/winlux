@@ -35,7 +35,7 @@ functions = [node for node in tree.body if isinstance(node, (ast.FunctionDef, as
 assert len(functions) == 3, "aides de l'installateur introuvables"
 
 # ── Ordre dans run_installation ─────────────────────────────────────────
-run = ast.get_source_segment(source, methods["run_installation"])
+run = ast.get_source_segment(source, methods["_run_installation"])
 assert run.index("self.configure_first_boot(target)") < run.index("self.install_hardware_support(target)") \
     < run.index("self.finalize_target()")
 print("ordre : premier démarrage configuré → pilotes de cet ordinateur → sync et démontage")
