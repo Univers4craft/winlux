@@ -215,10 +215,9 @@ fn levels(text: &[char]) -> Vec<u8> {
         if cls[i] == Class::Cs
             && cls[i - 1] == cls[i + 1]
             && matches!(cls[i - 1], Class::En | Class::An)
+            && (cls[i - 1] == Class::En || text[i] == ',' || text[i] == '.' || text[i] == ':')
         {
-            if cls[i - 1] == Class::En || text[i] == ',' || text[i] == '.' || text[i] == ':' {
-                cls[i] = cls[i - 1];
-            }
+            cls[i] = cls[i - 1];
         }
     }
     // W5: terminators next to European numbers.
