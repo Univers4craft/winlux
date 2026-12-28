@@ -279,6 +279,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] CI: the test-report-hauteur step installs GTK itself, so it no longer fails when the batch skips the installer step that used to install it (#1485).
+- [x] GetWindowText on a ComboBoxEx returns the text of its field, typed text included: Enter in 7-Zip's address bar opens the typed folder (#1488).
 - [x] test-start-for-you: the weekly launches of the fixture no longer cross into Monday or Saturday when the test runs at 23:59 on Sunday or Friday; two fixed-time checks cover that minute (#1483).
 - [x] Crash report: `safe_read` copies the word with `process_vm_readv` on its own process (a pipe opened for that call only if the kernel refuses), so threads probing at the same time no longer swap words; the shared probe pipe is gone (#1481).
 - [x] Update: the Winlux kernel arrives with the first update even when the desktop installs with APT in place (new Ubuntu packages needed, every v0.2.22): the kernel package is installed in place, keeping the stable kernel's modules, and staged on trial; a desktop updated by an older client gets its kernel in the next session, validated like an A/B trial (#1478). The kernel is no longer downloaded again at every update (#1479).
