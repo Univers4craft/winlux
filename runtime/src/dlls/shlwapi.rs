@@ -887,7 +887,10 @@ mod tests {
             let none: Vec<u16> = "xyz\0".encode_utf16().collect();
             assert!(super::str_pbrk_w(w.as_ptr(), none.as_ptr()).is_null());
             let a = b"chemin:fichier\0";
-            assert_eq!(super::str_pbrk_a(a.as_ptr(), b":\0".as_ptr()), a.as_ptr().add(6));
+            assert_eq!(
+                super::str_pbrk_a(a.as_ptr(), b":\0".as_ptr()),
+                a.as_ptr().add(6)
+            );
             assert!(super::str_pbrk_a(a.as_ptr(), b"\0".as_ptr()).is_null());
         }
     }
