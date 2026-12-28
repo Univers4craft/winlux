@@ -91,7 +91,7 @@ home = Path(tempfile.mkdtemp(prefix="winlux-taskview-clavier-"))
 runtime = home / "run"
 runtime.mkdir(mode=0o700)
 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(runtime), NO_AT_BRIDGE="1", WINLUX_LANG="fr")
-wm = subprocess.Popen(["openbox", "--config-file", str(RC)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+wm = subprocess.Popen(["openbox", "--sm-disable", "--config-file", str(RC)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 apps = subprocess.Popen([sys.executable, "-c", WINDOWS], env=env)
 try:
     time.sleep(0.8)

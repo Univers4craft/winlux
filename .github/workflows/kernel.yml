@@ -1,5 +1,5 @@
 # Winlux kernel build (CORE-2.5), never on damien's PCs. On GitHub: hosted
-# runner, started by a push of core/main touching the kernel build. On the
+# runner, started by a push of master or core/main touching the kernel build. On the
 # Forgejo: 302 runner, started by hand only (workflow_dispatch), so the
 # coordinator can slot it between two batches of the test queue: it takes up
 # to 16 CPUs, 10 GB of RAM and ~25 GB of disk for 30-60 minutes.
@@ -8,10 +8,10 @@
 name: Kernel
 on:
   workflow_dispatch:
-  # GitHub: a push of the experimental branch that touches the kernel build
-  # starts it (workflow_dispatch only works there for workflows on master).
+  # GitHub: a push of master or core/main that touches the kernel build
+  # starts it; release.yml takes the run whose core/kernel tree matches.
   push:
-    branches: [core/main]
+    branches: [master, core/main]
     paths: ['core/kernel/**', '.github/workflows/kernel.yml']
 concurrency:
   group: kernel
