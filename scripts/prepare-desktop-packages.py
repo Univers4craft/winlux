@@ -6,13 +6,25 @@ import shutil
 import subprocess
 import sys
 
-PACKAGES = ["openbox", "xfce4-panel", "mousepad", "thunar",
-            "xfconf", "xscreensaver", "xscreensaver-gl", "wmctrl", "xdotool",
+# Firmwares (#1430) : les paquets de linux-firmware un par un, sans ceux
+# qu'aucun PC ne porte : commutateurs de centre de données (Mellanox Spectrum,
+# Marvell Prestera), cartes réseau et de stockage de serveurs (Netronome,
+# QLogic) et puces Qualcomm ARM de téléphones et de cartes (qualcomm-misc),
+# environ 230 Mo. Le Wi-Fi et le Bluetooth Qualcomm et Atheros restent
+# (qualcomm-wireless), comme tout le reste du métapaquet.
+LINUX_FIRMWARE = ["linux-firmware-amd-graphics", "linux-firmware-amd-misc",
+                  "linux-firmware-broadcom-wireless", "linux-firmware-intel-graphics",
+                  "linux-firmware-intel-misc", "linux-firmware-intel-wireless",
+                  "linux-firmware-marvell-wireless", "linux-firmware-mediatek",
+                  "linux-firmware-misc", "linux-firmware-nvidia-graphics",
+                  "linux-firmware-qualcomm-graphics", "linux-firmware-qualcomm-wireless",
+                  "linux-firmware-realtek"]
+PACKAGES = ["openbox", "xscreensaver", "xscreensaver-gl", "wmctrl", "xdotool",
             "dbus-x11", "adwaita-icon-theme", "libgl1-mesa-dri", "xdg-utils",
-            "python3-minimal", "xfce4-genmon-plugin", "alsa-utils", "librsvg2-common",
-            "x11-utils", "x11-xserver-utils", "xfdesktop4", "locales", "libglib2.0-bin",
+            "python3-minimal", "alsa-utils", "librsvg2-common",
+            "x11-utils", "x11-xserver-utils", "locales", "libglib2.0-bin",
             "libgdk-pixbuf2.0-bin", "desktop-file-utils", "shared-mime-info", "x11-apps",
-            "python3-gi", "gir1.2-gtk-3.0", "network-manager", "network-manager-gnome",
+            "python3-gi", "gir1.2-gtk-3.0", "gir1.2-wnck-3.0", "python3-xlib", "network-manager", "network-manager-gnome",
             "bluez", "blueman", "brightnessctl",
             # Interrupteurs radio (rfkill unblock dans winlux-bluetooth, #604).
             "rfkill",
@@ -28,9 +40,11 @@ PACKAGES = ["openbox", "xfce4-panel", "mousepad", "thunar",
             "upower",
             # Luminosité des écrans de bureau par leur câble (DDC/CI, winlux-brightness).
             "ddcutil", "flatpak", "gvfs", "gvfs-backends",
-            "udisks2", "thunar-volman", "tumbler", "ristretto", "gnome-disk-utility",
-            "xfce4-settings", "policykit-1-gnome", "pkexec", "wpasupplicant",
-            "pciutils", "usbutils", "linux-firmware", "mesa-vulkan-drivers",
+            # « Disques » (gnome-disk-utility) n'est plus préinstallé (#1430) : la
+            # Boutique le propose toujours.
+            "udisks2",
+            "xsettingsd", "policykit-1-gnome", "pkexec", "wpasupplicant",
+            "pciutils", "usbutils", *LINUX_FIRMWARE, "mesa-vulkan-drivers",
             # Polices aux métriques d'Arial, Times New Roman et Courier New :
             # les fenêtres des .exe gardent leur mise en page.
             "fonts-liberation",

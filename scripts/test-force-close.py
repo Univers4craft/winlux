@@ -166,8 +166,8 @@ def offline_checks():
     namespace = {"ET": ET, "sys": sys, "_t": lambda text: text}
     source = (HERE / "winlux-native-config.py").read_text(encoding="utf-8")
     for node in ast.parse(source).body:
-        if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("ADDED_KEYS", "REPLACED_KEYS", "OLD_SNAP_ACTIONS") for t in node.targets)) \
-                or (isinstance(node, ast.FunctionDef) and node.name == "migrate_openbox"):
+        if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("ADDED_KEYS", "REPLACED_KEYS", "OLD_SNAP_ACTIONS", "XFCE_SHORTCUTS", "PREVIOUS_SHORTCUTS") for t in node.targets)) \
+                or (isinstance(node, ast.FunctionDef) and node.name in ("migrate_openbox", "personal_xfce_shortcuts", "openbox_key")):
             exec(compile(ast.Module([node], []), "winlux-native-config", "exec"), namespace)
     old = """<?xml version="1.0"?><openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard>
 <keybind key="A-F4"><action name="Close"/></keybind>
@@ -275,7 +275,7 @@ def display_checks(temp):
     env = dict(os.environ, WINLUX_CLOSE_WATCH_DELAY="1.5", WINLUX_FORCE_CLOSE_GRACE="1", XDG_RUNTIME_DIR=str(temp))
 
     def start_openbox(answer):
-        return subprocess.Popen(["openbox", "--config-file", str(rc)], env=dict(env, WINLUX_FORCE_CLOSE_ANSWER=answer),
+        return subprocess.Popen(["openbox", "--sm-disable", "--config-file", str(rc)], env=dict(env, WINLUX_FORCE_CLOSE_ANSWER=answer),
                                 stdout=open(log, "a"), stderr=subprocess.STDOUT)
 
     def launch(mode):

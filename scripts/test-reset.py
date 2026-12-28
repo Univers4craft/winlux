@@ -68,6 +68,7 @@ def old_system(base):
     write(root / "usr/bin/ancienne-appli", "#!/bin/sh\n", 0o755)
     write(root / "usr/share/winlux/version", "v0.2.14\n")
     write(root / "var/lib/dpkg/status", "Package: bash\nStatus: install ok installed\n\n"
+          "Package: shared-mime-info\nStatus: install ok installed\n\n"
           "Package: gimp\nStatus: install ok installed\n\n")
     write(root / "opt/restes/fichier", "vieux\n")
     write(root / "init", "#!/bin/sh\necho ancien\n", 0o755)
@@ -85,6 +86,10 @@ def old_system(base):
         (root / f"home/{user}/Bureau").mkdir(parents=True, exist_ok=True)
         os.symlink("Documents/témoin-0.bin", root / f"home/{user}/lien")
     write(root / "home/alice/.wine-like/drive_c/Program Files/Notepad++/notepad++.exe", b"MZ" + os.urandom(2000))
+    # Réglages du compte (#1398) ; bob pointe ses réglages vers ceux du système.
+    write(root / "home/alice/.config/winlux/appearance.json", '{"accent": "#e03c3c"}')
+    write(root / "home/alice/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml", "<channel/>\n")
+    os.symlink("../../../etc/winlux", root / "home/bob/.config/winlux")
     return root
 
 
@@ -101,7 +106,9 @@ def new_tree(base):
     write(tree / "usr/bin/nouvelle-appli", "#!/bin/sh\n", 0o755)
     write(tree / "usr/share/winlux/version", "v0.2.15\n")
     write(tree / "usr/share/applications/winlux-installer.desktop", "[Desktop Entry]\n")
-    write(tree / "var/lib/dpkg/status", "Package: bash\nStatus: install ok installed\n\n")
+    # Paquet de l'image dont les déclencheurs attendent le premier démarrage (#1396).
+    write(tree / "var/lib/dpkg/status", "Package: bash\nStatus: install ok installed\n\n"
+          "Package: shared-mime-info\nStatus: install ok triggers-pending\n\n")
     write(tree / "init", "#!/bin/sh\necho nouveau\n", 0o755)
     for name in ("dev", "proc", "sys", "run", "tmp", "home", "boot"):
         (tree / name).mkdir(exist_ok=True)
@@ -149,8 +156,21 @@ def test_keep(base, medium):
     check((root / "boot/vmlinuz.before-reset").read_text() == "ANCIEN NOYAU\n", "ancien noyau non gardé")
     result = apply(root)
     check(result.returncode == 0, f"échange : {result.stdout}{result.stderr}")
+    settings = {k: v for k, v in homes.items() if "/.config/winlux/" in k or "/.config/xfce4/" in k}
+    homes = {k: v for k, v in homes.items() if k not in settings}
     check(digest_tree(root / "home") == {**homes, **{k: v for k, v in digest_tree(root / "home").items() if k not in homes}},
           "un fichier personnel a changé")
+    # Réglages du compte remis d'origine, mis de côté (#1398).
+    backup = "/.config/winlux-reglages-avant-reinitialisation/"
+    after = digest_tree(root / "home")
+    for name, value in settings.items():
+        check(not (root / "home" / name).exists(), f"réglage du compte resté en place : {name}")
+        kept = name.replace("/.config/", backup, 1)
+        check(after.get(kept) == value, f"réglage du compte non mis de côté : {kept}")
+    check((root / "home/alice/.config/réglage.ini").read_text() == "alice\n", "autre réglage du compte touché")
+    check(os.readlink(root / "home/bob/.config/winlux") == "../../../etc/winlux", "lien du compte suivi ou déplacé")
+    check((root / "etc/winlux/install-config.json").exists() and not (root / "home/bob/.config" / backup.strip("/").split("/")[-1]).exists(),
+          "réglages du système déplacés par un lien du compte")
     for name, value in homes.items():
         check(digest_tree(root / "home").get(name) == value, f"fichier personnel perdu ou modifié : {name}")
     check(os.readlink(root / "home/alice/lien") == "Documents/témoin-0.bin", "lien personnel perdu")
@@ -169,13 +189,16 @@ def test_keep(base, medium):
     check((root / "etc/sudoers.d/alice").exists(), "droits administrateur perdus")
     check((root / "etc/hostname").read_text() == "pc-de-test\n", "nom du PC perdu")
     check((root / "etc/winlux/preferences.conf").read_text() == "THEME=light\n", "réglages non remis d'origine")
-    check(json.loads((root / "etc/winlux/install-config.json").read_text())["username"] == "alice", "compte du bureau perdu")
+    config = json.loads((root / "etc/winlux/install-config.json").read_text())
+    check(config["username"] == "alice", "compte du bureau perdu")
+    check(config.get("autologin") is True, "conserver : connexion automatique du compte gardé perdue")
     check((root / "etc/NetworkManager/system-connections/Maison.nmconnection").exists(), "Wi-Fi perdu")
     check((root / "swapfile").stat().st_size == 4096 and (root / "lost+found").is_dir(), "fichier d'échange perdu")
     check((root / "boot/grub/i386-pc/core.img").read_bytes() == b"GRUB", "GRUB touché")
     check(not (root / "boot/vmlinuz.before-reset").exists() and not (root / ".winlux-reset").exists(), "restes de l'échange")
     report = root / "home/alice/Bureau/Applications supprimées.txt"
     check(report.is_file() and "gimp" in report.read_text(), "liste des applications supprimées absente")
+    check("shared-mime-info" not in report.read_text(), "paquet de l'image (déclencheurs en attente) listé comme supprimé")
     print("conserver mes fichiers : OK")
 
 
@@ -199,7 +222,9 @@ def test_wipe(base, medium):
           "nouveau compte non administrateur")
     for folder in ("Bureau", "Documents", "Téléchargements"):
         check((root / "home/claire" / folder).is_dir(), f"dossier {folder} absent")
-    check(json.loads((root / "etc/winlux/install-config.json").read_text())["username"] == "claire", "compte du bureau")
+    config = json.loads((root / "etc/winlux/install-config.json").read_text())
+    check(config["username"] == "claire", "compte du bureau")
+    check(config.get("autologin") is False, "tout supprimer : connexion automatique gardée pour le nouveau compte")
     check((root / "etc/hostname").read_text() == "pc-de-test\n", "nom du PC")
     check((root / "boot/grub/i386-pc/core.img").exists() and (root / "swapfile").exists(), "démarrage ou échange touchés")
     print("tout supprimer : OK")
@@ -219,6 +244,8 @@ def test_interrupted(base, medium):
     check(digest_tree(root / "home") == homes, "coupure : fichiers personnels touchés")
     result = apply(root)
     check(result.returncode == 0, f"reprise : {result.stdout}{result.stderr}")
+    # Les réglages du compte sont mis de côté après l'échange (#1398).
+    homes = {k: v for k, v in homes.items() if "/.config/winlux/" not in k and "/.config/xfce4/" not in k}
     check(digest_tree(root / "home") == {**homes, **{k: v for k, v in digest_tree(root / "home").items() if k not in homes}},
           "reprise : fichiers personnels")
     check((root / "usr/bin/nouvelle-appli").exists() and not (root / "opt").exists(), "reprise : système incomplet")

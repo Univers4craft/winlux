@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 pub mod rescue;
 #[cfg(test)]
 mod tests;
+pub mod wallpaper;
 
 /// Échelles proposées dans les Paramètres (comme Windows).
 pub const SCALES: [&str; 7] = ["1", "1.25", "1.5", "1.75", "2", "2.5", "3"];
@@ -1088,7 +1089,13 @@ pub fn watch(root: &Path) -> i32 {
     let mut screens: Option<Vec<rescue::Rect>> = None;
     loop {
         let sig = hardware_signature(root);
-        if sig != last || ticks == 0 || virtual_machine && ticks.is_multiple_of(2) {
+        // Un jeu a changé la définition pour un temps (ChangeDisplaySettings) :
+        // en VM, la resynchronisation périodique la défaisait en une seconde
+        // (#1305). Seul un vrai branchement d'écran fait alors resynchroniser.
+        let periodic = virtual_machine
+            && ticks.is_multiple_of(2)
+            && !crate::dlls::displaymode::temporary_mode_active();
+        if sig != last || ticks == 0 || periodic {
             let probe = sig != last || ticks.is_multiple_of(VM_PROBE);
             let result = sync_with(root, probe);
             if sig != last || matches!(result, Ok(true)) || screens.is_none() {
@@ -1101,6 +1108,9 @@ pub fn watch(root: &Path) -> i32 {
                         if let Err(e) = rescue::bring_back(&now, primary) {
                             eprintln!("winlux-display : {e}");
                         }
+                        // Écran branché en cours de session : le fond du
+                        // principal plutôt qu'un écran noir (#476).
+                        wallpaper::apply(&outputs);
                     }
                     screens = Some(now);
                 }
@@ -1135,7 +1145,12 @@ pub fn main(args: &[String]) -> i32 {
     let root = root();
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
     match argv.as_slice() {
-        [] | ["status"] => match query() {
+        // Relevé lu par winlux-control status, refait toutes les 3 s tant
+        // que la barre PE est affichée : l'état connu du serveur X suffit,
+        // `winlux-display watch` sonde déjà les écrans à chaque branchement.
+        // Une sonde ici relisait l'EDID toutes les 3 s et ajoutait ~50 Ko
+        // par minute au journal Xorg, en mémoire dans /tmp (#1370).
+        [] | ["status"] => match query_with(false) {
             Ok(outputs) => {
                 print!("{}", status_lines(&root, &outputs, &load(&root)));
                 0
