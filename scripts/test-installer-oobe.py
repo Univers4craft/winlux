@@ -76,6 +76,13 @@ assert profiles.first_boot_packages(["vlc", "evince"], office) == ["vlc", "evinc
 assert profiles.first_boot_packages([], profiles.build_config("office", None, install_apps=False)) == []
 installer = (project / "scripts/winlux-installer.py").read_text()
 assert "winlux_profiles.first_boot_packages(" in installer and 'f"{etc}/first-boot-packages"' in installer
+# Au premier démarrage, un autre apt-get update peut tenir le verrou des
+# listes : l'installation des applications réessaie au lieu d'attendre le
+# démarrage suivant (#1486).
+init = (Path(__file__).resolve().parent / "build-live-iso.sh").read_text()
+block = init[init.index("if test -s /etc/winlux/first-boot-packages"):init.index(">>/var/log/winlux-first-boot-packages.log")]
+assert "for attempt in $(/bin/busybox seq 1 10); do" in block and "DPkg::Lock::Timeout=300 install -y $packages" in block, block
+assert block.index("seq 1 10") < block.index("$low /usr/bin/apt-get update") < block.index('if test -n "$installed"'), block
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp) / "target"

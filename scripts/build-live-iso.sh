@@ -1288,7 +1288,19 @@ if test -s /etc/winlux/first-boot-packages && test -x /usr/bin/apt-get; then
             notice_as="/usr/bin/setpriv --reuid=$notice_uid --regid=$notice_gid --init-groups /usr/bin/env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$notice_uid/bus"
         fi
         $notice_as /usr/bin/winlux-first-boot-notice start $packages 2>/dev/null || true
-        if $low /usr/bin/apt-get update && DEBIAN_FRONTEND=noninteractive $low /usr/bin/apt-get install -y $packages; then
+        # D'autres apt-get update démarrent aussi au premier démarrage (catalogues
+        # du Store, pilotes) : apt-get update n'attend pas le verrou des listes,
+        # même avec DPkg::Lock::Timeout. On réessaie quelques minutes avant de
+        # reporter au démarrage suivant (#1486).
+        installed=
+        for attempt in $(/bin/busybox seq 1 10); do
+            if $low /usr/bin/apt-get update && DEBIAN_FRONTEND=noninteractive $low /usr/bin/apt-get -o DPkg::Lock::Timeout=300 install -y $packages; then
+                installed=1
+                break
+            fi
+            /bin/busybox sleep 30
+        done
+        if test -n "$installed"; then
             /bin/busybox mv /etc/winlux/first-boot-packages /etc/winlux/first-boot-packages.done
             $notice_as /usr/bin/winlux-first-boot-notice done 2>/dev/null || true
         else
