@@ -252,6 +252,7 @@ pub mod rawinput;
 pub mod redist_dlls;
 pub mod tactile;
 // msvcp140_2 (#2187), rangée avec les autres redistribuables.
+pub mod bidi_text;
 pub mod cldapi;
 pub mod cryptxml;
 pub mod kernel32_differe;
