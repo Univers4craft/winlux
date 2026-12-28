@@ -260,7 +260,9 @@ pub(crate) fn describe(h: usize, move_pipe: bool) -> Option<(String, Vec<OwnedFd
         (c >= 0).then(|| unsafe { OwnedFd::from_raw_fd(c) })
     };
     let ov = u8::from(crate::dlls::kernel32::is_overlapped_handle(h));
-    let pipe = if move_pipe {
+    // L'entrée ou la sortie d'une pseudo-console reste chez l'appelant
+    // (VSCodium s'y connecte après avoir lancé le shell, #714).
+    let pipe = if move_pipe && !crate::dlls::console_input::serves_pseudo_console(h) {
         crate::dlls::named_pipes::export(h)
     } else {
         None

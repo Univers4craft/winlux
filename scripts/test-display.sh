@@ -17,7 +17,9 @@ printf '0\n' >"$work/hdmi"
 printf '1920x1080\n' >"$work/current"
 cat >"$work/bin/xrandr" <<'MOCK'
 #!/bin/sh
-if test "$1" = --query; then
+# --current : état connu du serveur X, même format que --query (sonde).
+if test "$1" = --query || test "$1" = --current; then
+    printf '%s\n' "$1" >>"$WINLUX_DISPLAY_TEST/queries"
     printf 'Screen 0: minimum 320 x 200, current 1920 x 1080, maximum 16384 x 16384\n'
     printf 'Virtual-1 connected primary %s+0+0 (normal left) 0mm x 0mm\n' "$(cat "$WINLUX_DISPLAY_TEST/current")"
     current=$(cat "$WINLUX_DISPLAY_TEST/current")
@@ -44,6 +46,8 @@ last() { tail -n 1 "$work/commands"; }
 display status >"$work/status"
 grep -qx 'display_modes=1920x1080,1280x720,1024x768' "$work/status"
 grep -qx 'display_count=1' "$work/status"
+# Le relevé lit l'état connu sans sonder les écrans (#1370).
+test "$(cat "$work/queries")" = --current
 # Déjà dans l'état voulu : aucun appel (pas de clignotement).
 display sync
 test ! -e "$work/commands"

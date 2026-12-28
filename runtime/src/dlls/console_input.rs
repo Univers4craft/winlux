@@ -553,6 +553,17 @@ struct PseudoConsole {
     /// sortie reste ouverte même après la fin du programme.
     slave: Option<std::os::fd::OwnedFd>,
     closed: std::sync::Arc<AtomicBool>,
+    /// Handles d'entrée et de sortie donnés par l'appelant.
+    pipes: [usize; 2],
+}
+
+/// Le handle `h` est-il l'entrée ou la sortie d'une pseudo-console ? Un
+/// tube nommé qui la sert reste alors chez l'appelant, qui s'y connecte
+/// lui-même, même quand le programme lancé hérite des handles (#714).
+pub(crate) fn serves_pseudo_console(h: usize) -> bool {
+    crate::dlls::lock(&CONSOLES)
+        .iter()
+        .any(|(_, c)| c.pipes.contains(&h))
 }
 
 static CONSOLES: Mutex<Vec<(usize, PseudoConsole)>> = Mutex::new(Vec::new());
@@ -606,7 +617,12 @@ pub unsafe extern "win64" fn create_pseudo_console(
         return E_INVALIDARG;
     }
     *out = 0;
+    let (in_handle, out_handle) = (input, output);
     let (Some(input), Some(output)) = (dup_handle(input), dup_handle(output)) else {
+        crate::thunks::api_topic(
+            "pseudoconsole",
+            format_args!("CreatePseudoConsole: input {in_handle:#x} or output {out_handle:#x} has no descriptor"),
+        );
         return E_HANDLE;
     };
     let (mut master, mut slave) = (0, 0);
@@ -630,6 +646,7 @@ pub unsafe extern "win64" fn create_pseudo_console(
     // Entrée : tube de l'appelant → maître du pty (attente bornée pour voir
     // ClosePseudoConsole même si l'appelant garde son tube ouvert).
     let (to_master, stop) = (master.clone(), closed.clone());
+    let tag = NEXT_CONSOLE.load(Ordering::Relaxed);
     let _ = std::thread::Builder::new()
         .name("winlux-conpty-in".into())
         .spawn(move || {
@@ -651,8 +668,17 @@ pub unsafe extern "win64" fn create_pseudo_console(
                     )
                 };
                 if n <= 0 || !write_all(to_master.as_raw_fd(), &buffer[..n as usize]) {
+                    let e = std::io::Error::last_os_error();
+                    crate::thunks::api_topic(
+                        "pseudoconsole",
+                        format_args!("pseudo console {tag:#x}: input relay stops (read {n}, {e})"),
+                    );
                     break;
                 }
+                crate::thunks::api_topic(
+                    "pseudoconsole",
+                    format_args!("pseudo console {tag:#x}: {n} bytes in"),
+                );
             }
         });
     // Sortie : maître du pty → tube de l'appelant, jusqu'à la fermeture.
@@ -675,18 +701,39 @@ pub unsafe extern "win64" fn create_pseudo_console(
                     continue;
                 }
                 if n <= 0 || !write_all(output.as_raw_fd(), &buffer[..n as usize]) {
+                    let e = std::io::Error::last_os_error();
+                    crate::thunks::api_topic(
+                        "pseudoconsole",
+                        format_args!("pseudo console {tag:#x}: output relay stops (read {n}, {e})"),
+                    );
                     break;
                 }
+                let shown = &buffer[..(n as usize).min(160)];
+                crate::thunks::api_topic(
+                    "pseudoconsole",
+                    format_args!(
+                        "pseudo console {tag:#x}: {n} bytes out: {}",
+                        shown.escape_ascii()
+                    ),
+                );
             }
             // Fin : `output` se ferme ici, l'appelant lit la fin du tube.
         });
     let handle = NEXT_CONSOLE.fetch_add(4, Ordering::Relaxed);
+    crate::thunks::api_topic(
+        "pseudoconsole",
+        format_args!(
+            "CreatePseudoConsole({}x{}, input {in_handle:#x}, output {out_handle:#x}, flags {_flags:#x}) = {handle:#x}",
+            size.ws_col, size.ws_row
+        ),
+    );
     crate::dlls::lock(&CONSOLES).push((
         handle,
         PseudoConsole {
             master,
             slave: Some(slave),
             closed,
+            pipes: [in_handle, out_handle],
         },
     ));
     crate::trace!(
@@ -730,6 +777,30 @@ pub extern "win64" fn close_pseudo_console(h: usize) {
     drop(console.slave);
 }
 
+/// `ReleasePseudoConsole` : la console lâche sa propre copie de l'esclave
+/// du pty. Seuls les programmes attachés le gardent ouvert : quand le
+/// dernier se termine, le tube de sortie se ferme et l'appelant lit la fin,
+/// sans attendre ClosePseudoConsole. Aucun programme ne peut plus s'y
+/// attacher ensuite.
+pub extern "win64" fn release_pseudo_console(h: usize) -> i32 {
+    let slave = {
+        let mut consoles = crate::dlls::lock(&CONSOLES);
+        let Some((_, console)) = consoles.iter_mut().find(|(handle, _)| *handle == h) else {
+            return 0x8007_0006u32 as i32; // E_HANDLE
+        };
+        console.slave.take()
+    };
+    crate::thunks::api_topic(
+        "pseudoconsole",
+        format_args!(
+            "ReleasePseudoConsole({h:#x}) slave held: {}",
+            slave.is_some()
+        ),
+    );
+    drop(slave);
+    0
+}
+
 /// Prépare `cmd` pour un programme attaché à la pseudo-console `h` :
 /// l'esclave du pty devient son entrée, sa sortie, son erreur et son
 /// terminal de contrôle (nouvelle session). Faux si `h` est inconnu.
@@ -738,11 +809,23 @@ pub(crate) fn attach_pseudo_console(cmd: &mut std::process::Command, h: usize) -
     use std::os::unix::process::CommandExt;
     let consoles = crate::dlls::lock(&CONSOLES);
     let Some((_, console)) = consoles.iter().find(|(handle, _)| *handle == h) else {
+        crate::thunks::api_topic(
+            "pseudoconsole",
+            format_args!("CreateProcess: unknown pseudo console {h:#x}"),
+        );
         return false;
     };
     let Some(slave) = console.slave.as_ref() else {
+        crate::thunks::api_topic(
+            "pseudoconsole",
+            format_args!("CreateProcess: pseudo console {h:#x} already released"),
+        );
         return false;
     };
+    crate::thunks::api_topic(
+        "pseudoconsole",
+        format_args!("CreateProcess: attached to pseudo console {h:#x}"),
+    );
     let copy = |fd: i32| {
         let c = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
         (c >= 0).then(|| unsafe { std::os::fd::OwnedFd::from_raw_fd(c) })
@@ -793,6 +876,20 @@ pub fn exports() -> crate::dlls::Exports {
     }
 }
 
+/// `conpty.dll` livrée par un programme (le terminal de VSCodium, #653) :
+/// la sienne ouvre le pilote de console de Windows, que Winlux n'a pas, et
+/// lance son propre hôte de console. La nôtre sert à sa place les mêmes
+/// fonctions que kernel32, avec la pseudo-console de Winlux. Les noms sont
+/// ceux que le programme a demandés, relevés par la trace d'API.
+pub fn conpty_exports() -> crate::dlls::Exports {
+    crate::exports! {
+        "ConptyCreatePseudoConsole" => fn create_pseudo_console,
+        "ConptyResizePseudoConsole" => fn resize_pseudo_console,
+        "ConptyClosePseudoConsole" => fn close_pseudo_console,
+        "ConptyReleasePseudoConsole" => fn release_pseudo_console,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -820,6 +917,45 @@ mod tests {
             text.extend_from_slice(&buffer[..n as usize]);
         }
         String::from_utf8_lossy(&text).into_owned()
+    }
+
+    /// Tubes nommés héritables d'une pseudo-console : l'héritage ne les
+    /// cède pas au programme lancé, l'appelant s'y connecte ensuite et lit
+    /// sa sortie ; ReleasePseudoConsole ferme la sortie à la fin du
+    /// programme (#714).
+    #[test]
+    fn tubes_nommes_restent_chez_l_appelant_714() {
+        use super::super::named_pipes::{create, export, open_client, pipe_name};
+        let name_in = format!("\\\\.\\pipe\\essai-714-in-{}", std::process::id());
+        let name_out = format!("\\\\.\\pipe\\essai-714-out-{}", std::process::id());
+        let server_in = create(&name_in, 3, 0, 1, 0);
+        let server_out = create(&name_out, 3, 0, 1, 0);
+        assert_ne!(server_in, usize::MAX);
+        let mut console = 0usize;
+        let hr = unsafe {
+            create_pseudo_console(80 | (25 << 16), server_in, server_out, 0, &mut console)
+        };
+        assert_eq!(hr, 0);
+        // Ce que fait l'héritage des handles au lancement.
+        for h in [server_in, server_out] {
+            let _ = crate::dlls::inherit::describe(h, true);
+            assert!(export(h).is_some(), "tube {h:#x} cédé à l'enfant");
+        }
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.arg("-c").arg("read ligne; echo \"lu:$ligne\"");
+        assert!(attach_pseudo_console(&mut cmd, console));
+        let mut child = cmd.spawn().unwrap();
+        assert_eq!(release_pseudo_console(console), 0);
+        let client_in = open_client(&pipe_name(&name_in).unwrap(), 0);
+        let client_out = open_client(&pipe_name(&name_out).unwrap(), 0);
+        assert_ne!(client_in, usize::MAX);
+        assert_ne!(client_out, usize::MAX);
+        let fd = super::super::kernel32::fd_of_handle(client_in).unwrap();
+        assert!(write_all(fd, b"bonjour\r"));
+        let text = read_until(client_out, "lu:bonjour");
+        assert!(text.contains("lu:bonjour"), "sortie : {text:?}");
+        assert!(child.wait().unwrap().success());
+        close_pseudo_console(console);
     }
 
     #[test]
