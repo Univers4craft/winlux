@@ -2071,7 +2071,10 @@ mod tests {
             "??_U@YAPAXI@Z",
             "??_V@YAXPAX@Z",
         ] {
-            assert!(super::super::lookup("msvcrt", name).is_some(), "msvcrt!{name}");
+            assert!(
+                super::super::lookup("msvcrt", name).is_some(),
+                "msvcrt!{name}"
+            );
         }
     }
 
