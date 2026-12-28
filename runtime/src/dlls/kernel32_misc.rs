@@ -2503,17 +2503,26 @@ mod tests {
         unsafe {
             let tab64: [usize; 2] = [0x1111, 0x2222];
             let a = tab64.as_ptr() as usize;
-            assert_eq!(insert_arg_sized(a, 2, FORMAT_MESSAGE_ARGUMENT_ARRAY, false), Some(0x2222));
+            assert_eq!(
+                insert_arg_sized(a, 2, FORMAT_MESSAGE_ARGUMENT_ARRAY, false),
+                Some(0x2222)
+            );
             let va64 = a;
             let pva64 = &va64 as *const usize as usize;
             assert_eq!(insert_arg_sized(pva64, 1, 0, false), Some(0x1111));
             let tab32: [u32; 3] = [0x0a, 0x0b, 0x0c];
             let b = tab32.as_ptr() as usize;
-            assert_eq!(insert_arg_sized(b, 3, FORMAT_MESSAGE_ARGUMENT_ARRAY, true), Some(0x0c));
+            assert_eq!(
+                insert_arg_sized(b, 3, FORMAT_MESSAGE_ARGUMENT_ARRAY, true),
+                Some(0x0c)
+            );
             // va_list 32 bits : un pointeur de 4 octets vers les cases.
             let va32: [u32; 2] = [b as u32, 0xdead_beef];
             if b <= u32::MAX as usize {
-                assert_eq!(insert_arg_sized(va32.as_ptr() as usize, 2, 0, true), Some(0x0b));
+                assert_eq!(
+                    insert_arg_sized(va32.as_ptr() as usize, 2, 0, true),
+                    Some(0x0b)
+                );
             }
             assert_eq!(insert_arg_sized(0, 1, 0, true), None);
         }
