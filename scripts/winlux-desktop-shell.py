@@ -212,6 +212,16 @@ def system_icons():
     return shown
 
 
+def release_memory():
+    """Rend au système la mémoire du décodage d'une grande image : sans cela,
+    malloc la garde et le bureau reste plus gros après chaque fond 4K."""
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
 def default_wallpaper(height):
     base = SHARE / "wallpapers/winlux-prisme-aurore"
     for limit, suffix in ((1800, "-3840x2160.png"), (1260, "-2560x1440.png"), (0, ".png")):
@@ -650,32 +660,48 @@ class DesktopWindow(Gtk.Window):
         return self.monitor.get_model() or ""
 
     def load_wallpaper(self):
+        """Note le fond à dessiner ; il est décodé au premier dessin (zoomed)."""
         _x, _y, width, height = self.geometry
         path = wallpaper_for(self.shell.output_names.get(self.monitor, self.output_name()), height)
-        if path == self.wallpaper_path and self.wallpaper is not None:
-            return
-        self.wallpaper_path = path
-        self.scaled = None
         try:
-            self.wallpaper = GdkPixbuf.Pixbuf.new_from_file(path) if path else None
-        except GLib.Error as error:
-            print("bureau : fond illisible", path, error, file=sys.stderr)
-            self.wallpaper = None
+            key = (path, os.stat(path).st_mtime_ns) if path else None
+        except OSError:
+            key = (path, 0)
+        if key == self.wallpaper_path:
+            return
+        self.wallpaper_path = key
+        self.wallpaper = path
+        self.scaled = None
         self.queue_draw()
 
     def zoomed(self, width, height):
-        """Fond « zoom » : remplit l'écran sans déformer, coupé au milieu."""
+        """Fond « zoom » : remplit l'écran sans déformer, coupé au milieu.
+
+        L'image est décodée directement à la taille de l'écran (un JPEG l'est
+        par le décodeur lui-même, bien plus vite) et seule la copie à la
+        taille de l'écran reste en mémoire : une image 4K gardée entière
+        coûtait 25 à 33 Mo par écran, à chaque fond du diaporama (#1298)."""
         if self.wallpaper is None:
             return None
         if self.scaled is not None and self.scaled[0] == (width, height):
             return self.scaled[1]
-        source = self.wallpaper
-        ratio = max(width / source.get_width(), height / source.get_height())
-        scaled = source.scale_simple(max(1, math.ceil(source.get_width() * ratio)),
-                                     max(1, math.ceil(source.get_height() * ratio)), GdkPixbuf.InterpType.BILINEAR)
-        x = (scaled.get_width() - width) // 2
-        y = (scaled.get_height() - height) // 2
-        cropped = scaled.new_subpixbuf(max(0, x), max(0, y), width, height).copy()
+        cropped = None
+        try:
+            _format, source_width, source_height = GdkPixbuf.Pixbuf.get_file_info(self.wallpaper)
+            if _format is None or not source_width or not source_height:
+                raise GLib.Error("format inconnu")
+            ratio = max(width / source_width, height / source_height)
+            scaled = GdkPixbuf.Pixbuf.new_from_file_at_scale(self.wallpaper, max(1, math.ceil(source_width * ratio)),
+                                                             max(1, math.ceil(source_height * ratio)), False)
+            x = max(0, (scaled.get_width() - width) // 2)
+            y = max(0, (scaled.get_height() - height) // 2)
+            cropped = scaled.new_subpixbuf(x, y, min(width, scaled.get_width() - x),
+                                           min(height, scaled.get_height() - y)).copy()
+            del scaled
+            release_memory()
+        except GLib.Error as error:
+            print("bureau : fond illisible", self.wallpaper, error, file=sys.stderr)
+        # Un fond illisible n'est pas redécodé à chaque dessin.
         self.scaled = ((width, height), cropped)
         return cropped
 
@@ -1077,6 +1103,7 @@ class DesktopShell:
         self.workarea = None
         self.accent = (0.42, 0.24, 0.94)
         self.pending = None
+        self.pending_wallpaper = None
         self.signature = None
         self.volume_monitor = None
         try:
@@ -1087,8 +1114,11 @@ class DesktopShell:
             self.volume_monitor = None
         self.monitors = []
         self.watch(Gio.File.new_for_path(str(self.folder)), directory=True)
-        for path in (STORE, WALLPAPERS, XFCE_DESKTOP, CONFIG / "winlux/appearance.json"):
+        for path in (STORE, XFCE_DESKTOP, CONFIG / "winlux/appearance.json"):
             self.watch(Gio.File.new_for_path(str(path)))
+        # Le diaporama peut réécrire wallpaper.json toutes les 10 s (#1298) :
+        # seul le fond est relu, sans reparcourir le Bureau ni ses icônes.
+        self.watch(Gio.File.new_for_path(str(WALLPAPERS)), self.schedule_wallpaper)
         try:
             self.watch(Gio.File.new_for_uri("trash:///"), directory=True)
         except GLib.Error:
@@ -1115,7 +1145,7 @@ class DesktopShell:
             frame = window.get_window()
             state["windows"].append({"primary": window.primary, "geometry": list(window.geometry),
                                      "origin": list(frame.get_root_origin()) if frame else None,
-                                     "wallpaper": window.wallpaper_path})
+                                     "wallpaper": window.wallpaper})
             if window.primary:
                 state["selected"] = sorted(window.selected)
                 for entry in window.entries:
@@ -1133,12 +1163,12 @@ class DesktopShell:
             pass
         return True
 
-    def watch(self, gfile, directory=False):
+    def watch(self, gfile, action=None, directory=False):
         try:
             monitor = (gfile.monitor_directory if directory else gfile.monitor_file)(Gio.FileMonitorFlags.WATCH_MOVES, None)
         except GLib.Error:
             return
-        monitor.connect("changed", lambda *_args: self.schedule())
+        monitor.connect("changed", lambda *_args: (action or self.schedule)())
         self.monitors.append(monitor)
 
     def root_events(self):
@@ -1224,6 +1254,17 @@ class DesktopShell:
 
     def primary_window(self):
         return next((window for window in self.windows if window.primary), None)
+
+    def schedule_wallpaper(self):
+        if self.pending_wallpaper:
+            GLib.source_remove(self.pending_wallpaper)
+        self.pending_wallpaper = GLib.timeout_add(100, self.refresh_wallpaper)
+
+    def refresh_wallpaper(self):
+        self.pending_wallpaper = None
+        for window in self.windows:
+            window.load_wallpaper()
+        return False
 
     def schedule(self):
         if self.pending:

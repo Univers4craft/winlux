@@ -202,4 +202,36 @@ PY
 if python3 -B "$project/scripts/prepare-browser-packages.py" --only safari "$work/none" >/dev/null 2>&1; then exit 1; fi
 sh "$project/scripts/test-browsers-autres.sh"
 python3 -B "$project/scripts/test-browser-downloads.py"
+# Extraction des .deb sans dpkg-deb -x (#1469) : son décodeur xz multifil gardait
+# en mémoire le bloc entier d'Edge (1,1 Gio) et la session live de 3 Go le tuait.
+# Chaque compression produite par dpkg-deb donne le même arbre que dpkg-deb -x.
+if grep -n '^[^#]*dpkg-deb \(-x\|--extract\)' "$project/scripts/winlux-browsers.sh"; then
+    echo 'winlux-browsers must not extract with dpkg-deb -x (#1469)' >&2; exit 1
+fi
+sed -n '/^deb_extract() {/,/^}/p' "$project/scripts/winlux-browsers.sh" > "$work/deb-extract.sh"
+. "$work/deb-extract.sh"
+mkdir -p "$work/fmt/opt/x/sub"
+printf 'contenu\n' > "$work/fmt/opt/x/sub/fichier"
+head -c 300000 /dev/urandom > "$work/fmt/opt/x/aleatoire"
+chmod 4755 "$work/fmt/opt/x/sub/fichier"
+ln -s sub/fichier "$work/fmt/opt/x/lien"
+mkdir -p "$work/fmt/DEBIAN"
+printf 'Package: fmt\nVersion: 1\nArchitecture: amd64\nMaintainer: t <t@example.invalid>\nDescription: t\n' > "$work/fmt/DEBIAN/control"
+# umask 077 plus haut : dpkg-deb refuse un DEBIAN en 700.
+find "$work/fmt" -type d -exec chmod 755 {} +
+chmod 644 "$work/fmt/DEBIAN/control" "$work/fmt/opt/x/aleatoire"
+for z in xz gzip zstd none; do
+    dpkg-deb --root-owner-group -Z"$z" --build "$work/fmt" "$work/fmt-$z.deb" >/dev/null
+    if test "$z" = zstd && ! command -v zstd >/dev/null 2>&1; then continue; fi
+    mkdir "$work/ref-$z" "$work/got-$z"
+    dpkg-deb -x "$work/fmt-$z.deb" "$work/ref-$z"
+    deb_extract "$work/fmt-$z.deb" "$work/got-$z"
+    (cd "$work/ref-$z" && find . -printf '%p %m %s %l\n' | sort) > "$work/ref-$z.txt"
+    (cd "$work/got-$z" && find . -printf '%p %m %s %l\n' | sort) > "$work/got-$z.txt"
+    diff "$work/ref-$z.txt" "$work/got-$z.txt"
+    cmp "$work/ref-$z/opt/x/aleatoire" "$work/got-$z/opt/x/aleatoire"
+done
+head -c 2000 "$work/fmt-xz.deb" > "$work/fmt-court.deb"
+mkdir "$work/got-court"
+if deb_extract "$work/fmt-court.deb" "$work/got-court" 2>/dev/null; then echo 'Truncated package accepted' >&2; exit 1; fi
 echo 'OK: no browser shipped or preferred, choice screen, download on demand, URL arguments, checksums and cleanup'

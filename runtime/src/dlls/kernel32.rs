@@ -308,6 +308,10 @@ impl IoOperation {
     /// Résultat noté : l'OVERLAPPED n'est plus « en cours » pour une
     /// nouvelle opération (Internal déjà écrit par l'appelant).
     fn note_result(&self, bytes: u32, error: u32) {
+        crate::dlls::named_pipes::note_io(
+            self.file_handle,
+            format_args!("overlapped I/O done: {bytes} bytes, error {error}"),
+        );
         let mut state = lock(&self.state);
         state.bytes = bytes;
         state.error = error;
@@ -2522,6 +2526,29 @@ pub unsafe extern "win64" fn write_file(
     written: *mut u32,
     ov: usize,
 ) -> i32 {
+    let r = write_file_inner(h, buf, len, written, ov);
+    crate::dlls::named_pipes::note_io(
+        h,
+        format_args!(
+            "WriteFile({len}, overlapped {}) = {r}, {} bytes, error {}",
+            ov != 0,
+            if written.is_null() { 0 } else { *written },
+            if r == 0 {
+                crate::process::last_error()
+            } else {
+                0
+            }
+        ),
+    );
+    r
+}
+unsafe fn write_file_inner(
+    h: usize,
+    buf: *const u8,
+    len: u32,
+    written: *mut u32,
+    ov: usize,
+) -> i32 {
     let h = canon_std(h);
     if !written.is_null() {
         *written = 0;
@@ -2602,6 +2629,23 @@ pub unsafe extern "win64" fn read_file(
     read: *mut u32,
     ov: usize,
 ) -> i32 {
+    let r = read_file_inner(h, buf, len, read, ov);
+    crate::dlls::named_pipes::note_io(
+        h,
+        format_args!(
+            "ReadFile({len}, overlapped {}) = {r}, {} bytes, error {}",
+            ov != 0,
+            if read.is_null() { 0 } else { *read },
+            if r == 0 {
+                crate::process::last_error()
+            } else {
+                0
+            }
+        ),
+    );
+    r
+}
+unsafe fn read_file_inner(h: usize, buf: *mut u8, len: u32, read: *mut u32, ov: usize) -> i32 {
     let h = canon_std(h);
     if !read.is_null() {
         *read = 0;
@@ -3861,6 +3905,13 @@ unsafe fn write_volume_info_a(
     }
 }
 
+/// Volume du dossier courant (GetVolumeInformation avec une racine NULL).
+/// Winlux n'a qu'un volume par lettre : le dossier courant lui-même suffit
+/// à savoir s'il existe.
+fn volume_of_current_directory() -> std::path::PathBuf {
+    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/"))
+}
+
 pub unsafe extern "win64" fn get_volume_information_a(
     root: *const u8,
     label: *mut u8,
@@ -3871,11 +3922,13 @@ pub unsafe extern "win64" fn get_volume_information_a(
     fs: *mut u8,
     fs_size: u32,
 ) -> i32 {
-    if root.is_null() {
-        crate::process::set_last_error(87);
-        return 0;
-    }
-    let p = crate::paths::to_linux(&crate::dlls::cstr(root));
+    // NULL : racine du dossier courant, comme le documente GetVolumeInformation
+    // (l'extracteur IExpress des vcredist 2005 l'appelle ainsi).
+    let p = if root.is_null() {
+        volume_of_current_directory()
+    } else {
+        crate::paths::to_linux(&crate::dlls::cstr(root))
+    };
     if !p.exists() {
         crate::process::set_last_error(3);
         return 0;
@@ -3894,14 +3947,18 @@ pub unsafe extern "win64" fn get_volume_information_w(
     fs: *mut u16,
     fs_size: u32,
 ) -> i32 {
-    let s = match cstring_from_wide(root) {
-        Ok(s) => s,
-        Err(e) => {
-            crate::process::set_last_error(e);
-            return 0;
-        }
+    let p = if root.is_null() {
+        volume_of_current_directory()
+    } else {
+        let s = match cstring_from_wide(root) {
+            Ok(s) => s,
+            Err(e) => {
+                crate::process::set_last_error(e);
+                return 0;
+            }
+        };
+        crate::paths::to_linux(&s.to_string_lossy())
     };
-    let p = crate::paths::to_linux(&s.to_string_lossy());
     if !p.exists() {
         crate::process::set_last_error(3);
         return 0;
@@ -8253,7 +8310,25 @@ unsafe fn create_process_common(
     } else {
         None
     };
+    if pseudo_console {
+        crate::thunks::api_topic(
+            "pseudoconsole",
+            format_args!("CreateProcess on a pseudo console: {cmd:?}"),
+        );
+    }
     let spawned = cmd.spawn();
+    if pseudo_console {
+        match spawned.as_ref() {
+            Ok(c) => crate::thunks::api_topic(
+                "pseudoconsole",
+                format_args!("pseudo console program pid {}", c.id()),
+            ),
+            Err(e) => crate::thunks::api_topic(
+                "pseudoconsole",
+                format_args!("pseudo console program not started: {e}"),
+            ),
+        }
+    }
     match spawned.as_ref() {
         Ok(c) => remember_code_file(c.id(), code_file),
         Err(_) => {
@@ -13436,6 +13511,7 @@ pub unsafe extern "win64" fn duplicate_handle(
                 close_handle(src_handle);
             }
             crate::trace!("DuplicateHandle({src_handle:#x}) vers le processus {pid} : {sent:?}");
+            note_dup(src_handle, &format!("to process {pid}"), options, &sent);
             match sent {
                 Ok(h) => done(h),
                 Err(code) => fail(code),
@@ -13444,6 +13520,7 @@ pub unsafe extern "win64" fn duplicate_handle(
         (DupSide::Other(pid, _), Some(DupSide::Me)) => {
             let got = broker::get(pid, src_handle, access, options, inherit != 0);
             crate::trace!("DuplicateHandle({src_handle:#x}) depuis le processus {pid} : {got:?}");
+            note_dup(src_handle, &format!("from process {pid}"), options, &got);
             match got {
                 Ok(h) => done(h),
                 Err(code) => fail(code),
@@ -13464,12 +13541,35 @@ pub unsafe extern "win64" fn duplicate_handle(
                     suspended,
                 )
             };
+            note_dup(
+                src_handle,
+                &format!("from process {from} to process {to}"),
+                options,
+                &r,
+            );
             match r {
                 Ok(h) => done(h),
                 Err(code) => fail(code),
             }
         }
     }
+}
+
+/// Note de trace d'API d'un DuplicateHandle entre deux processus (#653) :
+/// handle d'origine (et nom du tube s'il est suivi), sens, options, et
+/// numéro obtenu ou code d'erreur.
+fn note_dup(src: usize, way: &str, options: u32, result: &Result<usize, u32>) {
+    let label = crate::dlls::named_pipes::watched_label(src)
+        .map(|l| format!(" ({l})"))
+        .unwrap_or_default();
+    let result = match result {
+        Ok(h) => format!("{h:#x}"),
+        Err(code) => format!("error {code}"),
+    };
+    crate::thunks::api_topic(
+        crate::dlls::handle_broker::TRACE_TOPIC,
+        format_args!("DuplicateHandle({src:#x}{label}) {way}, options {options:#x} = {result}"),
+    );
 }
 
 /// DuplicateHandle à l'intérieur du processus courant.
@@ -16882,6 +16982,46 @@ mod audit_tests {
         assert_eq!(close_handle(periodic), 1);
         assert_eq!(close_handle(h), 1);
         assert_eq!(cancel_waitable_timer(h), 0);
+    }
+
+    /// Racine NULL : volume du dossier courant (extracteur IExpress des
+    /// vcredist 2005), en A comme en W.
+    #[test]
+    fn volume_information_racine_nulle() {
+        let _teb = crate::process::test_teb();
+        let mut serial = 0u32;
+        let mut fs_a = [0u8; 32];
+        let mut fs_w = [0u16; 32];
+        unsafe {
+            assert_eq!(
+                get_volume_information_a(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    0,
+                    &mut serial,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    fs_a.as_mut_ptr(),
+                    32
+                ),
+                1
+            );
+            assert_ne!(serial, 0);
+            assert_eq!(crate::dlls::cstr(fs_a.as_ptr()), "WINLUXFS");
+            assert_eq!(
+                get_volume_information_w(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    fs_w.as_mut_ptr(),
+                    32
+                ),
+                1
+            );
+        }
     }
 
     #[test]

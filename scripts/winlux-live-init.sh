@@ -70,12 +70,25 @@ if test -n "$luks_device"; then
     test -c /dev/tty1 && tty=/dev/tty1
     unlocked=0
     for attempt in 1 2 3 4 5; do
-        echo 'Winlux : saisissez la phrase secrète du disque chiffré' >"$tty"
-        if /bin/cryptsetup open --type luks --tries 1 "$device" winlux_crypt <"$tty" >"$tty" 2>&1; then
+        # Our own prompt only: cryptsetup's English "Enter passphrase for
+        # /dev/…" no longer shows (#1258). The phrase goes through a pipe.
+        printf 'Winlux : saisissez la phrase secrète du disque chiffré : ' >"$tty"
+        # One open of the tty for stty and read: a VT resets its settings when
+        # its last open file closes, so a separate "stty -echo <tty" was undone
+        # before read and the phrase showed on screen (#1461).
+        {
+            "$B" stty -echo 2>/dev/null
+            IFS= read -r phrase
+            "$B" stty echo 2>/dev/null
+        } <"$tty"
+        echo >"$tty"
+        if printf '%s' "$phrase" | /bin/cryptsetup open --type luks --key-file=- "$device" winlux_crypt >"$tty" 2>/dev/null; then
             unlocked=1
             break
         fi
+        echo 'Phrase secrète incorrecte, réessayez.' >"$tty"
     done
+    phrase=
     test "$unlocked" = 1 || fail 'déverrouillage du disque chiffré impossible'
 fi
 if test -n "$root_device"; then
@@ -113,6 +126,16 @@ if test -n "$root_device"; then
         # Sans lui (ancienne installation), la console demande winlux.debug=1
         # (#235) : elle donnait root sur le disque installé à qui était devant.
         trap '' INT QUIT TSTP
+        # Le menu se lit et se tape à l'écran (#1391) : avec console=ttyS0 en
+        # dernier, /dev/console est le port série, et l'écran ne montrait que
+        # le journal du noyau, menu invisible et clavier sans effet, sur tout
+        # PC qui a un port série (et en VM). Le port série garde un mot.
+        tty=/dev/console
+        if test -c /dev/tty1; then
+            tty=/dev/tty1
+            echo 'Winlux : menu de secours affiché sur l’écran (tty1).' >/dev/console 2>/dev/null
+        fi
+        exec <"$tty" >"$tty" 2>&1
         if test -f /newroot/usr/share/winlux/winlux-recovery.sh; then
             "$B" chroot /newroot /bin/sh /usr/share/winlux/winlux-recovery.sh
             "$B" sync
@@ -158,12 +181,20 @@ else
         "$B" sleep 0.5
     done
     test "$found" = 1 || fail 'live medium not found'
-    "$B" mount -t squashfs -o ro,loop /media/boot/winlux-rootfs.squashfs /lower || fail 'cannot mount live root'
+    # threads=multi (#1199): the kernel's squashfs decompresses one block at a
+    # time by default, so Xorg, the services and the session waited on each
+    # other's reads. A kernel without the option refuses it: mount again
+    # without it.
+    "$B" mount -t squashfs -o ro,loop,threads=multi /media/boot/winlux-rootfs.squashfs /lower 2>/dev/null ||
+        "$B" mount -t squashfs -o ro,loop /media/boot/winlux-rootfs.squashfs /lower || fail 'cannot mount live root'
     "$B" mount -t tmpfs -o mode=0755 tmpfs /cow || fail 'cannot create writable layer'
     "$B" mkdir -p /cow/upper /cow/work
     "$B" mount -t overlay overlay -o lowerdir=/lower,upperdir=/cow/upper,workdir=/cow/work /newroot || fail 'cannot create live overlay'
     "$B" mkdir -p /newroot/run
-    "$B" mount -t tmpfs -o mode=0755 tmpfs /newroot/run
+    # Quota par compte sur /run (#1351) : un compte standard ne peut plus le
+    # remplir seul ; noyau sans quota tmpfs : montage sans limite.
+    "$B" mount -t tmpfs -o mode=0755,usrquota,usrquota_block_hardlimit=64m,usrquota_inode_hardlimit=200000 tmpfs /newroot/run 2>/dev/null ||
+        "$B" mount -t tmpfs -o mode=0755 tmpfs /newroot/run
     "$B" mkdir -p /newroot/run/winlux/live/media /newroot/run/winlux/live/lower /newroot/run/winlux/live/cow
     "$B" chmod 700 /newroot/run/winlux
     "$B" mount --move /media /newroot/run/winlux/live/media
