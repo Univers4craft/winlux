@@ -1972,7 +1972,14 @@ fn start_overlapped_io_ex(
 /// Les tubes de QProcess (Qt 5) en dépendent : sans elles, le lanceur ne
 /// lisait jamais la sortie d'erreur du moteur de Hedgewars, et le moteur
 /// restait bloqué sur un tube plein.
-unsafe fn file_io_ex(h: usize, buf: usize, len: u32, ov: usize, routine: usize, write: bool) -> i32 {
+unsafe fn file_io_ex(
+    h: usize,
+    buf: usize,
+    len: u32,
+    ov: usize,
+    routine: usize,
+    write: bool,
+) -> i32 {
     let h = canon_std(h);
     if ov == 0 || routine == 0 {
         crate::process::set_last_error(87);
