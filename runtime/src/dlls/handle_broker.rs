@@ -36,6 +36,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
+/// Sujet des notes de trace d'API sur les handles passés d'un processus à
+/// l'autre : `WINLUX_APITRACE=namedpipe` ou `=duplicatehandle` les montre.
+pub(crate) const TRACE_TOPIC: &str = "namedpipe duplicatehandle";
+
 /// Descripteur hérité du guichet ouvert par le parent.
 pub(crate) const ENV: &str = "WINLUX_GUICHET_HANDLES";
 const DUPLICATE_CLOSE_SOURCE: u32 = 1;
@@ -257,6 +261,13 @@ fn answer(text: &str, fds: Vec<OwnedFd>) -> (String, Vec<OwnedFd>) {
                 Some(h) => {
                     crate::dlls::inherit::set(h, inherit);
                     crate::trace!("guichet : handle reçu {desc} → {h:#x}");
+                    crate::dlls::named_pipes::watch_received(h, "another process");
+                    crate::thunks::api_topic(
+                        TRACE_TOPIC,
+                        format_args!(
+                            "DuplicateHandle: handle received from another process = {h:#x}"
+                        ),
+                    );
                     (format!("OK {h:x}"), Vec::new())
                 }
                 None => err(ERROR_NOT_SUPPORTED),
@@ -578,6 +589,7 @@ pub(crate) fn get(
     let local = crate::dlls::inherit::adopt_one(&zero_handle(&desc), 0, |f| take_fd(&mut slots, f))
         .ok_or(ERROR_NOT_SUPPORTED)?;
     crate::dlls::inherit::set(local, inherit);
+    crate::dlls::named_pipes::watch_received(local, &format!("process {pid}"));
     Ok(local)
 }
 

@@ -5403,7 +5403,12 @@ pub unsafe fn on_key(hwnd: Handle, vk: u32, ch: u16) {
             repaint(hwnd);
             return;
         }
-        if ch == 13 || vk == 0x0D {
+        // Entrée arrive deux fois : WM_KEYDOWN (VK_RETURN) puis le WM_CHAR 13
+        // de TranslateMessage. On n'agit que sur la touche.
+        if ch == 13 && vk != 0x0D {
+            return;
+        }
+        if vk == 0x0D {
             if SEARCH_HOVER >= 0 {
                 let mut results = [SearchResult {
                     name: b"",
@@ -5480,7 +5485,12 @@ pub unsafe fn on_key(hwnd: Handle, vk: u32, ch: u16) {
             repaint(hwnd);
             return;
         }
-        if ch == 13 || vk == 0x0D {
+        // Entrée arrive deux fois : WM_KEYDOWN (VK_RETURN) puis le WM_CHAR 13
+        // de TranslateMessage. On n'agit que sur la touche.
+        if ch == 13 && vk != 0x0D {
+            return;
+        }
+        if vk == 0x0D {
             if START_SEARCH_LEN > 0 {
                 let mut results = [SearchResult {
                     name: b"",

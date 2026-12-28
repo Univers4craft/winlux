@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Capture d’écran
+Name[en]=Screenshot
+Name[es]=Captura de pantalla
+Name[de]=Bildschirmfoto
+Comment=Encadrer une zone de l’écran, copiée et enregistrée dans Images (Windows + Maj + S, Impr. écran pour tout l’écran)
+Comment[en]=Draw a box on the screen, copied and saved in Pictures (Windows + Shift + S, Print Screen for the whole screen)
+Comment[es]=Enmarcar una zona de la pantalla, copiada y guardada en Imágenes (Windows + Mayús + S, Impr Pant para toda la pantalla)
+Comment[de]=Einen Bildschirmbereich aufziehen, kopiert und in Bilder gespeichert (Windows + Umschalt + S, Druck für den ganzen Bildschirm)
+Keywords=capture;screenshot;écran;screen;image;captura;Bildschirmfoto;impr;print;
+Exec=/usr/bin/winlux-snip
+Icon=winlux-snip
+Categories=Utility;
+Terminal=false

@@ -65,6 +65,22 @@ assert found == ["mail.desktop"], found
 reason = module["habit_reason"](now)
 assert reason == "D’après vos habitudes en semaine, le soir", reason
 
+
+def weekly_launches(ident, now):
+    """Lancements à la même heure, le même jour, 1, 2 et 3 semaines plus tôt.
+    Pas de décalage : 60 s de plus faisaient passer les lancements au lundi
+    quand le test tournait le dimanche à 23 h 59, et le samedi un vendredi à
+    23 h 59 ; semaine et week-end étant séparés, rien ne comptait (#1483)."""
+    return [[ident, now - week * 7 * DAY] for week in (1, 2, 3)]
+
+
+# La minute avant lundi : les lancements des dimanches passés comptent.
+before_monday = time.mktime((2026, 12, 27, 23, 59, 30, 0, 0, -1))       # dimanche
+assert time.localtime(before_monday).tm_wday == 6
+assert module["habit_apps"](weekly_launches("mail.desktop", before_monday), before_monday) == ["mail.desktop"]
+before_saturday = time.mktime((2026, 12, 25, 23, 59, 30, 0, 0, -1))     # vendredi
+assert module["habit_apps"](weekly_launches("mail.desktop", before_saturday), before_saturday) == ["mail.desktop"]
+
 # ── Fichiers récents de GTK : les plus récents, existants, dans le dossier personnel ──
 documents = home / "Documents"
 documents.mkdir(parents=True)
@@ -93,6 +109,23 @@ assert recent[0][1] == "mousepad"
 assert module["recent_files"](tmp / "absent.xbel") == []
 (tmp / "casse.xbel").write_text("<xbel><bookmark")
 assert module["recent_files"](tmp / "casse.xbel") == []
+# Sans recently-used.xbel (programmes de Winlux, #1467) : fichiers modifiés
+# récemment au premier niveau des dossiers personnels, Téléchargements à part.
+alone = tmp / "seul"
+for folder in ("Documents", "Bureau", "Téléchargements", "Documents/sous"):
+    (alone / folder).mkdir(parents=True)
+(alone / ".config").mkdir()
+(alone / ".config/user-dirs.dirs").write_text('XDG_DESKTOP_DIR="$HOME/Bureau"\nXDG_DOCUMENTS_DIR="$HOME/Documents"\n'
+                                             'XDG_DOWNLOAD_DIR="$HOME/Téléchargements"\n')
+for name, age in (("Documents/n.txt", 60), ("Bureau/plan.odt", 3600), ("Documents/vieux.txt", 40 * DAY),
+                  ("Documents/.cache", 10), ("Documents/sous/profond.txt", 10), ("Téléchargements/setup.exe", 5),
+                  ("Bureau/corbeille.desktop", 5)):
+    (alone / name).write_text("x")
+    os.utime(alone / name, (now - age, now - age))
+modified = module["modified_files"](alone, now=now)
+assert [path.name for path, _, _ in modified] == ["n.txt", "plan.odt"], modified
+assert all(application == "" for _, application, _ in modified)
+assert module["modified_files"](tmp / "aucun", now=now) == []
 assert module["ago"](now - 30, now) == "à l’instant"
 assert module["ago"](now - 25 * 60, now) == "il y a 25 min"
 assert module["ago"](now - 3 * 3600, now) == "il y a 3 h"
@@ -189,13 +222,14 @@ applications.mkdir(parents=True)
 names = {"explorer": ("Explorateur", "System;"), "mail": ("Courrier", "Network;Email;"), "texte": ("Traitement de texte", "Office;"),
          "tableur": ("Tableur", "Office;"), "jeu": ("Jeu de cartes", "Game;"), "photos": ("Photos", "Graphics;"),
          "calc": ("Calculatrice", "Utility;"), "notes": ("Notes", "Utility;"), "horloge": ("Horloge", "Utility;"),
-         "meteo": ("Météo", "Utility;"), "capture": ("Capture d’écran", "Utility;"), "zoom": ("Zoom avant", "Utility;")}
+         "meteo": ("Météo", "Utility;"), "capture": ("Capture d’écran", "Utility;"), "zoom": ("Zoom avant", "Utility;"),
+         "terminal": ("Terminal Winlux", "System;TerminalEmulator;")}
 for ident, (name, categories) in names.items():
     (applications / f"{ident}.desktop").write_text(f"[Desktop Entry]\nType=Application\nName={name}\nExec=true\nCategories={categories}\n")
 (applications / "winlux-pe-winscp.desktop").write_text("[Desktop Entry]\nType=Application\nName=WinSCP\nExec=true\n")
 (applications / "winlux-pe-7zip.desktop").write_text("[Desktop Entry]\nType=Application\nName=7-Zip\nExec=true\n")
 real_now = time.time()
-usage = [["mail.desktop", real_now - week * 7 * DAY + 60] for week in (1, 2, 3)]
+usage = weekly_launches("mail.desktop", real_now)
 usage += [["texte.desktop", real_now - index * 3600] for index in range(8)]
 start_json.write_text(json.dumps({"pins": ["explorer.desktop", "photos.desktop"], "recent": [], "usage": usage,
                                   "seen": {f"{ident}.desktop": 0 for ident in names}}))
@@ -258,16 +292,27 @@ def one_pane():
     centred(640 if area.width >= 1600 and area.height >= 900 else 560)
 
 
+def same_width():
+    """Même largeur du volet gauche dans toutes les vues (#771)."""
+    area = app.workarea()
+    wanted = 640 if area.width >= 1600 and area.height >= 900 else 560
+    assert app.left.get_preferred_width() == (wanted, wanted), app.left.get_preferred_width()
+    assert abs(app.left.get_allocated_width() - wanted) <= 2, app.left.get_allocated_width()
+
+
 def categories():
     assert app.heading.get_text() == "Toutes les applications"
     assert app.views.get_visible(), "choix de vue absent"
+    same_width()
+    # Titre entier : le choix de vue est sur sa propre ligne (#771).
+    assert app.views.get_parent() is not app.heading.get_parent()
     cards = [widget for widget in walk(app.content) if isinstance(widget, Gtk.Button) and widget.get_style_context().has_class("card")]
     # Ordre affiché : ligne puis colonne (GtkGrid rend ses enfants à l'envers).
     grid = cards[0].get_parent()
     cards.sort(key=lambda card: (grid.child_get_property(card, "top-attach"), grid.child_get_property(card, "left-attach")))
     titles = [button.get_tooltip_text() for button in cards]
     assert titles[:3] == ["Bureautique", "Internet", "Programmes Windows"], titles
-    assert "Accessoires" in titles and "Jeux" in titles, titles
+    assert "Outils" in titles and "Jeux" in titles and "Accessoires" not in titles, titles
     app.cards = cards
 
 
@@ -278,12 +323,15 @@ def walk(widget):
 
 
 def unfolded():
-    assert app.open_category == "Accessoires", app.open_category
+    assert app.open_category == "Outils", app.open_category
     shown = texts(app.content)
-    assert "Calculatrice" in shown and "Zoom avant" in shown and "Courrier" not in shown, shown
+    print(f"Outils : {shown}")
+    # Le terminal est rangé dans les Outils (#3048), pas dans Système.
+    assert "Calculatrice" in shown and "Zoom avant" in shown and "Terminal Winlux" in shown and "Courrier" not in shown, shown
 
 
 def as_list():
+    same_width()
     shown = texts(app.content)[27:]  # après la barre de lettres
     assert shown.index("#") < shown.index("7-Zip") < shown.index("C") < shown.index("Calculatrice"), shown
     assert ".exe" in shown, "repère .exe des programmes Windows absent"
@@ -354,7 +402,7 @@ steps += [
     step(reopen, one_pane),
     step(turn_back_on, two_panes, 1200),
     step(lambda: (app.state.pop("apps_view", None), app.toggle_list()), categories),
-    step(lambda: app.cards[[card.get_tooltip_text() for card in app.cards].index("Accessoires")].clicked(), unfolded),
+    step(lambda: app.cards[[card.get_tooltip_text() for card in app.cards].index("Outils")].clicked(), unfolded),
     step(reopen, initial),
     step(lambda: (app.toggle_list(), app.set_view("list")), as_list),
     step(letter_jump, jumped),
