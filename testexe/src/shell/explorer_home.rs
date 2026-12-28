@@ -220,6 +220,9 @@ unsafe fn counts(p: &Pane) -> (usize, usize, usize) {
     c
 }
 
+/// Rayon des filtres des récents : celui des boutons de la barre (Forgejo #787).
+const CHIP_RADIUS: i32 = 6;
+
 fn chips_width() -> i32 {
     FILTERS.iter().map(|f| text_width(tr4(f), 12) + 24 + 6).sum::<i32>() - 6
 }
@@ -434,8 +437,10 @@ pub(super) unsafe fn draw(g: &mut Gfx, pn: &Pane, r: &Rect, which: usize, focuse
         } else {
             (p.surface, p.border)
         };
-        round_rect(g.hdc, g.b, c.left, c.top, c.right, c.bottom, 14, edge);
-        round_rect(g.hdc, g.b, c.left + 1, c.top + 1, c.right - 1, c.bottom - 1, 13, bg);
+        // Bouton à coins légèrement arrondis, comme les cartes et les autres
+        // boutons de l'Explorateur, et non une pastille ovale (Forgejo #787).
+        round_rect(g.hdc, g.b, c.left, c.top, c.right, c.bottom, CHIP_RADIUS, edge);
+        round_rect(g.hdc, g.b, c.left + 1, c.top + 1, c.right - 1, c.bottom - 1, CHIP_RADIUS - 1, bg);
         let fg = if on { p.on_accent } else { p.text2 };
         text(g.hdc, g.f.caption, fg, c.left + 12, c.top + 7, tr4(&FILTERS[i]));
     }

@@ -202,6 +202,30 @@ def device_label(device):
     return ""
 
 
+def distinct_labels(devices, label=None):
+    """Noms affichés d'une liste de sorties ou d'entrées : deux cartes PCI
+    s'appellent toutes deux « Audio interne » chez WirePlumber (#3484). Un nom
+    en double reçoit le nom de sa carte, puis un numéro s'il le faut."""
+    label = label or device_label
+    names = [label(d) for d in devices]
+    original = list(names)
+    for i, device in enumerate(devices):
+        if original.count(original[i]) < 2 or not names[i]:
+            continue
+        props = device.get("properties") or {}
+        for key in ("alsa.card_name", "device.product.name", "alsa.long_card_name"):
+            extra = str(props.get(key) or "").strip()
+            if extra and extra.lower() not in names[i].lower():
+                names[i] = f"{names[i]} ({extra})"
+                break
+    seen = {}
+    for i, name in enumerate(names):
+        seen[name] = seen.get(name, 0) + 1
+        if seen[name] > 1:
+            names[i] = f"{name} {seen[name]}"
+    return names
+
+
 def audio():
     """(moteur, volume, muet, nom de la sortie) ; moteur None sans sortie réelle.
 
@@ -212,10 +236,11 @@ def audio():
         sinks = _run(["pactl", "-f", "json", "list", "sinks"])
         if default and default != "auto_null" and sinks:
             try:
-                for sink in json.loads(sinks):
+                listed = json.loads(sinks)
+                for sink, name in zip(listed, distinct_labels(listed)):
                     if sink.get("name") == default:
                         return ("pactl", min(100, _percent(sink.get("volume"))), bool(sink.get("mute")),
-                                device_label(sink) or default)
+                                name or default)
             except (ValueError, TypeError, AttributeError):
                 pass
     if shutil.which("wpctl"):
@@ -332,6 +357,33 @@ def _present(relative, pattern="*"):
         return False
 
 
+def system_batteries(supplies):
+    """Fichiers « capacity » des batteries de la machine, quel que soit leur
+    nom (BAT0, CMB0, axp288_fuel_gauge…) ; jamais celle d'une souris, d'une
+    manette ou d'un casque sans fil (scope Device)."""
+    found = []
+    try:
+        entries = sorted(Path(supplies).iterdir())
+    except OSError:
+        return found
+    for entry in entries:
+        try:
+            if (entry / "type").read_text().strip() != "Battery":
+                continue
+        except OSError:
+            # Sans fichier « type » (arbre incomplet), seul le nom renseigne.
+            if not entry.name.startswith("BAT"):
+                continue
+        try:
+            if (entry / "scope").read_text().strip() == "Device":
+                continue
+        except OSError:
+            pass
+        if (entry / "capacity").is_file():
+            found.append(entry / "capacity")
+    return found
+
+
 def quick_hardware():
     """Tuiles et curseurs à proposer : jamais grisés, cachés sans matériel."""
     return {"wifi": _present("sys/class/ieee80211") or _present("sys/class/net", "*/wireless"),
@@ -339,7 +391,7 @@ def quick_hardware():
             # Luminosité : rétroéclairage, écran DDC/CI ou rampes gamma ;
             # winlux-brightness dit lequel (method=none : curseur caché).
             "backlight": brightness_tool() is not None,
-            "battery": _present("sys/class/power_supply", "BAT*/capacity"),
+            "battery": bool(system_batteries(SYS_ROOT / "sys/class/power_supply")),
             # VPN et point d'accès mobile (#660) : seulement s'ils marchent ici.
             "vpn": side_available("winlux-vpn"),
             "hotspot": side_available("winlux-hotspot")}
@@ -358,7 +410,7 @@ def virtual_machine():
 
 
 def battery_level():
-    for capacity in sorted((SYS_ROOT / "sys/class/power_supply").glob("BAT*/capacity")):
+    for capacity in system_batteries(SYS_ROOT / "sys/class/power_supply"):
         try:
             level = max(0, min(100, int(capacity.read_text().strip())))
             status = (capacity.parent / "status").read_text().strip()
@@ -398,11 +450,18 @@ def quick_state(hardware, modes_module=None):
     state = {"airplane": AIRPLANE.exists()}
     if hardware["wifi"] and shutil.which("nmcli"):
         state["wifi_on"] = (_run(["nmcli", "-t", "-f", "WIFI", "radio"]) or "").strip() == "enabled"
-        for line in (_run(["nmcli", "-t", "-f", "TYPE,NAME", "connection", "show", "--active"]) or "").splitlines():
-            kind, _, name = line.partition(":")
-            if kind == "802-11-wireless" and name:
-                state["wifi_name"] = name.replace("\\:", ":")
-                break
+        for line in (_run(["nmcli", "-t", "-f", "TYPE,UUID,NAME", "connection", "show", "--active"]) or "").splitlines():
+            kind, _, rest = line.partition(":")
+            ident, _, name = rest.partition(":")
+            if kind != "802-11-wireless" or not name:
+                continue
+            # Le point d'accès partagé par une carte (mode « ap ») n'est pas le
+            # réseau auquel le PC est connecté (#3489).
+            if ident == HOTSPOT_UUID or \
+                    (_run(["nmcli", "-g", "802-11-wireless.mode", "connection", "show", "uuid", ident]) or "").strip() == "ap":
+                continue
+            state["wifi_name"] = name.replace("\\:", ":")
+            break
     route = _run(["ip", "-4", "route", "show", "default"]) or ""
     state["online"] = bool(route.strip())
     if hardware.get("vpn") or hardware.get("hotspot"):
@@ -509,7 +568,9 @@ POPUP_CSS = Template("""
   #winlux-popup .card { background: $card; border: 1px solid $border; border-radius: 6px; }
   #winlux-popup switch { background: $trough; border: 1px solid $border; }
   #winlux-popup switch:checked { background: $accent; }
-  #winlux-popup switch slider { background: $fg; border: none; }
+  /* Curseur blanc comme dans Paramètres : sombre, il faisait croire l'interrupteur allumé (#836). */
+  #winlux-popup switch slider { background: #ffffff; border: 1px solid $border; }
+  #winlux-popup switch image { color: transparent; }
   #winlux-popup switch:checked slider { background: $on_accent; }
   #winlux-popup button.day { padding: 0; min-width: 40px; min-height: 40px; border-radius: 50%;
                              background: transparent; border: 1px solid transparent; }
@@ -590,6 +651,12 @@ class Popup(Gtk.Application):
 
     def do_activate(self):
         if self.window and self.window.get_visible():self.hide();return
+        # Langue changée depuis le lancement (Paramètres > Heure et langue) :
+        # le panneau resté en mémoire gardait l'ancienne ; il se relance.
+        # Après la réponse à l'activation, sinon le lanceur restait seul.
+        if _interface_lang()!=_LANG:
+            GLib.idle_add(os.execv,sys.executable,[sys.executable,os.path.abspath(sys.argv[0])]+sys.argv[1:])
+            return
         if not self.window:self.build()
         self.on_open()
         self.window.show_all()
@@ -603,12 +670,14 @@ class Popup(Gtk.Application):
         GLib.idle_add(self.activate_seat)
 
     def place(self,*_):
-        """Coin de l'écran côté barre : en bas à droite, en haut si la barre y est."""
+        """Coin de l'écran côté barre : en bas à droite, en haut si la barre y est,
+        en bas à gauche avec une barre verticale à gauche (#110)."""
         if not self.anchor or not self.window.get_visible():return
         area,screen=self.anchor
         width,height=self.window.get_size()
         top=area.y>screen.y  # la zone utile commence sous une barre placée en haut
-        x=area.x+area.width-width-12
+        left=area.x>screen.x  # barre verticale à gauche (#110) : près de l'heure, en bas à gauche
+        x=area.x+12 if left else area.x+area.width-width-12
         y=area.y+12 if top else area.y+area.height-height-12
         if self.window.get_position()!=(x,y):self.window.move(x,y)
 
@@ -910,7 +979,7 @@ class Popup(Gtk.Application):
         subprocess.Popen(["/usr/bin/winlux-power","ask",action],start_new_session=True)
 
     def refresh_power(self):
-        batteries=sorted(Path("/sys/class/power_supply").glob("BAT*/capacity"))
+        batteries=system_batteries("/sys/class/power_supply")
         if batteries:
             try:
                 level=int(batteries[0].read_text())

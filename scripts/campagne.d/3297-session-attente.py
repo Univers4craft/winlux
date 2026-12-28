@@ -1,4 +1,4 @@
-# Session au repos (#3297) : la garde de xfdesktop attend par wait et SIGCHLD,
+# Session au repos (#3297) : la garde du bureau attend par wait et SIGCHLD,
 # un seul sleep toutes les 10 s au lieu d'un par seconde.
 _r = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test-session-attente.py")],
                     capture_output=True, text=True, timeout=300)

@@ -103,7 +103,7 @@ class EditTests(unittest.TestCase):
         fmt = argvs(plan.format_steps(skip=(root,)))
         self.assertIn("mkfs.fat -F32 -n ESP /dev/nvme0n1p2", fmt)
         self.assertIn("mkswap /dev/nvme0n1p3", fmt)
-        self.assertIn("mkfs.ext4 -F -L homeperso /dev/nvme0n1p5", fmt)
+        self.assertIn("mkfs.ext4 -F -E nodiscard -L homeperso /dev/nvme0n1p5", fmt)
         self.assertFalse(any("p4" in c for c in fmt))
         ops = plan.describe()
         self.assertTrue(ops[0][0])

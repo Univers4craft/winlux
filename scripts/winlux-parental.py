@@ -82,6 +82,7 @@ RESOLV = Path(ROOT + "/etc/resolv.conf")
 NFT = os.environ.get("WINLUX_PARENTAL_NFT", "nft")
 RELAY_SOCKET = os.environ.get("WINLUX_ROOT_SOCKET", "/run/winlux-root.sock")
 SELF = os.path.abspath(__file__)
+LOADER = "/usr/lib/winlux/winlux-python"
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 ADMIN_GROUPS = ("sudo", "wheel", "admin")
@@ -107,11 +108,11 @@ LOCAL_IPV4 = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "1
 LOCAL_IPV6 = ("::1", "fe80::/10", "fc00::/7", "ff00::/8")
 
 # Programmes du bureau lui-même : jamais bloqués, jamais comptés comme application.
-PROTECTED = {"xorg", "openbox", "picom", "xfce4-panel", "xfdesktop", "xfconfd", "xfsettingsd", "dbus-daemon",
+PROTECTED = {"xorg", "openbox", "picom", "winlux-taskbar", "winlux-desktop-shell", "winlux-desktop-", "xsettingsd", "dbus-daemon",
              "dbus-run-session", "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio", "python3", "python",
              "sh", "bash", "dash", "busybox", "env", "setpriv", "prlimit", "xscreensaver", "at-spi-bus-launcher",
              "at-spi2-registryd", "gvfsd", "polkit-agent-helper-1", "xdg-desktop-portal", "ibus-daemon",
-             "notify-send", "thunar"}
+             "notify-send"}
 # Applications PE du bureau Winlux (Explorateur, Boutique, Gestionnaire des
 # tâches, Bloc-notes PE…) : toutes tournent comme ce seul programme, lancé par
 # winlux-shell-app. Le bloquer fermait le bureau entier du compte (#2293).
@@ -787,6 +788,114 @@ def app_file(pid, exe, cmdline):
     return None
 
 
+# Dossiers des programmes du système (paquets) : un programme qui tourne
+# depuis ailleurs (dossier personnel, /tmp, clé USB) est une copie (#1375).
+SYSTEM_DIRS = ("/usr/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/opt/")
+
+
+def system_path(path):
+    return any(path.startswith(ROOT + d) for d in SYSTEM_DIRS)
+
+
+def runtime_id():
+    try:
+        st = os.stat(ROOT + "/usr/bin/winlux")
+        return os.major(st.st_dev), os.minor(st.st_dev), st.st_ino
+    except OSError:
+        return None
+
+
+def foreign_code(pid, exe):
+    """Vrai si ce processus peut faire tourner le runtime sous un autre nom :
+    programme hors des dossiers du système, chargeur ld-linux appelé à la
+    main, ou runtime projeté en mémoire alors que le programme n'est pas
+    winlux (#1375)."""
+    base = os.path.basename(exe or "")
+    if base.endswith(" (deleted)"):
+        return True
+    if base.startswith(("ld-linux", "ld.so", "ld-")):
+        return True
+    if exe and not system_path(exe):
+        return True
+    # Autre espace de montage ou d'utilisateurs (unshare) : ses chemins ne
+    # disent rien, un dossier personnel peut y être monté sur /usr/bin.
+    for kind in ("mnt", "user"):
+        try:
+            if os.readlink(f"/proc/{pid}/ns/{kind}") != os.readlink(f"/proc/self/ns/{kind}"):
+                return True
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+        except OSError:
+            return True
+    runtime = runtime_id()
+    try:
+        with open(f"/proc/{pid}/maps", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                fields = line.split(None, 5)
+                if len(fields) < 6 or not fields[5].startswith("/"):
+                    continue
+                path = fields[5].rstrip("\n")
+                if "x" in fields[1] and not system_path(path):
+                    return True
+                major, _, minor = fields[3].partition(":")
+                if runtime and fields[4].isdigit() and (int(major, 16), int(minor or "0", 16), int(fields[4])) == runtime:
+                    return True
+    except (FileNotFoundError, ProcessLookupError):
+        return False    # processus déjà parti
+    except (OSError, ValueError):
+        return True     # illisible : dans le doute, les arguments sont examinés
+    return False
+
+
+def argument_path(pid, arg, env_of=None):
+    """Fichier Linux désigné par un argument : chemin absolu, relatif au
+    dossier du processus, Z:\\… (racine Linux vue par Windows) ou C:\\…
+    (dossier personnel du processus). Vu depuis la racine du processus
+    (/proc/<pid>/root), qui peut être dans un autre espace de montage."""
+    if not arg or "\0" in arg:
+        return None
+    root = f"/proc/{pid}/root" if os.path.isdir(f"/proc/{pid}/root") else ""
+    try:
+        cwd = os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        cwd = None
+    # Le nom tel quel d'abord : un nom Linux peut contenir « \ » ou « C: ».
+    literal = arg if arg.startswith("/") else (os.path.join(cwd, arg) if cwd else None)
+    if literal and os.path.lexists(root + literal):
+        return root + literal
+    drive = re.match(r"^([A-Za-z]):[\\/]", arg)
+    if drive and drive.group(1).lower() == "z":
+        arg = "/" + re.sub(r"[\\/]+", "/", arg[3:])
+    elif drive:
+        # C:\ est le dossier personnel (WINLUX_DRIVE_C, sinon WINLUX_HOME,
+        # sinon HOME) ; les autres lettres suivent WINLUX_DRIVE_<lettre>.
+        env = env_of() if env_of else proc_env(pid)
+        letter = drive.group(1).upper()
+        base = env.get("WINLUX_DRIVE_" + letter)
+        if letter == "C":
+            base = base or env.get("WINLUX_HOME") or env.get("HOME")
+        if not base:
+            return None
+        arg = base.rstrip("/") + "/" + re.sub(r"[\\/]+", "/", arg[3:])
+    elif "\\" in arg:
+        return None
+    if not arg.startswith("/"):
+        if not cwd:
+            return None
+        arg = os.path.join(cwd, arg)
+    return root + arg
+
+
+def raw_cmdline(pid):
+    """Arguments exacts (octets gardés par os.fsdecode), ou None."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return None
+    return [os.fsdecode(part) for part in raw.removesuffix(b"\0").split(b"\0")] if raw else []
+
+
 def file_sample(path):
     """(clé du fichier, début, fin) d'un fichier ordinaire, sinon None."""
     # Chemin donné par le compte surveillé, ouvert en root : O_PATH d'abord, qui
@@ -864,7 +973,9 @@ def proc_info(pid):
         exe = ""
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as handle:
-            cmdline = [part.decode("utf-8", "replace") for part in handle.read().split(b"\0") if part]
+            raw = handle.read()
+            # Arguments vides gardés (#1375) : seul le NUL final est retiré.
+            cmdline = [part.decode("utf-8", "replace") for part in raw.removesuffix(b"\0").split(b"\0")] if raw else []
     except OSError:
         cmdline = []
     return exe, cmdline
@@ -1570,7 +1681,11 @@ class Daemon:
             exe, cmdline = proc_info(pid)
             ident = app_of(exe, cmdline)
             user, blocked = by_uid[uid]
-            match = self.identify(user, pid, exe, cmdline, ident, blocked)
+            try:
+                match = self.identify(user, pid, exe, cmdline, ident, blocked)
+            except Exception as error:      # un processus étrange n'arrête pas les autres
+                self.log(f"{user} : processus {pid} non identifié ({error})")
+                match = None
             if match:
                 try:
                     os.kill(pid, signal.SIGKILL)
@@ -1631,12 +1746,14 @@ class Daemon:
             real_key, head, tail = got
             if len(self.samples) > 4096:
                 self.samples.clear()
-            self.samples[key] = (fingerprint(real_key, head, tail), pe_original_name(head) or pe_original_name(tail))
+            self.samples[key] = (fingerprint(real_key, head, tail), pe_original_name(head) or pe_original_name(tail),
+                                 head[:2] == b"MZ")
         return self.samples[key]
 
     def identify(self, user, pid, exe, cmdline, ident, blocked):
         """Application bloquée que ce processus fait tourner, même renommée (#815)."""
-        if ident and protected(ident) and ident.startswith("exe:") and shell_process(pid, exe, cmdline):
+        if ident and protected(ident) and ident.startswith("exe:") and shell_process(pid, exe, cmdline) \
+                and not self.program_argument(user, pid, cmdline, blocked, skip=SHELL_EXE_PATH):
             # Le vrai bureau Winlux n'est jamais fermé, même si une copie
             # bloquée (renommée) partage son empreinte (#2293).
             return None
@@ -1646,19 +1763,87 @@ class Daemon:
         if fresh:
             path = app_file(pid, exe, cmdline) if ident else None
             got = self.sample(path) if path else None
-            cached = (cache_key,) + (got or (None, None))
+            runtime = bool(ident) and (ident.startswith("exe:") or os.path.basename(exe or "").startswith("winlux")
+                                       or foreign_code(pid, exe))
+            if runtime and not ident.startswith("exe:") and got and self.is_runtime_file(exe, got[0]):
+                # Le fichier du processus est le runtime (ou une copie) ou le
+                # chargeur : son empreinte ne dit rien du programme et n'est
+                # jamais retenue comme celle d'une application bloquée (#1375).
+                got = None
+            cached = (cache_key,) + (got[:2] if got else (None, None)) + (runtime, time.monotonic())
             self.seen[pid] = cached
-        _key, mark, original = cached
-        found = ident if ident in blocked else None
+        _key, mark, original, runtime, checked = cached
+        if ident and not runtime and time.monotonic() - checked > 5:
+            # Un « non » est revu de temps en temps (#1375).
+            runtime = foreign_code(pid, exe)
+            self.seen[pid] = cached[:3] + (runtime, time.monotonic())
+        # Recalculé à chaque passage (jamais de « non » gardé en cache) : un
+        # argument illisible au premier coup est revu ensuite (#1375).
+        alias = self.program_argument(user, pid, cmdline, blocked) if runtime and ident else None
+        found = alias or (ident if ident in blocked else None)
         if mark:
             if found is None:
                 found = next((known for known in self.prints_of(user).get(mark, []) if known in blocked), None)
             if found is None and original and ident and ident.startswith("exe:") and "exe:" + original in blocked:
                 found = "exe:" + original
             if fresh and ident and not protected(ident):
-                self.remember(user, mark, found or ident)
+                # Trouvé par un autre argument : l'empreinte de ce fichier-ci
+                # n'est pas celle du programme bloqué (#1375).
+                if not alias:
+                    self.remember(user, mark, found or ident)
                 self.remember(user, mark, ident)
         return found
+
+    def is_runtime_file(self, exe, mark):
+        """Le runtime Winlux (ou une copie identique) ou le chargeur ld-linux."""
+        if os.path.basename(exe or "").startswith(("ld-linux", "ld.so", "ld-")):
+            return True
+        got = self.sample(ROOT + "/usr/bin/winlux")
+        return bool(got) and got[0] == mark
+
+    def program_argument(self, user, pid, cmdline, blocked, skip=None):
+        """Programme Windows bloqué passé en argument d'un processus qui fait
+        tourner le runtime sous un autre nom (#1375) : copie de winlux, ou
+        winlux lancé par le chargeur ld-linux. Reconnu par son nom, son
+        empreinte ou son nom d'origine, comme un .exe lancé normalement."""
+        # Tous les arguments, argv[0] compris : un argv[0] vide décale la liste.
+        # Octets exacts (un nom qui n'est pas de l'UTF-8 reste ouvrable) ;
+        # fichiers lus pour les 256 premiers arguments seulement : le runtime
+        # lit son programme parmi les premiers.
+        exact = raw_cmdline(pid)
+        env = {}
+
+        def env_of():
+            if "v" not in env:
+                env["v"] = proc_env(pid)
+            return env["v"]
+        args = exact if exact else cmdline
+        # Le nom d'abord, sur tous les arguments, même si le fichier est
+        # illisible ou déjà remplacé.
+        for arg in args:
+            leaf = re.split(r"[\\/]", arg)[-1].lower()
+            if leaf and "exe:" + leaf in blocked:
+                return "exe:" + leaf
+        for arg in args[:256]:
+            path = argument_path(pid, arg, env_of)
+            try:
+                if skip and path and os.path.samefile(path, skip):
+                    continue
+            except (OSError, ValueError):
+                pass
+            got = self.sample(path) if path else None
+            if not got or not got[2]:
+                continue
+            mark, original = got[0], got[1]
+            name = "exe:" + os.path.basename(path).lower()
+            if name in blocked:
+                return name
+            known = next((k for k in self.prints_of(user).get(mark, []) if k in blocked), None)
+            if known:
+                return known
+            if original and "exe:" + original in blocked:
+                return "exe:" + original
+        return None
 
     def learn_installed(self, user, cfg):
         """Empreinte des applications Linux bloquées, telles qu'installées : une
@@ -1920,7 +2105,9 @@ def lean_supervise():
     """La supervision tourne à vie : elle n'a besoin que de supervise(). Ce
     processus a compilé tout le contrôle parental (≈ 24 Mo) ; il se remplace,
     même pid, par un interpréteur qui ne charge que supervise() (Gain #3316)."""
-    command = [sys.executable, "-B", SELF, "daemon"]
+    # Le service aussi depuis son bytecode en cache (#3107), comme les démons de la session.
+    loader = [LOADER] if os.access(LOADER, os.X_OK) else []
+    command = [sys.executable, "-B", *loader, SELF, "daemon"]
     try:
         import inspect
         source = "\n".join([
@@ -2332,6 +2519,7 @@ class ParentalPanel:
     def __init__(self, host):
         import gi
         gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
         from gi.repository import GLib, Gtk
         self.Gtk, self.GLib, self.host = Gtk, GLib, host
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -2444,6 +2632,7 @@ class ParentalPanel:
         label.get_style_context().add_class("section")
         self.box.pack_start(label, False, False, 0)
         standard = [account for account in answer.get("accounts", []) if not account["admin"]]
+        self.titles = {}
         if not standard:
             box = self.card()
             self.line(box, _t("Aucun compte standard sur ce PC. Créez d’abord un compte pour l’enfant dans Comptes."),
@@ -2452,6 +2641,7 @@ class ParentalPanel:
             box = self.card()
             name = account["name"]
             title = f"{account['fullname']} ({name})" if account["fullname"] and account["fullname"] != name else name
+            self.titles[name] = title
             today = account.get("today") or {}
             if account["enabled"]:
                 used = duration(today.get("used", 0))
@@ -2491,6 +2681,12 @@ class ParentalPanel:
         back = self.button(_t("‹ Tous les comptes"), self.load_accounts, "parental-back")
         back.set_halign(Gtk.Align.START)
         self.box.pack_start(back, False, False, 0)
+        # Le compte réglé, en tête de page : sans lui, rien ne disait à qui
+        # s'appliquaient les limites quand plusieurs enfants sont surveillés (#890).
+        heading = self.Gtk.Label(label=getattr(self, "titles", {}).get(self.user, self.user), xalign=0)
+        heading.get_style_context().add_class("section")
+        heading.set_name("parental-account")
+        self.box.pack_start(heading, False, False, 0)
         self.message = self.text("", "error", name="parental-message")
         self.message.set_no_show_all(True)
         self.time_section(report.get("today") or {})

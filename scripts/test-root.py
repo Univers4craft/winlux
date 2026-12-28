@@ -34,6 +34,18 @@ check(control(["volume-up"]) is None, "le son reste dans la session")
 check(control(["keyboard-fr;reboot"]) is None, "action composée refusée")
 check(control(["tz-Europe/Paris\nx"]) is None, "retour à la ligne refusé")
 check(control(["anything"]) is None, "action inconnue refusée")
+# Contrôle de compte d'utilisateur : ce qui est annoncé (#790).
+subject = lib["elevation_subject"]
+saved_app = os.environ.pop("WINLUX_ROOT_APP", None)
+check(subject("control", ["theme-dark"]) == ["--app", "Paramètres Winlux"], "Paramètres pour winlux-control")
+check(subject("exec", ["winlux-wifi", "connect", "x"]) == ["--app", "Paramètres Winlux"], "outil winlux-* = Paramètres")
+check(subject("exec", ["apt-get", "install", "-y", "--", "/tmp/a b.deb"])
+      == ["--command", "apt-get install -y -- '/tmp/a b.deb'"], "commande tapée montrée telle quelle")
+os.environ["WINLUX_ROOT_APP"] = "Store Winlux"
+check(subject("exec", ["apt-get", "install", "gimp"]) == ["--app", "Store Winlux"], "outil Winlux nommé")
+os.environ.pop("WINLUX_ROOT_APP")
+if saved_app is not None:
+    os.environ["WINLUX_ROOT_APP"] = saved_app
 check(control(["transfer-import-file", "/etc/shadow"]) is None, "transfert : action locale, jamais en root")
 journal_sh = (TOOL.parent / "winlux-journal.sh").read_text(encoding="utf-8")
 control_sh = (TOOL.parent / "winlux-control.sh").read_text(encoding="utf-8")
@@ -153,7 +165,40 @@ try:
         answer = _json.loads(sock.makefile().readline())
     check(answer.get("ok") is False and log.read_text().splitlines()[-1].endswith("session-switch bob"),
           f"bascule ratée signalée comme ratée : {answer}")
+    # Son propre mot de passe (#763) : un compte standard le change avec
+    # l'actuel, sans administrateur ; un mauvais mot de passe actuel n'exécute rien.
+    def own_password(current, new):
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.connect(str(work / "root.sock"))
+            sock.sendall((_json.dumps({"op": "own-password", "current": current, "password": new}) + "\n").encode())
+            return _json.loads(sock.makefile().readline())
+    before = len(log.read_text().splitlines())
+    answer = own_password("faux", "nouveau")
+    check(answer == {"ok": False, "error": "wrong-password"} and len(log.read_text().splitlines()) == before,
+          f"mot de passe actuel faux : rien n'est changé ({answer})")
+    check(own_password("bob", "a\nb") == {"ok": False}, "retour à la ligne refusé dans le nouveau mot de passe")
+    answer = own_password("bob", "nouveau")
+    check(log.read_text().splitlines()[-1].endswith("account-password bob"),
+          f"compte standard : son mot de passe changé sans administrateur ({answer})")
+    # Par l'action générique, même pendant le délai de grâce : refusé.
+    check(lib["effective_level"]("control", ["account-password", "bob"], 1002, "bob") is None,
+          "account-password sur son propre compte refusé (passe par own-password)")
+    check(lib["effective_level"]("control", ["account-password", "alice"], 1002, "bob") == "admin",
+          "mot de passe d'un autre compte : administrateur")
     check(not (work / "run/winlux/lock/release-1").exists(), "bascule ratée : aucun verrou libéré")
+    # Depuis l'écran verrouillé d'un autre compte (#343) : aucun secret,
+    # bascule vers la session verrouillée de bob, aucun verrou libéré.
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.connect(str(work / "root.sock"))
+        sock.sendall(b'{"op": "switch", "user": "bob", "locked": true}\n')
+        answer = _json.loads(sock.makefile().readline())
+    check(log.read_text().splitlines()[-1].endswith("session-switch-locked bob"),
+          f"bascule verrouillée demandée à winlux-sessions : {log.read_text().splitlines()[-1]}")
+    check(not (work / "run/winlux/lock/release-1").exists(), "bascule verrouillée : aucun verrou libéré")
+    # register/unregister réservés à l'init : un compte ne se déclare pas
+    # au premier plan sur l'écran d'un autre (le siège le suivrait).
+    check(control(["session-register", "bob"]) is None and control(["session-unregister", "alice"]) is None,
+          "session-register et session-unregister refusés au relais")
     # Bascule réussie vers une session ouverte (#762) : son verrou est libéré
     # au nom du compte vérifié, sur son écran.
     os.environ["WINLUX_ROOT_PREFIX"] = str(work)

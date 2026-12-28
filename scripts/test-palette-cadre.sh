@@ -12,7 +12,7 @@ test -x "$runtime" || { echo "runtime absent : $runtime" >&2; exit 1; }
 test -f "$exe" || { echo "PE absent : $exe" >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'kill "$wm" 2>/dev/null || true; rm -rf "$tmp"' EXIT
-openbox >/dev/null 2>&1 &
+openbox --sm-disable >/dev/null 2>&1 &
 wm=$!
 sleep 1
 NO_AT_BRIDGE=1 timeout 60 "$runtime" "$exe" >"$tmp/out" 2>"$tmp/err" &

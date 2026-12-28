@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as folder:
     fake = root / "personalize.sh"
     fake.write_text(f'#!/bin/sh\necho "$1 $2" >> "{log}"\n')
     fake.chmod(0o755)
-    env = dict(os.environ, XDG_CONFIG_HOME=str(root / "config"), WINLUX_ZONEINFO=str(zones), TZ="Europe/Paris",
+    env = dict(os.environ, XDG_CONFIG_HOME=str(root / "config"), XDG_RUNTIME_DIR=str(root), WINLUX_ZONEINFO=str(zones), TZ="Europe/Paris",
                WINLUX_WALLPAPERS=str(root / "share"), WINLUX_PERSONALIZE=str(fake), WINLUX_AMBIANCE_FAKE=str(root / "gamma"))
 
     def tool(*args, now="2026-11-02T12:00", check=True):
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert status["theme_auto"] == "on" and status["wallpaper"] == "fixed"
     module = runpy.run_path(str(AMBIANCE), run_name="ambiance_test")
     os.environ.update(WINLUX_ZONEINFO=str(zones), TZ="Europe/Paris", WINLUX_WALLPAPERS=str(root / "share"),
-                      WINLUX_PERSONALIZE=str(fake), XDG_CONFIG_HOME=str(root / "config"))
+                      WINLUX_PERSONALIZE=str(fake), XDG_CONFIG_HOME=str(root / "config"), XDG_RUNTIME_DIR=str(root))
     import time
     time.tzset()
     import datetime as dt
@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert module["daynight_due"](day, dt.datetime(2026, 11, 2, 21, 0)).endswith("winlux-prisme-nuit.png")
     # Diaporama : images seulement, dans l'ordre, à l'intervalle choisi, en boucle.
     assert [Path(p).name for p in module["slideshow_images"](photos)] == ["a.png", "b.jpg", "c.JPEG"]
-    show = dict(module["DEFAULTS"], WALLPAPER="slideshow", SLIDE_FOLDER=str(photos), SLIDE_MINUTES="10")
+    show = dict(module["DEFAULTS"], WALLPAPER="slideshow", SLIDE_FOLDER=str(photos), SLIDE_SECONDS="600")
     picks = [module["slideshow_due"](show, t) for t in (1000, 1300, 1600, 2200, 2800)]
     assert [Path(p).name if p else None for p in picks] == ["a.png", None, "b.jpg", "c.JPEG", "a.png"], picks
     show.update(SLIDE_SHUFFLE="on", SLIDE_INDEX="0")
@@ -142,7 +142,7 @@ with tempfile.TemporaryDirectory() as directory:
     (home / ".config/gtk-3.0/settings.ini").write_text("[Settings]\ngtk-theme-name=Adwaita\ngtk-application-prefer-dark-theme=1\n")
     (home / ".config/gtk-3.0/gtk.css").write_text(".tasklist {padding: 0;}\n/* Winlux appearance */\nwindow {color: red;}\n/* End Winlux appearance */\n")
     calls = root / "calls.log"
-    for tool in ("xfconf-query", "winlux-control", "openbox"):
+    for tool in ("xfconf-query", "winlux-xsettings", "winlux-control", "openbox"):
         (tools / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "{calls}"\n')
         (tools / tool).chmod(0o755)
     (root / "icons/Winlux-Sombre").mkdir(parents=True)
@@ -156,7 +156,7 @@ with tempfile.TemporaryDirectory() as directory:
     light = apply("theme", "light")
     log = calls.read_text()
     assert light.startswith("Winlux-light-"), light
-    assert f"-p /Net/ThemeName -s {light}" in log, log
+    assert f"winlux-xsettings set /Net/ThemeName string {light}" in log, log
     assert "winlux-control theme-light" in log, log
     ini = (home / ".config/gtk-3.0/settings.ini").read_text()
     assert "gtk-application-prefer-dark-theme = 0" in ini, ini
@@ -170,13 +170,13 @@ with tempfile.TemporaryDirectory() as directory:
     assert dark.startswith("Winlux-dark-") and "winlux-control theme-dark" in calls.read_text()
     assert "gtk-contained-dark.css" in (home / ".local/share/themes" / dark / "gtk-3.0/gtk.css").read_text()
     # Icônes Prisme (#616) : Winlux en clair, Winlux-Sombre en sombre.
-    icon_calls = [line for line in calls.read_text().splitlines() if "-p /Net/IconThemeName" in line and " -s " in line]
-    assert [line.rsplit(" -s ", 1)[1] for line in icon_calls] == ["Winlux", "Winlux", "Winlux-Sombre"], icon_calls
+    icon_calls = [line for line in calls.read_text().splitlines() if line.startswith("winlux-xsettings set /Net/IconThemeName ")]
+    assert [line.rsplit(" ", 1)[1] for line in icon_calls] == ["Winlux", "Winlux", "Winlux-Sombre"], icon_calls
     # Un thème d'icônes choisi par l'utilisateur n'est jamais remplacé.
-    (tools / "xfconf-query").write_text(f'#!/bin/sh\necho "xfconf-query $*" >> "{calls}"\necho Papirus\n')
+    (tools / "winlux-xsettings").write_text(f'#!/bin/sh\necho "winlux-xsettings $*" >> "{calls}"\necho Papirus\n')
     calls.write_text("")
     apply("theme", "light")
-    assert "IconThemeName -s" not in calls.read_text(), calls.read_text()
+    assert "set /Net/IconThemeName" not in calls.read_text(), calls.read_text()
 
 for key, row in personalize["_TR"].items():
     assert len(row) == 3 and all(row), key
