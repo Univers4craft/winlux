@@ -29,7 +29,6 @@ mod loader;
 pub mod log;
 mod managed;
 mod mounts;
-mod volumeinfo;
 mod msi;
 mod netdrive;
 mod netports;
@@ -54,6 +53,7 @@ mod setup;
 mod tasks;
 mod thunks;
 mod uac;
+mod volumeinfo;
 mod volumes;
 mod wow32;
 
