@@ -1568,26 +1568,8 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
     }
 }
 
-/// NtAdjustPrivilegesToken : comme AdjustTokenPrivileges, tous les
-/// privilèges demandés sont accordés (STATUS_SUCCESS) (#1059, Rufus).
-pub unsafe extern "win64" fn NtAdjustPrivilegesToken(
-    _token: usize,
-    _disable_all: u8,
-    _new: usize,
-    _len: u32,
-    _prev: usize,
-    ret: *mut u32,
-) -> i32 {
-    if !ret.is_null() {
-        *ret = 0;
-    }
-    0
-}
-
 pub fn ntdll_exports() -> crate::dlls::Exports {
     crate::exports! {
-        "NtAdjustPrivilegesToken" => fn NtAdjustPrivilegesToken,
-        "ZwAdjustPrivilegesToken" => fn NtAdjustPrivilegesToken,
         "RtlWaitOnAddress" => fn RtlWaitOnAddress,
         "RtlWakeAddressSingle" => fn WakeByAddressSingle,
         "RtlWakeAddressAll" => fn WakeByAddressAll,
@@ -1602,7 +1584,6 @@ pub fn ntdll_exports() -> crate::dlls::Exports {
         "RtlExitUserProcess" => fn crate::dlls::kernel32::exit_process,
         "RtlCaptureStackBackTrace" => fn RtlCaptureStackBackTrace,
         "NtQuerySecurityObject" => fn nt_not_supported,
-        "NtSetSecurityObject" => fn nt_not_supported,
         "NtOpenDirectoryObject" => fn crate::dlls::object_directory::nt_open_directory_object,
         "NtCreateNamedPipeFile" => fn nt_not_supported,
     }
