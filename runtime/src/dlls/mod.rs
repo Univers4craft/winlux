@@ -2331,6 +2331,9 @@ pub const KERNELBASE_FROM_ADVAPI32: &[&str] = &[
 /// (VLC appelait un pointeur resté nul, #495).
 pub const KERNELBASE_ONLY: &[&str] = &[
     "WaitOnAddress",
+    // memoryapi.h : DLL Kernelbase.dll et api-ms-win-core-memory-l1-1-6
+    // (page Learn de VirtualAlloc2), pas kernel32.dll.
+    "VirtualAlloc2",
     // Absentes de kernel32.dll, servies par KernelBase et les API-sets
     // (api-ms-win-core-handle, -realtime) : Qt WebEngine (#1510).
     "CompareObjectHandles",
