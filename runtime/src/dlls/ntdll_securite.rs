@@ -617,6 +617,7 @@ pub unsafe extern "win64" fn rtl_absolute_to_self_relative_sd(
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "NtAdjustPrivilegesToken" => fn nt_adjust_privileges_token,
+        "ZwAdjustPrivilegesToken" => fn nt_adjust_privileges_token,
         "NtSetInformationToken" => fn nt_set_information_token,
         "NtSetSecurityObject" => fn nt_set_security_object,
         "RtlCreateAcl" => fn rtl_create_acl,
