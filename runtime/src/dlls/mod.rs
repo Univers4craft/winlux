@@ -185,6 +185,7 @@ pub mod lot_f_divers;
 pub mod lot_f_mfplat;
 pub mod lot_f_propsys;
 pub mod lot_f_winmm;
+pub mod memoire_etendue;
 pub mod menus;
 pub mod mfcapture;
 pub mod mfplat;
@@ -217,6 +218,8 @@ pub mod notifyicon;
 pub mod ntdll;
 pub mod ntdll_atoms;
 pub mod ntdll_file;
+pub mod ntdll_msys;
+pub mod ntdll_securite;
 pub mod object_directory;
 pub mod odbc32;
 pub mod ole32;
@@ -560,6 +563,7 @@ fn builtins() -> &'static Vec<Builtin> {
                     e.extend(oobe::exports());
                     e.extend(security::kernelbase_exports());
                     e.extend(kernel32_releve::exports());
+                    e.extend(memoire_etendue::exports());
                     for (name, addr) in kernel32_legacy::exports() {
                         e.entry(name).or_insert(addr);
                     }
@@ -589,6 +593,8 @@ fn builtins() -> &'static Vec<Builtin> {
                     e.extend(kernel32_node::ntdll_exports());
                     e.extend(ntdll_file::exports());
                     e.extend(ntdll_atoms::exports());
+                    e.extend(ntdll_securite::exports());
+                    e.extend(ntdll_msys::exports());
                     e.extend(ntdll_notification::exports());
                     for (name, addr) in wpf_native::ntdll_exports() {
                         e.entry(name).or_insert(addr);

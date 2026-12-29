@@ -3,7 +3,7 @@ use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::ThreadId;
 
@@ -158,10 +158,102 @@ impl std::ops::DerefMut for AllocsGuard {
 
 fn allocs() -> AllocsGuard {
     let hold = super::thread_ctl::no_park();
-    AllocsGuard {
+    let mut g = AllocsGuard {
         maps: lock(ALLOCS.get_or_init(|| Mutex::new(HashMap::new()))),
         _hold: hold,
+    };
+    apply_host_stack_growth(&mut g.maps);
+    g
+}
+
+/// Pages de pile engagées par le gestionnaire de signal pendant que le code
+/// de Winlux tournait sur la pile d'un programme (`grow_stack_from_host`).
+/// Le gestionnaire ne peut ni prendre le verrou de la table ni allouer : il
+/// note la page ici, et la table est mise à jour au prochain `allocs()`.
+static HOST_GROWN: [AtomicUsize; 128] = [const { AtomicUsize::new(0) }; 128];
+static HOST_GROWN_ANY: AtomicBool = AtomicBool::new(false);
+
+fn apply_host_stack_growth(maps: &mut HashMap<usize, VmRegion>) {
+    const PAGE: usize = 4096;
+    const PAGE_READWRITE: u32 = 0x04;
+    if !HOST_GROWN_ANY.swap(false, Ordering::AcqRel) {
+        return;
     }
+    for slot in &HOST_GROWN {
+        let page = slot.swap(0, Ordering::AcqRel);
+        if page == 0 {
+            continue;
+        }
+        let Some((&base, r)) = maps
+            .iter_mut()
+            .find(|(&b, r)| page >= b && page < b + r.size)
+        else {
+            continue;
+        };
+        let index = (page - base) / PAGE;
+        r.pages.fill(index, 1, PAGE_READWRITE);
+        // La garde descend d'une page, comme pour une faute du programme :
+        // la page réservée est déjà inaccessible, seule la table change.
+        if index > 0 && !r.pages.committed(index - 1) {
+            r.pages.fill(index - 1, 1, PAGE_READWRITE | PAGE_GUARD);
+        }
+    }
+}
+
+/// Page notée par `grow_stack_from_host` et pas encore reportée ?
+fn host_grown(page: usize) -> bool {
+    HOST_GROWN_ANY.load(Ordering::Acquire)
+        && HOST_GROWN.iter().any(|s| s.load(Ordering::Acquire) == page)
+}
+
+/// Faute dans le code de Winlux sur une page inaccessible de la pile
+/// décrite par le TEB (sa garde, ou une page réservée dessous) : le code
+/// d'une API intégrée s'exécute sur la pile du programme, et une pile
+/// préparée par le programme (le runtime msys2 de Git pour Windows) n'a
+/// que quelques pages engagées. Windows agrandirait cette pile ; on engage
+/// la page, TEB.StackLimit suit, et l'instruction est rejouée. Appelée
+/// dans le gestionnaire de signal : seulement mprotect et des atomiques.
+/// Faux si la faute n'est pas dans cette pile, ou trop près de son bas
+/// (vrai débordement, laissé au rapport de plantage).
+pub(crate) unsafe fn grow_stack_from_host(teb: usize, addr: usize, rsp: usize) -> bool {
+    const PAGE: usize = 4096;
+    if teb == 0 {
+        return false;
+    }
+    let base = std::ptr::read_unaligned((teb + crate::process::TEB_STACK_BASE) as *const usize);
+    let bottom = std::ptr::read_unaligned((teb + 0x1478) as *const usize);
+    let page = addr & !(PAGE - 1);
+    if bottom == 0
+        || page < bottom + 2 * PAGE
+        || addr >= base
+        || rsp < bottom
+        || rsp >= base
+        || addr >= rsp.saturating_add(PAGE)
+    {
+        return false;
+    }
+    if libc::mprotect(
+        page as *mut c_void,
+        PAGE,
+        libc::PROT_READ | libc::PROT_WRITE,
+    ) != 0
+    {
+        return false;
+    }
+    let limit = (teb + crate::process::TEB_STACK_LIMIT) as *mut usize;
+    if page < std::ptr::read_unaligned(limit) {
+        std::ptr::write_unaligned(limit, page);
+    }
+    for slot in &HOST_GROWN {
+        if slot
+            .compare_exchange(0, page, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            break;
+        }
+    }
+    HOST_GROWN_ANY.store(true, Ordering::Release);
+    true
 }
 static HEAP_ALLOCS: OnceLock<Mutex<HashMap<usize, usize>>> = OnceLock::new();
 pub(crate) struct GlobalMemory {
@@ -5772,6 +5864,75 @@ pub(crate) fn clear_guard_page(addr: usize) -> bool {
     true
 }
 
+/// Suite d'une faute de page de garde dans la pile décrite par le TEB.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum StackGuard {
+    /// Hors de la pile : STATUS_GUARD_PAGE_VIOLATION est levée.
+    NotStack,
+    /// Pile agrandie d'une page : l'instruction est rejouée, sans exception.
+    Grown,
+    /// Plus de place pour une nouvelle garde : STATUS_STACK_OVERFLOW.
+    Overflow,
+}
+
+/// Faute sur une page de garde en `addr` (garde déjà retirée par
+/// `clear_guard_page`). Sous Windows, la pile d'un fil est une réservation
+/// dont le bas est TEB.DeallocationStack et le haut TEB.StackBase ; le
+/// système l'agrandit de lui-même quand la page de garde sous la partie
+/// engagée est touchée : la page devient ordinaire, la garde descend
+/// d'une page et TEB.StackLimit suit. Le programme ne voit l'exception que
+/// lorsqu'il n'y a plus de place pour la garde (STATUS_STACK_OVERFLOW).
+/// Le runtime msys2 de Git pour Windows se fabrique une telle pile pour
+/// son fil principal et la sonde sans gestionnaire d'exception.
+pub(crate) unsafe fn grow_stack_on_guard(teb: usize, addr: usize) -> StackGuard {
+    const PAGE: usize = 4096;
+    if teb == 0 {
+        return StackGuard::NotStack;
+    }
+    let base = std::ptr::read_unaligned((teb + crate::process::TEB_STACK_BASE) as *const usize);
+    let bottom = std::ptr::read_unaligned((teb + 0x1478) as *const usize);
+    if bottom == 0 || addr < bottom || addr >= base {
+        return StackGuard::NotStack;
+    }
+    let page = addr & !(PAGE - 1);
+    let limit = (teb + crate::process::TEB_STACK_LIMIT) as *mut usize;
+    if page < std::ptr::read_unaligned(limit) {
+        std::ptr::write_unaligned(limit, page);
+    }
+    let below = page.wrapping_sub(PAGE);
+    // Windows garde toujours une page réservée sous la garde : sans elle,
+    // le débordement est signalé.
+    if page < bottom + 2 * PAGE {
+        return StackGuard::Overflow;
+    }
+    // Page déjà engagée sous la garde (pile préparée par le programme) :
+    // rien à déplacer.
+    let committed = {
+        let maps = allocs();
+        maps.iter()
+            .find(|(&b, r)| below >= b && below < b + r.size)
+            .map(|(&b, r)| r.pages.committed((below - b) / PAGE))
+    };
+    match committed {
+        Some(true) => return StackGuard::Grown,
+        None => return StackGuard::Overflow,
+        Some(false) => {}
+    }
+    const MEM_COMMIT: u32 = 0x1000;
+    const PAGE_READWRITE: u32 = 0x04;
+    if virtual_alloc(
+        below as *mut c_void,
+        PAGE,
+        MEM_COMMIT,
+        PAGE_READWRITE | PAGE_GUARD,
+    )
+    .is_null()
+    {
+        return StackGuard::Overflow;
+    }
+    StackGuard::Grown
+}
+
 /// Variante sans verrou bloquant de `clear_guard_page`, pour savoir dans le
 /// gestionnaire de signal si la faute vise une page de garde.
 pub(crate) fn is_guard_page_try(addr: usize) -> Option<bool> {
@@ -5779,6 +5940,12 @@ pub(crate) fn is_guard_page_try(addr: usize) -> Option<bool> {
     let Some(table) = ALLOCS.get() else {
         return Some(false);
     };
+    // Garde descendue sous une page engagée par `grow_stack_from_host`,
+    // pas encore reportée dans la table.
+    let page = addr & !(PAGE - 1);
+    if host_grown(page + PAGE) && !host_grown(page) {
+        return Some(true);
+    }
     let maps = table.try_lock().ok()?;
     Some(maps.iter().any(|(&b, r)| {
         addr >= b && addr < b + r.size && r.pages.get((addr - b) / PAGE) & PAGE_GUARD != 0
@@ -6274,6 +6441,9 @@ pub(crate) fn object_type_name(h: usize) -> Option<&'static str> {
     if crate::dlls::object_directory::is_directory(h) {
         return Some("Directory");
     }
+    if crate::dlls::object_directory::is_symbolic_link(h) {
+        return Some("SymbolicLink");
+    }
     let Some(sync) = lookup_sync(h) else {
         // Clé du registre ouverte (#2413).
         return crate::registry::key_nt_name(h).map(|_| "Key");
@@ -6291,6 +6461,30 @@ pub(crate) fn object_type_name(h: usize) -> Option<&'static str> {
 pub(crate) fn is_event_handle(h: usize) -> bool {
     matches!(lookup_sync(h), Some(SyncHandle::Event(_)))
 }
+/// NtQueryEvent : (réinitialisation manuelle, signalé), sans consommer.
+pub(crate) fn event_state(h: usize) -> Option<(bool, bool)> {
+    let Some(SyncHandle::Event(e)) = lookup_sync(h) else {
+        return None;
+    };
+    let local = lock(&e.signaled);
+    Some((e.manual_reset, e.is_set(&local)))
+}
+
+/// NtQuerySemaphore : (compteur, maximum).
+pub(crate) fn semaphore_state(h: usize) -> Option<(i32, i32)> {
+    let Some(SyncHandle::Semaphore(s)) = lookup_sync(h) else {
+        return None;
+    };
+    if let Some(w) = s.shared.get() {
+        return Some((
+            w.slot(0).load(Ordering::Acquire) as i32,
+            w.slot(1).load(Ordering::Acquire) as i32,
+        ));
+    }
+    let c = lock(&s.count);
+    Some((c.0, c.1))
+}
+
 pub(crate) fn lookup_sync(h: usize) -> Option<SyncHandle> {
     lock(SYNCS.get_or_init(|| Mutex::new(HashMap::new())))
         .get(&h)
@@ -11292,43 +11486,104 @@ pub extern "win64" fn find_close(handle: usize) -> i32 {
 }
 
 // --- SRW Locks (Slim Reader/Writer) ---
-// Un SRWLOCK Windows est un seul mot dont on ne touche pas le contenu : l'état
-// réel vit dans une table indexée par l'adresse du verrou, partagée avec les
-// RtlAcquireSRWLock* de ntdll. L'attente est bloquante (Mutex + Condvar),
-// pas un spin : un thread qui attend un verrou tenu longtemps ne consomme pas
-// de processeur.
-struct SrwInner {
-    /// Un écrivain détient le verrou.
-    exclusive: bool,
-    /// Fil Linux du dernier écrivain entré (trace des longues attentes).
-    writer_os: u32,
-    /// Nombre de lecteurs qui le détiennent.
-    shared: u32,
-    /// Écrivains en attente : les nouveaux lecteurs patientent pour ne pas
-    /// les affamer.
-    writers_waiting: u32,
-}
-pub(crate) struct SrwLockState {
-    inner: Mutex<SrwInner>,
-    changed: Condvar,
-}
-static SRW_LOCKS: OnceLock<Mutex<HashMap<usize, Arc<SrwLockState>>>> = OnceLock::new();
+// L'état vit dans le mot du verrou lui-même, comme sous Windows : un mot
+// nul est un verrou libre. Un programme qui remet le mot à zéro
+// (SRWLOCK_INIT) ou réutilise la mémoire d'un objet libéré retrouve donc
+// un verrou libre ; avec un état tenu à part et indexé par l'adresse, un
+// verrou resté « pris » dans une mémoire réutilisée bloquait pour toujours
+// (runtime msys2 de Git pour Windows). Seuls les 32 bits de poids faible
+// servent, aussi pour les programmes 32 bits ; l'attente est un futex.
+const SRW_EXCLUSIVE: u32 = 1;
+/// Un fil dort sur le futex : la libération doit le réveiller.
+const SRW_SLEEPERS: u32 = 2;
+/// Un écrivain attend : les nouveaux lecteurs patientent pour ne pas
+/// l'affamer.
+const SRW_WRITER_WAITING: u32 = 4;
+/// Un lecteur de plus (bits 3 et au-delà).
+const SRW_READER: u32 = 8;
 
-pub(crate) fn get_srw(p: usize) -> Arc<SrwLockState> {
-    let mut map = lock(SRW_LOCKS.get_or_init(|| Mutex::new(HashMap::new())));
-    map.entry(p)
-        .or_insert_with(|| {
-            Arc::new(SrwLockState {
-                inner: Mutex::new(SrwInner {
-                    exclusive: false,
-                    writer_os: 0,
-                    shared: 0,
-                    writers_waiting: 0,
-                }),
-                changed: Condvar::new(),
-            })
-        })
-        .clone()
+fn srw_word(p: usize) -> &'static AtomicU32 {
+    unsafe { &*(p as *const AtomicU32) }
+}
+
+/// Attente d'un SRW, pour la trace des longues attentes.
+struct SrwWait {
+    p: usize,
+    mode: &'static str,
+    start: std::time::Instant,
+    told: bool,
+}
+
+impl SrwWait {
+    fn new(p: usize, mode: &'static str) -> Self {
+        SrwWait {
+            p,
+            mode,
+            start: std::time::Instant::now(),
+            told: false,
+        }
+    }
+
+    /// Délai du prochain sommeil : jusqu'au seuil des longues attentes, puis
+    /// sans fin une fois l'attente notée (état du mot à ce moment-là).
+    fn timeout(&mut self, seen: u32) -> Option<std::time::Duration> {
+        use crate::dlls::fil_trace;
+        if self.told || !fil_trace::active() {
+            return None;
+        }
+        let left = fil_trace::LONG_WAIT.saturating_sub(self.start.elapsed());
+        if !left.is_zero() {
+            return Some(left);
+        }
+        self.told = true;
+        fil_trace::note_long_wait(&format!(
+            "SRW 0x{:x} {} ({}, lecteurs {}, écrivain en attente : {})",
+            self.p,
+            self.mode,
+            if seen & SRW_EXCLUSIVE != 0 {
+                "tenu en exclusif"
+            } else {
+                "sans exclusif"
+            },
+            seen / SRW_READER,
+            if seen & SRW_WRITER_WAITING != 0 {
+                "oui"
+            } else {
+                "non"
+            }
+        ));
+        None
+    }
+
+    fn done(&self) {
+        if self.told {
+            crate::dlls::fil_trace::note_long_wait_end(
+                &format!("SRW 0x{:x} {}", self.p, self.mode),
+                self.start.elapsed(),
+            );
+        }
+    }
+}
+
+/// Note qu'on va dormir (avec `flags` en plus), puis dort tant que le mot
+/// vaut ce qu'on y a vu.
+fn srw_sleep(w: &AtomicU32, seen: u32, flags: u32, wait: &mut SrwWait) {
+    let want = seen | SRW_SLEEPERS | flags;
+    if want != seen
+        && w.compare_exchange(seen, want, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+    {
+        return;
+    }
+    let timeout = wait.timeout(want);
+    unsafe { super::msvcp140::futex_wait(w, want, timeout) };
+}
+
+fn srw_wake(w: &AtomicU32, before: u32) {
+    if before & SRW_SLEEPERS != 0 {
+        w.fetch_and(!SRW_SLEEPERS, Ordering::AcqRel);
+        unsafe { super::msvcp140::futex_wake(w, i32::MAX) };
+    }
 }
 
 pub extern "win64" fn initialize_srw_lock(p: usize) {
@@ -11339,89 +11594,101 @@ pub extern "win64" fn initialize_srw_lock(p: usize) {
     }
 }
 pub extern "win64" fn acquire_srw_lock_exclusive(p: usize) {
-    let srw = get_srw(p);
-    let mut s = lock(&srw.inner);
-    s.writers_waiting += 1;
-    let (start, mut told) = (std::time::Instant::now(), false);
-    while s.exclusive || s.shared != 0 {
-        s = wait_noting(&srw.changed, s, start, &mut told, |s| {
-            srw_described(p, "exclusif", s)
-        });
+    if p == 0 {
+        return;
     }
-    s.writers_waiting -= 1;
-    s.exclusive = true;
-    s.writer_os = os_thread_id();
-    if told {
-        crate::dlls::fil_trace::note_long_wait_end(
-            &format!("SRW 0x{p:x} exclusif"),
-            start.elapsed(),
-        );
+    let w = srw_word(p);
+    let mut wait = SrwWait::new(p, "exclusif");
+    loop {
+        let s = w.load(Ordering::Acquire);
+        if s & SRW_EXCLUSIVE == 0 && s < SRW_READER {
+            if w.compare_exchange(
+                s,
+                (s | SRW_EXCLUSIVE) & !SRW_WRITER_WAITING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+            {
+                wait.done();
+                return;
+            }
+            continue;
+        }
+        srw_sleep(w, s, SRW_WRITER_WAITING, &mut wait);
     }
-}
-
-/// État d'un SRW pour la trace des longues attentes.
-fn srw_described(p: usize, mode: &str, s: &SrwInner) -> String {
-    format!(
-        "SRW 0x{p:x} {mode} (tenu {}, lecteurs {}, écrivains en attente {})",
-        if s.exclusive {
-            format!("en exclusif par le fil {}", s.writer_os)
-        } else {
-            "sans exclusif".into()
-        },
-        s.shared,
-        s.writers_waiting
-    )
 }
 pub extern "win64" fn release_srw_lock_exclusive(p: usize) {
-    let srw = get_srw(p);
-    let mut s = lock(&srw.inner);
-    s.exclusive = false;
-    srw.changed.notify_all();
+    if p == 0 {
+        return;
+    }
+    let w = srw_word(p);
+    let before = w.fetch_and(!SRW_EXCLUSIVE, Ordering::AcqRel);
+    srw_wake(w, before);
 }
 pub extern "win64" fn acquire_srw_lock_shared(p: usize) {
-    let srw = get_srw(p);
-    let mut s = lock(&srw.inner);
-    let (start, mut told) = (std::time::Instant::now(), false);
-    while s.exclusive || s.writers_waiting != 0 {
-        s = wait_noting(&srw.changed, s, start, &mut told, |s| {
-            srw_described(p, "partagé", s)
-        });
+    if p == 0 {
+        return;
     }
-    s.shared += 1;
-    if told {
-        crate::dlls::fil_trace::note_long_wait_end(
-            &format!("SRW 0x{p:x} partagé"),
-            start.elapsed(),
-        );
+    let w = srw_word(p);
+    let mut wait = SrwWait::new(p, "partagé");
+    loop {
+        let s = w.load(Ordering::Acquire);
+        if s & (SRW_EXCLUSIVE | SRW_WRITER_WAITING) == 0 {
+            if w.compare_exchange(s, s + SRW_READER, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                wait.done();
+                return;
+            }
+            continue;
+        }
+        srw_sleep(w, s, 0, &mut wait);
     }
 }
 pub extern "win64" fn release_srw_lock_shared(p: usize) {
-    let srw = get_srw(p);
-    let mut s = lock(&srw.inner);
-    s.shared = s.shared.saturating_sub(1);
-    if s.shared == 0 {
-        srw.changed.notify_all();
+    if p == 0 {
+        return;
+    }
+    let w = srw_word(p);
+    let mut s = w.load(Ordering::Acquire);
+    loop {
+        if s < SRW_READER {
+            return; // Pas de lecteur : libération en trop, ignorée.
+        }
+        match w.compare_exchange(s, s - SRW_READER, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => break,
+            Err(now) => s = now,
+        }
+    }
+    if s - SRW_READER < SRW_READER {
+        srw_wake(w, s);
     }
 }
 pub extern "win64" fn try_acquire_srw_lock_exclusive(p: usize) -> u8 {
-    let srw = get_srw(p);
-    let mut s = lock(&srw.inner);
-    if s.exclusive || s.shared != 0 {
-        0
-    } else {
-        s.exclusive = true;
-        1
+    if p == 0 {
+        return 0;
     }
+    let w = srw_word(p);
+    let s = w.load(Ordering::Acquire);
+    (s & SRW_EXCLUSIVE == 0
+        && s < SRW_READER
+        && w.compare_exchange(s, s | SRW_EXCLUSIVE, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()) as u8
 }
 pub extern "win64" fn try_acquire_srw_lock_shared(p: usize) -> u8 {
-    let srw = get_srw(p);
-    let mut s = lock(&srw.inner);
-    if s.exclusive {
-        0
-    } else {
-        s.shared += 1;
-        1
+    if p == 0 {
+        return 0;
     }
+    let w = srw_word(p);
+    let mut s = w.load(Ordering::Acquire);
+    while s & SRW_EXCLUSIVE == 0 {
+        match w.compare_exchange(s, s + SRW_READER, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return 1,
+            Err(now) => s = now,
+        }
+    }
+    0
 }
 
 // --- Condition Variables ---
@@ -16448,6 +16715,51 @@ mod audit_tests {
         }
     }
 
+    /// L'état d'un verrou SRW vit dans son mot : remis à zéro (SRWLOCK_INIT,
+    /// mémoire réutilisée), il est libre, même s'il était pris ; un verrou
+    /// pris en lecture accepte d'autres lecteurs mais pas d'écrivain.
+    #[test]
+    fn srw_etat_dans_le_mot() {
+        let lock_word = Box::leak(Box::new(0usize)) as *mut usize as usize;
+        acquire_srw_lock_exclusive(lock_word);
+        assert_ne!(unsafe { *(lock_word as *const usize) }, 0);
+        unsafe { *(lock_word as *mut usize) = 0 };
+        acquire_srw_lock_shared(lock_word);
+        assert_eq!(try_acquire_srw_lock_shared(lock_word), 1);
+        assert_eq!(try_acquire_srw_lock_exclusive(lock_word), 0);
+        release_srw_lock_shared(lock_word);
+        release_srw_lock_shared(lock_word);
+        assert_eq!(unsafe { *(lock_word as *const usize) }, 0);
+        assert_eq!(try_acquire_srw_lock_exclusive(lock_word), 1);
+        release_srw_lock_exclusive(lock_word);
+        // Écrivain qui attend des lecteurs, puis lecteurs qui attendent
+        // l'écrivain : tout le monde finit par passer.
+        acquire_srw_lock_shared(lock_word);
+        let writer = std::thread::spawn(move || {
+            acquire_srw_lock_exclusive(lock_word);
+            release_srw_lock_exclusive(lock_word);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        release_srw_lock_shared(lock_word);
+        writer.join().unwrap();
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                std::thread::spawn(move || {
+                    for _ in 0..1000 {
+                        acquire_srw_lock_shared(lock_word);
+                        release_srw_lock_shared(lock_word);
+                        acquire_srw_lock_exclusive(lock_word);
+                        release_srw_lock_exclusive(lock_word);
+                    }
+                })
+            })
+            .collect();
+        for r in readers {
+            r.join().unwrap();
+        }
+        assert_eq!(unsafe { *(lock_word as *const usize) } & !2, 0);
+    }
+
     #[test]
     fn srw_lock_bloque_un_second_thread_sans_spin() {
         static ORDER: AtomicU32 = AtomicU32::new(0);
@@ -17261,6 +17573,51 @@ mod tests_internal_avant_fin_2629 {
             fil.join().unwrap();
             lock(IO_OPERATIONS.get().unwrap()).remove(&key);
             close_handle(event);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_pile_garde {
+    use super::*;
+
+    /// Faux TEB (StackBase, StackLimit, DeallocationStack) sur une
+    /// réservation de 16 pages : la garde descend, StackLimit suit, et près
+    /// du bas de la réservation le débordement est signalé.
+    #[test]
+    fn garde_de_pile_deplacee() {
+        const PAGE: usize = 4096;
+        unsafe {
+            let bottom = virtual_alloc(std::ptr::null_mut(), 16 * PAGE, 0x2000, 0x04) as usize;
+            assert_ne!(bottom, 0);
+            let top = bottom + 16 * PAGE;
+            let guard = top - 3 * PAGE;
+            assert!(
+                !virtual_alloc((guard + PAGE) as *mut c_void, 2 * PAGE, 0x1000, 0x04).is_null()
+            );
+            assert!(!virtual_alloc(guard as *mut c_void, PAGE, 0x1000, 0x104).is_null());
+            let mut teb = vec![0u8; 0x1500];
+            let t = teb.as_mut_ptr() as usize;
+            std::ptr::write_unaligned((t + 0x08) as *mut usize, top);
+            std::ptr::write_unaligned((t + 0x10) as *mut usize, guard + PAGE);
+            std::ptr::write_unaligned((t + 0x1478) as *mut usize, bottom);
+
+            assert!(clear_guard_page(guard + 8));
+            assert_eq!(grow_stack_on_guard(t, guard + 8), StackGuard::Grown);
+            assert_eq!(std::ptr::read_unaligned((t + 0x10) as *const usize), guard);
+            assert_eq!(is_guard_page_try(guard - PAGE), Some(true));
+            assert_eq!(is_guard_page_try(guard), Some(false));
+
+            // Hors de la pile décrite : l'exception reste au programme.
+            assert_eq!(grow_stack_on_guard(t, top + PAGE), StackGuard::NotStack);
+            assert_eq!(grow_stack_on_guard(0, guard), StackGuard::NotStack);
+
+            // Garde sur l'avant-dernière page : plus de place.
+            let low = bottom + PAGE;
+            assert!(!virtual_alloc(low as *mut c_void, PAGE, 0x1000, 0x104).is_null());
+            assert!(clear_guard_page(low));
+            assert_eq!(grow_stack_on_guard(t, low), StackGuard::Overflow);
+            assert_eq!(virtual_free(bottom as *mut c_void, 0, 0x8000), 1);
         }
     }
 }
