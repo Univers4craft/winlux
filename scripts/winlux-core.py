@@ -39,6 +39,11 @@ APPS = [Path(p) for p in os.environ.get(
     "/usr/share/applications:/usr/local/share/applications:/var/lib/flatpak/exports/share/applications").split(":")]
 REPORT = os.environ.get("WINLUX_CORE_REPORT", "/usr/bin/winlux-report")
 RUNTIME = ("/usr/bin/winlux",)
+# Composants que la session relance d'elle-même (#1520) : leur plantage est
+# noté au journal (Observateur d'événements, rapport manuel) mais n'ouvre pas
+# la boîte « Signaler un problème » ; l'écran revient tout seul, comme le
+# compositeur d'un autre système de bureau.
+RESTARTED = ("/usr/bin/picom",)
 INTERPRETERS = re.compile(r"^(python[0-9.]*|perl|ruby|sh|bash|dash|node|gjs|java)$")
 # Variables reprises de l'environnement du programme planté pour ouvrir la
 # boîte dans sa session ; rien d'autre (pas de LD_*, PATH, PYTHON*…).
@@ -476,7 +481,7 @@ def as_account(uid, directory, crash, env, since, read_stack=False):
         if read_stack:
             entry += stack_lines(sys.stdin.buffer)
         record(directory, entry)
-        if repeated(directory, key, since):
+        if crash[0] in RESTARTED or repeated(directory, key, since):
             os._exit(0)
         session = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": account.pw_dir,
                    "USER": account.pw_name, "LOGNAME": account.pw_name}
