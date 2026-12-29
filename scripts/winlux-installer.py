@@ -4186,11 +4186,8 @@ class InstallerApp(Gtk.Application):
             self.osk_widget.set_size_request(-1, max(180, min(270, int(height * 0.32))))
             self.osk_widget.set_margin_top(8)
             self.osk_box.pack_start(self.osk_widget, False, False, 0)
-        # Barre de défilement toujours visible tant que le clavier est ouvert :
-        # une tablette n'a pas de molette pour faire défiler la page.
-        for scroll in self.pages.get_children():
-            if isinstance(scroll, Gtk.ScrolledWindow):
-                scroll.set_overlay_scrolling(not visible)
+        # La barre de défilement des pages reste visible, clavier ouvert ou non
+        # (make_pages_scrollable, #1314).
         if visible:
             # set_no_show_all : show_all() ne toucherait pas la boîte elle-même.
             self.osk_widget.show_all()
@@ -4241,6 +4238,10 @@ class InstallerApp(Gtk.Application):
                 scroll = Gtk.ScrolledWindow()
                 scroll.add(child)
             scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            # Barre de défilement classique, visible dès que la page dépasse
+            # (#1314) : sur un écran de 1280 × 800, une barre en surimpression
+            # n'apparaît qu'au survol et rien ne dit que la page continue.
+            scroll.set_overlay_scrolling(False)
             # Le champ qui reçoit le focus (clic, Tab du clavier tactile) défile
             # dans la partie visible, même quand le clavier tactile prend le bas.
             inner = scroll.get_child()
