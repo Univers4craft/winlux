@@ -251,6 +251,12 @@ pub unsafe extern "win64" fn wide_char_to_multi_byte(
     } else {
         n as usize
     };
+    // Chaque unité UTF-16 donne au moins un octet : avec un tampon de sortie
+    // plus petit que la source, Windows s'arrête quand il est plein et ne lit
+    // pas plus de `cap` unités. cocos2d-x passe une longueur plus grande que
+    // son tampon de pile ; tout lire faisait sortir de la pile (#1241).
+    let truncated = cap > 0 && count > cap as usize;
+    let count = if truncated { cap as usize } else { count };
     let units = std::slice::from_raw_parts(w, count);
     let text = if flags & WC_ERR_INVALID_CHARS != 0 {
         match String::from_utf16(units) {
@@ -278,7 +284,10 @@ pub unsafe extern "win64" fn wide_char_to_multi_byte(
     if cap == 0 {
         return enc.bytes.len() as i32;
     }
-    if (cap as usize) < enc.bytes.len() {
+    if truncated || (cap as usize) < enc.bytes.len() {
+        // Ce qui tient est écrit, puis ERROR_INSUFFICIENT_BUFFER.
+        let fit = enc.bytes.len().min(cap as usize);
+        std::ptr::copy_nonoverlapping(enc.bytes.as_ptr(), out, fit);
         set_last_error(ERROR_INSUFFICIENT_BUFFER);
         return 0;
     }
@@ -1719,6 +1728,49 @@ pub fn advapi32_exports() -> crate::dlls::Exports {
 
 #[cfg(test)]
 mod tests {
+
+    /// #1241 : longueur de source plus grande que le tampon de sortie : seules
+    /// `cap` unités sont lues (la source est placée en fin de page, la suite
+    /// n'est pas lisible), ce qui tient est écrit, puis
+    /// ERROR_INSUFFICIENT_BUFFER.
+    #[test]
+    fn source_plus_longue_que_la_sortie_1241() {
+        let _teb = crate::process::test_teb();
+        unsafe {
+            let page = 4096usize;
+            let base = libc::mmap(
+                std::ptr::null_mut(),
+                2 * page,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            ) as *mut u8;
+            assert_ne!(base as isize, -1);
+            libc::mprotect(base.add(page).cast(), page, libc::PROT_NONE);
+            // 8 unités « abcdefgh » juste avant la page interdite.
+            let src = base.add(page - 16) as *mut u16;
+            for (i, c) in "abcdefgh".encode_utf16().enumerate() {
+                *src.add(i) = c;
+            }
+            let mut out = [0u8; 8];
+            // La source annoncée fait 32770 unités, le tampon 8 octets.
+            let r = super::wide_char_to_multi_byte(
+                0,
+                0,
+                src,
+                32770,
+                out.as_mut_ptr(),
+                8,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+            );
+            assert_eq!(r, 0);
+            assert_eq!(crate::process::last_error(), 122);
+            assert_eq!(&out, b"abcdefgh");
+            libc::munmap(base.cast(), 2 * page);
+        }
+    }
 
     /// #3212 : avec MUI_MERGE_SYSTEM_FALLBACK | MUI_MERGE_USER_FALLBACK, la
     /// langue neutre suit la langue régionale, en nom comme en identifiant.
