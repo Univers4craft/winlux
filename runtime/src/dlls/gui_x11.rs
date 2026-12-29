@@ -5530,7 +5530,10 @@ pub fn connection_lost() -> bool {
 
 fn mark_connection_lost(why: &dyn std::fmt::Display) {
     if !CONNECTION_LOST.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        crate::log_error!("gui", "connexion au serveur X perdue ({why}) : fin du programme");
+        crate::log_error!(
+            "gui",
+            "connexion au serveur X perdue ({why}) : fin du programme"
+        );
     }
 }
 
