@@ -170,7 +170,8 @@ def language():
             pass
     if not code:
         code = os.environ.get("LANG", "fr")
-    return code[:2].lower() if code[:2].lower() in ("fr", "en", "es", "de") else "fr"
+    code = code[:2].lower()
+    return code if code in ("fr", "en", "es", "de") else ("en" if code.isalpha() and code not in ("c", "po") else "fr")
 
 
 LANG = language()

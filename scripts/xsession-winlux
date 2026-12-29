@@ -37,7 +37,8 @@ locale_conf=/etc/winlux/locale.conf
 winlux_lang=fr
 if test -r "$locale_conf"; then
     saved_lang=$(sed -n 's/^LANG=//p' "$locale_conf")
-    case "$saved_lang" in fr|en|es|de) winlux_lang=$saved_lang ;; esac
+    # Langue choisie sans traduction du bureau (it, pt…) : anglais (#1311).
+    case "$saved_lang" in fr|en|es|de) winlux_lang=$saved_lang ;; [a-z][a-z]) winlux_lang=en ;; esac
 fi
 
 # Écrans : configuration mémorisée appliquée, échelle du bureau = la plus
