@@ -853,8 +853,11 @@ pub fn powershell_stub() -> Option<PathBuf> {
 /// données, le nom nu, comme avant.
 pub fn builtin_tool_path(name: &str) -> PathBuf {
     let lower = name.to_ascii_lowercase();
-    let base = lower.strip_suffix(".exe").unwrap_or(&lower).to_string();
-    let found = [lower.clone(), format!("{base}.exe"), format!("{base}.com")]
+    let base = lower.strip_suffix(".exe").unwrap_or(&lower);
+    let base = base.strip_suffix(".com").unwrap_or(base);
+    // regedt32 est l'autre nom de l'éditeur du registre.
+    let base = if base == "regedt32" { "regedit" } else { base };
+    let found = [format!("{base}.exe"), format!("{base}.com")]
         .into_iter()
         .find(|n| PROGRAM_STUBS.contains(&n.as_str()) && n != "powershell.exe");
     let stub = found.and_then(|n| {

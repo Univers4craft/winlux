@@ -590,14 +590,24 @@ fn outils_integres_par_chemin_absolu_1562() {
     let env = Env::new("outils");
     let saved = std::env::var_os("XDG_DATA_HOME");
     std::env::set_var("XDG_DATA_HOME", env.root.join("data"));
-    let vus: Vec<(PathBuf, bool)> = ["cmd.exe", "CMD", "reg.exe", "msiexec.exe", "find.exe", "regedit.exe", "more.com"]
-        .iter()
-        .map(|n| {
-            let p = builtin_tool_path(n);
-            let stub = is_program_stub(&p);
-            (p, stub)
-        })
-        .collect();
+    let vus: Vec<(PathBuf, bool)> = [
+        "cmd.exe",
+        "CMD",
+        "reg.exe",
+        "msiexec.exe",
+        "find.exe",
+        "regedit.exe",
+        "more.com",
+        "regedt32.exe",
+        "CHCP.COM",
+    ]
+    .iter()
+    .map(|n| {
+        let p = builtin_tool_path(n);
+        let stub = is_program_stub(&p);
+        (p, stub)
+    })
+    .collect();
     let autre = builtin_tool_path("notepad.exe");
     match saved {
         Some(v) => std::env::set_var("XDG_DATA_HOME", v),
@@ -608,6 +618,9 @@ fn outils_integres_par_chemin_absolu_1562() {
         assert!(p.starts_with(env.root.join("data")), "{p:?}");
     }
     assert!(vus[1].0.ends_with("system32/cmd.exe"));
+    assert!(vus[6].0.ends_with("system32/more.com"));
+    assert_eq!(vus[7].0, vus[5].0);
+    assert!(vus[8].0.ends_with("system32/chcp.com"));
     assert_eq!(autre, PathBuf::from("notepad.exe"));
 }
 

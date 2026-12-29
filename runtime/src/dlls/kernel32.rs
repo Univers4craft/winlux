@@ -8300,7 +8300,7 @@ unsafe fn create_process_common(
             .file_name()
             .map(|n| n.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        let name = if name.ends_with(".exe") {
+        let name = if name.ends_with(".exe") || name.ends_with(".com") {
             name
         } else {
             format!("{name}.exe")
@@ -8331,7 +8331,9 @@ unsafe fn create_process_common(
         && (host_path
             .extension()
             .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("exe"))
-            || (host_path.is_file() && crate::launch::is_windows_program(&host_path)));
+            || (host_path.is_file() && crate::launch::is_windows_program(&host_path))
+            // Fichier témoin d'un outil intégré (more.com) : `winlux témoin`.
+            || (builtin_tool && crate::paths::is_program_stub(&host_path)));
     let suspended = creation_flags & 4 != 0;
     let mut target = Vec::<std::ffi::OsString>::new();
     if is_pe {
