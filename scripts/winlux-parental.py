@@ -847,39 +847,47 @@ def foreign_code(pid, exe):
     return False
 
 
-# Descripteurs examinés par processus : tous, jusqu'à cette borne de sûreté.
-# Au-delà (un compte qui en ouvre des dizaines de milliers pour cacher le
-# programme), le processus est tenu pour suspect (#1387).
-LOADED_FDS = 65536
+# Descripteurs examinés par processus. Au-delà, un processus du runtime est
+# tenu pour suspect (#1387) : un programme Windows n'en tient pas autant, et
+# un compte qui en ouvre des milliers chercherait à noyer l'examen.
+LOADED_FDS = 4096
 
 
 def loaded_files(pid):
-    """(fichiers ordinaires, descripteurs illisibles, trop nombreux) qu'un
-    processus tient ouverts (#1387), par /proc/<pid>/fd : le lien ouvre le
-    fichier même qu'il lit, quel que soit son espace de montage, le chemin
-    Windows qui l'a nommé ou un fichier mis à sa place depuis. Le runtime y
-    garde le programme qu'il a chargé (loader::keep_next_open). Un même
-    fichier n'apparaît qu'une fois."""
-    found, unreadable, seen = [], [], set()
+    """(fichiers ordinaires, suspect) d'un processus (#1387), par
+    /proc/<pid>/fd : le lien ouvre le fichier même qu'il lit, quel que soit
+    son espace de montage, le chemin Windows qui l'a nommé ou un fichier mis
+    à sa place depuis. Le runtime y garde le programme qu'il a chargé
+    (loader::keep_next_open). Un même fichier n'apparaît qu'une fois.
+
+    Suspect : trop de descriptors, la liste illisible, ou un descripteur
+    encore là que root ne peut pas examiner (FUSE d'un compte sans
+    allow_other, erreur d'E/S) : le programme pourrait s'y cacher."""
+    found, seen = [], set()
     try:
         entries = os.listdir(f"/proc/{pid}/fd")
+    except (FileNotFoundError, ProcessLookupError):
+        return found, False     # processus parti
     except OSError:
-        return found, unreadable, False
+        return found, True
     if len(entries) > LOADED_FDS:
-        return found, unreadable, True
+        return found, True
     for name in entries:
         link = f"/proc/{pid}/fd/{name}"
         try:
             st = os.stat(link)
         except (FileNotFoundError, ProcessLookupError):
-            continue            # fermé ou processus parti entre-temps
+            try:
+                os.readlink(link)
+            except OSError:
+                continue        # vraiment fermé entre-temps
+            return found, True  # le lien existe, sa cible ne s'ouvre pas
         except OSError:
-            unreadable.append(link)   # FUSE d'un autre compte, erreur d'E/S…
-            continue
+            return found, True
         if stat_regular(st.st_mode) and (st.st_dev, st.st_ino) not in seen:
             seen.add((st.st_dev, st.st_ino))
             found.append(link)
-    return found, unreadable, False
+    return found, False
 
 
 def argument_path(pid, arg, env_of=None):
@@ -1836,15 +1844,16 @@ class Daemon:
 
     def loaded_program(self, user, pid, exe, blocked, skip=None):
         """Programme Windows bloqué parmi les fichiers ouverts d'un processus
-        du runtime (#1387) : reconnu au nom du fichier ouvert (même illisible),
-        à son empreinte ou à son nom d'origine. Le runtime lui-même, et `skip`
-        (le bureau Winlux), sont ignorés. Plus de descripteurs que la borne :
-        le processus cache son programme, il est fermé comme le premier
-        programme bloqué."""
-        files, unreadable, too_many = loaded_files(pid)
-        if too_many:
-            return next(iter(sorted(b for b in blocked if b.startswith("exe:"))), None)
-        for link in files + unreadable:
+        du runtime (#1387) : reconnu au nom du fichier ouvert, à son empreinte
+        ou à son nom d'origine. Le runtime lui-même, et `skip` (le bureau
+        Winlux), sont ignorés. Un processus suspect (fichiers que root ne
+        peut pas examiner, descripteurs en masse) est fermé comme le premier
+        programme bloqué : dans le doute, pas de jeu bloqué qui tourne."""
+        blocked_exe = sorted(b for b in blocked if b.startswith("exe:"))
+        if not blocked_exe:
+            return None
+        files, suspect = loaded_files(pid)
+        for link in files:
             try:
                 leaf = os.path.basename(os.readlink(link)).lower()
             except OSError:
@@ -1858,7 +1867,10 @@ class Daemon:
             except (OSError, ValueError):
                 pass
             got = self.sample(link)
-            if not got or not got[2] or self.is_runtime_file(exe, got[0]):
+            if not got:
+                suspect = True  # fichier ordinaire illisible
+                continue
+            if not got[2] or self.is_runtime_file(exe, got[0]):
                 continue
             mark, original = got[0], got[1]
             known = next((k for k in self.prints_of(user).get(mark, []) if k in blocked), None)
@@ -1866,7 +1878,7 @@ class Daemon:
                 return known
             if original and "exe:" + original in blocked:
                 return "exe:" + original
-        return None
+        return blocked_exe[0] if suspect else None
 
     def is_runtime_file(self, exe, mark):
         """Le runtime Winlux (ou une copie identique) ou le chargeur ld-linux."""

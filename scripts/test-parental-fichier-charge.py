@@ -99,7 +99,7 @@ try:
     check(run(child4.pid, ["winlux", "\\\\localhost\\C$\\y.dat"]) is None,
           "le runtime lui-même parmi les fichiers ouverts : jamais pris pour le jeu")
 
-    check(lib.loaded_files(3999999) == ([], [], False), "processus disparu : aucune erreur")
+    check(lib.loaded_files(3999999) == ([], False), "processus disparu : aucune erreur, rien de suspect")
 
     # Revue de sécurité de la PR 1535.
     # Nom bloqué d'un fichier ouvert, même sans empreinte lisible.
@@ -113,7 +113,7 @@ try:
     child6 = holder(other); children.append(child6); child6.stdout.readline()
     check(run(child6.pid, ["winlux", "\\\\localhost\\C$\\w.dat"]) == "exe:jeu.exe",
           "plus de descripteurs que la borne : tenu pour suspect, fermé")
-    lib.LOADED_FDS = 65536
+    lib.LOADED_FDS = 4096
     # Le bureau Winlux exempté seulement s'il ne tient pas le jeu ouvert.
     shell = work / "opt/winlux/tests/gui_demo.exe"
     shell.parent.mkdir(parents=True)
@@ -122,6 +122,28 @@ try:
     child7 = holder(renamed); children.append(child7); child7.stdout.readline()
     check(run(child7.pid, ["winlux", shell]) == "exe:jeu.exe",
           "bureau Winlux en argument, jeu renommé ouvert : fermé")
+
+    # Descripteur que root ne peut pas examiner (FUSE d'un compte) : suspect.
+    real_stat = os.stat
+    def denied(path, *args, **kwargs):
+        if str(path).startswith(f"/proc/{child3.pid}/fd/"):
+            raise PermissionError(13, "Permission denied")
+        return real_stat(path, *args, **kwargs)
+    lib.os.stat = denied
+    try:
+        verdict = run(child3.pid, ["winlux", "\\\\localhost\\C$\\v.dat"])
+    finally:
+        lib.os.stat = real_stat
+    check(verdict == "exe:jeu.exe", "descripteur impossible à examiner : tenu pour suspect, fermé")
+    real_listdir = os.listdir
+    lib.os.listdir = lambda path: (_ for _ in ()).throw(PermissionError(13, "Permission denied"))
+    try:
+        check(lib.loaded_files(child3.pid) == ([], True), "liste des descripteurs illisible : suspect")
+    finally:
+        lib.os.listdir = real_listdir
+    nothing = lib.Daemon()
+    check(nothing.loaded_program("enfant", child3.pid, str(runtime), set()) is None,
+          "aucun .exe bloqué pour le compte : rien n'est fermé, même suspect")
 
     main_rs = (ROOT / "runtime/src/main.rs").read_text()
     loader_rs = (ROOT / "runtime/src/loader.rs").read_text()
