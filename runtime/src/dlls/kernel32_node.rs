@@ -1587,6 +1587,7 @@ pub unsafe extern "win64" fn NtAdjustPrivilegesToken(
 pub fn ntdll_exports() -> crate::dlls::Exports {
     crate::exports! {
         "NtAdjustPrivilegesToken" => fn NtAdjustPrivilegesToken,
+        "ZwAdjustPrivilegesToken" => fn NtAdjustPrivilegesToken,
         "RtlWaitOnAddress" => fn RtlWaitOnAddress,
         "RtlWakeAddressSingle" => fn WakeByAddressSingle,
         "RtlWakeAddressAll" => fn WakeByAddressAll,
