@@ -118,11 +118,19 @@ with tempfile.TemporaryDirectory() as temp:
     assert power["other_sessions"]("testeur") == ["Camille Neuve"]
     (sockets / "X0").unlink()
     assert power["other_sessions"]("camille") == [], "un écran X disparu n'est plus une session ouverte"
-    for key in [k for k in power["_TR"] if k.startswith("D’autres personnes")]:
+    for key in [k for k in power["_TR"] if k.startswith("D’autres personnes") and "{names}" in k]:
         assert "{names}" in key and all("{names}" in row for row in power["_TR"][key]) and len(power["_TR"][key]) == 3
+    for key in [k for k in power["_TR"] if k.startswith("D’autres personnes") and "Déverrouillez" in k]:
+        assert len(power["_TR"][key]) == 3 and all("{names}" not in row for row in power["_TR"][key])
     source = script.read_text()
     confirm = source[source.index("    def show_confirm(self):"):source.index("    def show_blocked(self")]
     assert "other_sessions()" in confirm and '"dialog-warning-symbolic"' in confirm
+    # #1315 : écran verrouillé et autres sessions : ni noms ni « quand même ».
+    locked_part = confirm[confirm.index("if others and self.locked:"):confirm.index("        if others:\n")]
+    assert "self.unlock_first" in locked_part and "quand même\"), self.start_shutdown" not in locked_part
+    assert "names" not in locked_part and "self.start_shutdown" not in locked_part
+    wait = source[source.index("    def wait_unlock(self):"):source.index("    def show_error(self")]
+    assert "self.show_confirm()" in wait
     assert '[(_t("Annuler"), self.cancel, True)' in confirm, "avec d'autres sessions, Annuler est le choix par défaut"
 
 print("OK: autre session ouverte : l'arrêt et le redémarrage avertissent")

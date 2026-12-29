@@ -870,6 +870,7 @@ def run_lock(start="clock"):
                     self.osk.hide()
                     self.osk_button.hide()
                 self.power_button.hide()
+                self.power_box.hide()
                 self.select_account(self.user)
             return window
 
@@ -878,22 +879,39 @@ def run_lock(start="clock"):
             (#1315) : Arrêter ou Redémarrer sans ouvrir de session, comme sur
             un PC familial. winlux-power demande confirmation et ferme les
             applications ouvertes, au-dessus du verrou (#2254)."""
-            self.power_button = Gtk.MenuButton()
+            # Pas de Gtk.Menu : un menu déroulant prend sa propre saisie
+            # exclusive et, refermé, ne rend pas celle du verrou. Les deux
+            # choix s'ouvrent dans l'écran lui-même, au-dessus du bouton.
+            self.power_button = Gtk.Button()
             self.power_button.add(Gtk.Image.new_from_icon_name("system-shutdown-symbolic", Gtk.IconSize.LARGE_TOOLBAR))
+            margin_end = 24 + (56 if self.osk is not None else 0)
             self.power_button.set_halign(Gtk.Align.END)
             self.power_button.set_valign(Gtk.Align.END)
-            self.power_button.set_margin_end(24 + (56 if self.osk is not None else 0))
+            self.power_button.set_margin_end(margin_end)
             self.power_button.set_margin_bottom(24)
             self.power_button.get_style_context().add_class("lock-go")
             self.power_button.set_tooltip_text(_t("Alimentation"))
-            menu = Gtk.Menu()
+            self.power_button.get_accessible().set_name(_t("Alimentation"))
+            self.power_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                     halign=Gtk.Align.END, valign=Gtk.Align.END)
+            self.power_box.set_margin_end(margin_end)
+            self.power_box.set_margin_bottom(24 + 56)
+            self.power_box.set_no_show_all(True)
+            self.power_choices = []
             for label, action in (("Arrêter", "shutdown"), ("Redémarrer", "reboot")):
-                item = Gtk.MenuItem(label=_t(label))
-                item.connect("activate", lambda _i, what=action: self.power_action(what))
-                menu.append(item)
-            menu.show_all()
-            self.power_button.set_popup(menu)
+                button = Gtk.Button(label=_t(label))
+                button.get_style_context().add_class("lock-signin")
+                button.connect("clicked", lambda _b, what=action: self.power_choose(what))
+                button.show()
+                self.power_box.pack_start(button, False, False, 0)
+                self.power_choices.append(button)
+            self.power_button.connect("clicked", lambda *_: self.power_box.set_visible(not self.power_box.get_visible()))
+            overlay.add_overlay(self.power_box)
             overlay.add_overlay(self.power_button)
+
+        def power_choose(self, what):
+            self.power_box.hide()
+            self.power_action(what)
 
         def power_action(self, what):
             tool = shutil.which("winlux-power") or str(Path(__file__).resolve().with_name("winlux-power.py"))
@@ -1373,6 +1391,7 @@ def run_lock(start="clock"):
                 if self.osk_auto and self.entry is not None:
                     self.osk_show(True)
             self.power_button.show_all()
+            self.power_box.hide()
             self.tick()
 
         def show_clock(self):
@@ -1382,6 +1401,7 @@ def run_lock(start="clock"):
                 self.osk_show(False)
                 self.osk_button.hide()
             self.power_button.hide()
+            self.power_box.hide()
             self.accounts.hide()
             if self.user != self.owner:
                 self.select_account(self.owner)

@@ -68,6 +68,14 @@ _TR = {
         "Save your work in these apps, or continue: unsaved changes will be lost.",
         "Guarde su trabajo en estas aplicaciones o continúe: los cambios no guardados se perderán.",
         "Speichern Sie Ihre Arbeit in diesen Apps oder fahren Sie fort: Nicht gespeicherte Änderungen gehen verloren."),
+    "D’autres personnes sont connectées à ce PC. Déverrouillez-le pour l’arrêter quand même.": (
+        "Other people are signed in to this PC. Unlock it to shut it down anyway.",
+        "Hay otras personas conectadas a este PC. Desbloquéelo para apagarlo de todos modos.",
+        "Andere Personen sind an diesem PC angemeldet. Entsperren Sie ihn, um ihn trotzdem herunterzufahren."),
+    "D’autres personnes sont connectées à ce PC. Déverrouillez-le pour le redémarrer quand même.": (
+        "Other people are signed in to this PC. Unlock it to restart it anyway.",
+        "Hay otras personas conectadas a este PC. Desbloquéelo para reiniciarlo de todos modos.",
+        "Andere Personen sind an diesem PC angemeldet. Entsperren Sie ihn, um ihn trotzdem neu zu starten."),
     "Arrêter quand même": ("Shut down anyway", "Apagar de todos modos", "Trotzdem herunterfahren"),
     "Redémarrer quand même": ("Restart anyway", "Reiniciar de todos modos", "Trotzdem neu starten"),
     "Déverrouiller": ("Unlock", "Desbloquear", "Entsperren"),
@@ -602,6 +610,22 @@ class PowerUI:
         shutdown = self.action == "poweroff"
         self.mode = "confirm"
         others = other_sessions()
+        if others and self.locked:
+            # #2300 étendu (#1315) : depuis l'écran de connexion ou de
+            # verrouillage, personne ne coupe la session d'un autre sans mot
+            # de passe, et les noms connectés ne s'affichent pas. « Annuler »
+            # ou « Déverrouiller » ; la confirmation revient une fois la
+            # session déverrouillée.
+            self.blockers = {}
+            self.set_card(self.make_card(
+                "dialog-warning-symbolic",
+                _t("Arrêter le PC ?") if shutdown else _t("Redémarrer le PC ?"),
+                _t("D’autres personnes sont connectées à ce PC. Déverrouillez-le pour l’arrêter quand même."
+                   if shutdown else
+                   "D’autres personnes sont connectées à ce PC. Déverrouillez-le pour le redémarrer quand même."),
+                [(_t("Annuler"), self.cancel, True),
+                 (_t("Déverrouiller"), self.unlock_first, False)]))
+            return
         if others:
             # Une autre session (un administrateur, par exemple) serait coupée
             # sans prévenir : avertissement, et « Annuler » par défaut.
@@ -706,7 +730,12 @@ class PowerUI:
         log("session déverrouillée : carte de l'arrêt en attente affichée")
         # Même si tout a été fermé entre-temps, on demande : l'arrêt ne part
         # jamais sans réponse.
-        self.show_blocked(remaining or self.blockers)
+        if not getattr(self, "blockers", None) and not remaining:
+            # Venue de la confirmation (autres sessions, #1315) : on la
+            # redemande, cette fois avec le choix complet.
+            self.show_confirm()
+        else:
+            self.show_blocked(remaining or self.blockers)
         return False
 
     def show_error(self, message):
