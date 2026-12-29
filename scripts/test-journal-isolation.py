@@ -43,6 +43,11 @@ ok("mkdir -m 0700 \"$journal_dir\"" in init and "journal-$journal_uid" in init,
 ok("protected_regular" in init and "echo 2 >/proc/sys/fs/protected_regular" in init,
    "init : fs.protected_regular=2 (fichier créé à l'avance par un autre compte)")
 ok("chmod 1777 /run/winlux\n" in init, "init : /run/winlux reste collant pour les dossiers par compte")
+# #67 : en session live aussi (pas de compte de bureau) : un compte créé
+# ensuite crée lui-même son journal-<uid> dans /run/winlux collant.
+setup = init[init.index("/bin/busybox mkdir -p /run/winlux /etc/winlux\n"):init.index("chmod 1777 /run/winlux\n")]
+ok('if test -n "$desktop_user"' not in setup and "live-session" in setup,
+   "init : /run/winlux collant et journaux par compte aussi en session live (#67)")
 
 # ── Personne n'écrit plus à un chemin commun ──────────────────────────────
 shared = re.compile(r"/run/winlux/(crash-offer|crash-bsod|report-offered)|"
