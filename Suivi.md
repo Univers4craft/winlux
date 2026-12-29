@@ -282,6 +282,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] **"Restart now" after ejecting the ISO no longer freezes on the Prisme screen (#941)**: the live init copies BusyBox to `/run/winlux/busybox-ram` at boot; `safe_power` uses only that copy, asks `winlux-update --busy` in the background for at most 5 s (unreadable once the media is gone), and arms the kernel watchdog (sysrq s, u, b/o after 25 s) before anything else. Test `scripts/test-init-power.py`. To confirm on a real ISO in a VM.
+
 - [x] Floating taskbar: the capsule's top outline runs unbroken over the Search box in the Winlux taskbar (the gap came from xfce4-panel's genmon windows, gone with #799); `test-taskbar.py` now checks it under Xvfb (#1054).
 - [x] Live session: /run/winlux is sticky and per-account journals are prepared there too, so an account created after startup gets its crash log at once instead of "the detail could not be written" (#67).
 - [x] Installer-detection test (#3189) no longer fails on a loaded CI machine: the time limit is relative to a launch of the same program without its 256 MB of data, run just before (2 s, or 3× that reference + 1 s); the memory peak still proves the file is not read (#709).
