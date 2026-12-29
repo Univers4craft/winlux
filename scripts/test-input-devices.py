@@ -349,6 +349,7 @@ if os.environ.get("DISPLAY"):
             self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self.add(self.body)
             self.status, self.sent = status, []
+            self.process, self.busy = None, False
 
         def execute(self, *args):
             self.sent.append(args)
@@ -375,6 +376,46 @@ if os.environ.get("DISPLAY"):
     check(screens.sent[-1] == ("display-set", "primary", "DP-1"), screens.sent)
     combos["Échelle"][2]("1.25")
     check(screens.sent[-1] == ("display-set", "scale", "DP-1", "1.25"), screens.sent)
+    # #1343 : « Conserver ce réglage ? » ; sans réponse, retour au précédent.
+    from gi.repository import GLib
+    screens.DISPLAY_KEEP_SECONDS = 1
+    check(screens.display_keep("scale", "DP-1", "1") is False
+          and screens.sent[-1] == ("display-set", "scale", "DP-1", "1"), f"sans réponse : échelle rétablie ({screens.sent[-1]})")
+    GLib.timeout_add(300, lambda: screens.display_keep_dialog.response(Gtk.ResponseType.OK) and False)
+    before = len(screens.sent)
+    check(screens.display_keep("mode", "DP-1", "1920x1080") is True and len(screens.sent) == before,
+          "« Conserver » : rien n'est rétabli")
+    shown = []
+    screens.display_keep = lambda *words: shown.append(words)
+
+    def running(*args):
+        # Comme le vrai : winlux-control tourne un moment, puis se termine.
+        screens.sent.append(args)
+        screens.process = object()
+        GLib.timeout_add(150, lambda: setattr(screens, "process", None) or False)
+    screens.execute = running
+    combos["Échelle"][2]("2")
+    loop = GLib.MainLoop()
+    GLib.timeout_add(600, loop.quit)
+    loop.run()
+    check(screens.sent[-1] == ("display-set", "scale", "DP-1", "2") and shown == [("scale", "DP-1", "1")],
+          f"échelle choisie : appliquée puis confirmation ({shown})")
+    del screens.display_keep, screens.execute
+    # Fenêtre des Paramètres ramenée à l'écran (#1343).
+    settings_module = runpy.run_path(str(HERE / "winlux-settings.py"), run_name="fit_screen_test")
+    big = Gtk.Window()
+    big.set_size_request(720, 500)
+    big.resize(4000, 3000)
+    big.show()
+    while Gtk.events_pending(): Gtk.main_iteration()
+    settings_module["Settings"].fit_screen(big)
+    for _ in range(20):
+        while Gtk.events_pending(): Gtk.main_iteration()
+    from gi.repository import Gdk
+    area = Gdk.Display.get_default().get_monitor_at_window(big.get_window()).get_workarea()
+    width, height = big.get_size()
+    check(width <= area.width and height <= area.height, f"fenêtre ramenée à l'écran ({width}×{height} pour {area.width}×{area.height})")
+    big.destroy()
     combos.clear()
     vm = {"display_count": "1", "display_1_name": "Virtual-1", "display_1_modes": "1280x800,1024x768",
           "display_1_mode": "1280x800", "display_1_rates": "59.81", "display_1_rate": "59.81"}
