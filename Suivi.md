@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] advapi32: software restriction policy functions `SaferIdentifyLevel`, `SaferCreateLevel`, `SaferCloseLevel`, `SaferGetLevelInformation`, `SaferComputeTokenFromLevel`: every program is Fully Trusted, as Winlux has no such policy (PowerShell 7.7 failed fast on SaferIdentifyLevel). Test `safer_niveau_entierement_approuve` (#423).
 - [x] SRW locks keep their state in the lock word, like Windows: a zeroed word (SRWLOCK_INIT, reused memory) is a free lock. The state used to live in a table keyed by address, so a lock left "held" in memory the program reset or reused blocked forever. Waiting is a futex on the word. Test `srw_etat_dans_le_mot`.
 - [x] ReleaseDC no longer deadlocks when partial drawing contains text: PuTTY froze at the first typed key in Raw and Telnet sessions (#1492).
 - [x] All 133 ntdll imports of msys-2.0.dll (Git for Windows) are served: RtlGetCurrentDirectory_U / RtlSetCurrentDirectory_U (cygpath hung after the missing one), semaphores, timers, NtQueryEvent, file and memory locks, job objects, NtAccessCheck, NtPrivilegeCheck, NtDuplicateToken, RtlCheckRegistryKey, RtlQueryRegistryValues, case conversion and prefix of Unicode strings, NtCreateSymbolicLinkObject, NtQueryDirectoryObject, transactions (none), EAs and quotas (not supported). New module `ntdll_msys.rs`, five tests.
