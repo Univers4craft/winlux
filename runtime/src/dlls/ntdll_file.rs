@@ -1223,30 +1223,11 @@ extern "win64" fn nt_open_symbolic_link_object(_h: *mut usize, _access: u32, _oa
     0xC000_0034 // STATUS_OBJECT_NAME_NOT_FOUND
 }
 
-/// NtAdjustPrivilegesToken : forme NT d'AdjustTokenPrivileges.
-unsafe extern "win64" fn nt_adjust_privileges_token(
-    token: usize,
-    disable_all: i32,
-    new: *const c_void,
-    len: u32,
-    prev: *mut c_void,
-    ret: *mut u32,
-) -> u32 {
-    let ok = crate::dlls::security::AdjustTokenPrivileges(token, disable_all, new, len, prev, ret);
-    match (ok, crate::process::last_error()) {
-        (0, _) => STATUS_INVALID_HANDLE,
-        (_, 1300) => 0x0000_0106, // STATUS_NOT_ALL_ASSIGNED
-        _ => STATUS_SUCCESS,
-    }
-}
-
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "NtQueryEaFile" => fn nt_ea_file_unsupported,
         "NtSetEaFile" => fn nt_ea_file_unsupported,
         "NtOpenSymbolicLinkObject" => fn nt_open_symbolic_link_object,
-        "NtAdjustPrivilegesToken" => fn nt_adjust_privileges_token,
-        "ZwAdjustPrivilegesToken" => fn nt_adjust_privileges_token,
         "NtQueryInformationFile" => fn NtQueryInformationFile,
         "ZwQueryInformationFile" => fn NtQueryInformationFile,
         "NtSetInformationFile" => fn NtSetInformationFile,
@@ -1271,22 +1252,17 @@ mod tests {
     #[test]
     fn importations_ntdll_de_rufus() {
         crate::process::init_thread();
-        let ex = exports();
         for f in [
             "NtQueryEaFile",
             "NtSetEaFile",
             "NtOpenSymbolicLinkObject",
             "NtAdjustPrivilegesToken",
+            "ZwAdjustPrivilegesToken",
         ] {
-            assert!(ex.contains_key(f), "{f}");
+            assert!(crate::dlls::lookup("ntdll", f).is_some(), "{f}");
         }
         let mut h = 0usize;
         assert_eq!(nt_open_symbolic_link_object(&mut h, 1, 0), 0xC000_0034);
-        let mut ret = 0u32;
-        let r = unsafe {
-            nt_adjust_privileges_token(4, 0, std::ptr::null(), 0, std::ptr::null_mut(), &mut ret)
-        };
-        assert_eq!(r, STATUS_SUCCESS);
     }
 
     fn w(s: &str) -> Vec<u16> {
