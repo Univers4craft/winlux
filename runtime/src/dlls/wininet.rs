@@ -373,6 +373,131 @@ extern "win64" fn crack_url_a(url: *const u8, len: u32, _flags: u32, comps: *mut
     }
 }
 
+// ---------- Rappels d'état (#1192) ----------
+
+const INTERNET_STATUS_HANDLE_CREATED: u32 = 60;
+const INTERNET_STATUS_HANDLE_CLOSING: u32 = 70;
+
+/// Rappel d'état d'une poignée et son dwContext. Une poignée fille hérite
+/// du rappel de sa mère, avec son propre contexte (page
+/// InternetSetStatusCallback de Microsoft Learn).
+#[derive(Clone, Copy, Default)]
+struct Notify {
+    callback: usize,
+    context: usize,
+}
+
+fn notifies() -> &'static Mutex<HashMap<usize, Notify>> {
+    static N: OnceLock<Mutex<HashMap<usize, Notify>>> = OnceLock::new();
+    N.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Nouvelle poignée `child` de `parent`, avec son contexte.
+fn inherit(parent: usize, child: usize, context: usize) {
+    if child == 0 {
+        return;
+    }
+    let mut m = lock(notifies());
+    let callback = m.get(&parent).map_or(0, |n| n.callback);
+    m.insert(child, Notify { callback, context });
+}
+
+/// Poignée fille créée : INTERNET_STATUS_HANDLE_CREATED, puis la poignée.
+fn created(parent: usize, child: usize, context: usize) -> usize {
+    inherit(parent, child, context);
+    if child != 0 {
+        notify(child, INTERNET_STATUS_HANDLE_CREATED, child, 0);
+    }
+    child
+}
+
+/// Fenêtre sous 4 Go où poser les données d'un rappel x86 : 16 octets par
+/// niveau d'appel imbriqué (un rappel peut rappeler WinINet).
+fn low_slot(depth: usize) -> Option<usize> {
+    thread_local! {
+        static LOW: usize = unsafe {
+            let p = libc::mmap(
+                null_mut(),
+                4096,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_32BIT,
+                -1,
+                0,
+            );
+            if p == libc::MAP_FAILED { 0 } else { p as usize }
+        };
+    }
+    let base = LOW.with(|l| *l);
+    (base != 0 && depth < 256).then(|| base + 16 * depth)
+}
+
+thread_local! {
+    static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Envoie `status` au rappel de `h`. HANDLE_CLOSING porte la poignée
+/// (HINTERNET), les autres un INTERNET_ASYNC_RESULT { dwResult, dwError }
+/// (16 octets en x64, 8 en x86). Rien sans rappel ni avec dwContext à 0,
+/// comme WinINet.
+fn notify(h: usize, status: u32, result: usize, error: u32) {
+    let Some(n) = lock(notifies()).get(&h).copied() else {
+        return;
+    };
+    if n.callback == 0 || n.context == 0 {
+        return;
+    }
+    let x86 = crate::wow32::active();
+    let mut info = [0u8; 16];
+    let len = match (status, x86) {
+        (INTERNET_STATUS_HANDLE_CLOSING, true) => {
+            info[..4].copy_from_slice(&(result as u32).to_le_bytes());
+            4
+        }
+        (INTERNET_STATUS_HANDLE_CLOSING, false) => {
+            info[..8].copy_from_slice(&(result as u64).to_le_bytes());
+            8
+        }
+        (_, true) => {
+            info[..4].copy_from_slice(&(result as u32).to_le_bytes());
+            info[4..8].copy_from_slice(&error.to_le_bytes());
+            8
+        }
+        (_, false) => {
+            info[..8].copy_from_slice(&(result as u64).to_le_bytes());
+            info[8..12].copy_from_slice(&error.to_le_bytes());
+            16
+        }
+    };
+    let depth = DEPTH.with(|d| d.replace(d.get() + 1));
+    if x86 {
+        if let Some(at) = low_slot(depth) {
+            unsafe { std::ptr::copy_nonoverlapping(info.as_ptr(), at as *mut u8, 16) };
+            crate::wow32::call32(
+                n.callback,
+                &[h as u32, n.context as u32, status, at as u32, len],
+            );
+        }
+    } else {
+        let f: extern "win64" fn(usize, usize, u32, *mut c_void, u32) =
+            unsafe { std::mem::transmute(n.callback) };
+        f(h, n.context, status, info.as_mut_ptr().cast(), len);
+    }
+    DEPTH.with(|d| d.set(depth));
+}
+
+/// InternetSetStatusCallback : rend le rappel précédent (NULL s'il n'y en
+/// avait pas).
+extern "win64" fn internet_set_status_callback(h: usize, cb: usize) -> usize {
+    if h == 0 {
+        // INTERNET_INVALID_STATUS_CALLBACK
+        crate::process::set_last_error(6);
+        return usize::MAX;
+    }
+    let mut m = lock(notifies());
+    let n = m.entry(h).or_default();
+    std::mem::replace(&mut n.callback, cb)
+}
+
 // ---------- Sessions, connexions, requêtes ----------
 
 unsafe fn open_inner(
@@ -426,7 +551,7 @@ extern "win64" fn internet_connect_w(
     _pass: *const u16,
     service: u32,
     _flags: u32,
-    _ctx: usize,
+    ctx: usize,
 ) -> usize {
     if service != INTERNET_SERVICE_HTTP {
         crate::log_warn!(
@@ -435,7 +560,8 @@ extern "win64" fn internet_connect_w(
         );
         return fail(ERROR_NOT_SUPPORTED);
     }
-    unsafe { winhttp::connect(session, server, port, 0) }
+    let conn = unsafe { winhttp::connect(session, server, port, 0) };
+    created(session, conn, ctx)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -499,12 +625,16 @@ extern "win64" fn http_open_request_w(
     referrer: *const u16,
     accept: *const *const u16,
     flags: u32,
-    _ctx: usize,
+    ctx: usize,
 ) -> usize {
     unsafe {
         // Types acceptés : pointeurs de la taille de ceux du programme (#2597).
         match winhttp::accept_types_wide(accept as usize) {
-            Ok(types) => open_request_inner(conn, verb, object, version, referrer, types, flags),
+            Ok(types) => created(
+                conn,
+                open_request_inner(conn, verb, object, version, referrer, types, flags),
+                ctx,
+            ),
             Err(code) => fail(code),
         }
     }
@@ -519,7 +649,7 @@ extern "win64" fn http_open_request_a(
     referrer: *const u8,
     accept: *const *const u8,
     flags: u32,
-    _ctx: usize,
+    ctx: usize,
 ) -> usize {
     unsafe {
         let (v, o, ver, r) = (a2w(verb), a2w(object), a2w(version), a2w(referrer));
@@ -538,7 +668,8 @@ extern "win64" fn http_open_request_a(
                 None => return fail(ERROR_INVALID_PARAMETER),
             }
         };
-        open_request_inner(conn, ptr(&v), ptr(&o), ptr(&ver), ptr(&r), types, flags)
+        let req = open_request_inner(conn, ptr(&v), ptr(&o), ptr(&ver), ptr(&r), types, flags);
+        created(conn, req, ctx)
     }
 }
 
@@ -739,7 +870,12 @@ extern "win64" fn internet_query_data_available(
 }
 
 extern "win64" fn internet_close_handle(h: usize) -> i32 {
+    notify(h, INTERNET_STATUS_HANDLE_CLOSING, h, 0);
+    lock(notifies()).remove(&h);
     let conn = lock(owned()).remove(&h);
+    if let Some(c) = conn {
+        lock(notifies()).remove(&c);
+    }
     let r = unsafe { winhttp::close(h) };
     if let Some(c) = conn {
         unsafe { winhttp::close(c) };
@@ -808,7 +944,7 @@ extern "win64" fn internet_open_url_w(
     headers: *const u16,
     len: u32,
     flags: u32,
-    _ctx: usize,
+    ctx: usize,
 ) -> usize {
     unsafe {
         let u = super::wstr(url);
@@ -820,7 +956,7 @@ extern "win64" fn internet_open_url_w(
             };
             w(&s)
         });
-        open_url_inner(session, &u, h, flags)
+        created(session, open_url_inner(session, &u, h, flags), ctx)
     }
 }
 
@@ -830,7 +966,7 @@ extern "win64" fn internet_open_url_a(
     headers: *const u8,
     len: u32,
     flags: u32,
-    _ctx: usize,
+    ctx: usize,
 ) -> usize {
     unsafe {
         let u = super::cstr(url);
@@ -839,7 +975,7 @@ extern "win64" fn internet_open_url_a(
         } else {
             a2w_len(headers, len)
         };
-        open_url_inner(session, &u, h, flags)
+        created(session, open_url_inner(session, &u, h, flags), ctx)
     }
 }
 
@@ -942,10 +1078,6 @@ extern "win64" fn internet_query_option(
             _ => fail(12018),
         }
     }
-}
-
-extern "win64" fn internet_set_status_callback(_h: usize, _cb: usize) -> usize {
-    0
 }
 
 extern "win64" fn internet_get_last_response_info(
@@ -1390,6 +1522,79 @@ mod tests {
         assert_eq!((d(28), d(32), d(36), d(40)), (0, 0, 0, 0));
         assert_eq!(d(0), 60);
         assert!(b[60..].iter().all(|&x| x == 0xAA), "rien après 60 octets");
+    }
+
+    static SEEN: Mutex<Vec<(usize, usize, u32, u64, u32)>> = Mutex::new(Vec::new());
+
+    extern "win64" fn record(h: usize, ctx: usize, status: u32, info: *mut c_void, len: u32) {
+        let v = unsafe { (info as *const u64).read_unaligned() };
+        SEEN.lock().unwrap().push((h, ctx, status, v, len));
+    }
+
+    /// #1192 : le rappel d'état passe aux poignées filles avec leur
+    /// contexte ; HANDLE_CREATED et HANDLE_CLOSING sont envoyés, rien
+    /// quand dwContext vaut 0.
+    #[test]
+    fn rappel_d_etat_herite_1192() {
+        let _teb = crate::process::test_teb();
+        let agent = b"Test\0";
+        let session = internet_open_a(agent.as_ptr(), 1, null(), null(), 0);
+        assert_ne!(session, 0);
+        assert_eq!(
+            internet_set_status_callback(session, record as *const () as usize),
+            0
+        );
+        assert_eq!(
+            internet_set_status_callback(session, record as *const () as usize),
+            record as *const () as usize
+        );
+        let host = b"127.0.0.1\0";
+        let conn = internet_connect_a(session, host.as_ptr(), 80, null(), null(), 3, 0, 7);
+        assert_ne!(conn, 0);
+        let verb = b"GET\0";
+        let object = b"/index.html\0";
+        let req = http_open_request_a(
+            conn,
+            verb.as_ptr(),
+            object.as_ptr(),
+            null(),
+            null(),
+            null(),
+            0,
+            9,
+        );
+        assert_ne!(req, 0);
+        let silent = http_open_request_a(
+            conn,
+            verb.as_ptr(),
+            object.as_ptr(),
+            null(),
+            null(),
+            null(),
+            0,
+            0,
+        );
+        assert_ne!(silent, 0);
+        assert_eq!(internet_close_handle(silent), 1);
+        assert_eq!(internet_close_handle(req), 1);
+        assert_eq!(internet_close_handle(conn), 1);
+        assert_eq!(internet_close_handle(session), 1);
+        let seen: Vec<_> = SEEN
+            .lock()
+            .unwrap()
+            .iter()
+            .copied()
+            .filter(|e| [session, conn, req, silent].contains(&e.0))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                (conn, 7, INTERNET_STATUS_HANDLE_CREATED, conn as u64, 16),
+                (req, 9, INTERNET_STATUS_HANDLE_CREATED, req as u64, 16),
+                (req, 9, INTERNET_STATUS_HANDLE_CLOSING, req as u64, 8),
+                (conn, 7, INTERNET_STATUS_HANDLE_CLOSING, conn as u64, 8),
+            ]
+        );
     }
 
     /// #2587 : une session INTERNET_FLAG_ASYNC est ouverte, et une requête y
