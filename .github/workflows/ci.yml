@@ -888,7 +888,11 @@ jobs:
           sh scripts/test-msi-scripts.sh
 
       - name: Construire les paquets MSI de la fiche de banc 833
-        run: sh scripts/construire-paquets-833.sh build/paquets-833
+        # Installe ses outils elle-même : l'étape msiexec (#833) qui le faisait
+        # est sautée quand le lot ne la choisit pas (#1490).
+        run: |
+          sudo apt-get install -y -q wixl msitools nsis gcc-mingw-w64-x86-64-win32 gcc-mingw-w64-i686-win32 || { sudo apt-get update -q && sudo apt-get install -y -q wixl msitools nsis gcc-mingw-w64-x86-64-win32 gcc-mingw-w64-i686-win32; }
+          sh scripts/construire-paquets-833.sh build/paquets-833
 
       - name: Conserver les paquets MSI de la fiche de banc 833
         uses: actions/upload-artifact@v4

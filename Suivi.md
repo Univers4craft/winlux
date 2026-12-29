@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] **ReadFileEx / WriteFileEx (#581)**: asynchronous I/O with a completion routine, run as an APC on the calling thread at its next alertable wait. hEvent is left to the program. Qt 5's `QProcess` reads child pipes this way: the Hedgewars launcher now drains the engine's output, so the engine no longer blocks on a full pipe.
+- [x] CI: the bench-833 MSI build step installs nsis, wixl, msitools and mingw itself, so batches that skip test-msi-actions no longer fail on it (#1490).
 - [x] CI: the test-report-hauteur step installs GTK itself, so it no longer fails when the batch skips the installer step that used to install it (#1485).
 - [x] test-start-for-you: the weekly launches of the fixture no longer cross into Monday or Saturday when the test runs at 23:59 on Sunday or Friday; two fixed-time checks cover that minute (#1483).
 - [x] Crash report: `safe_read` copies the word with `process_vm_readv` on its own process (a pipe opened for that call only if the kernel refuses), so threads probing at the same time no longer swap words; the shared probe pipe is gone (#1481).
