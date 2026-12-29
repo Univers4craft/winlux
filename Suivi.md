@@ -282,6 +282,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] **Parental control identifies the program from the file the runtime opened (#1387)**: the runtime keeps its main image open for the life of the process (`ImageFile::keep_open`, close-on-exec), and the daemon fingerprints the regular files a runtime process holds through `/proc/<pid>/fd` when the arguments say nothing. A renamed game given by a UNC or `\\?\` path, from another mount namespace, or swapped on disk after launch, is closed. Test `scripts/test-parental-fichier-charge.py`.
+
 - [x] Floating taskbar: the capsule's top outline runs unbroken over the Search box in the Winlux taskbar (the gap came from xfce4-panel's genmon windows, gone with #799); `test-taskbar.py` now checks it under Xvfb (#1054).
 - [x] Live session: /run/winlux is sticky and per-account journals are prepared there too, so an account created after startup gets its crash log at once instead of "the detail could not be written" (#67).
 - [x] Installer-detection test (#3189) no longer fails on a loaded CI machine: the time limit is relative to a launch of the same program without its 256 MB of data, run just before (2 s, or 3× that reference + 1 s); the memory peak still proves the file is not read (#709).

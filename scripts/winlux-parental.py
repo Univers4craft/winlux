@@ -847,6 +847,32 @@ def foreign_code(pid, exe):
     return False
 
 
+# Fichiers ouverts examinés par processus : le runtime garde son programme
+# ouvert parmi ses premiers descripteurs.
+LOADED_FDS = 512
+
+
+def loaded_files(pid):
+    """Fichiers que le processus tient ouverts (#1387), par /proc/<pid>/fd :
+    le lien ouvre le fichier même qu'il lit, quel que soit son espace de
+    montage, le chemin Windows par lequel il l'a nommé (UNC, préfixe « \\\\?\\ », lettre
+    montée…) et même si un autre fichier a pris son nom depuis. Le runtime
+    y garde le programme qu'il a chargé (main.rs, keep_open)."""
+    found = []
+    try:
+        entries = sorted(os.listdir(f"/proc/{pid}/fd"), key=lambda n: int(n) if n.isdigit() else 1 << 30)
+    except OSError:
+        return found
+    for name in entries[:LOADED_FDS]:
+        link = f"/proc/{pid}/fd/{name}"
+        try:
+            if stat_regular(os.stat(link).st_mode):
+                found.append(link)
+        except OSError:
+            continue
+    return found
+
+
 def argument_path(pid, arg, env_of=None):
     """Fichier Linux désigné par un argument : chemin absolu, relatif au
     dossier du processus, Z:\\… (racine Linux vue par Windows) ou C:\\…
@@ -1780,6 +1806,10 @@ class Daemon:
         # Recalculé à chaque passage (jamais de « non » gardé en cache) : un
         # argument illisible au premier coup est revu ensuite (#1375).
         alias = self.program_argument(user, pid, cmdline, blocked) if runtime and ident else None
+        if alias is None and runtime and ident and ident not in blocked:
+            # Le programme que le runtime a vraiment ouvert, pas celui que ses
+            # arguments semblent désigner (#1387).
+            alias = self.loaded_program(user, pid, exe, blocked)
         found = alias or (ident if ident in blocked else None)
         if mark:
             if found is None:
@@ -1793,6 +1823,28 @@ class Daemon:
                     self.remember(user, mark, found or ident)
                 self.remember(user, mark, ident)
         return found
+
+    def loaded_program(self, user, pid, exe, blocked):
+        """Programme Windows bloqué parmi les fichiers ouverts d'un processus
+        du runtime (#1387) : reconnu par son empreinte, son nom d'origine ou
+        le nom du fichier ouvert. Le runtime lui-même est ignoré."""
+        for link in loaded_files(pid):
+            got = self.sample(link)
+            if not got or not got[2] or self.is_runtime_file(exe, got[0]):
+                continue
+            mark, original = got[0], got[1]
+            known = next((k for k in self.prints_of(user).get(mark, []) if k in blocked), None)
+            if known:
+                return known
+            if original and "exe:" + original in blocked:
+                return "exe:" + original
+            try:
+                leaf = os.path.basename(os.readlink(link)).lower()
+            except OSError:
+                leaf = ""
+            if leaf and "exe:" + leaf in blocked:
+                return "exe:" + leaf
+        return None
 
     def is_runtime_file(self, exe, mark):
         """Le runtime Winlux (ou une copie identique) ou le chargeur ld-linux."""

@@ -324,6 +324,8 @@ fn main() {
             dlls::kernel32::exit_with(1);
         }
     };
+    // Le contrôle parental reconnaît le programme au fichier chargé (#1387).
+    source.keep_open();
     // Programme x86 : relancé tout de suite si la mémoire haute n'a pas
     // été réservée avant le premier malloc (#232). Avant la lecture du
     // registre : le processus relancé la refait, et la vue des polices
