@@ -2050,6 +2050,9 @@ pub fn exports() -> crate::dlls::Exports {
         "__crtIsPackagedApp" => fn crt_is_packaged_app, "__crtTerminateProcess" => fn crt_terminate_process,
         "__crt_debugger_hook" => fn crt_debugger_hook,
         "_calloc_crt" => fn super::crt_runtime::calloc,
+        // #435 : LÖVE 11.5 (msvcr120) appelle _malloc_crt au démarrage.
+        "_malloc_crt" => fn super::msvcrt::malloc,
+        "_realloc_crt" => fn super::crt_runtime::realloc,
     }
 }
 
@@ -2107,6 +2110,11 @@ mod tests {
             super::super::crt_runtime::calloc as *const () as usize
         );
         assert!(e.contains_key("__crt_debugger_hook"));
+        // #435 : _malloc_crt et _realloc_crt, servis par msvcr120.
+        for n in ["_malloc_crt", "_realloc_crt"] {
+            assert!(super::super::lookup("msvcrt", n).is_some(), "msvcrt!{n}");
+        }
+        assert_eq!(super::super::normalize("msvcr120.dll"), "msvcrt");
     }
 
     #[test]
