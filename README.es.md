@@ -68,7 +68,7 @@ Winlux quiere ser un sistema que se instala en un PC corriente sin dejar de usar
 | **Todos los `.exe` se abren** | Cada programa probado se instala hasta el final y abre su primera ventana, hasta su pantalla de inicio de sesión si la tiene. Es la promesa de la **v0.3**, medida programa por programa en los bancos de pruebas. |
 | **Juegos** | Los juegos de Windows arrancan desde su propio lanzador o desde el cliente de Steam para Windows, con Direct3D 9/11/12 y OpenGL traducidos por el proyecto. Los antitrampas en modo núcleo nunca se emularán. |
 | **Una plataforma propia** | Winlux deja paso a paso su base Ubuntu: un **núcleo Winlux** (un Linux LTS configurado, compilado y empaquetado por el proyecto), sus propios repositorios de paquetes y claves de firma, **sin systemd** (Winlux tiene su propio init) y, más adelante, **su propio servidor gráfico**, que hablará primero el protocolo Wayland, manteniendo Xorg mientras tanto. Es un trabajo largo, estimado entre 9 y 17 meses, hecho de forma que el sistema siga siendo usable en cada etapa. |
-| **Un escritorio totalmente Winlux** | La barra de tareas, el menú Inicio, el Explorador, la Configuración y las aplicaciones integradas son código del propio proyecto. Los componentes de XFCE usados hasta ahora se están retirando. |
+| **Un escritorio totalmente Winlux** | La barra de tareas, el menú Inicio, el Explorador, la Configuración y las aplicaciones integradas son código del propio proyecto. Los componentes de XFCE usados hasta diciembre de 2026 ya no están en `master`. |
 | **Rápido y ligero** | Los programas se abren en una fracción de segundo, el escritorio en reposo consume lo mínimo y cada optimización se mide antes y después. |
 | **Nada oculto** | Solo cuentas locales, sin telemetría, sin navegador ni antivirus impuestos, cada descarga confirmada y verificada (SHA-256), y el rechazo como respuesta por defecto a cada solicitud de permiso. |
 
@@ -76,7 +76,7 @@ El plan detallado, con las incidencias detrás de cada punto, está en [ROADMAP.
 
 ## Capturas de pantalla
 
-Salvo indicación contraria, estas capturas se tomaron entre el 18 y el 23 de diciembre de 2026 en los bancos de pruebas del proyecto, en máquinas virtuales Winlux construidas desde `master` o desde pull requests en pruebas (interfaz en francés, cuenta de prueba). Los programas y juegos de Windows son las versiones oficiales de sus editores.
+Salvo indicación contraria, estas capturas se tomaron entre el 18 y el 26 de diciembre de 2026 en los bancos de pruebas del proyecto, en máquinas virtuales Winlux construidas desde `master` o desde pull requests en pruebas (interfaz en francés, cuenta de prueba). Los programas y juegos de Windows son las versiones oficiales de sus editores.
 
 ### Escritorio
 
@@ -88,9 +88,19 @@ Salvo indicación contraria, estas capturas se tomaron entre el 18 y el 23 de di
 | <img src="docs/screenshots/welcome.jpg" alt="Ventana de bienvenida"><br>**Bienvenida**: visita guiada, teclado, navegador a elegir, tiendas de software, red, apariencia, recuperación. | <img src="docs/screenshots/screen-capture.jpg" alt="Herramienta de captura de pantalla"><br>**Captura de pantalla** integrada: una zona (Intro para toda la pantalla), copiada y guardada en Imágenes. |
 | <img src="docs/screenshots/live-captions.jpg" alt="Dictado por voz y subtítulos en directo"><br>**Dictado por voz y subtítulos en directo**, calculados en el PC: no se envía nada a internet. | <img src="docs/screenshots/file-dialog.jpg" alt="Diálogo de apertura de archivos de un programa de Windows"><br>Los **diálogos de archivos** de los programas de Windows ven tus carpetas y unidades. |
 
+### Herramientas del día a día
+
+Novedades de la última semana de diciembre de 2026, todas en `master` (fotografiadas el 23 dic. 2026 en una máquina virtual de prueba).
+
+| | |
+|---|---|
+| <img src="docs/screenshots/explorer-tabs.jpg" alt="Explorador con tres pestañas"><br>**Pestañas en el Explorador**: varias carpetas en una sola ventana, una pestaña nueva con el botón + o desde el menú contextual. | <img src="docs/screenshots/file-menu.jpg" alt="Menú contextual de un archivo"><br>**Menú contextual**: abrir con, comprimir en ZIP, 7z o TAR.GZ (también ZIP con contraseña) y **enviar a un PC cercano**. |
+| <img src="docs/screenshots/window-layouts.jpg" alt="Cuadrícula de disposiciones de ventanas"><br>**Disposiciones de ventanas**: pase el ratón por el botón de maximizar y elija un lugar (mitades, tercios, cuartos). | <img src="docs/screenshots/window-layouts-result.jpg" alt="Explorador a la izquierda y Configuración a la derecha"><br>El resultado: dos ventanas lado a lado; Winlux propone después las otras ventanas abiertas para la mitad libre. |
+| <img src="docs/screenshots/storage-cleanup.jpg" alt="Configuración, página Almacenamiento con limpieza automática"><br>**Configuración › Almacenamiento**: limpieza automática cuando falta espacio (archivos temporales, elementos antiguos de la papelera, Descargas solo si usted lo pide). | <img src="docs/screenshots/sign-in-pin.jpg" alt="Pantalla de inicio de sesión con PIN"><br>**Inicio de sesión con PIN** o contraseña, solo con cuentas locales. |
+
 ### Barra de tareas sin XFCE
 
-La barra de tareas propia, fotografiada en una instalación nueva de una ISO construida sin ningún paquete de XFCE (23 de diciembre de 2026, pull request en revisión): tres estilos, cuatro posiciones, dos alineaciones, claro y oscuro.
+La barra de tareas propia, fotografiada en una instalación nueva de una ISO construida sin ningún paquete de XFCE (23 de diciembre de 2026; es `master` desde el 25 de diciembre): tres estilos, cuatro posiciones, dos alineaciones, claro y oscuro.
 
 <p align="center"><img src="docs/screenshots/taskbar-classic-dark.jpg" alt="Barra clásica oscura en las cuatro posiciones" width="900"><br>Estilo <b>clásico</b>, oscuro: abajo, arriba, a la izquierda y a la derecha, centrada o alineada a la izquierda.</p>
 
@@ -140,7 +150,7 @@ La barra de tareas propia, fotografiada en una instalación nueva de una ISO con
 |---|---|
 | **Última versión publicada** | [**v0.2.21**](https://github.com/Univers4craft/winlux/releases/tag/v0.2.21) (17 de noviembre de 2026). La etiqueta `v0.2.22` existe pero nunca se publicó; la próxima versión publicada será la **v0.2.23**. |
 | **Próximo hito** | **v0.3**: cada aplicación probada se instala y abre su primera ventana. |
-| **Desarrollo** | Desde el 18 de diciembre de 2026 el trabajo diario se hace en el Forgejo autoalojado del mantenedor; `master` en GitHub se sincroniza tras cada fusión y los trabajos pesados de CI (Release, ISO, núcleo) también se ejecutan en GitHub Actions. A 23 de diciembre de 2026: 485 incidencias abiertas (62 urgentes) y 270 pull requests en Forgejo, y 207 incidencias antiguas aún abiertas en GitHub. |
+| **Desarrollo** | Desde el 18 de diciembre de 2026 el trabajo diario se hace en el Forgejo autoalojado del mantenedor; `master` en GitHub se sincroniza tras cada fusión y los trabajos pesados de CI (Release, ISO, núcleo) también se ejecutan en GitHub Actions. A 29 de diciembre de 2026, tras una revisión que cerró todas las incidencias ya corregidas en `master`: 190 incidencias abiertas en Forgejo (11 urgentes, 99 importantes, 80 menores) y 42 pull requests abiertas; 166 incidencias antiguas aún abiertas en GitHub. |
 | **Hardware** | PC x86-64; arranque BIOS, UEFI de 64 bits o UEFI de 32 bits; Secure Boot en UEFI de 64 bits. |
 | **Programas de Windows** | Ejecutables de **64 bits** y **32 bits** (32 bits desde la v0.2.20, aún parcial). |
 | **Verificación** | Cada cambio pasa por una pull request y la CI (formato, Clippy, pruebas unitarias, pruebas PE reales, capturas comparadas, unas 1.800 comprobaciones). Cada ISO se prueba en máquinas virtuales antes de publicarse. |
@@ -171,13 +181,13 @@ El trabajo con juegos empezó de verdad en diciembre de 2026, en una máquina de
 
 ## El núcleo Winlux y la plataforma
 
-Hoy Winlux usa el núcleo y los paquetes de Ubuntu 26.04. El proyecto construye su propia plataforma paso a paso, para que el sistema siga siendo usable en cada etapa:
+La ISO publicada v0.2.21 aún usa el núcleo y los paquetes de Ubuntu. Desde el 27 de diciembre de 2026, la ISO construida desde `master` arranca con el núcleo Winlux. El proyecto construye su propia plataforma paso a paso, para que el sistema siga siendo usable en cada etapa:
 
-- **Núcleo Winlux**: un núcleo Linux **6.18 LTS** configurado, compilado y empaquetado (`.deb` del núcleo, módulos y cabeceras) por el proyecto, en la rama experimental `core/main`. A 23 de diciembre de 2026, su segunda versión se compila en CI y una ISO de prueba construida con él **arranca, se instala y llega al escritorio en BIOS, UEFI y UEFI de 32 bits**. En la misma máquina virtual usa la misma memoria que el núcleo de Ubuntu (unos 20 MB menos) y los programas de Windows funcionan igual, pero todavía arranca más despacio: 6,3 s del núcleo al escritorio, frente a 3,4 s con el de Ubuntu. Es un **defecto conocido que se está corrigiendo**, no el estado definitivo: sus módulos pesan el doble de lo debido (305 MB frente a 147 MB, por información de tipos duplicada; incidencia #1156 de Forgejo), la corrección ya está enviada y una tercera versión que la incluye se está construyendo y se volverá a medir. Aún no está en la ISO publicada.
+- **Núcleo Winlux**: un núcleo Linux **6.18 LTS** configurado, compilado y empaquetado (`.deb` del núcleo, módulos y cabeceras) por el proyecto. Su tercera versión corrigió los módulos demasiado pesados (información de tipos duplicada, incidencia #1156 de Forgejo) y llegó a `master` el 25 de diciembre de 2026. Una ISO de prueba construida con él **arranca, se instala y llega al escritorio en BIOS, UEFI y UEFI de 32 bits**. Comparado con el núcleo de Ubuntu en la misma máquina virtual, en 10 arranques alternados, usa la misma memoria, ejecuta igual los programas de Windows y arranca en 3,46 s frente a 3,30 s (mediana, del núcleo al escritorio). Desde el 27 de diciembre lo usa la ISO construida desde `master` en GitHub, y las máquinas instaladas pasan a él en su primera actualización del sistema. La próxima versión publicada será la primera con el núcleo Winlux.
 - **Paquetes**: APT, `dpkg` y los `.deb` se mantienen, pero con repositorios y claves de firma de Winlux; al final no se usará ningún repositorio binario de Ubuntu ni de Debian.
 - **Sin systemd**: Winlux tiene su propio init y lo mantiene. `udev` y AppArmor se quedan.
 - **Secure Boot**: hoy mediante el shim firmado por la autoridad UEFI de terceros; después con las claves del proyecto, registradas por el usuario.
-- **Escritorio sin XFCE**: la barra de tareas ya es la de Winlux; se ha comprobado que una instalación nueva construida sin paquetes de XFCE no contiene ningún paquete ni proceso de XFCE, también tras una actualización. Llega a `master` con la pull request en revisión.
+- **Escritorio sin XFCE**: hecho en `master` desde el 25 de diciembre de 2026. La barra de tareas es la de Winlux, ya no se instala ningún paquete de XFCE, y se ha comprobado que una instalación nueva no contiene ningún paquete ni proceso de XFCE, también tras una actualización y un reinicio.
 - **Gráficos**: Xorg por ahora; después el servidor gráfico de Winlux, que hablará primero Wayland (con Xwayland para los programas X11 antiguos).
 
 ## Limitaciones conocidas
