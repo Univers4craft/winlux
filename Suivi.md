@@ -282,6 +282,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] **A phone plugged in by USB (MTP) is opened, gets a drive letter and a notification (#1309)**: new session service `winlux-phone-watch` mounts `mtp://` and `gphoto2://` volumes through GVFS, and asks the root relay (`winlux-root phone add`, new op `phone` that only accepts the caller's own `/run/user/<uid>/gvfs/mtp:host=…` folder) for a drive letter (`winlux --volumes phone-add`, kind `phone`). It then shows "<name> est connecté (E:)"; unplugging gives the letter back. `gvfs-fuse` added to the ISO and to the Depends. Tests `scripts/test-phone-watch.py` and a unit test in `runtime/src/volumes.rs`. Not tried with a real phone.
+
 - [x] SRW locks keep their state in the lock word, like Windows: a zeroed word (SRWLOCK_INIT, reused memory) is a free lock. The state used to live in a table keyed by address, so a lock left "held" in memory the program reset or reused blocked forever. Waiting is a futex on the word. Test `srw_etat_dans_le_mot`.
 - [x] ReleaseDC no longer deadlocks when partial drawing contains text: PuTTY froze at the first typed key in Raw and Telnet sessions (#1492).
 - [x] All 133 ntdll imports of msys-2.0.dll (Git for Windows) are served: RtlGetCurrentDirectory_U / RtlSetCurrentDirectory_U (cygpath hung after the missing one), semaphores, timers, NtQueryEvent, file and memory locks, job objects, NtAccessCheck, NtPrivilegeCheck, NtDuplicateToken, RtlCheckRegistryKey, RtlQueryRegistryValues, case conversion and prefix of Unicode strings, NtCreateSymbolicLinkObject, NtQueryDirectoryObject, transactions (none), EAs and quotas (not supported). New module `ntdll_msys.rs`, five tests.

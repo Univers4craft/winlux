@@ -302,6 +302,9 @@ fi
 # Clavier ou souris USB branché pendant la session : disposition et réglages
 # réappliqués (un clavier branché à chaud tapait en QWERTY).
 if test -x /usr/bin/winlux-input-watch; then /usr/bin/winlux-input-watch >/run/winlux/input-watch.log 2>&1 & fi
+# Téléphone ou appareil photo branché en USB (MTP) : ouvert, lettre de
+# lecteur et notification (#1309).
+if test -x /usr/bin/winlux-phone-watch; then $py /usr/bin/winlux-phone-watch >/run/winlux/phone-watch.log 2>&1 & fi
 # Raccourcis du Bureau approuvés en arrière-plan : seule leur ouverture
 # en dépend, pas l'affichage du bureau.
 /usr/bin/winlux-trust-shortcuts </dev/null >/run/winlux/trust-shortcuts.log 2>&1 &
