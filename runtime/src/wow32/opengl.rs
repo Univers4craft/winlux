@@ -33,7 +33,7 @@ fn host(name: &[u8]) -> usize {
 }
 
 /// Copie sous 4 Go d'une chaîne C, une seule fois par texte.
-fn low_copy(text: &[u8]) -> u32 {
+pub(super) fn low_copy(text: &[u8]) -> u32 {
     static COPIES: Mutex<Option<HashMap<Vec<u8>, u32>>> = Mutex::new(None);
     let mut map = COPIES.lock().unwrap_or_else(|e| e.into_inner());
     let map = map.get_or_insert_with(HashMap::new);
