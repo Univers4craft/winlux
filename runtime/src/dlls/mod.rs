@@ -134,6 +134,7 @@ pub mod gl_bindings;
 pub mod gl_legacy;
 pub mod global_options;
 pub mod globalization_prefs;
+pub mod glu32;
 pub mod gpu_caps;
 pub mod gui;
 mod gui_cairo;
@@ -1460,6 +1461,11 @@ fn builtins() -> &'static Vec<Builtin> {
             Builtin {
                 name: "opengl32",
                 exports: opengl32::exports(),
+                handle: 0,
+            },
+            Builtin {
+                name: "glu32",
+                exports: glu32::exports(),
                 handle: 0,
             },
             Builtin {
