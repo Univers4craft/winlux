@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] #1232 WinINet asynchrone : HttpSendRequest et HttpEndRequest envoient INTERNET_STATUS_REQUEST_COMPLETE au rappel d'état ; TrackMania Nations Forever ne reste plus sur la vérification du serveur maître.
 - [x] #1192 WinINet : rappel d'état gardé par poignée et hérité par les poignées filles ; HANDLE_CREATED et HANDLE_CLOSING envoyés (passerelle x86 comprise) ; TrackMania Nations Forever passe HttpOpenRequest.
 - [x] SRW locks keep their state in the lock word, like Windows: a zeroed word (SRWLOCK_INIT, reused memory) is a free lock. The state used to live in a table keyed by address, so a lock left "held" in memory the program reset or reused blocked forever. Waiting is a futex on the word. Test `srw_etat_dans_le_mot`.
 - [x] ReleaseDC no longer deadlocks when partial drawing contains text: PuTTY froze at the first typed key in Raw and Telnet sessions (#1492).
