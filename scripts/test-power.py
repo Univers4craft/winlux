@@ -131,6 +131,10 @@ with tempfile.TemporaryDirectory() as temp:
     assert "names" not in locked_part and "self.start_shutdown" not in locked_part
     wait = source[source.index("    def wait_unlock(self):"):source.index("    def show_error(self")]
     assert "self.show_confirm()" in wait
+    watch = source[source.index("    def watch_lock(self):"):source.index("    def grab(self):")]
+    assert 'elif self.mode == "confirm":' in watch and "self.show_confirm()" in watch, "verrouillage pendant la carte : version verrouillée"
+    go = source[source.index("    def start_shutdown(self):"):source.index("    def finish(self):")]
+    assert "screen_locked()" in go.split('self.mode = "progress"')[0] and "other_sessions()" in go.split('self.mode = "progress"')[0]
     assert '[(_t("Annuler"), self.cancel, True)' in confirm, "avec d'autres sessions, Annuler est le choix par défaut"
 
 print("OK: autre session ouverte : l'arrêt et le redémarrage avertissent")

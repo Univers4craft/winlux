@@ -529,6 +529,11 @@ class PowerUI:
         if self.mode == "blocked":
             # Plus de titres de fenêtres sur un écran verrouillé.
             self.show_blocked(self.blockers)
+        elif self.mode == "confirm":
+            # Carte ouverte avant le verrouillage : elle repasse à la version
+            # verrouillée (pas de noms, pas de « quand même », #1315).
+            self.backdrop = None
+            self.show_confirm()
         log("écran verrouillé pendant l'arrêt : saisie demandée au verrou")
         return False
 
@@ -754,6 +759,13 @@ class PowerUI:
         self.window.destroy()
 
     def start_shutdown(self):
+        if self.mode == "confirm" and not self.screen_only and (self.locked or screen_locked()) and other_sessions():
+            # Verrouillé entre deux veilles de watch_lock : la carte complète
+            # ne sert plus (#1315), on montre la version verrouillée.
+            self.locked = True
+            self.backdrop = None
+            self.show_confirm()
+            return
         self.mode = "progress"
         self.started = time.monotonic()
         if not self.screen_only:
