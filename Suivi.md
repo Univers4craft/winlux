@@ -289,6 +289,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] test-share-clients: the share listing is read in UTF-8 whatever the runner's locale, and smbclient's output is shown when the share is missing from it (#999).
 - [x] Flaky ws2_32 test `evenements_reseau_selon_le_role_de_la_socket`: the refusal step connects to a port kept bound without listening, which no parallel test can take (#1508).
 - [x] **Installer: page scrollbars always visible on small screens (#1314)**: every installer page uses a classic scrollbar that shows as soon as the page is taller than the window, instead of an overlay scrollbar that only appeared on hover. Check in `scripts/test-installer-osk.py`.
+- [x] **Start menu: no XTerm/UXTerm duplicates of Terminal Winlux, no XFCE "preferred application" launchers (#43)**: they are hidden like the other session services, even if APT brings them back ("Client de messagerie" only opened an empty list). Check in `scripts/test-installed-apps.py`.
 
 - [x] SRW locks keep their state in the lock word, like Windows: a zeroed word (SRWLOCK_INIT, reused memory) is a free lock. The state used to live in a table keyed by address, so a lock left "held" in memory the program reset or reused blocked forever. Waiting is a futex on the word. Test `srw_etat_dans_le_mot`.
 - [x] ReleaseDC no longer deadlocks when partial drawing contains text: PuTTY froze at the first typed key in Raw and Telnet sessions (#1492).

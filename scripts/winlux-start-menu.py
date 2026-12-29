@@ -342,7 +342,15 @@ def category(app):
 # l'Explorateur : doublon retiré (#721), même si APT le réinstalle.
 SESSION_SERVICES = {"picom.desktop", "thunar.desktop", "org.xfce.thunar.desktop", "Thunar.desktop",
                     "Thunar-folder-handler.desktop", "thunar-folder-handler.desktop",
-                    "xfce4-file-manager.desktop"}
+                    "xfce4-file-manager.desktop",
+                    # #43 : doublons du Terminal Winlux (un xterm), en anglais,
+                    # et lanceurs « préférés » d'exo : « Client de messagerie »
+                    # n'ouvrait qu'une liste vide (aucun client mail installé).
+                    "debian-xterm.desktop", "debian-uxterm.desktop", "xterm.desktop", "uxterm.desktop",
+                    "xfce4-web-browser.desktop", "xfce4-mail-reader.desktop", "xfce4-terminal-emulator.desktop",
+                    "exo-web-browser.desktop", "exo-mail-reader.desktop", "exo-terminal-emulator.desktop",
+                    "exo-file-manager.desktop", "exo-preferred-applications.desktop",
+                    "xfce4-preferred-applications.desktop"}
 
 # Couleurs du menu Démarrer : texte/fond au moins 4,5:1 (WCAG AA) dans les deux
 # thèmes, vérifié par scripts/test-shell-contrast.py.
