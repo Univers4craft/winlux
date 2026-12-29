@@ -1212,8 +1212,22 @@ pub(crate) unsafe fn reparse_point_of_fd(
     iosb(io, STATUS_SUCCESS, total)
 }
 
+/// NtQueryEaFile / NtSetEaFile : pas d'attributs étendus NTFS (Rufus les
+/// importe, #589).
+extern "win64" fn nt_ea_file_unsupported() -> u32 {
+    0xC000_004F // STATUS_EAS_NOT_SUPPORTED
+}
+
+/// NtOpenSymbolicLinkObject : aucun lien de l'espace des objets n'est servi.
+extern "win64" fn nt_open_symbolic_link_object(_h: *mut usize, _access: u32, _oa: usize) -> u32 {
+    0xC000_0034 // STATUS_OBJECT_NAME_NOT_FOUND
+}
+
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
+        "NtQueryEaFile" => fn nt_ea_file_unsupported,
+        "NtSetEaFile" => fn nt_ea_file_unsupported,
+        "NtOpenSymbolicLinkObject" => fn nt_open_symbolic_link_object,
         "NtQueryInformationFile" => fn NtQueryInformationFile,
         "ZwQueryInformationFile" => fn NtQueryInformationFile,
         "NtSetInformationFile" => fn NtSetInformationFile,
@@ -1233,6 +1247,23 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #589 : les importations ntdll de Rufus existent.
+    #[test]
+    fn importations_ntdll_de_rufus() {
+        crate::process::init_thread();
+        for f in [
+            "NtQueryEaFile",
+            "NtSetEaFile",
+            "NtOpenSymbolicLinkObject",
+            "NtAdjustPrivilegesToken",
+            "ZwAdjustPrivilegesToken",
+        ] {
+            assert!(crate::dlls::lookup("ntdll", f).is_some(), "{f}");
+        }
+        let mut h = 0usize;
+        assert_eq!(nt_open_symbolic_link_object(&mut h, 1, 0), 0xC000_0034);
+    }
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
