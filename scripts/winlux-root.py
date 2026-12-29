@@ -1027,6 +1027,23 @@ def phone_point(uid, path):
     return path
 
 
+def gvfs_mounted(uid, mountinfo="/proc/self/mountinfo"):
+    """Vrai si /run/user/<uid>/gvfs est le montage FUSE de GVFS de ce compte
+    (gvfsd-fuse, user_id=<uid>) : sans lui, aucun appareil n'y est ouvert."""
+    point = f"/run/user/{uid}/gvfs"
+    try:
+        with open(mountinfo, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                left, _, right = line.partition(" - ")
+                fields, tail = left.split(), right.split()
+                if len(fields) > 4 and fields[4] == point and tail[:1] == ["fuse.gvfsd-fuse"] \
+                        and f"user_id={uid}" in (tail[2] if len(tail) > 2 else "").split(","):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def phone_request(uid, request):
     """Op « phone » : `add` (dossier, nom) donne une lettre de lecteur au
     téléphone, `remove` la rend. Permis à tout compte du bureau, pour ses
@@ -1036,6 +1053,8 @@ def phone_request(uid, request):
     if action not in ("add", "remove") or path is None or \
             not isinstance(label, str) or not PHONE_LABEL.fullmatch(label):
         return {"error": "Demande refusée"}
+    if action == "add" and not gvfs_mounted(uid, ROOT + "/proc/self/mountinfo" if ROOT else "/proc/self/mountinfo"):
+        return {"error": "Aucun appareil ouvert par la session"}
     args = [RUNTIME, "--volumes", "phone-" + action, path] + ([label] if action == "add" else [])
     try:
         done = subprocess.run(args, capture_output=True, text=True, timeout=20)
@@ -1179,6 +1198,18 @@ def serve():
                                 reply(connection, signin_child(connection, uid, name, request))
                             else:
                                 reply(connection, switch_request(uid, name, request, connection))
+                        finally:
+                            os._exit(0)
+                    continue
+                if request.get("op") == "phone":
+                    # Lancement du runtime : à part, le relais ne s'arrête
+                    # jamais sur une demande (#1309).
+                    close_all(fds)
+                    if os.fork() == 0:
+                        try:
+                            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+                            server.close()
+                            reply(connection, phone_request(uid, request))
                         finally:
                             os._exit(0)
                     continue

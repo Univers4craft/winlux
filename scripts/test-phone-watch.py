@@ -116,6 +116,20 @@ for bad in ("/run/user/1001/gvfs/mtp:host=X", "/etc", "/run/user/1000/gvfs/mtp:h
 check(relay.phone_request(1000, {"action": "add", "path": point, "label": "a\nb"}) == {"error": "Demande refusée"},
       "relais : nom avec retour à la ligne refusé")
 
+import tempfile
+with tempfile.NamedTemporaryFile("w", delete=False) as info:
+    info.write("36 25 0:33 / /run/user/1000/gvfs rw,nosuid,nodev - fuse.gvfsd-fuse gvfsd-fuse rw,user_id=1000,group_id=1000\n"
+               "37 25 0:34 / /run/user/1001/gvfs rw - fuse.sshfs x rw,user_id=1001,group_id=1001\n")
+check(relay.gvfs_mounted(1000, info.name), "relais : montage GVFS du compte reconnu")
+check(not relay.gvfs_mounted(1001, info.name) and not relay.gvfs_mounted(1002, info.name),
+      "relais : autre FUSE ou aucun montage : refusé")
+source = (ROOT / "scripts/winlux-root.py").read_text()
+check('if request.get("op") == "phone":' in source and "phone_request(uid, request))" in source,
+      "relais : demande « phone » servie dans un processus à part")
+volumes_rs = (ROOT / "runtime/src/volumes.rs").read_text()
+check("PHONES_PER_ACCOUNT" in volumes_rs and "gvfs_mounts()" in volumes_rs,
+      "runtime : appareils limités par compte, ceux d'une session fermée retirés")
+
 stage = (ROOT / "scripts/stage-desktop-components.sh").read_text()
 check("'winlux-phone-watch.py:winlux-phone-watch'" in stage, "image : winlux-phone-watch installé")
 for session in ("winlux-user-session.sh", "winlux-native-session.sh"):

@@ -1619,35 +1619,90 @@ fn usage() -> i32 {
 /// dossier est celui de l'appelant sous `/run/user/<uid>/gvfs/`. Le même
 /// dossier garde sa lettre ; renvoie « X: ».
 pub fn phone_add(mountpoint: &str, label: &str) -> Result<String, String> {
-    if !mountpoint.starts_with("/run/user/") || !mountpoint.contains("/gvfs/") {
-        return Err(format!("{mountpoint} : pas un appareil ouvert par la session"));
-    }
+    let uid = phone_owner(mountpoint)
+        .ok_or_else(|| format!("{mountpoint} : pas un appareil ouvert par la session"))?;
     let point = PathBuf::from(mountpoint);
-    if let Some(m) = mounts::list()
-        .into_iter()
-        .find(|m| m.kind == "phone" && m.mountpoint == point)
-    {
-        return Ok(format!("{}:", m.letter));
-    }
     let label: String = label
         .chars()
         .filter(|c| !c.is_control())
         .take(64)
         .collect();
-    let m = Mount {
-        letter: 'A',
-        kind: "phone".into(),
-        mountpoint: point,
-        label: label.trim().to_string(),
-        read_only: false,
-        source: mountpoint.to_string(),
-        device: String::new(),
-        backend: "gvfs".into(),
-        state: String::new(),
-    };
-    mounts::add_auto(m)
-        .map(|l| format!("{l}:"))
-        .map_err(|e| e.to_string())
+    let mounted = gvfs_mounts();
+    mounts::with_lock(|all| {
+        // Appareils d'une session fermée (GVFS démonté) : lettre rendue.
+        all.retain(|m| {
+            m.kind != "phone"
+                || phone_owner(&m.mountpoint.to_string_lossy()).is_some_and(|u| mounted.contains(&u))
+        });
+        if let Some(m) = all.iter().find(|m| m.kind == "phone" && m.mountpoint == point) {
+            return Ok(format!("{}:", m.letter));
+        }
+        let owned = all
+            .iter()
+            .filter(|m| m.kind == "phone" && phone_owner(&m.mountpoint.to_string_lossy()) == Some(uid))
+            .count();
+        if owned >= PHONES_PER_ACCOUNT {
+            return Err(std::io::Error::other(format!(
+                "déjà {owned} appareils branchés pour ce compte"
+            )));
+        }
+        let letter = ('D'..='Y')
+            .find(|&l| {
+                std::env::var_os(format!("WINLUX_DRIVE_{l}")).is_none()
+                    && !all.iter().any(|m| m.letter == l)
+            })
+            .ok_or_else(|| std::io::Error::other("aucune lettre de lecteur libre"))?;
+        all.push(Mount {
+            letter,
+            kind: "phone".into(),
+            mountpoint: point.clone(),
+            label: label.trim().to_string(),
+            read_only: false,
+            source: mountpoint.to_string(),
+            device: format!("uid:{uid}"),
+            backend: "gvfs".into(),
+            state: String::new(),
+        });
+        all.sort_by_key(|x| x.letter);
+        Ok(format!("{letter}:"))
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Appareils branchés gardés par compte : au-delà, une demande est refusée.
+const PHONES_PER_ACCOUNT: usize = 4;
+
+/// Compte propriétaire d'un dossier `/run/user/<uid>/gvfs/<appareil>`.
+fn phone_owner(path: &str) -> Option<u32> {
+    let rest = path.strip_prefix("/run/user/")?;
+    let (uid, tail) = rest.split_once("/gvfs/")?;
+    (!tail.is_empty() && !tail.contains('/')).then_some(())?;
+    uid.parse().ok()
+}
+
+/// Comptes dont GVFS a son montage FUSE (`/run/user/<uid>/gvfs`).
+fn gvfs_mounts() -> BTreeSet<u32> {
+    let text = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    let mut found = BTreeSet::new();
+    for line in text.lines() {
+        let (left, right) = line.split_once(" - ").unwrap_or((line, ""));
+        let point = left.split_whitespace().nth(4).unwrap_or("");
+        if right.starts_with("fuse.gvfsd-fuse ") {
+            if let Some(uid) = point
+                .strip_prefix("/run/user/")
+                .and_then(|r| r.strip_suffix("/gvfs"))
+                .and_then(|u| u.parse().ok())
+            {
+                found.insert(uid);
+            }
+        }
+    }
+    if let Some(uid) = std::env::var("WINLUX_TEST_GVFS_UID").ok().and_then(|u| u.parse().ok()) {
+        if cfg!(test) {
+            found.insert(uid);
+        }
+    }
+    found
 }
 
 /// Appareil débranché ou démonté : sa lettre est rendue (#1309).
@@ -1726,6 +1781,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("winlux-phone-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::env::set_var("WINLUX_STATE_DIR", &dir);
+        std::env::set_var("WINLUX_TEST_GVFS_UID", "1000");
         let point = "/run/user/1000/gvfs/mtp:host=SAMSUNG_Galaxy_J4_123";
         assert_eq!(phone_add(point, "Galaxy J4+\n").unwrap(), "D:");
         assert_eq!(phone_add(point, "Galaxy J4+").unwrap(), "D:");
@@ -1733,8 +1789,16 @@ mod tests {
         assert_eq!((m.kind.as_str(), m.label.as_str()), ("phone", "Galaxy J4+"));
         assert_eq!(mounts::drive_type('D'), Some(2));
         assert!(phone_add("/etc", "x").is_err());
+        for n in 2..=4 {
+            phone_add(&format!("/run/user/1000/gvfs/mtp:host=P{n}"), "x").unwrap();
+        }
+        assert!(phone_add("/run/user/1000/gvfs/mtp:host=P5", "x").is_err());
+        for n in 2..=4 {
+            phone_remove(&format!("/run/user/1000/gvfs/mtp:host=P{n}")).unwrap();
+        }
         assert_eq!(phone_remove(point).unwrap(), "D:");
         assert!(mounts::get('D').is_none());
+        std::env::remove_var("WINLUX_TEST_GVFS_UID");
         std::env::remove_var("WINLUX_STATE_DIR");
         let _ = std::fs::remove_dir_all(&dir);
     }
