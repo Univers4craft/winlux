@@ -1637,6 +1637,14 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
         "UnhandledExceptionFilter" if kernel => {
             (seh::unhandled_exception_filter as *const () as usize, "i>i")
         }
+        "AddVectoredExceptionHandler" | "RtlAddVectoredExceptionHandler" if kernel => (
+            seh::add_vectored_exception_handler as *const () as usize,
+            "ii>i",
+        ),
+        "RemoveVectoredExceptionHandler" | "RtlRemoveVectoredExceptionHandler" if kernel => (
+            seh::remove_vectored_exception_handler as *const () as usize,
+            "i>i",
+        ),
         "GetProcAddress" if kernel => (get_proc_address32 as *const () as usize, "ii>i"),
         "GetKeyboardLayoutList" if n == "user32" => {
             (keyboard_layout_list32 as *const () as usize, "ii>i")
