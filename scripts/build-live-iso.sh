@@ -1136,7 +1136,11 @@ fi
 /bin/busybox rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
 /bin/busybox ip link set lo up
 /bin/busybox mkdir -p /run/winlux /etc/winlux
-if test -n "$desktop_user"; then
+test -n "$desktop_user" || /bin/busybox touch /etc/winlux/live-session
+# Session live comprise (#67) : un compte créé en cours de route y crée
+# lui-même son journal-<uid> (journal.rs, ensure) ; /run/winlux restait
+# 0755 à root en live, et ses plantages n'avaient aucun journal.
+{
     # Dossier d'état partagé : chacun y écrit ses fichiers, personne ne
     # touche à ceux des autres (sticky), root ne suit pas les liens d'autrui.
     /bin/busybox chmod 1777 /run/winlux
@@ -1170,9 +1174,7 @@ if test -n "$desktop_user"; then
     # compte (#633), comme /tmp sur les distributions courantes.
     echo 2 >/proc/sys/fs/protected_regular 2>/dev/null || true
     echo 2 >/proc/sys/fs/protected_fifos 2>/dev/null || true
-else
-    /bin/busybox touch /etc/winlux/live-session
-fi
+}
 # Plantage d'une application Linux du bureau (#57) : le noyau passe chaque
 # vidage mémoire à winlux-core, qui le note dans le journal du compte et
 # ouvre la boîte de signalement dans sa session. Aucun vidage n'est gardé.
