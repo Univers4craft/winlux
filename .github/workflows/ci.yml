@@ -1151,6 +1151,10 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-volume-keys|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-volume-keys.py
 
+      - name: Panneau Notifications et calendrier sur un petit écran à 200 % (#1344)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-popup-petit-ecran|')
+        run: /usr/bin/python3 -B scripts/test-popup-petit-ecran.py
+
       - name: Réglages rapides Win+A (tuiles selon le matériel, luminosité, mode avion, VPN, point d'accès, langues)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-boot-journaux|') || contains(env.CI_TESTS, '|test-brightness|') || contains(env.CI_TESTS, '|test-certificates|') || contains(env.CI_TESTS, '|test-display-page-follow|') || contains(env.CI_TESTS, '|test-ecran-veille-retour|') || contains(env.CI_TESTS, '|test-quick-settings|') || contains(env.CI_TESTS, '|test-shell-popups|') || contains(env.CI_TESTS, '|test-vpn-hotspot|') || contains(env.CI_TESTS, '|test-wifi|')
         run: |
