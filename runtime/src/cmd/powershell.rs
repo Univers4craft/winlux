@@ -14,6 +14,9 @@
 //! - Avec `-NoExit` et une commande (VSCodium y passe son script
 //!   d'intégration du terminal) : la commande n'est pas exécutée, c'est
 //!   dit, et l'invite s'ouvre quand même, comme le demande `-NoExit`.
+//! - Entrée standard redirigée (pas une console) : rien n'est lu ni
+//!   exécuté, message et code 1 : l'invite prendrait pour des commandes
+//!   cmd un texte écrit pour PowerShell.
 //! - Avec une commande ou un script sans `-NoExit` : rien n'est exécuté,
 //!   un message sur la sortie d'erreur, code 1. Interpréter du PowerShell
 //!   avec cmd donnerait des résultats faux sans le dire.
@@ -164,8 +167,12 @@ pub enum Outcome {
     Refuse,
 }
 
-pub fn outcome(req: &Request) -> Outcome {
-    if req.command && !req.no_exit {
+/// `console` : l'entrée standard est un terminal (console ou pseudo-console
+/// de Winlux, qui sont des pty). Sur une entrée redirigée, l'invite lirait
+/// comme commandes cmd un texte écrit pour PowerShell (`powershell -` ou
+/// un script envoyé par un tube) : rien n'est lu, refus.
+pub fn outcome(req: &Request, console: bool) -> Outcome {
+    if !console || (req.command && !req.no_exit) {
         return Outcome::Refuse;
     }
     let mut text = String::new();
@@ -194,7 +201,9 @@ pub fn main(args: &[String]) -> i32 {
     let argv = crate::dlls::kernel32::split_windows_command_line(&tail);
     let req = parse(&argv);
     crate::trace!("powershell.exe : ligne {tail:?}, {req:?}");
-    match outcome(&req) {
+    // SAFETY : isatty ne lit que le descripteur 0.
+    let console = unsafe { libc::isatty(0) } == 1;
+    match outcome(&req, console) {
         Outcome::Refuse => {
             eprint!("{SKIPPED}");
             1
@@ -239,12 +248,12 @@ mod tests {
     fn sans_commande_l_invite_s_ouvre_1519() {
         let r = parse(&words(""));
         assert_eq!(r, Request::default());
-        assert_eq!(outcome(&r), Outcome::Prompt(NOTICE.to_string()));
+        assert_eq!(outcome(&r, true), Outcome::Prompt(NOTICE.to_string()));
         let r = parse(&words(
             "-NoLogo -NoProfile -ExecutionPolicy Bypass -nop -w Hidden",
         ));
         assert!(!r.command && r.no_logo);
-        assert_eq!(outcome(&r), Outcome::Prompt(String::new()));
+        assert_eq!(outcome(&r, true), Outcome::Prompt(String::new()));
     }
 
     /// #1040 : VSCodium passe `-noexit -command` avec son script
@@ -255,7 +264,10 @@ mod tests {
             "-noexit -command \"try { . \\\"C:\\x\\shellIntegration.ps1\\\" } catch {}\"",
         ));
         assert!(r.no_exit && r.command);
-        assert_eq!(outcome(&r), Outcome::Prompt(format!("{SKIPPED}{NOTICE}")));
+        assert_eq!(
+            outcome(&r, true),
+            Outcome::Prompt(format!("{SKIPPED}{NOTICE}"))
+        );
     }
 
     /// Une commande sans -NoExit n'est pas exécutée par cmd.
@@ -273,7 +285,26 @@ mod tests {
         ] {
             let r = parse(&words(line));
             assert!(r.command, "{line}");
-            assert_eq!(outcome(&r), Outcome::Refuse, "{line}");
+            assert_eq!(outcome(&r, true), Outcome::Refuse, "{line}");
+        }
+    }
+
+    /// Entrée redirigée : jamais d'invite cmd qui lirait un texte écrit
+    /// pour PowerShell, même sans commande ou avec -NoExit.
+    #[test]
+    fn entree_redirigee_refusee() {
+        for line in [
+            "",
+            "-NoLogo",
+            "-",
+            "-NoExit -Command -",
+            "-noexit -command x",
+        ] {
+            assert_eq!(
+                outcome(&parse(&words(line)), false),
+                Outcome::Refuse,
+                "{line}"
+            );
         }
     }
 

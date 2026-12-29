@@ -828,6 +828,23 @@ fn program_stub(comps: &[String]) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Fichier témoin de `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
+/// créé au besoin : chemin absolu par lequel CreateProcess lance le relais
+/// PowerShell de Winlux (#1040, #1519).
+pub fn powershell_stub() -> Option<PathBuf> {
+    let comps: Vec<String> = [
+        "Windows",
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+    ]
+    .iter()
+    .map(|c| c.to_string())
+    .collect();
+    program_stub(&comps)
+}
+
 /// Le fichier est-il un témoin de programme intégré (voir `program_stub`) ?
 pub fn is_program_stub(p: &Path) -> bool {
     stub_dir().is_some_and(|d| p.parent() == Some(d.as_path()))
