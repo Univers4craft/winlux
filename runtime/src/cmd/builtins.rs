@@ -1087,20 +1087,31 @@ fn mklink(args: &Args, io: &Io, out: &mut dyn Write) -> i32 {
 /// `start ["titre"] [/d dossier] [/wait] [/b] [/min|/max…] programme [args]`.
 fn start(rest: &str, io: &Io, out: &mut dyn Write) -> i32 {
     let mut r = rest.trim_start();
-    // Le premier mot entre guillemets est le titre.
-    if let Some(after) = r.strip_prefix('"') {
-        let end = after.find('"').unwrap_or(after.len());
-        r = after.get(end + 1..).unwrap_or("").trim_start();
-    }
     let mut wait = false;
     let mut dir: Option<String> = None;
-    while r.starts_with('/') {
+    let mut titled = false;
+    loop {
+        // Le premier mot entre guillemets est le titre, avant ou après les
+        // options : `start /w "" "...\vc_redist.x86"` des scripts de Steam (#1565).
+        if !titled {
+            if let Some(after) = r.strip_prefix('"') {
+                let end = after.find('"').unwrap_or(after.len());
+                r = after.get(end + 1..).unwrap_or("").trim_start();
+                titled = true;
+                continue;
+            }
+        }
+        if !r.starts_with('/') {
+            break;
+        }
         let end = r.find(char::is_whitespace).unwrap_or(r.len());
         let token = &r[1..end];
         let sw = token.to_ascii_lowercase();
         r = r[end..].trim_start();
         match sw.as_str() {
-            "wait" => wait = true,
+            // /W : forme courte de /WAIT, celle des scripts de Steam qui
+            // installent les runtimes Visual C++ (`start /w "" "...\vc_redist.x86"`, #1565).
+            "wait" | "w" => wait = true,
             "d" | "affinity" | "node" => {
                 let (word, after) = super::split_first_word(r);
                 if sw == "d" {

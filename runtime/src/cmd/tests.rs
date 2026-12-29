@@ -1023,6 +1023,10 @@ mod partie7_690 {
         assert_eq!(run(&mut sh, "color 00").0, 1);
         assert_eq!(run(&mut sh, "verify on").0, 0);
         assert_eq!(run(&mut sh, "start /wait /b sh -c \"exit 4\"").0, 4);
+        // #1565 : /w attend comme /wait (scripts vcredist de Steam).
+        assert_eq!(run(&mut sh, "start /w \"\" sh -c \"exit 5\"").0, 5);
+        assert_eq!(run(&mut sh, "start /W sh -c \"exit 6\"").0, 6);
+        assert_eq!(run(&mut sh, "start /w \"\" \"sh\" -c \"exit 7\"").0, 7);
         assert_eq!(
             run(
                 &mut sh,
