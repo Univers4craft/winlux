@@ -282,6 +282,12 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Floating taskbar: the capsule's top outline runs unbroken over the Search box in the Winlux taskbar (the gap came from xfce4-panel's genmon windows, gone with #799); `test-taskbar.py` now checks it under Xvfb (#1054).
+- [x] Live session: /run/winlux is sticky and per-account journals are prepared there too, so an account created after startup gets its crash log at once instead of "the detail could not be written" (#67).
+- [x] Installer-detection test (#3189) no longer fails on a loaded CI machine: the time limit is relative to a launch of the same program without its 256 MB of data, run just before (2 s, or 3× that reference + 1 s); the memory peak still proves the file is not read (#709).
+- [x] Notification daemon memory test: D-Bus calls wait up to 30 s instead of 3 s, so a loaded CI machine no longer fails a test that measures memory, not latency (#695).
+- [x] test-share-clients: the share listing is read in UTF-8 whatever the runner's locale, and smbclient's output is shown when the share is missing from it (#999).
+- [x] Flaky ws2_32 test `evenements_reseau_selon_le_role_de_la_socket`: the refusal step connects to a port kept bound without listening, which no parallel test can take (#1508).
 - [x] SRW locks keep their state in the lock word, like Windows: a zeroed word (SRWLOCK_INIT, reused memory) is a free lock. The state used to live in a table keyed by address, so a lock left "held" in memory the program reset or reused blocked forever. Waiting is a futex on the word. Test `srw_etat_dans_le_mot`.
 - [x] ReleaseDC no longer deadlocks when partial drawing contains text: PuTTY froze at the first typed key in Raw and Telnet sessions (#1492).
 - [x] All 133 ntdll imports of msys-2.0.dll (Git for Windows) are served: RtlGetCurrentDirectory_U / RtlSetCurrentDirectory_U (cygpath hung after the missing one), semaphores, timers, NtQueryEvent, file and memory locks, job objects, NtAccessCheck, NtPrivilegeCheck, NtDuplicateToken, RtlCheckRegistryKey, RtlQueryRegistryValues, case conversion and prefix of Unicode strings, NtCreateSymbolicLinkObject, NtQueryDirectoryObject, transactions (none), EAs and quotas (not supported). New module `ntdll_msys.rs`, five tests.
