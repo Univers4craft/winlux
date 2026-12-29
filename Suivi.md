@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] cmd: a program name whose extension is not in %PATHEXT% (`vc_redist.x86`) is tried with .com, .exe, .bat and .cmd; Steam's Visual C++ x86 runtime script ended with 9009. Test `nom_a_point_complete_par_pathext_1567` (#1567).
 - [x] Floating taskbar: the capsule's top outline runs unbroken over the Search box in the Winlux taskbar (the gap came from xfce4-panel's genmon windows, gone with #799); `test-taskbar.py` now checks it under Xvfb (#1054).
 - [x] Live session: /run/winlux is sticky and per-account journals are prepared there too, so an account created after startup gets its crash log at once instead of "the detail could not be written" (#67).
 - [x] Installer-detection test (#3189) no longer fails on a loaded CI machine: the time limit is relative to a launch of the same program without its 256 MB of data, run just before (2 s, or 3× that reference + 1 s); the memory peak still proves the file is not read (#709).

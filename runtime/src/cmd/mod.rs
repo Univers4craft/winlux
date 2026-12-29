@@ -382,10 +382,12 @@ fn find_with_pathext(name: &str) -> Option<PathBuf> {
     if let Some(p) = crate::launch::find_program(name, None) {
         return Some(p);
     }
-    if Path::new(name).extension().is_some() {
+    // Une extension hors de %PATHEXT% fait partie du nom : `vc_redist.x86`
+    // est cherché en `vc_redist.x86.exe`, comme le fait cmd (#1567).
+    if has_pathext(name) {
         return None;
     }
-    for ext in [".com", ".bat", ".cmd"] {
+    for ext in [".com", ".exe", ".bat", ".cmd"] {
         let candidate = format!("{name}{ext}");
         let p = crate::paths::to_linux(&candidate);
         if (name.contains(['\\', '/', ':'])) && p.is_file() {
@@ -399,6 +401,14 @@ fn find_with_pathext(name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Le nom finit-il par une extension de %PATHEXT% (.com, .exe, .bat, .cmd) ?
+fn has_pathext(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|e| matches!(e.as_str(), "com" | "exe" | "bat" | "cmd"))
 }
 
 /// Interpréteur : l'état d'une session `cmd.exe`.

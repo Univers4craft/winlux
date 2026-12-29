@@ -1037,3 +1037,34 @@ mod partie7_690 {
         let _ = std::fs::remove_dir_all(&d);
     }
 }
+
+/// #1567 : un nom dont l'extension n'est pas dans %PATHEXT% (`vc_redist.x86`,
+/// scripts vcredist de Steam) est cherché avec .exe et les autres.
+#[test]
+fn nom_a_point_complete_par_pathext_1567() {
+    let _serie = serie();
+    let d = std::env::temp_dir().join(format!("winlux-1567-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let mut pe = b"MZ".to_vec();
+    pe.resize(64, 0);
+    std::fs::write(d.join("vc_redist.x86.exe"), &pe).unwrap();
+    std::fs::write(d.join("outil.v2.cmd"), "@exit /b 0\r\n").unwrap();
+    let exe = format!("{}/vc_redist.x86", d.display());
+    assert!(
+        matches!(resolve(&exe), Some(Launch::Pe(p)) if p.ends_with("vc_redist.x86.exe")),
+        "{exe}"
+    );
+    // Avec la barre doublée de `%~dp0\` aussi.
+    let doubled = format!("{}//vc_redist.x86", d.display());
+    assert!(
+        matches!(resolve(&doubled), Some(Launch::Pe(_))),
+        "{doubled}"
+    );
+    let cmd = format!("{}/outil.v2", d.display());
+    assert!(matches!(resolve(&cmd), Some(Launch::Batch(_))), "{cmd}");
+    // Une extension de %PATHEXT% reste telle quelle.
+    assert!(resolve(&format!("{}/vc_redist.exe", d.display())).is_none());
+    assert!(has_pathext("a.CMD") && has_pathext("b.exe") && !has_pathext("vc_redist.x86"));
+    let _ = std::fs::remove_dir_all(&d);
+}
