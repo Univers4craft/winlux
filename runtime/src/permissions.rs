@@ -911,6 +911,31 @@ pub unsafe fn sockaddr_is_local(name: *const u8, len: i32) -> bool {
     }
 }
 
+/// Décision prise pour ce même exécutable, sans l'étendre aux autres
+/// programmes de son dossier d'application (#1098).
+pub fn decided_for_exe(cap: Capability) -> Option<Decision> {
+    let app = APP.get()?;
+    let text = store_path().and_then(|p| std::fs::read_to_string(p).ok())?;
+    stored_exactly(&text, &app.exe, cap)
+}
+
+/// `stored_in`, limité aux lignes qui nomment l'exécutable lui-même.
+pub fn stored_exactly(text: &str, exe: &Path, cap: Capability) -> Option<Decision> {
+    let exe = exe.to_string_lossy();
+    text.lines().rev().find_map(|line| {
+        let mut f = line.splitn(3, '\t');
+        let (c, d, p) = (f.next()?, f.next()?, f.next()?);
+        if c != cap.key() || p != exe {
+            return None;
+        }
+        match d {
+            "allow" => Some(Decision::Allow),
+            "deny" => Some(Decision::Deny),
+            _ => None,
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1451,6 +1476,27 @@ mod tests {
         assert_eq!(
             stored_for_app(&text, aide, Capability::Microphone, vers_windows_test),
             Some(Decision::Deny)
+        );
+    }
+
+    /// #1098 : le bac à sable accordé à steamwebhelper.exe vaut pour son
+    /// dossier d'application, mais pas « pour cet exécutable » quand c'est
+    /// DXSETUP.exe sous steamapps qui demande.
+    #[test]
+    fn decision_exacte_pour_un_seul_exe_1098() {
+        let aide = Path::new("/c/Program Files (x86)/Steam/bin/cef/cef.win7x64/steamwebhelper.exe");
+        let dx = Path::new(
+            "/c/Program Files (x86)/Steam/steamapps/common/Steamworks Shared/_CommonRedist/DirectX/Jun2010/DXSETUP.exe",
+        );
+        let text = remembered("", aide, Capability::Sandbox, Decision::Allow);
+        assert_eq!(
+            stored_for_app(&text, dx, Capability::Sandbox, vers_windows_test),
+            Some(Decision::Allow)
+        );
+        assert_eq!(stored_exactly(&text, dx, Capability::Sandbox), None);
+        assert_eq!(
+            stored_exactly(&text, aide, Capability::Sandbox),
+            Some(Decision::Allow)
         );
     }
 
