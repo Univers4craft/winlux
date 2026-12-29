@@ -419,6 +419,9 @@ jobs:
       - name: Cache des polices du système lisible à chaque démarrage (#462)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-cache-polices-droits|')
         run: python3 -B scripts/test-cache-polices-droits.py
+      - name: Session refusée sur l'écran d'un autre bureau (#332)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-session-ecran-pris|')
+        run: python3 -B scripts/test-session-ecran-pris.py
 
       - name: Vérifier les plantages des applications Linux (winlux-core, #57)
         run: python3 -B scripts/test-core-linux.py

@@ -91,6 +91,23 @@ if test -e "$early_failed"; then
     exit 1
 fi
 test -e "$early_done" || early_services
+# Écran déjà pris par un autre bureau (#332) : DISPLAY mal choisi (bac à
+# sable, nsenter, variable héritée) menait au serveur X de l'hôte, et chaque
+# composant de la session s'y greffait jusqu'à faire tomber ce bureau. Un
+# gestionnaire de fenêtres déjà là, qui n'est pas le nôtre (pid noté par un
+# lancement précédent), arrête tout avant le premier client X.
+display_taken() {
+    test "${WINLUX_SESSION_FORCE:-0}" = 1 && return 1
+    test -x /usr/bin/wmctrl || return 1
+    name=$(/usr/bin/wmctrl -m 2>/dev/null | sed -n 's/^Name: //p' | head -n 1)
+    test -n "$name" || return 1
+    own=$(cat /run/winlux/window-manager.pid 2>/dev/null || true)
+    case "$own" in ''|*[!0-9]*) ;; *) if kill -0 "$own" 2>/dev/null; then return 1; fi ;; esac
+    echo "winlux-native-session : l'écran $DISPLAY a déjà un gestionnaire de fenêtres ($name) ; session non lancée." >&2
+    echo "(WINLUX_SESSION_FORCE=1 pour passer outre)" >&2
+    return 0
+}
+if display_taken; then exit 3; fi
 # Gestionnaire de fenêtres lancé d'emblée : il est prêt quand la barre arrive.
 # Openbox de Winlux, ou celui d'Ubuntu en repli (#3064).
 wm=/usr/lib/winlux/winlux-openbox
