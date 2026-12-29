@@ -772,7 +772,7 @@ impl SrvBinding {
             None => GL_TEXTURE_2D,
         };
         let (base, count) = match d[1] {
-            4 | 5 | 8 | 9 | 10 => (d[2], d[3]),
+            2 | 3 | 4 | 5 | 8 | 9 | 10 => (d[2], d[3]),
             _ => (0, u32::MAX),
         };
         let base = base.min(levels - 1);
