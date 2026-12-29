@@ -2362,6 +2362,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #589 : les importations kernel32 de Rufus sont servies. Chacune
+    /// l'est déjà par un autre module (kernel32_node, win32_basics,
+    /// games_win32, kernel32_releve) : on vérifie la DLL assemblée.
+    #[test]
+    fn importations_de_rufus() {
+        crate::process::init_thread();
+        for f in [
+            "FindFirstVolumeA",
+            "FindNextVolumeA",
+            "SetVolumeMountPointA",
+            "DefineDosDeviceA",
+            "GetVolumeInformationByHandleW",
+            "SetVolumeLabelA",
+            "EnumUILanguagesW",
+            "GetVolumePathNameA",
+        ] {
+            assert!(crate::dlls::lookup("kernel32", f).is_some(), "{f}");
+        }
+    }
+
     /// #575 : la version ANSI existe et se comporte comme la version large.
     #[test]
     fn scroll_console_screen_buffer_a_exportee() {
