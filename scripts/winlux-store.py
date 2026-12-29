@@ -91,7 +91,7 @@ def interface_lang():
         except OSError:
             pass
     code = (code or os.environ.get("LANG", "fr"))[:2].lower()
-    return code if code in ("fr", "en", "es", "de") else "fr"
+    return code if code in ("fr", "en", "es", "de") else ("en" if code.isalpha() and code not in ("c", "po") else "fr")
 
 
 LANG = interface_lang()
