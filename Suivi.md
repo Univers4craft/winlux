@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] New built-in `msvcp140_atomic_wait.dll` (Visual C++ 2015-2022): `__std_atomic_wait/notify_*` direct (on WaitOnAddress) and indirect, deadlines, API level, `__std_atomic_get_mutex`, the `__std_*_threadpool_work` family and the `<execution>` waits; a real copy shipped by the program still wins. DuckStation was refused at load. Tests `attente_directe_et_notification`, `attente_indirecte_et_echeances` (#448).
 - [x] SRW locks keep their state in the lock word, like Windows: a zeroed word (SRWLOCK_INIT, reused memory) is a free lock. The state used to live in a table keyed by address, so a lock left "held" in memory the program reset or reused blocked forever. Waiting is a futex on the word. Test `srw_etat_dans_le_mot`.
 - [x] ReleaseDC no longer deadlocks when partial drawing contains text: PuTTY froze at the first typed key in Raw and Telnet sessions (#1492).
 - [x] All 133 ntdll imports of msys-2.0.dll (Git for Windows) are served: RtlGetCurrentDirectory_U / RtlSetCurrentDirectory_U (cygpath hung after the missing one), semaphores, timers, NtQueryEvent, file and memory locks, job objects, NtAccessCheck, NtPrivilegeCheck, NtDuplicateToken, RtlCheckRegistryKey, RtlQueryRegistryValues, case conversion and prefix of Unicode strings, NtCreateSymbolicLinkObject, NtQueryDirectoryObject, transactions (none), EAs and quotas (not supported). New module `ntdll_msys.rs`, five tests.
