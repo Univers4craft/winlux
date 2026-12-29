@@ -4031,6 +4031,21 @@ unsafe fn control_proc_impl(kind: Kind, hwnd: usize, msg: u32, wp: usize, lp: is
     }
 }
 
+/// Texte que lit GetWindowText quand celui du contrôle vit ailleurs : pour une
+/// ComboBoxEx, celui de son champ, saisie comprise. 7-Zip lit ainsi sa barre
+/// d'adresse à l'appui sur Entrée ; le titre gardait le dernier SetWindowText
+/// (#1488).
+pub fn text_override(hwnd: usize) -> Option<String> {
+    if kind_of(hwnd)? != Kind::ComboBoxEx {
+        return None;
+    }
+    let combo = unsafe { bars::cbex_combo(hwnd) };
+    if combo == 0 {
+        return None;
+    }
+    Some(title(combo))
+}
+
 /// Appelé quand le texte d'un contrôle change (SetWindowText, WM_SETTEXT) :
 /// remet le curseur au début, prévient le parent pour un EDIT et redessine.
 pub fn text_changed(hwnd: usize) {

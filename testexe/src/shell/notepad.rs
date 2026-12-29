@@ -57,8 +57,31 @@ unsafe fn mono() -> Handle {
     MONO_FONT
 }
 
+/// Avance d'un caractère de la police à chasse fixe de l'éditeur, mesurée une
+/// fois. text_width mesure la police proportionnelle : son « M », bien plus
+/// large, écartait chaque lettre du texte (#1493).
 fn char_w() -> i32 {
-    text_width(b"M", CHAR_H)
+    static mut CW: i32 = 0;
+    unsafe {
+        if CW == 0 {
+            let dc = CreateCompatibleDC(core::ptr::null_mut());
+            SelectObject(dc, mono());
+            let mut size = [0i32; 2];
+            let ok = GetTextExtentPoint32A(dc, c"M".as_ptr(), 1, &mut size) != 0;
+            DeleteDC(dc);
+            CW = if ok && size[0] > 0 {
+                size[0]
+            } else {
+                (CHAR_H * 60) / 100
+            };
+        }
+        CW
+    }
+}
+
+/// Largeur d'un texte écrit avec la police à chasse fixe de l'éditeur.
+fn mono_w(s: &[u8]) -> i32 {
+    s.len() as i32 * char_w()
 }
 
 // ── Texte UTF-8 (#837) ─────────────────────────────────────────────────────
@@ -1117,7 +1140,7 @@ pub unsafe fn draw(g: &mut Gfx, f: &Frame) {
         let cw_field = ((field_w - 8) / cw.max(1)).max(1) as usize;
         let shown = &ST.save_buf[ST.save_len.saturating_sub(cw_field)..ST.save_len];
         text(g.hdc, mono(), p.text, field_x + 4, find_y + 8, shown);
-        let scx = field_x + 4 + text_width(shown, CHAR_H);
+        let scx = field_x + 4 + mono_w(shown);
         fill(g.hdc, g.b, scx, find_y + 7, scx + 1, find_y + FIND_H - 7, p.text);
         text(g.hdc, g.f.small, p.text3, r.right - 24, find_y + 9, b"x");
         find_y + FIND_H
@@ -1155,7 +1178,7 @@ pub unsafe fn draw(g: &mut Gfx, f: &Frame) {
         );
         // Cursor in find field
         if ST.find_focused {
-            let fcx = field_x + 4 + text_width(&ST.find_buf[..ST.find_len], CHAR_H);
+            let fcx = field_x + 4 + mono_w(&ST.find_buf[..ST.find_len]);
             fill(
                 g.hdc,
                 g.b,
@@ -1209,7 +1232,7 @@ pub unsafe fn draw(g: &mut Gfx, f: &Frame) {
                 &ST.replace_buf[..ST.replace_len],
             );
             if !ST.find_focused {
-                let rcx = field_x + 4 + text_width(&ST.replace_buf[..ST.replace_len], CHAR_H);
+                let rcx = field_x + 4 + mono_w(&ST.replace_buf[..ST.replace_len]);
                 fill(g.hdc, g.b, rcx, ry + 7, rcx + 1, ry + FIND_H - 7, p.text);
             }
             // "Remplacer" button
@@ -1312,7 +1335,7 @@ pub unsafe fn draw(g: &mut Gfx, f: &Frame) {
         // Line number
         let mut nbuf = [0u8; 32];
         let nc = format_usize(li + 1, &mut nbuf);
-        let nw = text_width(&nbuf[..nc], CHAR_H);
+        let nw = mono_w(&nbuf[..nc]);
         text(
             g.hdc,
             mono(),
