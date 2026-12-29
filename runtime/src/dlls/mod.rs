@@ -27,6 +27,7 @@ pub mod afd;
 pub mod apps_win32;
 pub mod atlthunk;
 pub mod audio_com;
+pub mod avifil32;
 pub mod bcrypt;
 pub mod cabinet_fci;
 pub mod cabinet_lz;
@@ -869,6 +870,11 @@ fn builtins() -> &'static Vec<Builtin> {
                 handle: 0,
             },
             Builtin {
+                name: "avifil32",
+                exports: avifil32::exports(),
+                handle: 0,
+            },
+            Builtin {
                 name: "avrt",
                 exports: mmdevapi::avrt_exports(),
                 handle: 0,
@@ -1180,11 +1186,6 @@ fn builtins() -> &'static Vec<Builtin> {
             Builtin {
                 name: "avicap32",
                 exports: sysdlls::avicap32_exports(),
-                handle: 0,
-            },
-            Builtin {
-                name: "avifil32",
-                exports: sysdlls::avifil32_exports(),
                 handle: 0,
             },
             Builtin {
