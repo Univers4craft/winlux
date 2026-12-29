@@ -2478,26 +2478,32 @@ pub unsafe extern "win64" fn set_window_text_w(hwnd: usize, text: *const u16) ->
     }
 }
 
+/// Texte d'une fenêtre pour GetWindowText : son titre, ou celui du champ d'une
+/// ComboBoxEx (#1488).
+fn window_text(hwnd: usize) -> Option<String> {
+    super::controls::text_override(hwnd).or_else(|| gui::title_of(hwnd))
+}
+
 pub unsafe extern "win64" fn get_window_text_a(hwnd: usize, buf: *mut u8, cap: i32) -> i32 {
-    match gui::title_of(hwnd) {
+    match window_text(hwnd) {
         Some(t) => crate::dlls::put_text_a(&t, buf, cap.max(0) as u32) as i32,
         None => 0,
     }
 }
 
 pub unsafe extern "win64" fn get_window_text_w(hwnd: usize, buf: *mut u16, cap: i32) -> i32 {
-    match gui::title_of(hwnd) {
+    match window_text(hwnd) {
         Some(t) => crate::dlls::put_text_w(&t, buf, cap.max(0) as u32) as i32,
         None => 0,
     }
 }
 
 pub unsafe extern "win64" fn get_window_text_length_a(hwnd: usize) -> i32 {
-    gui::title_of(hwnd).map(|t| t.len() as i32).unwrap_or(0)
+    window_text(hwnd).map(|t| t.len() as i32).unwrap_or(0)
 }
 
 pub unsafe extern "win64" fn get_window_text_length_w(hwnd: usize) -> i32 {
-    gui::title_of(hwnd)
+    window_text(hwnd)
         .map(|t| t.encode_utf16().count() as i32)
         .unwrap_or(0)
 }

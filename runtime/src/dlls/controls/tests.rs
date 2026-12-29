@@ -1227,6 +1227,21 @@ fn barre_d_outils_bandes_et_liste_etendue() {
     let addr = w("C:\\Users");
     unsafe { user32::set_window_text_w(cbex, addr.as_ptr()) };
     assert_eq!(text_of(combo), "C:\\Users");
+    // Saisie dans le champ : GetWindowText sur la ComboBoxEx la lit (7-Zip à
+    // l'appui sur Entrée, #1488).
+    let empty = w("");
+    sendw(combo, WM_SETTEXT, 0, empty.as_ptr() as isize);
+    for ch in "C:\\Users\\testeur\\Documents\\".encode_utf16() {
+        sendw(combo, 0x0102, ch as usize, 0); // WM_CHAR
+    }
+    assert_eq!(text_of(combo), "C:\\Users\\testeur\\Documents\\");
+    let mut back = [0u16; 64];
+    let n = unsafe { user32::get_window_text_w(cbex, back.as_mut_ptr(), 64) } as usize;
+    assert_eq!(
+        String::from_utf16_lossy(&back[..n]),
+        "C:\\Users\\testeur\\Documents\\"
+    );
+    assert_eq!(unsafe { user32::get_window_text_length_w(cbex) }, n as i32);
     notes();
     sendw(cbex, 0x014E, 2, 0); // CB_SETCURSEL
     sendw(combo, WM_SETFOCUS, 0, 0); // CBN_SETFOCUS
