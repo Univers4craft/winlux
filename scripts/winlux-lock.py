@@ -25,6 +25,7 @@ et ne se verrouille alors jamais tout seul.
 """
 import ctypes
 import ctypes.util
+import shutil
 import hmac
 import os
 import json
@@ -74,6 +75,9 @@ _TR = {
         "Jugendschutz: Dieses Konto kann gerade nicht verwendet werden. Ein Erwachsener kann mehr Zeit geben."),
     "Verr. Maj activé": ("Caps Lock is on", "Bloq Mayús activado", "Feststelltaste ist aktiviert"),
     "Clavier tactile": ("Touch keyboard", "Teclado táctil", "Bildschirmtastatur"),
+    "Alimentation": ("Power", "Inicio/apagado", "Ein/Aus"),
+    "Arrêter": ("Shut down", "Apagar", "Herunterfahren"),
+    "Redémarrer": ("Restart", "Reiniciar", "Neu starten"),
     "Afficher le mot de passe": ("Show password", "Mostrar contraseña", "Kennwort anzeigen"),
     "Code PIN": ("PIN", "PIN", "PIN"),
     "Options de connexion": ("Sign-in options", "Opciones de inicio de sesión", "Anmeldeoptionen"),
@@ -851,6 +855,7 @@ def run_lock(start="clock"):
                 overlay.add_overlay(self.clock_view(geo.width, geo.height))
                 overlay.add_overlay(self.signin_view())
                 self.keyboard_view(overlay)
+                self.power_view(overlay)
                 overlay.add_overlay(self.accounts_view())
                 window.add_events(Gdk.EventMask.KEY_PRESS_MASK | Gdk.EventMask.BUTTON_PRESS_MASK)
                 window.connect("key-press-event", self.on_key)
@@ -864,8 +869,58 @@ def run_lock(start="clock"):
                 if self.osk is not None:
                     self.osk.hide()
                     self.osk_button.hide()
+                self.power_button.hide()
+                self.power_box.hide()
                 self.select_account(self.user)
             return window
+
+        def power_view(self, overlay):
+            """Bouton d'alimentation en bas à droite, à gauche du clavier tactile
+            (#1315) : Arrêter ou Redémarrer sans ouvrir de session, comme sur
+            un PC familial. winlux-power demande confirmation et ferme les
+            applications ouvertes, au-dessus du verrou (#2254)."""
+            # Pas de Gtk.Menu : un menu déroulant prend sa propre saisie
+            # exclusive et, refermé, ne rend pas celle du verrou. Les deux
+            # choix s'ouvrent dans l'écran lui-même, au-dessus du bouton.
+            self.power_button = Gtk.Button()
+            self.power_button.add(Gtk.Image.new_from_icon_name("system-shutdown-symbolic", Gtk.IconSize.LARGE_TOOLBAR))
+            margin_end = 24 + (56 if self.osk is not None else 0)
+            self.power_button.set_halign(Gtk.Align.END)
+            self.power_button.set_valign(Gtk.Align.END)
+            self.power_button.set_margin_end(margin_end)
+            self.power_button.set_margin_bottom(24)
+            self.power_button.get_style_context().add_class("lock-go")
+            self.power_button.set_tooltip_text(_t("Alimentation"))
+            self.power_button.get_accessible().set_name(_t("Alimentation"))
+            self.power_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                     halign=Gtk.Align.END, valign=Gtk.Align.END)
+            self.power_box.set_margin_end(margin_end)
+            self.power_box.set_margin_bottom(24 + 56)
+            self.power_box.set_no_show_all(True)
+            self.power_choices = []
+            for label, action in (("Arrêter", "shutdown"), ("Redémarrer", "reboot")):
+                button = Gtk.Button(label=_t(label))
+                button.get_style_context().add_class("lock-signin")
+                button.connect("clicked", lambda _b, what=action: self.power_choose(what))
+                button.show()
+                self.power_box.pack_start(button, False, False, 0)
+                self.power_choices.append(button)
+            self.power_button.connect("clicked", lambda *_: self.power_box.set_visible(not self.power_box.get_visible()))
+            overlay.add_overlay(self.power_box)
+            overlay.add_overlay(self.power_button)
+
+        def power_choose(self, what):
+            self.power_box.hide()
+            self.power_action(what)
+
+        def power_action(self, what):
+            tool = shutil.which("winlux-power") or str(Path(__file__).resolve().with_name("winlux-power.py"))
+            command = [tool] if os.access(tool, os.X_OK) else [sys.executable, tool]
+            try:
+                subprocess.Popen(command + ["ask", what], start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
 
         def keyboard_view(self, overlay):
             """Clavier tactile (winlux-osk) en bas de l'écran de connexion, et
@@ -1335,6 +1390,8 @@ def run_lock(start="clock"):
                 self.osk_button.show()
                 if self.osk_auto and self.entry is not None:
                     self.osk_show(True)
+            self.power_button.show_all()
+            self.power_box.hide()
             self.tick()
 
         def show_clock(self):
@@ -1343,6 +1400,8 @@ def run_lock(start="clock"):
             if self.osk is not None:
                 self.osk_show(False)
                 self.osk_button.hide()
+            self.power_button.hide()
+            self.power_box.hide()
             self.accounts.hide()
             if self.user != self.owner:
                 self.select_account(self.owner)

@@ -15,6 +15,7 @@ bob n'a que son mot de passe. Vérifié avec xdotool :
 import gc
 import json
 import os
+import pathlib
 from pathlib import Path
 import runpy
 import shutil
@@ -152,6 +153,27 @@ def scenario():
               "champ au focus : « Code PIN » reste écrit au-dessus (#1499)")
         check(app.options_link.get_visible() and app.finger_label.get_visible()
               and "doigt" in app.finger_label.get_text(), "« Options de connexion » et invite du lecteur affichées")
+        # #1315 : Arrêter et Redémarrer sans ouvrir de session.
+        lock_src = (HERE / "winlux-lock.py").read_text()
+        check("Gtk.Menu(" not in lock_src[lock_src.index("def power_view"):lock_src.index("def power_action")] and "Gtk.MenuButton" not in lock_src[lock_src.index("def power_view"):lock_src.index("def power_action")],
+              "bouton d'alimentation sans menu déroulant : la saisie du verrou n'est jamais cédée")
+        check(app.power_button.get_visible() and not app.power_box.get_visible(), "bouton d'alimentation affiché, choix repliés")
+        app.power_button.clicked()
+        pump(0.2)
+        items = [button.get_label() for button in app.power_choices]
+        check(app.power_box.get_visible() and items == ["Arrêter", "Redémarrer"],
+              f"bouton d'alimentation : Arrêter, Redémarrer ({items})")
+        started = []
+        real_popen = lock["subprocess"].Popen
+        lock["subprocess"].Popen = lambda command, **_: started.append(command[-2:])
+        try:
+            app.power_choices[1].clicked()
+        finally:
+            lock["subprocess"].Popen = real_popen
+        pump(0.2)
+        check(not app.power_box.get_visible(), "choix refermés après Redémarrer")
+        check(started == [["ask", "reboot"]] and quits == [],
+              f"Redémarrer : winlux-power ask reboot, écran toujours verrouillé ({started})")
         type_text("0000")
         check(quits == [] and "code PIN est incorrect" in app.error.get_text(), "mauvais code : message, toujours verrouillé")
         app.options_link.clicked()
