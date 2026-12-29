@@ -3877,6 +3877,7 @@ pub unsafe extern "win64" fn get_disk_free_space_ex_w(
 }
 
 unsafe fn write_volume_info_a(
+    volume: &crate::volumeinfo::Volume,
     label: *mut u8,
     label_size: u32,
     serial: *mut u32,
@@ -3886,19 +3887,19 @@ unsafe fn write_volume_info_a(
     fs_size: u32,
 ) {
     if !label.is_null() {
-        let _ = write_a_text("WINLUX", label, label_size);
+        let _ = write_a_text(&volume.label, label, label_size);
     }
     if !serial.is_null() {
-        *serial = 0x5731_4E4C;
+        *serial = volume.serial;
     }
     if !max_component.is_null() {
         *max_component = 255;
     }
     if !fs_flags.is_null() {
-        *fs_flags = 0;
+        *fs_flags = volume.flags;
     }
     if !fs_name.is_null() {
-        let _ = write_a_text("WINLUXFS", fs_name, fs_size);
+        let _ = write_a_text(&volume.fs, fs_name, fs_size);
     }
 }
 
@@ -3930,7 +3931,17 @@ pub unsafe extern "win64" fn get_volume_information_a(
         crate::process::set_last_error(3);
         return 0;
     }
-    write_volume_info_a(label, label_size, serial, max_component, flags, fs, fs_size);
+    let volume = crate::volumeinfo::for_path(&p);
+    write_volume_info_a(
+        &volume,
+        label,
+        label_size,
+        serial,
+        max_component,
+        flags,
+        fs,
+        fs_size,
+    );
     1
 }
 
@@ -3960,20 +3971,21 @@ pub unsafe extern "win64" fn get_volume_information_w(
         crate::process::set_last_error(3);
         return 0;
     }
+    let volume = crate::volumeinfo::for_path(&p);
     if !label.is_null() {
-        let _ = write_w_text("WINLUX", label, label_size);
+        let _ = write_w_text(&volume.label, label, label_size);
     }
     if !serial.is_null() {
-        *serial = 0x5731_4E4C;
+        *serial = volume.serial;
     }
     if !max_component.is_null() {
         *max_component = 255;
     }
     if !flags.is_null() {
-        *flags = 0;
+        *flags = volume.flags;
     }
     if !fs.is_null() {
-        let _ = write_w_text("WINLUXFS", fs, fs_size);
+        let _ = write_w_text(&volume.fs, fs, fs_size);
     }
     1
 }

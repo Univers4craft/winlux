@@ -53,6 +53,7 @@ mod setup;
 mod tasks;
 mod thunks;
 mod uac;
+mod volumeinfo;
 mod volumes;
 mod wow32;
 
