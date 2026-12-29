@@ -385,7 +385,13 @@ fn find_with_pathext(name: &str) -> Option<PathBuf> {
     // Une extension hors de %PATHEXT% fait partie du nom : `vc_redist.x86`
     // est cherché en `vc_redist.x86.exe`, comme le fait cmd (#1567).
     if has_pathext(name) {
-        return None;
+        // find_program ne cherche que des .exe dans le dossier courant :
+        // `t.cmd` ou `outil.com` y sont pris tels quels (#1568).
+        if name.contains(['\\', '/', ':']) {
+            return None;
+        }
+        let p = std::env::current_dir().ok()?.join(name);
+        return p.is_file().then_some(p);
     }
     for ext in [".com", ".exe", ".bat", ".cmd"] {
         let candidate = format!("{name}{ext}");

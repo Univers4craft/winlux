@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] cmd: `cmd /c t.cmd` and `call t.cmd` find a batch file of the current folder named with its extension. Test `fichier_de_commandes_du_dossier_courant_1568` (#1568).
 - [x] cmd: a program name whose extension is not in %PATHEXT% (`vc_redist.x86`) is tried with .com, .exe, .bat and .cmd; Steam's Visual C++ x86 runtime script ended with 9009. Test `nom_a_point_complete_par_pathext_1567` (#1567).
 - [x] Floating taskbar: the capsule's top outline runs unbroken over the Search box in the Winlux taskbar (the gap came from xfce4-panel's genmon windows, gone with #799); `test-taskbar.py` now checks it under Xvfb (#1054).
 - [x] Live session: /run/winlux is sticky and per-account journals are prepared there too, so an account created after startup gets its crash log at once instead of "the detail could not be written" (#67).
