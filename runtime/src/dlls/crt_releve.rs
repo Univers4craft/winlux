@@ -2011,6 +2011,11 @@ pub fn exports() -> crate::dlls::Exports {
         "__vcrt_InitializeCriticalSectionEx" => fn vcrt_init_cs_ex,
         "__pioinfo" => data PIOINFO, "__badioinfo" => data BADIOINFO,
         "??2@YAPEAX_K@Z" => fn op_new, "??3@YAXPEAX@Z" => fn op_delete,
+        // new[] et delete[], et les noms décorés x86 des quatre : l'action
+        // SxsInstallCA du vcredist 2005 importe msvcrt!??2@YAPAXI@Z.
+        "??_U@YAPEAX_K@Z" => fn op_new, "??_V@YAXPEAX@Z" => fn op_delete,
+        "??2@YAPAXI@Z" => fn op_new, "??3@YAXPAX@Z" => fn op_delete,
+        "??_U@YAPAXI@Z" => fn op_new, "??_V@YAXPAX@Z" => fn op_delete,
         // Entrées-sorties formatées.
         "__stdio_common_vfscanf" => fn stdio_common_vfscanf, "__stdio_common_vfwscanf" => fn stdio_common_vfwscanf,
         "__stdio_common_vfprintf_s" => fn super::crt_ucrt::stdio_common_vfprintf,
@@ -2051,6 +2056,27 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// operator new/delete et leurs versions tableau, noms x64 et x86 :
+    /// tous servis par msvcrt (action SxsInstallCA du vcredist 2005).
+    #[test]
+    fn operateurs_new_et_delete_x86_et_x64() {
+        for name in [
+            "??2@YAPEAX_K@Z",
+            "??3@YAXPEAX@Z",
+            "??_U@YAPEAX_K@Z",
+            "??_V@YAXPEAX@Z",
+            "??2@YAPAXI@Z",
+            "??3@YAXPAX@Z",
+            "??_U@YAPAXI@Z",
+            "??_V@YAXPAX@Z",
+        ] {
+            assert!(
+                super::super::lookup("msvcrt", name).is_some(),
+                "msvcrt!{name}"
+            );
+        }
+    }
 
     /// #1972 : chaque enveloppe __crt* trouve sa fonction dans kernel32.
     #[test]
