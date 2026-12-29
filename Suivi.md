@@ -283,6 +283,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] **CI 302: `test-input-seat` no longer fails every PR when the container cannot call kcmp (#1525)**: without kcmp, `winlux-seat` fails closed (a thread sharing the process table is counted separately, so the program is stopped); the test now accepts that result and says so, and keeps the strict check where kcmp works.
+- [x] **Explorer: the list scrolls to the keyboard selection, Page Up/Page Down work (#96)**: arrow keys, Home, End and the new Page Up/Page Down keep the selected item visible; columns and rows per page come from the real list size (the last drawn geometry) instead of a fixed 1000×600. Checks in `scripts/test-explorer-fixes.py`.
 
 - [x] SRW locks keep their state in the lock word, like Windows: a zeroed word (SRWLOCK_INIT, reused memory) is a free lock. The state used to live in a table keyed by address, so a lock left "held" in memory the program reset or reused blocked forever. Waiting is a futex on the word. Test `srw_etat_dans_le_mot`.
 - [x] ReleaseDC no longer deadlocks when partial drawing contains text: PuTTY froze at the first typed key in Raw and Telnet sessions (#1492).
