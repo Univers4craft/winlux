@@ -6002,7 +6002,9 @@ fn stack_region(address: usize, limit: usize, base: usize) -> MemoryBasicInforma
     }
 }
 
-fn linux_region(address: usize) -> Option<MemoryBasicInformation> {
+/// Région Linux qui contient `address`, et sinon le début de la prochaine
+/// projection Linux au-dessus (pour borner une plage MEM_FREE).
+fn linux_region(address: usize) -> (Option<MemoryBasicInformation>, Option<usize>) {
     let teb = crate::process::teb();
     if teb != 0 {
         let (base, limit) = unsafe {
@@ -6012,11 +6014,142 @@ fn linux_region(address: usize) -> Option<MemoryBasicInformation> {
             )
         };
         if limit < base && address >= limit && address < base {
-            return Some(stack_region(address, limit, base));
+            return (Some(stack_region(address, limit, base)), None);
         }
     }
-    let text = std::fs::read_to_string("/proc/self/maps").ok()?;
-    maps_region(&text, address)
+    if let Some(answer) = procmap_query(address) {
+        return answer;
+    }
+    let Ok(text) = std::fs::read_to_string("/proc/self/maps") else {
+        return (None, None);
+    };
+    let region = maps_region(&text, address);
+    let next = if region.is_none() {
+        maps_ranges(&text)
+            .map(|(lo, _)| lo)
+            .filter(|lo| *lo > address)
+            .min()
+    } else {
+        None
+    };
+    (region, next)
+}
+
+/// Requête `PROCMAP_QUERY` (linux/fs.h, Linux 6.11+) : le noyau rend la
+/// seule VMA voulue au lieu d'imprimer tout `/proc/self/maps` (#1165).
+#[repr(C)]
+#[derive(Default)]
+struct ProcmapQuery {
+    size: u64,
+    query_flags: u64,
+    query_addr: u64,
+    vma_start: u64,
+    vma_end: u64,
+    vma_flags: u64,
+    vma_page_size: u64,
+    vma_offset: u64,
+    inode: u64,
+    dev_major: u32,
+    dev_minor: u32,
+    vma_name_size: u32,
+    build_id_size: u32,
+    vma_name_addr: u64,
+    build_id_addr: u64,
+}
+
+const PROCMAP_QUERY: libc::c_ulong =
+    (3 << 30) | ((std::mem::size_of::<ProcmapQuery>() as libc::c_ulong) << 16) | (0x66 << 8) | 17;
+const PROCMAP_QUERY_VMA_READABLE: u64 = 0x01;
+const PROCMAP_QUERY_VMA_WRITABLE: u64 = 0x02;
+const PROCMAP_QUERY_VMA_EXECUTABLE: u64 = 0x04;
+const PROCMAP_QUERY_COVERING_OR_NEXT_VMA: u64 = 0x10;
+
+/// `/proc/self/maps` ouvert une fois pour l'ioctl ; `None` quand le noyau
+/// ne connaît pas `PROCMAP_QUERY` (repli sur la lecture du texte).
+fn procmap_fd() -> Option<&'static std::sync::Mutex<std::fs::File>> {
+    static FD: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> =
+        std::sync::OnceLock::new();
+    FD.get_or_init(|| {
+        let file = std::fs::File::open("/proc/self/maps").ok()?;
+        let mut q = ProcmapQuery {
+            size: std::mem::size_of::<ProcmapQuery>() as u64,
+            query_flags: PROCMAP_QUERY_COVERING_OR_NEXT_VMA,
+            ..Default::default()
+        };
+        use std::os::fd::AsRawFd;
+        let r = unsafe { libc::ioctl(file.as_raw_fd(), PROCMAP_QUERY, &mut q) };
+        let known = r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT);
+        known.then(|| std::sync::Mutex::new(file))
+    })
+    .as_ref()
+}
+
+/// Réponse de `linux_region` par `PROCMAP_QUERY`, ou `None` pour le repli.
+fn procmap_query(address: usize) -> Option<(Option<MemoryBasicInformation>, Option<usize>)> {
+    use std::os::fd::AsRawFd;
+    let file = procmap_fd()?.lock().unwrap_or_else(|e| e.into_inner());
+    let mut q = ProcmapQuery {
+        size: std::mem::size_of::<ProcmapQuery>() as u64,
+        query_flags: PROCMAP_QUERY_COVERING_OR_NEXT_VMA,
+        query_addr: address as u64,
+        ..Default::default()
+    };
+    if unsafe { libc::ioctl(file.as_raw_fd(), PROCMAP_QUERY, &mut q) } != 0 {
+        return match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::ENOENT) => Some((None, None)),
+            _ => None,
+        };
+    }
+    let (lo, hi) = (q.vma_start as usize, q.vma_end as usize);
+    if address < lo {
+        return Some((None, Some(lo)));
+    }
+    let f = q.vma_flags;
+    Some((
+        Some(vma_region(
+            address,
+            lo,
+            hi,
+            f & PROCMAP_QUERY_VMA_READABLE != 0,
+            f & PROCMAP_QUERY_VMA_WRITABLE != 0,
+            f & PROCMAP_QUERY_VMA_EXECUTABLE != 0,
+            q.inode != 0,
+        )),
+        None,
+    ))
+}
+
+/// MEMORY_BASIC_INFORMATION d'une VMA Linux [lo, hi) vue depuis `address`.
+fn vma_region(
+    address: usize,
+    lo: usize,
+    hi: usize,
+    r: bool,
+    w: bool,
+    x: bool,
+    mapped: bool,
+) -> MemoryBasicInformation {
+    const MEM_COMMIT: u32 = 0x1000;
+    const MEM_PRIVATE: u32 = 0x20000;
+    const MEM_MAPPED: u32 = 0x40000;
+    let page = address & !4095;
+    let protect = match (r, w, x) {
+        (false, false, false) => 1,
+        (true, false, false) => 2,
+        (true, true, false) | (false, true, false) => 4,
+        (_, false, true) => 0x20,
+        (_, true, true) => 0x40,
+    };
+    MemoryBasicInformation {
+        base_address: page as *mut c_void,
+        allocation_base: lo as *mut c_void,
+        allocation_protect: protect,
+        partition_id: 0,
+        region_size: hi - page,
+        state: MEM_COMMIT,
+        protect,
+        kind: if mapped { MEM_MAPPED } else { MEM_PRIVATE },
+    }
 }
 
 /// Bornes (début, fin) de chaque ligne de `/proc/<pid>/maps`.
@@ -6032,11 +6165,6 @@ fn maps_ranges(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
 
 /// Région d'un texte `/proc/<pid>/maps` qui contient `address`.
 fn maps_region(text: &str, address: usize) -> Option<MemoryBasicInformation> {
-    const PAGE: usize = 4096;
-    const MEM_COMMIT: u32 = 0x1000;
-    const MEM_PRIVATE: u32 = 0x20000;
-    const MEM_MAPPED: u32 = 0x40000;
-    let page = address & !(PAGE - 1);
     for line in text.lines() {
         let mut parts = line.split_whitespace();
         let (range, perms) = (parts.next()?, parts.next()?);
@@ -6049,29 +6177,16 @@ fn maps_region(text: &str, address: usize) -> Option<MemoryBasicInformation> {
             continue;
         }
         let p = perms.as_bytes();
-        let (r, w, x) = (p[0] == b'r', p[1] == b'w', p[2] == b'x');
-        let protect = match (r, w, x) {
-            (false, false, false) => 1,
-            (true, false, false) => 2,
-            (true, true, false) | (false, true, false) => 4,
-            (_, false, true) => 0x20,
-            (_, true, true) => 0x40,
-        };
         let inode = parts.nth(2).unwrap_or("0");
-        return Some(MemoryBasicInformation {
-            base_address: page as *mut c_void,
-            allocation_base: lo as *mut c_void,
-            allocation_protect: protect,
-            partition_id: 0,
-            region_size: hi - page,
-            state: MEM_COMMIT,
-            protect,
-            kind: if inode == "0" {
-                MEM_PRIVATE
-            } else {
-                MEM_MAPPED
-            },
-        });
+        return Some(vma_region(
+            address,
+            lo,
+            hi,
+            p[0] == b'r',
+            p[1] == b'w',
+            p[2] == b'x',
+            inode != "0",
+        ));
     }
     None
 }
@@ -6114,25 +6229,30 @@ pub unsafe extern "win64" fn virtual_query(
             protect,
             kind: r.kind,
         }
-    } else if let Some(r) = linux_region(address) {
-        r
     } else {
-        let next = maps
-            .keys()
-            .copied()
-            .filter(|b| *b > page)
-            .min()
-            .unwrap_or(0x0000_7fff_ffff_ffffusize);
-        let len = next.saturating_sub(page).max(PAGE);
-        MemoryBasicInformation {
-            base_address: page as *mut c_void,
-            allocation_base: std::ptr::null_mut(),
-            allocation_protect: 0,
-            partition_id: 0,
-            region_size: len,
-            state: MEM_FREE,
-            protect: 1,
-            kind: 0,
+        let (linux, linux_next) = linux_region(address);
+        if let Some(r) = linux {
+            r
+        } else {
+            // La plage libre s'arrête à la prochaine réservation ou projection.
+            let next = maps
+                .keys()
+                .copied()
+                .filter(|b| *b > page)
+                .chain(linux_next)
+                .min()
+                .unwrap_or(0x0000_7fff_ffff_ffffusize);
+            let len = next.saturating_sub(page).max(PAGE);
+            MemoryBasicInformation {
+                base_address: page as *mut c_void,
+                allocation_base: std::ptr::null_mut(),
+                allocation_protect: 0,
+                partition_id: 0,
+                region_size: len,
+                state: MEM_FREE,
+                protect: 1,
+                kind: 0,
+            }
         }
     };
     if crate::log::enabled(crate::log::Level::Trace) {
@@ -17936,6 +18056,70 @@ mod tests_sources_du_port_430 {
         p2.abandon();
         for h in [r1, w1, r2, w2, port_h] {
             close_handle(h);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_procmap_query_1165 {
+    use super::*;
+
+    /// #1165 : l'ioctl PROCMAP_QUERY rend la même région que la lecture de
+    /// `/proc/self/maps`, et une adresse libre est bornée par la projection
+    /// Linux suivante.
+    #[test]
+    fn procmap_query_comme_le_texte_1165() {
+        assert_eq!(std::mem::size_of::<ProcmapQuery>(), 104);
+        assert_eq!(PROCMAP_QUERY, 0xC068_6611);
+        if procmap_fd().is_none() {
+            eprintln!("PROCMAP_QUERY absent : repli seul vérifié");
+            return;
+        }
+        unsafe {
+            let p = libc::mmap(
+                std::ptr::null_mut(),
+                3 * 4096,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            ) as usize;
+            assert_ne!(p as *mut c_void, libc::MAP_FAILED);
+            // Un trou d'une page au milieu, deux projections autour.
+            libc::munmap((p + 4096) as *mut c_void, 4096);
+            let (none, next) = procmap_query(p + 4096 + 16).unwrap();
+            assert!(none.is_none());
+            assert_eq!(next, Some(p + 2 * 4096));
+            let mut info = std::mem::zeroed::<MemoryBasicInformation>();
+            let n = virtual_query(
+                (p + 4096 + 16) as *const c_void,
+                &mut info,
+                std::mem::size_of::<MemoryBasicInformation>(),
+            );
+            assert_ne!(n, 0);
+            assert_eq!(info.state, 0x10000);
+            assert_eq!(info.base_address as usize, p + 4096);
+            assert_eq!(info.region_size, 4096);
+
+            let local = 0u64;
+            let addrs = [
+                p + 8,
+                &local as *const u64 as usize,
+                procmap_query_comme_le_texte_1165 as fn() as usize,
+            ];
+            for a in addrs {
+                let (Some(q), None) = procmap_query(a).unwrap() else {
+                    panic!("0x{a:x} sans région");
+                };
+                let text = std::fs::read_to_string("/proc/self/maps").unwrap();
+                let t = maps_region(&text, a).unwrap();
+                assert_eq!(q.base_address, t.base_address, "0x{a:x}");
+                assert_eq!(q.allocation_base, t.allocation_base, "0x{a:x}");
+                assert_eq!(q.region_size, t.region_size, "0x{a:x}");
+                assert_eq!((q.protect, q.kind), (t.protect, t.kind), "0x{a:x}");
+            }
+            libc::munmap(p as *mut c_void, 4096);
+            libc::munmap((p + 2 * 4096) as *mut c_void, 4096);
         }
     }
 }
