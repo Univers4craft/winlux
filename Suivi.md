@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Loader: the `ext-ms-win-shell32-shellfolders-l1-1-0` contract is served by shell32 (Windows Terminal 1.25 was refused at load for SHGetKnownFolderPath). Test `normalise_les_alias_de_dll` extended (#447).
 - [x] SRW locks keep their state in the lock word, like Windows: a zeroed word (SRWLOCK_INIT, reused memory) is a free lock. The state used to live in a table keyed by address, so a lock left "held" in memory the program reset or reused blocked forever. Waiting is a futex on the word. Test `srw_etat_dans_le_mot`.
 - [x] ReleaseDC no longer deadlocks when partial drawing contains text: PuTTY froze at the first typed key in Raw and Telnet sessions (#1492).
 - [x] All 133 ntdll imports of msys-2.0.dll (Git for Windows) are served: RtlGetCurrentDirectory_U / RtlSetCurrentDirectory_U (cygpath hung after the missing one), semaphores, timers, NtQueryEvent, file and memory locks, job objects, NtAccessCheck, NtPrivilegeCheck, NtDuplicateToken, RtlCheckRegistryKey, RtlQueryRegistryValues, case conversion and prefix of Unicode strings, NtCreateSymbolicLinkObject, NtQueryDirectoryObject, transactions (none), EAs and quotas (not supported). New module `ntdll_msys.rs`, five tests.
