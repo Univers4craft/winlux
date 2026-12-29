@@ -39,6 +39,13 @@ with tempfile.NamedTemporaryFile() as handle:
             time.sleep(0.3)
             hits = [h for h in seat["holders"]([target]) if h[0] == child.pid]
             if mode == "shared":
+                if seat["same_files"](child.pid, child.pid) is None:
+                    # kcmp refusé (conteneur de CI sans ptrace, #1525) : fermé
+                    # par défaut, le fil est compté à part en plus de la table
+                    # du processus ; le programme sera arrêté, pas oublié.
+                    assert sorted(type(h[2]).__name__ for h in hits) == ["int", "tuple"], (mode, hits)
+                    print("(kcmp indisponible ici : cas « fil qui partage la table » vérifié fermé par défaut)")
+                    continue
                 # Fil qui partage la table du processus : kcmp le dit, il n'est
                 # vu qu'une fois, dans la table du processus (révocable).
                 assert [type(h[2]) for h in hits] == [int], (mode, hits)
