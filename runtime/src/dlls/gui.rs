@@ -1688,6 +1688,17 @@ fn frame_bands(rect: &Rect, width: i32) -> [Rect; 4] {
 
 /// Boîte approximative d'une commande, pour écarter ce qui tombe hors zone.
 fn cmd_bounds(cmd: &DrawCmd) -> Option<Rect> {
+    cmd_bounds_with(cmd, &mut |font, text| measure_text(font, text))
+}
+
+/// Comme `cmd_bounds`, le texte étant mesuré par `measure`. Le backend, qui
+/// tient déjà son verrou, mesure lui-même : passer par `measure_text` le
+/// reprendrait et bloquerait le programme (#1492, PuTTY figé à la première
+/// touche).
+fn cmd_bounds_with(
+    cmd: &DrawCmd,
+    measure: &mut dyn FnMut(&FontSpec, &str) -> (i32, i32),
+) -> Option<Rect> {
     Some(match cmd {
         DrawCmd::FillRect { rect, .. }
         | DrawCmd::FrameRect { rect, .. }
@@ -1715,7 +1726,7 @@ fn cmd_bounds(cmd: &DrawCmd) -> Option<Rect> {
         DrawCmd::Text {
             x, y, text, font, ..
         } => {
-            let (w, h) = measure_text(font, text);
+            let (w, h) = measure(font, text);
             Rect::from_size(*x, *y, w.max(1), h.max(1))
         }
     })
@@ -1726,8 +1737,13 @@ fn cmd_bounds(cmd: &DrawCmd) -> Option<Rect> {
 /// entièrement : rejouées, elles seraient aussitôt repeintes. Qt (OBS
 /// Studio) recopie sa zone modifiée à chaque image par GetDC + BitBlt ;
 /// sans ce tri, la liste gardait chaque image des vumètres et la mémoire
-/// grossissait d'environ 4 Mo par seconde (#912).
-pub fn prune_covered(content: &mut Vec<DrawCmd>, new_start: usize) {
+/// grossissait d'environ 4 Mo par seconde (#912). Le backend appelle ceci
+/// sous son verrou : il fournit `measure` pour la taille des textes (#1492).
+pub fn prune_covered(
+    content: &mut Vec<DrawCmd>,
+    new_start: usize,
+    measure: &mut dyn FnMut(&FontSpec, &str) -> (i32, i32),
+) {
     let new_start = new_start.min(content.len());
     let covers: Vec<Rect> = content[new_start..]
         .iter()
@@ -1751,7 +1767,7 @@ pub fn prune_covered(content: &mut Vec<DrawCmd>, new_start: usize) {
     let mut index = 0;
     content.retain(|c| {
         let keep = index >= new_start
-            || !cmd_bounds(c).is_some_and(|b| covers.iter().any(|r| inside(&b, r)));
+            || !cmd_bounds_with(c, measure).is_some_and(|b| covers.iter().any(|r| inside(&b, r)));
         index += 1;
         keep
     });
@@ -3908,6 +3924,11 @@ fn with_backend<F: FnOnce(&mut dyn GuiBackend)>(f: F) {
 pub fn measure_text(font: &FontSpec, text: &str) -> (i32, i32) {
     let mut out = None;
     with_backend(|b| out = b.measure_text(font, text));
+    text_size_or_estimate(out, font, text)
+}
+
+/// Taille mesurée par le backend, ou l'estimation à ~0,55 em par caractère.
+pub fn text_size_or_estimate(out: Option<(i32, i32)>, font: &FontSpec, text: &str) -> (i32, i32) {
     out.unwrap_or_else(|| {
         let h = if font.height == 0 {
             13
@@ -8508,7 +8529,7 @@ mod prune_covered_tests {
         for _ in 0..1000 {
             let start = content.len();
             content.push(image(10, 10, 40, 40));
-            prune_covered(&mut content, start);
+            prune_covered(&mut content, start, &mut |f, t| measure_text(f, t));
         }
         // Le fond entier, puis la dernière image de la zone repeinte.
         assert_eq!(content.len(), 2);
@@ -8531,7 +8552,7 @@ mod prune_covered_tests {
         ];
         let start = content.len();
         content.push(image(0, 0, 30, 30));
-        prune_covered(&mut content, start);
+        prune_covered(&mut content, start, &mut |f, t| measure_text(f, t));
         // Le XOR (5..10) est sous l'image : retiré ; le fond 50×50 déborde : gardé.
         assert_eq!(content.len(), 2);
         let start = content.len();
@@ -8545,7 +8566,34 @@ mod prune_covered_tests {
             pixels: vec![0; 3600],
             rop: RasterOp::Xor,
         });
-        prune_covered(&mut content, start);
+        prune_covered(&mut content, start, &mut |f, t| measure_text(f, t));
         assert_eq!(content.len(), 3);
+    }
+
+    /// Le backend trie sous son propre verrou : le texte est mesuré par la
+    /// fonction qu'il fournit, jamais par `measure_text`, qui reprendrait ce
+    /// verrou (#1492 : PuTTY restait bloqué dans ReleaseDC).
+    #[test]
+    fn text_is_measured_by_the_given_function() {
+        let text = |x: i32| DrawCmd::Text {
+            x,
+            y: 10,
+            text: "ab".into(),
+            color: 0,
+            bk: None,
+            font: FontSpec::default(),
+        };
+        let mut content = vec![text(10), text(95)];
+        let start = content.len();
+        content.push(image(0, 0, 100, 100));
+        let mut calls = 0;
+        prune_covered(&mut content, start, &mut |_, t| {
+            calls += 1;
+            (t.len() as i32 * 8, 16)
+        });
+        assert_eq!(calls, 2);
+        // 10..26 est sous l'image ; 95..111 déborde à droite et reste.
+        assert_eq!(content.len(), 2);
+        assert!(matches!(content[0], DrawCmd::Text { x: 95, .. }));
     }
 }
