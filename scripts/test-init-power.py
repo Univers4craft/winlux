@@ -28,7 +28,7 @@ assert function, "safe_power introuvable dans l'init"
 function = function.group(0)
 
 
-def run(action, sync_hangs=False, busy=False, procs=None):
+def run(action, sync_hangs=False, busy=False, procs=None, update_hangs=False):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         log = tmp / "log"
@@ -49,7 +49,7 @@ exit 0
             (proc / str(pid) / "stat").write_text(f"{pid} (prog x) {fields} 0 0 0\n")
         proc.mkdir(exist_ok=True)
         update = tmp / "winlux-update"
-        update.write_text(f"#!/bin/sh\nexit {0 if busy else 1}\n")
+        update.write_text("#!/bin/sh\nsleep 60\n" if update_hangs else f"#!/bin/sh\nexit {0 if busy else 1}\n")
         for path in (fake, update):
             path.chmod(path.stat().st_mode | stat.S_IEXEC)
         body = (function.replace("/bin/busybox", str(fake))
@@ -90,14 +90,27 @@ assert keys.split() == ["s", "u", "o"], f"garde-fou absent : {keys!r}\n{out}"
 print("sync bloqué : arrêt forcé par le noyau (s, u, o)")
 
 calls, keys, out = run("poweroff", procs={2: "S 0", 40: "I 2", 77: "Z 1"})
-assert "sleep 5" not in calls and "sleep 0.1" not in calls, calls
+# Au plus quelques 0,1 s : la question « mise à jour en cours ? » (#941).
+assert "sleep 5" not in calls and calls.count("sleep 0.1") <= 3, calls
 assert "poweroff -f" in calls, calls
 print("programmes sortis (threads du noyau, zombie) : arrêt sans attente")
 
 calls, keys, out = run("poweroff", procs={500: "S 1"})
-assert calls.count("sleep 0.1") == 50, calls.count("sleep 0.1")
+assert 50 <= calls.count("sleep 0.1") <= 53, calls.count("sleep 0.1")
 assert "poweroff -f" in calls, calls
 print("programme qui reste : 5 s au plus (50 × 0,1 s), puis l'arrêt")
+
+# #941 : média retiré, winlux-update ne répond plus (squashfs absent).
+started = time.monotonic()
+calls, keys, out = run("reboot", update_hangs=True)
+assert "reboot -f" in calls, calls
+assert time.monotonic() - started < 9, time.monotonic() - started
+print("winlux-update bloqué (média retiré) : redémarrage quand même, sans l'attendre plus de 5 s")
+assert function.index("power_watchdog=$!") < function.index("pidof Xorg"), "garde-fou armé après l'arrêt de l'affichage"
+print("garde-fou du noyau armé avant tout le reste")
+assert 'test -x /run/winlux/busybox-ram && bb=/run/winlux/busybox-ram' in function and '/bin/busybox' not in function.replace("bb=/bin/busybox", "")
+assert "/bin/busybox cp /bin/busybox /run/winlux/busybox-ram" in init
+print("session live : BusyBox copié en mémoire au démarrage, seul utilisé à l'arrêt")
 
 calls, keys, out = run("reboot", busy=True)
 assert "kill" not in calls and not keys, calls

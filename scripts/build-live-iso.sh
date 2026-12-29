@@ -759,21 +759,54 @@ if /bin/busybox grep -qw 'winlux.interactive=1' /proc/cmdline && ! /bin/busybox 
     /usr/bin/winlux --boot-splash >/run/winlux/boot-splash.log 2>&1 &
 fi
 safe_power() {
-    if /usr/bin/winlux-update --busy; then
+    # Session live (#941) : le système vient du squashfs de la clé ou de
+    # l'ISO, que l'installateur demande de retirer avant « Redémarrer
+    # maintenant ». Tout ce qui suit tourne donc avec la copie de BusyBox
+    # en mémoire (faite au démarrage), et rien n'attend un programme du
+    # média : la machine restait figée sur l'écran Prisme, sans un message.
+    bb=/bin/busybox
+    test -x /run/winlux/busybox-ram && bb=/run/winlux/busybox-ram
+    # Mise à jour en cours ? Demandé en arrière-plan, 5 s au plus : un
+    # winlux-update illisible (média retiré) ne retient pas l'arrêt.
+    /usr/bin/winlux-update --busy >/dev/null 2>&1 &
+    busy_pid=$!
+    busy_wait=0
+    while kill -0 "$busy_pid" 2>/dev/null && test "$busy_wait" -lt 50; do
+        "$bb" sleep 0.1
+        busy_wait=$((busy_wait + 1))
+    done
+    if ! kill -0 "$busy_pid" 2>/dev/null && wait "$busy_pid"; then
         echo 'Installation en cours : arrêt/redémarrage différé. Réessayez après la fin.'
         return
     fi
+    # Garde-fou : si l'écriture des disques, le remontage ou l'appel au noyau
+    # restent bloqués (session live juste après une installation : la
+    # machine restait sur le logo et il fallait forcer l'arrêt), le noyau
+    # termine lui-même au bout de 25 s : synchronisation, disques en lecture
+    # seule, puis redémarrage (b) ou arrêt (o).
+    sysrq_key=b
+    test "$1" = poweroff && sysrq_key=o
+    (
+        "$bb" sleep 25
+        echo "Winlux : arrêt forcé par le noyau ($1)"
+        echo s >/proc/sysrq-trigger
+        "$bb" sleep 2
+        echo u >/proc/sysrq-trigger
+        "$bb" sleep 1
+        echo "$sysrq_key" >/proc/sysrq-trigger
+    ) &
+    power_watchdog=$!
     # L'affichage part en premier (#2270) : un « kill -TERM -1 » commun
     # terminait l'écran de verrouillage (un script GTK, aussitôt mort) avant
     # Xorg et les applications, et le bureau déverrouillé restait visible
     # jusqu'à l'extinction. Xorg arrêté, plus rien de la session ne s'affiche ;
     # au bout de 3 s il est tué. Règle de sécurité Winlux : une session
     # verrouillée ne montre jamais son contenu, même pendant un arrêt.
-    xorg_pids=$(/bin/busybox pidof Xorg 2>/dev/null || true)
+    xorg_pids=$("$bb" pidof Xorg 2>/dev/null || true)
     if test -n "$xorg_pids"; then
         echo "Winlux : arrêt de l'affichage ($1)"
         # shellcheck disable=SC2086
-        /bin/busybox kill -TERM $xorg_pids 2>/dev/null || true
+        "$bb" kill -TERM $xorg_pids 2>/dev/null || true
         xorg_wait=0
         while test "$xorg_wait" -lt 30; do
             xorg_alive=
@@ -789,32 +822,15 @@ safe_power() {
                 test -n "$xorg_state" && test "$xorg_state" != Z && xorg_alive=1
             done
             test -z "$xorg_alive" && break
-            /bin/busybox sleep 0.1
+            "$bb" sleep 0.1
             xorg_wait=$((xorg_wait + 1))
         done
         # shellcheck disable=SC2086
-        test -n "$xorg_alive" && /bin/busybox kill -KILL $xorg_pids 2>/dev/null
+        test -n "$xorg_alive" && "$bb" kill -KILL $xorg_pids 2>/dev/null
     fi
     # Ask remaining background services to terminate before flushing disks.
     echo "Winlux : arrêt des programmes ($1)"
-    /bin/busybox kill -TERM -1 2>/dev/null || true
-    # Garde-fou : si l'écriture des disques, le remontage ou l'appel au noyau
-    # restent bloqués (session live juste après une installation : la
-    # machine restait sur le logo et il fallait forcer l'arrêt), le noyau
-    # termine lui-même au bout de 25 s : synchronisation, disques en lecture
-    # seule, puis redémarrage (b) ou arrêt (o).
-    sysrq_key=b
-    test "$1" = poweroff && sysrq_key=o
-    (
-        /bin/busybox sleep 25
-        echo "Winlux : arrêt forcé par le noyau ($1)"
-        echo s >/proc/sysrq-trigger
-        /bin/busybox sleep 2
-        echo u >/proc/sysrq-trigger
-        /bin/busybox sleep 1
-        echo "$sysrq_key" >/proc/sysrq-trigger
-    ) &
-    power_watchdog=$!
+    "$bb" kill -TERM -1 2>/dev/null || true
     # Les programmes ont jusqu'à 5 s pour partir, mais on n'attend plus les
     # 5 s entières quand ils sont déjà sortis (#383) : on regarde toutes les
     # 0,1 s s'il reste un processus, hors init, garde-fou, threads du noyau
@@ -836,14 +852,14 @@ safe_power() {
             break
         done
         test -z "$power_left" && break
-        /bin/busybox sleep 0.1
+        "$bb" sleep 0.1
         power_wait=$((power_wait + 1))
     done
     echo "Winlux : écriture des disques"
-    /bin/busybox sync
-    /bin/busybox mount -o remount,ro / 2>/dev/null || true
+    "$bb" sync
+    "$bb" mount -o remount,ro / 2>/dev/null || true
     echo "Winlux : $1"
-    /bin/busybox "$1" -f
+    "$bb" "$1" -f
 }
 trap 'safe_power poweroff' USR2
 trap 'safe_power reboot' TERM
@@ -966,6 +982,12 @@ fi
 # ensuite si on en choisit un autre.
 live_session=
 /bin/busybox grep -q ' /run/winlux/live/lower ' /proc/mounts 2>/dev/null && live_session=1
+# BusyBox en mémoire pour l'arrêt (#941) : le média de la session live peut
+# être retiré avant « Redémarrer maintenant ».
+if test -n "$live_session"; then
+    /bin/busybox cp /bin/busybox /run/winlux/busybox-ram 2>/dev/null && /bin/busybox chmod 0755 /run/winlux/busybox-ram || \
+        /bin/busybox rm -f /run/winlux/busybox-ram
+fi
 if { test -e /etc/winlux/install-config.json || test -n "$live_session"; } && ! test -s /etc/timezone; then
     tz_locale=$(/bin/busybox sed -n 's/^LANG=\([a-zA-Z_]*\).*/\1/p' /etc/default/locale 2>/dev/null | /bin/busybox head -n 1)
     # La session live démarre en français quand la locale n'est pas fixée (plus bas).
