@@ -59,8 +59,15 @@ mac() {
     smbclient "//$host/Photos été" -p "$port" -m SMB3 --option='client min protocol=SMB3' "$@"
 }
 
-smbclient -L "$host" -p "$port" -m SMB3_11 --client-protection=sign -U 'wlxalice%Motdepasse-1' 2>/dev/null \
-    | grep -q 'Photos été' || fail "Windows 11 : le partage n'apparaît pas dans la liste"
+# Liste écrite en UTF-8 quelle que soit la locale de l'exécutant (#999 : sur
+# l'exécutant de damien-pc, le nom accentué manquait à la liste) ; en cas
+# d'échec, la sortie de smbclient est montrée pour savoir pourquoi.
+LC_ALL=C.UTF-8 smbclient -L "$host" -p "$port" -m SMB3_11 --client-protection=sign \
+    --option='unix charset=UTF-8' -U 'wlxalice%Motdepasse-1' >"$work/liste.log" 2>&1 || true
+if ! grep -q 'Photos été' "$work/liste.log"; then
+    sed 's/^/  smbclient -L : /' "$work/liste.log" >&2
+    fail "Windows 11 : le partage n'apparaît pas dans la liste"
+fi
 printf 'Bonjour depuis Windows\r\n' > "$work/note.txt"
 win -U 'wlxalice%Motdepasse-1' -c "mkdir \"Été\"; put \"$work/note.txt\" \"Été/Résumé.txt\"" >"$work/smb.log" 2>&1 \
     || fail "Windows 11 : nom accentué refusé"
