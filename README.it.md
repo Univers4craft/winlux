@@ -141,7 +141,7 @@ La barra delle applicazioni del progetto, fotografata su un'installazione nuova 
 | **Ultima versione pubblicata** | [**v0.2.21**](https://github.com/Univers4craft/winlux/releases/tag/v0.2.21) (17 novembre 2026). L'etichetta `v0.2.22` esiste ma non è mai stata pubblicata; la prossima versione pubblicata sarà la **v0.2.23**. |
 | **Prossimo traguardo** | **v0.3**: ogni applicazione provata si installa e apre la sua prima finestra. |
 | **Sviluppo** | Dal 18 dicembre 2026 il lavoro quotidiano avviene sul Forgejo self-hosted del manutentore; `master` su GitHub viene sincronizzato dopo ogni merge e i lavori di CI pesanti (Release, ISO, kernel) girano anche su GitHub Actions. Al 23 dicembre 2026: 485 issue aperte (62 urgenti) e 270 pull request su Forgejo, 207 vecchie issue ancora aperte su GitHub. |
-| **Hardware** | PC x86-64; avvio BIOS, UEFI a 64 bit o UEFI a 32 bit; Secure Boot su UEFI a 64 bit. |
+| **Hardware** | PC x86-64; avvio BIOS, UEFI a 64 bit o UEFI a 32 bit; **disattivate Secure Boot** per ora: le ISO pubblicate non sono ancora firmate ([istruzioni](docs/SECURE-BOOT.md)). |
 | **Programmi Windows** | Eseguibili a **64 bit** e **32 bit** (32 bit dalla v0.2.20, ancora parziale). |
 | **Verifica** | Ogni modifica passa da una pull request e dalla CI (formattazione, Clippy, test unitari, veri test PE, screenshot confrontati, circa 1.800 controlli). Ogni ISO viene provata in macchine virtuali prima della pubblicazione. |
 
@@ -176,7 +176,7 @@ Oggi Winlux usa il kernel e i pacchetti di Ubuntu 26.04. Il progetto costruisce 
 - **Kernel Winlux**: un kernel Linux **6.18 LTS** configurato, compilato e pacchettizzato (`.deb` di kernel, moduli e header) dal progetto, sul ramo sperimentale `core/main`. Al 23 dicembre 2026 la sua seconda versione si compila in CI e una ISO di prova costruita su di esso **si avvia, si installa e arriva al desktop in BIOS, UEFI e UEFI a 32 bit**. Nella stessa macchina virtuale usa la stessa memoria del kernel Ubuntu (circa 20 MB in meno) e i programmi Windows funzionano allo stesso modo, ma si avvia ancora più lentamente: 6,3 s dal kernel al desktop, contro 3,4 s con quello di Ubuntu. È un **difetto noto in corso di correzione**, non lo stato definitivo: i suoi moduli pesano il doppio del dovuto (305 MB contro 147 MB, per informazioni sui tipi duplicate; issue Forgejo #1156), la correzione è già inviata e una terza versione che la contiene è in costruzione e verrà rimisurata. Non è ancora nella ISO pubblicata.
 - **Pacchetti**: APT, `dpkg` e i `.deb` restano, ma con repository e chiavi di firma di Winlux; alla fine non sarà usato alcun repository binario Ubuntu o Debian.
 - **Niente systemd**: Winlux ha il suo init e lo mantiene. `udev` e AppArmor restano.
-- **Secure Boot**: oggi tramite lo shim firmato dall'autorità UEFI di terze parti; poi con le chiavi del progetto, registrate dall'utente.
+- **Secure Boot**: per ora le ISO pubblicate si avviano con Secure Boot disattivato. Poi: lo shim firmato dall'autorità UEFI di terze parti con un kernel Winlux firmato, e in seguito le chiavi del progetto, registrate dall'utente.
 - **Desktop senza XFCE**: la barra delle applicazioni è ora quella di Winlux; si è verificato che un'installazione nuova costruita senza pacchetti XFCE non contiene alcun pacchetto o processo XFCE, anche dopo un aggiornamento. Arriva su `master` con la pull request in revisione.
 - **Grafica**: Xorg per ora; poi il server grafico di Winlux, che parlerà prima Wayland (con Xwayland per i vecchi programmi X11).
 
