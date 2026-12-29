@@ -8272,19 +8272,20 @@ unsafe fn create_process_common(
         } else {
             format!("\"\"{win}\" {raw}\"")
         };
-        host_path = std::path::PathBuf::from("cmd.exe");
+        host_path = crate::paths::builtin_tool_path("cmd.exe");
         args = vec!["/c".to_string(), tail.clone()];
         format!("C:\\Windows\\system32\\cmd.exe /c {tail}")
     } else {
         line
     };
     // msiexec.exe, reg.exe et regedit.exe intégrés : pas de fichier sur disque.
-    let mut builtin_tool = host_path.as_os_str() == "cmd.exe";
+    let mut builtin_tool = host_path.as_os_str() == "cmd.exe"
+        || (crate::paths::is_program_stub(&host_path) && crate::cmd::is_cmd(&host_path));
     if (!host_path.exists() || crate::paths::is_program_stub(&host_path))
         && crate::msi::is_msiexec(&host_path)
     {
         // msiexec.exe est intégré au runtime : `winlux msiexec.exe …`.
-        host_path = std::path::PathBuf::from("msiexec.exe");
+        host_path = crate::paths::builtin_tool_path("msiexec.exe");
         builtin_tool = true;
     }
     if (!host_path.exists() || crate::paths::is_program_stub(&host_path))
@@ -8304,13 +8305,13 @@ unsafe fn create_process_common(
         } else {
             format!("{name}.exe")
         };
-        // powershell.exe : le chemin absolu de son fichier témoin, pas un nom
-        // que l'enfant chercherait de nouveau dans son dossier courant, où un
-        // autre powershell.exe passerait avant le relais (#1040).
+        // Le chemin absolu du fichier témoin de l'outil, pas un nom que
+        // l'enfant chercherait de nouveau dans son dossier courant, où un
+        // autre programme du même nom passerait avant l'outil (#1562, #1563).
         host_path = if crate::cmd::powershell::is_powershell(&host_path) {
             crate::paths::powershell_stub().unwrap_or_else(|| std::path::PathBuf::from(name))
         } else {
-            std::path::PathBuf::from(name)
+            crate::paths::builtin_tool_path(&name)
         };
         builtin_tool = true;
     }

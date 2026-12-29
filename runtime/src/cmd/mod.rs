@@ -1575,11 +1575,11 @@ fn start_program(program: &str, args: &str, io: &Io) -> Running {
         }
         Launch::Builtin(name) => {
             let mut c = Command::new(runtime());
-            // powershell.exe : chemin absolu de son témoin, pour qu'un
-            // powershell.exe du dossier courant ne passe pas avant le relais.
+            // Chemin absolu du témoin de l'outil, pour qu'un programme du
+            // même nom dans le dossier courant ne passe pas avant (#1562).
             match crate::paths::powershell_stub().filter(|_| *name == "powershell.exe") {
                 Some(stub) => c.arg(stub),
-                None => c.arg(name),
+                None => c.arg(crate::paths::builtin_tool_path(name)),
             };
             c.args(&argv);
             c.env(
