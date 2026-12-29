@@ -437,6 +437,150 @@ pub unsafe extern "win64" fn open_file(name: *const u8, of: *mut u8, style: u32)
     h as i32
 }
 
+// ---------- _lopen, _lcreat, _lread… (interface de fichiers 16 bits) ----------
+//
+// Fonctions héritées que garde kernel32 et dont se sert encore l'extracteur
+// IExpress (vcredist 2005). Le HFILE rendu est le handle de CreateFile,
+// HFILE_ERROR (-1) en cas d'échec ; documentation publique de chacune.
+
+const HFILE_ERROR: i32 = -1;
+
+/// Accès et partage d'un style OF_* de _lopen.
+fn hfile_access_share(style: u32) -> (u32, u32) {
+    let access = match style & 3 {
+        1 => 0x4000_0000u32, // OF_WRITE
+        2 => 0xC000_0000,    // OF_READWRITE
+        _ => 0x8000_0000,    // OF_READ
+    };
+    let share = match style & 0x70 {
+        0x10 => 0, // OF_SHARE_EXCLUSIVE
+        0x20 => 1, // OF_SHARE_DENY_WRITE
+        0x30 => 2, // OF_SHARE_DENY_READ
+        _ => 3,    // OF_SHARE_DENY_NONE, OF_SHARE_COMPAT
+    };
+    (access, share)
+}
+
+unsafe fn hfile_create(
+    name: *const u8,
+    access: u32,
+    share: u32,
+    disposition: u32,
+    attrs: u32,
+) -> i32 {
+    if name.is_null() {
+        set_last_error(ERROR_INVALID_PARAMETER);
+        return HFILE_ERROR;
+    }
+    let h = api!(
+        "kernel32",
+        "CreateFileA",
+        fn(*const u8, u32, u32, usize, u32, u32, usize) -> usize,
+        name,
+        access,
+        share,
+        0,
+        disposition,
+        attrs,
+        0
+    )
+    .unwrap_or(INVALID_HANDLE_VALUE);
+    if h == INVALID_HANDLE_VALUE {
+        HFILE_ERROR
+    } else {
+        h as i32
+    }
+}
+
+pub unsafe extern "win64" fn l_open(name: *const u8, style: i32) -> i32 {
+    let (access, share) = hfile_access_share(style as u32);
+    hfile_create(name, access, share, 3, 0x80) // OPEN_EXISTING
+}
+
+pub unsafe extern "win64" fn l_creat(name: *const u8, attr: i32) -> i32 {
+    // 0 normal, 1 lecture seule, 2 caché, 4 système : les bits de FILE_ATTRIBUTE_*.
+    let attrs = match attr as u32 & 7 {
+        0 => 0x80,
+        a => a,
+    };
+    hfile_create(name, 0xC000_0000, 3, 2, attrs) // CREATE_ALWAYS
+}
+
+pub unsafe extern "win64" fn l_read(h: i32, buf: *mut c_void, count: u32) -> u32 {
+    let mut done = 0u32;
+    let ok = api!(
+        "kernel32",
+        "ReadFile",
+        fn(usize, *mut c_void, u32, *mut u32, usize) -> i32,
+        h as u32 as usize,
+        buf,
+        count,
+        &mut done,
+        0
+    )
+    .unwrap_or(0);
+    if ok == 0 {
+        HFILE_ERROR as u32
+    } else {
+        done
+    }
+}
+
+pub unsafe extern "win64" fn l_write(h: i32, buf: *const c_void, count: u32) -> u32 {
+    let mut done = 0u32;
+    let ok = api!(
+        "kernel32",
+        "WriteFile",
+        fn(usize, *const c_void, u32, *mut u32, usize) -> i32,
+        h as u32 as usize,
+        buf,
+        count,
+        &mut done,
+        0
+    )
+    .unwrap_or(0);
+    if ok == 0 {
+        HFILE_ERROR as u32
+    } else {
+        done
+    }
+}
+
+pub unsafe extern "win64" fn l_llseek(h: i32, offset: i32, origin: i32) -> i32 {
+    // Mêmes origines que SetFilePointer (FILE_BEGIN, FILE_CURRENT, FILE_END).
+    if !(0..=2).contains(&origin) {
+        set_last_error(ERROR_INVALID_PARAMETER);
+        return HFILE_ERROR;
+    }
+    api!(
+        "kernel32",
+        "SetFilePointer",
+        fn(usize, i32, *mut i32, u32) -> u32,
+        h as u32 as usize,
+        offset,
+        std::ptr::null_mut(),
+        origin as u32
+    )
+    .map(|p| p as i32)
+    .unwrap_or(HFILE_ERROR)
+}
+
+pub unsafe extern "win64" fn l_close(h: i32) -> i32 {
+    if api!(
+        "kernel32",
+        "CloseHandle",
+        fn(usize) -> i32,
+        h as u32 as usize
+    )
+    .unwrap_or(0)
+        != 0
+    {
+        0
+    } else {
+        HFILE_ERROR
+    }
+}
+
 /// CreateFile2(nom, accès, partage, disposition, paramètres étendus).
 pub unsafe extern "win64" fn create_file_2(
     name: *const u16,
@@ -2075,6 +2219,14 @@ pub fn exports() -> Exports {
         "SetSearchPathMode" => fn set_search_path_mode,
         "WinExec" => fn win_exec,
         "OpenFile" => fn open_file,
+        "_lopen" => fn l_open,
+        "_lcreat" => fn l_creat,
+        "_lread" => fn l_read,
+        "_hread" => fn l_read,
+        "_lwrite" => fn l_write,
+        "_hwrite" => fn l_write,
+        "_llseek" => fn l_llseek,
+        "_lclose" => fn l_close,
         "CreateFile2" => fn create_file_2,
         "GetBinaryTypeW" => fn get_binary_type_w,
         "GetBinaryTypeA" => fn get_binary_type_a,
@@ -2182,6 +2334,33 @@ pub fn exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// _lcreat, _lwrite, _llseek, _lopen, _lread, _lclose sur un vrai
+    /// fichier (extracteur IExpress des vcredist 2005).
+    #[test]
+    fn fonctions_hfile_heritees() {
+        let _teb = crate::process::test_teb();
+        let dir = std::env::temp_dir().join(format!("wlx-hfile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = format!("{}\0", crate::paths::to_windows(&dir.join("a.bin")));
+        unsafe {
+            let h = l_creat(path.as_ptr(), 0);
+            assert_ne!(h, HFILE_ERROR);
+            assert_eq!(l_write(h, b"winlux".as_ptr().cast(), 6), 6);
+            assert_eq!(l_close(h), 0);
+            let h = l_open(path.as_ptr(), 0);
+            assert_ne!(h, HFILE_ERROR);
+            assert_eq!(l_llseek(h, 0, 2), 6);
+            assert_eq!(l_llseek(h, 3, 0), 3);
+            let mut buf = [0u8; 8];
+            assert_eq!(l_read(h, buf.as_mut_ptr().cast(), 8), 3);
+            assert_eq!(&buf[..3], b"lux");
+            assert_eq!(l_llseek(h, 0, 7), HFILE_ERROR);
+            assert_eq!(l_close(h), 0);
+            assert_eq!(l_open(b"Z:\\nexiste\\pas.bin\0".as_ptr(), 0), HFILE_ERROR);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// #589 : les importations kernel32 de Rufus sont servies. Chacune
     /// l'est déjà par un autre module (kernel32_node, win32_basics,
