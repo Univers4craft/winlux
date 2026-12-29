@@ -7,6 +7,11 @@ import subprocess
 import sys
 import time
 
+# Codes de curl d'un transfert interrompu (connexion coupée, délai, débit
+# nul) : on reprend avec --continue-at. Les autres (404, TLS…) échouent.
+INTERRUPTED = {7, 18, 28, 52, 55, 56}
+ATTEMPTS = 6
+
 def report(phase, done, total, item):
     destination = Path(os.environ.get("WINLUX_PROGRESS_FILE", "/run/winlux/update-progress"))
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -46,11 +51,16 @@ def main():
             if total and destination.exists() and destination.stat().st_size > total:
                 destination.unlink()
             if not (total and destination.exists() and destination.stat().st_size == total):
-                for attempt in range(2):
+                restarted = False
+                for attempt in range(ATTEMPTS):
                     resumed = destination.exists() and destination.stat().st_size > 0
+                    # Pas de durée maximale (#1349) : « --max-time 900 » coupait
+                    # toute mise à jour de plus de 15 min de téléchargement
+                    # (1,8 Go à 1 Mo/s). On abandonne seulement un transfert
+                    # arrêté (moins de 1 Kio/s pendant 60 s), puis on reprend.
                     command = ["curl", "--fail", "--silent", "--show-error", "--location",
                         "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "--connect-timeout", "15",
-                        "--max-time", "900", "--output", str(destination)]
+                        "--speed-limit", "1024", "--speed-time", "60", "--output", str(destination)]
                     if resumed: command += ["--continue-at", "-"]
                     child = subprocess.Popen(command + [source])
                     try:
@@ -61,8 +71,13 @@ def main():
                         if child.poll() is None:
                             child.terminate(); child.wait()
                     if child.returncode == 0: break
-                    if resumed and child.returncode in (33, 36) and attempt == 0:
+                    if resumed and child.returncode in (33, 36) and not restarted:
+                        restarted = True
                         destination.unlink(missing_ok=True)
+                        continue
+                    # Connexion coupée ou arrêtée : reprise là où on en était.
+                    if child.returncode in INTERRUPTED and attempt < ATTEMPTS - 1:
+                        time.sleep(min(30, 5 * (attempt + 1)))
                         continue
                     raise subprocess.CalledProcessError(child.returncode, "curl")
         report("downloading", destination.stat().st_size, total, "Téléchargement")
