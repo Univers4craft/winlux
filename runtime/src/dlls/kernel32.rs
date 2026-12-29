@@ -8304,7 +8304,14 @@ unsafe fn create_process_common(
         } else {
             format!("{name}.exe")
         };
-        host_path = std::path::PathBuf::from(name);
+        // powershell.exe : le chemin absolu de son fichier témoin, pas un nom
+        // que l'enfant chercherait de nouveau dans son dossier courant, où un
+        // autre powershell.exe passerait avant le relais (#1040).
+        host_path = if crate::cmd::powershell::is_powershell(&host_path) {
+            crate::paths::powershell_stub().unwrap_or_else(|| std::path::PathBuf::from(name))
+        } else {
+            std::path::PathBuf::from(name)
+        };
         builtin_tool = true;
     }
     // Programme Windows introuvable (Powershell.exe lancé par ScreenToGif) :

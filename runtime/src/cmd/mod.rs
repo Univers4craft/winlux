@@ -338,6 +338,9 @@ pub fn resolve(program: &str) -> Option<Launch> {
         "hostname" => Some("hostname.exe"),
         "whoami" => Some("whoami.exe"),
         "chcp" => Some("chcp.com"),
+        // Relais PowerShell de Winlux (#1040, #1519) : sous Windows, le
+        // dossier de powershell.exe est dans le PATH.
+        "powershell" | "pwsh" => Some("powershell.exe"),
         _ => None,
     };
     let found = find_with_pathext(name);
@@ -1556,7 +1559,13 @@ fn start_program(program: &str, args: &str, io: &Io) -> Running {
         }
         Launch::Builtin(name) => {
             let mut c = Command::new(runtime());
-            c.arg(name).args(&argv);
+            // powershell.exe : chemin absolu de son témoin, pour qu'un
+            // powershell.exe du dossier courant ne passe pas avant le relais.
+            match crate::paths::powershell_stub().filter(|_| *name == "powershell.exe") {
+                Some(stub) => c.arg(stub),
+                None => c.arg(name),
+            };
+            c.args(&argv);
             c.env(
                 "WINLUX_COMMAND_LINE",
                 format!("{name} {}", args.trim_start()),

@@ -569,6 +569,8 @@ fn temoin_de_powershell_1040() {
     let p = program_stub(&c(
         "WINDOWS\\System32\\WindowsPowerShell\\v1.0\\PowerShell.exe",
     ));
+    let q = powershell_stub();
+    let stub = p.as_deref().is_some_and(is_program_stub);
     match saved {
         Some(v) => std::env::set_var("XDG_DATA_HOME", v),
         None => std::env::remove_var("XDG_DATA_HOME"),
@@ -576,6 +578,9 @@ fn temoin_de_powershell_1040() {
     let p = p.expect("témoin");
     assert!(p.starts_with(env.root.join("data")) && p.is_file(), "{p:?}");
     assert!(p.ends_with("system32/powershell.exe"));
+    // Chemin absolu donné à l'enfant par CreateProcess.
+    assert_eq!(q.as_deref(), Some(p.as_path()));
+    assert!(p.is_absolute() && stub);
 }
 
 /// #634 : C:\Windows\System32\drivers\etc est le /etc de Linux, et
