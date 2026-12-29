@@ -45,8 +45,10 @@ with tempfile.TemporaryDirectory(prefix="winlux-3278.") as temporary:
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 
+        # 30 s par appel (#695) : le test mesure la mémoire, pas la latence ;
+        # sur le 302 chargé (~20), un Notify a dépassé 3 s.
         def call(method, params=None, interface=NAME):
-            return bus.call_sync(NAME, PATH, interface, method, params, None, Gio.DBusCallFlags.NONE, 3000, None)
+            return bus.call_sync(NAME, PATH, interface, method, params, None, Gio.DBusCallFlags.NONE, 30000, None)
 
         for _ in range(100):
             try:
