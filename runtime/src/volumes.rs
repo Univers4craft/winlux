@@ -1630,10 +1630,13 @@ pub fn phone_add(mountpoint: &str, label: &str) -> Result<String, String> {
     let mounted = gvfs_mounts();
     mounts::with_lock(|all| {
         // Appareils d'une session fermée (GVFS démonté) : lettre rendue.
-        all.retain(|m| {
-            m.kind != "phone"
-                || phone_owner(&m.mountpoint.to_string_lossy()).is_some_and(|u| mounted.contains(&u))
-        });
+        // Table des montages illisible : rien n'est retiré.
+        if let Some(mounted) = &mounted {
+            all.retain(|m| {
+                m.kind != "phone"
+                    || phone_owner(&m.mountpoint.to_string_lossy()).is_some_and(|u| mounted.contains(&u))
+            });
+        }
         if let Some(m) = all.iter().find(|m| m.kind == "phone" && m.mountpoint == point) {
             return Ok(format!("{}:", m.letter));
         }
@@ -1680,9 +1683,11 @@ fn phone_owner(path: &str) -> Option<u32> {
     uid.parse().ok()
 }
 
-/// Comptes dont GVFS a son montage FUSE (`/run/user/<uid>/gvfs`).
-fn gvfs_mounts() -> BTreeSet<u32> {
-    let text = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+/// Comptes dont GVFS a son montage FUSE (`/run/user/<uid>/gvfs`) ; None si
+/// la table des montages ne se lit pas (jamais pris pour « aucun »).
+fn gvfs_mounts() -> Option<BTreeSet<u32>> {
+    let raw = std::fs::read("/proc/self/mountinfo").ok()?;
+    let text = String::from_utf8_lossy(&raw);
     let mut found = BTreeSet::new();
     for line in text.lines() {
         let (left, right) = line.split_once(" - ").unwrap_or((line, ""));
@@ -1702,21 +1707,26 @@ fn gvfs_mounts() -> BTreeSet<u32> {
             found.insert(uid);
         }
     }
-    found
+    Some(found)
 }
 
 /// Appareil débranché ou démonté : sa lettre est rendue (#1309).
 pub fn phone_remove(mountpoint: &str) -> Result<String, String> {
     let point = PathBuf::from(mountpoint);
-    let mut gone = Vec::new();
-    for m in mounts::list()
-        .into_iter()
-        .filter(|m| m.kind == "phone" && m.mountpoint == point)
-    {
-        mounts::remove(m.letter).map_err(|e| e.to_string())?;
-        gone.push(format!("{}:", m.letter));
-    }
-    Ok(gone.join(" "))
+    // Recherche et retrait sous le même verrou : deux demandes simultanées
+    // du relais ne retirent jamais une lettre réattribuée entre-temps.
+    mounts::with_lock(|all| {
+        let mut gone = Vec::new();
+        all.retain(|m| {
+            let hit = m.kind == "phone" && m.mountpoint == point;
+            if hit {
+                gone.push(format!("{}:", m.letter));
+            }
+            !hit
+        });
+        Ok(gone.join(" "))
+    })
+    .map_err(|e| e.to_string())
 }
 
 fn letter_arg(a: Option<&String>) -> Option<char> {
