@@ -169,6 +169,11 @@ _TR = {
     '‹  Retour': ('‹  Back', '‹  Volver', '‹  Zurück'),
     'Paramètres · ': ('Settings · ', 'Configuración · ', 'Einstellungen · '),
     'Fichier · ': ('File · ', 'Archivo · ', 'Datei · '),
+    'Dossiers': ('Folders', 'Carpetas', 'Ordner'),
+    'Dossier · ': ('Folder · ', 'Carpeta · ', 'Ordner · '),
+    'Corbeille': ('Recycle Bin', 'Papelera de reciclaje', 'Papierkorb'),
+    'Ce PC': ('This PC', 'Este equipo', 'Dieser PC'),
+    'Téléchargements': ('Downloads', 'Descargas', 'Downloads'),
     'Menu Démarrer': ('Start menu', 'Menú Inicio', 'Startmenü'),
     'Données des programmes': ('Program data', 'Datos de programas', 'Programmdaten'),
     '30 premiers fichiers affichés. Précisez la recherche.': ('First 30 files shown. Refine your search.', 'Se muestran los 30 primeros archivos. Precise la búsqueda.', 'Die ersten 30 Dateien werden angezeigt. Verfeinern Sie die Suche.'),
@@ -958,6 +963,7 @@ class Start(Gtk.Application):
         if page_first(self.results, found, query):self.open_setting(found[0][1])
         elif self.results:self.launch(self.results[0])
         elif found:self.open_setting(found[0][1])
+        elif places_for(query):self.run_tool(["winlux-shell-app", "explorer", places_for(query)[0][2]])
         elif self.file_results:self.open_file(self.file_results[0])
 
     def launch(self, app):
@@ -1118,6 +1124,16 @@ class Start(Gtk.Application):
                     button = self.result_button(label, "preferences-system", _t("Paramètres · ") + label)
                     on_click(button, lambda target=page: self.open_setting(target))
                     self.content.pack_start(button, False, False, 0)
+            places = places_for(query) if query else []
+            if places:
+                heading = Gtk.Label(label=_t("Meilleur résultat") if not (self.results or pages) else _t("Dossiers"),
+                                    xalign=0, margin_top=10)
+                heading.get_style_context().add_class("heading")
+                self.content.pack_start(heading, False, False, 0)
+                for label, icon, target in places:
+                    button = self.result_button(label, icon, _t("Dossier · ") + label)
+                    on_click(button, lambda where=target: self.run_tool(["winlux-shell-app", "explorer", where]))
+                    self.content.pack_start(button, False, False, 0)
             if self.file_results:
                 heading = Gtk.Label(label=_t("Documents"), xalign=0, margin_top=10)
                 heading.get_style_context().add_class("heading")
@@ -1131,7 +1147,7 @@ class Start(Gtk.Application):
                 self.content.pack_start(button, False, False, 0)
             if len(self.file_results) == 30:
                 self.content.pack_start(Gtk.Label(label=_t("30 premiers fichiers affichés. Précisez la recherche."), xalign=0), False, False, 0)
-            if not self.results and not (query and (self.file_results or pages)):
+            if not self.results and not (query and (self.file_results or pages or places)):
                 self.content.pack_start(Gtk.Label(label=_t("Aucune application trouvée")), False, False, 0)
         else:
             grid = Gtk.Grid(column_homogeneous=True, column_spacing=4, row_spacing=12)
@@ -1846,6 +1862,47 @@ def settings_for(query):
         elif found_in(query, keywords):
             found.append((3, label, page))
     return [(label, page) for _, label, page in sorted(found, key=lambda item: (item[0], indexed(item[1])[0]))]
+
+
+# Emplacements du shell (#1318) : la Corbeille, Ce PC, le Réseau et les
+# dossiers personnels se trouvent comme dans l'Explorateur. Cible : chemin
+# donné à « winlux-shell-app explorer » (lieux spéciaux de l'Explorateur, ou
+# dossier). Mots-clés des quatre langues, repliés par found_in.
+PLACES_INDEX = [
+    ("Corbeille", "user-trash", "C:\\.local\\share\\Trash\\files",
+     "corbeille poubelle elements supprimes recycle bin trash deleted papelera reciclaje Papierkorb Mulleimer"),
+    ("Ce PC", "computer", "::pc",
+     "ce pc ordinateur poste de travail disques lecteurs this pc computer my computer drives este equipo unidades Dieser PC Computer Laufwerke"),
+    ("Réseau", "network-workgroup", "::net",
+     "reseau partages ordinateurs du reseau network shares red recursos compartidos Netzwerk Freigaben"),
+]
+# Mots-clés des dossiers personnels, d'après leur nom replié.
+FOLDER_WORDS = {
+    "bureau": "desktop escritorio schreibtisch", "desktop": "bureau escritorio schreibtisch",
+    "documents": "documentos dokumente", "images": "pictures photos imagenes bilder",
+    "pictures": "images photos imagenes bilder", "musique": "music musica musik", "music": "musique musica musik",
+    "videos": "video videos",
+}
+
+
+def places_for(query, home=None):
+    """Emplacements trouvés : (titre, icône, cible) — Corbeille, Ce PC, Réseau,
+    Téléchargements et dossiers personnels dont le nom ou un mot-clé commence
+    par la recherche."""
+    if not query: return []
+    found = []
+    for french, icon, target, keywords in PLACES_INDEX:
+        label = _t(french)
+        if found_in(query, label) or found_in(query, french) or found_in(query, keywords):
+            found.append((label, icon, target))
+    downloads = downloads_dir(home)
+    if found_in(query, downloads.name) or found_in(query, "telechargements downloads descargas"):
+        found.append((downloads.name, "folder-download", str(downloads)))
+    for folder in user_dirs(home):
+        extra = FOLDER_WORDS.get(words(folder.name), "")
+        if found_in(query, folder.name) or (extra and found_in(query, extra)):
+            found.append((folder.name, "folder", str(folder)))
+    return found
 
 
 def page_first(apps, pages, query):
