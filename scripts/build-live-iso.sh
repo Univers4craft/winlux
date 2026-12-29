@@ -764,10 +764,12 @@ safe_power() {
     # maintenant ». Tout ce qui suit tourne donc avec la copie de BusyBox
     # en mémoire (faite au démarrage), et rien n'attend un programme du
     # média : la machine restait figée sur l'écran Prisme, sans un message.
-    bb=/bin/busybox
-    test -x /run/winlux/busybox-ram && bb=/run/winlux/busybox-ram
-    # Mise à jour en cours ? Demandé en arrière-plan, 5 s au plus : un
-    # winlux-update illisible (média retiré) ne retient pas l'arrêt.
+    # Copie choisie au démarrage seulement (variable de l'init, jamais un
+    # fichier qu'un compte pourrait poser) ; sinon celle du système.
+    bb=${power_bb:-/bin/busybox}
+    # Mise à jour en cours ? Demandé en arrière-plan, 5 s au plus. Sans
+    # réponse : en session live (média retiré), l'arrêt continue ; sur un
+    # système installé, il est différé, comme pendant une mise à jour.
     /usr/bin/winlux-update --busy >/dev/null 2>&1 &
     busy_pid=$!
     busy_wait=0
@@ -775,7 +777,12 @@ safe_power() {
         "$bb" sleep 0.1
         busy_wait=$((busy_wait + 1))
     done
-    if ! kill -0 "$busy_pid" 2>/dev/null && wait "$busy_pid"; then
+    if kill -0 "$busy_pid" 2>/dev/null; then
+        if test -z "${power_live:-}"; then
+            echo 'Installation en cours : arrêt/redémarrage différé. Réessayez après la fin.'
+            return
+        fi
+    elif wait "$busy_pid"; then
         echo 'Installation en cours : arrêt/redémarrage différé. Réessayez après la fin.'
         return
     fi
@@ -787,6 +794,8 @@ safe_power() {
     sysrq_key=b
     test "$1" = poweroff && sysrq_key=o
     (
+        # Survit au « kill -TERM -1 » qui suit : l'ignorance passe à son sleep.
+        trap '' TERM
         "$bb" sleep 25
         echo "Winlux : arrêt forcé par le noyau ($1)"
         echo s >/proc/sysrq-trigger
@@ -983,10 +992,17 @@ fi
 live_session=
 /bin/busybox grep -q ' /run/winlux/live/lower ' /proc/mounts 2>/dev/null && live_session=1
 # BusyBox en mémoire pour l'arrêt (#941) : le média de la session live peut
-# être retiré avant « Redémarrer maintenant ».
+# être retiré avant « Redémarrer maintenant ». Dans un dossier de root seul
+# (/run est à root, 0755), jamais dans /run/winlux ouvert à tous.
+power_bb=
+power_live=
 if test -n "$live_session"; then
-    /bin/busybox cp /bin/busybox /run/winlux/busybox-ram 2>/dev/null && /bin/busybox chmod 0755 /run/winlux/busybox-ram || \
-        /bin/busybox rm -f /run/winlux/busybox-ram
+    power_live=1
+    /bin/busybox rm -rf /run/winlux-init
+    if /bin/busybox mkdir -m 0700 /run/winlux-init && \
+        /bin/busybox cp /bin/busybox /run/winlux-init/busybox && /bin/busybox chmod 0700 /run/winlux-init/busybox; then
+        power_bb=/run/winlux-init/busybox
+    fi
 fi
 if { test -e /etc/winlux/install-config.json || test -n "$live_session"; } && ! test -s /etc/timezone; then
     tz_locale=$(/bin/busybox sed -n 's/^LANG=\([a-zA-Z_]*\).*/\1/p' /etc/default/locale 2>/dev/null | /bin/busybox head -n 1)
