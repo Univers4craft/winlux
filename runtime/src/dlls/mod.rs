@@ -2090,6 +2090,22 @@ pub fn normalize(dll: &str) -> String {
     if base.starts_with("msvcr") && base != "msvcrt" {
         return "msvcrt".into();
     }
+    // Bibliothèque C++ d'avant 2015 (msvcp80 de DevIL dans Worms W.M.D,
+    // #1140) : la table de msvcp140. Une vraie DLL à côté du programme
+    // passe avant (`prefers_real_file`, le chargeur cherche le nom d'origine).
+    if matches!(
+        base,
+        "msvcp60"
+            | "msvcp70"
+            | "msvcp71"
+            | "msvcp80"
+            | "msvcp90"
+            | "msvcp100"
+            | "msvcp110"
+            | "msvcp120"
+    ) {
+        return "msvcp140".into();
+    }
     // Alias courants pour les DLL de contrôles communs / shell.
     if base == "comctl32" || base == "iertutil" {
         return "comctl32".into();
@@ -2955,6 +2971,10 @@ mod tests {
         assert_eq!(normalize("KERNELBASE.dll"), "kernel32");
         assert_eq!(normalize("api-ms-win-crt-runtime-l1-1-0.dll"), "ucrtbase");
         assert_eq!(normalize("C:\\Windows\\System32\\MSVCR120.DLL"), "msvcrt");
+        // #1140 : msvcp d'avant 2015 servie par la table de msvcp140.
+        assert_eq!(normalize("MSVCP80.dll"), "msvcp140");
+        assert_eq!(normalize("msvcp120.dll"), "msvcp140");
+        assert!(lookup(&normalize("MSVCP80.dll"), "?uncaught_exception@std@@YA_NXZ").is_some());
     }
 
     /// Chaque fonction du .def mingw-w64 de chaque contrat vérifié se résout
