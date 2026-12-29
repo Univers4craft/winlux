@@ -2249,15 +2249,31 @@ class Windows(Source):
     def remove(self, ref, progress):
         state = load_json(STATE, {})
         entry = state.get("windows", {}).get(ref)
-        if entry is None:
-            # Installé hors de la Boutique (#2890) : son propre désinstalleur,
-            # par le runtime, comme dans « Applications installées ».
+        uninstaller = (entry or {}).get("uninstaller")
+        if entry is None or not (entry.get("msi") or entry.get("files")
+                                 or (uninstaller and Path(uninstaller).is_file())):
+            # Installé hors de la Boutique (#2890), ou par un installateur
+            # .exe dont la Boutique n'a noté aucun désinstalleur (#153) : son
+            # propre désinstalleur inscrit au registre, par le runtime, comme
+            # dans « Applications installées ». Avant, l'entrée était oubliée
+            # sans rien lancer, et « désinstallé » s'affichait.
             app = next((a for a in self.apps() if a.ref == ref), None)
-            if app is None or not getattr(app, "registered", ""):
-                return 2
-            code = run(["winlux", "--setup", "--remove", app.registered], 1800)[0]
-            if code == 0 and have("winlux-applications"):
-                run(["winlux-applications", "refresh"], 120)
+            key = getattr(app, "registered", "") if app is not None else ""
+            key = key or (entry or {}).get("registered", "")
+            if not key:
+                if entry is None:
+                    return 2
+                state["windows"].pop(ref, None)
+                save_state(state)
+                return 0
+            code = run(["winlux", "--setup", "--remove", key], 1800)[0]
+            if code == 0:
+                if entry is not None:
+                    state = load_json(STATE, {})
+                    state.get("windows", {}).pop(ref, None)
+                    save_state(state)
+                if have("winlux-applications"):
+                    run(["winlux-applications", "refresh"], 120)
             return code
         if entry.get("msi"):
             code = run(["winlux", "--msiexec", "/x", entry["msi"], "/qn"], 1800)[0]
