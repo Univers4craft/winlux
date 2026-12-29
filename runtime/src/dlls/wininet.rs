@@ -454,6 +454,16 @@ extern "win64" fn internet_connect_a(
     internet_connect_w(session, ptr(&s), port, null(), null(), service, flags, ctx)
 }
 
+/// Nom d'objet d'une requête WinINet, avec la « / » de tête qu'il peut ne
+/// pas avoir. Une adresse complète (requête par un mandataire) reste telle.
+fn object_with_slash(object: &str) -> String {
+    if object.starts_with('/') || object.contains("://") {
+        object.to_string()
+    } else {
+        format!("/{object}")
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn open_request_inner(
     conn: usize,
@@ -470,12 +480,15 @@ unsafe fn open_request_inner(
     } else {
         verb
     };
-    let path_default = w("/");
-    let object = if object.is_null() {
-        path_default.as_ptr()
+    // Nom d'objet sans « / » de tête : WinINet l'accepte et l'envoie avec
+    // la barre ajoutée (TrackMania Nations Forever : « online_game/request.php »,
+    // #1217). WinHttpOpenRequest garde ses propres contrôles.
+    let path = if object.is_null() {
+        w("/")
     } else {
-        object
+        w(&object_with_slash(&super::wstr(object)))
     };
+    let object = path.as_ptr();
     // Seul INTERNET_FLAG_SECURE compte : cache, cookies et maintien de la
     // connexion sont gérés par le moteur ; les drapeaux qui désactiveraient
     // la vérification des certificats sont ignorés (plus sûr).
@@ -1307,6 +1320,18 @@ pub fn urlmon_exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1217 : « online_game/request.php » part comme « /online_game/request.php ».
+    #[test]
+    fn nom_d_objet_sans_barre_de_tete() {
+        assert_eq!(
+            object_with_slash("online_game/request.php"),
+            "/online_game/request.php"
+        );
+        assert_eq!(object_with_slash("/a?b=1"), "/a?b=1");
+        assert_eq!(object_with_slash(""), "/");
+        assert_eq!(object_with_slash("http://h/x"), "http://h/x");
+    }
 
     #[test]
     fn type_mime_par_contenu_puis_url() {

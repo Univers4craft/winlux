@@ -564,7 +564,11 @@ pub fn init_process(exe: &Module, args: &[String]) {
     }
     // Bac à sable refusé en cours de route (appli non reconnue au départ,
     // #236) : l'appli repart sans, comme l'utilisateur l'a accepté.
-    crate::sandbox_fallback::apply_at_start(&mut cmd, chromium_child);
+    crate::sandbox_fallback::apply_at_start(
+        &mut cmd,
+        chromium_child,
+        is_chromium_program(&exe_win),
+    );
     // Ligne de commande vue par le programme (GetCommandLine), pour vérifier
     // qu'un lancement par ShellExecuteEx « runas » garde ses paramètres (#1805).
     crate::trace!("ligne de commande : {cmd}");
@@ -1450,11 +1454,8 @@ fn chromium_sandbox_refused(exe_win: &str, cmd: &str) -> bool {
     if cmd.contains("--no-sandbox") {
         return false;
     }
-    let exe = crate::paths::to_linux(exe_win);
-    let is_chromium = std::path::Path::new(&exe)
-        .parent()
-        .is_some_and(is_chromium_dir);
-    is_chromium && crate::permissions::allowed(crate::permissions::Capability::Sandbox)
+    is_chromium_program(exe_win)
+        && crate::permissions::allowed(crate::permissions::Capability::Sandbox)
 }
 
 /// Enfant Chromium (renderer, GPU, utilitaire) lancé sans le bac à sable :
@@ -1485,6 +1486,14 @@ fn confine_chromium_child(args: &[String]) {
             std::io::Error::last_os_error()
         );
     }
+}
+
+/// Le programme `exe_win` est un navigateur Chromium ou Electron.
+fn is_chromium_program(exe_win: &str) -> bool {
+    let exe = crate::paths::to_linux(exe_win);
+    std::path::Path::new(&exe)
+        .parent()
+        .is_some_and(is_chromium_dir)
 }
 
 /// Dossier d'un programme Chromium : données ICU et instantané V8 côte à côte.
