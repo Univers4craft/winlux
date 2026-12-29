@@ -1064,6 +1064,14 @@ if test -n "$desktop_user"; then
         if test -f "/etc/winlux/$conf"; then /bin/busybox chmod 644 "/etc/winlux/$conf"; fi
     done
 fi
+# Cache des polices du système (#462) : un programme root lancé plus haut, en
+# umask 077, qui trouve le cache périmé (mise à jour, disque plein au
+# démarrage précédent) le réécrit en 0600 ; aucun compte ne le lit plus et
+# les textes s'affichent en carrés. Rendu lisible à chaque démarrage.
+if test -d /var/cache/fontconfig; then
+    /bin/busybox chmod 755 /var/cache/fontconfig 2>/dev/null || true
+    /bin/busybox find /var/cache/fontconfig -maxdepth 1 -type f -name '*.cache-*' -exec /bin/busybox chmod 644 {} + 2>/dev/null || true
+fi
 # Seule la partie utile à l'affichage (pilote GPU, configuration Xorg)
 # précède Xorg ; le reste de l'inventaire, le contrôle des firmwares et le
 # profil d'utilisation (sysctl, gouverneur CPU, E/S) suivent en arrière-plan.
