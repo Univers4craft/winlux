@@ -963,7 +963,53 @@ pub fn process_started() {
         ACMDLN = crate::dlls::kernel32::get_command_line_a();
         WCMDLN = crate::dlls::kernel32::get_command_line_w();
     }
+    program_path();
     crate::dlls::crt_releve::process_started();
+}
+
+static mut PGMPTR: usize = 0;
+static mut WPGMPTR: usize = 0;
+
+/// `_pgmptr` et `_wpgmptr` (Learn) : chemin complet de l'exécutable, en
+/// page de code ANSI et en UTF-16. Rempli une fois, au démarrage ou au
+/// premier appel ; git.exe le lit par `__p__wpgmptr`.
+fn program_path() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        let mut buf = vec![0u16; 32768];
+        let n = crate::dlls::kernel32::get_module_file_name_w(0, buf.as_mut_ptr(), buf.len() as u32)
+            as usize;
+        buf.truncate(n.min(buf.len() - 1));
+        let text = String::from_utf16_lossy(&buf);
+        buf.push(0);
+        WPGMPTR = Box::leak(buf.into_boxed_slice()).as_ptr() as usize;
+        let mut a = crate::dlls::encode_ansi(&text);
+        a.push(0);
+        PGMPTR = Box::leak(a.into_boxed_slice()).as_ptr() as usize;
+    });
+}
+extern "win64" fn p_pgmptr() -> *mut usize {
+    program_path();
+    std::ptr::addr_of_mut!(PGMPTR)
+}
+extern "win64" fn p_wpgmptr() -> *mut usize {
+    program_path();
+    std::ptr::addr_of_mut!(WPGMPTR)
+}
+/// `_get_pgmptr` / `_get_wpgmptr` (Learn) : EINVAL (22) sur un pointeur nul.
+unsafe extern "win64" fn get_pgmptr(out: *mut usize) -> i32 {
+    if out.is_null() {
+        return 22;
+    }
+    *out = *p_pgmptr();
+    0
+}
+unsafe extern "win64" fn get_wpgmptr(out: *mut usize) -> i32 {
+    if out.is_null() {
+        return 22;
+    }
+    *out = *p_wpgmptr();
+    0
 }
 fn cmdline() {
     if unsafe { ACMDLN } == 0 {
@@ -1770,6 +1816,8 @@ pub fn exports() -> crate::dlls::Exports {
         "__sys_nerr" => fn p_sys_nerr, "__sys_errlist" => fn p_sys_errlist,
         "_sys_nerr" => data SYS_NERR_DATA, "_sys_errlist" => data SYS_ERRLIST,
         "_acmdln" => data ACMDLN, "_wcmdln" => data WCMDLN, "__p__acmdln" => fn p_acmdln, "__p__wcmdln" => fn p_wcmdln,
+        "_pgmptr" => data PGMPTR, "_wpgmptr" => data WPGMPTR, "__p__pgmptr" => fn p_pgmptr, "__p__wpgmptr" => fn p_wpgmptr,
+        "_get_pgmptr" => fn get_pgmptr, "_get_wpgmptr" => fn get_wpgmptr,
         "__timezone" => fn p_timezone, "__daylight" => fn p_daylight, "__dstbias" => fn p_dstbias, "__tzname" => fn p_tzname,
         "__p__timezone" => fn p_timezone, "__p__daylight" => fn p_daylight, "__p__dstbias" => fn p_dstbias, "__p__tzname" => fn p_tzname,
         "_timezone" => data TZ_TIMEZONE, "_daylight" => data TZ_DAYLIGHT, "_dstbias" => data TZ_DSTBIAS, "_tzname" => data TZ_NAMES,
@@ -1803,6 +1851,33 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// git.exe (Git pour Windows) lit `_wpgmptr` par `__p__wpgmptr` : le
+    /// chemin de l'exécutable, le même que GetModuleFileNameW(NULL).
+    #[test]
+    fn chemin_du_programme_pgmptr() {
+        unsafe {
+            let w = *p_wpgmptr() as *const u16;
+            assert!(!w.is_null());
+            let texte =
+                String::from_utf16_lossy(std::slice::from_raw_parts(w, crate::printf::wide_len(w)));
+            let mut buf = [0u16; 1024];
+            let n = crate::dlls::kernel32::get_module_file_name_w(0, buf.as_mut_ptr(), 1024);
+            assert_eq!(texte, String::from_utf16_lossy(&buf[..n as usize]));
+            let a = *p_pgmptr() as *const std::ffi::c_char;
+            assert!(!a.is_null());
+            // Sans module principal (tests), les deux chemins sont vides.
+            assert_eq!(
+                std::ffi::CStr::from_ptr(a).to_bytes(),
+                crate::dlls::encode_ansi(&texte).as_slice()
+            );
+            let mut out = 0usize;
+            assert_eq!(get_wpgmptr(&mut out), 0);
+            assert_eq!(out, w as usize);
+            assert_eq!(get_pgmptr(std::ptr::null_mut()), 22);
+        }
+        assert!(exports().contains_key("__p__wpgmptr"));
+    }
 
     /// #676 : descripteurs de _pipe hérités, sauf avec _O_NOINHERIT.
     #[test]
