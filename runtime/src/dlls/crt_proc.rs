@@ -85,6 +85,59 @@ unsafe fn write_char(c: u32) -> bool {
     libc::write(1, s.as_ptr().cast(), s.len()) == s.len() as isize
 }
 
+/// Écrit tout `bytes` sur `fd` (écritures partielles reprises).
+unsafe fn write_all_fd(fd: i32, mut bytes: &[u8]) -> bool {
+    while !bytes.is_empty() {
+        let n = libc::write(fd, bytes.as_ptr().cast(), bytes.len());
+        if n <= 0 {
+            return false;
+        }
+        bytes = &bytes[n as usize..];
+    }
+    true
+}
+
+/// `_cputs` sur `fd` : 0, ou -1 si le texte manque ou ne s'écrit pas.
+unsafe fn cputs_to(fd: i32, text: *const u8) -> i32 {
+    if text.is_null() {
+        *crate::dlls::crt_runtime::errno() = 22;
+        return -1;
+    }
+    let bytes = std::ffi::CStr::from_ptr(text.cast()).to_bytes();
+    if write_all_fd(fd, bytes) {
+        0
+    } else {
+        -1
+    }
+}
+
+/// `_cputs` : texte sur la console, sans fin de ligne ajoutée. Les jeux
+/// Unreal Engine y écrivent leurs premières lignes de journal ; son absence
+/// arrêtait le jeu au lancement (#1101).
+pub unsafe extern "win64" fn cputs(text: *const u8) -> i32 {
+    cputs_to(1, text)
+}
+
+/// `_cputws` : même chose en UTF-16, écrit en UTF-8.
+pub unsafe extern "win64" fn cputws(text: *const u16) -> i32 {
+    if text.is_null() {
+        *crate::dlls::crt_runtime::errno() = 22;
+        return -1;
+    }
+    let s = crate::dlls::wstr(text);
+    if write_all_fd(1, s.as_bytes()) {
+        0
+    } else {
+        -1
+    }
+}
+
+/// `_heapchk` : le tas est celui du système, toujours cohérent ici
+/// (_HEAPOK).
+pub extern "win64" fn heapchk() -> i32 {
+    -2
+}
+
 pub unsafe extern "win64" fn putch(c: i32) -> i32 {
     let b = c as u8;
     if libc::write(1, (&b as *const u8).cast(), 1) == 1 {
@@ -462,6 +515,7 @@ pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "__fpe_flt_rounds" => fn fpe_flt_rounds, "__control87_2" => fn control87_2,
         "_putch" => fn putch, "_putwch" => fn putwch, "_getwch" => fn getwch,
+        "_cputs" => fn cputs, "_cputws" => fn cputws, "_heapchk" => fn heapchk,
         "_getche" => fn getche, "_getwche" => fn getwche,
         "_ungetch" => fn ungetch, "_ungetwch" => fn ungetwch,
         "_chsize_s" => fn chsize_s, "_umask" => fn umask, "_heapmin" => fn heapmin,
@@ -485,6 +539,27 @@ mod tests {
         assert!(ex.contains_key("_wpopen") && ex.contains_key("_pclose"));
         assert_eq!(popen_unsupported(0, 0), 0);
         assert_eq!(pclose_unsupported(0), -1);
+    }
+
+    /// #1101 : `_cputs` écrit le texte tel quel et rend 0 ; -1 sans texte
+    /// ou si l'écriture échoue.
+    #[test]
+    fn cputs_ecrit_le_texte_1101() {
+        let mut fds = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        assert_eq!(
+            unsafe { cputs_to(fds[1], c"LogInit: Display\r\n".as_ptr().cast()) },
+            0
+        );
+        let mut buf = [0u8; 64];
+        let n = unsafe { libc::read(fds[0], buf.as_mut_ptr().cast(), buf.len()) };
+        assert_eq!(&buf[..n as usize], b"LogInit: Display\r\n");
+        assert_eq!(unsafe { cputs_to(fds[1], std::ptr::null()) }, -1);
+        // Lecteur fermé : l'écriture échoue (EPIPE, SIGPIPE ignoré par Rust).
+        unsafe { libc::close(fds[0]) };
+        assert_eq!(unsafe { cputs_to(fds[1], c"x".as_ptr().cast()) }, -1);
+        unsafe { libc::close(fds[1]) };
+        assert_eq!(heapchk(), -2);
     }
 
     #[test]

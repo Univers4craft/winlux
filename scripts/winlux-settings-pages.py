@@ -317,9 +317,12 @@ _TR = {
     'Au démarrage suivant, en arrière-plan et sans fenêtre : rapport anonymisé (pas de noms de fichiers personnels, de mots de passe, de nom de réseau Wi-Fi ni d’adresses).': ('At the next startup, in the background and without any window: anonymised report (no personal file names, passwords, Wi-Fi network names or addresses).', 'En el siguiente arranque, en segundo plano y sin ventanas: informe anónimo (sin nombres de archivos personales, contraseñas, nombres de red Wi-Fi ni direcciones).', 'Beim nächsten Start, im Hintergrund und ohne Fenster: anonymisierter Bericht (keine persönlichen Dateinamen, Passwörter, WLAN-Namen oder Adressen).'),
     'Rapports en attente d’envoi': ('Reports waiting to be sent', 'Informes pendientes de envío', 'Noch nicht gesendete Berichte'),
     'Ils partiront au prochain démarrage connecté à Internet.': ('They will be sent at the next startup with an Internet connection.', 'Se enviarán en el próximo arranque con conexión a Internet.', 'Sie werden beim nächsten Start mit Internetverbindung gesendet.'),
-    'Aucun service d’envoi n’est encore configuré : les rapports restent sur ce PC. Un développeur peut ajouter son jeton GitHub ci-dessous.': ('No sending service is configured yet: reports stay on this PC. A developer can add their GitHub token below.', 'Aún no hay ningún servicio de envío configurado: los informes se quedan en este PC. Un desarrollador puede añadir su token de GitHub abajo.', 'Noch kein Sendedienst eingerichtet: Die Berichte bleiben auf diesem PC. Ein Entwickler kann unten sein GitHub-Token hinzufügen.'),
     'Jeton GitHub…': ('GitHub token…', 'Token de GitHub…', 'GitHub-Token…'),
+    'Décrivez ce qui s’est passé, ajoutez une capture si vous voulez : Winlux joint le journal et le matériel pour les développeurs.': ('Describe what happened and add a screenshot if you like: Winlux attaches the log and hardware details for the developers.', 'Describa lo que pasó y añada una captura si quiere: Winlux adjunta el registro y los datos del equipo para los desarrolladores.', 'Beschreiben Sie, was passiert ist, und fügen Sie bei Bedarf einen Screenshot hinzu: Winlux hängt Protokoll und Hardwaredaten für die Entwickler an.'),
     'Jeton GitHub': ('GitHub token', 'Token de GitHub', 'GitHub-Token'),
+    'Options pour les développeurs': ('Developer options', 'Opciones para desarrolladores', 'Entwickleroptionen'),
+    'Aucun service d’envoi n’est encore configuré : les rapports restent sur ce PC.': ('No sending service is set up yet: reports stay on this PC.', 'Aún no hay ningún servicio de envío configurado: los informes se quedan en este PC.', 'Noch ist kein Sendedienst eingerichtet: Berichte bleiben auf diesem PC.'),
+    'Un jeton GitHub du système envoie les plantages sans compte. Inutile pour signaler un problème.': ('A system GitHub token sends crash reports without an account. Not needed to report a problem.', 'Un token de GitHub del sistema envía los fallos sin cuenta. No hace falta para informar de un problema.', 'Ein System-GitHub-Token sendet Absturzberichte ohne Konto. Zum Melden eines Problems nicht nötig.'),
     'Oublier le jeton': ('Forget the token', 'Olvidar el token', 'Token vergessen'),
     'Jeton « fine-grained » limité au dépôt Univers4craft/winlux, permission Issues en lecture et écriture.': ('Fine-grained token limited to the Univers4craft/winlux repository, Issues permission read and write.', 'Token «fine-grained» limitado al repositorio Univers4craft/winlux, permiso Issues de lectura y escritura.', '„Fine-grained“-Token, auf das Repository Univers4craft/winlux beschränkt, Berechtigung Issues Lesen und Schreiben.'),
     'Jeton refusé : vérifiez qu’il commence par github_pat_ et que l’administrateur a confirmé.': ('Token refused: check that it starts with github_pat_ and that the administrator confirmed.', 'Token rechazado: compruebe que empieza por github_pat_ y que el administrador lo ha confirmado.', 'Token abgelehnt: Prüfen Sie, dass es mit github_pat_ beginnt und der Administrator bestätigt hat.'),
@@ -375,7 +378,6 @@ _TR = {
     'Programmes lourds sur les P-cores': ('Heavy programs on P-cores', 'Programas pesados en los núcleos P', 'Schwere Programme auf P-Kernen'),
     'Proposer un rapport après un plantage': ('Offer a report after a crash', 'Proponer un informe tras un bloqueo', 'Nach einem Absturz einen Bericht anbieten'),
     'Préférences': ('Preferences', 'Preferencias', 'Einstellungen'),
-    'Préparez un rapport (journal, matériel, programme en cause) pour les développeurs de Winlux.': ('Prepare a report (log, hardware, program involved) for the Winlux developers.', 'Prepare un informe (registro, hardware, programa afectado) para los desarrolladores de Winlux.', 'Erstellen Sie einen Bericht (Protokoll, Hardware, betroffenes Programm) für die Winlux-Entwickler.'),
     'Raccourci clavier': ('Keyboard shortcut', 'Método abreviado de teclado', 'Tastenkombination'),
     'Rapide': ('Fast', 'Rápida', 'Schnell'),
     'Rapports enregistrés': ('Saved reports', 'Informes guardados', 'Gespeicherte Berichte'),
@@ -4404,7 +4406,7 @@ class ExtraPages:
 
     def page_report(self):
         status = self.status
-        self.hint(_t("Préparez un rapport (journal, matériel, programme en cause) pour les développeurs de Winlux."))
+        self.hint(_t("Décrivez ce qui s’est passé, ajoutez une capture si vous voulez : Winlux joint le journal et le matériel pour les développeurs."))
         box = self.card()
         self.actions(box, [(_t("Signaler un problème"), lambda: self.spawn(["winlux-report"])),
                            (_t("Dernier plantage"), lambda: self.spawn(["winlux-report", "--crash", "--force"])),
@@ -4456,9 +4458,18 @@ class ExtraPages:
                 self.actions(box, [(_t("Envoyer avec mon compte GitHub…"),
                                     lambda: self.tool(["winlux-report", "--send-queue"]))])
         if not token and status.get("report_relay") != "1":
-            self.hint(_t("Aucun service d’envoi n’est encore configuré : les rapports restent sur ce PC. Un développeur peut ajouter son jeton GitHub ci-dessous."), box)
-        self.actions(box, [(_t("Jeton GitHub…"), self.report_token_dialog),
-                           (_t("Oublier le jeton"), lambda: self.execute("report-token-forget"), token)])
+            self.hint(_t("Aucun service d’envoi n’est encore configuré : les rapports restent sur ce PC."), box)
+        # Jeton GitHub du système : réservé aux développeurs (#1323), replié
+        # par défaut ; la page commence par « Signaler un problème », un
+        # formulaire sans jeton ni dépôt à saisir.
+        developer = Gtk.Expander(label=_t("Options pour les développeurs"))
+        developer.set_expanded(bool(token))
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=8)
+        self.hint(_t("Un jeton GitHub du système envoie les plantages sans compte. Inutile pour signaler un problème."), inner)
+        self.actions(inner, [(_t("Jeton GitHub…"), self.report_token_dialog),
+                             (_t("Oublier le jeton"), lambda: self.execute("report-token-forget"), token)])
+        developer.add(inner)
+        box.pack_start(developer, False, False, 0)
 
     def report_token_dialog(self):
         """Jeton GitHub du système (droit Issues : lecture et écriture) : passé

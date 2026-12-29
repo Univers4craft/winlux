@@ -24,6 +24,7 @@ use std::process::Command;
 pub mod batch;
 pub mod builtins;
 pub mod parse;
+pub mod powershell;
 pub mod prompt;
 pub mod tools;
 pub mod vars;

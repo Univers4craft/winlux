@@ -272,7 +272,20 @@ done
 # Compositeur facultatif (absent des anciennes images) : sans lui, chaque
 # fenêtre découverte doit se repeindre et un déplacement laisse des traînées.
 if test -x /usr/bin/picom && test "${WINLUX_COMPOSITOR:-1}" != 0; then
-    /usr/bin/picom --config "$HOME/.config/picom/picom.conf" >/run/winlux/compositor.log 2>&1 &
+    # Relancé s'il s'arrête (#1520, comme la session d'un compte depuis #502) :
+    # picom peut s'arrêter sur une assertion pendant sa remise à zéro. Trois
+    # arrêts de suite après moins de 30 s : on le laisse arrêté.
+    (
+        quick=0
+        while :; do
+            born=$(date +%s)
+            if /usr/bin/picom --config "$HOME/.config/picom/picom.conf"; then break; fi
+            echo "winlux-native-session : compositeur arrêté, relance" >&2
+            if test $(($(date +%s) - born)) -lt 30; then quick=$((quick + 1)); else quick=0; fi
+            test "$quick" -lt 3 || break
+            sleep 1
+        done
+    ) >/run/winlux/compositor.log 2>&1 &
     # Coins carrés des fenêtres agrandies : l'état est recopié sur le cadre
     # openbox, seul lu par les règles de picom (#582).
     if test -x /usr/bin/winlux-maximized-watch; then

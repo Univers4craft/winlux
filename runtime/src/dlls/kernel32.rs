@@ -8171,6 +8171,7 @@ unsafe fn create_process_common(
         && (crate::registry::cli::is_reg(&host_path)
             || crate::registry::cli::is_regedit(&host_path)
             || crate::cmd::is_cmd(&host_path)
+            || crate::cmd::powershell::is_powershell(&host_path)
             || crate::cmd::tools::tool_name(&host_path).is_some())
     {
         // reg.exe, regedit.exe et cmd.exe sont intégrés au runtime eux aussi.
