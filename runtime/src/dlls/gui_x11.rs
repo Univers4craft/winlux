@@ -6128,14 +6128,20 @@ impl gui::GuiBackend for X11Backend {
         // La liste rejouée sans tampon arrière grandit avec chaque dessin
         // partiel : au-delà d'un plafond, on garde les plus récents.
         const CONTENT_MAX: usize = 50_000;
-        if let Some(content) = self.content.get_mut(&hwnd) {
+        // Sorti de la table le temps du tri : les textes y sont mesurés par
+        // ce backend, dont le verrou est déjà pris (#1492).
+        if let Some(mut content) = self.content.remove(&hwnd) {
             let start = content.len();
             content.extend_from_slice(cmds);
-            gui::prune_covered(content, start);
+            gui::prune_covered(&mut content, start, &mut |font, text| {
+                let out = gui::GuiBackend::measure_text(self, font, text);
+                gui::text_size_or_estimate(out, font, text)
+            });
             if content.len() > CONTENT_MAX {
                 let excess = content.len() - CONTENT_MAX;
                 content.drain(..excess);
             }
+            self.content.insert(hwnd, content);
         }
         let Some(pixmap) = self.back_buffer(hwnd, &w) else {
             return;
