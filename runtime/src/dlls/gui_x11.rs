@@ -498,7 +498,9 @@ impl XftRenderer {
     /// caractères : la police demandée, ou une police de repli.
     fn runs(&mut self, spec: &FontSpec, text: &[u8]) -> Option<Vec<(*mut XftFont, Vec<u8>)>> {
         let font = self.font(spec)?;
-        let text = self.substitute(font, text).into_owned();
+        // Hébreu et arabe : ordre d'affichage et formes liées (#1364).
+        let text = super::bidi_text::visual_bytes(text);
+        let text = self.substitute(font, &text).into_owned();
         let (Some(exists), Ok(s)) = (self.api.char_exists, std::str::from_utf8(&text)) else {
             return Some(vec![(font, text)]);
         };
