@@ -99,11 +99,35 @@ try:
     check(run(child4.pid, ["winlux", "\\\\localhost\\C$\\y.dat"]) is None,
           "le runtime lui-même parmi les fichiers ouverts : jamais pris pour le jeu")
 
-    check(lib.loaded_files(3999999) == [], "processus disparu : aucune erreur")
+    check(lib.loaded_files(3999999) == ([], [], False), "processus disparu : aucune erreur")
+
+    # Revue de sécurité de la PR 1535.
+    # Nom bloqué d'un fichier ouvert, même sans empreinte lisible.
+    hidden = home / "cachette" / "jeu.exe"
+    hidden.write_bytes(b"MZ" + os.urandom(100))
+    child5 = holder(hidden); children.append(child5); child5.stdout.readline()
+    check(run(child5.pid, ["winlux", "\\\\localhost\\C$\\z.dat"]) == "exe:jeu.exe",
+          "fichier ouvert nommé jeu.exe, contenu inconnu : fermé par son nom")
+    # Descripteurs en masse : jamais un trou dans l'examen.
+    lib.LOADED_FDS = 3
+    child6 = holder(other); children.append(child6); child6.stdout.readline()
+    check(run(child6.pid, ["winlux", "\\\\localhost\\C$\\w.dat"]) == "exe:jeu.exe",
+          "plus de descripteurs que la borne : tenu pour suspect, fermé")
+    lib.LOADED_FDS = 65536
+    # Le bureau Winlux exempté seulement s'il ne tient pas le jeu ouvert.
+    shell = work / "opt/winlux/tests/gui_demo.exe"
+    shell.parent.mkdir(parents=True)
+    shell.write_bytes(b"MZ" + os.urandom(9000))
+    lib.SHELL_EXE_PATH = str(shell)
+    child7 = holder(renamed); children.append(child7); child7.stdout.readline()
+    check(run(child7.pid, ["winlux", shell]) == "exe:jeu.exe",
+          "bureau Winlux en argument, jeu renommé ouvert : fermé")
+
     main_rs = (ROOT / "runtime/src/main.rs").read_text()
     loader_rs = (ROOT / "runtime/src/loader.rs").read_text()
-    check("source.keep_open();" in main_rs and "F_DUPFD_CLOEXEC" in loader_rs,
-          "runtime : le programme principal reste ouvert (fermé à l'exec)")
+    check("loader::keep_next_open();" in main_rs and "if !source.keep_open()" in main_rs
+          and "KEEP_NEXT_OPEN.swap" in loader_rs and "F_DUPFD_CLOEXEC" in loader_rs,
+          "runtime : le fichier même que le chargeur projette reste ouvert (fermé à l'exec)")
 finally:
     for child in children:
         child.kill()

@@ -847,30 +847,39 @@ def foreign_code(pid, exe):
     return False
 
 
-# Fichiers ouverts examinés par processus : le runtime garde son programme
-# ouvert parmi ses premiers descripteurs.
-LOADED_FDS = 512
+# Descripteurs examinés par processus : tous, jusqu'à cette borne de sûreté.
+# Au-delà (un compte qui en ouvre des dizaines de milliers pour cacher le
+# programme), le processus est tenu pour suspect (#1387).
+LOADED_FDS = 65536
 
 
 def loaded_files(pid):
-    """Fichiers que le processus tient ouverts (#1387), par /proc/<pid>/fd :
-    le lien ouvre le fichier même qu'il lit, quel que soit son espace de
-    montage, le chemin Windows par lequel il l'a nommé (UNC, préfixe « \\\\?\\ », lettre
-    montée…) et même si un autre fichier a pris son nom depuis. Le runtime
-    y garde le programme qu'il a chargé (main.rs, keep_open)."""
-    found = []
+    """(fichiers ordinaires, descripteurs illisibles, trop nombreux) qu'un
+    processus tient ouverts (#1387), par /proc/<pid>/fd : le lien ouvre le
+    fichier même qu'il lit, quel que soit son espace de montage, le chemin
+    Windows qui l'a nommé ou un fichier mis à sa place depuis. Le runtime y
+    garde le programme qu'il a chargé (loader::keep_next_open). Un même
+    fichier n'apparaît qu'une fois."""
+    found, unreadable, seen = [], [], set()
     try:
-        entries = sorted(os.listdir(f"/proc/{pid}/fd"), key=lambda n: int(n) if n.isdigit() else 1 << 30)
+        entries = os.listdir(f"/proc/{pid}/fd")
     except OSError:
-        return found
-    for name in entries[:LOADED_FDS]:
+        return found, unreadable, False
+    if len(entries) > LOADED_FDS:
+        return found, unreadable, True
+    for name in entries:
         link = f"/proc/{pid}/fd/{name}"
         try:
-            if stat_regular(os.stat(link).st_mode):
-                found.append(link)
+            st = os.stat(link)
+        except (FileNotFoundError, ProcessLookupError):
+            continue            # fermé ou processus parti entre-temps
         except OSError:
+            unreadable.append(link)   # FUSE d'un autre compte, erreur d'E/S…
             continue
-    return found
+        if stat_regular(st.st_mode) and (st.st_dev, st.st_ino) not in seen:
+            seen.add((st.st_dev, st.st_ino))
+            found.append(link)
+    return found, unreadable, False
 
 
 def argument_path(pid, arg, env_of=None):
@@ -1779,7 +1788,8 @@ class Daemon:
     def identify(self, user, pid, exe, cmdline, ident, blocked):
         """Application bloquée que ce processus fait tourner, même renommée (#815)."""
         if ident and protected(ident) and ident.startswith("exe:") and shell_process(pid, exe, cmdline) \
-                and not self.program_argument(user, pid, cmdline, blocked, skip=SHELL_EXE_PATH):
+                and not self.program_argument(user, pid, cmdline, blocked, skip=SHELL_EXE_PATH) \
+                and not self.loaded_program(user, pid, exe, blocked, skip=SHELL_EXE_PATH):
             # Le vrai bureau Winlux n'est jamais fermé, même si une copie
             # bloquée (renommée) partage son empreinte (#2293).
             return None
@@ -1824,11 +1834,29 @@ class Daemon:
                 self.remember(user, mark, ident)
         return found
 
-    def loaded_program(self, user, pid, exe, blocked):
+    def loaded_program(self, user, pid, exe, blocked, skip=None):
         """Programme Windows bloqué parmi les fichiers ouverts d'un processus
-        du runtime (#1387) : reconnu par son empreinte, son nom d'origine ou
-        le nom du fichier ouvert. Le runtime lui-même est ignoré."""
-        for link in loaded_files(pid):
+        du runtime (#1387) : reconnu au nom du fichier ouvert (même illisible),
+        à son empreinte ou à son nom d'origine. Le runtime lui-même, et `skip`
+        (le bureau Winlux), sont ignorés. Plus de descripteurs que la borne :
+        le processus cache son programme, il est fermé comme le premier
+        programme bloqué."""
+        files, unreadable, too_many = loaded_files(pid)
+        if too_many:
+            return next(iter(sorted(b for b in blocked if b.startswith("exe:"))), None)
+        for link in files + unreadable:
+            try:
+                leaf = os.path.basename(os.readlink(link)).lower()
+            except OSError:
+                leaf = ""
+            if leaf and "exe:" + leaf in blocked:
+                return "exe:" + leaf
+        for link in files:
+            try:
+                if skip and os.path.samefile(link, skip):
+                    continue
+            except (OSError, ValueError):
+                pass
             got = self.sample(link)
             if not got or not got[2] or self.is_runtime_file(exe, got[0]):
                 continue
@@ -1838,12 +1866,6 @@ class Daemon:
                 return known
             if original and "exe:" + original in blocked:
                 return "exe:" + original
-            try:
-                leaf = os.path.basename(os.readlink(link)).lower()
-            except OSError:
-                leaf = ""
-            if leaf and "exe:" + leaf in blocked:
-                return "exe:" + leaf
         return None
 
     def is_runtime_file(self, exe, mark):
