@@ -1093,6 +1093,14 @@ WriteProfileStringA
 WriteProfileStringW
 ZombifyActCtx
 __C_specific_handler
+_hread
+_hwrite
+_lclose
+_lcreat
+_llseek
+_lopen
+_lread
+_lwrite
 lstrcatA
 lstrcatW
 lstrcmpA
