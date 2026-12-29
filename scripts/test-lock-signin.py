@@ -152,6 +152,19 @@ def scenario():
               "champ au focus : « Code PIN » reste écrit au-dessus (#1499)")
         check(app.options_link.get_visible() and app.finger_label.get_visible()
               and "doigt" in app.finger_label.get_text(), "« Options de connexion » et invite du lecteur affichées")
+        # #1315 : Arrêter et Redémarrer sans ouvrir de session.
+        items = [item.get_label() for item in app.power_button.get_popup().get_children()]
+        check(app.power_button.get_visible() and items == ["Arrêter", "Redémarrer"],
+              f"bouton d'alimentation : Arrêter, Redémarrer ({items})")
+        started = []
+        real_popen = lock["subprocess"].Popen
+        lock["subprocess"].Popen = lambda command, **_: started.append(command[-2:])
+        try:
+            app.power_button.get_popup().get_children()[1].activate()
+        finally:
+            lock["subprocess"].Popen = real_popen
+        check(started == [["ask", "reboot"]] and quits == [],
+              f"Redémarrer : winlux-power ask reboot, écran toujours verrouillé ({started})")
         type_text("0000")
         check(quits == [] and "code PIN est incorrect" in app.error.get_text(), "mauvais code : message, toujours verrouillé")
         app.options_link.clicked()
