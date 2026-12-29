@@ -219,6 +219,7 @@ netlistmgr.rs	Enum	interne	objet COM du runtime (énumération vide de réseaux)
 netlistmgr.rs	Manager	interne	objet COM du runtime (NetworkListManager) ; non décrit pour wow32, un programme x86 ne le reçoit pas (#1844)
 network_information.rs	Object	a-verifier	objet WinRT NetworkInformation (#2215), servi aux programmes x64
 network_information.rs	View	a-verifier	objet WinRT NetworkInformation (#2215), servi aux programmes x64
+ntdll_msys.rs	Overlapped	interne	bâtie sur la pile par NtLockFile et NtUnlockFile pour le LockFileEx 64 bits du runtime, jamais écrite chez l'appelant
 ntdll_notification.rs	LoadedData	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
 ntdll_notification.rs	UnicodeString	a-verifier	objet COM de la couche XAML ou xmllite (#46), servi aux programmes x64
 ole32.rs	ComStream	a-verifier	

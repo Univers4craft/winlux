@@ -81,6 +81,34 @@ pub unsafe extern "win64" fn rtl_get_version(info: *mut u16) -> i32 {
     STATUS_SUCCESS
 }
 
+/// RtlGetNtVersionNumbers : non documentée par Microsoft. Forme décrite par
+/// Geoff Chappell (geoffchappell.com, « RtlGetNtVersionNumbers ») : trois
+/// pointeurs facultatifs (majeur, mineur, build), sans valeur de retour. Les
+/// 16 bits bas du build sont le numéro de build, les 4 bits hauts le type de
+/// build, 0xF pour une version commerciale (Dennis Babkin, dennisbabkin.com,
+/// « How to get the true OS version »). Appelée par le runtime msys2 de Git
+/// pour Windows (mintty, cygpath). Les numéros sont ceux de GetVersionExW,
+/// pour que les deux voies annoncent la même version.
+pub unsafe extern "win64" fn rtl_get_nt_version_numbers(
+    major: *mut u32,
+    minor: *mut u32,
+    build: *mut u32,
+) {
+    let mut info = [0u16; 142];
+    std::ptr::write_unaligned(info.as_mut_ptr() as *mut u32, 284);
+    crate::dlls::kernel32::get_version_ex_w(info.as_mut_ptr());
+    let lire = |i: usize| std::ptr::read_unaligned(info.as_ptr().add(i) as *const u32);
+    if !major.is_null() {
+        std::ptr::write_unaligned(major, lire(2));
+    }
+    if !minor.is_null() {
+        std::ptr::write_unaligned(minor, lire(4));
+    }
+    if !build.is_null() {
+        std::ptr::write_unaligned(build, 0xF000_0000 | (lire(6) & 0xFFFF));
+    }
+}
+
 /// Famille d'appareil rendue par RtlConvertDeviceFamilyInfoToString (#2222) :
 /// valeur « Windows.Desktop » documentée pour AnalyticsVersionInfo.DeviceFamily
 /// (« Desktop PCs and tablets »).
@@ -3247,6 +3275,7 @@ pub fn exports() -> crate::dlls::Exports {
         "RtlGetLastWin32Error" => fn rtl_get_last_win32_error,
         "RtlSetLastWin32Error" => fn rtl_set_last_win32_error,
         "RtlGetVersion" => fn rtl_get_version,
+        "RtlGetNtVersionNumbers" => fn rtl_get_nt_version_numbers,
         "RtlSetProcessPlaceholderCompatibilityMode" => fn rtl_set_process_placeholder_compatibility_mode,
         "RtlQueryProcessPlaceholderCompatibilityMode" => fn rtl_query_process_placeholder_compatibility_mode,
         "RtlConvertDeviceFamilyInfoToString" => fn rtl_convert_device_family_info_to_string,
@@ -4441,6 +4470,36 @@ mod tests_famille_appareil_2222 {
         assert_eq!(fam[15], 0);
         assert_eq!(String::from_utf16_lossy(&forme[..7]), "Unknown");
         assert_eq!(forme[7], 0);
+    }
+}
+
+#[cfg(test)]
+mod tests_numeros_de_version_nt {
+    use super::*;
+
+    /// Git Bash (msys2) appelle RtlGetNtVersionNumbers au démarrage : elle doit
+    /// être exportée, rendre les numéros de GetVersionExW avec 0xF dans les
+    /// 4 bits hauts du build, et accepter des pointeurs nuls.
+    #[test]
+    fn numeros_de_version_nt() {
+        assert!(exports().contains_key("RtlGetNtVersionNumbers"));
+        let (mut maj, mut min, mut build) = (0u32, 7u32, 0u32);
+        unsafe { rtl_get_nt_version_numbers(&mut maj, &mut min, &mut build) };
+        assert_eq!((maj, min), (10, 0));
+        assert_eq!(build & 0xF000_0000, 0xF000_0000);
+        assert_eq!(build & 0xFFFF, 19045);
+        let mut seul = 0u32;
+        unsafe {
+            rtl_get_nt_version_numbers(std::ptr::null_mut(), std::ptr::null_mut(), &mut seul)
+        };
+        assert_eq!(seul, build);
+        unsafe {
+            rtl_get_nt_version_numbers(
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
     }
 }
 

@@ -442,8 +442,15 @@ pub unsafe fn on_fault(sig: i32, info: *mut libc::siginfo_t, ctx: *mut c_void) -
         return false;
     }
     let teb = crate::process::teb();
-    if teb == 0 || !is_guest_code(rip) {
+    if teb == 0 {
         return false;
+    }
+    if !is_guest_code(rip) {
+        // Code de Winlux sur la pile d'un programme qui n'en a engagé que
+        // le haut : la pile s'agrandit, comme sous Windows.
+        return sig == libc::SIGSEGV
+            && (*info).si_code == 2 // SEGV_ACCERR : page projetée, inaccessible
+            && super::kernel32::grow_stack_from_host(teb, (*info).si_addr() as usize, rsp);
     }
     let Some(fault) = classify(sig, info, uc) else {
         return false;
@@ -517,7 +524,16 @@ unsafe extern "C" fn hw_dispatch(frame: *mut HwFrame) -> ! {
     if code == STATUS_GUARD_PAGE_VIOLATION {
         // Une seule levée par page de garde, comme Windows.
         super::kernel32::clear_guard_page(f.rec.info[1]);
+        // Garde de la pile du fil : Windows l'agrandit sans rien lever.
+        match super::kernel32::grow_stack_on_guard(crate::process::teb(), f.rec.info[1]) {
+            super::kernel32::StackGuard::Grown => seh::resume(&f.orig),
+            super::kernel32::StackGuard::Overflow => {
+                f.rec.code = STATUS_STACK_OVERFLOW;
+            }
+            super::kernel32::StackGuard::NotStack => {}
+        }
     }
+    let code = f.rec.code;
     crate::trace!(
         "faute matérielle {:#010x} à {} (arguments {:x?})",
         code,
