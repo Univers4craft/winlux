@@ -1112,6 +1112,11 @@ pub unsafe extern "win64" fn adjust_window_rect_ex_for_dpi(
     .unwrap_or(0)
 }
 
+/// `DisableProcessWindowsGhosting` : Windows remplace une fenêtre qui ne
+/// répond plus par un « fantôme » ; Winlux n'en crée pas, il n'y a rien à
+/// désactiver. Les jeux Unreal Engine l'appellent au démarrage (#1103).
+pub extern "win64" fn disable_process_windows_ghosting() {}
+
 /// SetProcessDPIAware : le processus devient « conscient du DPI système ».
 pub extern "win64" fn set_process_dpi_aware() -> i32 {
     crate::dlls::chromium_win32::SetProcessDpiAwareness(1);
@@ -2177,6 +2182,7 @@ pub fn user32_exports() -> crate::dlls::Exports {
         "GetSystemMetricsForDpi" => fn get_system_metrics_for_dpi,
         "AdjustWindowRectExForDpi" => fn adjust_window_rect_ex_for_dpi,
         "SetProcessDPIAware" => fn set_process_dpi_aware,
+        "DisableProcessWindowsGhosting" => fn disable_process_windows_ghosting,
         "EnumDisplaySettingsA" => fn enum_display_settings_a,
         "EnumDisplaySettingsW" => fn enum_display_settings_w,
         "EnumDisplaySettingsExW" => fn enum_display_settings_ex_w,
@@ -2250,6 +2256,13 @@ pub fn crt_exports() -> crate::dlls::Exports {
 
 #[cfg(test)]
 mod tests {
+    /// #1103 : exportée par user32, sans effet.
+    #[test]
+    fn disable_process_windows_ghosting_exportee_1103() {
+        assert!(super::user32_exports().contains_key("DisableProcessWindowsGhosting"));
+        super::disable_process_windows_ghosting();
+    }
+
     /// Discord (#2041) : chemin du programme d'un autre processus du même
     /// compte ; celui d'un autre compte reste refusé.
     #[test]
