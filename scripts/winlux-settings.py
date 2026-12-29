@@ -10,6 +10,7 @@ import subprocess
 import unicodedata
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gio, Gtk, GLib
 
 # Bytecode des pages dans le cache du compte (Gain #3027) : installées dans
