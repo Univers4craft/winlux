@@ -52,6 +52,8 @@ DESKTOP_REQUIRED = ["apt", "dpkg", "bash", "busybox-static", "curl", "ca-certifi
     "xserver-xorg-input-libinput", "xterm", "fonts-dejavu-core", "util-linux",
     "network-manager", "network-manager-gnome", "udisks2", "gvfs", "libfaad2", "libmpg123-0",
     "libasound2t64", "alsa-utils",
+    # Téléphones en USB (MTP, Forgejo #1309) : aussi après une mise à jour.
+    "gvfs-backends", "gvfs-fuse",
     "libx11-6", "libxft2", "libcairo2", "polkitd", "rsync", "openssh-client", "espeak-ng", "ffmpeg",
     # AppImage : libfuse.so.2, aussi sur les systèmes déjà installés (#395).
     "libfuse2t64",

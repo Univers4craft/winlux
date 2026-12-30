@@ -322,6 +322,11 @@ fi
 if test -x /usr/bin/winlux-notifications; then
     start notifications.log $py /usr/bin/winlux-notifications
 fi
+# Téléphone ou appareil photo branché en USB (MTP) : ouvert, lettre de
+# lecteur et notification (#1309).
+if test -x /usr/bin/winlux-phone-watch; then
+    start phone-watch.log $py /usr/bin/winlux-phone-watch
+fi
 # Préférences de l'utilisateur : alignement de la barre, souris, processeur,
 # restaurées en arrière-plan pendant que le bureau s'affiche.
 # Alignement de la barre : dans CHAQUE session, y compris celle d'un compte
