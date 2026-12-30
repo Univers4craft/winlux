@@ -23,9 +23,18 @@ import time
 project = Path(__file__).resolve().parent.parent
 
 
-def switches(pid):
+def switches(pid, kuser=False):
+    """Changements de contexte des fils du processus. Le fil winlux-kuser
+    (horloge de KUSER_SHARED_DATA, 64 fois par seconde comme l'horloge de
+    Windows) est compté à part (#918)."""
     total = 0
     for task in Path(f"/proc/{pid}/task").iterdir():
+        try:
+            name = (task / "comm").read_text().strip()
+        except OSError:
+            continue
+        if (name == "winlux-kuser") != kuser:
+            continue
         for line in (task / "status").read_text().splitlines():
             if line.startswith(("voluntary_ctxt_switches", "nonvoluntary_ctxt_switches")):
                 total += int(line.split()[1])
@@ -60,16 +69,19 @@ def main():
             if proc.poll() is not None:
                 print(f"ÉCHEC Explorateur fermé avant la mesure (code {proc.returncode})")
                 return 1
-            a = switches(proc.pid)
+            a, ka = switches(proc.pid), switches(proc.pid, kuser=True)
             time.sleep(5.0)
-            b = switches(proc.pid)
+            b, kb = switches(proc.pid), switches(proc.pid, kuser=True)
         finally:
             os.kill(proc.pid, signal.SIGKILL)
             proc.wait()
     rate = (b - a) / 5.0
+    kuser = (kb - ka) / 5.0
     ok = rate < 20
     print(("ok   " if ok else "ÉCHEC ") + f"Explorateur au repos : {rate:.1f} réveils/s (attendu < 20, #3170)")
-    return 0 if ok else 1
+    kuser_ok = kuser <= 70
+    print(("ok   " if kuser_ok else "ÉCHEC ") + f"fil winlux-kuser : {kuser:.1f} réveils/s (attendu ≤ 70, #918)")
+    return 0 if ok and kuser_ok else 1
 
 
 if __name__ == "__main__":
