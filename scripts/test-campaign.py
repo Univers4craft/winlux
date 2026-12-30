@@ -575,6 +575,12 @@ ok('"crash_reports": False' in installer and '"crash_reports": True' not in inst
    and 'get("crash_reports", True)' not in installer and "write_report_choice(etc" in installer
    and installer.count('"crash_reports":') >= 7,
    "installateur : case « envoyer les plantages » proposée décochée (#1317), traduite, écrite dans report.conf")
+settings_pages = (SCRIPTS / "winlux-settings-pages.py").read_text()
+report_page = settings_pages[settings_pages.index("    def page_report(self):"):settings_pages.index("    def report_token_dialog(self):")]
+ok('Gtk.Expander(label=_t("Options pour les développeurs"))' in report_page
+   and report_page.index("Options pour les développeurs") < report_page.index('_t("Jeton GitHub…")')
+   and "developer.set_expanded(bool(token))" in report_page,
+   "Signaler un problème : jeton GitHub replié dans les options pour les développeurs (#1323)")
 ok("report-token-set) winlux-report --set-token" in (SCRIPTS / "winlux-control.sh").read_text()
    and 'input=entry.get_text()' in (SCRIPTS / "winlux-settings-pages.py").read_text(),
    "jeton GitHub : passé à root par l'entrée standard, jamais en argument ni dans le compte")

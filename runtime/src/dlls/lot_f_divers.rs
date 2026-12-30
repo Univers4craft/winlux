@@ -292,6 +292,15 @@ pub unsafe extern "win64" fn OleUIInsertObjectW(_data: usize) -> u32 {
     2 // OLEUI_CANCEL
 }
 
+/// OleUIBusyW / OleUIBusyA : la boîte « Serveur occupé » OLE n'est pas
+/// dessinée ; on répond comme si l'utilisateur l'avait fermée
+/// (OLEUI_CANCEL), ce que Learn prévoit pour cette boîte. MPC-HC 2.8.7
+/// importe OleUIBusyW et était refusé au chargement (Forgejo #446).
+pub unsafe extern "win64" fn OleUIBusyW(_data: usize) -> u32 {
+    crate::trace!("oledlg!OleUIBusy : boîte pas encore servie (OLEUI_CANCEL)");
+    2 // OLEUI_CANCEL
+}
+
 const ERROR_NOT_SUPPORTED: u32 = 50;
 
 /// HTTP Server API (httpapi.dll) : pas de serveur HTTP du noyau sous
@@ -405,7 +414,11 @@ pub fn all() -> Vec<(&'static str, crate::dlls::Exports)> {
         ),
         (
             "oledlg",
-            crate::exports! { "OleUIInsertObjectW" => fn OleUIInsertObjectW },
+            crate::exports! {
+                "OleUIInsertObjectW" => fn OleUIInsertObjectW,
+                "OleUIBusyW" => fn OleUIBusyW,
+                "OleUIBusyA" => fn OleUIBusyW,
+            },
         ),
         (
             "httpapi",
@@ -468,6 +481,9 @@ mod tests {
             assert!(crate::dlls::lookup("oledlg", "OleUIInsertObjectW").is_some());
             assert!(crate::dlls::lookup("httpapi", "HttpInitialize").is_some());
             assert_eq!(OleUIInsertObjectW(0), 2);
+            // #446 : OleUIBusyW, importée par MPC-HC.
+            assert!(crate::dlls::lookup("oledlg", "OleUIBusyW").is_some());
+            assert_eq!(OleUIBusyW(0), 2);
             let mut session = 1usize;
             assert_eq!(
                 HttpCreateServerSession(0x200, &mut session as *mut usize as usize, 0),

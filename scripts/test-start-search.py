@@ -69,6 +69,18 @@ assert pages("son")[:1] == [16] and 21 not in pages("son"), "« son » ne doit p
 assert found_in("wifi", "Wi-Fi") and found_in("ecran fond", "Fond d’écran") and not found_in("son", "Personnalisation")
 assert not settings_for(fold("xyzxyz"))
 
+# ── #1318 : Corbeille, Ce PC et dossiers personnels trouvés ─────────────────
+places_for = module["places_for"]
+def place_targets(query):
+    return [target for _, _, target in places_for(fold(query), home)]
+assert place_targets("corbeille")[:1] == ["C:\\.local\\share\\Trash\\files"], place_targets("corbeille")
+assert place_targets("recycle bin")[:1] == ["C:\\.local\\share\\Trash\\files"]
+assert place_targets("Papierkorb")[:1] == ["C:\\.local\\share\\Trash\\files"]
+assert place_targets("poubelle")[:1] == ["C:\\.local\\share\\Trash\\files"]
+assert "::pc" in place_targets("ce pc") and "::pc" in place_targets("ordinateur")
+assert str(home / "Documents") in place_targets("documents") and str(home / "Musique") in place_targets("music")
+assert not places_for(fold("xyzxyz"), home)
+
 # ── Interface : groupes, icônes, clic droit sur un fichier ──────────────────
 Gtk, GLib = module["Gtk"], module["GLib"]
 app = module["Start"]()

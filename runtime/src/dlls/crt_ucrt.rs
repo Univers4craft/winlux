@@ -1027,10 +1027,10 @@ unsafe extern "win64" fn get_days() -> *mut u8 {
 unsafe extern "win64" fn get_months() -> *mut u8 {
     malloc_narrow(&time_names(&MONTHS))
 }
-unsafe extern "win64" fn w_get_days() -> *mut u16 {
+pub(crate) unsafe extern "win64" fn w_get_days() -> *mut u16 {
     malloc_wide(&time_names(&DAYS))
 }
-unsafe extern "win64" fn w_get_months() -> *mut u16 {
+pub(crate) unsafe extern "win64" fn w_get_months() -> *mut u16 {
     malloc_wide(&time_names(&MONTHS))
 }
 

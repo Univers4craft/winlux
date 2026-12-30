@@ -33,7 +33,7 @@ def _interface_lang():
         except OSError:
             pass
     code = (code or os.environ.get("LANG", "fr"))[:2].lower()
-    return code if code in ("fr", "en", "es", "de") else "fr"
+    return code if code in ("fr", "en", "es", "de") else ("en" if code.isalpha() and code not in ("c", "po") else "fr")
 
 
 _LANG = _interface_lang()
@@ -317,9 +317,12 @@ _TR = {
     'Au démarrage suivant, en arrière-plan et sans fenêtre : rapport anonymisé (pas de noms de fichiers personnels, de mots de passe, de nom de réseau Wi-Fi ni d’adresses).': ('At the next startup, in the background and without any window: anonymised report (no personal file names, passwords, Wi-Fi network names or addresses).', 'En el siguiente arranque, en segundo plano y sin ventanas: informe anónimo (sin nombres de archivos personales, contraseñas, nombres de red Wi-Fi ni direcciones).', 'Beim nächsten Start, im Hintergrund und ohne Fenster: anonymisierter Bericht (keine persönlichen Dateinamen, Passwörter, WLAN-Namen oder Adressen).'),
     'Rapports en attente d’envoi': ('Reports waiting to be sent', 'Informes pendientes de envío', 'Noch nicht gesendete Berichte'),
     'Ils partiront au prochain démarrage connecté à Internet.': ('They will be sent at the next startup with an Internet connection.', 'Se enviarán en el próximo arranque con conexión a Internet.', 'Sie werden beim nächsten Start mit Internetverbindung gesendet.'),
-    'Aucun service d’envoi n’est encore configuré : les rapports restent sur ce PC. Un développeur peut ajouter son jeton GitHub ci-dessous.': ('No sending service is configured yet: reports stay on this PC. A developer can add their GitHub token below.', 'Aún no hay ningún servicio de envío configurado: los informes se quedan en este PC. Un desarrollador puede añadir su token de GitHub abajo.', 'Noch kein Sendedienst eingerichtet: Die Berichte bleiben auf diesem PC. Ein Entwickler kann unten sein GitHub-Token hinzufügen.'),
     'Jeton GitHub…': ('GitHub token…', 'Token de GitHub…', 'GitHub-Token…'),
+    'Décrivez ce qui s’est passé, ajoutez une capture si vous voulez : Winlux joint le journal et le matériel pour les développeurs.': ('Describe what happened and add a screenshot if you like: Winlux attaches the log and hardware details for the developers.', 'Describa lo que pasó y añada una captura si quiere: Winlux adjunta el registro y los datos del equipo para los desarrolladores.', 'Beschreiben Sie, was passiert ist, und fügen Sie bei Bedarf einen Screenshot hinzu: Winlux hängt Protokoll und Hardwaredaten für die Entwickler an.'),
     'Jeton GitHub': ('GitHub token', 'Token de GitHub', 'GitHub-Token'),
+    'Options pour les développeurs': ('Developer options', 'Opciones para desarrolladores', 'Entwickleroptionen'),
+    'Aucun service d’envoi n’est encore configuré : les rapports restent sur ce PC.': ('No sending service is set up yet: reports stay on this PC.', 'Aún no hay ningún servicio de envío configurado: los informes se quedan en este PC.', 'Noch ist kein Sendedienst eingerichtet: Berichte bleiben auf diesem PC.'),
+    'Un jeton GitHub du système envoie les plantages sans compte. Inutile pour signaler un problème.': ('A system GitHub token sends crash reports without an account. Not needed to report a problem.', 'Un token de GitHub del sistema envía los fallos sin cuenta. No hace falta para informar de un problema.', 'Ein System-GitHub-Token sendet Absturzberichte ohne Konto. Zum Melden eines Problems nicht nötig.'),
     'Oublier le jeton': ('Forget the token', 'Olvidar el token', 'Token vergessen'),
     'Jeton « fine-grained » limité au dépôt Univers4craft/winlux, permission Issues en lecture et écriture.': ('Fine-grained token limited to the Univers4craft/winlux repository, Issues permission read and write.', 'Token «fine-grained» limitado al repositorio Univers4craft/winlux, permiso Issues de lectura y escritura.', '„Fine-grained“-Token, auf das Repository Univers4craft/winlux beschränkt, Berechtigung Issues Lesen und Schreiben.'),
     'Jeton refusé : vérifiez qu’il commence par github_pat_ et que l’administrateur a confirmé.': ('Token refused: check that it starts with github_pat_ and that the administrator confirmed.', 'Token rechazado: compruebe que empieza por github_pat_ y que el administrador lo ha confirmado.', 'Token abgelehnt: Prüfen Sie, dass es mit github_pat_ beginnt und der Administrator bestätigt hat.'),
@@ -375,7 +378,6 @@ _TR = {
     'Programmes lourds sur les P-cores': ('Heavy programs on P-cores', 'Programas pesados en los núcleos P', 'Schwere Programme auf P-Kernen'),
     'Proposer un rapport après un plantage': ('Offer a report after a crash', 'Proponer un informe tras un bloqueo', 'Nach einem Absturz einen Bericht anbieten'),
     'Préférences': ('Preferences', 'Preferencias', 'Einstellungen'),
-    'Préparez un rapport (journal, matériel, programme en cause) pour les développeurs de Winlux.': ('Prepare a report (log, hardware, program involved) for the Winlux developers.', 'Prepare un informe (registro, hardware, programa afectado) para los desarrolladores de Winlux.', 'Erstellen Sie einen Bericht (Protokoll, Hardware, betroffenes Programm) für die Winlux-Entwickler.'),
     'Raccourci clavier': ('Keyboard shortcut', 'Método abreviado de teclado', 'Tastenkombination'),
     'Rapide': ('Fast', 'Rápida', 'Schnell'),
     'Rapports enregistrés': ('Saved reports', 'Informes guardados', 'Gespeicherte Berichte'),
@@ -667,6 +669,10 @@ _TR = {
     "Réglages d’un autre programme…": ("Settings for another program…", "Ajustes de otro programa…", "Einstellungen eines anderen Programms…"),
     "Programmes Windows (.exe)": ("Windows programs (.exe)", "Programas de Windows (.exe)", "Windows-Programme (.exe)"),
     "Échelle": ("Scale", "Escala", "Skalierung"),
+    "Affichage": ("Display", "Pantalla", "Anzeige"),
+    "Conserver": ("Keep", "Conservar", "Beibehalten"),
+    "Rétablir": ("Revert", "Revertir", "Zurücksetzen"),
+    "Conserver ce réglage d’affichage ? Retour au précédent dans {n} s.": ("Keep this display setting? Going back to the previous one in {n} s.", "¿Conservar este ajuste de pantalla? Se vuelve al anterior en {n} s.", "Diese Anzeigeeinstellung beibehalten? Rückkehr zur vorherigen in {n} s."),
     "Automatique (comme l’écran)": ("Automatic (same as screen)", "Automática (igual que la pantalla)", "Automatisch (wie Bildschirm)"),
     "Carte graphique": ("Graphics card", "Tarjeta gráfica", "Grafikkarte"),
     "GPU économie d’énergie": ("Power-saving GPU", "GPU de ahorro de energía", "Energiespar-GPU"),
@@ -4133,8 +4139,9 @@ class ExtraPages:
             box = self.card()
             modes = [m for m in status.get(f"display_{n}_modes", "").split(",") if m]
             if modes:
+                mode = status.get(f"display_{n}_mode") or modes[0]
                 self.combo(box, _t("Définition de l’écran"), [(m, m.replace("x", " × ")) for m in modes],
-                           status.get(f"display_{n}_mode") or modes[0], lambda value, name=name: display_set("mode", name, value))
+                           mode, lambda value, name=name, old=mode: self.display_change("mode", name, old, value))
             rates = [r for r in status.get(f"display_{n}_rates", "").split(",") if r]
             # Une seule fréquence (VM, écran 60 Hz) : rien à choisir, ligne masquée.
             if len(rates) > 1:
@@ -4146,11 +4153,66 @@ class ExtraPages:
                            lambda value, name=name: display_set("rate", name, value),
                            _t("Plus elle est élevée, plus les mouvements sont fluides (jeux, défilement)."))
             scales = [("auto", _t("Automatique"))] + [(v, f"{round(float(v) * 100)} %") for v in DISPLAY_SCALES]
-            self.combo(box, _t("Échelle"), scales,
-                       "auto" if status.get(f"display_{n}_scale_auto", "1") == "1" else status.get(f"display_{n}_scale", "auto"),
-                       lambda value, name=name: display_set("scale", name, value))
+            current = "auto" if status.get(f"display_{n}_scale_auto", "1") == "1" else status.get(f"display_{n}_scale", "auto")
+            self.combo(box, _t("Échelle"), scales, current,
+                       lambda value, name=name, old=current: self.display_change("scale", name, old, value))
         if status.get("display_restart_hint") == "1":
             self.hint(_t("La nouvelle échelle s’applique complètement à la prochaine ouverture de session."))
+
+    # Échelle et définition : « Conserver ce réglage ? » avec compte à rebours
+    # (#1343). Un réglage qui rend l'écran inutilisable (fenêtre plus grande
+    # que l'écran, définition non affichée) revient tout seul au précédent.
+    DISPLAY_KEEP_SECONDS = 15
+
+    def display_change(self, what, name, old, new):
+        if new == old: return
+        self.execute("display-set", what, name, new)
+        if self.process is None: return  # opération refusée ou déjà en cours
+        GLib.timeout_add(200, self.display_keep_wait, what, name, old)
+
+    def display_keep_wait(self, what, name, old):
+        if self.process is not None or self.busy: return True
+        self.display_keep(what, name, old)
+        return False
+
+    def display_keep(self, what, name, old):
+        dialog = Gtk.Dialog(title=_t("Affichage"), transient_for=self, modal=True)
+        # Centré sur l'écran : la fenêtre des Paramètres peut le dépasser.
+        dialog.set_position(Gtk.WindowPosition.CENTER_ALWAYS)
+        dialog.set_keep_above(True)
+        dialog.add_button(_t("Rétablir"), Gtk.ResponseType.CANCEL)
+        keep = dialog.add_button(_t("Conserver"), Gtk.ResponseType.OK)
+        keep.get_style_context().add_class("suggested-action")
+        # Entrée et Échap rétablissent : seul un clic voulu conserve.
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        area = dialog.get_content_area()
+        area.set_border_width(16)
+        area.set_spacing(8)
+        label = Gtk.Label(xalign=0, wrap=True, max_width_chars=36)
+        area.pack_start(label, False, False, 0)
+        left = [self.DISPLAY_KEEP_SECONDS]
+        running = [True]
+
+        def tick():
+            if left[0] <= 0:
+                running[0] = False
+                dialog.response(Gtk.ResponseType.CANCEL)
+                return False
+            label.set_text(_t("Conserver ce réglage d’affichage ? Retour au précédent dans {n} s.").format(n=left[0]))
+            left[0] -= 1
+            return True
+        tick()
+        source = GLib.timeout_add_seconds(1, tick)
+        self.display_keep_dialog = dialog
+        dialog.show_all()
+        answer = dialog.run()
+        if running[0]:
+            GLib.source_remove(source)
+        dialog.destroy()
+        self.display_keep_dialog = None
+        if answer != Gtk.ResponseType.OK:
+            self.execute("display-set", what, name, old)
+        return answer == Gtk.ResponseType.OK
 
     def sections_display(self):
         self.section_brightness()
@@ -4404,7 +4466,7 @@ class ExtraPages:
 
     def page_report(self):
         status = self.status
-        self.hint(_t("Préparez un rapport (journal, matériel, programme en cause) pour les développeurs de Winlux."))
+        self.hint(_t("Décrivez ce qui s’est passé, ajoutez une capture si vous voulez : Winlux joint le journal et le matériel pour les développeurs."))
         box = self.card()
         self.actions(box, [(_t("Signaler un problème"), lambda: self.spawn(["winlux-report"])),
                            (_t("Dernier plantage"), lambda: self.spawn(["winlux-report", "--crash", "--force"])),
@@ -4456,9 +4518,18 @@ class ExtraPages:
                 self.actions(box, [(_t("Envoyer avec mon compte GitHub…"),
                                     lambda: self.tool(["winlux-report", "--send-queue"]))])
         if not token and status.get("report_relay") != "1":
-            self.hint(_t("Aucun service d’envoi n’est encore configuré : les rapports restent sur ce PC. Un développeur peut ajouter son jeton GitHub ci-dessous."), box)
-        self.actions(box, [(_t("Jeton GitHub…"), self.report_token_dialog),
-                           (_t("Oublier le jeton"), lambda: self.execute("report-token-forget"), token)])
+            self.hint(_t("Aucun service d’envoi n’est encore configuré : les rapports restent sur ce PC."), box)
+        # Jeton GitHub du système : réservé aux développeurs (#1323), replié
+        # par défaut ; la page commence par « Signaler un problème », un
+        # formulaire sans jeton ni dépôt à saisir.
+        developer = Gtk.Expander(label=_t("Options pour les développeurs"))
+        developer.set_expanded(bool(token))
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=8)
+        self.hint(_t("Un jeton GitHub du système envoie les plantages sans compte. Inutile pour signaler un problème."), inner)
+        self.actions(inner, [(_t("Jeton GitHub…"), self.report_token_dialog),
+                             (_t("Oublier le jeton"), lambda: self.execute("report-token-forget"), token)])
+        developer.add(inner)
+        box.pack_start(developer, False, False, 0)
 
     def report_token_dialog(self):
         """Jeton GitHub du système (droit Issues : lecture et écriture) : passé

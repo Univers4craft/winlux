@@ -115,3 +115,11 @@ if has_gtk:
     assert code == 2, code
     assert perm["stored"]("files", lonely) is None
     print("OK: affichage injoignable, refus pour cette fois sans mémoriser (#1038)")
+
+# #1016 : le refus porte le style du bouton par défaut, Entrée et Échap refusent.
+src = Path(__file__).with_name("winlux-permission.py").read_text()
+assert 'deny.get_style_context().add_class("consent-default")' in src, "#1016 : refus en bouton par défaut"
+assert 'allow.get_style_context().add_class("consent-other")' in src, "#1016 : Autoriser en bouton ordinaire"
+assert "window.set_default(deny)" in src and "deny.grab_focus()" in src, "#1016 : Entrée refuse"
+assert "Gdk.KEY_Escape" in src, "#1016 : Échap refuse"
+print("ok #1016 : refus par défaut dans la demande d'autorisation")

@@ -512,3 +512,44 @@ fn installeur_g_hub_trouve_ses_imports() {
         assert_ne!(rd::<i32>(b, IOS_FMTFL) & UNITBUF, 0);
     }
 }
+
+/// #1389 : membres importés par REDprelauncher (Cyberpunk 2077) et ses
+/// bibliothèques Qt et Poco.
+#[test]
+fn membres_de_redprelauncher_1389() {
+    let _serie = serie();
+    unsafe {
+        let mut text = *b"ab";
+        let sb = in_buf(&mut text);
+        let is = alloc_zeroed(120);
+        is_ctor::<u8>(is, sb, false, 1);
+        assert_eq!(sb_in_avail::<u8>(sb), 2);
+        let mut c = 0u8;
+        is_get_ref::<u8>(is, &mut c);
+        assert_eq!((c, is_gcount::<u8>(is)), (b'a', 1));
+        // putback du caractère lu : il est relu ensuite.
+        is_putback::<u8>(is, b'a');
+        assert!(ios_good(vbase(is)));
+        is_get_ref::<u8>(is, &mut c);
+        is_get_ref::<u8>(is, &mut c);
+        assert_eq!(c, b'b');
+        // Fin du texte : eofbit et failbit.
+        is_get_ref::<u8>(is, &mut c);
+        assert!(ios_eof(vbase(is)) && ios_fail(vbase(is)));
+        let b = vbase(is);
+        assert_eq!(ios_set_precision(b, 3), 6);
+        assert_eq!(ios_precision(b), 3);
+        ios_base_clear(b, GOODBIT);
+        ios_set_exceptions(b, BADBIT);
+        assert_eq!(ios_exceptions(b), BADBIT);
+        assert_eq!(sb_pubsync_export(sb), 0);
+    }
+    for name in [
+        "?clog@std@@3V?$basic_ostream@DU?$char_traits@D@std@@@1@A",
+        "?exceptions@ios_base@std@@QEAAXH@Z",
+        "?_W_Getdays@_Locinfo@std@@QEBAPEBGXZ",
+        "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV01@O@Z",
+    ] {
+        assert!(crate::dlls::lookup("msvcp140", name).is_some(), "{name}");
+    }
+}

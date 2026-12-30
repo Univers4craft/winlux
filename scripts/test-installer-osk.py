@@ -103,6 +103,9 @@ def check():
     try:
         expect(app.osk is not None, "module winlux-osk introuvable")
         expect(app.btn_osk.get_visible(), "bouton « Clavier tactile » absent")
+        scrolls = [child for child in app.pages.get_children() if isinstance(child, Gtk.ScrolledWindow)]
+        expect(scrolls and not any(scroll.get_overlay_scrolling() for scroll in scrolls),
+               "#1314 : barre de défilement des pages en surimpression (invisible sans survol)")
         go("license")
         if with_keyboard:
             go("account")
@@ -163,6 +166,8 @@ def check():
         installer.tr._lang = "fr_FR"
         go("license")
         expect(not app.osk_box.get_visible(), "retour à Licence : le clavier reste ouvert")
+        expect(not any(scroll.get_overlay_scrolling() for scroll in scrolls),
+               "#1314 : clavier fermé, la barre de défilement repasse en surimpression")
     except Exception as exc:  # noqa: BLE001
         import traceback
         traceback.print_exc()
