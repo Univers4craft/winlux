@@ -283,6 +283,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] Programme sans icône : winlux-applications publie l'icône générique de programme (Forgejo #92, calc/dlg32/controls_suite montraient le dossier) ; test test-window-icon-generic.py.
+- [x] Titres et textes des API « A » rendus dans la page ANSI (Forgejo #1084, WinLister : « Se connecter Ã  Steam ») : put_text_a passe par encode_ansi, longueurs GetWindowTextLengthA et WM_GETTEXTLENGTH d'une fenêtre étrangère en octets ANSI ; test put_text_tronque_et_termine_toujours_par_nul.
 - [x] Drive registry: root waits at most 3 s for `mounts.lock`, the lock is opened read-only and every file of the shared folder without following symlinks, and the temporary file is always new; an account can no longer stall the volumes service or point root at a system file (#1534).
 - [x] Settings › Updates: "1 update available" / "18 updates available" instead of "mise(s) à jour disponible(s)"; the raw apt list moves under a collapsed "Show packages" expander, one "name (old → new)" line per package (#1324).
 - [x] Installer, Network page: on a PC without a Wi-Fi card (nothing in /sys/class/ieee80211, no wireless interface) the network list, the Wi-Fi password and Connect are hidden; one sentence says there is no Wi-Fi and the button only refreshes the wired status (#1319).
