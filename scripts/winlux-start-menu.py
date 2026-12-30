@@ -110,6 +110,7 @@ _TR = {
     'Contrôle parental': ('Parental controls', 'Control parental', 'Jugendschutz'),
     'Notifications': ('Notifications', 'Notificaciones', 'Benachrichtigungen'),
     'Stockage': ('Storage', 'Almacenamiento', 'Speicher'),
+    'Polices': ('Fonts', 'Fuentes', 'Schriftarten'),
     'Gérer les applications': ('Manage apps', 'Administrar aplicaciones', 'Apps verwalten'),
     'Réseau': ('Network', 'Red', 'Netzwerk'),
     'Clavier et souris': ('Keyboard & mouse', 'Teclado y mouse', 'Tastatur und Maus'),
@@ -311,6 +312,7 @@ SETTINGS_INDEX = [
     (38, "Sauvegarde", "sauvegarde sauvegarder documents copie de securite disque externe restaurer backup back up external drive restore copia de seguridad disco externo restaurar Sicherung sichern externe Festplatte wiederherstellen"),
     (42, "Contrôle parental", "controle parental famille enfant temps d ecran limite horaires bloquer sites applications parental controls family child screen time limit block control parental familia nino tiempo de pantalla Jugendschutz Familie Kind Bildschirmzeit sperren"),
     (44, "Stockage", "stockage disque espace libre nettoyage automatique nettoyer fichiers temporaires corbeille telechargements storage disk free space automatic cleanup clean temporary files recycle bin downloads almacenamiento disco espacio libre limpieza automatica papelera descargas Speicher Datentrager Speicherplatz automatische Bereinigung Papierkorb"),
+    (45, "Polices", "polices police caracteres installer une police desinstaller ttf otf fonts font typeface install a font uninstall fuentes fuente tipografia instalar una fuente Schriftarten Schriftart installieren"),
 ]
 SETTINGS = [(_t(label), page) for page, label, _ in SETTINGS_INDEX]
 # Une seule application Paramètres : les panneaux de réglages du bureau XFCE et
