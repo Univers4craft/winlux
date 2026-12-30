@@ -295,6 +295,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] C:\Windows\System32 exists on a fresh data folder (system folders created at launch), so cd /d C:\Windows\System32 works; where finds the built-in tools there (where cmd → C:\Windows\System32\cmd.exe), which stay stub files outside C: (#1592).
 - [x] netutils.dll built in: the NetApiBuffer* functions of netapi32 at the same addresses (NetApiBufferFree for melonDS 1.1) (#449).
 - [x] msvcrt/ucrtbase: _wtempnam (wide _tempnam, yt-dlp 2026.12.12); _tempnam and _wtempnam share one temporary-name helper (#443).
+- [x] cmd.exe dir (and the batch %~t time): files dated before 1970 show their real date instead of 1970, from the signed mtime (#719).
 - [x] test-campaign.py: when the parental-control check fails, its message carries the end of test-parental.py's output, to find the cause of the intermittent failure (#1589, diagnosis only).
 - [x] Setup (NSIS, Inno, 7-Zip, Squirrel): the installer file is mapped read-only instead of read whole into memory; a 723 MB NSIS installer no longer takes 723 MB of anonymous memory (#1126).
 - [x] Idle tests (#3170): the winlux-kuser thread, which keeps the KUSER_SHARED_DATA clocks current 64 times a second like the default Windows clock, is counted on its own (at most 70 a second) instead of in the idle budget; cost accepted (#918).
