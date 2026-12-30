@@ -974,7 +974,8 @@ fn setup_ini_product(entries: &[Entry]) -> Vec<(String, String)> {
 ///   défaut le `setup.exe` de l'archive est lancé depuis le dossier
 ///   temporaire. Rien n'est jamais annoncé comme installé à sa place (#1738).
 pub fn chain(exe: &Path, args: &[String], allow_download: bool) -> Option<i32> {
-    let data = std::fs::read(exe).ok()?;
+    // Projeté, pas lu entier (#1126).
+    let data = crate::loader::ImageFile::open(exe).ok()?;
     let at = find_archive(&data)?;
     let own_setup = runs_own_setup(&data, at);
     let entries = match read_all(&data[at..]) {

@@ -15,12 +15,27 @@ trap 'rm -rf "$work"' EXIT
 "$cc" -O1 -mwindows -o "$work/attente.exe" "$root/testc/attente/msgwait_repos.c" -luser32
 (cd "$work" && exec "$winlux" attente.exe) >"$work/out.txt" 2>&1 &
 pid=$!
-reveils() { cat /proc/$pid/task/*/status 2>/dev/null | awk '/^voluntary_ctxt_switches/{s+=$2} END{print s+0}'; }
+# Le fil winlux-kuser tient l'horloge de KUSER_SHARED_DATA à jour, comme
+# l'horloge de Windows (64 fois par seconde) : compté à part (#918).
+reveils() {
+    for t in /proc/$pid/task/*; do
+        nom=$(cat "$t/comm" 2>/dev/null || true)
+        if [ "$1" = kuser ]; then [ "$nom" = winlux-kuser ] || continue
+        else [ "$nom" != winlux-kuser ] || continue; fi
+        cat "$t/status" 2>/dev/null
+    done | awk '/^voluntary_ctxt_switches/{s+=$2} END{print s+0}'
+}
 sleep 1
-a=$(reveils)
+a=$(reveils autres); ka=$(reveils kuser)
 sleep 1.5
-b=$(reveils)
+b=$(reveils autres); kb=$(reveils kuser)
 par_s=$(( (b - a) * 2 / 3 ))
+kuser_s=$(( (kb - ka) * 2 / 3 ))
+echo "fil winlux-kuser : $kuser_s réveils/s (attendu au plus 70, #918)"
+if [ "$kuser_s" -gt 70 ]; then
+    echo "ÉCHEC : le fil winlux-kuser se réveille $kuser_s fois par seconde (attendu au plus 70, #918)" >&2
+    exit 1
+fi
 code=0
 wait "$pid" || code=$?
 echo "attente sans rien : $par_s réveils/s ; code de sortie $code"

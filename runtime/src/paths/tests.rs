@@ -490,9 +490,13 @@ fn dossiers_systeme_presents_sur_un_profil_neuf() {
         "C:\\Program Files (x86)",
         "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
         "C:\\Windows\\Temp",
+        "C:\\Windows\\System32",
     ] {
         assert!(to_linux(w).is_dir(), "{w} absent");
     }
+    // #1592 : le dossier système existe, ses outils restent des témoins.
+    assert!(to_linux("C:\\Windows\\System32\\cmd.exe").is_file());
+    assert!(is_program_stub(&to_linux("C:\\Windows\\System32\\cmd.exe")));
     assert!(!env.home.join("ProgramData").exists(), "ProgramData doublé");
     assert!(env
         .home

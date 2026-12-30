@@ -754,6 +754,29 @@ fn uninstall_key(code: &str) -> String {
     format!("hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\{code}")
 }
 
+/// Composants dont les clés vont dans la vue 32 bits du registre
+/// (`HKLM\Software\Wow6432Node`, #1115) : tous ceux d'un paquet 32 bits
+/// (Template `Intel;…`), et ceux d'un paquet 64 bits sans
+/// `msidbComponentAttributes64bit` (0x100). Learn, « Component Table » :
+/// « the component is a 64-bit component » sinon 32 bits.
+pub(crate) fn components_32bit(db: &Database) -> HashSet<String> {
+    let x64 = db.is_64bit();
+    db.rows("Component")
+        .filter(|r| !x64 || r.int("Attributes").unwrap_or(0) & 0x100 == 0)
+        .map(|r| r.str("Component"))
+        .collect()
+}
+
+/// `key` dans la vue 32 bits si `wow` (seule `HKLM\Software` est
+/// redirigée).
+pub(crate) fn registry_view(key: String, wow: bool) -> String {
+    if wow {
+        crate::wow32::wow_path(&key).unwrap_or(key)
+    } else {
+        key
+    }
+}
+
 /// Code produit, nom et version d'un paquet.
 pub fn package_info(msi: &Path) -> Result<(String, String, String), i32> {
     if !msi.is_file() {
@@ -1166,15 +1189,20 @@ pub(super) fn install_db(
     }
     // Registre.
     let all_users = ctx.get("ALLUSERS") == "1" || ctx.get("ALLUSERS") == "2";
+    let comps32 = components_32bit(db);
     let mut edits = Vec::new();
     for r in db.rows("Registry") {
-        if !comps.contains(&r.str("Component_")) {
+        let comp = r.str("Component_");
+        if !comps.contains(&comp) {
             continue;
         }
-        let key = format!(
-            "{}\\{}",
-            hive(r.int("Root").unwrap_or(-1), all_users),
-            ctx.format(&r.str("Key")).trim_matches('\\')
+        let key = registry_view(
+            format!(
+                "{}\\{}",
+                hive(r.int("Root").unwrap_or(-1), all_users),
+                ctx.format(&r.str("Key")).trim_matches('\\')
+            ),
+            comps32.contains(&comp),
         );
         // Casse conservée (`SimonTatham\PuTTY64`) : le registre compare les
         // noms sans tenir compte de la casse mais les affiche tels qu'écrits.
@@ -1287,7 +1315,7 @@ pub(super) fn install_db(
             main_exe = exe;
         }
     }
-    super::extra::remove_registry(db, &ctx, &comps, all_users, &mut edits);
+    super::extra::remove_registry(db, &ctx, &comps, &comps32, all_users, &mut edits);
     super::extra::environment(db, &ctx, &comps, &mut edits, &mut manifest);
     let mut ini_dirs = Vec::new();
     super::extra::ini_files(db, &ctx, &comps, &mut manifest, &mut ini_dirs);
@@ -1302,8 +1330,10 @@ pub(super) fn install_db(
         log,
     );
     // Inscription dans « Programmes installés ».
+    // Paquet 32 bits : son entrée va dans la vue 32 bits, comme ses clés
+    // (#1115).
     if !code.is_empty() {
-        let key = uninstall_key(&code);
+        let key = registry_view(uninstall_key(&code), !db.is_64bit());
         let size_kb: u64 = manifest
             .files
             .iter()
@@ -1556,6 +1586,10 @@ fn remove_manifest(m: &Manifest, log: &mut Logger) {
         .collect();
     edits.extend(undo_edits);
     edits.push(RegEdit::DeleteTree(uninstall_key(&m.product)));
+    edits.push(RegEdit::DeleteTree(registry_view(
+        uninstall_key(&m.product),
+        true,
+    )));
     apply_registry_edits(&edits);
     let mut keys = m.keys.clone();
     keys.sort_by_key(|k| std::cmp::Reverse(k.matches('\\').count()));
@@ -1614,5 +1648,27 @@ mod relais_tests {
         // Une propriété sans rapport avec le Bureau ne compte pas.
         ctx.props.insert("PDNUPDATING".into(), "1".into());
         assert!(!wants_desktop_shortcut("/x [PDNUPDATING]", &ctx));
+    }
+}
+
+#[cfg(test)]
+mod tests_vue_32_bits {
+    /// #1115 : seule `HKLM\Software` passe dans la vue 32 bits.
+    #[test]
+    fn cles_d_un_composant_32_bits_1115() {
+        let k = |s: &str, wow| super::registry_view(s.to_string(), wow);
+        assert_eq!(
+            k(
+                "hklm\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86",
+                true
+            ),
+            "hklm\\SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86"
+        );
+        assert_eq!(k("hklm\\software\\x", false), "hklm\\software\\x");
+        assert_eq!(k("hkcu\\software\\x", true), "hkcu\\software\\x");
+        assert_eq!(
+            k("hklm\\software\\wow6432node\\x", true),
+            "hklm\\software\\wow6432node\\x"
+        );
     }
 }
