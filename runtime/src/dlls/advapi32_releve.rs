@@ -119,61 +119,225 @@ unsafe extern "win64" fn lsa_free_memory(p: *mut u8) -> u32 {
     STATUS_SUCCESS
 }
 
-/// LsaOpenPolicy refuse l'accès à la stratégie locale (aucun compte n'est
-/// administrateur de la base LSA) : aucun handle de stratégie n'existe.
-extern "win64" fn lsa_no_policy(_a: usize, _b: usize, _c: usize, _d: usize) -> u32 {
-    STATUS_INVALID_HANDLE
+// ── Stratégie locale en lecture (LsaOpenPolicy, #335) ──────────────────
+
+const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
+const STATUS_INVALID_INFO_CLASS: u32 = 0xC000_0003;
+const RPC_NT_SERVER_UNAVAILABLE: u32 = 0xC002_0017;
+
+/// Droits de lecture que Windows accorde à tout compte sur la stratégie
+/// locale : POLICY_VIEW_LOCAL_INFORMATION, POLICY_VIEW_AUDIT_INFORMATION,
+/// POLICY_LOOKUP_NAMES, POLICY_NOTIFICATION, READ_CONTROL,
+/// MAXIMUM_ALLOWED, GENERIC_EXECUTE et GENERIC_READ (ntsecapi.h, winnt.h).
+const POLICY_READ_RIGHTS: u32 =
+    0x1 | 0x2 | 0x800 | 0x1000 | 0x0002_0000 | 0x0200_0000 | 0x2000_0000 | 0x8000_0000;
+
+/// POLICY_INFORMATION_CLASS (ntsecapi.h).
+const POLICY_PRIMARY_DOMAIN_INFORMATION: u32 = 3;
+const POLICY_ACCOUNT_DOMAIN_INFORMATION: u32 = 5;
+const POLICY_DNS_DOMAIN_INFORMATION: u32 = 12;
+
+/// Groupe de travail d'une machine hors domaine, comme NetGetJoinInformation.
+const POLICY_WORKGROUP: &str = "WORKGROUP";
+
+fn policy_handles() -> &'static Mutex<HashSet<usize>> {
+    static H: std::sync::OnceLock<Mutex<HashSet<usize>>> = std::sync::OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+/// Accès demandé à la stratégie : la lecture est permise à tous, toute
+/// écriture (comptes, secrets, audit, droits) reste refusée, comme à un
+/// compte qui n'administre pas la base LSA.
+fn policy_access_allowed(access: u32) -> bool {
+    access & !POLICY_READ_RIGHTS == 0
+}
+
+/// Nom de serveur d'un LSA_UNICODE_STRING (NULL ou vide : la machine).
+unsafe fn policy_server(p: *const u8) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    let len = std::ptr::read_unaligned(p as *const u16) as usize / 2;
+    let buf = std::ptr::read_unaligned(p.add(8) as *const usize) as *const u16;
+    if len == 0 || buf.is_null() {
+        return String::new();
+    }
+    String::from_utf16_lossy(std::slice::from_raw_parts(buf, len))
+}
+
+/// `LsaOpenPolicy(serveur, attributs, accès, &stratégie)` : la stratégie de
+/// la machine, en lecture. Cygwin (msys2, Git for Windows) y lit le nom et
+/// le SID de la machine au démarrage de chaque processus (#335).
+pub(crate) unsafe fn lsa_open_local_policy(server: *const u8, access: u32, out: *mut usize) -> u32 {
+    if out.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    *out = 0;
+    let server = policy_server(server);
+    let server = server.trim_start_matches('\\');
+    if !server.is_empty()
+        && !server.eq_ignore_ascii_case(&crate::dlls::kernel32::get_hostname_string())
+        && server != "."
+    {
+        return RPC_NT_SERVER_UNAVAILABLE;
+    }
+    if !policy_access_allowed(access) {
+        return STATUS_ACCESS_DENIED;
+    }
+    let h = NEXT_LSA.fetch_add(4, std::sync::atomic::Ordering::Relaxed);
+    lock(policy_handles()).insert(h);
+    *out = h;
+    STATUS_SUCCESS
+}
+
+/// `LsaClose` d'une stratégie ouverte par LsaOpenPolicy.
+pub(crate) fn lsa_close_policy(h: usize) -> u32 {
+    if lock(policy_handles()).remove(&h) {
+        STATUS_SUCCESS
+    } else {
+        STATUS_INVALID_HANDLE
+    }
+}
+
+/// Bloc renvoyé par LsaQueryInformationPolicy, disposition x64 : chaque
+/// LSA_UNICODE_STRING fait 16 octets (Length, MaximumLength, Buffer en +8),
+/// un PSID 8. Les champs pointeurs listés contiennent une position dans le
+/// bloc, à changer en adresse après l'allocation ; les autres restent nuls.
+fn policy_block(class: u32, computer: &str, machine_sid: &[u8]) -> Option<(Vec<u8>, Vec<usize>)> {
+    // (texte des chaînes, position du SID ou rien), selon la classe.
+    let (header, strings, sid_at): (usize, Vec<(usize, &str)>, Option<usize>) = match class {
+        POLICY_PRIMARY_DOMAIN_INFORMATION => (24, vec![(0, POLICY_WORKGROUP)], None),
+        POLICY_ACCOUNT_DOMAIN_INFORMATION => (24, vec![(0, computer)], Some(16)),
+        // Hors domaine : nom du groupe de travail, pas de nom DNS, GUID et
+        // SID nuls.
+        POLICY_DNS_DOMAIN_INFORMATION => (72, vec![(0, POLICY_WORKGROUP)], None),
+        _ => return None,
+    };
+    let mut block = vec![0u8; header];
+    let mut pointers = Vec::new();
+    for (field, text) in strings {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let bytes = (units.len() * 2) as u16;
+        block[field..field + 2].copy_from_slice(&bytes.to_le_bytes());
+        block[field + 2..field + 4].copy_from_slice(&(bytes + 2).to_le_bytes());
+        let at = block.len();
+        block[field + 8..field + 16].copy_from_slice(&(at as u64).to_le_bytes());
+        pointers.push(field + 8);
+        for u in units.iter().chain([&0u16]) {
+            block.extend_from_slice(&u.to_le_bytes());
+        }
+    }
+    if let Some(field) = sid_at {
+        while block.len() % 8 != 0 {
+            block.push(0);
+        }
+        let at = block.len();
+        block[field..field + 8].copy_from_slice(&(at as u64).to_le_bytes());
+        pointers.push(field);
+        block.extend_from_slice(machine_sid);
+    }
+    Some((block, pointers))
+}
+
+/// `LsaQueryInformationPolicy(stratégie, classe, &tampon)` : domaine
+/// principal et domaine DNS (le groupe de travail, sans SID) et domaine des
+/// comptes (nom et SID de la machine). Le tampon se libère par LsaFreeMemory.
+unsafe extern "win64" fn lsa_query_information_policy(
+    policy: usize,
+    class: u32,
+    out: *mut *mut u8,
+) -> u32 {
+    if out.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    *out = std::ptr::null_mut();
+    if !lock(policy_handles()).contains(&policy) {
+        return STATUS_INVALID_HANDLE;
+    }
+    let computer = crate::dlls::kernel32::get_hostname_string().to_ascii_uppercase();
+    let sid =
+        crate::dlls::security::sid_bytes(&crate::dlls::security::machine_sid()).unwrap_or_default();
+    let Some((mut block, pointers)) = policy_block(class, &computer, &sid) else {
+        return STATUS_INVALID_INFO_CLASS;
+    };
+    let p = libc::calloc(1, block.len()) as *mut u8;
+    if p.is_null() {
+        return STATUS_NO_MEMORY;
+    }
+    for off in pointers {
+        let rel = u64::from_le_bytes(block[off..off + 8].try_into().unwrap_or_default());
+        block[off..off + 8].copy_from_slice(&(p as u64 + rel).to_le_bytes());
+    }
+    std::ptr::copy_nonoverlapping(block.as_ptr(), p, block.len());
+    *out = p;
+    STATUS_SUCCESS
+}
+
+/// Les autres demandes sur la stratégie (droits des comptes, secrets,
+/// écriture) : la base LSA de Windows n'existe pas sous Winlux.
+extern "win64" fn lsa_no_policy(policy: usize, _b: usize, _c: usize, _d: usize) -> u32 {
+    policy_refused(policy)
+}
+
+/// Réponse d'une demande sur la stratégie que Winlux ne sert pas : accès
+/// refusé sur une stratégie ouverte (en lecture), handle invalide sinon.
+fn policy_refused(policy: usize) -> u32 {
+    if lock(policy_handles()).contains(&policy) {
+        STATUS_ACCESS_DENIED
+    } else {
+        STATUS_INVALID_HANDLE
+    }
 }
 
 // Les fonctions suivantes prennent aussi un handle de stratégie, que
-// LsaOpenPolicy ne délivre jamais : même réponse, avec leur nombre exact
-// d'arguments (pages sdk-api ntsecapi ; contrats
+// LsaOpenPolicy ne délivre qu'en lecture : même réponse, avec leur nombre
+// exact d'arguments (pages sdk-api ntsecapi ; contrats
 // api-ms-win-security-lsalookup-l2-1-0 et -lsapolicy-l1-1-0, Refs #2902).
 
 /// `LsaEnumerateTrustedDomains(stratégie, &contexte, &tampon, taille, &nombre)`.
 extern "win64" fn lsa_enumerate_trusted_domains(
-    _policy: usize,
+    policy: usize,
     _context: usize,
     _buffer: usize,
     _max: u32,
     _count: usize,
 ) -> u32 {
-    STATUS_INVALID_HANDLE
+    policy_refused(policy)
 }
 
 /// `LsaLookupNames2(stratégie, drapeaux, nombre, noms, &domaines, &sids)`.
 extern "win64" fn lsa_lookup_names2(
-    _policy: usize,
+    policy: usize,
     _flags: u32,
     _count: u32,
     _names: usize,
     _domains: usize,
     _sids: usize,
 ) -> u32 {
-    STATUS_INVALID_HANDLE
+    policy_refused(policy)
 }
 
 /// `LsaLookupSids(stratégie, nombre, sids, &domaines, &noms)`.
 extern "win64" fn lsa_lookup_sids(
-    _policy: usize,
+    policy: usize,
     _count: u32,
     _sids: usize,
     _domains: usize,
     _names: usize,
 ) -> u32 {
-    STATUS_INVALID_HANDLE
+    policy_refused(policy)
 }
 
 /// `LsaLookupSids2(stratégie, options, nombre, sids, &domaines, &noms)`.
 extern "win64" fn lsa_lookup_sids2(
-    _policy: usize,
+    policy: usize,
     _options: u32,
     _count: u32,
     _sids: usize,
     _domains: usize,
     _names: usize,
 ) -> u32 {
-    STATUS_INVALID_HANDLE
+    policy_refused(policy)
 }
 
 // ── LSA (secur32) ───────────────────────────────────────────────────────
@@ -1441,7 +1605,7 @@ pub fn exports() -> Exports {
         "LsaFreeMemory" => fn lsa_free_memory,
         "LsaEnumerateAccountRights" => fn lsa_no_policy,
         "LsaEnumerateAccountsWithUserRight" => fn lsa_no_policy,
-        "LsaQueryInformationPolicy" => fn lsa_no_policy,
+        "LsaQueryInformationPolicy" => fn lsa_query_information_policy,
         "LsaSetInformationPolicy" => fn lsa_no_policy,
         "LsaRemoveAccountRights" => fn lsa_no_policy,
         "LsaRetrievePrivateData" => fn lsa_no_policy,
@@ -1552,6 +1716,96 @@ pub fn secur32_exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #335 : Cygwin ouvre la stratégie locale en lecture et y lit le
+    /// domaine DNS puis le domaine des comptes (nom et SID de la machine).
+    #[test]
+    fn strategie_locale_en_lecture_335() {
+        unsafe {
+            let mut h = 0usize;
+            // POLICY_VIEW_LOCAL_INFORMATION, serveur NULL : la machine.
+            assert_eq!(
+                lsa_open_local_policy(std::ptr::null(), 0x1, &mut h),
+                STATUS_SUCCESS
+            );
+            assert_ne!(h, 0);
+            // Écrire (POLICY_CREATE_ACCOUNT) reste refusé.
+            let mut w = 7usize;
+            assert_eq!(
+                lsa_open_local_policy(std::ptr::null(), 0x10, &mut w),
+                STATUS_ACCESS_DENIED
+            );
+            assert_eq!(w, 0);
+            // Un autre serveur n'est pas joignable.
+            let name: Vec<u16> = "\\\\serveur-absent-335".encode_utf16().collect();
+            let mut us = [0u8; 16];
+            us[0..2].copy_from_slice(&((name.len() * 2) as u16).to_le_bytes());
+            us[8..16].copy_from_slice(&(name.as_ptr() as u64).to_le_bytes());
+            let mut r = 0usize;
+            assert_eq!(
+                lsa_open_local_policy(us.as_ptr(), 0x1, &mut r),
+                RPC_NT_SERVER_UNAVAILABLE
+            );
+
+            // Domaine des comptes : nom de la machine et SID S-1-5-21-a-b-c.
+            let mut buf: *mut u8 = std::ptr::null_mut();
+            assert_eq!(
+                lsa_query_information_policy(h, POLICY_ACCOUNT_DOMAIN_INFORMATION, &mut buf),
+                STATUS_SUCCESS
+            );
+            assert!(!buf.is_null());
+            let len = std::ptr::read_unaligned(buf as *const u16) as usize / 2;
+            let text = std::ptr::read_unaligned(buf.add(8) as *const usize) as *const u16;
+            let name = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+            assert_eq!(
+                name,
+                crate::dlls::kernel32::get_hostname_string().to_ascii_uppercase()
+            );
+            let sid = std::ptr::read_unaligned(buf.add(16) as *const usize) as *const u8;
+            let expect =
+                crate::dlls::security::sid_bytes(&crate::dlls::security::machine_sid()).unwrap();
+            assert_eq!(std::slice::from_raw_parts(sid, expect.len()), &expect[..]);
+            assert_eq!(*sid, 1, "révision du SID");
+            assert_eq!(*sid.add(1), 4, "S-1-5-21-a-b-c : quatre sous-autorités");
+            assert_eq!(lsa_free_memory(buf), STATUS_SUCCESS);
+
+            // Domaine DNS : groupe de travail, pas de nom DNS, SID nul.
+            let mut dns: *mut u8 = std::ptr::null_mut();
+            assert_eq!(
+                lsa_query_information_policy(h, POLICY_DNS_DOMAIN_INFORMATION, &mut dns),
+                STATUS_SUCCESS
+            );
+            let len = std::ptr::read_unaligned(dns as *const u16) as usize / 2;
+            let text = std::ptr::read_unaligned(dns.add(8) as *const usize) as *const u16;
+            assert_eq!(
+                String::from_utf16_lossy(std::slice::from_raw_parts(text, len)),
+                "WORKGROUP"
+            );
+            assert_eq!(std::ptr::read_unaligned(dns.add(16) as *const u16), 0);
+            assert_eq!(std::ptr::read_unaligned(dns.add(24) as *const usize), 0);
+            assert_eq!(std::ptr::read_unaligned(dns.add(32) as *const u16), 0);
+            assert_eq!(std::ptr::read_unaligned(dns.add(64) as *const usize), 0);
+            lsa_free_memory(dns);
+
+            // Classe inconnue, handle inconnu, puis fermeture.
+            let mut other: *mut u8 = std::ptr::null_mut();
+            assert_eq!(
+                lsa_query_information_policy(h, 1, &mut other),
+                STATUS_INVALID_INFO_CLASS
+            );
+            assert_eq!(
+                lsa_query_information_policy(h + 1, POLICY_DNS_DOMAIN_INFORMATION, &mut other),
+                STATUS_INVALID_HANDLE
+            );
+            assert!(other.is_null());
+            assert_eq!(lsa_close_policy(h), STATUS_SUCCESS);
+            assert_eq!(lsa_close_policy(h), STATUS_INVALID_HANDLE);
+            assert_eq!(
+                lsa_query_information_policy(h, POLICY_DNS_DOMAIN_INFORMATION, &mut other),
+                STATUS_INVALID_HANDLE
+            );
+        }
+    }
 
     /// #423 : PowerShell 7 identifie le niveau Safer, calcule le jeton avec
     /// SAFER_TOKEN_NULL_IF_EQUAL puis ferme le niveau.

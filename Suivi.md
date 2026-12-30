@@ -283,6 +283,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] Programme sans icône : winlux-applications publie l'icône générique de programme (Forgejo #92, calc/dlg32/controls_suite montraient le dossier) ; test test-window-icon-generic.py.
+- [x] LsaOpenPolicy ouvre la stratégie locale en lecture, LsaQueryInformationPolicy sert les domaines principal, DNS (WORKGROUP) et des comptes (nom et SID de la machine) (Forgejo #335, msys2/Git for Windows : « lsa_open_policy(NULL) failed ») ; test strategie_locale_en_lecture_335.
 - [x] Drive registry: root waits at most 3 s for `mounts.lock`, the lock is opened read-only and every file of the shared folder without following symlinks, and the temporary file is always new; an account can no longer stall the volumes service or point root at a system file (#1534).
 - [x] Settings › Updates: "1 update available" / "18 updates available" instead of "mise(s) à jour disponible(s)"; the raw apt list moves under a collapsed "Show packages" expander, one "name (old → new)" line per package (#1324).
 - [x] Installer, Network page: on a PC without a Wi-Fi card (nothing in /sys/class/ieee80211, no wireless interface) the network list, the Wi-Fi password and Connect are hidden; one sentence says there is no Wi-Fi and the button only refreshes the wired status (#1319).
@@ -294,6 +295,10 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Unit test cache_et_cookies (wininet cache) no longer fails with NotFound in parallel runs: it holds the two environment locks (mounts::TEST_ENV_LOCK, launch::TEST_ENV_LOCK), and paquets_installes_par_famille, which changes WINLUX_DRIVE_C, now takes them too (#530).
 - [x] C:\Windows\System32 exists on a fresh data folder (system folders created at launch), so cd /d C:\Windows\System32 works; where finds the built-in tools there (where cmd → C:\Windows\System32\cmd.exe), which stay stub files outside C: (#1592).
 - [x] netutils.dll built in: the NetApiBuffer* functions of netapi32 at the same addresses (NetApiBufferFree for melonDS 1.1) (#449).
+- [x] msvcrt/ucrtbase: _wtempnam (wide _tempnam, yt-dlp 2026.12.12); _tempnam and _wtempnam share one temporary-name helper (#443).
+- [x] cmd.exe dir (and the batch %~t time): files dated before 1970 show their real date instead of 1970, from the signed mtime (#719).
+- [x] NSIS : l'assistant montre le Name du script, plus le DisplayName de la clé Uninstall (Forgejo #1210, Naev « (remove only) ») ; la liste des applications garde le DisplayName ; test nom_du_script_dans_l_assistant_1210.
+- [x] Installer, Import from Windows: "Select all" / "Select none" only show above items that can be ticked; hidden while scanning, without Windows, and when the profile found has nothing to import (#1320).
 - [x] test-campaign.py: when the parental-control check fails, its message carries the end of test-parental.py's output, to find the cause of the intermittent failure (#1589, diagnosis only).
 - [x] Setup (NSIS, Inno, 7-Zip, Squirrel): the installer file is mapped read-only instead of read whole into memory; a 723 MB NSIS installer no longer takes 723 MB of anonymous memory (#1126).
 - [x] Idle tests (#3170): the winlux-kuser thread, which keeps the KUSER_SHARED_DATA clocks current 64 times a second like the default Windows clock, is counted on its own (at most 70 a second) instead of in the idle budget; cost accepted (#918).
