@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Window scroll bars: a top-level window with WS_VSCROLL / WS_HSCROLL gets its bars drawn beside the client area, which shrinks accordingly; arrows, track and thumb send WM_VSCROLL / WM_HSCROLL (SB_LINE*, SB_PAGE*, SB_THUMBTRACK/POSITION, SB_ENDSCROLL), SIF_TRACKPOS follows the thumb, GetSystemMetrics gives 17 for the four scroll bar sizes. PuTTY's history scrolls with the mouse (#1660, Refs #1651).
 - [x] Native session systemctl: options before the command (`--root=/`, `--system`, `--quiet`…) and after it (`--no-reload`, `--now`) are accepted, so deb-systemd-helper no longer prints errors during apt installs; another `--root` is refused (#1634, found in the 30/12 VM pass).
 - [x] Programme sans icône : winlux-applications publie l'icône générique de programme (Forgejo #92, calc/dlg32/controls_suite montraient le dossier) ; test test-window-icon-generic.py.
 - [x] LsaOpenPolicy ouvre la stratégie locale en lecture, LsaQueryInformationPolicy sert les domaines principal, DNS (WORKGROUP) et des comptes (nom et SID de la machine) (Forgejo #335, msys2/Git for Windows : « lsa_open_policy(NULL) failed ») ; test strategie_locale_en_lecture_335.

@@ -327,12 +327,19 @@ impl Window {
     /// Rectangle client : la zone intérieure, sans décorations.
     pub fn client_rect(&self) -> Rect {
         let [l, r, t, b] = self.frame;
+        // Barres de défilement de la fenêtre, hors de la zone client (#1660).
+        let (v, h) = self.scroll_insets();
         Rect::from_size(
             0,
             0,
-            (self.rect.width() - l - r).max(0),
-            (self.rect.height() - t - b - self.menu_bar).max(0),
+            (self.rect.width() - l - r - v).max(0),
+            (self.rect.height() - t - b - self.menu_bar - h).max(0),
         )
+    }
+
+    /// Largeur de la barre verticale et hauteur de l'horizontale (#1660).
+    pub fn scroll_insets(&self) -> (i32, i32) {
+        super::nc_scroll::insets(self.style, &self.class)
     }
 
     /// Zone client vide (largeur ou hauteur nulle) : sa zone de mise à jour
@@ -4412,6 +4419,11 @@ pub fn pump_backend() {
         if mouse && !matches!(e.message, 0x020A | 0x020E) {
             mouse_moved_to(e.hwnd);
         }
+        // Souris dans une barre de défilement de la fenêtre : WM_VSCROLL ou
+        // WM_HSCROLL, rien pour la zone client (#1660).
+        if mouse && promoted == 0 && super::nc_scroll::mouse(e.hwnd, e.message, e.lparam) {
+            continue;
+        }
         if let Some(raise) = refused_while_disabled(e.hwnd, e.message) {
             if raise {
                 if let Some(popup) = enabled_owned_popup(e.hwnd) {
@@ -4457,7 +4469,12 @@ pub fn pump_backend() {
             // Réduite : Windows annonce 0x0, la taille restaurée est gardée.
             if e.wparam != SIZE_MINIMIZED {
                 let packed = e.lparam as u32;
-                update_window_size(e.hwnd, (packed & 0xFFFF) as i32, (packed >> 16) as i32);
+                let (w, h) = ((packed & 0xFFFF) as i32, (packed >> 16) as i32);
+                update_window_size(e.hwnd, w, h);
+                // La fenêtre X comprend les barres de défilement ; le
+                // programme reçoit la zone client, sans elles (#1660).
+                let (cw, ch) = super::nc_scroll::client_size(e.hwnd, w, h);
+                e.lparam = (((ch as u32) << 16) | (cw as u32 & 0xFFFF)) as isize;
             }
             geometry_win_events(e.hwnd, Some(e.wparam));
         } else if e.message == WM_MOVE {
@@ -5449,6 +5466,13 @@ fn update_window_position(hwnd: usize, x: i32, y: i32) {
     }
 }
 
+/// Barres de défilement d'une fenêtre (largeur, hauteur), 0 sans barre (#1660).
+pub fn scroll_insets(hwnd: usize) -> (i32, i32) {
+    lock(windows())
+        .get(&hwnd)
+        .map_or((0, 0), |w| w.scroll_insets())
+}
+
 pub fn window_client_rect(hwnd: usize) -> Option<Rect> {
     lock(windows()).get(&hwnd).map(|w| w.client_rect())
 }
@@ -5598,6 +5622,8 @@ pub fn end_paint(hwnd: usize, hdc: usize) -> bool {
         w.painting = false;
     }
     flush_paint(hwnd);
+    // Les barres de défilement de la fenêtre, par-dessus (#1660).
+    super::nc_scroll::paint(hwnd);
     true
 }
 
