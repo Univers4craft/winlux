@@ -811,10 +811,21 @@ unsafe extern "win64" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam:
             GOT_MOVE += 1;
             let expected_x = (lparam as u32 as u16 as i16) as i32;
             let expected_y = ((lparam as u32 >> 16) as u16 as i16) as i32;
+            // WM_MOVE porte l'origine de la zone CLIENT en coordonnées
+            // écran (Learn, WM_MOVE) ; GetWindowRect inclut le cadre. Sous
+            // un gestionnaire de fenêtres qui décore la fenêtre, les deux
+            // diffèrent de la barre de titre, comme sous Windows (#1036).
+            let mut origin = Point {
+                x: expected_x,
+                y: expected_y,
+            };
             let mut rect: Rect = core::mem::zeroed();
-            WINDOW_POSITION_MATCH = (GetWindowRect(hwnd, &mut rect) != 0
-                && rect.left == expected_x
-                && rect.top == expected_y) as u32;
+            WINDOW_POSITION_MATCH = (ScreenToClient(hwnd, &mut origin) != 0
+                && origin.x == 0
+                && origin.y == 0
+                && GetWindowRect(hwnd, &mut rect) != 0
+                && rect.left <= expected_x
+                && rect.top <= expected_y) as u32;
             if wm::native_app().is_some() {
                 wm::native_keep_visible(hwnd);
             }
@@ -1198,7 +1209,7 @@ pub extern "C" fn mainCRTStartup() -> ! {
             if GOT_MOVE > 0 {
                 check!(
                     WINDOW_POSITION_MATCH != 0,
-                    "GetWindowRect synchronise avec ConfigureNotify"
+                    "WM_MOVE : origine client synchronisée avec ConfigureNotify"
                 );
             }
             if GOT_CHAR > 0 {
