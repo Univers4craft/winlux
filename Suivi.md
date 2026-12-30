@@ -284,6 +284,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 - [x] Squirrel installers: the app is taken from the package's `lib/<framework>/` folder, not only `lib/net45/` (Flow Launcher 2.1.4 ships `lib/net9.0/`) (#155).
 - [x] msiexec: RemoveFile runs before the files are laid down, as RemoveFiles before InstallFiles on Windows; ScreenToGif 2.43.2 no longer loses ScreenToGif.exe and gifski.dll right after installing them (#154).
+- [x] msiexec: a Shortcut table name that already ends in `.lnk` no longer becomes `X.lnk.lnk` (ScreenToGif 2.43.2) (#1582).
 - [x] kernel32: `FatalAppExitA` / `FatalAppExitW` (error box, then the program ends); Worms W.M.D's DevIL.dll looked FatalAppExitA up at start-up and its initialization failed with LastError 127. Test `fatal_app_exit_exporte_1575` (#1575).
 - [x] Parental control: a write-only descriptor (a log file no one can read back) no longer makes a runtime process suspect; unreadable files under 64 bytes are ignored, and each suspicion is logged (#1578).
 - [x] 302 suite can no longer hang for hours: each container carries a 4 h deadline label and later suites remove an expired one instead of counting it as 7 GB; test-all.sh runs inside `timeout` and caps each step at 45 min; test-games.py's window check quits on an exception and after 120 s (#1378).

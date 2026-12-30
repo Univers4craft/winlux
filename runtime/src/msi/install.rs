@@ -853,6 +853,17 @@ fn ensure_installer_dir() {
     let _ = std::fs::create_dir_all(crate::paths::to_linux("C:\\Windows\\Installer"));
 }
 
+/// Nom du fichier d'un raccourci de la table `Shortcut` : `.lnk` ajouté,
+/// sauf si le paquet l'écrit déjà (ScreenToGif 2.43.2 : « ScreenToGif.lnk »,
+/// devenu « ScreenToGif.lnk.lnk », #1582).
+fn link_name(name: &str) -> String {
+    if name.to_ascii_lowercase().ends_with(".lnk") {
+        name.to_string()
+    } else {
+        format!("{name}.lnk")
+    }
+}
+
 pub fn install(msi: &Path, opts: &Options, log: &mut Logger) -> i32 {
     ensure_installer_dir();
     if let Err(e) = std::fs::File::open(msi) {
@@ -1223,7 +1234,7 @@ pub(super) fn install_db(
                 ctx.get(&w)
             }
         };
-        let link = format!("{}{}.lnk", dir.target, long_name(&r.str("Name")));
+        let link = format!("{}{}", dir.target, link_name(long_name(&r.str("Name"))));
         crate::setup::hide_desktop_link(&link);
         let file = crate::paths::to_linux(&link);
         if let Some(parent) = file.parent() {
@@ -1577,6 +1588,17 @@ pub fn uninstall(code: &str, log: &mut Logger) -> i32 {
 #[cfg(test)]
 mod relais_tests {
     use super::*;
+
+    #[test]
+    fn nom_de_raccourci_sans_lnk_double_1582() {
+        assert_eq!(link_name("ScreenToGif"), "ScreenToGif.lnk");
+        assert_eq!(link_name("ScreenToGif.lnk"), "ScreenToGif.lnk");
+        assert_eq!(
+            link_name("Uninstall ScreenToGif.LNK"),
+            "Uninstall ScreenToGif.LNK"
+        );
+        assert_eq!(link_name("Lisez-moi.txt"), "Lisez-moi.txt.lnk");
+    }
 
     #[test]
     fn raccourci_bureau_demande_par_la_ligne_de_commande() {
