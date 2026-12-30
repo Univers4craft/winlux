@@ -871,6 +871,16 @@ pub fn builtin_tool_path(name: &str) -> PathBuf {
     stub.unwrap_or_else(|| PathBuf::from(name))
 }
 
+/// Noms des outils intégrés rangés dans `C:\Windows\System32` (cmd.exe,
+/// reg.exe, where.exe…), pour `where` (#1592) : regedit.exe est dans
+/// `C:\Windows`, powershell.exe dans `WindowsPowerShell\v1.0`.
+pub fn system32_builtin_names() -> impl Iterator<Item = &'static str> {
+    PROGRAM_STUBS
+        .iter()
+        .copied()
+        .filter(|n| *n != "regedit.exe" && *n != "powershell.exe")
+}
+
 /// Le fichier est-il un témoin de programme intégré (voir `program_stub`) ?
 pub fn is_program_stub(p: &Path) -> bool {
     stub_dir().is_some_and(|d| p.parent() == Some(d.as_path()))
@@ -1296,6 +1306,10 @@ pub(crate) const SYSTEM_FOLDERS: &[&str] = &[
     // TMP et TEMP de HKLM\…\Session Manager\Environment : un installeur
     // « tous utilisateurs » (OneDriveSetup.exe) y crée sa charge utile (#2986).
     "Windows\\Temp",
+    // Le dossier système lui-même (#1592) : `cd /d C:\Windows\System32`
+    // et `dir C:\Windows` le trouvent. Ses outils intégrés restent des
+    // fichiers témoins hors de C: (`program_stub`).
+    "Windows\\System32",
 ];
 
 pub fn ensure_system_folders() {
