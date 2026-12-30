@@ -56,18 +56,33 @@ show_message() {
         if [ -n "${3:-}" ]; then full="$message
 
 ${3:-}"; fi
+        # Chaque boîte est essayée à son tour : une qui échoue (pas de bus de
+        # session pour notify-send, GTK injoignable) laisse passer la suivante.
         if command -v kdialog >/dev/null 2>&1; then
-            kdialog --title "$title" "$dialog_flag" "$full" && return
-        elif command -v zenity >/dev/null 2>&1; then
-            zenity "--$mode" --title="$title" --no-wrap --text="$full" && return
-        # Boîte Winlux (GTK) : texte en français lisible, détails techniques
-        # repliés. xmessage affichait l'UTF-8 en charabia, titre « xmessage ».
-        elif command -v python3 >/dev/null 2>&1 && gtk_message "$mode" "$message" "${3:-}"; then
+            kdialog --title "$title" "$dialog_flag" "$full"
             return
-        elif command -v notify-send >/dev/null 2>&1; then
-            notify-send --app-name=Winlux --icon="$icon" "$title" "$full" && return
-        elif command -v xmessage >/dev/null 2>&1; then
-            xmessage -center "$title : $full" && return
+        fi
+        if command -v zenity >/dev/null 2>&1; then
+            zenity "--$mode" --title="$title" --no-wrap --text="$full"
+            return
+        fi
+        # Boîte Winlux (GTK) : texte en français lisible, détails techniques
+        # repliés.
+        if command -v python3 >/dev/null 2>&1 && gtk_message "$mode" "$message" "${3:-}"; then
+            return
+        fi
+        if command -v notify-send >/dev/null 2>&1; then
+            notify-send --app-name=Winlux --icon="$icon" "$title" "$full" 2>/dev/null && return
+        fi
+        # Dernier recours : xmessage ne dessine que des octets Latin-1 ; l'UTF-8
+        # y devenait du charabia (« Ã© », #63). Texte converti en ISO-8859-1
+        # (é, à, « » existent), titre « Winlux » au lieu de « xmessage ».
+        if command -v xmessage >/dev/null 2>&1; then
+            latin=$(printf '%s' "$full" | iconv -f UTF-8 -t ISO-8859-1//TRANSLIT 2>/dev/null) || latin=
+            if [ -z "$latin" ]; then
+                latin=$(printf '%s' "$full" | LC_ALL=C tr -cd '\11\12\40-\176')
+            fi
+            xmessage -title "$title" -center "$latin" && return
         fi
     fi
     printf 'Winlux : %s\n' "$message${3:+

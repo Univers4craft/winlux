@@ -429,6 +429,104 @@ class Launcher(Item):
         self.set_tooltip_text(label or None)
 
 
+# ── Applications épinglées (#1336) ─────────────────────────────────────────
+
+PINS_FILE = CONFIG / "winlux/taskbar-pins"
+
+# Menu d'un bouton d'application : texte français, puis anglais, espagnol,
+# allemand (même règle que BAR_MENU).
+TASK_TEXTS = {
+    "pin": ("Épingler à la barre des tâches", ("Pin to taskbar", "Anclar a la barra de tareas", "An Taskleiste anheften")),
+    "unpin": ("Détacher de la barre des tâches", ("Unpin from taskbar", "Desanclar de la barra de tareas",
+                                                   "Von Taskleiste lösen")),
+    "close": ("Fermer la fenêtre", ("Close window", "Cerrar ventana", "Fenster schließen")),
+    "close_all": ("Fermer toutes les fenêtres", ("Close all windows", "Cerrar todas las ventanas", "Alle Fenster schließen")),
+}
+
+
+def task_text(key):
+    french, others = TASK_TEXTS[key]
+    return bar_text(french, others)
+
+
+def valid_pin(value):
+    return bool(re.fullmatch(r"[A-Za-z0-9._+-]+\.desktop", value or ""))
+
+
+def read_pins(path=None):
+    """Lanceurs épinglés (identifiants .desktop), dans l'ordre, sans doublon."""
+    try:
+        lines = (path or PINS_FILE).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    pins = []
+    for line in lines:
+        line = line.strip()
+        if valid_pin(line) and line not in pins:
+            pins.append(line)
+    return pins
+
+
+def write_pins(pins, path=None):
+    path = path or PINS_FILE
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text("".join(pin + "\n" for pin in pins if valid_pin(pin)), encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError as error:
+        print("épinglage non enregistré :", error, file=sys.stderr)
+
+
+def task_order(pins, windows):
+    """Ordre des boutons : chaque application épinglée à sa place (ses
+    fenêtres ouvertes, sinon son lanceur), puis les autres fenêtres.
+    windows : [(clé, identifiant .desktop ou None)] → [("pin", id) | ("window", clé)]."""
+    order = []
+    used = set()
+    for pin in pins:
+        mine = [key for key, app in windows if app == pin]
+        if mine:
+            order += [("window", key) for key in mine]
+            used.update(mine)
+        else:
+            order.append(("pin", pin))
+    order += [("window", key) for key, _app in windows if key not in used]
+    return order
+
+
+def task_menu(app_name, pinned, windows):
+    """Entrées du menu d'un bouton : [(clé d'action, libellé)] ; None = séparateur."""
+    items = []
+    if app_name:
+        items.append(("launch", app_name))
+        items.append(("unpin" if pinned else "pin", task_text("unpin" if pinned else "pin")))
+    if windows:
+        items.append(None)
+        items.append(("close", task_text("close" if windows == 1 else "close_all")))
+    return items
+
+
+def desktop_id_for(instance, group, entries):
+    """Lanceur d'une fenêtre : StartupWMClass (instance, puis classe), sinon
+    <nom>.desktop ; None pour une fenêtre sans lanceur connu."""
+    names = [name for name in (instance, group) if name]
+    declared = {}
+    for entry in entries:
+        value = getattr(entry, "get_startup_wm_class", lambda: None)()
+        if value:
+            declared.setdefault(value, entry.get_id())
+    for name in names:
+        if declared.get(name):
+            return declared[name]
+    ids = {entry.get_id() for entry in entries if entry.get_id()}
+    for name in names:
+        for candidate in (name + ".desktop", name.lower() + ".desktop"):
+            if candidate in ids:
+                return candidate
+    return None
+
+
 def start_launcher():
     """Lanceur de Démarrer : l'icône choisie dans Personnalisation, sinon celle de Winlux."""
     own = HOME / ".local/share/winlux/start/winlux-start.desktop"
@@ -445,6 +543,11 @@ class Tasks(Gtk.Box):
         self.inner = inner
         self.icon = max(16, inner - 4)
         self.buttons = {}
+        self.apps = {}
+        self.infos = {}
+        self.entries = None
+        self.entries_at = 0.0
+        self.pins_monitor = None
         self.wnck = None
         self.handlers = []
         try:
@@ -462,6 +565,13 @@ class Tasks(Gtk.Box):
         for signal in ("window-opened", "window-closed", "active-window-changed", "active-workspace-changed"):
             self.handlers.append(self.screen.connect(signal, lambda *_args: self.refresh()))
         self.connect("destroy", self.disconnect_all)
+        # Épinglage fait ailleurs (menu Démarrer, autre barre) : relu ici.
+        try:
+            PINS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            self.pins_monitor = Gio.File.new_for_path(str(PINS_FILE)).monitor_file(Gio.FileMonitorFlags.NONE, None)
+            self.pins_monitor.connect("changed", lambda *_args: GLib.idle_add(self.refresh) and None)
+        except (OSError, GLib.Error):
+            self.pins_monitor = None
         self.refresh()
 
     def disconnect_all(self, *_args):
@@ -493,14 +603,31 @@ class Tasks(Gtk.Box):
             found.append(window)
         return found
 
+    def app_of(self, window):
+        """Identifiant .desktop de l'application d'une fenêtre (mis en cache)."""
+        xid = window.get_xid()
+        if xid not in self.apps:
+            # Liste des lanceurs relue au plus toutes les 30 s (logiciel
+            # installé entre-temps), seulement pour une nouvelle fenêtre.
+            if self.entries is None or time.monotonic() - self.entries_at > 30:
+                self.entries = Gio.AppInfo.get_all()
+                self.entries_at = time.monotonic()
+            instance = getattr(window, "get_class_instance_name", lambda: None)()
+            self.apps[xid] = desktop_id_for(instance, window.get_class_group_name(), self.entries)
+        return self.apps[xid]
+
     def refresh(self):
         if self.wnck is None:
             return False
         windows = self.wanted()
-        keys = [window.get_xid() for window in windows]
-        for xid in list(self.buttons):
-            if xid not in keys:
-                button = self.buttons.pop(xid)
+        by_xid = {window.get_xid(): window for window in windows}
+        self.apps = {xid: app for xid, app in self.apps.items() if xid in by_xid}
+        pins = [pin for pin in read_pins() if self.pin_info(pin) is not None]
+        order = task_order(pins, [(xid, self.app_of(window)) for xid, window in by_xid.items()])
+        keys = [key if kind == "window" else "pin:" + key for kind, key in order]
+        for key in list(self.buttons):
+            if key not in keys:
+                button = self.buttons.pop(key)
                 for window, handler in button.watching:
                     try:
                         window.disconnect(handler)
@@ -508,16 +635,96 @@ class Tasks(Gtk.Box):
                         pass
                 button.destroy()
         active = self.screen.get_active_window()
-        for index, window in enumerate(windows):
-            button = self.buttons.get(window.get_xid())
+        for index, (kind, key) in enumerate(order):
+            name = key if kind == "window" else "pin:" + key
+            button = self.buttons.get(name)
             if button is None:
-                button = self.make_button(window)
-                self.buttons[window.get_xid()] = button
+                button = self.make_button(by_xid[key]) if kind == "window" else self.make_pin(key)
+                self.buttons[name] = button
                 self.pack_start(button, False, False, 0)
             self.reorder_child(button, index)
-            self.update_button(button, window, active)
+            if kind == "window":
+                self.update_button(button, by_xid[key], active)
         self.show_all()
         return False
+
+    def pin_info(self, desktop_id):
+        if desktop_id not in self.infos:
+            try:
+                self.infos[desktop_id] = Gio.DesktopAppInfo.new(desktop_id)
+            except TypeError:
+                self.infos[desktop_id] = None
+        return self.infos[desktop_id]
+
+    def make_pin(self, desktop_id):
+        """Lanceur d'une application épinglée sans fenêtre ouverte."""
+        info = self.pin_info(desktop_id)
+        button = Gtk.Button()
+        button.set_relief(Gtk.ReliefStyle.NONE)
+        button.set_can_focus(False)
+        for name in ("task", "pinned"):
+            button.get_style_context().add_class(name)
+        image = Gtk.Image()
+        icon = info.get_icon()
+        if icon is not None:
+            image.set_from_gicon(icon, Gtk.IconSize.LARGE_TOOLBAR)
+            image.set_pixel_size(self.icon)
+        button.add(image)
+        button.set_size_request(-1 if self.vertical else self.inner + 6, self.inner)
+        button.set_tooltip_text(info.get_display_name() or None)
+        button.window = None
+        button.desktop_id = desktop_id
+        button.watching = []
+        button.connect("clicked", lambda *_args: self.launch(desktop_id))
+        button.connect("button-press-event", self.on_press)
+        return button
+
+    def launch(self, desktop_id):
+        info = self.pin_info(desktop_id)
+        if info is None:
+            return
+        try:
+            info.launch([], Gdk.Display.get_default().get_app_launch_context())
+        except GLib.Error as error:
+            print("lancement impossible :", desktop_id, error.message, file=sys.stderr)
+
+    def toggle_pin(self, desktop_id):
+        pins = read_pins()
+        write_pins([pin for pin in pins if pin != desktop_id] if desktop_id in pins else pins + [desktop_id])
+        GLib.idle_add(self.refresh)
+
+    def show_menu(self, button, event):
+        """Menu Winlux d'un bouton (#1336) : l'application (nouvelle fenêtre),
+        épingler ou détacher, fermer ; plus le menu brut du gestionnaire."""
+        window = button.window
+        desktop_id = button.desktop_id if window is None else self.app_of(window)
+        info = self.pin_info(desktop_id) if desktop_id else None
+        same = [other for other in self.wanted() if desktop_id and self.app_of(other) == desktop_id] \
+            if window is not None else []
+        if window is not None and not same:
+            same = [window]
+        menu = Gtk.Menu()
+        actions = {
+            "launch": lambda: self.launch(desktop_id),
+            "pin": lambda: self.toggle_pin(desktop_id),
+            "unpin": lambda: self.toggle_pin(desktop_id),
+            "close": lambda: [other.close(Gtk.get_current_event_time()) for other in same],
+        }
+        for entry in task_menu(info.get_display_name() if info else None, desktop_id in read_pins(), len(same)):
+            if entry is None:
+                menu.append(Gtk.SeparatorMenuItem())
+                continue
+            key, label = entry
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", lambda _item, run=actions[key]: run())
+            menu.append(item)
+        if not menu.get_children():
+            return False
+        menu.attach_to_widget(button, None)
+        menu.show_all()
+        menu.popup_at_widget(button, Gdk.Gravity.NORTH, Gdk.Gravity.SOUTH, event)
+        button.menu = menu
+        return True
 
     def make_button(self, window):
         button = Gtk.ToggleButton()
@@ -579,12 +786,8 @@ class Tasks(Gtk.Box):
 
     def on_press(self, button, event):
         if event.button == 3:
-            menu = self.wnck.ActionMenu.new(button.window)
-            menu.attach_to_widget(button, None)
-            menu.show_all()
-            menu.popup_at_widget(button, Gdk.Gravity.NORTH, Gdk.Gravity.SOUTH, event)
-            return True
-        if event.button == 2:
+            return self.show_menu(button, event)
+        if event.button == 2 and button.window is not None:
             button.window.close(Gtk.get_current_event_time())
             return True
         return False

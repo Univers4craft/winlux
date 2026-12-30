@@ -66,6 +66,8 @@ pub fn lang_from_code(code: &[u8]) -> Lang {
         b"en" => Lang::En,
         b"es" => Lang::Es,
         b"de" => Lang::De,
+        // Langue sans traduction du bureau (it, pt…) : anglais (#1311).
+        &[a, b] if a.is_ascii_lowercase() && b.is_ascii_lowercase() && [a, b] != *b"po" => Lang::En,
         _ => Lang::Fr,
     }
 }

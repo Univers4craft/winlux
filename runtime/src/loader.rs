@@ -484,6 +484,17 @@ pub(crate) struct ImageFile {
 }
 
 impl ImageFile {
+    /// Garde le programme principal ouvert pour toute la vie du processus
+    /// (#1387) : le contrôle parental (root) lit `/proc/<pid>/fd` et prend
+    /// l'empreinte du fichier réellement chargé, quel que soit le chemin
+    /// Windows qui l'a désigné (UNC, `\\?\`, lettre montée), l'espace de
+    /// montage, ou un fichier mis à sa place depuis. Fermé à l'exec.
+    pub(crate) fn keep_open(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        // SAFETY : duplique un descripteur valide ; le double n'est jamais fermé.
+        unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) >= 0 }
+    }
+
     pub(crate) fn open(path: &Path) -> std::io::Result<Self> {
         use std::os::fd::AsRawFd;
         let file = std::fs::File::open(path)?;
@@ -744,10 +755,24 @@ pub fn load(path: &Path, force_reloc: bool) -> Result<Module, String> {
 
 /// Projette l'image et l'ajoute à MODULES ; la liaison (imports, protections)
 /// reste à faire par `load`.
+/// Le prochain chargement est celui du programme principal (#1387) : le
+/// fichier même qui est projeté reste ouvert, pour le contrôle parental.
+static KEEP_NEXT_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn keep_next_open() {
+    KEEP_NEXT_OPEN.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 fn load_unlocked(path: &Path, force_reloc: bool) -> Result<Module, String> {
     // Projection du fichier, pas une copie en mémoire (#997) : claude.exe
     // pèse 300 Mo, et la copie s'ajoutait à l'image elle-même.
     let file = ImageFile::open(path).map_err(|e| format!("{} : {e}", path.display()))?;
+    if KEEP_NEXT_OPEN.swap(false, std::sync::atomic::Ordering::SeqCst) && !file.keep_open() {
+        return Err(format!(
+            "{} : programme impossible à garder ouvert",
+            path.display()
+        ));
+    }
     let pe = PeImage::parse_il_only(&file).map_err(|e| format!("{} : {e}", path.display()))?;
     if !pe.il_only32 && pe.x86 != crate::wow32::active() {
         return Err(format!(

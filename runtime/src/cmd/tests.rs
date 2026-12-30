@@ -120,6 +120,12 @@ fn outils_integres() {
     let _serie = crate::cmd::tests::serie();
     assert_eq!(resolve("cmd"), Some(Launch::Builtin("cmd.exe")));
     assert_eq!(resolve("REG.EXE"), Some(Launch::Builtin("reg.exe")));
+    // #1519 : `powershell` tapé dans l'invite trouve le relais.
+    assert_eq!(
+        resolve("powershell"),
+        Some(Launch::Builtin("powershell.exe"))
+    );
+    assert_eq!(resolve("PWSH.EXE"), Some(Launch::Builtin("powershell.exe")));
     assert_eq!(
         resolve("C:\\Windows\\System32\\msiexec.exe"),
         Some(Launch::Builtin("msiexec.exe"))
@@ -1023,6 +1029,10 @@ mod partie7_690 {
         assert_eq!(run(&mut sh, "color 00").0, 1);
         assert_eq!(run(&mut sh, "verify on").0, 0);
         assert_eq!(run(&mut sh, "start /wait /b sh -c \"exit 4\"").0, 4);
+        // #1565 : /w attend comme /wait (scripts vcredist de Steam).
+        assert_eq!(run(&mut sh, "start /w \"\" sh -c \"exit 5\"").0, 5);
+        assert_eq!(run(&mut sh, "start /W sh -c \"exit 6\"").0, 6);
+        assert_eq!(run(&mut sh, "start /w \"\" \"sh\" -c \"exit 7\"").0, 7);
         assert_eq!(
             run(
                 &mut sh,

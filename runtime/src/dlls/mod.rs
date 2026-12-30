@@ -27,6 +27,7 @@ pub mod afd;
 pub mod apps_win32;
 pub mod atlthunk;
 pub mod audio_com;
+pub mod avifil32;
 pub mod bcrypt;
 pub mod cabinet_fci;
 pub mod cabinet_lz;
@@ -134,6 +135,7 @@ pub mod gl_bindings;
 pub mod gl_legacy;
 pub mod global_options;
 pub mod globalization_prefs;
+pub mod glu32;
 pub mod gpu_caps;
 pub mod gui;
 mod gui_cairo;
@@ -202,6 +204,7 @@ pub mod msctf_profiles;
 pub mod mshwgst;
 pub mod msvcp140;
 pub mod msvcp140_1;
+pub mod msvcp140_atomic_wait;
 pub mod msvcrt;
 pub mod msxml;
 pub mod msxml_dom;
@@ -869,6 +872,11 @@ fn builtins() -> &'static Vec<Builtin> {
                 handle: 0,
             },
             Builtin {
+                name: "avifil32",
+                exports: avifil32::exports(),
+                handle: 0,
+            },
+            Builtin {
                 name: "avrt",
                 exports: mmdevapi::avrt_exports(),
                 handle: 0,
@@ -1183,11 +1191,6 @@ fn builtins() -> &'static Vec<Builtin> {
                 handle: 0,
             },
             Builtin {
-                name: "avifil32",
-                exports: sysdlls::avifil32_exports(),
-                handle: 0,
-            },
-            Builtin {
                 name: "credui",
                 exports: sysdlls::credui_exports(),
                 handle: 0,
@@ -1442,6 +1445,11 @@ fn builtins() -> &'static Vec<Builtin> {
                 handle: 0,
             },
             Builtin {
+                name: "msvcp140_atomic_wait",
+                exports: msvcp140_atomic_wait::exports(),
+                handle: 0,
+            },
+            Builtin {
                 name: "msvcp140",
                 exports: {
                     let mut m = msvcp140::exports();
@@ -1460,6 +1468,11 @@ fn builtins() -> &'static Vec<Builtin> {
             Builtin {
                 name: "opengl32",
                 exports: opengl32::exports(),
+                handle: 0,
+            },
+            Builtin {
+                name: "glu32",
+                exports: glu32::exports(),
                 handle: 0,
             },
             Builtin {
@@ -1908,6 +1921,14 @@ pub fn normalize(dll: &str) -> String {
     if let Some(&(_, host)) = CONTRATS_VERIFIES.iter().find(|&&(c, _)| c == base) {
         return host.into();
     }
+    // Dossiers connus du shell : Windows Terminal 1.25 importe
+    // SHGetKnownFolderPath par ce contrat (#447). Les pages sdk-api des
+    // fonctions de dossiers (SHGetKnownFolderPath, SHGetFolderPathW…) nomment
+    // shell32.dll. Hors de CONTRATS_VERIFIES : la liste complète des fonctions
+    // du contrat n'a pas été relevée dans un .def public.
+    if base == "ext-ms-win-shell32-shellfolders-l1-1-0" {
+        return "shell32".into();
+    }
     // l1-1-1 ajoute IsProcessInWDAGContainer au même module (isolatedcontainer.rs).
     if base == "api-ms-win-security-isolatedcontainer-l1-1-1" {
         return "api-ms-win-security-isolatedcontainer-l1-1-0".into();
@@ -2089,6 +2110,22 @@ pub fn normalize(dll: &str) -> String {
     if base.starts_with("msvcr") && base != "msvcrt" {
         return "msvcrt".into();
     }
+    // Bibliothèque C++ d'avant 2015 (msvcp80 de DevIL dans Worms W.M.D,
+    // #1140) : la table de msvcp140. Une vraie DLL à côté du programme
+    // passe avant (`prefers_real_file`, le chargeur cherche le nom d'origine).
+    if matches!(
+        base,
+        "msvcp60"
+            | "msvcp70"
+            | "msvcp71"
+            | "msvcp80"
+            | "msvcp90"
+            | "msvcp100"
+            | "msvcp110"
+            | "msvcp120"
+    ) {
+        return "msvcp140".into();
+    }
     // Alias courants pour les DLL de contrôles communs / shell.
     if base == "comctl32" || base == "iertutil" {
         return "comctl32".into();
@@ -2140,6 +2177,7 @@ pub fn prefers_real_file(normalized: &str) -> bool {
         normalized,
         "msvcp140"
             | "msvcp140_1"
+            | "msvcp140_atomic_wait"
             | "libstdc++-6"
             | "libgcc_s_seh-1"
             | "libgcc_s_dw2-1"
@@ -2954,6 +2992,14 @@ mod tests {
         assert_eq!(normalize("KERNELBASE.dll"), "kernel32");
         assert_eq!(normalize("api-ms-win-crt-runtime-l1-1-0.dll"), "ucrtbase");
         assert_eq!(normalize("C:\\Windows\\System32\\MSVCR120.DLL"), "msvcrt");
+        // #447 : contrat des dossiers connus (Windows Terminal).
+        let h = normalize("ext-ms-win-shell32-shellfolders-l1-1-0.dll");
+        assert_eq!(h, "shell32");
+        assert!(lookup(&h, "SHGetKnownFolderPath").is_some());
+        // #1140 : msvcp d'avant 2015 servie par la table de msvcp140.
+        assert_eq!(normalize("MSVCP80.dll"), "msvcp140");
+        assert_eq!(normalize("msvcp120.dll"), "msvcp140");
+        assert!(lookup(&normalize("MSVCP80.dll"), "?uncaught_exception@std@@YA_NXZ").is_some());
     }
 
     /// Chaque fonction du .def mingw-w64 de chaque contrat vérifié se résout

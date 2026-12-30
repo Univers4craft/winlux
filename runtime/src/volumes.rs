@@ -1608,8 +1608,130 @@ pub fn describe(m: &Mount) -> String {
 }
 
 fn usage() -> i32 {
-    eprintln!("usage : winlux --volumes daemon | scan | list | eject X: | repair X:");
+    eprintln!("usage : winlux --volumes daemon | scan | list | eject X: | repair X: | phone-add DOSSIER NOM | phone-remove DOSSIER");
     2
+}
+
+/// Téléphone ou appareil photo branché en USB (MTP, PTP), ouvert par GVFS
+/// dans la session (#1309) : son dossier FUSE reçoit une lettre de lecteur,
+/// comme une clé USB, pour l'Explorateur et les programmes Windows. Appelé
+/// en root par le relais (`winlux-root`, op « phone »), qui a vérifié que le
+/// dossier est celui de l'appelant sous `/run/user/<uid>/gvfs/`. Le même
+/// dossier garde sa lettre ; renvoie « X: ».
+pub fn phone_add(mountpoint: &str, label: &str) -> Result<String, String> {
+    let uid = phone_owner(mountpoint)
+        .ok_or_else(|| format!("{mountpoint} : pas un appareil ouvert par la session"))?;
+    let point = PathBuf::from(mountpoint);
+    let label: String = label.chars().filter(|c| !c.is_control()).take(64).collect();
+    let mounted = gvfs_mounts();
+    mounts::with_lock(|all| {
+        // Appareils d'une session fermée (GVFS démonté) : lettre rendue.
+        // Table des montages illisible : rien n'est retiré.
+        if let Some(mounted) = &mounted {
+            all.retain(|m| {
+                m.kind != "phone"
+                    || phone_owner(&m.mountpoint.to_string_lossy())
+                        .is_some_and(|u| mounted.contains(&u))
+            });
+        }
+        if let Some(m) = all
+            .iter()
+            .find(|m| m.kind == "phone" && m.mountpoint == point)
+        {
+            return Ok(format!("{}:", m.letter));
+        }
+        let owned = all
+            .iter()
+            .filter(|m| {
+                m.kind == "phone" && phone_owner(&m.mountpoint.to_string_lossy()) == Some(uid)
+            })
+            .count();
+        if owned >= PHONES_PER_ACCOUNT {
+            return Err(std::io::Error::other(format!(
+                "déjà {owned} appareils branchés pour ce compte"
+            )));
+        }
+        let letter = ('D'..='Y')
+            .find(|&l| {
+                std::env::var_os(format!("WINLUX_DRIVE_{l}")).is_none()
+                    && !all.iter().any(|m| m.letter == l)
+            })
+            .ok_or_else(|| std::io::Error::other("aucune lettre de lecteur libre"))?;
+        all.push(Mount {
+            letter,
+            kind: "phone".into(),
+            mountpoint: point.clone(),
+            label: label.trim().to_string(),
+            read_only: false,
+            source: mountpoint.to_string(),
+            device: format!("uid:{uid}"),
+            backend: "gvfs".into(),
+            state: String::new(),
+        });
+        all.sort_by_key(|x| x.letter);
+        Ok(format!("{letter}:"))
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Appareils branchés gardés par compte : au-delà, une demande est refusée.
+const PHONES_PER_ACCOUNT: usize = 4;
+
+/// Compte propriétaire d'un dossier `/run/user/<uid>/gvfs/<appareil>`.
+fn phone_owner(path: &str) -> Option<u32> {
+    let rest = path.strip_prefix("/run/user/")?;
+    let (uid, tail) = rest.split_once("/gvfs/")?;
+    (!tail.is_empty() && !tail.contains('/')).then_some(())?;
+    uid.parse().ok()
+}
+
+/// Comptes dont GVFS a son montage FUSE (`/run/user/<uid>/gvfs`) ; None si
+/// la table des montages ne se lit pas (jamais pris pour « aucun »).
+fn gvfs_mounts() -> Option<BTreeSet<u32>> {
+    let raw = std::fs::read("/proc/self/mountinfo").ok()?;
+    let text = String::from_utf8_lossy(&raw);
+    let mut found = BTreeSet::new();
+    for line in text.lines() {
+        let (left, right) = line.split_once(" - ").unwrap_or((line, ""));
+        let point = left.split_whitespace().nth(4).unwrap_or("");
+        if right.starts_with("fuse.gvfsd-fuse ") {
+            if let Some(uid) = point
+                .strip_prefix("/run/user/")
+                .and_then(|r| r.strip_suffix("/gvfs"))
+                .and_then(|u| u.parse().ok())
+            {
+                found.insert(uid);
+            }
+        }
+    }
+    if let Some(uid) = std::env::var("WINLUX_TEST_GVFS_UID")
+        .ok()
+        .and_then(|u| u.parse().ok())
+    {
+        if cfg!(test) {
+            found.insert(uid);
+        }
+    }
+    Some(found)
+}
+
+/// Appareil débranché ou démonté : sa lettre est rendue (#1309).
+pub fn phone_remove(mountpoint: &str) -> Result<String, String> {
+    let point = PathBuf::from(mountpoint);
+    // Recherche et retrait sous le même verrou : deux demandes simultanées
+    // du relais ne retirent jamais une lettre réattribuée entre-temps.
+    mounts::with_lock(|all| {
+        let mut gone = Vec::new();
+        all.retain(|m| {
+            let hit = m.kind == "phone" && m.mountpoint == point;
+            if hit {
+                gone.push(format!("{}:", m.letter));
+            }
+            !hit
+        });
+        Ok(gone.join(" "))
+    })
+    .map_err(|e| e.to_string())
 }
 
 fn letter_arg(a: Option<&String>) -> Option<char> {
@@ -1650,6 +1772,16 @@ pub fn cli(args: &[String]) -> i32 {
             Some(l) => report(repair(l)),
             None => usage(),
         },
+        "phone-add" => match (args.get(1), args.get(2)) {
+            (Some(point), label) => {
+                report(phone_add(point, label.map(String::as_str).unwrap_or("")))
+            }
+            _ => usage(),
+        },
+        "phone-remove" => match args.get(1) {
+            Some(point) => report(phone_remove(point)),
+            None => usage(),
+        },
         _ => usage(),
     }
 }
@@ -1657,6 +1789,36 @@ pub fn cli(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn telephone_garde_sa_lettre_et_la_rend() {
+        let _g = mounts::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("winlux-phone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::env::set_var("WINLUX_STATE_DIR", &dir);
+        std::env::set_var("WINLUX_TEST_GVFS_UID", "1000");
+        let point = "/run/user/1000/gvfs/mtp:host=SAMSUNG_Galaxy_J4_123";
+        assert_eq!(phone_add(point, "Galaxy J4+\n").unwrap(), "D:");
+        assert_eq!(phone_add(point, "Galaxy J4+").unwrap(), "D:");
+        let m = mounts::get('D').unwrap();
+        assert_eq!((m.kind.as_str(), m.label.as_str()), ("phone", "Galaxy J4+"));
+        assert_eq!(mounts::drive_type('D'), Some(2));
+        assert!(phone_add("/etc", "x").is_err());
+        for n in 2..=4 {
+            phone_add(&format!("/run/user/1000/gvfs/mtp:host=P{n}"), "x").unwrap();
+        }
+        assert!(phone_add("/run/user/1000/gvfs/mtp:host=P5", "x").is_err());
+        for n in 2..=4 {
+            phone_remove(&format!("/run/user/1000/gvfs/mtp:host=P{n}")).unwrap();
+        }
+        assert_eq!(phone_remove(point).unwrap(), "D:");
+        assert!(mounts::get('D').is_none());
+        std::env::remove_var("WINLUX_TEST_GVFS_UID");
+        std::env::remove_var("WINLUX_STATE_DIR");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn exfat_lit_le_nom_du_volume() {
