@@ -1250,7 +1250,13 @@ pub fn find_dll_file(dll: &str, importer: &Path) -> Option<PathBuf> {
             }
         }
     }
-    None
+    // Écart voulu : une CRT Visual C++ 2005/2008 chargée sans manifeste
+    // (LoadLibrary depuis une DLL, manifeste absent) se prend dans WinSxS,
+    // où l'installe son redistribuable (#1113).
+    let x86 = find_module_by_path(importer)
+        .or_else(main_module)
+        .is_none_or(|m| m.pe.x86);
+    winsxs_runtime_file(&winsxs_dir(), &want_dll, x86)
 }
 
 /// Fichiers des assemblies privées déclarées par le manifeste de l'exe,
@@ -1519,6 +1525,57 @@ pub fn shared_assembly_files(manifest: &str, winsxs: &Path, x86: bool) -> Vec<(S
         out.extend(entries_ci(&dir).into_iter().filter(|(_, p)| p.is_file()));
     }
     out
+}
+
+/// Assembly WinSxS des bibliothèques Visual C++ 2005 et 2008 (`msvcp80`,
+/// `mfc90u`…), pour `winsxs_runtime_file`.
+fn runtime_assembly(dll: &str) -> Option<String> {
+    let stem = dll.strip_suffix(".dll")?;
+    for ver in ["80", "90"] {
+        let Some(head) = stem.strip_suffix(ver).or_else(|| {
+            ["u", "d", "ud"]
+                .iter()
+                .find_map(|s| stem.strip_suffix(s)?.strip_suffix(ver))
+        }) else {
+            continue;
+        };
+        let family = match head {
+            "msvcr" | "msvcp" | "msvcm" => "crt",
+            "mfc" | "mfcm" => "mfc",
+            "atl" => "atl",
+            _ => continue,
+        };
+        return Some(format!("microsoft.vc{ver}.{family}"));
+    }
+    None
+}
+
+/// `dll` (en minuscules) d'une bibliothèque Visual C++ 2005/2008, dans la
+/// plus haute version de son assembly installée dans `winsxs` pour
+/// l'architecture voulue, quel que soit le jeton (#1113).
+pub fn winsxs_runtime_file(winsxs: &Path, dll: &str, x86: bool) -> Option<PathBuf> {
+    let name = runtime_assembly(dll)?;
+    let prefix = format!("{}_{name}_", if x86 { "x86" } else { "amd64" });
+    let mut best: Option<([u16; 4], PathBuf)> = None;
+    for (n, dir) in entries_ci(winsxs) {
+        let Some(rest) = n.strip_prefix(&prefix) else {
+            continue;
+        };
+        let mut parts = rest.split('_').skip(1);
+        let (Some(v), Some(lang)) = (parts.next().and_then(assembly_version), parts.next()) else {
+            continue;
+        };
+        if !(lang == "none" || lang == "x-ww") || best.as_ref().is_some_and(|(b, _)| *b >= v) {
+            continue;
+        }
+        if let Some((_, f)) = entries_ci(&dir)
+            .into_iter()
+            .find(|(f, p)| f == dll && p.is_file())
+        {
+            best = Some((v, f));
+        }
+    }
+    best.map(|(_, p)| p)
 }
 
 /// Contenu de la première balise `<tag …>` de `xml`.
@@ -2745,6 +2802,42 @@ mod tests_winsxs {
         );
         let evil = EXE.replace("Microsoft.VC80.CRT", "../x");
         assert!(super::shared_assembly_files(&evil, &root, true).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Sans manifeste : la plus haute version de l'assembly de la CRT, pour
+    /// l'architecture voulue.
+    #[test]
+    fn crt_sans_manifeste_1113() {
+        let root =
+            std::env::temp_dir().join(format!("winlux-winsxs-crt-1113-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let old = "x86_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.762_none_10b2f55f9bffb8f8";
+        let new = "x86_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.6195_none_d09154e044272b9a";
+        dir(&root, old, &[("msvcp80.dll", "MZ")]);
+        dir(&root, new, &[("MSVCP80.dll", "MZ")]);
+        dir(
+            &root,
+            "amd64_microsoft.vc80.crt_1fc8b3b9a1e18e3b_9.0.0.0_none_0",
+            &[("msvcp80.dll", "MZ")],
+        );
+        dir(
+            &root,
+            "x86_microsoft.vc90.mfc_1fc8b3b9a1e18e3b_9.0.30729.6161_none_0",
+            &[("mfc90u.dll", "MZ")],
+        );
+        let f = |d: &str, x86| super::winsxs_runtime_file(&root, d, x86);
+        assert_eq!(
+            f("msvcp80.dll", true),
+            Some(root.join(new).join("MSVCP80.dll"))
+        );
+        assert!(f("msvcp80.dll", false)
+            .unwrap()
+            .starts_with(root.join("amd64_microsoft.vc80.crt_1fc8b3b9a1e18e3b_9.0.0.0_none_0")));
+        assert!(f("mfc90u.dll", true).is_some());
+        assert_eq!(f("msvcr80.dll", true), None, "fichier absent");
+        assert_eq!(f("msvcp140.dll", true), None);
+        assert_eq!(f("kernel32.dll", true), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
