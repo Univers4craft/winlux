@@ -33,7 +33,7 @@ def _interface_lang():
         except OSError:
             pass
     code = (code or os.environ.get("LANG", "fr"))[:2].lower()
-    return code if code in ("fr", "en", "es", "de") else "fr"
+    return code if code in ("fr", "en", "es", "de") else ("en" if code.isalpha() and code not in ("c", "po") else "fr")
 
 
 _LANG = _interface_lang()
@@ -349,12 +349,13 @@ def ask(cap, name, exe):
       .winlux-consent .consent-path { color: #9a9a9a; font-size: 11px; }
       .winlux-consent .consent-footer { background: #2b2b2b; padding: 18px 24px; }
       .winlux-consent .consent-note { color: #a8a8a8; font-size: 11px; }
-      button.consent-allow { background: #b19af9; color: #000; border: none; border-radius: 4px;
-                             padding: 7px 22px; font-weight: 600; box-shadow: none; text-shadow: none; }
-      button.consent-allow:hover { background: #48b2e9; }
-      button.consent-deny { background: #3a3a3a; color: #f3f3f3; border: 1px solid #4a4a4a; border-radius: 4px;
-                            padding: 7px 22px; box-shadow: none; text-shadow: none; }
-      button.consent-deny:hover { background: #454545; }
+      /* The default button (accent) is the refusal (#1016): Enter and Escape choose it. */
+      button.consent-default { background: #b19af9; color: #000; border: none; border-radius: 4px;
+                               padding: 7px 22px; font-weight: 600; box-shadow: none; text-shadow: none; }
+      button.consent-default:hover { background: #48b2e9; }
+      button.consent-other { background: #3a3a3a; color: #f3f3f3; border: 1px solid #4a4a4a; border-radius: 4px;
+                             padding: 7px 22px; box-shadow: none; text-shadow: none; }
+      button.consent-other:hover { background: #454545; }
     """)
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, 900)
     window = Gtk.Window(title=_t("Demande d’autorisation"))
@@ -384,6 +385,9 @@ def ask(cap, name, exe):
         return True
 
     window.connect("delete-event", lambda *_: finish(2) or False)
+    # Échap vaut un refus pour cette fois, comme fermer la fenêtre (#1016).
+    window.connect("key-press-event",
+                   lambda _w, ev: (finish(2) or True) if ev.keyval == Gdk.KEY_Escape else False)
     outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     window.add(outer)
     body = Gtk.Box(spacing=16, margin=24)
@@ -403,10 +407,11 @@ def ask(cap, name, exe):
     outer.pack_start(footer, False, False, 0)
     buttons = Gtk.Box(spacing=8, homogeneous=True)
     allow = Gtk.Button(label=_t("Autoriser"))
-    allow.get_style_context().add_class("consent-allow")
+    allow.get_style_context().add_class("consent-other")
     allow.connect("clicked", lambda *_: finish(0, save=True))
     deny = Gtk.Button(label=_t("Ne pas autoriser"))
-    deny.get_style_context().add_class("consent-deny")
+    deny.get_style_context().add_class("consent-default")
+    deny.set_can_default(True)
     deny.connect("clicked", lambda *_: finish(1, save=True))
     buttons.pack_start(allow, True, True, 0)
     buttons.pack_start(deny, True, True, 0)
@@ -418,6 +423,7 @@ def ask(cap, name, exe):
     # Par prudence, Entrée ne vaut pas « Autoriser » : le focus va sur le refus.
     result["lock"] = hold_consent_lock()
     window.show_all()
+    window.set_default(deny)
     deny.grab_focus()
     window.present()
     notice(cap, name)

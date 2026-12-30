@@ -116,6 +116,15 @@ log = (journal / "crash.log").read_text()
 ok("jeton" not in log and "exe=python3.14" in log,
    "python3 -c : le code passé en argument n'entre jamais dans le journal")
 
+# #1520 : le compositeur, relancé par la session, est noté au journal mais
+# n'ouvre pas la boîte « Signaler un problème ».
+fake_process(106, "/usr/bin/picom", ["picom", "--config", "/root/.config/picom/picom.conf"], session)
+calls_before = launched.read_text() if launched.exists() else ""
+core(106, 6, now + 200)
+log = (journal / "crash.log").read_text()
+ok("exe=picom" in log and (launched.read_text() if launched.exists() else "") == calls_before,
+   "picom planté : noté au journal, pas de boîte (relancé par la session)")
+
 if failures:
     raise SystemExit(f"{len(failures)} échec(s)")
 print("OK: plantages des applications Linux")

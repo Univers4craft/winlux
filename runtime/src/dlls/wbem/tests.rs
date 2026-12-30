@@ -263,3 +263,21 @@ fn noms_dans_des_cases_de_la_taille_d_un_pointeur() {
         assert_eq!(oa::safe_array_destroy(sa), 0);
     }
 }
+
+/// #1148 : Win32_VideoController.PNPDeviceID a la forme complète de
+/// Windows ; Unity 2017 y lit SUBSYS_ après VEN_ et DEV_.
+#[test]
+fn pnp_device_id_complet() {
+    let mut desc = crate::dlls::dxgi::DxgiAdapterDesc::default();
+    desc.vendor_id = 0x10DE;
+    desc.device_id = 0x1B81;
+    desc.sub_sys_id = 0x1234_5678;
+    desc.revision = 0xA1;
+    let id = data::pnp_device_id(&desc);
+    assert!(
+        id.starts_with("PCI\\VEN_10DE&DEV_1B81&SUBSYS_12345678&REV_A1\\"),
+        "{id}"
+    );
+    let sub = &id[id.find("SUBSYS_").unwrap() + 7..];
+    assert_eq!(u32::from_str_radix(&sub[..8], 16).unwrap(), 0x1234_5678);
+}

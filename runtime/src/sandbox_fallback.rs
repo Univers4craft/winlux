@@ -165,11 +165,24 @@ fn relaunch() {
 
 /// Au lancement d'un programme Windows : ajoute `--no-sandbox` si
 /// l'utilisateur l'a accepté pour ce programme (navigateur, pas ses enfants).
-pub fn apply_at_start(cmd: &mut String, chromium_child: bool) {
+///
+/// La décision est rangée par dossier d'application ; elle ne vaut pour un
+/// autre exécutable de ce dossier que s'il est lui aussi un navigateur
+/// Chromium (`chromium_program` : ICU et instantané V8 à côté de lui).
+/// Sans cela, le choix fait pour steamwebhelper.exe s'appliquait à tous les
+/// jeux et redistribuables que Steam installe sous son dossier, et
+/// DXSETUP.exe s'arrêtait sur « option de ligne de commande incorrecte »
+/// (#1098). Seul un programme Chromium lit `--no-sandbox` (#2696).
+pub fn apply_at_start(cmd: &mut String, chromium_child: bool, chromium_program: bool) {
     if chromium_child || cmd.split_whitespace().any(|w| w == FLAG) {
         return;
     }
-    if crate::permissions::decided(Capability::Sandbox) == Some(Decision::Allow) {
+    if crate::permissions::decided(Capability::Sandbox) != Some(Decision::Allow) {
+        return;
+    }
+    if chromium_program
+        || crate::permissions::decided_for_exe(Capability::Sandbox) == Some(Decision::Allow)
+    {
         cmd.push(' ');
         cmd.push_str(FLAG);
     }
@@ -178,6 +191,18 @@ pub fn apply_at_start(cmd: &mut String, chromium_child: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1098 : sans décision, rien n'est ajouté, et une ligne qui a déjà
+    /// --no-sandbox n'est pas doublée.
+    #[test]
+    fn pas_de_no_sandbox_hors_de_chromium() {
+        let mut cmd = String::from("\"C:\\Steam\\DXSETUP.exe\" /silent");
+        apply_at_start(&mut cmd, false, false);
+        assert_eq!(cmd, "\"C:\\Steam\\DXSETUP.exe\" /silent");
+        let mut deja = String::from("app.exe --no-sandbox");
+        apply_at_start(&mut deja, false, true);
+        assert_eq!(deja, "app.exe --no-sandbox");
+    }
 
     #[test]
     fn enfants_de_chromium() {

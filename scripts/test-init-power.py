@@ -28,7 +28,7 @@ assert function, "safe_power introuvable dans l'init"
 function = function.group(0)
 
 
-def run(action, sync_hangs=False, busy=False, procs=None):
+def run(action, sync_hangs=False, busy=False, procs=None, update_hangs=False, real_term=False, live=False):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         log = tmp / "log"
@@ -37,6 +37,7 @@ def run(action, sync_hangs=False, busy=False, procs=None):
         fake.write_text(f"""#!/bin/sh
 echo "$*" >> {log}
 case "$1" in
+    kill) {'test "$2 $3" = "-TERM -1" && kill -TERM -$(ps -o pgid= $$ | tr -d " ")' if real_term else ':'} ;;
     sleep) case "$2" in 25) sleep 2 ;; 5) sleep 0.1 ;; 0.1) sleep 0.01 ;; *) sleep 0.05 ;; esac ;;
     sync) {'sleep 30' if sync_hangs else ':'} ;;
 esac
@@ -49,14 +50,18 @@ exit 0
             (proc / str(pid) / "stat").write_text(f"{pid} (prog x) {fields} 0 0 0\n")
         proc.mkdir(exist_ok=True)
         update = tmp / "winlux-update"
-        update.write_text(f"#!/bin/sh\nexit {0 if busy else 1}\n")
+        update.write_text("#!/bin/sh\nsleep 60\n" if update_hangs else f"#!/bin/sh\nexit {0 if busy else 1}\n")
         for path in (fake, update):
             path.chmod(path.stat().st_mode | stat.S_IEXEC)
         body = (function.replace("/bin/busybox", str(fake))
                 .replace("/usr/bin/winlux-update", str(update))
                 .replace(">/proc/sysrq-trigger", ">>" + str(sysrq))
                 .replace("/proc/[0-9]*", str(proc) + "/[0-9]*"))
-        script = body + f"\nsafe_power {action}\n"
+        # L'init a un gestionnaire de TERM (pas une ignorance, qui passerait
+        # aux sous-shells) : le « kill -TERM -1 » réel du faux BusyBox le
+        # touche sans l'arrêter.
+        script = ("trap ':' TERM\n" if real_term else "") + ("power_live=1\n" if live else "") + \
+            body + f"\nsafe_power {action}\n"
         process = subprocess.Popen(["sh", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, start_new_session=True)
         deadline = time.monotonic() + 10
@@ -90,14 +95,35 @@ assert keys.split() == ["s", "u", "o"], f"garde-fou absent : {keys!r}\n{out}"
 print("sync bloqué : arrêt forcé par le noyau (s, u, o)")
 
 calls, keys, out = run("poweroff", procs={2: "S 0", 40: "I 2", 77: "Z 1"})
-assert "sleep 5" not in calls and "sleep 0.1" not in calls, calls
+# Au plus quelques 0,1 s : la question « mise à jour en cours ? » (#941).
+assert "sleep 5" not in calls and calls.count("sleep 0.1") <= 3, calls
 assert "poweroff -f" in calls, calls
 print("programmes sortis (threads du noyau, zombie) : arrêt sans attente")
 
 calls, keys, out = run("poweroff", procs={500: "S 1"})
-assert calls.count("sleep 0.1") == 50, calls.count("sleep 0.1")
+assert 50 <= calls.count("sleep 0.1") <= 53, calls.count("sleep 0.1")
 assert "poweroff -f" in calls, calls
 print("programme qui reste : 5 s au plus (50 × 0,1 s), puis l'arrêt")
+
+# #941 : média retiré, winlux-update ne répond plus (squashfs absent).
+started = time.monotonic()
+calls, keys, out = run("reboot", update_hangs=True, live=True)
+assert "reboot -f" in calls, calls
+assert time.monotonic() - started < 9, time.monotonic() - started
+print("session live, winlux-update bloqué (média retiré) : redémarrage quand même, 5 s au plus")
+calls, keys, out = run("reboot", update_hangs=True)
+assert "kill" not in calls and not keys and "Installation en cours" in out, calls
+print("système installé, winlux-update sans réponse : arrêt différé, comme une mise à jour")
+assert function.index("power_watchdog=$!") < function.index("pidof Xorg"), "garde-fou armé après l'arrêt de l'affichage"
+print("garde-fou du noyau armé avant tout le reste")
+calls, keys, out = run("reboot", sync_hangs=True, real_term=True)
+assert keys.split() == ["s", "u", "b"], f"garde-fou tué par kill -TERM -1 : {keys!r}\n{out}"
+print("garde-fou : survit au « kill -TERM -1 » de l'init (vrai signal)")
+assert "bb=${power_bb:-/bin/busybox}" in function and "/run/winlux/busybox" not in function \
+    and "/bin/busybox" not in function.replace("bb=${power_bb:-/bin/busybox}", "")
+assert "/bin/busybox mkdir -m 0700 /run/winlux-init" in init and "power_bb=/run/winlux-init/busybox" in init
+assert "/run/winlux/busybox-ram" not in init
+print("session live : BusyBox copié au démarrage dans un dossier de root seul, choisi par une variable de l'init")
 
 calls, keys, out = run("reboot", busy=True)
 assert "kill" not in calls and not keys, calls

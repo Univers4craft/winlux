@@ -6608,11 +6608,34 @@ unsafe fn open_storage_item(path: &[u8], kind: Kind) -> bool {
 
 // ---------- Entrées ----------
 
+/// Géométrie du dernier dessin : le clavier en a besoin pour faire défiler
+/// la liste jusqu'à l'élément sélectionné (#96).
+static mut KEY_GEO: Option<Geo> = None;
+
+/// Fait défiler la liste pour que l'élément v soit visible en entier.
+unsafe fn ensure_visible(p: &mut Pane, r: &Rect, v: usize) {
+    if home::cards(p) || v >= p.nview {
+        return;
+    }
+    let c = cells(r);
+    let ir = item_rect(r, &c, v, p.scroll);
+    let top = r.top + 8 + c.header;
+    let bottom = r.bottom - 8;
+    if ir.top < top {
+        p.scroll -= top - ir.top;
+    } else if ir.bottom > bottom {
+        p.scroll += ir.bottom - bottom;
+    }
+    p.scroll_target = p.scroll;
+    clamp_scroll(p, r);
+}
+
 pub unsafe fn draw(g: &mut Gfx, f: &Frame) {
     if NTABS == 0 {
         open_tab(HOME);
     }
     let geo = geo(f);
+    KEY_GEO = Some(geo);
     NHOT = 0;
     HOT_FULL = false;
     draw_tabs(g, f);
@@ -7613,12 +7636,23 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
         return true;
     }
     let cur_v = (0..p.nview).find(|&v| p.view[v] as usize == p.anchor && is_sel(p, p.anchor));
-    let cols = cells(&rect(0, 0, 1000, 600)).cols.max(1) as usize;
+    // Rectangle réel de la liste (dernier dessin) : colonnes, lignes par page
+    // et défilement jusqu'à la sélection (#96).
+    let list = KEY_GEO.map(|g| pane_rect_inner(&g, tab().focus));
+    let cells_now = cells(&list.unwrap_or_else(|| rect(0, 0, 1000, 600)));
+    let cols = cells_now.cols.max(1) as usize;
+    let page = list
+        .map(|r| ((r.bottom - r.top - 16 - cells_now.header) / cells_now.ch.max(1)).max(1) as usize)
+        .unwrap_or(10)
+        * cols;
     let move_to = |p: &mut Pane, v: usize| {
         let i = p.view[v] as usize;
         p.sel.zero();
         set_sel(p, i, true);
         p.anchor = i;
+        if let Some(r) = list {
+            ensure_visible(p, &r, v);
+        }
     };
     match vk {
         0x74 => reload(p), // F5
@@ -7652,6 +7686,15 @@ pub unsafe fn key(vk: u32, ch: u16) -> bool {
                 (None, _) => 0,
                 (Some(v), 0x26) | (Some(v), 0x25) => v.saturating_sub(step),
                 (Some(v), _) => (v + step).min(p.nview - 1),
+            };
+            move_to(p, v);
+        }
+        0x21 | 0x22 if p.nview > 0 => {
+            // Page précédente / Page suivante (#96).
+            let v = match (cur_v, vk) {
+                (None, _) => 0,
+                (Some(v), 0x21) => v.saturating_sub(page),
+                (Some(v), _) => (v + page).min(p.nview - 1),
             };
             move_to(p, v);
         }
