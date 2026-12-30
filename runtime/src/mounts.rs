@@ -150,24 +150,45 @@ fn trusted(meta: &std::fs::Metadata) -> bool {
 fn ensure_root_dir() -> std::io::Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let dir = root_dir();
-    match std::fs::symlink_metadata(&dir) {
-        Ok(meta) if meta.is_dir() && trusted(&meta) => return Ok(dir),
-        Ok(_) => {
-            let aside = dir.with_file_name(format!("root.refuse.{}", std::process::id()));
-            crate::log_warn!(
-                "volumes",
-                "{} n'appartient pas à root : mis de côté ({})",
-                dir.display(),
-                aside.display()
-            );
-            std::fs::rename(&dir, &aside)?;
+    // L'init le crée avant toute session ; sinon (tests, ancienne image)
+    // root le crée ici. Un nom posé d'avance par un compte est mis de côté
+    // sous un nom imprévisible, en quelques essais au plus.
+    for _ in 0..8 {
+        match std::fs::symlink_metadata(&dir) {
+            Ok(meta) if meta.is_dir() && trusted(&meta) => return Ok(dir),
+            Ok(_) => {
+                let mut rnd = [0u8; 8];
+                let _ = unsafe { libc::getrandom(rnd.as_mut_ptr().cast(), rnd.len(), 0) };
+                let aside =
+                    dir.with_file_name(format!("root.refuse.{:016x}", u64::from_ne_bytes(rnd)));
+                crate::log_warn!(
+                    "volumes",
+                    "{} n'appartient pas à root : mis de côté ({})",
+                    dir.display(),
+                    aside.display()
+                );
+                match std::fs::rename(&dir, &aside) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => continue,
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
+        match std::fs::DirBuilder::new().mode(0o755).create(&dir) {
+            Ok(()) => {
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        // Revérifié : un compte a pu reposer quelque chose entre les deux.
     }
-    std::fs::DirBuilder::new().mode(0o755).create(&dir)?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))?;
-    Ok(dir)
+    Err(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        format!("{} : dossier de root introuvable", dir.display()),
+    ))
 }
 
 /// Registre de root lu par tous : seulement si dossier et fichier sont à
@@ -300,17 +321,32 @@ fn open_regular(
 }
 
 /// Lit, modifie et réécrit le registre sous son verrou, en une opération.
-static LAST_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAST_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Vrai si le dernier `with_lock` a abandonné sur un verrou occupé (remis à
-/// faux à la lecture).
-pub fn last_busy() -> bool {
-    LAST_BUSY.swap(false, std::sync::atomic::Ordering::Relaxed)
+/// Vrai si le dernier `with_lock` n'a pas pu écrire le registre (verrou
+/// occupé, dossier ou fichier refusé…) ; remis à faux à la lecture.
+pub fn last_failed() -> bool {
+    LAST_FAILED.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
 pub(crate) fn with_lock<T>(
     f: impl FnOnce(&mut Vec<Mount>) -> std::io::Result<T>,
 ) -> std::io::Result<T> {
+    let mut own_error = false;
+    let r = with_lock_inner(|all| {
+        let res = f(all);
+        own_error = res.is_err();
+        res
+    });
+    // Échec du verrou, du dossier ou de l'écriture : à réessayer. Une
+    // erreur de la fonction elle-même (lettre déjà prise) ne l'est pas.
+    if r.is_err() && !own_error {
+        LAST_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    r
+}
+
+fn with_lock_inner<T>(f: impl FnOnce(&mut Vec<Mount>) -> std::io::Result<T>) -> std::io::Result<T> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use std::os::unix::io::AsRawFd;
     let root = privileged();
@@ -352,7 +388,6 @@ pub(crate) fn with_lock<T>(
             lock_path.display(),
             wait.as_secs()
         );
-        LAST_BUSY.store(true, std::sync::atomic::Ordering::Relaxed);
         return Err(std::io::Error::new(
             std::io::ErrorKind::TimedOut,
             format!("{} : verrou occupé", lock_path.display()),

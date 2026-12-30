@@ -1202,6 +1202,11 @@ test -n "$desktop_user" || /bin/busybox touch /etc/winlux/live-session
     # effacer ou remplacer les marqueurs des autres (#1301).
     /bin/busybox rm -rf /run/winlux/lock
     /bin/busybox mkdir -m 1777 /run/winlux/lock
+    # Registre des lecteurs de root (#1606) : à root seul, créé avant toute
+    # session pour qu'aucun compte ne puisse en réserver le nom.
+    /bin/busybox rm -rf /run/winlux/root
+    /bin/busybox mkdir -m 0755 /run/winlux/root
+    /bin/busybox chown 0:0 /run/winlux/root
     /bin/busybox mkdir -p /run/winlux/journal
     /bin/busybox chown 0:0 /run/winlux/journal
     /bin/busybox chmod 0755 /run/winlux/journal

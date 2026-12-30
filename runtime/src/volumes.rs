@@ -1434,9 +1434,9 @@ pub fn scan(cfg: &Config, owner: &(String, u32, u32), seen: &mut BTreeSet<String
             continue;
         }
         // Une seule tentative par branchement, réussie ou non, sauf quand
-        // le registre était occupé : nouvel essai au passage suivant.
+        // le registre n'a pas pu être écrit : nouvel essai au passage suivant.
         seen.insert(node.clone());
-        if attach(&d, cfg, owner).is_none() && mounts::last_busy() {
+        if attach(&d, cfg, owner).is_none() && mounts::last_failed() {
             seen.remove(&node);
         }
     }
