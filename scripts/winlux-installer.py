@@ -33,6 +33,22 @@ HW_DETECT = os.path.join(SCRIPT_DIR, "winlux-hw-detect.sh")
 INSTALL_SH = next((p for p in (os.path.join(SCRIPT_DIR, "install.sh"), "/opt/winlux/scripts/install.sh") if os.path.exists(p)),
                   os.path.join(SCRIPT_DIR, "install.sh"))
 SECUREBOOT_SH = next((p for p in (os.path.join(SCRIPT_DIR, "winlux-secureboot.sh"), "/usr/bin/winlux-secureboot") if os.path.exists(p)), None)
+# Installation réussie, pour l'init de la session live (#1637) : dossier de
+# root seul (0700), créé par l'init au démarrage de la session live.
+INSTALL_DONE_MARK = "/run/winlux-init/install-done"
+
+
+def mark_install_done(path=INSTALL_DONE_MARK):
+    """Une fois le média retiré, plus rien de lui ne tourne : l'init redémarre
+    d'elle-même si le bureau tombe après une installation réussie (#1637)."""
+    if os.geteuid() != 0 or not os.path.isdir(os.path.dirname(path)):
+        return False
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError:
+        return False
+    os.close(fd)
+    return True
 
 
 def firmware_efi_bits():
@@ -7760,6 +7776,7 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
         self.hardware_box.show()
 
     def show_done(self):
+        mark_install_done()
         self.fill_hardware_box()
         self.keep_awake(False)
         self.current_step = step_index("done")

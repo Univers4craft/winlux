@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Live session: once an install has succeeded, the installer leaves a mark in the root-only /run/winlux-init and init restarts by itself if the desktop dies, since everything from the removed medium crashes before "Restart now" can signal init (#1637, found in the 30/12 VM pass).
 - [x] Drive registry: root waits at most 3 s for `mounts.lock`, the lock is opened read-only and every file of the shared folder without following symlinks, and the temporary file is always new; an account can no longer stall the volumes service or point root at a system file (#1534).
 - [x] Settings › Updates: "1 update available" / "18 updates available" instead of "mise(s) à jour disponible(s)"; the raw apt list moves under a collapsed "Show packages" expander, one "name (old → new)" line per package (#1324).
 - [x] Installer, Network page: on a PC without a Wi-Fi card (nothing in /sys/class/ieee80211, no wireless interface) the network list, the Wi-Fi password and Connect are hidden; one sentence says there is no Wi-Fi and the button only refreshes the wired status (#1319).
