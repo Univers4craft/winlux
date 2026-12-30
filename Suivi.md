@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Programme sans icône : winlux-applications publie l'icône générique de programme (Forgejo #92, calc/dlg32/controls_suite montraient le dossier) ; test test-window-icon-generic.py.
 - [x] Drive registry: root waits at most 3 s for `mounts.lock`, the lock is opened read-only and every file of the shared folder without following symlinks, and the temporary file is always new; an account can no longer stall the volumes service or point root at a system file (#1534).
 - [x] test-campaign.py: when the parental-control check fails, its message carries the end of test-parental.py's output, to find the cause of the intermittent failure (#1589, diagnosis only).
 - [x] Setup (NSIS, Inno, 7-Zip, Squirrel): the installer file is mapped read-only instead of read whole into memory; a 723 MB NSIS installer no longer takes 723 MB of anonymous memory (#1126).
