@@ -13,3 +13,5 @@ Icon=utilities-terminal
 Terminal=false
 Categories=System;TerminalEmulator;
 StartupWMClass=winlux-terminal
+# Barre des tâches : icône du lanceur, pas celle que publie xterm (#1326).
+X-Winlux-TaskbarIcon=launcher

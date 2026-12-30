@@ -794,8 +794,12 @@ def run_lock(start="clock"):
             GLib.timeout_add(100, self.watch_power)
             GLib.timeout_add(250, self.watch_release)
             self.tick()
-            if start == "signin":
+            if start == "switch":
+                self.select_other_account()
+            if start in ("signin", "switch"):
                 self.show_signin()
+                if start == "switch" and self.entry is None and self.user != self.owner:
+                    self.signin_button.grab_focus()
 
         @staticmethod
         def _geo(rect):
@@ -1006,6 +1010,15 @@ def run_lock(start="clock"):
                     self.accounts.pack_start(button, False, False, 0)
             if getattr(self, "user", self.owner) not in names:
                 self.select_account(self.owner)
+
+        def select_other_account(self):
+            """« Changer d'utilisateur » (#1322) : on vient pour un autre compte,
+            il est sélectionné d'office (le premier, root mis à part) plutôt
+            que celui de la session. Aucun autre compte : le propriétaire."""
+            self.fill_accounts()
+            others = [name for name in self.account_names if name not in (self.owner, "root")]
+            if others:
+                self.select_account(others[0])
 
         def select_account(self, name):
             """Compte affiché au centre : celui de la session ou un autre."""
@@ -1612,7 +1625,7 @@ def main(argv):
     if command == "now":
         return lock_now()
     if command == "switch":
-        return lock_now("signin")
+        return lock_now("switch")
     if command == "daemon":
         daemon()
         return 0

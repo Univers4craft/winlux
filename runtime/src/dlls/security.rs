@@ -95,6 +95,12 @@ fn machine_part() -> String {
     format!("S-1-5-21-{a}-{b}-{c}")
 }
 
+/// SID de la machine (domaine des comptes locaux), `S-1-5-21-a-b-c` : celui
+/// que préfixent les SID des comptes (LsaQueryInformationPolicy, #335).
+pub fn machine_sid() -> String {
+    machine_part()
+}
+
 pub fn uid_sid(uid: u32) -> String {
     if uid == 0 {
         return "S-1-5-18".into();

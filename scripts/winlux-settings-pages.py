@@ -582,7 +582,11 @@ _TR = {
     "jamais": ("never", "nunca", "nie"),
     "Aucune recherche pour l’instant.": ("Not checked yet.", "Todavía no se ha buscado.", "Noch nicht gesucht."),
     "Votre système est à jour.": ("Your system is up to date.", "El sistema está actualizado.", "Ihr System ist auf dem neuesten Stand."),
-    "{count} mise(s) à jour disponible(s)": ("{count} update(s) available", "{count} actualización(es) disponible(s)", "{count} Update(s) verfügbar"),
+    # #1324 : accord du nombre et liste lisible, repliée.
+    "1 mise à jour disponible": ("1 update available", "1 actualización disponible", "1 Update verfügbar"),
+    "{count} mises à jour disponibles": ("{count} updates available", "{count} actualizaciones disponibles", "{count} Updates verfügbar"),
+    "Programmes et bibliothèques du système, installés ensemble par « Tout installer ».": ("System programs and libraries, installed together by “Install all”.", "Programas y bibliotecas del sistema, instalados juntos con «Instalar todo».", "Systemprogramme und -bibliotheken, die „Alle installieren“ gemeinsam installiert."),
+    "Voir les paquets ({count})": ("Show packages ({count})", "Ver los paquetes ({count})", "Pakete anzeigen ({count})"),
     "Rechercher des mises à jour": ("Check for updates", "Buscar actualizaciones", "Nach Updates suchen"),
     "Tout installer": ("Install all", "Instalar todo", "Alle installieren"),
     "Recherche ou installation en cours…": ("Checking or installing…", "Buscando o instalando…", "Suche oder Installation läuft…"),
@@ -919,6 +923,21 @@ _TR = {
 def _t(text):
     row = _TR.get(text)
     return row[_COL[_LANG]] if row and _LANG in _COL else text
+
+
+def updates_available_text(count):
+    """« 1 mise à jour disponible », « 18 mises à jour disponibles » (#1324)."""
+    if count == 1:
+        return _t("1 mise à jour disponible")
+    return _t("{count} mises à jour disponibles").format(count=count)
+
+
+def package_update_line(line):
+    """« libfoo1 1.0-1 -> 1.0-2 » (winlux-sysupdate.sh) → « libfoo1 (1.0-1 → 1.0-2) »."""
+    parts = line.split()
+    if len(parts) == 4 and parts[2] == "->":
+        return f"{parts[0]} ({parts[1]} → {parts[3]})"
+    return line.strip()
 
 
 HOME = Path.home()
@@ -3050,12 +3069,17 @@ class ExtraPages:
         except ValueError: count = 0
         last = status.get("sysupdate_last", "jamais")
         title = _t("Aucune recherche pour l’instant.") if last == "jamais" and not count else _t("Votre système est à jour.")
-        self.row(box, title if not count else _t("{count} mise(s) à jour disponible(s)").format(count=count),
+        self.row(box, title if not count else updates_available_text(count),
                  None, _t("Dernière recherche : {date}").format(date=_t(last) if last == "jamais" else last))
         packages = read(RUN / "sysupdates.txt").strip().splitlines()
         if count and packages:
-            listing = Gtk.Label(label="\n".join(packages[:40]) + ("\n…" if len(packages) > 40 else ""), xalign=0, selectable=True)
-            box.pack_start(listing, False, False, 0)
+            # #1324 : une phrase lisible ; la liste brute d'apt reste repliée.
+            self.hint(_t("Programmes et bibliothèques du système, installés ensemble par « Tout installer »."), box)
+            details = Gtk.Expander(label=_t("Voir les paquets ({count})").format(count=len(packages)))
+            lines = [package_update_line(line) for line in packages[:40]]
+            listing = Gtk.Label(label="\n".join(lines) + ("\n…" if len(packages) > 40 else ""), xalign=0, selectable=True)
+            details.add(listing)
+            box.pack_start(details, False, False, 0)
         if busy: self.hint(_t("Recherche ou installation en cours…"), box)
         self.actions(box, [(_t("Rechercher des mises à jour"), lambda: self.execute("sysupdate-check"), not busy)]
                      + ([(_t("Tout installer"), lambda: self.execute("sysupdate-apply"), not busy)] if count else []))
