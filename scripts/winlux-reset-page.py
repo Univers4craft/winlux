@@ -31,7 +31,8 @@ def _interface_lang():
             pass
     if not code:
         code = os.environ.get("LANG", "fr")
-    return code[:2].lower()
+    code = code[:2].lower()
+    return code if code in ("fr", "en", "es", "de") else ("en" if code.isalpha() and code not in ("c", "po") else "fr")
 
 
 _LANG = _interface_lang()

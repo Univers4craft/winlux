@@ -741,6 +741,7 @@ jobs:
           python3 -B scripts/test-store-editeurs.py
           python3 -B scripts/test-store-locale-session.py
           python3 -B scripts/test-session-language.py
+          python3 -B scripts/test-lang-fallback.py
           python3 -B scripts/test-store-licence.py
           python3 -B scripts/test-store-installe-hors-boutique.py
           sh scripts/test-display.sh
@@ -954,6 +955,10 @@ jobs:
       - name: winlux-open lance sans attendre l'enregistrement, une seule inspection (#2889)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-winlux-open-rapide|')
         run: sh scripts/test-winlux-open-rapide.sh
+
+      - name: winlux-open, dernier recours xmessage lisible (Latin-1, titre Winlux, #63)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-winlux-open-xmessage|')
+        run: sh scripts/test-winlux-open-xmessage.sh
 
       - name: Installer Winlux sur l'hôte Ubuntu (binfmt, ./hello.exe, association, désinstallation, #27)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-host-install|')
