@@ -1622,11 +1622,7 @@ pub fn phone_add(mountpoint: &str, label: &str) -> Result<String, String> {
     let uid = phone_owner(mountpoint)
         .ok_or_else(|| format!("{mountpoint} : pas un appareil ouvert par la session"))?;
     let point = PathBuf::from(mountpoint);
-    let label: String = label
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(64)
-        .collect();
+    let label: String = label.chars().filter(|c| !c.is_control()).take(64).collect();
     let mounted = gvfs_mounts();
     mounts::with_lock(|all| {
         // Appareils d'une session fermée (GVFS démonté) : lettre rendue.
@@ -1634,15 +1630,21 @@ pub fn phone_add(mountpoint: &str, label: &str) -> Result<String, String> {
         if let Some(mounted) = &mounted {
             all.retain(|m| {
                 m.kind != "phone"
-                    || phone_owner(&m.mountpoint.to_string_lossy()).is_some_and(|u| mounted.contains(&u))
+                    || phone_owner(&m.mountpoint.to_string_lossy())
+                        .is_some_and(|u| mounted.contains(&u))
             });
         }
-        if let Some(m) = all.iter().find(|m| m.kind == "phone" && m.mountpoint == point) {
+        if let Some(m) = all
+            .iter()
+            .find(|m| m.kind == "phone" && m.mountpoint == point)
+        {
             return Ok(format!("{}:", m.letter));
         }
         let owned = all
             .iter()
-            .filter(|m| m.kind == "phone" && phone_owner(&m.mountpoint.to_string_lossy()) == Some(uid))
+            .filter(|m| {
+                m.kind == "phone" && phone_owner(&m.mountpoint.to_string_lossy()) == Some(uid)
+            })
             .count();
         if owned >= PHONES_PER_ACCOUNT {
             return Err(std::io::Error::other(format!(
@@ -1702,7 +1704,10 @@ fn gvfs_mounts() -> Option<BTreeSet<u32>> {
             }
         }
     }
-    if let Some(uid) = std::env::var("WINLUX_TEST_GVFS_UID").ok().and_then(|u| u.parse().ok()) {
+    if let Some(uid) = std::env::var("WINLUX_TEST_GVFS_UID")
+        .ok()
+        .and_then(|u| u.parse().ok())
+    {
         if cfg!(test) {
             found.insert(uid);
         }
@@ -1768,7 +1773,9 @@ pub fn cli(args: &[String]) -> i32 {
             None => usage(),
         },
         "phone-add" => match (args.get(1), args.get(2)) {
-            (Some(point), label) => report(phone_add(point, label.map(String::as_str).unwrap_or(""))),
+            (Some(point), label) => {
+                report(phone_add(point, label.map(String::as_str).unwrap_or("")))
+            }
             _ => usage(),
         },
         "phone-remove" => match args.get(1) {

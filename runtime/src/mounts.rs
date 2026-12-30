@@ -139,7 +139,9 @@ pub fn alloc_letter() -> Option<char> {
 }
 
 /// Lit, modifie et réécrit le registre sous son verrou, en une opération.
-pub(crate) fn with_lock<T>(f: impl FnOnce(&mut Vec<Mount>) -> std::io::Result<T>) -> std::io::Result<T> {
+pub(crate) fn with_lock<T>(
+    f: impl FnOnce(&mut Vec<Mount>) -> std::io::Result<T>,
+) -> std::io::Result<T> {
     use std::os::unix::io::AsRawFd;
     let dir = state_dir();
     std::fs::create_dir_all(&dir)?;
