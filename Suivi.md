@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Programme sans icône : winlux-applications publie l'icône générique de programme (Forgejo #92, calc/dlg32/controls_suite montraient le dossier) ; test test-window-icon-generic.py.
 - [x] Drive registry: root waits at most 3 s for `mounts.lock`, the lock is opened read-only and every file of the shared folder without following symlinks, and the temporary file is always new; an account can no longer stall the volumes service or point root at a system file (#1534).
 - [x] Settings: the left column widens to its longest label instead of scrolling it out of sight; "Datenschutz und Sicherheit" (de) and "Zona con cobertura inalámbrica móvil" (es) are no longer cut (#1312).
 - [x] Taskbar clock: the date tooltip is on two short lines, day then date ("miércoles" / "23 de diciembre de 2026"), so it no longer runs off the right edge of the screen (#1313).
