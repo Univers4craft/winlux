@@ -371,6 +371,135 @@ static TEXTURE2D_VTABLE: Texture2DVTable = Texture2DVTable {
     get_desc: Texture2D::get_desc,
 };
 
+/// IID_ID3D11Texture3D {037e866e-f56d-4357-a8af-9dabbe6e250e}.
+const IID_ID3D11_TEXTURE3D: Guid = Guid {
+    data1: 0x037e866e,
+    data2: 0xf56d,
+    data3: 0x4357,
+    data4: [0xa8, 0xaf, 0x9d, 0xab, 0xbe, 0x6e, 0x25, 0x0e],
+};
+
+/// Méthodes propres à ID3D11Texture3D ; les autres sont celles du 2D.
+struct Texture3DMethods;
+impl Texture3DMethods {
+    unsafe extern "win64" fn query_interface(
+        this: *mut Texture2D,
+        riid: *const Guid,
+        out: *mut *mut c_void,
+    ) -> i32 {
+        if out.is_null() || riid.is_null() {
+            return E_INVALIDARG;
+        }
+        let r = &*riid;
+        if *r == IID_IUNKNOWN
+            || *r == IID_ID3D11_TEXTURE3D
+            || *r == IID_ID3D11_DEVICE_CHILD
+            || r.data1 == 0xdc8e_63f3
+        {
+            (*this).ref_count.fetch_add(1, Ordering::Relaxed);
+            *out = this as *mut c_void;
+            return S_OK;
+        }
+        if let Some(hr) = dxgi_res::texture_query(this, r, out) {
+            return hr;
+        }
+        crate::dlls::comobj::log_no_interface("d3d11 (texture 3D)", r);
+        *out = std::ptr::null_mut();
+        E_NOINTERFACE
+    }
+    // D3D11_RESOURCE_DIMENSION_TEXTURE3D
+    unsafe extern "win64" fn get_type(_: *mut Texture2D, out: *mut u32) {
+        if !out.is_null() {
+            *out = 4;
+        }
+    }
+    /// Écrit un D3D11_TEXTURE3D_DESC (la signature de la table 2D est
+    /// gardée pour partager sa structure).
+    unsafe extern "win64" fn get_desc(this: *mut Texture2D, out: *mut D3D11Texture2DDesc) {
+        if !out.is_null() {
+            std::ptr::write(out.cast::<D3D11Texture3DDesc>(), texture3d_desc_of(&*this));
+        }
+    }
+}
+
+static TEXTURE3D_VTABLE: Texture2DVTable = Texture2DVTable {
+    query_interface: Texture3DMethods::query_interface,
+    add_ref: Texture2D::add_ref,
+    release: Texture2D::release,
+    get_device: Texture2D::get_device,
+    get_private_data: Texture2D::get_priv,
+    set_private_data: Texture2D::set_priv,
+    set_private_data_interface: Texture2D::set_priv_iface,
+    get_type: Texture3DMethods::get_type,
+    set_eviction_priority: Texture2D::set_eviction,
+    get_eviction_priority: Texture2D::get_eviction,
+    get_desc: Texture3DMethods::get_desc,
+};
+
+/// IID_ID3D11Texture1D {f8fb5c27-c6b3-4f75-a4c8-439af2ef564c}.
+const IID_ID3D11_TEXTURE1D: Guid = Guid {
+    data1: 0xf8fb5c27,
+    data2: 0xc6b3,
+    data3: 0x4f75,
+    data4: [0xa4, 0xc8, 0x43, 0x9a, 0xf2, 0xef, 0x56, 0x4c],
+};
+
+/// Méthodes propres à ID3D11Texture1D ; les autres sont celles du 2D.
+struct Texture1DMethods;
+impl Texture1DMethods {
+    unsafe extern "win64" fn query_interface(
+        this: *mut Texture2D,
+        riid: *const Guid,
+        out: *mut *mut c_void,
+    ) -> i32 {
+        if out.is_null() || riid.is_null() {
+            return E_INVALIDARG;
+        }
+        let r = &*riid;
+        if *r == IID_IUNKNOWN
+            || *r == IID_ID3D11_TEXTURE1D
+            || *r == IID_ID3D11_DEVICE_CHILD
+            || r.data1 == 0xdc8e_63f3
+        {
+            (*this).ref_count.fetch_add(1, Ordering::Relaxed);
+            *out = this as *mut c_void;
+            return S_OK;
+        }
+        if let Some(hr) = dxgi_res::texture_query(this, r, out) {
+            return hr;
+        }
+        crate::dlls::comobj::log_no_interface("d3d11 (texture 1D)", r);
+        *out = std::ptr::null_mut();
+        E_NOINTERFACE
+    }
+    // D3D11_RESOURCE_DIMENSION_TEXTURE1D
+    unsafe extern "win64" fn get_type(_: *mut Texture2D, out: *mut u32) {
+        if !out.is_null() {
+            *out = 2;
+        }
+    }
+    /// Écrit un D3D11_TEXTURE1D_DESC.
+    unsafe extern "win64" fn get_desc(this: *mut Texture2D, out: *mut D3D11Texture2DDesc) {
+        if !out.is_null() {
+            std::ptr::write(out.cast::<D3D11Texture1DDesc>(), texture1d_desc_of(&*this));
+        }
+    }
+}
+
+static TEXTURE1D_VTABLE: Texture2DVTable = Texture2DVTable {
+    query_interface: Texture1DMethods::query_interface,
+    add_ref: Texture2D::add_ref,
+    release: Texture2D::release,
+    get_device: Texture2D::get_device,
+    get_private_data: Texture2D::get_priv,
+    set_private_data: Texture2D::set_priv,
+    set_private_data_interface: Texture2D::set_priv_iface,
+    get_type: Texture1DMethods::get_type,
+    set_eviction_priority: Texture2D::set_eviction,
+    get_eviction_priority: Texture2D::get_eviction,
+    get_desc: Texture1DMethods::get_desc,
+};
+
 pub(crate) fn create_backbuffer_texture(gl_tex: gl::GLuint, w: u32, h: u32) -> *mut Texture2D {
     Box::into_raw(Box::new(Texture2D {
         vtable: tex2d_vt(),
@@ -541,6 +670,253 @@ pub(crate) unsafe fn desktop_frame_release(slot: &mut *mut Texture2D) {
         Texture2D::release(*slot);
         *slot = std::ptr::null_mut();
     }
+}
+
+/// GL_TEXTURE_3D.
+pub(super) const GL_TEXTURE_3D: gl::GLenum = 0x806F;
+
+/// GL_TEXTURE_1D et GL_TEXTURE_1D_ARRAY.
+pub(super) const GL_TEXTURE_1D: gl::GLenum = 0x0DE0;
+pub(super) const GL_TEXTURE_1D_ARRAY: gl::GLenum = 0x8C18;
+
+/// D3D11_TEXTURE1D_DESC.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(crate) struct D3D11Texture1DDesc {
+    pub width: u32,
+    pub mip_levels: u32,
+    pub array_size: u32,
+    pub format: u32,
+    pub usage: u32,
+    pub bind_flags: u32,
+    pub cpu_access_flags: u32,
+    pub misc_flags: u32,
+}
+
+/// Une texture 1D est un `Texture2D` de hauteur 1, stocké en
+/// GL_TEXTURE_1D_ARRAY (une tranche par élément du tableau) ; ses vues de
+/// ressource sont des glTextureView GL_TEXTURE_1D ou GL_TEXTURE_1D_ARRAY.
+/// Sa table est celle d'ID3D11Texture1D (#1125).
+fn texture1d_as_2d_desc(d: &D3D11Texture1DDesc) -> D3D11Texture2DDesc {
+    let full = 32 - d.width.max(1).leading_zeros();
+    D3D11Texture2DDesc {
+        width: d.width.max(1),
+        height: 1,
+        mip_levels: if d.mip_levels == 0 {
+            full
+        } else {
+            d.mip_levels.min(full)
+        },
+        array_size: d.array_size.max(1),
+        format: d.format,
+        sample_desc_count: 1,
+        sample_desc_quality: 0,
+        usage: d.usage,
+        bind_flags: d.bind_flags,
+        cpu_access_flags: d.cpu_access_flags,
+        misc_flags: d.misc_flags,
+    }
+}
+
+fn texture1d_desc_of(t: &Texture2D) -> D3D11Texture1DDesc {
+    D3D11Texture1DDesc {
+        width: t.desc.width,
+        mip_levels: t.desc.mip_levels,
+        array_size: t.desc.array_size,
+        format: t.desc.format,
+        usage: t.desc.usage,
+        bind_flags: t.desc.bind_flags,
+        cpu_access_flags: t.desc.cpu_access_flags,
+        misc_flags: t.desc.misc_flags,
+    }
+}
+
+fn create_texture1d(
+    desc1: &D3D11Texture1DDesc,
+    initial: *const D3D11SubresourceData,
+) -> *mut Texture2D {
+    let g = match gl_here() {
+        Some(g) => g,
+        None => return std::ptr::null_mut(),
+    };
+    let desc = texture1d_as_2d_desc(desc1);
+    let (gl_internal, _, _) = dxgi_format_to_gl_bind(desc.format, desc.bind_flags);
+    let mut tex = 0u32;
+    unsafe {
+        (g.GenTextures)(1, &mut tex);
+        (g.BindTexture)(GL_TEXTURE_1D_ARRAY, tex);
+        (g.TexStorage2D)(
+            GL_TEXTURE_1D_ARRAY,
+            desc.mip_levels as i32,
+            gl_internal,
+            desc.width as i32,
+            desc.array_size as i32,
+        );
+        (g.TexParameteri)(
+            GL_TEXTURE_1D_ARRAY,
+            gl::GL_TEXTURE_MIN_FILTER,
+            gl::GL_LINEAR,
+        );
+        (g.TexParameteri)(
+            GL_TEXTURE_1D_ARRAY,
+            gl::GL_TEXTURE_MAG_FILTER,
+            gl::GL_LINEAR,
+        );
+        (g.TexParameteri)(
+            GL_TEXTURE_1D_ARRAY,
+            gl::GL_TEXTURE_WRAP_S,
+            gl::GL_CLAMP_TO_EDGE,
+        );
+        (g.BindTexture)(GL_TEXTURE_1D_ARRAY, 0);
+    }
+    let t = Box::into_raw(Box::new(Texture2D {
+        vtable: tex1d_vt(),
+        ref_count: AtomicU32::new(1),
+        desc,
+        gl_texture: tex,
+        gl_target: GL_TEXTURE_1D_ARRAY,
+        owns_texture: true,
+        staging_buf: Mutex::new(MappedTexture::default()),
+    }));
+    // Données initiales : une entrée par sous-ressource (indice = élément
+    // × niveaux + niveau), comme en 2D.
+    if !initial.is_null() {
+        for slice in 0..desc.array_size {
+            for level in 0..desc.mip_levels {
+                let d = unsafe { &*initial.add((slice * desc.mip_levels + level) as usize) };
+                if d.sys_mem.is_null() {
+                    continue;
+                }
+                let (w, _) = level_size(&desc, level);
+                unsafe { upload_region(g, &*t, level, slice, [0, 0, w, 1], 0, d.sys_mem) };
+            }
+        }
+    }
+    t
+}
+
+/// Dimension de vue (D3D11_SRV_DIMENSION) d'une vue sans description sur
+/// une texture 1D : TEXTURE1D ou TEXTURE1DARRAY.
+fn texture1d_view_dim(t: &Texture2D) -> u32 {
+    if t.desc.array_size > 1 {
+        3
+    } else {
+        2
+    }
+}
+
+/// D3D11_TEXTURE3D_DESC.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(crate) struct D3D11Texture3DDesc {
+    pub width: u32,
+    pub height: u32,
+    pub depth: u32,
+    pub mip_levels: u32,
+    pub format: u32,
+    pub usage: u32,
+    pub bind_flags: u32,
+    pub cpu_access_flags: u32,
+    pub misc_flags: u32,
+}
+
+/// Une texture 3D est un `Texture2D` de cible GL_TEXTURE_3D : `array_size`
+/// y porte la profondeur (les tranches se chargent comme celles d'un
+/// tableau, par glTexSubImage3D). Sa table est celle d'ID3D11Texture3D
+/// (#1125).
+fn texture3d_as_2d_desc(d: &D3D11Texture3DDesc) -> D3D11Texture2DDesc {
+    let full = 32 - d.width.max(d.height).max(d.depth).max(1).leading_zeros();
+    D3D11Texture2DDesc {
+        width: d.width.max(1),
+        height: d.height.max(1),
+        mip_levels: if d.mip_levels == 0 {
+            full
+        } else {
+            d.mip_levels.min(full)
+        },
+        array_size: d.depth.max(1),
+        format: d.format,
+        sample_desc_count: 1,
+        sample_desc_quality: 0,
+        usage: d.usage,
+        bind_flags: d.bind_flags,
+        cpu_access_flags: d.cpu_access_flags,
+        misc_flags: d.misc_flags,
+    }
+}
+
+fn texture3d_desc_of(t: &Texture2D) -> D3D11Texture3DDesc {
+    D3D11Texture3DDesc {
+        width: t.desc.width,
+        height: t.desc.height,
+        depth: t.desc.array_size,
+        mip_levels: t.desc.mip_levels,
+        format: t.desc.format,
+        usage: t.desc.usage,
+        bind_flags: t.desc.bind_flags,
+        cpu_access_flags: t.desc.cpu_access_flags,
+        misc_flags: t.desc.misc_flags,
+    }
+}
+
+fn create_texture3d(
+    desc3: &D3D11Texture3DDesc,
+    initial: *const D3D11SubresourceData,
+) -> *mut Texture2D {
+    let g = match gl_here() {
+        Some(g) => g,
+        None => return std::ptr::null_mut(),
+    };
+    let desc = texture3d_as_2d_desc(desc3);
+    let (gl_internal, _, _) = dxgi_format_to_gl_bind(desc.format, desc.bind_flags);
+    let mut tex = 0u32;
+    unsafe {
+        (g.GenTextures)(1, &mut tex);
+        (g.BindTexture)(GL_TEXTURE_3D, tex);
+        (g.TexStorage3D)(
+            GL_TEXTURE_3D,
+            desc.mip_levels as i32,
+            gl_internal,
+            desc.width as i32,
+            desc.height as i32,
+            desc.array_size as i32,
+        );
+        (g.TexParameteri)(GL_TEXTURE_3D, gl::GL_TEXTURE_MIN_FILTER, gl::GL_LINEAR);
+        (g.TexParameteri)(GL_TEXTURE_3D, gl::GL_TEXTURE_MAG_FILTER, gl::GL_LINEAR);
+        (g.TexParameteri)(GL_TEXTURE_3D, gl::GL_TEXTURE_WRAP_S, gl::GL_CLAMP_TO_EDGE);
+        (g.TexParameteri)(GL_TEXTURE_3D, gl::GL_TEXTURE_WRAP_T, gl::GL_CLAMP_TO_EDGE);
+        (g.BindTexture)(GL_TEXTURE_3D, 0);
+    }
+    let t = Box::into_raw(Box::new(Texture2D {
+        vtable: tex3d_vt(),
+        ref_count: AtomicU32::new(1),
+        desc,
+        gl_texture: tex,
+        gl_target: GL_TEXTURE_3D,
+        owns_texture: true,
+        staging_buf: Mutex::new(MappedTexture::default()),
+    }));
+    // Données initiales : une entrée par niveau ; ses tranches de
+    // profondeur se suivent de SysMemSlicePitch octets.
+    if !initial.is_null() {
+        for level in 0..desc.mip_levels {
+            let d = unsafe { &*initial.add(level as usize) };
+            if d.sys_mem.is_null() {
+                continue;
+            }
+            let (w, h) = level_size(&desc, level);
+            let depth = (desc.array_size >> level.min(31)).max(1);
+            for z in 0..depth {
+                let src = unsafe {
+                    (d.sys_mem as *const u8).add(z as usize * d.sys_mem_slice_pitch as usize)
+                };
+                unsafe {
+                    upload_region(g, &*t, level, z, [0, 0, w, h], d.sys_mem_pitch, src.cast())
+                };
+            }
+        }
+    }
+    t
 }
 
 /// Format DXGI → (format interne, format, type) OpenGL.
@@ -987,6 +1363,23 @@ unsafe fn com_release(p: *mut c_void) -> u32 {
 fn tex2d_vt() -> *const Texture2DVTable {
     crate::dlls::dx11_x86::abi(&TEXTURE2D_VTABLE, "dlls::d3d11", "Texture2DVTable")
 }
+fn tex3d_vt() -> *const Texture2DVTable {
+    // Même structure que la table 2D, autre table : clé distincte.
+    crate::dlls::dx11_x86::abi_named(
+        &TEXTURE3D_VTABLE,
+        "dlls::d3d11",
+        "Texture2DVTable",
+        "ID3D11Texture3D",
+    )
+}
+fn tex1d_vt() -> *const Texture2DVTable {
+    crate::dlls::dx11_x86::abi_named(
+        &TEXTURE1D_VTABLE,
+        "dlls::d3d11",
+        "Texture2DVTable",
+        "ID3D11Texture1D",
+    )
+}
 fn buffer_vt() -> *const BufferVTable {
     crate::dlls::dx11_x86::abi(&BUFFER_VTABLE, "dlls::d3d11", "BufferVTable")
 }
@@ -1199,8 +1592,13 @@ unsafe fn as_buffer(p: *mut c_void) -> Option<*mut Buffer> {
     (vtable_ptr(p) == buffer_vt() as *const c_void).then_some(p as *mut Buffer)
 }
 
+/// Texture 1D, 2D ou 3D (même objet, #1125).
 unsafe fn as_texture2d(p: *mut c_void) -> Option<*mut Texture2D> {
-    (vtable_ptr(p) == tex2d_vt() as *const c_void).then_some(p as *mut Texture2D)
+    let vt = vtable_ptr(p);
+    (vt == tex2d_vt() as *const c_void
+        || vt == tex3d_vt() as *const c_void
+        || vt == tex1d_vt() as *const c_void)
+        .then_some(p as *mut Texture2D)
 }
 
 unsafe fn as_simple(p: *mut c_void) -> Option<*mut SimpleComObj> {
@@ -1383,6 +1781,8 @@ pub(super) unsafe fn attach_texture(
 /// Cible GL d'une vue de ressource selon sa dimension D3D11.
 pub(super) fn srv_target(dim: u32) -> gl::GLenum {
     match dim {
+        2 => GL_TEXTURE_1D,
+        3 => GL_TEXTURE_1D_ARRAY,
         5 => GL_TEXTURE_2D_ARRAY,
         9 => GL_TEXTURE_CUBE_MAP,
         10 => GL_TEXTURE_CUBE_MAP_ARRAY,
@@ -1395,7 +1795,8 @@ pub(super) fn srv_target(dim: u32) -> gl::GLenum {
 /// stockage modifiable, comme le tampon arrière) : la texture est alors
 /// liée telle quelle.
 unsafe fn create_texture_view(g: &gl::GlFunctions, tex: &Texture2D, d: &[u32; 6]) -> gl::GLuint {
-    if !tex.owns_texture || tex.gl_texture == 0 {
+    // Texture 3D : liée telle quelle, avec sa cible (#1125).
+    if !tex.owns_texture || tex.gl_texture == 0 || tex.gl_target == GL_TEXTURE_3D {
         return 0;
     }
     let levels = tex.desc.mip_levels.max(1);
@@ -1407,7 +1808,7 @@ unsafe fn create_texture_view(g: &gl::GlFunctions, tex: &Texture2D, d: &[u32; 6]
         mips.min(levels - first_mip)
     };
     let (first_layer, count) = match d[1] {
-        5 => (d[4], d[5].max(1)),
+        3 | 5 => (d[4], d[5].max(1)),
         9 => (0, 6),
         10 => (d[4], d[5].max(1) * 6),
         _ => (0, 1),
@@ -2624,7 +3025,7 @@ unsafe fn upload_region(
     data: *const c_void,
 ) {
     let target = tex.gl_target;
-    let array = target == GL_TEXTURE_2D_ARRAY;
+    let array = target == GL_TEXTURE_2D_ARRAY || target == GL_TEXTURE_3D;
     let format = tex.desc.format;
     (g.BindTexture)(target, tex.gl_texture);
     if let Some((internal, _)) = bc_format(format) {
@@ -2676,7 +3077,20 @@ unsafe fn upload_region(
     } else {
         let (_, gl_format, gl_type) = dxgi_format_to_gl_bind(format, tex.desc.bind_flags);
         with_unpack_pitch(g, format, pitch, || {
-            if array {
+            if target == GL_TEXTURE_1D_ARRAY {
+                // Une ligne par élément du tableau (#1125).
+                (g.TexSubImage2D)(
+                    target,
+                    level as i32,
+                    rect[0] as i32,
+                    slice as i32,
+                    rect[2] as i32,
+                    1,
+                    gl_format,
+                    gl_type,
+                    data,
+                )
+            } else if array {
                 (g.TexSubImage3D)(
                     target,
                     level as i32,
@@ -3899,6 +4313,53 @@ unsafe extern "win64" fn dev_create_tex2d(
     S_OK
 }
 
+/// CreateTexture1D (#1125) : tables de couleurs et de dégradés.
+unsafe extern "win64" fn dev_create_tex1d(
+    _this: *mut Device,
+    desc: *const c_void,
+    init: *const c_void,
+    out: *mut *mut c_void,
+) -> i32 {
+    if desc.is_null() {
+        return E_INVALIDARG;
+    }
+    // Sans case de sortie : seule la validation est demandée.
+    if out.is_null() {
+        return S_FALSE;
+    }
+    let tex = create_texture1d(&*desc.cast::<D3D11Texture1DDesc>(), init.cast());
+    if tex.is_null() {
+        *out = std::ptr::null_mut();
+        return E_OUTOFMEMORY;
+    }
+    *out = tex as *mut c_void;
+    S_OK
+}
+
+/// CreateTexture3D (#1125) : textures de volume (LUT de couleurs, volumes
+/// d'éclairage des jeux Unreal Engine).
+unsafe extern "win64" fn dev_create_tex3d(
+    _this: *mut Device,
+    desc: *const c_void,
+    init: *const c_void,
+    out: *mut *mut c_void,
+) -> i32 {
+    if desc.is_null() {
+        return E_INVALIDARG;
+    }
+    // Sans case de sortie : seule la validation est demandée.
+    if out.is_null() {
+        return S_FALSE;
+    }
+    let tex = create_texture3d(&*desc.cast::<D3D11Texture3DDesc>(), init.cast());
+    if tex.is_null() {
+        *out = std::ptr::null_mut();
+        return E_OUTOFMEMORY;
+    }
+    *out = tex as *mut c_void;
+    S_OK
+}
+
 unsafe extern "win64" fn dev_create_stub(
     _: *mut Device,
     _: *const c_void,
@@ -3930,6 +4391,14 @@ unsafe extern "win64" fn dev_create_srv(
         view_desc_len: 0,
     }));
     attach_view(view, ViewKind::ShaderResource, resource, desc);
+    // Sans description, une texture 1D est vue en TEXTURE1D(ARRAY).
+    if desc.is_null() {
+        if let Some(t) = as_texture2d(resource).filter(|t| (**t).gl_target == GL_TEXTURE_1D_ARRAY) {
+            (*view).view_desc[1] = texture1d_view_dim(&*t);
+            (*view).view_desc[3] = u32::MAX;
+            (*view).view_desc[5] = (*t).desc.array_size;
+        }
+    }
     // Texture vue par la vue : glTextureView (bonne cible, niveaux et
     // tranches), sinon la texture elle-même.
     if let Some(t) = as_texture2d(resource) {
@@ -4346,9 +4815,9 @@ static DEVICE_VTABLE: DeviceVTable = DeviceVTable {
     add_ref: dev_addref,
     release: dev_release,
     create_buffer: dev_create_buffer,
-    create_texture_1d: dev_create_stub,
+    create_texture_1d: dev_create_tex1d,
     create_texture_2d: dev_create_tex2d,
-    create_texture_3d: dev_create_stub,
+    create_texture_3d: dev_create_tex3d,
     create_shader_resource_view: dev_create_srv,
     create_unordered_access_view: dev_create_uav,
     create_render_target_view: dev_create_rtv,
@@ -4578,6 +5047,96 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod vtable_tests {
     use super::DeviceContextVTable;
+
+    /// #1125 : D3D11_TEXTURE1D_DESC (8 champs), passage par l'objet 2D
+    /// (hauteur 1, éléments dans array_size) et retour par GetDesc ; vues
+    /// TEXTURE1D et TEXTURE1DARRAY sur leurs cibles GL.
+    #[test]
+    fn description_de_texture_1d_1125() {
+        use super::*;
+        assert_eq!(core::mem::size_of::<D3D11Texture1DDesc>(), 32);
+        let d = D3D11Texture1DDesc {
+            width: 256,
+            mip_levels: 0,
+            array_size: 4,
+            format: 28,
+            usage: 0,
+            bind_flags: 0x8,
+            cpu_access_flags: 0,
+            misc_flags: 0,
+        };
+        let d2 = texture1d_as_2d_desc(&d);
+        assert_eq!(
+            (d2.width, d2.height, d2.array_size, d2.mip_levels),
+            (256, 1, 4, 9)
+        );
+        let t = Texture2D {
+            vtable: std::ptr::null(),
+            ref_count: AtomicU32::new(1),
+            desc: d2,
+            gl_texture: 0,
+            gl_target: GL_TEXTURE_1D_ARRAY,
+            owns_texture: false,
+            staging_buf: Mutex::new(MappedTexture::default()),
+        };
+        assert_eq!(
+            texture1d_desc_of(&t),
+            D3D11Texture1DDesc { mip_levels: 9, ..d }
+        );
+        assert_eq!(texture1d_view_dim(&t), 3);
+        assert_eq!(srv_target(2), GL_TEXTURE_1D);
+        assert_eq!(srv_target(3), GL_TEXTURE_1D_ARRAY);
+        let mut out = 0u32;
+        unsafe { Texture1DMethods::get_type(std::ptr::null_mut(), &mut out) };
+        assert_eq!(out, 2);
+    }
+
+    /// #1125 : D3D11_TEXTURE3D_DESC (9 champs) et son passage par l'objet
+    /// 2D (profondeur dans array_size, chaîne de mips selon la plus grande
+    /// dimension) puis retour par GetDesc.
+    #[test]
+    fn description_de_texture_3d_1125() {
+        use super::*;
+        assert_eq!(core::mem::size_of::<D3D11Texture3DDesc>(), 36);
+        let d = D3D11Texture3DDesc {
+            width: 32,
+            height: 32,
+            depth: 64,
+            mip_levels: 0,
+            format: 28,
+            usage: 0,
+            bind_flags: 0x8,
+            cpu_access_flags: 0,
+            misc_flags: 0,
+        };
+        let d2 = texture3d_as_2d_desc(&d);
+        assert_eq!(
+            (d2.width, d2.height, d2.array_size, d2.mip_levels),
+            (32, 32, 64, 7)
+        );
+        let t = Texture2D {
+            vtable: std::ptr::null(),
+            ref_count: AtomicU32::new(1),
+            desc: d2,
+            gl_texture: 0,
+            gl_target: GL_TEXTURE_3D,
+            owns_texture: false,
+            staging_buf: Mutex::new(MappedTexture::default()),
+        };
+        assert_eq!(
+            texture3d_desc_of(&t),
+            D3D11Texture3DDesc { mip_levels: 7, ..d }
+        );
+        // Le 1x1x1 d'Unreal Engine : un seul niveau.
+        let one = D3D11Texture3DDesc {
+            width: 1,
+            height: 1,
+            depth: 1,
+            mip_levels: 1,
+            ..d
+        };
+        assert_eq!(texture3d_as_2d_desc(&one).mip_levels, 1);
+    }
 
     #[test]
     fn device_context_vtable_matches_windows_order() {

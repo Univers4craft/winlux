@@ -73,7 +73,7 @@ Winlux wants to be a system you install on an ordinary PC and keep using the pro
 | **Every `.exe` opens** | Each tested program installs to the end and opens its first window, up to its sign-in screen when it has one. That is the promise of **v0.3**; it is measured program by program on the test benches. |
 | **Games** | Windows games start from their own launcher or from the Windows Steam client, with Direct3D 9/11/12 and OpenGL translated in-house. Kernel-mode anti-cheat will never be emulated. |
 | **A platform of its own** | Winlux leaves its Ubuntu base step by step: a **Winlux kernel** (Linux LTS configured, built and packaged by the project), its own package repositories and signing keys, **no systemd** (Winlux has its own init), and later **its own display server**, first speaking the Wayland protocol, with Xorg kept until it is ready. This is a long effort, estimated at 9 to 17 months, done so that the system stays usable at every step. |
-| **A desktop that is entirely Winlux** | The taskbar, Start menu, Explorer, Settings and the built-in apps are the project's own code. The XFCE components used so far are being removed (see [the platform section](#the-winlux-kernel-and-platform)). |
+| **A desktop that is entirely Winlux** | The taskbar, Start menu, Explorer, Settings and the built-in apps are the project's own code. The XFCE components used until December 2026 are gone from `master` (see [the platform section](#the-winlux-kernel-and-platform)). |
 | **Fast and quiet** | Programs open in a fraction of a second, the idle desktop uses as little CPU and memory as possible, and every optimisation is measured before and after. |
 | **Nothing hidden** | Local accounts only, no telemetry, no bundled browser or antivirus, every download confirmed and checked (SHA-256), refusal as the default answer to every permission question. |
 
@@ -81,7 +81,7 @@ The detailed plan, with the issues behind each item, is in [ROADMAP.md](ROADMAP.
 
 ## Screenshots
 
-Unless marked otherwise, these screenshots were taken between 18 and 23 December 2026 by the project's test benches, in Winlux virtual machines built from `master` or from pull requests under test (French locale, test account). The Windows programs and games are the publishers' official Windows builds. See [docs/screenshots/](docs/screenshots/README.md) for how they were made.
+Unless marked otherwise, these screenshots were taken between 18 and 26 December 2026 by the project's test benches, in Winlux virtual machines built from `master` or from pull requests under test (French locale, test account). The Windows programs and games are the publishers' official Windows builds. See [docs/screenshots/](docs/screenshots/README.md) for how they were made.
 
 ### Desktop
 
@@ -93,9 +93,19 @@ Unless marked otherwise, these screenshots were taken between 18 and 23 December
 | <img src="docs/screenshots/welcome.jpg" alt="Welcome window with guided tour, keyboard, browser, stores, network, appearance and recovery"><br>**Welcome**: guided tour, keyboard, browser of your choice, software stores, network, appearance, recovery. | <img src="docs/screenshots/screen-capture.jpg" alt="Built-in screen capture tool selecting a region, with the copied-to-clipboard notification"><br>**Screen capture** built in: frame a region (Enter for the whole screen), copied to the clipboard and saved in Pictures. |
 | <img src="docs/screenshots/live-captions.jpg" alt="Settings, Voice page with local voice typing and live captions turned on"><br>**Voice typing and live captions**, computed on the PC: nothing is sent online. | <img src="docs/screenshots/file-dialog.jpg" alt="Open file dialog of a Windows program showing C: and Z: drives"><br>**File dialogs** of Windows programs see your folders and drives. |
 
+### Everyday tools
+
+New in the last week of December 2026, all on `master` (photographed on 23 Dec 2026 in a test virtual machine).
+
+| | |
+|---|---|
+| <img src="docs/screenshots/explorer-tabs.jpg" alt="Explorer with three tabs: Documents, a photo folder and Home"><br>**Explorer tabs**: several folders in one window, a new tab with the + button or from the right-click menu. | <img src="docs/screenshots/file-menu.jpg" alt="Right-click menu on a spreadsheet: open, open with, cut, copy, rename, delete, send to a nearby PC, compress to ZIP, 7z or TAR.GZ, properties"><br>**Right-click menu**: open with, compress to ZIP, 7z or TAR.GZ (also a password-protected ZIP), and **send to a nearby PC**. |
+| <img src="docs/screenshots/window-layouts.jpg" alt="Grid of five window layouts shown over the maximise button"><br>**Window layouts**: hover the maximise button and pick a place for the window (halves, thirds, quarters). | <img src="docs/screenshots/window-layouts-result.jpg" alt="Explorer on the left half of the screen and Settings on the right half"><br>The result: two windows side by side; Winlux then offers the other open windows for the free half. |
+| <img src="docs/screenshots/storage-cleanup.jpg" alt="Settings, Storage page with automatic cleanup, temporary files, recycle bin and Downloads rules, and a Clean now button"><br>**Settings › Storage**: automatic cleanup when space runs low (temporary files, old items in the recycle bin, Downloads only if you ask). | <img src="docs/screenshots/sign-in-pin.jpg" alt="Sign-in screen of a local account with a PIN field and a choice between password and PIN"><br>**Sign-in with a PIN** or a password, on local accounts only. |
+
 ### Taskbar without XFCE
 
-The home-made taskbar, photographed on a fresh install of an ISO built without any XFCE package (23 December 2026, pull request under review): three styles, four positions, two alignments, light and dark.
+The home-made taskbar, photographed on a fresh install of an ISO built without any XFCE package (23 December 2026; this is `master` since 25 December): three styles, four positions, two alignments, light and dark.
 
 <p align="center"><img src="docs/screenshots/taskbar-classic-dark.jpg" alt="Eight screenshots of the classic taskbar in dark mode, at the bottom, top, left and right, centred or left-aligned" width="900"><br><b>Classic</b> style, dark: bottom, top, left and right, centred or left-aligned.</p>
 
@@ -135,7 +145,7 @@ These rules drive every decision. They are detailed in the wiki page [Goal and p
 |---|---|
 | **Everything is home-made** | The Windows compatibility layer uses **no Wine, no Proton, no DXVK** and no third-party compatibility layer. A CI step rejects any dependency on Wine. Standard Linux building blocks remain welcome: FFmpeg for media, CUPS for printing, Samba for sharing, `mount.cifs`/`sshfs`/`rclone` for network drives. |
 | **Clean-room implementation** | Only public documentation (Microsoft Learn, public SDK headers, published specifications) and observed behaviour are used. No Microsoft code or binary is read, decompiled or copied. See [AGENTS.md](AGENTS.md). |
-| **No tie to Microsoft** | Apart from running `.exe` files, Winlux has nothing to do with Microsoft: **local accounts only**, no online account, no Microsoft application offered by default. One deliberate exception: Secure Boot goes through the *shim* signed by the third-party UEFI authority, the only way to boot an off-the-shelf PC without changing firmware settings. |
+| **No tie to Microsoft** | Apart from running `.exe` files, Winlux has nothing to do with Microsoft: **local accounts only**, no online account, no Microsoft application offered by default. One deliberate exception, planned: Secure Boot will go through the *shim* signed by the third-party UEFI authority, the only way to boot an off-the-shelf PC without changing firmware settings (for now, turn Secure Boot off). |
 | **Its own visual identity** | The layout is familiar, the identity is the project's own. The Winlux logo is called **Prism**: a cut diamond, violet on the left (Linux) and cyan on the right (*lux*, light). |
 | **Honest settings** | A section that matches nothing on the machine (no Bluetooth, no battery, no CPU tuning) is **hidden**, never greyed out or empty. |
 | **Promise nothing that does not exist** | A partial feature is documented as partial. A Windows import that is not implemented stops the program with a clear message instead of pretending to succeed. |
@@ -147,8 +157,8 @@ These rules drive every decision. They are detailed in the wiki page [Goal and p
 |---|---|
 | **Latest release** | [**v0.2.21**](https://github.com/Univers4craft/winlux/releases/tag/v0.2.21) (17 November 2026). The `v0.2.22` tag exists but was never published as a release (its build failed); the next published version will be **v0.2.23**, prepared on `master`. |
 | **Next milestone** | **v0.3**: every tested application installs and opens its first window, up to its sign-in screen when it has one. The full plan is in [ROADMAP.md](ROADMAP.md). |
-| **Development** | Day-to-day work (branches, pull requests, CI, issues) happens on the maintainer's self-hosted Forgejo since 18 December 2026. GitHub `master` is kept in sync with it after each merge, and heavy CI jobs (Release, ISO, kernel) also run on GitHub Actions. On 23 December 2026: 485 open issues (62 urgent) and 270 open pull requests on Forgejo, 207 older issues still open on GitHub. |
-| **Hardware** | x86-64 PCs; BIOS, 64-bit UEFI or 32-bit UEFI boot; Secure Boot on 64-bit UEFI. |
+| **Development** | Day-to-day work (branches, pull requests, CI, issues) happens on the maintainer's self-hosted Forgejo since 18 December 2026. GitHub `master` is kept in sync with it after each merge, and heavy CI jobs (Release, ISO, kernel) also run on GitHub Actions. On 29 December 2026, after a review that closed every issue already fixed on `master`: 190 open issues on Forgejo (11 urgent, 99 important, 80 minor) and 42 open pull requests; 166 older issues still open on GitHub. |
+| **Hardware** | x86-64 PCs; BIOS, 64-bit UEFI or 32-bit UEFI boot. **Turn Secure Boot off** for now: the published ISOs are not signed yet ([steps](docs/SECURE-BOOT.md)). |
 | **Windows programs** | **64-bit** and **32-bit** executables (32-bit since v0.2.20, still partial). .NET programs run on the home-made CLR or on the runtime they bundle. |
 | **Verification** | Every change goes through a pull request and CI (formatting, Clippy, unit tests, real PE tests, MinGW and MSVC C suites, compared screenshots, ~1,800 regression checks). Every ISO is tested in virtual machines (live, BIOS/UEFI install, upgrade) before release, and bug fixes are checked again on a fresh ISO. See [CONTRIBUTING.md](CONTRIBUTING.md#how-changes-are-verified). |
 
@@ -214,7 +224,7 @@ The official Windows builds of these programs, downloaded from their publishers,
 
 - **Hybrid live ISO** (BIOS, UEFI, USB stick) with an xz-compressed SquashFS root and an in-memory write layer.
 - **Graphical installer**: automatic whole-disk install by default, full manual partitioning behind an advanced mode, **LUKS encryption**, dual boot with an existing Windows, local account with avatar, Wi-Fi and proxy, import of data from a Windows partition, hardware benchmark and usage profiles, unattended install from an answer file. Adapts to screens from 1366×768 to 4K. Six languages.
-- **Secure Boot**: signed shim → GRUB → kernel chain, with the option of using your own keys ([docs/SECURE-BOOT.md](docs/SECURE-BOOT.md)).
+- **Secure Boot**: not on the published ISOs yet, so turn it off in the firmware menu ([steps](docs/SECURE-BOOT.md)). The recipe can build a signed shim → GRUB → kernel chain, with your own keys for the kernel.
 - **Recovery mode** in the GRUB menu: repair boot, go back to the previous restore point, rescue terminal, file system check ([docs/RECOVERY.md](docs/RECOVERY.md)).
 - **Updates** from public GitHub releases, with an **Ed25519-signed** manifest and SHA-256 checks, installed into a **second system slot (A/B)**: if the new version fails to boot three times in a row, Winlux rolls back on its own ([docs/AB_UPDATES.md](docs/AB_UPDATES.md)).
 - **Hardware detection** at boot (GPU, hypervisor, Bluetooth, battery, sensors); display drivers for QEMU, VirtualBox and VMware.
@@ -259,13 +269,13 @@ The game work started in earnest in December 2026, on a test machine with a dedi
 
 ## The Winlux kernel and platform
 
-Winlux currently ships the Ubuntu 26.04 kernel and packages. The project is building its own platform, step by step, so that the system stays usable at every stage:
+The published v0.2.21 ISO still uses the Ubuntu kernel and packages. Since 27 December 2026, the ISO built from `master` boots on the Winlux kernel. The project is building its own platform, step by step, so that the system stays usable at every stage:
 
-- **Winlux kernel**: a Linux **6.18 LTS** kernel configured, built and packaged (`.deb` for kernel, modules and headers) by the project, on the experimental `core/main` branch. On 23 December 2026 its second version builds on CI, and a test ISO built on it **boots, installs and reaches the desktop in BIOS, UEFI and 32-bit UEFI**. In the same virtual machine it uses the same memory as the Ubuntu kernel (about 20 MB less) and Windows programs run the same, but it still boots slower: 6.3 s from kernel to desktop, against 3.4 s with Ubuntu's. This is a **known defect being fixed**, not the final state: its modules are twice as heavy as they should be (305 MB against 147 MB, because of duplicated type information; Forgejo issue #1156), the fix is pushed, and a third version that carries it is being built and will be measured again. It is not in the published ISO yet.
+- **Winlux kernel**: a Linux **6.18 LTS** kernel configured, built and packaged (`.deb` for kernel, modules and headers) by the project. Its third version fixed the oversized modules (duplicated type information, Forgejo issue #1156) and landed on `master` on 25 December 2026. A test ISO built on it **boots, installs and reaches the desktop in BIOS, UEFI and 32-bit UEFI**. Measured against the Ubuntu kernel in the same virtual machine over 10 alternated boots, it uses the same memory, runs Windows programs the same, and boots in 3.46 s against 3.30 s (median, kernel to desktop). Since 27 December the ISO built from `master` on GitHub uses it, and installed machines switch to it at their first system update. The next published release will be the first one on the Winlux kernel.
 - **Packages**: APT, `dpkg` and `.deb` stay, but with Winlux's own repositories and signing keys; in the end no Ubuntu or Debian binary repository will be used. Ubuntu's own patches are reviewed one by one.
 - **No systemd**: Winlux has its own init and keeps it. `udev` and AppArmor stay.
-- **Secure Boot**: today through the shim signed by the third-party UEFI authority; later with the project's own keys, enrolled by the user, then a signed bootloader and kernel.
-- **Desktop without XFCE**: the taskbar is now Winlux's own (three styles, four positions, auto-hide, window names); a fresh install built without any XFCE package has been verified to contain no XFCE package or process, also after a system update. This lands on `master` with the pull request under review.
+- **Secure Boot**: the published ISOs must be started with Secure Boot off for now. Next: the shim signed by the third-party UEFI authority with a signed Winlux kernel, then the project's own keys, enrolled by the user.
+- **Desktop without XFCE**: done on `master` since 25 December 2026. The taskbar is Winlux's own (three styles, four positions, auto-hide, window names), no XFCE package is installed any more, and a fresh install was verified to contain no XFCE package or process, also after a system update and a reboot.
 - **Display**: Xorg for now; then Winlux's own display server, first speaking the Wayland protocol (with Xwayland for older X11 programs).
 
 ## Known limitations
@@ -355,7 +365,7 @@ Building the ISO needs an **Ubuntu 26.04** host with KVM; see [docs/BUILD.md](do
 | `testexe/` | Windows programs written in `no_std` Rust and built as real `.exe` files: test PEs **and** the shell's own apps (`src/shell/`: Explorer, Task Manager, Registry Editor, Store…). |
 | `testc/`, `testdll/` | C/C++ suites built with MinGW and clang-cl (MSVC), test DLLs. |
 | `scripts/` | Native desktop session, installer, ISO build, system tools (`winlux-control`, `winlux-update`…) and all tests (`test-all.d/`, `campagne.d/`). |
-| `integration/` | Launchers, MIME associations, binfmt, XFCE session configuration, Store catalogue. |
+| `integration/` | Launchers, MIME associations, binfmt, desktop session configuration (Openbox, GTK), udev rules, Store catalogue. |
 | `assets/`, `theme/` | Prism logo, GRUB theme, wallpapers, avatars, GTK theme. |
 | `docs/` | Technical documentation by topic and release notes (`docs/releases/`). |
 | `wiki/`, `site/` | Wiki pages and the website sources. |

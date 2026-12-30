@@ -217,6 +217,10 @@ check('"appsfeatures": 39' in settings, "ms-settings:appsfeatures")
 check("PAGE_INSTALLED = 39" in pages_source and 'PAGE_INSTALLED: "page_installed"' in pages_source, "page branchée")
 start = (HERE / "winlux-start-menu.py").read_text()
 check(re.search(r'SESSION_SERVICES = \{[^}]*"xfce4-file-manager\.desktop"', start), "#721 : menu Démarrer sans xfce4-file-manager")
+services = re.search(r"SESSION_SERVICES = \{[^}]*\}", start).group(0)
+check(all(f'"{name}"' in services for name in ("debian-xterm.desktop", "debian-uxterm.desktop", "xfce4-web-browser.desktop",
+                                              "xfce4-mail-reader.desktop", "xfce4-terminal-emulator.desktop")),
+      "#43 : menu Démarrer sans XTerm, UXTerm ni lanceurs « préférés » d'XFCE")
 base = (HERE / "prepare-apt-base.py").read_text()
 check('"exo-utils"' in base[base.index("XFCE_BLOCKED"):], "#721 : exo-utils (et son lanceur) ne peut plus entrer dans l'image (#799)")
 check("self.open_installed_windows" in pages_source and 'self.installed_filter = "windows"' in pages_source,

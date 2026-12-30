@@ -40,6 +40,8 @@ pub enum Resolver {
     Gl,
     /// `dlsym` dans libvulkan.
     Vulkan,
+    /// `dlsym` dans libGLU (glu32, #1167).
+    Glu,
 }
 
 /// Description d'une fonction pontée (pointée par r10 dans le pont).
@@ -131,6 +133,7 @@ fn resolve(d: &HostFn) -> usize {
         Resolver::Fixed => 0,
         Resolver::Gl => gl_proc(d.name.as_bytes_with_nul()),
         Resolver::Vulkan => vk_sym(d.name.as_bytes_with_nul()),
+        Resolver::Glu => glu_sym(d.name.as_bytes_with_nul()),
     };
     let f = if found == 0 {
         crate::thunks::log_missing(&format!("hôte!{}", d.name.to_string_lossy()), true);
@@ -332,6 +335,7 @@ pub fn lazy_bridge(name: &str, kinds: &str, resolver: Resolver) -> usize {
         Resolver::Gl => usize::MAX,
         Resolver::Vulkan => usize::MAX - 1,
         Resolver::Fixed => usize::MAX - 2,
+        Resolver::Glu => usize::MAX - 3,
     };
     let key = (name.to_string(), tag);
     let mut c = super::lock(cache());
@@ -357,6 +361,17 @@ pub fn libgl() -> usize {
     static L: OnceLock<Lib> = OnceLock::new();
     L.get_or_init(|| Lib(open_lib(&[c"libGL.so.1", c"libGL.so"])))
         .0
+}
+
+/// libGLU de l'hôte (paquet libglu1-mesa), ouverte au premier appel.
+pub fn libglu() -> usize {
+    static L: OnceLock<Lib> = OnceLock::new();
+    L.get_or_init(|| Lib(open_lib(&[c"libGLU.so.1", c"libGLU.so"])))
+        .0
+}
+
+pub fn glu_sym(name: &[u8]) -> usize {
+    sym(libglu(), name)
 }
 
 pub fn libvulkan() -> usize {

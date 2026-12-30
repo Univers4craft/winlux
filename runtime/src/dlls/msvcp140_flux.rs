@@ -2755,6 +2755,9 @@ static CERR: Raw<112> = Raw::new();
 /// écrit dans le FILE de la CRT (stdout, stderr), comme le filebuf MSVC.
 static COUT_BUF: Raw<112> = Raw::new();
 static CERR_BUF: Raw<112> = Raw::new();
+/// `clog` (#1389) : comme cerr sur stderr, mais avec tampon (sans unitbuf).
+static CLOG: Raw<112> = Raw::new();
+static CLOG_BUF: Raw<112> = Raw::new();
 const CON_FILE: usize = SB_SIZE;
 /// `wcerr` (#2229) : basic_ostream<wchar_t> sans tampon sur stderr.
 static WCERR: Raw<112> = Raw::new();
@@ -2817,13 +2820,18 @@ unsafe extern "win64" fn con_w_xsputn(sb: P, s: *const u16, n: i64) -> i64 {
 fn init_std_streams() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| unsafe {
-        for (buf, file) in [(&COUT_BUF, 1usize), (&CERR_BUF, 2usize)] {
+        for (buf, file) in [
+            (&COUT_BUF, 1usize),
+            (&CERR_BUF, 2usize),
+            (&CLOG_BUF, 2usize),
+        ] {
             sb_ctor::<u8>(buf.ptr());
             wr(buf.ptr(), 0, tables().console.as_ptr());
             wr(buf.ptr(), CON_FILE, file);
         }
         os_ctor::<u8>(COUT.ptr(), COUT_BUF.ptr(), false, 1);
         os_ctor::<u8>(CERR.ptr(), CERR_BUF.ptr(), false, 1);
+        os_ctor::<u8>(CLOG.ptr(), CLOG_BUF.ptr(), false, 1);
         let b = vbase(CERR.ptr());
         wr(b, BIOS_TIE, COUT.ptr());
         ios_setf(b, UNITBUF);
@@ -3125,6 +3133,91 @@ fn tables() -> &'static Tables {
     })
 }
 
+// ---------- Membres de REDprelauncher (Cyberpunk 2077, #1389) ----------
+
+/// `ios_base::exceptions(iostate)` : nouveau masque, puis `clear` de l'état
+/// courant, qui lève `ios_base::failure` si un bit est déjà dans le masque.
+unsafe extern "win64" fn ios_set_exceptions(ios: P, mask: i32) {
+    wr(ios, IOS_EXCEPT, mask & STATMASK);
+    ios_base_clear(ios, rd::<i32>(ios, IOS_STATE));
+}
+unsafe extern "win64" fn ios_exceptions(ios: P) -> i32 {
+    rd(ios, IOS_EXCEPT)
+}
+unsafe extern "win64" fn ios_precision(ios: P) -> i64 {
+    rd(ios, IOS_PREC)
+}
+unsafe extern "win64" fn ios_set_precision(ios: P, n: i64) -> i64 {
+    let old: i64 = rd(ios, IOS_PREC);
+    wr(ios, IOS_PREC, n);
+    old
+}
+/// `basic_streambuf::in_avail` : caractères lisibles sans attendre, ou
+/// ce qu'en dit `showmanyc` quand la zone de lecture est vide.
+unsafe extern "win64" fn sb_in_avail<C: Ch>(sb: P) -> i64 {
+    let n = sb_gnavail::<C>(sb);
+    if n > 0 {
+        return n;
+    }
+    let f: unsafe extern "win64" fn(P) -> i64 = std::mem::transmute(slot(sb, 5));
+    f(sb)
+}
+unsafe extern "win64" fn sb_pubsync_export(sb: P) -> i32 {
+    sb_pubsync(sb)
+}
+/// `basic_istream::get(char&)` : un caractère, sans sauter les blancs.
+unsafe extern "win64" fn is_get_ref<C: Ch>(is: P, c: *mut C) -> P {
+    let b = vbase(is);
+    let mut state = GOODBIT;
+    wr(is, IS_CHCOUNT, 0i64);
+    if is_sentry::<C>(is, true) {
+        let meta = sb_sbumpc::<C>(rd(b, BIOS_STRBUF));
+        if C::is_eof(meta) {
+            state |= EOFBIT | FAILBIT;
+        } else {
+            *c = C::from_int(meta);
+            wr(is, IS_CHCOUNT, 1i64);
+        }
+    }
+    ios_setstate::<C>(b, state);
+    is_sentry_end(is);
+    is
+}
+/// `basic_istream::putback(c)` : `sputbackc`, puis badbit si le tampon
+/// refuse (zone de lecture au début, ou caractère différent, et
+/// `pbackfail` qui rend EOF).
+unsafe extern "win64" fn is_putback<C: Ch>(is: P, c: C) -> P {
+    let b = vbase(is);
+    let mut state = GOODBIT;
+    wr(is, IS_CHCOUNT, 0i64);
+    if is_sentry::<C>(is, true) {
+        let sb: P = rd(b, BIOS_STRBUF);
+        let g = sb_gptr::<C>(sb);
+        let ok = if !g.is_null() && sb_eback::<C>(sb) < g && *g.sub(1) == c {
+            sb_gndec::<C>(sb);
+            true
+        } else {
+            let pbackfail: unsafe extern "win64" fn(P, C::I) -> C::I =
+                std::mem::transmute(slot(sb, 4));
+            !C::is_eof(pbackfail(sb, c.to_int()))
+        };
+        if !ok {
+            state |= BADBIT;
+        }
+    }
+    ios_setstate::<C>(b, state);
+    is_sentry_end(is);
+    is
+}
+/// `_Locinfo::_W_Getdays` / `_W_Getmonths` : les noms de la CRT
+/// (« :Sun:Sunday:Mon:Monday… »), comme `_W_Getdays` d'ucrtbase.
+unsafe extern "win64" fn locinfo_w_getdays(_this: P) -> *const u16 {
+    super::crt_ucrt::w_get_days()
+}
+unsafe extern "win64" fn locinfo_w_getmonths(_this: P) -> *const u16 {
+    super::crt_ucrt::w_get_months()
+}
+
 // ---------- exports ----------
 
 pub fn exports() -> Exports {
@@ -3286,6 +3379,19 @@ pub fn exports() -> Exports {
         // Objets globaux et manipulateurs
         "?cout@std@@3V?$basic_ostream@DU?$char_traits@D@std@@@1@A" => data COUT,
         "?cerr@std@@3V?$basic_ostream@DU?$char_traits@D@std@@@1@A" => data CERR,
+        "?clog@std@@3V?$basic_ostream@DU?$char_traits@D@std@@@1@A" => data CLOG,
+        // REDprelauncher, Qt5Core, Qt5Network, Poco (Cyberpunk 2077, #1389).
+        "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV01@O@Z" => fn os_double::<u8>,
+        "?_W_Getdays@_Locinfo@std@@QEBAPEBGXZ" => fn locinfo_w_getdays,
+        "?_W_Getmonths@_Locinfo@std@@QEBAPEBGXZ" => fn locinfo_w_getmonths,
+        "?exceptions@ios_base@std@@QEAAXH@Z" => fn ios_set_exceptions,
+        "?exceptions@ios_base@std@@QEBAHXZ" => fn ios_exceptions,
+        "?get@?$basic_istream@DU?$char_traits@D@std@@@std@@QEAAAEAV12@AEAD@Z" => fn is_get_ref::<u8>,
+        "?in_avail@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QEAA_JXZ" => fn sb_in_avail::<u8>,
+        "?precision@ios_base@std@@QEAA_J_J@Z" => fn ios_set_precision,
+        "?precision@ios_base@std@@QEBA_JXZ" => fn ios_precision,
+        "?pubsync@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QEAAHXZ" => fn sb_pubsync_export,
+        "?putback@?$basic_istream@DU?$char_traits@D@std@@@std@@QEAAAEAV12@D@Z" => fn is_putback::<u8>,
         "?wcerr@std@@3V?$basic_ostream@_WU?$char_traits@_W@std@@@1@A" => data WCERR,
         "?setw@std@@YA?AU?$_Smanip@_J@1@_J@Z" => fn setw,
         "?setprecision@std@@YA?AU?$_Smanip@_J@1@_J@Z" => fn setprecision,

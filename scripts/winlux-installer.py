@@ -1395,7 +1395,7 @@ TRANSLATIONS = {
         "steps": ["Lingua", "Tastiera", "Licenza", "Rete", "Partizionamento",
                   "Importa Windows", "Crittografia", "Prestazioni", "Profilo d'uso", "Account locale", "Migrazione", "Riepilogo", "Installazione", "Completato"],
         "choose_language": "Scegli la tua lingua",
-        "language_subtitle": "Questa lingua verrà utilizzata durante l'installazione e come lingua predefinita del sistema.",
+        "language_subtitle": "Questa lingua verrà utilizzata durante l'installazione. Il desktop non è ancora tradotto in italiano: sarà in inglese.",
         "choose_keyboard": "Scegli il layout della tastiera",
         "keyboard_subtitle": "Seleziona il layout della tastiera che utilizzi.",
         "keyboard_test": "Prova la tua tastiera qui:",
@@ -1595,7 +1595,7 @@ TRANSLATIONS = {
         "steps": ["Idioma", "Teclado", "Licença", "Rede", "Particionamento",
                   "Importar Windows", "Criptografia", "Desempenho", "Perfil de uso", "Conta local", "Migração", "Resumo", "Instalação", "Concluído"],
         "choose_language": "Escolha seu idioma",
-        "language_subtitle": "Este idioma será usado durante a instalação e como idioma padrão do sistema.",
+        "language_subtitle": "Este idioma será usado durante a instalação. A área de trabalho ainda não foi traduzida para o português: ela ficará em inglês.",
         "choose_keyboard": "Escolha o layout do teclado",
         "keyboard_subtitle": "Selecione o layout de teclado que você usa.",
         "keyboard_test": "Teste seu teclado aqui:",
@@ -4022,8 +4022,9 @@ class InstallerApp(Gtk.Application):
             "password": "",
             "autologin": False,
             "admin_password": "",
-            # Envoi automatique des plantages (#438) : proposé coché.
-            "crash_reports": True,
+            # Envoi automatique des plantages (#438) : proposé décoché (#1317),
+            # rien ne part sans un choix explicite.
+            "crash_reports": False,
             "password_hash": "",
             "timezone": None,
             "packages": [],
@@ -4186,11 +4187,8 @@ class InstallerApp(Gtk.Application):
             self.osk_widget.set_size_request(-1, max(180, min(270, int(height * 0.32))))
             self.osk_widget.set_margin_top(8)
             self.osk_box.pack_start(self.osk_widget, False, False, 0)
-        # Barre de défilement toujours visible tant que le clavier est ouvert :
-        # une tablette n'a pas de molette pour faire défiler la page.
-        for scroll in self.pages.get_children():
-            if isinstance(scroll, Gtk.ScrolledWindow):
-                scroll.set_overlay_scrolling(not visible)
+        # La barre de défilement des pages reste visible, clavier ouvert ou non
+        # (make_pages_scrollable, #1314).
         if visible:
             # set_no_show_all : show_all() ne toucherait pas la boîte elle-même.
             self.osk_widget.show_all()
@@ -4241,6 +4239,10 @@ class InstallerApp(Gtk.Application):
                 scroll = Gtk.ScrolledWindow()
                 scroll.add(child)
             scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            # Barre de défilement classique, visible dès que la page dépasse
+            # (#1314) : sur un écran de 1280 × 800, une barre en surimpression
+            # n'apparaît qu'au survol et rien ne dit que la page continue.
+            scroll.set_overlay_scrolling(False)
             # Le champ qui reçoit le focus (clic, Tab du clavier tactile) défile
             # dans la partie visible, même quand le clavier tactile prend le bas.
             inner = scroll.get_child()
@@ -6103,7 +6105,7 @@ class InstallerApp(Gtk.Application):
         box.pack_start(autologin, False, False, 0)
         box.pack_start(self.admin_box, False, False, 0)
         crash_reports = Gtk.CheckButton(label=tr("crash_reports"))
-        crash_reports.set_active(bool(self.config.get("crash_reports", True)))
+        crash_reports.set_active(bool(self.config.get("crash_reports", False)))
         crash_reports.get_child().set_line_wrap(True)
         crash_reports.connect("toggled", lambda b: self.config.update({"crash_reports": b.get_active()}))
         box.pack_start(crash_reports, False, False, 0)
@@ -7278,7 +7280,7 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
             "username": self.config["username"],
             "fullname": self.config["fullname"],
             "autologin": self.config["autologin"],
-            "crash_reports": bool(self.config.get("crash_reports", True)),
+            "crash_reports": bool(self.config.get("crash_reports", False)),
             "timezone": self.config.get("timezone"),
             "packages": self.config.get("packages", []),
             "browser": self.config.get("browser"),

@@ -592,6 +592,32 @@ extern "win64" fn iswctype(c: u32, mask: u16) -> i32 {
     }
     (class_of(wide_char(c)) & mask) as i32
 }
+/// wctype : masque de classe d'un nom de propriété, à passer à iswctype
+/// (Learn, « wctype » : alnum, alpha, blank, cntrl, digit, graph, lower,
+/// print, punct, space, upper, xdigit ; 0 pour un autre nom). Comme dans
+/// ctype.h, _ALPHA réunit 0x100, _UPPER et _LOWER. Qalculate! et FFmpeg
+/// s'arrêtaient dessus (Forgejo #437).
+unsafe extern "win64" fn wctype(name: *const u8) -> u16 {
+    if name.is_null() {
+        return 0;
+    }
+    let alpha = ALPHA | UPPER | LOWER;
+    match std::ffi::CStr::from_ptr(name.cast()).to_bytes() {
+        b"alnum" => alpha | DIGIT,
+        b"alpha" => alpha,
+        b"blank" => BLANK,
+        b"cntrl" => CONTROL,
+        b"digit" => DIGIT,
+        b"graph" => PUNCT | alpha | DIGIT,
+        b"lower" => LOWER,
+        b"print" => BLANK | PUNCT | alpha | DIGIT,
+        b"punct" => PUNCT,
+        b"space" => SPACE,
+        b"upper" => UPPER,
+        b"xdigit" => HEX,
+        _ => 0,
+    }
+}
 extern "win64" fn iswctype_l(c: u32, mask: u16, _l: usize) -> i32 {
     iswctype(c, mask)
 }
@@ -1786,7 +1812,7 @@ pub fn exports() -> crate::dlls::Exports {
         "wcrtomb" => fn wcrtomb, "wcrtomb_s" => fn wcrtomb_s,
         "mbsrtowcs" => fn mbsrtowcs, "wcsrtombs" => fn wcsrtombs, "btowc" => fn btowc, "wctob" => fn wctob,
         "_ismbblead" => fn ismbblead,
-        "_isctype" => fn isctype, "_isctype_l" => fn isctype_l, "iswctype" => fn iswctype, "_iswctype_l" => fn iswctype_l,
+        "_isctype" => fn isctype, "_isctype_l" => fn isctype_l, "wctype" => fn wctype, "iswctype" => fn iswctype, "_iswctype_l" => fn iswctype_l,
         "is_wctype" => fn iswctype,
         "_iswalpha_l" => fn iswalpha_l, "_iswcntrl_l" => fn iswcntrl_l, "_iswdigit_l" => fn iswdigit_l,
         "_iswlower_l" => fn iswlower_l, "_iswprint_l" => fn iswprint_l, "_iswpunct_l" => fn iswpunct_l,
@@ -1851,6 +1877,20 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// #437 : wctype rend un masque que iswctype comprend.
+    #[test]
+    fn wctype_et_iswctype() {
+        unsafe {
+            let m = super::wctype(c"alpha".as_ptr().cast());
+            assert_ne!(super::iswctype('e' as u32, m), 0);
+            assert_eq!(super::iswctype('7' as u32, m), 0);
+            let d = super::wctype(c"xdigit".as_ptr().cast());
+            assert_ne!(super::iswctype('F' as u32, d), 0);
+            assert_eq!(super::iswctype('g' as u32, d), 0);
+            assert_eq!(super::wctype(c"inconnu".as_ptr().cast()), 0);
+        }
+        assert!(crate::dlls::lookup("ucrtbase", "wctype").is_some());
+    }
 
     /// git.exe (Git pour Windows) lit `_wpgmptr` par `__p__wpgmptr` : le
     /// chemin de l'exécutable, le même que GetModuleFileNameW(NULL).

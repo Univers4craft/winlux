@@ -24,6 +24,7 @@ use std::process::Command;
 pub mod batch;
 pub mod builtins;
 pub mod parse;
+pub mod powershell;
 pub mod prompt;
 pub mod tools;
 pub mod vars;
@@ -337,6 +338,9 @@ pub fn resolve(program: &str) -> Option<Launch> {
         "hostname" => Some("hostname.exe"),
         "whoami" => Some("whoami.exe"),
         "chcp" => Some("chcp.com"),
+        // Relais PowerShell de Winlux (#1040, #1519) : sous Windows, le
+        // dossier de powershell.exe est dans le PATH.
+        "powershell" | "pwsh" => Some("powershell.exe"),
         _ => None,
     };
     let found = find_with_pathext(name);
@@ -382,10 +386,12 @@ fn find_with_pathext(name: &str) -> Option<PathBuf> {
     if let Some(p) = crate::launch::find_program(name, None) {
         return Some(p);
     }
-    if Path::new(name).extension().is_some() {
+    // Une extension hors de %PATHEXT% fait partie du nom : `vc_redist.x86`
+    // est cherché en `vc_redist.x86.exe`, comme le fait cmd (#1567).
+    if has_pathext(name) {
         return None;
     }
-    for ext in [".com", ".bat", ".cmd"] {
+    for ext in [".com", ".exe", ".bat", ".cmd"] {
         let candidate = format!("{name}{ext}");
         let p = crate::paths::to_linux(&candidate);
         if (name.contains(['\\', '/', ':'])) && p.is_file() {
@@ -399,6 +405,14 @@ fn find_with_pathext(name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Le nom finit-il par une extension de %PATHEXT% (.com, .exe, .bat, .cmd) ?
+fn has_pathext(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|e| matches!(e.as_str(), "com" | "exe" | "bat" | "cmd"))
 }
 
 /// Interpréteur : l'état d'une session `cmd.exe`.
@@ -1555,7 +1569,13 @@ fn start_program(program: &str, args: &str, io: &Io) -> Running {
         }
         Launch::Builtin(name) => {
             let mut c = Command::new(runtime());
-            c.arg(name).args(&argv);
+            // powershell.exe : chemin absolu de son témoin, pour qu'un
+            // powershell.exe du dossier courant ne passe pas avant le relais.
+            match crate::paths::powershell_stub().filter(|_| *name == "powershell.exe") {
+                Some(stub) => c.arg(stub),
+                None => c.arg(name),
+            };
+            c.args(&argv);
             c.env(
                 "WINLUX_COMMAND_LINE",
                 format!("{name} {}", args.trim_start()),

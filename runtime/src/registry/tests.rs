@@ -1068,3 +1068,34 @@ fn vue_32_bits_explicite_en_ecriture() {
     })
     .unwrap();
 }
+
+/// #1096 : le runtime Visual C++ intégré est déclaré sous VC\Runtimes
+/// (x64 et vue 32 bits), dans un registre neuf comme dans un ancien ; une
+/// clé posée par un vrai redistribuable reste telle quelle.
+#[test]
+fn runtime_visual_cpp_declare() {
+    let x64 = "hklm\\Software\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64";
+    let x86 = "hklm\\Software\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86";
+    let (major, minor, ..) = crate::dlls::version::VC_RUNTIME_VERSION;
+    let d = defaults();
+    for k in [x64, x86] {
+        assert_eq!(d.get(k, "Installed").unwrap().bytes, 1u32.to_le_bytes());
+        assert_eq!(d.get(k, "Installed").unwrap().kind, REG_DWORD);
+        assert_eq!(
+            d.get(k, "Major").unwrap().bytes,
+            (major as u32).to_le_bytes()
+        );
+        assert_eq!(
+            d.get(k, "Minor").unwrap().bytes,
+            (minor as u32).to_le_bytes()
+        );
+        assert_eq!(d.get(k, "Version").unwrap().kind, REG_SZ);
+    }
+    let mut old = Data::empty();
+    old.set(x64, "Installed", REG_DWORD, 1u32.to_le_bytes().to_vec());
+    old.set(x64, "Minor", REG_DWORD, 52u32.to_le_bytes().to_vec());
+    add_later_defaults(&mut old);
+    assert_eq!(old.get(x64, "Minor").unwrap().bytes, 52u32.to_le_bytes());
+    assert!(old.get(x64, "Major").is_none());
+    assert!(old.get(x86, "Installed").is_some());
+}
