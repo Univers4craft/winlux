@@ -331,6 +331,13 @@ fn main() {
             dlls::kernel32::exit_with(1);
         }
     };
+    // Le contrôle parental reconnaît le programme au fichier chargé (#1387) :
+    // celui-ci (programme .NET, lancé depuis `source`) et celui que le
+    // chargeur projette (programme natif, rouvert par loader::load).
+    if !source.keep_open() {
+        eprintln!("winlux: {} ne peut pas rester ouvert", exe.display());
+        dlls::kernel32::exit_with(1);
+    }
     // Programme x86 : relancé tout de suite si la mémoire haute n'a pas
     // été réservée avant le premier malloc (#232). Avant la lecture du
     // registre : le processus relancé la refait, et la vue des polices
@@ -390,6 +397,7 @@ fn main() {
     // mémoire toute la vie du programme (300 Mo pour claude.exe, #997).
     drop(source);
     loader::take_inherited_base();
+    loader::keep_next_open();
     let image = match loader::load(&exe, true) {
         Ok(m) => m,
         Err(e) => {
