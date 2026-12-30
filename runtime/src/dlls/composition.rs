@@ -103,6 +103,9 @@ const IID_SURFACE_INTEROP: Guid = iid("fd04e6e3-fe0c-4c3c-ab19-a07601a576ee");
 const IID_PROPERTY_SET: Guid = iid("c9d6d202-5f67-4453-9117-9eadd430d3c2");
 /// ICompositor2, ILayerVisual, ICompositionBackdropBrush (#2710).
 const IID_COMPOSITOR2: Guid = iid("735081dc-5e24-45da-a38f-e32cc349a9a0");
+/// ICompositor5 (#533) : métadonnées publiques du SDK
+/// (Windows.Foundation.UniversalApiContract.winmd).
+const IID_COMPOSITOR5: Guid = iid("48ea31ad-7fcd-4076-a79c-90cc4b852c9b");
 const IID_LAYER_VISUAL: Guid = iid("af843985-0444-4887-8e83-b40b253f822c");
 const IID_BACKDROP_BRUSH: Guid = iid("c5acae58-3898-499e-8d7f-224e91286a5d");
 
@@ -241,6 +244,7 @@ impl Kind {
                 return vec![
                     (IID_COMPOSITOR, COMPOSITOR_VT.ptr()),
                     (IID_COMPOSITOR2, COMPOSITOR2_VT.ptr()),
+                    (IID_COMPOSITOR5, COMPOSITOR5_VT.ptr()),
                     (IID_DESKTOP_INTEROP, DESKTOP_INTEROP_VT.ptr()),
                     (IID_COMPOSITOR_INTEROP, COMPOSITOR_INTEROP_VT.ptr()),
                     (IID_CLOSABLE, CLOSABLE_VT.ptr()),
@@ -1333,6 +1337,75 @@ static COMPOSITOR2_VT: VTable<19> = VTable(table::<19>(
 ));
 
 static BACKDROP_BRUSH_VT: VTable<6> = VTable(INSPECTABLE);
+
+// ICompositor5 (#533) ----------------------------------------------------
+//
+// ImageGlass 10 le demande au compositeur et s'arrêtait (RaiseFailFastException)
+// sur le refus. Le commentaire et la vitesse de lecture des animations sont
+// gardés ; les formes vectorielles et les animations à rebond ne sont pas
+// encore faites et le disent au journal.
+
+unsafe extern "win64" fn compositor5_get_comment(_: *mut Slot, out: *mut usize) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // HSTRING nul : chaîne vide.
+    *out = 0;
+    S_OK
+}
+
+unsafe extern "win64" fn compositor5_put_comment(_: *mut Slot, _comment: usize) -> i32 {
+    S_OK
+}
+
+unsafe extern "win64" fn compositor5_get_rate(_: *mut Slot, out: *mut f32) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 1.0;
+    S_OK
+}
+
+unsafe extern "win64" fn compositor5_put_rate(_: *mut Slot, _rate: f32) -> i32 {
+    S_OK
+}
+
+/// RequestCommitAsync : le rendu est synchrone, l'arbre est composé tout de
+/// suite et l'opération rendue est déjà terminée.
+unsafe extern "win64" fn compositor5_request_commit(this: *mut Slot, out: *mut *mut c_void) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    commit(owner(this));
+    put_obj(out, new_obj(Kind::Async, std::ptr::null_mut(), Data::None))
+}
+
+/// Ordre des métadonnées publiques (MethodDef de `ICompositor5`).
+static COMPOSITOR5_VT: VTable<26> = VTable(table::<26>(
+    &INSPECTABLE,
+    &[
+        compositor5_get_comment as *const (),
+        compositor5_put_comment as *const (),
+        compositor5_get_rate as *const (),
+        compositor5_put_rate as *const (),
+        unsupported!("ICompositor5::CreateBounceScalarAnimation"),
+        unsupported!("ICompositor5::CreateBounceVector2Animation"),
+        unsupported!("ICompositor5::CreateBounceVector3Animation"),
+        unsupported!("ICompositor5::CreateContainerShape"),
+        unsupported!("ICompositor5::CreateEllipseGeometry"),
+        unsupported!("ICompositor5::CreateLineGeometry"),
+        unsupported!("ICompositor5::CreatePathGeometry"),
+        unsupported!("ICompositor5::CreatePathGeometryWithPath"),
+        unsupported!("ICompositor5::CreatePathKeyFrameAnimation"),
+        unsupported!("ICompositor5::CreateRectangleGeometry"),
+        unsupported!("ICompositor5::CreateRoundedRectangleGeometry"),
+        unsupported!("ICompositor5::CreateShapeVisual"),
+        unsupported!("ICompositor5::CreateSpriteShape"),
+        unsupported!("ICompositor5::CreateSpriteShapeWithGeometry"),
+        unsupported!("ICompositor5::CreateViewBox"),
+        compositor5_request_commit as *const (),
+    ],
+));
 
 // ILayerVisual (#2710) ----------------------------------------------------
 
@@ -3134,6 +3207,33 @@ mod tests {
 
     /// Teams (#2224) : un ContainerVisual répond à IVisual2, mémorise
     /// RelativeOffsetAdjustment, RelativeSizeAdjustment et ParentForTransform.
+    /// #533 : le compositeur sert ICompositor5 (commentaire, vitesse des
+    /// animations, RequestCommitAsync déjà terminée).
+    #[test]
+    fn compositeur_sert_icompositor5_533() {
+        unsafe {
+            let comp = default_iface(new_compositor());
+            let c5 = call_qi(comp, &IID_COMPOSITOR5);
+            assert!(!c5.is_null());
+            assert_eq!(ours(c5), ours(comp));
+            let get_rate: unsafe extern "win64" fn(*mut c_void, *mut f32) -> i32 = vcall(c5, 8);
+            let mut rate = 0.0f32;
+            assert_eq!(get_rate(c5, &mut rate), S_OK);
+            assert_eq!(rate, 1.0);
+            let get_comment: unsafe extern "win64" fn(*mut c_void, *mut usize) -> i32 =
+                vcall(c5, 6);
+            let mut h = 1usize;
+            assert_eq!(get_comment(c5, &mut h), S_OK);
+            assert_eq!(h, 0);
+            let commit: unsafe extern "win64" fn(*mut c_void, *mut *mut c_void) -> i32 =
+                vcall(c5, 25);
+            let mut op = std::ptr::null_mut();
+            assert_eq!(commit(c5, &mut op), S_OK);
+            assert!(!op.is_null());
+            assert!(!call_qi(op, &IID_ASYNC_ACTION).is_null());
+        }
+    }
+
     /// #2710 : le compositeur sert ICompositor2 ; LayerVisual et
     /// CompositionBackdropBrush sont servis (les autres classes : #2715).
     #[test]
