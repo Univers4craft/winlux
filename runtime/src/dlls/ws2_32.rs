@@ -4281,9 +4281,17 @@ mod tests {
 
             // Connexion refusée : FD_CONNECT avec WSAECONNREFUSED à
             // l'indice FD_CONNECT_BIT (4).
-            let mut libre = addr;
+            // Port lié sans écoute, gardé pendant l'essai : le port de `srv`
+            // libéré pouvait être repris par un autre test lancé en même
+            // temps, et la connexion réussissait (#1508).
             closesocket(srv);
-            libre.sin_port = addr.sin_port;
+            let garde = socket(libc::AF_INET, libc::SOCK_STREAM, 0);
+            let mut libre: libc::sockaddr_in = std::mem::zeroed();
+            libre.sin_family = libc::AF_INET as u16;
+            libre.sin_addr.s_addr = u32::from_ne_bytes([127, 0, 0, 1]);
+            assert_eq!(bind(garde, &libre as *const _ as *const u8, 16), 0);
+            let mut len: i32 = 16;
+            get_socket_name(garde, &mut libre as *mut _ as *mut u8, &mut len);
             let c2 = socket(libc::AF_INET, libc::SOCK_STREAM, 0);
             assert_eq!(wsa_event_select(c2, ev_cli, TOUS), 0);
             let rc = connect(c2, &libre as *const _ as *const u8, 16);
@@ -4297,6 +4305,7 @@ mod tests {
                 assert_eq!(ne.network_events & FD_ACCEPT, 0);
             }
             closesocket(c2);
+            closesocket(garde);
             kernel32::close_handle(ev_srv);
             kernel32::close_handle(ev_cli);
         }

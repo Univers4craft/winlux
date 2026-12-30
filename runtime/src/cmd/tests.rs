@@ -120,6 +120,12 @@ fn outils_integres() {
     let _serie = crate::cmd::tests::serie();
     assert_eq!(resolve("cmd"), Some(Launch::Builtin("cmd.exe")));
     assert_eq!(resolve("REG.EXE"), Some(Launch::Builtin("reg.exe")));
+    // #1519 : `powershell` tapé dans l'invite trouve le relais.
+    assert_eq!(
+        resolve("powershell"),
+        Some(Launch::Builtin("powershell.exe"))
+    );
+    assert_eq!(resolve("PWSH.EXE"), Some(Launch::Builtin("powershell.exe")));
     assert_eq!(
         resolve("C:\\Windows\\System32\\msiexec.exe"),
         Some(Launch::Builtin("msiexec.exe"))

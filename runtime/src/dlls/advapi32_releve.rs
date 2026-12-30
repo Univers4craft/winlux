@@ -1312,6 +1312,129 @@ unsafe extern "win64" fn saferi_is_executable_file_type(path: *const u16, _shell
     i32::from(is_executable_type(&wstr(path)))
 }
 
+// ---------- Stratégies de restriction logicielle (Safer*) ----------
+//
+// Learn, « SaferIdentifyLevel », « SaferCreateLevel », « SaferCloseLevel »,
+// « SaferComputeTokenFromLevel », « SaferGetLevelInformation » (winsafer.h).
+// Winlux n'a pas de stratégie de restriction : tout programme est au niveau
+// « Fully Trusted ». PowerShell 7 évalue cette stratégie au démarrage et
+// s'arrêtait sur SaferIdentifyLevel absente (Forgejo #423).
+
+const SAFER_LEVELID_FULLYTRUSTED: u32 = 0x40000;
+const SAFER_LEVELID_DISALLOWED: u32 = 0;
+const SAFER_TOKEN_NULL_IF_EQUAL: u32 = 1;
+const SAFER_OBJECT_LEVEL_ID: u32 = 1;
+const SAFER_OBJECT_SCOPE_ID: u32 = 2;
+
+/// Poignée de niveau : (portée, niveau), gardée vivante jusqu'à SaferCloseLevel.
+fn safer_levels() -> &'static Mutex<HashSet<usize>> {
+    static L: std::sync::OnceLock<Mutex<HashSet<usize>>> = std::sync::OnceLock::new();
+    L.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn safer_new_level(scope: u32, level: u32) -> usize {
+    let h = Box::into_raw(Box::new((scope, level))) as usize;
+    safer_levels().lock().unwrap().insert(h);
+    h
+}
+
+fn safer_level(h: usize) -> Option<(u32, u32)> {
+    safer_levels()
+        .lock()
+        .unwrap()
+        .contains(&h)
+        .then(|| unsafe { *(h as *const (u32, u32)) })
+}
+
+unsafe extern "win64" fn safer_identify_level(
+    _count: u32,
+    _props: *const u8,
+    out: *mut usize,
+    _reserved: usize,
+) -> i32 {
+    if out.is_null() {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    // Portée SAFER_SCOPEID_MACHINE (1).
+    *out = safer_new_level(1, SAFER_LEVELID_FULLYTRUSTED);
+    1
+}
+
+unsafe extern "win64" fn safer_create_level(
+    scope: u32,
+    level: u32,
+    _flags: u32,
+    out: *mut usize,
+    _reserved: usize,
+) -> i32 {
+    if out.is_null() {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    *out = safer_new_level(scope, level);
+    1
+}
+
+unsafe extern "win64" fn safer_close_level(h: usize) -> i32 {
+    if !safer_levels().lock().unwrap().remove(&h) {
+        return fail(ERROR_INVALID_HANDLE);
+    }
+    drop(Box::from_raw(h as *mut (u32, u32)));
+    1
+}
+
+unsafe extern "win64" fn safer_get_level_information(
+    h: usize,
+    class: u32,
+    buf: *mut u8,
+    size: u32,
+    out_size: *mut u32,
+) -> i32 {
+    let Some((scope, level)) = safer_level(h) else {
+        return fail(ERROR_INVALID_HANDLE);
+    };
+    let value = match class {
+        SAFER_OBJECT_LEVEL_ID => level,
+        SAFER_OBJECT_SCOPE_ID => scope,
+        _ => return fail(ERROR_INVALID_PARAMETER),
+    };
+    if !out_size.is_null() {
+        *out_size = 4;
+    }
+    if buf.is_null() || size < 4 {
+        return fail(ERROR_INSUFFICIENT_BUFFER);
+    }
+    (buf as *mut u32).write_unaligned(value);
+    1
+}
+
+/// Le jeton calculé pour « Fully Trusted » est celui de l'appelant : NULL
+/// avec SAFER_TOKEN_NULL_IF_EQUAL, sinon le jeton du processus. Le niveau
+/// « Disallowed » refuse, comme la stratégie qui l'a choisi.
+unsafe extern "win64" fn safer_compute_token_from_level(
+    h: usize,
+    _in_token: usize,
+    out: *mut usize,
+    flags: u32,
+    _reserved: usize,
+) -> i32 {
+    let Some((_, level)) = safer_level(h) else {
+        return fail(ERROR_INVALID_HANDLE);
+    };
+    if out.is_null() {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    if level == SAFER_LEVELID_DISALLOWED {
+        // ERROR_ACCESS_DISABLED_BY_POLICY.
+        return fail(1260);
+    }
+    if flags & SAFER_TOKEN_NULL_IF_EQUAL != 0 {
+        *out = 0;
+        return 1;
+    }
+    // TOKEN_ALL_ACCESS sur le processus courant (-1).
+    crate::dlls::security::OpenProcessToken(usize::MAX, 0xF01FF, out)
+}
+
 pub fn exports() -> Exports {
     crate::exports! {
         "LsaNtStatusToWinError" => fn lsa_nt_status_to_win_error,
@@ -1401,6 +1524,11 @@ pub fn exports() -> Exports {
         "RegGetKeySecurity" => fn reg_get_key_security,
         "RegOverridePredefKey" => fn reg_override_predef_key,
         "SaferiIsExecutableFileType" => fn saferi_is_executable_file_type,
+        "SaferIdentifyLevel" => fn safer_identify_level,
+        "SaferCreateLevel" => fn safer_create_level,
+        "SaferCloseLevel" => fn safer_close_level,
+        "SaferGetLevelInformation" => fn safer_get_level_information,
+        "SaferComputeTokenFromLevel" => fn safer_compute_token_from_level,
     }
 }
 
@@ -1424,6 +1552,51 @@ pub fn secur32_exports() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #423 : PowerShell 7 identifie le niveau Safer, calcule le jeton avec
+    /// SAFER_TOKEN_NULL_IF_EQUAL puis ferme le niveau.
+    #[test]
+    fn safer_niveau_entierement_approuve() {
+        unsafe {
+            let mut h = 0usize;
+            assert_eq!(safer_identify_level(0, std::ptr::null(), &mut h, 0), 1);
+            let mut level = 0u32;
+            let mut n = 0u32;
+            assert_eq!(
+                safer_get_level_information(
+                    h,
+                    SAFER_OBJECT_LEVEL_ID,
+                    (&mut level as *mut u32).cast(),
+                    4,
+                    &mut n
+                ),
+                1
+            );
+            assert_eq!((level, n), (SAFER_LEVELID_FULLYTRUSTED, 4));
+            let mut tok = 1usize;
+            assert_eq!(
+                safer_compute_token_from_level(h, 0, &mut tok, SAFER_TOKEN_NULL_IF_EQUAL, 0),
+                1
+            );
+            assert_eq!(tok, 0);
+            assert_eq!(safer_close_level(h), 1);
+            assert_eq!(safer_close_level(h), 0);
+            let mut d = 0usize;
+            assert_eq!(
+                safer_create_level(2, SAFER_LEVELID_DISALLOWED, 0, &mut d, 0),
+                1
+            );
+            assert_eq!(safer_compute_token_from_level(d, 0, &mut tok, 0, 0), 0);
+            safer_close_level(d);
+        }
+        for n in [
+            "SaferIdentifyLevel",
+            "SaferComputeTokenFromLevel",
+            "SaferCloseLevel",
+        ] {
+            assert!(lookup("advapi32", n).is_some(), "advapi32!{n}");
+        }
+    }
 
     /// Variantes ANSI des fournisseurs (contrat security-cryptoapi,
     /// Refs #2902) : mêmes noms que les W, tailles en octets.

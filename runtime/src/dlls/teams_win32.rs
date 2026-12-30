@@ -907,7 +907,7 @@ pub fn terminate_handler() -> Option<unsafe extern "win64" fn()> {
 
 /// set_terminate : installe la fonction appelée par terminate() et rend
 /// la précédente.
-extern "win64" fn set_terminate(handler: usize) -> usize {
+pub(crate) extern "win64" fn set_terminate(handler: usize) -> usize {
     TERMINATE_HANDLER.swap(handler, Ordering::SeqCst)
 }
 

@@ -1660,6 +1660,9 @@ fn lang_index(code: &[u8]) -> Option<u8> {
         Some(b"en") | Some(b"EN") => Some(1),
         Some(b"es") | Some(b"ES") => Some(2),
         Some(b"de") | Some(b"DE") => Some(3),
+        // Langue choisie sans traduction du bureau (it, pt…) : anglais
+        // plutôt que français (#1311). « po » vient de POSIX, pas d'une langue.
+        Some(&[a, b]) if a.is_ascii_lowercase() && b.is_ascii_lowercase() && [a, b] != *b"po" => Some(1),
         _ => None,
     }
 }

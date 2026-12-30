@@ -40,6 +40,9 @@ PACKAGES = ["openbox", "xscreensaver", "xscreensaver-gl", "wmctrl", "xdotool",
             "upower",
             # Luminosité des écrans de bureau par leur câble (DDC/CI, winlux-brightness).
             "ddcutil", "flatpak", "gvfs", "gvfs-backends",
+            # Téléphones et appareils photo en USB (MTP, PTP, Forgejo #1309) :
+            # gvfsd-fuse donne un dossier à l'appareil, qui reçoit une lettre.
+            "gvfs-fuse",
             # « Disques » (gnome-disk-utility) n'est plus préinstallé (#1430) : la
             # Boutique le propose toujours.
             "udisks2",

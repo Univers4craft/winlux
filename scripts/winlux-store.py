@@ -91,7 +91,7 @@ def interface_lang():
         except OSError:
             pass
     code = (code or os.environ.get("LANG", "fr"))[:2].lower()
-    return code if code in ("fr", "en", "es", "de") else "fr"
+    return code if code in ("fr", "en", "es", "de") else ("en" if code.isalpha() and code not in ("c", "po") else "fr")
 
 
 LANG = interface_lang()
@@ -144,6 +144,7 @@ T = {
            "ed_cancelled": "Installation annulée : rien n'a été téléchargé.",
            "ed_mismatch": "Le fichier reçu n'est pas la version annoncée : installation refusée.",
            "licence_refused": "Contrat de licence non accepté : rien n'a été installé.",
+           "nothing_installed": "L'installateur s'est fermé sans rien installer.",
            "licence_waiting": "Lisez le contrat de licence de {name} pour continuer...",
            "system_part": "{name} fait partie de Winlux : le système en a besoin ({blocker}), il ne peut pas être désinstallé. Rien n'a été modifié."},
     "en": {"busy": "An installation is already running.", "preparing": "Preparing...",
@@ -192,6 +193,7 @@ T = {
            "ed_cancelled": "Installation cancelled: nothing was downloaded.",
            "ed_mismatch": "The file received is not the announced version: installation refused.",
            "licence_refused": "License agreement not accepted: nothing was installed.",
+           "nothing_installed": "The installer closed without installing anything.",
            "licence_waiting": "Read the {name} license agreement to continue...",
            "system_part": "{name} is part of Winlux: the system needs it ({blocker}), so it cannot be uninstalled. Nothing was changed."},
     "es": {"busy": "Ya hay una instalación en curso.", "preparing": "Preparando...",
@@ -240,6 +242,7 @@ T = {
            "ed_cancelled": "Instalación cancelada: no se ha descargado nada.",
            "ed_mismatch": "El archivo recibido no es la versión anunciada: instalación rechazada.",
            "licence_refused": "Contrato de licencia no aceptado: no se ha instalado nada.",
+           "nothing_installed": "El instalador se cerró sin instalar nada.",
            "licence_waiting": "Lea el contrato de licencia de {name} para continuar...",
            "system_part": "{name} forma parte de Winlux: el sistema lo necesita ({blocker}), no se puede desinstalar. No se ha modificado nada."},
     "de": {"busy": "Es läuft bereits eine Installation.", "preparing": "Vorbereitung...",
@@ -289,6 +292,7 @@ T = {
            "ed_cancelled": "Installation abgebrochen: Es wurde nichts heruntergeladen.",
            "ed_mismatch": "Die empfangene Datei ist nicht die angekündigte Version: Installation abgelehnt.",
            "licence_refused": "Lizenzvertrag nicht akzeptiert: Es wurde nichts installiert.",
+           "nothing_installed": "Das Installationsprogramm wurde beendet, ohne etwas zu installieren.",
            "licence_waiting": "Lesen Sie den Lizenzvertrag von {name}, um fortzufahren...",
            "system_part": "{name} ist Teil von Winlux: Das System benötigt es ({blocker}), daher kann es nicht deinstalliert werden. Es wurde nichts geändert."},
 }
@@ -2239,7 +2243,22 @@ class Windows(Source):
         if kind in ("zip", "portable"):
             code = install_portable(app, path, kind, entry, progress)
         else:
-            code = install_windows_file(path, progress, [str(x) for x in inst.get("args", [])], entry)
+            before = install_traces()
+            args = [str(x) for x in inst.get("args", [])]
+            code = install_windows_file(path, progress, args, entry)
+            # Seulement un installateur à interface : c'est l'utilisateur qui
+            # l'a fermé ; une installation silencieuse (/S…) n'a rien à annuler.
+            if code == 0 and path.suffix.lower() != ".msi" and not silent_flag(args):
+                # Code 0 ne suffit pas : SumatraPDF fermé par la croix rend 0
+                # sans rien installer (#152). Il faut une clé Uninstall ou un
+                # raccourci nouveaux, ou le programme inscrit sous son nom.
+                keys, links = install_traces()
+                found = next((p for p in registered_programs() if program_matches(app.name, p[1])), None)
+                if found:
+                    entry["registered"] = found[0]
+                elif not app.version and not (keys - before[0]) and not (links - before[1]):
+                    progress(0, tr("nothing_installed"))
+                    return NOTHING_INSTALLED
         if code == 0:
             state = load_json(STATE, {})
             state.setdefault("windows", {})[ref] = entry
@@ -2249,15 +2268,31 @@ class Windows(Source):
     def remove(self, ref, progress):
         state = load_json(STATE, {})
         entry = state.get("windows", {}).get(ref)
-        if entry is None:
-            # Installé hors de la Boutique (#2890) : son propre désinstalleur,
-            # par le runtime, comme dans « Applications installées ».
+        uninstaller = (entry or {}).get("uninstaller")
+        if entry is None or not (entry.get("msi") or entry.get("files")
+                                 or (uninstaller and Path(uninstaller).is_file())):
+            # Installé hors de la Boutique (#2890), ou par un installateur
+            # .exe dont la Boutique n'a noté aucun désinstalleur (#153) : son
+            # propre désinstalleur inscrit au registre, par le runtime, comme
+            # dans « Applications installées ». Avant, l'entrée était oubliée
+            # sans rien lancer, et « désinstallé » s'affichait.
             app = next((a for a in self.apps() if a.ref == ref), None)
-            if app is None or not getattr(app, "registered", ""):
-                return 2
-            code = run(["winlux", "--setup", "--remove", app.registered], 1800)[0]
-            if code == 0 and have("winlux-applications"):
-                run(["winlux-applications", "refresh"], 120)
+            key = getattr(app, "registered", "") if app is not None else ""
+            key = key or (entry or {}).get("registered", "")
+            if not key:
+                if entry is None:
+                    return 2
+                state["windows"].pop(ref, None)
+                save_state(state)
+                return 0
+            code = run(["winlux", "--setup", "--remove", key], 1800)[0]
+            if code == 0:
+                if entry is not None:
+                    state = load_json(STATE, {})
+                    state.get("windows", {}).pop(ref, None)
+                    save_state(state)
+                if have("winlux-applications"):
+                    run(["winlux-applications", "refresh"], 120)
             return code
         if entry.get("msi"):
             code = run(["winlux", "--msiexec", "/x", entry["msi"], "/qn"], 1800)[0]
@@ -2390,6 +2425,23 @@ def install_portable(app, path, kind, entry, progress):
 # Installation refusée par l'utilisateur (ERROR_INSTALL_USEREXIT), et ce
 # même code vu à travers un code de sortie sur 8 bits.
 LICENCE_REFUSED = 1602
+# Installateur fermé sans rien installer (#152) : code 0, mais ni clé
+# Uninstall ni raccourci nouveaux.
+NOTHING_INSTALLED = 12
+
+
+def install_traces():
+    """Ce qu'une installation laisse : clés Uninstall du registre et
+    raccourcis .lnk du menu Démarrer et du Bureau (compte et commun)."""
+    keys = {program[0] for program in registered_programs()}
+    links = set()
+    for folder in (START_MENU, DRIVE_C / "ProgramData/Microsoft/Windows/Start Menu/Programs",
+                   DRIVE_C / "Desktop", DRIVE_C / "Bureau"):
+        try:
+            links |= {str(path) for path in folder.rglob("*.lnk")}
+        except OSError:
+            pass
+    return keys, links
 
 
 def silent_flag(args):
@@ -2654,7 +2706,7 @@ class Progress:
 SYSTEM_PART = 11
 
 MESSAGES = {126: "admin", 7: "offline", 8: "win32", 5: "sha", 9: "ed_cancelled", 10: "ed_mismatch",
-            LICENCE_REFUSED: "licence_refused",
+            LICENCE_REFUSED: "licence_refused", NOTHING_INSTALLED: "nothing_installed",
             1223 % 256: "denied"}
 
 def apt_candidate(name):
