@@ -1862,11 +1862,14 @@ fn fill_thunks(m: &Module, dll: &str, lookup_rva: usize, iat_rva: usize) -> Resu
         if dst.checked_add(width).is_none_or(|x| x > m.size) {
             return Err("IAT hors de l'image".into());
         }
+        // Rien n'oblige l'IAT d'un PE 64 bits à être alignée sur 8 : celle
+        // de Rufus 4.16 est à une adresse multiple de 4 seulement. Une
+        // écriture alignée y est un comportement indéfini.
         unsafe {
             if m.pe.x86 {
                 ((m.base + dst) as *mut u32).write_unaligned(addr as u32);
             } else {
-                *((m.base + dst) as *mut usize) = addr;
+                ((m.base + dst) as *mut usize).write_unaligned(addr);
             }
         }
         i += 1;
