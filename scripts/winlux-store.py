@@ -2244,8 +2244,11 @@ class Windows(Source):
             code = install_portable(app, path, kind, entry, progress)
         else:
             before = install_traces()
-            code = install_windows_file(path, progress, [str(x) for x in inst.get("args", [])], entry)
-            if code == 0:
+            args = [str(x) for x in inst.get("args", [])]
+            code = install_windows_file(path, progress, args, entry)
+            # Seulement un installateur à interface : c'est l'utilisateur qui
+            # l'a fermé ; une installation silencieuse (/S…) n'a rien à annuler.
+            if code == 0 and path.suffix.lower() != ".msi" and not silent_flag(args):
                 # Code 0 ne suffit pas : SumatraPDF fermé par la croix rend 0
                 # sans rien installer (#152). Il faut une clé Uninstall ou un
                 # raccourci nouveaux, ou le programme inscrit sous son nom.
