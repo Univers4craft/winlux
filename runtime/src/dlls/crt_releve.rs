@@ -1613,6 +1613,23 @@ unsafe extern "win64" fn std_type_info_hash(data: *const u8) -> usize {
 
 static PURECALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// `_set_error_mode` (xemu, #444) : où la CRT écrit ses messages d'erreur
+/// (assertions, abort). 0 `_OUT_TO_DEFAULT`, 1 `_OUT_TO_STDERR`, 2
+/// `_OUT_TO_MSGBOX` : la valeur est retenue et l'ancienne rendue ; 3
+/// `_REPORT_ERRMODE` la lit sans rien changer ; autre chose : -1 et EINVAL.
+/// Winlux écrit toujours ces messages sur stderr ; seul le réglage est gardé.
+unsafe extern "win64" fn set_error_mode(mode: i32) -> i32 {
+    static MODE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    match mode {
+        0..=2 => MODE.swap(mode, std::sync::atomic::Ordering::SeqCst),
+        3 => MODE.load(std::sync::atomic::Ordering::SeqCst),
+        _ => {
+            *errno() = EINVAL;
+            -1
+        }
+    }
+}
+
 extern "win64" fn set_purecall_handler(h: usize) -> usize {
     PURECALL.swap(h, std::sync::atomic::Ordering::SeqCst)
 }
@@ -2042,7 +2059,7 @@ pub fn exports() -> crate::dlls::Exports {
         // C++ et exceptions.
         "__processing_throw" => fn processing_throw,
         "__std_type_info_name" => fn std_type_info_name, "__std_type_info_hash" => fn std_type_info_hash,
-        "_set_purecall_handler" => fn set_purecall_handler,
+        "_set_purecall_handler" => fn set_purecall_handler, "_set_error_mode" => fn set_error_mode,
         "_SetWinRTOutOfMemoryExceptionCallback" => fn set_winrt_oom_callback,
         "__GetPlatformExceptionInfo" => fn get_platform_exception_info,
         "__vcrt_InitializeCriticalSectionEx" => fn vcrt_init_cs_ex,
@@ -2107,6 +2124,24 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #444 : `_set_error_mode` (xemu) garde le mode, rend l'ancien, le lit
+    /// avec `_REPORT_ERRMODE` et refuse une valeur inconnue.
+    #[test]
+    fn set_error_mode_444() {
+        assert!(super::super::lookup("msvcrt", "_set_error_mode").is_some());
+        assert!(super::super::lookup("ucrtbase", "_set_error_mode").is_some());
+        unsafe {
+            let before = set_error_mode(3);
+            assert!((0..=2).contains(&before));
+            assert_eq!(set_error_mode(1), before);
+            assert_eq!(set_error_mode(3), 1);
+            assert_eq!(set_error_mode(7), -1);
+            assert_eq!(*errno(), EINVAL);
+            assert_eq!(set_error_mode(3), 1, "valeur refusée : mode inchangé");
+            assert_eq!(set_error_mode(before), 1);
+        }
+    }
 
     /// operator new/delete et leurs versions tableau, noms x64 et x86 :
     /// tous servis par msvcrt (action SxsInstallCA du vcredist 2005).
