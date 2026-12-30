@@ -298,6 +298,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] msvcrt/ucrtbase: _wtempnam (wide _tempnam, yt-dlp 2026.12.12); _tempnam and _wtempnam share one temporary-name helper (#443).
 - [x] cmd.exe dir (and the batch %~t time): files dated before 1970 show their real date instead of 1970, from the signed mtime (#719).
 - [x] NSIS : l'assistant montre le Name du script, plus le DisplayName de la clé Uninstall (Forgejo #1210, Naev « (remove only) ») ; la liste des applications garde le DisplayName ; test nom_du_script_dans_l_assistant_1210.
+- [x] Installer, Import from Windows: "Select all" / "Select none" only show above items that can be ticked; hidden while scanning, without Windows, and when the profile found has nothing to import (#1320).
 - [x] test-campaign.py: when the parental-control check fails, its message carries the end of test-parental.py's output, to find the cause of the intermittent failure (#1589, diagnosis only).
 - [x] Setup (NSIS, Inno, 7-Zip, Squirrel): the installer file is mapped read-only instead of read whole into memory; a 723 MB NSIS installer no longer takes 723 MB of anonymous memory (#1126).
 - [x] Idle tests (#3170): the winlux-kuser thread, which keeps the KUSER_SHARED_DATA clocks current 64 times a second like the default Windows clock, is counted on its own (at most 70 a second) instead of in the idle budget; cost accepted (#918).
