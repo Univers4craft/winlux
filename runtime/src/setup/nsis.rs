@@ -1940,7 +1940,7 @@ fn execute(
     path: &Path,
     opts: &Options,
     inst: Option<&mut Installer>,
-) -> Result<(String, String, String, String, Vec<String>, Vec<String>), String> {
+) -> Result<Executed, String> {
     let (script, mut data_src, fh) = load(data)?;
     if let Data::Solid { wanted, .. } = &mut data_src {
         *wanted = extract_reads(&script);
@@ -2072,16 +2072,12 @@ fn execute(
         }
         String::new()
     };
-    let mut name = get(&vm, "DisplayName");
-    if name.is_empty() {
-        name = vm.string(-3); // LANG_NAME : « Name » du script
-    }
-    if name.is_empty() {
-        name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-    }
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    // LANG_NAME : « Name » du script, pour l'assistant (#1210).
+    let (name, display) = product_names(&vm.string(-3), &get(&vm, "DisplayName"), &stem);
     let version = get(&vm, "DisplayVersion");
     let publisher = get(&vm, "Publisher");
     let skipped = std::mem::take(&mut vm.skipped);
@@ -2089,17 +2085,58 @@ fn execute(
     if let Some(d) = plugins_dir {
         let _ = std::fs::remove_dir_all(d);
     }
-    Ok((name, version, publisher, instdir, ids, skipped))
+    Ok(Executed {
+        name,
+        display,
+        version,
+        publisher,
+        instdir,
+        ids,
+        skipped,
+    })
+}
+
+/// Ce qu'une exécution du script a appris du programme.
+struct Executed {
+    /// Nom montré par l'assistant : « Name » du script.
+    name: String,
+    /// Nom de la liste des applications : DisplayName de la clé Uninstall.
+    display: String,
+    version: String,
+    publisher: String,
+    instdir: String,
+    ids: Vec<String>,
+    skipped: Vec<String>,
+}
+
+/// (nom de l'assistant, nom de la liste des applications). L'assistant
+/// montre le « Name » du script, comme Windows : un DisplayName comme
+/// « Naev (remove only) » ne vaut que pour la liste des applications
+/// (#1210). Chacun prend l'autre à défaut, puis le nom du fichier.
+fn product_names(script_name: &str, display_name: &str, stem: &str) -> (String, String) {
+    let script_name = script_name.trim();
+    let display_name = display_name.trim();
+    let pick = |first: &str, second: &str| {
+        [first, second, stem]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or_default()
+            .to_string()
+    };
+    (
+        pick(script_name, display_name),
+        pick(display_name, script_name),
+    )
 }
 
 pub fn info(data: &[u8], path: &Path) -> Result<Info, String> {
-    let (name, version, publisher, dir, _, _) = execute(data, path, &Options::default(), None)?;
+    let run = execute(data, path, &Options::default(), None)?;
     Ok(Info {
         kind: Kind::Nsis,
-        name,
-        version,
-        publisher,
-        default_dir: dir,
+        name: run.name,
+        version: run.version,
+        publisher: run.publisher,
+        default_dir: run.instdir,
     })
 }
 
@@ -2109,13 +2146,21 @@ pub fn install(
     opts: &Options,
     inst: &mut Installer,
 ) -> Result<(), String> {
-    let (name, version, publisher, dir, ids, skipped) = execute(data, path, opts, Some(inst))?;
+    let Executed {
+        name,
+        display,
+        version,
+        publisher,
+        instdir: dir,
+        ids,
+        skipped,
+    } = execute(data, path, opts, Some(inst))?;
     for s in &skipped {
         inst.log.log(s);
     }
     inst.adopt_untracked_files();
     inst.log.log(&format!("{name} {version} (NSIS) vers {dir}"));
-    inst.manifest.name = name;
+    inst.manifest.name = display;
     inst.manifest.version = version;
     inst.manifest.publisher = publisher;
     inst.manifest.location = dir;
@@ -2903,6 +2948,28 @@ mod tests {
         lang: &str,
     ) -> Option<PluginDone> {
         plugin_call(dll, func, stack, lang, false)
+    }
+
+    #[test]
+    fn nom_du_script_dans_l_assistant_1210() {
+        // Naev 0.12.6 : Name « Naev », DisplayName « Naev (remove only) ».
+        assert_eq!(
+            product_names("Naev", "Naev (remove only)", "naev-0.12.6-win64"),
+            ("Naev".to_string(), "Naev (remove only)".to_string())
+        );
+        // Sans Name : le DisplayName partout ; sans les deux : le fichier.
+        assert_eq!(
+            product_names("", "Jeu", "setup"),
+            ("Jeu".to_string(), "Jeu".to_string())
+        );
+        assert_eq!(
+            product_names(" Jeu ", "", "setup"),
+            ("Jeu".to_string(), "Jeu".to_string())
+        );
+        assert_eq!(
+            product_names("", "  ", "setup"),
+            ("setup".to_string(), "setup".to_string())
+        );
     }
 
     #[test]
