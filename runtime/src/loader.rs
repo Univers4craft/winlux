@@ -768,7 +768,10 @@ fn load_unlocked(path: &Path, force_reloc: bool) -> Result<Module, String> {
     // pèse 300 Mo, et la copie s'ajoutait à l'image elle-même.
     let file = ImageFile::open(path).map_err(|e| format!("{} : {e}", path.display()))?;
     if KEEP_NEXT_OPEN.swap(false, std::sync::atomic::Ordering::SeqCst) && !file.keep_open() {
-        return Err(format!("{} : programme impossible à garder ouvert", path.display()));
+        return Err(format!(
+            "{} : programme impossible à garder ouvert",
+            path.display()
+        ));
     }
     let pe = PeImage::parse_il_only(&file).map_err(|e| format!("{} : {e}", path.display()))?;
     if !pe.il_only32 && pe.x86 != crate::wow32::active() {
