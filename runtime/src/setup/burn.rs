@@ -196,7 +196,15 @@ pub struct Manifest {
     /// Bundle « par machine » (`Registration PerMachine="yes"`) : demande
     /// les droits d'administrateur (#2180).
     pub per_machine: bool,
+    /// Identifiant du bundle (`Registration Id`) : nom de son entrée
+    /// Uninstall et de son dossier du cache des paquets (#1115).
+    pub bundle_id: String,
+    /// Codes de mise à niveau (`RelatedBundle Action="Upgrade"`) : la
+    /// famille du bundle, inscrite en `BundleUpgradeCode` (#1115).
+    pub upgrade_codes: Vec<String>,
     pub name: String,
+    /// `Arp DisplayVersion`, sinon la version du bundle.
+    pub display_version: String,
     pub version: String,
     pub publisher: String,
     /// Variables déclarées par le bundle (`<Variable Id Value>`), dans
@@ -226,10 +234,17 @@ pub fn parse_manifest(xml: &str) -> Manifest {
                 if m.version.is_empty() {
                     m.version = e.attr("Version").to_string();
                 }
+                if m.bundle_id.is_empty() {
+                    m.bundle_id = e.attr("Id").to_string();
+                }
             }
             "Arp" => {
                 m.name = e.attr("DisplayName").to_string();
                 m.publisher = e.attr("Publisher").to_string();
+                m.display_version = e.attr("DisplayVersion").to_string();
+            }
+            "RelatedBundle" if e.attr("Action").eq_ignore_ascii_case("upgrade") => {
+                m.upgrade_codes.push(e.attr("Id").to_string());
             }
             "Variable" => m
                 .variables
@@ -852,6 +867,9 @@ pub fn run(
         }
     }
     let _ = std::fs::remove_dir_all(&work);
+    if uninstall {
+        unregister(&bundle.manifest);
+    }
     if status == 0 && !uninstall && installed == 0 {
         log.log(&format!(
             "{name} : aucun paquet installé, installation en échec."
@@ -859,6 +877,9 @@ pub fn run(
         status = 1603;
     }
     if status == 0 {
+        if !uninstall {
+            register(&bundle.manifest, path, &name);
+        }
         log.log(&format!("{name} : terminé."));
     }
     // Silencieux (/quiet) lancé d'un terminal : une ligne de bilan sur
@@ -867,6 +888,125 @@ pub fn run(
         eprintln!("{}", quiet_summary(&name, uninstall, status, log_file));
     }
     status
+}
+
+/// Entrée Uninstall du bundle (#1115) : `HKLM` pour un bundle par
+/// machine, dans la vue 32 bits où l'écrit le moteur Burn (programme
+/// 32 bits), sinon `HKCU`. `None` sans `Registration Id` valide.
+fn bundle_key(m: &Manifest) -> Option<String> {
+    let id = bundle_id(m)?;
+    let tail = format!("microsoft\\windows\\currentversion\\uninstall\\{id}");
+    Some(if m.per_machine {
+        format!("hklm\\software\\wow6432node\\{tail}")
+    } else {
+        format!("hkcu\\software\\{tail}")
+    })
+}
+
+/// `Registration Id` du bundle s'il a la forme d'un GUID entre accolades,
+/// la seule servie : il devient un nom de clé et de dossier.
+fn bundle_id(m: &Manifest) -> Option<&str> {
+    let id = m.bundle_id.trim();
+    let inner = id.strip_prefix('{')?.strip_suffix('}')?;
+    let groups: Vec<&str> = inner.split('-').collect();
+    let ok = groups.len() == 5
+        && groups
+            .iter()
+            .zip([8, 4, 4, 4, 12])
+            .all(|(g, n)| g.len() == n && g.chars().all(|c| c.is_ascii_hexdigit()));
+    ok.then_some(id)
+}
+
+/// Dossier du bundle dans le cache des paquets, où le moteur garde une
+/// copie de l'installeur pour la désinstallation et la réparation.
+fn bundle_cache(m: &Manifest) -> Option<String> {
+    let id = bundle_id(m)?;
+    let base = if m.per_machine {
+        "C:\\ProgramData\\Package Cache".to_string()
+    } else {
+        format!(
+            "{}\\AppData\\Local\\Package Cache",
+            crate::paths::profile_windows()
+        )
+    };
+    Some(format!("{base}\\{id}"))
+}
+
+/// Inscrit le bundle installé dans « Programmes installés » (#1115) : son
+/// nom, sa version, son éditeur, sa famille (`BundleUpgradeCode`) et la
+/// commande qui le désinstalle depuis le cache des paquets.
+fn register(m: &Manifest, path: &Path, name: &str) {
+    let (Some(key), Some(cache)) = (bundle_key(m), bundle_cache(m)) else {
+        return;
+    };
+    let file = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "bundle.exe".into());
+    let cached = format!("{cache}\\{file}");
+    let dest = crate::paths::to_linux(&cached);
+    if let Some(dir) = dest.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if dest != path {
+        let _ = std::fs::copy(path, &dest);
+    }
+    let sz = |n: &str, v: &str| crate::dlls::advapi32::RegEdit::Set {
+        key: key.clone(),
+        name: n.into(),
+        kind: crate::registry::REG_SZ,
+        bytes: crate::registry::utf16z(v),
+    };
+    let version = if m.display_version.is_empty() {
+        &m.version
+    } else {
+        &m.display_version
+    };
+    let mut multi: Vec<u8> = Vec::new();
+    for code in &m.upgrade_codes {
+        multi.extend(code.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+    }
+    multi.extend([0, 0]);
+    let mut edits = vec![
+        crate::dlls::advapi32::RegEdit::DeleteTree(key.clone()),
+        sz("DisplayName", name),
+        sz("DisplayVersion", version),
+        sz("BundleVersion", &m.version),
+        sz("BundleCachePath", &cached),
+        sz("UninstallString", &format!("\"{cached}\" /uninstall")),
+        sz(
+            "QuietUninstallString",
+            &format!("\"{cached}\" /uninstall /quiet"),
+        ),
+        sz("ModifyPath", &format!("\"{cached}\" /modify")),
+        crate::dlls::advapi32::RegEdit::Set {
+            key: key.clone(),
+            name: "BundleUpgradeCode".into(),
+            kind: crate::registry::REG_MULTI_SZ,
+            bytes: multi,
+        },
+        crate::dlls::advapi32::RegEdit::Set {
+            key: key.clone(),
+            name: "Installed".into(),
+            kind: crate::registry::REG_DWORD,
+            bytes: 1u32.to_le_bytes().to_vec(),
+        },
+    ];
+    if !m.publisher.is_empty() {
+        edits.push(sz("Publisher", &m.publisher));
+    }
+    crate::dlls::advapi32::apply_registry_edits(&edits);
+}
+
+/// Retire l'entrée Uninstall et la copie en cache du bundle (#1115).
+fn unregister(m: &Manifest) {
+    let Some(key) = bundle_key(m) else {
+        return;
+    };
+    crate::dlls::advapi32::apply_registry_edits(&[crate::dlls::advapi32::RegEdit::DeleteTree(key)]);
+    if let Some(cache) = bundle_cache(m) {
+        let _ = std::fs::remove_dir_all(crate::paths::to_linux(&cache));
+    }
 }
 
 /// Bilan d'une installation silencieuse, pour le terminal (#1592).
@@ -1404,7 +1544,9 @@ pub mod tests {
     }
 
     const REDIST_MANIFEST: &str = r#"<BurnManifest>
-  <Registration Version="14.40.1"><Arp DisplayName="Winlux Redistribuable" /></Registration>
+  <RelatedBundle Id="{A1150000-1115-4115-8115-000000001115}" Action="Upgrade" />
+  <RelatedBundle Id="{D0000000-1115-4115-8115-000000001115}" Action="Detect" />
+  <Registration Id="{B1150000-1115-4115-8115-000000001115}" Version="14.40.1"><Arp DisplayName="Winlux Redistribuable" DisplayVersion="14.40.1.0" Publisher="Winlux" /></Registration>
   <Container Id="WixAttachedContainer" AttachedIndex="1" />
   <Payload Id="msi" FilePath="packages\redist.msi" SourcePath="a0" Container="WixAttachedContainer" />
   <Chain>
@@ -1455,6 +1597,27 @@ pub mod tests {
         std::fs::write(&dll, b"abime").unwrap();
         assert_eq!(launch(&exe, &["/install".into(), "/quiet".into()]), Some(0));
         let after_rerun = std::fs::read(&dll).unwrap();
+        // #1115 : le bundle a son entrée dans « Programmes installés », et
+        // une copie de lui-même pour la désinstallation.
+        let key = "hkcu\\software\\microsoft\\windows\\currentversion\\uninstall\\{B1150000-1115-4115-8115-000000001115}";
+        let text = |n: &str| {
+            crate::dlls::advapi32::read_registry_value_internal(key, n).map(|b| {
+                String::from_utf16_lossy(
+                    &b.chunks(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .collect::<Vec<_>>(),
+                )
+            })
+        };
+        let entry = (
+            text("DisplayName"),
+            text("DisplayVersion"),
+            text("Publisher"),
+            text("BundleUpgradeCode"),
+            text("QuietUninstallString"),
+        );
+        let cached = text("BundleCachePath")
+            .map(|p| crate::paths::to_linux(p.trim_end_matches('\0')).is_file());
         assert_eq!(launch(&exe, &["/repair".into(), "/quiet".into()]), Some(0));
         let after_repair = std::fs::read(&dll).unwrap();
         assert_eq!(
@@ -1463,6 +1626,7 @@ pub mod tests {
         );
         let gone =
             crate::loader::find_dll_file("winlux_redist_test.dll", &root.join("app/app.exe"));
+        let entry_gone = text("DisplayName").is_none();
         for (k, v) in saved {
             match v {
                 Some(v) => std::env::set_var(k, v),
@@ -1473,5 +1637,59 @@ pub mod tests {
         assert_eq!(after_rerun, b"abime", "relancé : rien de réinstallé");
         assert_eq!(after_repair, b"MZ-winlux-redist", "/repair : fichier remis");
         assert!(gone.is_none(), "désinstallé");
+        let z = |s: &str| Some(format!("{s}\0"));
+        assert_eq!(entry.0, z("Winlux Redistribuable"));
+        assert_eq!(entry.1, z("14.40.1.0"));
+        assert_eq!(entry.2, z("Winlux"));
+        assert_eq!(
+            entry.3,
+            Some("{A1150000-1115-4115-8115-000000001115}\0\0".to_string()),
+            "seul le code « Upgrade » est la famille du bundle"
+        );
+        assert!(
+            entry.4.as_deref().is_some_and(|u| u.contains(
+                "Package Cache\\{B1150000-1115-4115-8115-000000001115}\\vc_redist.x64.exe\" /uninstall /quiet"
+            )),
+            "{:?}",
+            entry.4
+        );
+        assert_eq!(cached, Some(true), "copie dans le cache des paquets");
+        assert!(entry_gone, "/uninstall retire l'entrée du bundle");
+    }
+
+    /// #1115 : un bundle par machine s'inscrit dans la vue 32 bits de HKLM,
+    /// comme le moteur Burn, programme 32 bits ; un identifiant douteux
+    /// n'est pas inscrit.
+    #[test]
+    fn entree_uninstall_du_bundle_1115() {
+        let mut m = parse_manifest(REDIST_MANIFEST);
+        assert_eq!(m.bundle_id, "{B1150000-1115-4115-8115-000000001115}");
+        assert_eq!(m.upgrade_codes, ["{A1150000-1115-4115-8115-000000001115}"]);
+        assert_eq!(m.display_version, "14.40.1.0");
+        m.per_machine = true;
+        assert_eq!(
+            bundle_key(&m).unwrap(),
+            "hklm\\software\\wow6432node\\microsoft\\windows\\currentversion\\uninstall\\{B1150000-1115-4115-8115-000000001115}"
+        );
+        assert!(bundle_cache(&m)
+            .unwrap()
+            .starts_with("C:\\ProgramData\\Package Cache\\{B115"));
+        for bad in [
+            "..\\x",
+            "..",
+            ".",
+            "...",
+            "{..}",
+            "{B1150000-1115-4115-8115-00000000111}",
+            "B1150000-1115-4115-8115-000000001115",
+        ] {
+            m.bundle_id = bad.into();
+            assert!(
+                bundle_key(&m).is_none() && bundle_cache(&m).is_none(),
+                "{bad}"
+            );
+        }
+        m.bundle_id.clear();
+        assert!(bundle_key(&m).is_none());
     }
 }
