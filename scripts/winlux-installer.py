@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 import traceback
+import unicodedata
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(SCRIPT_DIR)
@@ -650,6 +651,7 @@ TRANSLATIONS = {
         "crash_reports": "Envoyer automatiquement les rapports de plantage anonymisés aux développeurs de Winlux (modifiable dans Paramètres)",
         "password_mismatch": "Les mots de passe ne correspondent pas.",
         "username_invalid": "Nom d'utilisateur : minuscules, chiffres, - ou _ uniquement.",
+        "username_hint": "Le nom d'utilisateur est proposé d'après le nom complet : minuscules sans accent, chiffres, - ou _.",
         "summary_title": "Résumé de l'installation",
         "summary_subtitle": "Vérifiez les paramètres avant de lancer l'installation.",
         "summary_erase_warn": "⚠ TOUTES LES DONNÉES DU DISQUE SÉLECTIONNÉ SERONT DÉFINITIVEMENT EFFACÉES.",
@@ -850,6 +852,7 @@ TRANSLATIONS = {
         "crash_reports": "Automatically send anonymised crash reports to the Winlux developers (can be changed in Settings)",
         "password_mismatch": "Passwords do not match.",
         "username_invalid": "Username: lowercase letters, digits, - or _ only.",
+        "username_hint": "The user name is suggested from the full name: lowercase letters without accents, digits, - or _.",
         "summary_title": "Installation summary",
         "summary_subtitle": "Review settings before starting the installation.",
         "summary_erase_warn": "⚠ ALL DATA ON THE SELECTED DISK WILL BE PERMANENTLY ERASED.",
@@ -1050,6 +1053,7 @@ TRANSLATIONS = {
         "crash_reports": "Anonymisierte Absturzberichte automatisch an die Winlux-Entwickler senden (in den Einstellungen änderbar)",
         "password_mismatch": "Passwörter stimmen nicht überein.",
         "username_invalid": "Benutzername: nur Kleinbuchstaben, Ziffern, - oder _.",
+        "username_hint": "Der Benutzername wird aus dem vollständigen Namen vorgeschlagen: Kleinbuchstaben ohne Akzente, Ziffern, - oder _.",
         "summary_title": "Installationszusammenfassung",
         "summary_subtitle": "Überprüfen Sie die Einstellungen vor der Installation.",
         "summary_erase_warn": "⚠ ALLE DATEN AUF DER AUSGEWÄHLTEN FESTPLATTE WERDEN UNWIDERRUFLICH GELÖSCHT.",
@@ -1250,6 +1254,7 @@ TRANSLATIONS = {
         "crash_reports": "Enviar automáticamente informes de bloqueo anónimos a los desarrolladores de Winlux (modificable en Configuración)",
         "password_mismatch": "Las contraseñas no coinciden.",
         "username_invalid": "Nombre de usuario: solo minúsculas, dígitos, - o _.",
+        "username_hint": "El nombre de usuario se propone a partir del nombre completo: minúsculas sin acentos, dígitos, - o _.",
         "summary_title": "Resumen de la instalación",
         "summary_subtitle": "Revise la configuración antes de iniciar la instalación.",
         "summary_erase_warn": "⚠ TODOS LOS DATOS DEL DISCO SELECCIONADO SERÁN BORRADOS PERMANENTEMENTE.",
@@ -1450,6 +1455,7 @@ TRANSLATIONS = {
         "crash_reports": "Invia automaticamente rapporti anonimi sugli arresti anomali agli sviluppatori di Winlux (modificabile nelle Impostazioni)",
         "password_mismatch": "Le password non corrispondono.",
         "username_invalid": "Nome utente: solo lettere minuscole, cifre, - o _.",
+        "username_hint": "Il nome utente è proposto dal nome completo: lettere minuscole senza accenti, cifre, - o _.",
         "summary_title": "Riepilogo dell'installazione",
         "summary_subtitle": "Verifica le impostazioni prima di avviare l'installazione.",
         "summary_erase_warn": "⚠ TUTTI I DATI SUL DISCO SELEZIONATO VERRANNO CANCELLATI PERMANENTEMENTE.",
@@ -1650,6 +1656,7 @@ TRANSLATIONS = {
         "crash_reports": "Enviar automaticamente relatórios de falha anônimos aos desenvolvedores do Winlux (alterável nas Configurações)",
         "password_mismatch": "As senhas não coincidem.",
         "username_invalid": "Nome de usuário: apenas letras minúsculas, dígitos, - ou _.",
+        "username_hint": "O nome de usuário é sugerido a partir do nome completo: letras minúsculas sem acentos, dígitos, - ou _.",
         "summary_title": "Resumo da instalação",
         "summary_subtitle": "Verifique as configurações antes de iniciar a instalação.",
         "summary_erase_warn": "⚠ TODOS OS DADOS NO DISCO SELECIONADO SERÃO APAGADOS PERMANENTEMENTE.",
@@ -3541,6 +3548,25 @@ def nmcli_split(line):
             cur.append(ch)
     fields.append("".join(cur))
     return fields
+
+
+RESERVED_USERNAMES = {"root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp",
+                      "proxy", "backup", "list", "irc", "nobody", "admin", "messagebus", "sshd", "systemd"}
+
+
+def suggest_username(fullname):
+    """Nom d'utilisateur proposé d'après le nom complet (#1321) :
+    « Élodie Martin » → « elodie ». Premier mot, accents retirés, minuscules,
+    seulement a-z, 0-9, - et _ ; doit commencer par une lettre. Rien de
+    convenable (nom en caractères non latins, nom réservé) : chaîne vide."""
+    for word in fullname.split():
+        plain = unicodedata.normalize("NFKD", word.replace("ß", "ss").replace("æ", "ae").replace("œ", "oe")
+                                      .replace("Æ", "Ae").replace("Œ", "Oe"))
+        name = re.sub(r"[^a-z0-9_-]", "", "".join(c for c in plain if not unicodedata.combining(c)).lower())
+        name = name.lstrip("0123456789-_")[:32]
+        if name:
+            return "" if name in RESERVED_USERNAMES else name
+    return ""
 
 
 def nm_available():
@@ -6064,6 +6090,11 @@ class InstallerApp(Gtk.Application):
             grid.attach(entry, 1, i, 1, 1)
             self.account_entries[key] = entry
         box.pack_start(grid, False, False, 0)
+        # Règles du nom d'utilisateur dites d'emblée, pas seulement après une erreur (#1321).
+        username_hint = Gtk.Label(label=tr("username_hint"), xalign=0)
+        username_hint.get_style_context().add_class("card-detail")
+        username_hint.set_line_wrap(True)
+        box.pack_start(username_hint, False, False, 0)
         self.admin_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.admin_box.set_no_show_all(True)
         admin_hint = Gtk.Label(label=tr("admin_password_hint"), xalign=0)
@@ -6162,6 +6193,13 @@ class InstallerApp(Gtk.Application):
     def on_account_changed(self, entry, key):
         if entry is not None and key not in ("password_confirm", "admin_password_confirm"):
             self.config[key] = entry.get_text()
+        if entry is not None and key == "fullname":
+            # Nom d'utilisateur proposé tant qu'il n'a pas été tapé à la main (#1321).
+            user_entry = self.account_entries.get("username")
+            previous = getattr(self, "username_suggested", "")
+            if user_entry is not None and user_entry.get_text() in ("", previous):
+                self.username_suggested = suggest_username(entry.get_text())
+                user_entry.set_text(self.username_suggested)
         pw = self.account_entries.get("password")
         pw_confirm = self.account_entries.get("password_confirm")
         if self.config.get("autologin"):
