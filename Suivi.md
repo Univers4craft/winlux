@@ -283,6 +283,8 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] kernel32: `FatalAppExitA` / `FatalAppExitW` (error box, then the program ends); Worms W.M.D's DevIL.dll looked FatalAppExitA up at start-up and its initialization failed with LastError 127. Test `fatal_app_exit_exporte_1575` (#1575).
+- [x] Parental control: a write-only descriptor (a log file no one can read back) no longer makes a runtime process suspect; unreadable files under 64 bytes are ignored, and each suspicion is logged (#1578).
+- [x] 302 suite can no longer hang for hours: each container carries a 4 h deadline label and later suites remove an expired one instead of counting it as 7 GB; test-all.sh runs inside `timeout` and caps each step at 45 min; test-games.py's window check quits on an exception and after 120 s (#1378).
 - [x] CRT: `_malloc_crt` and `_realloc_crt` added next to `_calloc_crt` (LÖVE 11.5, msvcr120, stopped on `_malloc_crt` before its window). Test `famille_crt_enveloppe_des_fonctions_existantes` extended (#435).
 - [x] Loader: the `ext-ms-win-shell32-shellfolders-l1-1-0` contract is served by shell32 (Windows Terminal 1.25 was refused at load for SHGetKnownFolderPath). Test `normalise_les_alias_de_dll` extended (#447).
 - [x] The installer's "send crash reports automatically" box is unticked by default: nothing is sent without an explicit choice, as the Start menu says (#1317). Autoinstall default is `false` too.

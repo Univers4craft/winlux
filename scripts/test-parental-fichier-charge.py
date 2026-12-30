@@ -95,6 +95,19 @@ try:
     child3 = holder(other); children.append(child3); child3.stdout.readline()
     check(run(child3.pid, ["winlux", "\\\\localhost\\C$\\calc.exe"]) is None,
           "programme permis tenu ouvert : laissé tranquille")
+
+    # #1578 : sortie redirigée vers un journal que son propriétaire ne peut
+    # pas relire (0200), comme sur la CI complète : pas suspect.
+    journal = work / "journal-ecriture-seule.log"
+    with open(journal, "wb") as out:
+        journal.chmod(0o200)
+        out.write(b"x" * 4096); out.flush()
+        child8 = subprocess.Popen([sys.executable, "-c", "import sys,time\nprint('ok',file=sys.stderr,flush=True)\ntime.sleep(60)"],
+                                  stdout=out, stderr=subprocess.PIPE, text=True, cwd="/")
+    children.append(child8); child8.stderr.readline()
+    check(run(child8.pid, ["winlux", "\\\\localhost\\C$\\lecture.exe"]) is None,
+          "journal en écriture seule, illisible : pas suspect, laissé tranquille (#1578)")
+    journal.chmod(0o600)
     child4 = holder(runtime); children.append(child4); child4.stdout.readline()
     check(run(child4.pid, ["winlux", "\\\\localhost\\C$\\y.dat"]) is None,
           "le runtime lui-même parmi les fichiers ouverts : jamais pris pour le jeu")

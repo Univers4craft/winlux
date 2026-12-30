@@ -222,7 +222,7 @@ if "--gtk" in sys.argv:
         while Gtk.events_pending(): Gtk.main_iteration()
         capture = next((a for a in sys.argv[1:] if a.endswith(".png")), None)
         if capture:
-            GLib.timeout_add(400, lambda: shoot(capture))
+            GLib.timeout_add(400, lambda: guarded(shoot, capture))
         else:
             Gtk.main_quit()
         return False
@@ -234,8 +234,25 @@ if "--gtk" in sys.argv:
         pixbuf.savev(path, "png", [], [])
         Gtk.main_quit()
         return False
-    GLib.timeout_add(1200, check)
+    def guarded(step, *args):
+        # Une exception dans un rappel laissait Gtk.main() tourner sans fin :
+        # le conteneur de la suite du 302 est resté 30 h (#1378).
+        try:
+            return step(*args)
+        except Exception as error:  # noqa: BLE001 — rapporté après la boucle
+            result["error"] = error
+            Gtk.main_quit()
+            return False
+
+    def watchdog():
+        result["error"] = TimeoutError("fenêtre Jeux : pas de réponse en 120 s")
+        Gtk.main_quit()
+        return False
+    GLib.timeout_add(1200, guarded, check)
+    GLib.timeout_add_seconds(120, watchdog)
     Gtk.main()
+    if "error" in result:
+        raise result["error"]
     assert result["cards"] == len(expected) - 1, result
     assert result["first"] == "The Witcher: Enhanced Edition", result  # en cours : en tête des récents
     assert result["filtered"] == ["Tiny Game"], result

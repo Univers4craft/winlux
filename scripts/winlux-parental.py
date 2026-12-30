@@ -853,6 +853,20 @@ def foreign_code(pid, exe):
 LOADED_FDS = 4096
 
 
+def write_only(pid, fd):
+    """Descripteur ouvert en écriture seule (sortie redirigée vers un journal
+    que personne d'autre ne lit…) : le runtime ne charge jamais un programme
+    par là, il n'a pas à être examiné ni à rendre le processus suspect (#1578)."""
+    try:
+        with open(f"/proc/{pid}/fdinfo/{fd}", encoding="ascii", errors="replace") as info:
+            for line in info:
+                if line.startswith("flags:"):
+                    return int(line.split()[1], 8) & os.O_ACCMODE == os.O_WRONLY
+    except (OSError, ValueError, IndexError):
+        pass
+    return False
+
+
 def loaded_files(pid):
     """(fichiers ordinaires, suspect) d'un processus (#1387), par
     /proc/<pid>/fd : le lien ouvre le fichier même qu'il lit, quel que soit
@@ -874,6 +888,8 @@ def loaded_files(pid):
         return found, True
     for name in entries:
         link = f"/proc/{pid}/fd/{name}"
+        if write_only(pid, name):
+            continue            # journal, sortie : rien ne se charge par là (#1578)
         try:
             st = os.stat(link)
         except (FileNotFoundError, ProcessLookupError):
@@ -1868,7 +1884,13 @@ class Daemon:
                 pass
             got = self.sample(link)
             if not got:
-                suspect = True  # fichier ordinaire illisible
+                try:
+                    small = os.stat(link).st_size < 64
+                except OSError:
+                    small = False
+                if not small:   # moins qu'un en-tête MZ : aucun programme
+                    self.log(f"{user} : fichier ouvert illisible ({link}), processus tenu pour suspect")
+                    suspect = True
                 continue
             if not got[2] or self.is_runtime_file(exe, got[0]):
                 continue
