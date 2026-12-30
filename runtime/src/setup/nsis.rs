@@ -51,6 +51,8 @@ enum Method {
     Lzma,
     /// LZMA précédé d'un octet de filtre (1 = BCJ x86).
     LzmaFilter,
+    /// `SetCompressor bzip2` (#1203).
+    Bzip2,
 }
 
 fn guess_method(d: &[u8]) -> Method {
@@ -58,6 +60,8 @@ fn guess_method(d: &[u8]) -> Method {
         Method::Lzma
     } else if d.len() >= 7 && d[0] <= 1 && d[1] == 0x5D && d[2] == 0 && d[3] == 0 {
         Method::LzmaFilter
+    } else if super::nsis_bzip2::looks_like(d) {
+        Method::Bzip2
     } else {
         Method::Deflate
     }
@@ -68,6 +72,7 @@ fn decoder<'a>(method: Method, raw: &'a [u8]) -> io::Result<Box<dyn Read + 'a>> 
         Method::Stored => Box::new(raw),
         Method::Deflate => Box::new(crate::archive::inflate::Inflater::new(raw)),
         Method::Lzma => Box::new(LzmaReader::new(raw)?),
+        Method::Bzip2 => Box::new(super::nsis_bzip2::Bzip2Reader::new(raw)),
         Method::LzmaFilter => {
             let filter = raw[0] == 1;
             let l = LzmaReader::new(&raw[1..])?;
@@ -1710,10 +1715,17 @@ fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> 
     let end = (fh + total).min(data.len());
     let body = data.get(start..end).ok_or("installateur tronqué")?;
     let first = le_u32(body, 0).ok_or("installateur tronqué")?;
-    let solid_lzma = matches!(guess_method(body), Method::Lzma | Method::LzmaFilter);
+    // Un flux solide commence tout de suite par ses données compressées ;
+    // en blocs séparés, chaque bloc est précédé de sa longueur. En bzip2,
+    // le premier octet 0x31 d'un flux solide peut aussi former une longueur
+    // à bit haut : c'est le bloc suivant qui tranche (#1203).
+    let solid = match guess_method(body) {
+        Method::Lzma | Method::LzmaFilter => true,
+        Method::Bzip2 => guess_method(body.get(4..).unwrap_or(&[])) != Method::Bzip2,
+        _ => false,
+    };
     let (header, mut data_src) =
-        if !solid_lzma && first & 0x8000_0000 != 0 && ((first & 0x7FFF_FFFF) as usize) < body.len()
-        {
+        if !solid && first & 0x8000_0000 != 0 && ((first & 0x7FFF_FFFF) as usize) < body.len() {
             // Blocs séparés, en-tête compressé.
             let size = (first & 0x7FFF_FFFF) as usize;
             let method = guess_method(&body[4..]);

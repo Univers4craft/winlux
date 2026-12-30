@@ -20,6 +20,7 @@ pub mod license;
 pub mod lzma;
 pub mod msix;
 pub mod nsis;
+mod nsis_bzip2;
 pub mod programs;
 pub mod run;
 pub mod sevenz;
