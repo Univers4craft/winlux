@@ -814,7 +814,7 @@ unsafe extern "win64" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam:
             // WM_MOVE porte l'origine de la zone CLIENT en coordonnées
             // écran (Learn, WM_MOVE) ; GetWindowRect inclut le cadre. Sous
             // un gestionnaire de fenêtres qui décore la fenêtre, les deux
-            // diffèrent de la barre de titre, comme sous Windows (#1036).
+            // diffèrent de la hauteur de la barre de titre (#1036).
             let mut origin = Point {
                 x: expected_x,
                 y: expected_y,
