@@ -280,6 +280,9 @@ fn shown_text<'a>(hwnd: usize, s: &BarState, b: &'a Button) -> &'a str {
 const CCS_BOTTOM: u32 = 0x3;
 const CCS_NORESIZE: u32 = 0x4;
 const CCS_NOPARENTALIGN: u32 = 0x8;
+const CCS_NODIVIDER: u32 = 0x40;
+/// iBitmap d'un bouton sans image (commctrl.h).
+const I_IMAGENONE: i32 = -2;
 const CCS_VERT: u32 = 0x80;
 const TBN_DROPDOWN: i32 = -710;
 const TBN_HOTITEMCHANGE: i32 = -713;
@@ -358,11 +361,13 @@ fn toolbar_layout(hwnd: usize, s: &BarState) -> Vec<Rect> {
     let mut h = if !has_text {
         ih + 9
     } else if list {
-        lh.max(ih) + 10
+        // Remplissage vertical par défaut de TB_GETPADDING : 6 pixels.
+        lh.max(ih) + 6
     } else {
         ih + lh + 12
     }
-    .max(24);
+    // Taille par défaut d'un bouton (TB_SETBUTTONSIZE) : 24 × 22.
+    .max(22);
     let mut uniform = 0;
     let width_of = |b: &Button| -> i32 {
         let text = shown_text(hwnd, s, b);
@@ -388,7 +393,14 @@ fn toolbar_layout(hwnd: usize, s: &BarState) -> Vec<Rect> {
     let avail = client(hwnd).width();
     let wrap = style(hwnd) & TBSTYLE_WRAPABLE != 0 && avail > 0;
     let mut out = Vec::with_capacity(s.buttons.len());
-    let (mut x, mut y) = (s.indent + 2, 2);
+    // Sans CCS_NODIVIDER, les deux pixels du haut portent le trait de
+    // séparation ; avec, les boutons partent du bord (Rufus, #617).
+    let top = if style(hwnd) & CCS_NODIVIDER != 0 {
+        0
+    } else {
+        2
+    };
+    let (mut x, mut y) = (s.indent + 2, top);
     for b in &s.buttons {
         if b.state & TBSTATE_HIDDEN != 0 {
             out.push(Rect::default());
@@ -500,7 +512,9 @@ fn paint_toolbar(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
             }
             continue;
         }
-        let enabled = b.state & TBSTATE_ENABLED != 0 && enabled(hwnd);
+        // Un bouton TBSTATE_INDETERMINATE se dessine grisé.
+        let enabled =
+            b.state & TBSTATE_ENABLED != 0 && b.state & TBSTATE_INDETERMINATE == 0 && enabled(hwnd);
         let down = s.pressed == Some(i) || b.state & TBSTATE_PRESSED != 0;
         let checked = b.state & TBSTATE_CHECKED != 0;
         let inner = Rect {
@@ -582,6 +596,9 @@ fn paint_toolbar(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
                 let below = Rect { top: y + ih, ..tr };
                 p.text(below, text, color, 1);
             }
+        } else if text.is_empty() && b.image == I_IMAGENONE {
+            // I_IMAGENONE sans texte : un simple espace (les intervalles de
+            // la barre du bas de Rufus, #617).
         } else if text.is_empty() {
             // Pas d'image affichable : petit repère pour que le bouton se voie.
             let cx = (tr.left + tr.right) / 2;
@@ -589,16 +606,6 @@ fn paint_toolbar(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
             p.shape(Rect::from_size(cx - 3, cy - 3, 6, 6), color, color, 3, true);
         } else {
             p.text(tr, text, color, 1);
-        }
-        if b.state & TBSTATE_INDETERMINATE != 0 {
-            p.line(
-                inner.left + 3,
-                inner.bottom - 3,
-                inner.right - 3,
-                inner.bottom - 3,
-                TEXT_DISABLED,
-                1,
-            );
         }
     }
 }
