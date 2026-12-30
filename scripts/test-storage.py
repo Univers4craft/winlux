@@ -184,7 +184,7 @@ with tempfile.TemporaryDirectory() as scratch:
     # ── Paramètres : page 44, Système, nom ms-settings ──
     settings = (HERE / "winlux-settings.py").read_text(encoding="utf-8")
     pages = (HERE / "winlux-settings-pages.py").read_text(encoding="utf-8")
-    ok('_t("Stockage")]' in settings and "[8, 16, 43, 23, 44," in settings and '"storagesense": 44' in settings,
+    ok('_t("Stockage")' in settings and "[8, 16, 43, 23, 44," in settings and '"storagesense": 44' in settings,
        "Paramètres : page Stockage (44) dans Système, ms-settings:storagesense")
     ok("PAGE_STORAGE = 44" in pages and 'PAGE_STORAGE: "page_storage"' in pages, "page branchée dans winlux-settings-pages")
 

@@ -302,6 +302,7 @@ _TR = {
     'Point d’accès sans fil mobile': ('Mobile hotspot', 'Zona con cobertura inalámbrica móvil', 'Mobiler Hotspot'),
     'Contrôle parental': ('Parental controls', 'Control parental', 'Jugendschutz'),
     'Stockage': ('Storage', 'Almacenamiento', 'Speicher'),
+    'Polices': ('Fonts', 'Fuentes', 'Schriftarten'),
     'Recherche et préparation': ('Checking and preparing', 'Búsqueda y preparación', 'Suche und Vorbereitung'),
     'Téléchargement': ('Downloading', 'Descarga', 'Download'),
     'Vérification': ('Verifying', 'Verificación', 'Überprüfung'),
@@ -389,18 +390,19 @@ PAGES = [_t("Système Linux"), _t("Gérer les applications"), _t("Réseau"), _t(
          _t("Partage et transfert"), _t("Jeux"), _t("Assistant IA"), _t("Récupération"), _t("Presse-papiers"),
          _t("Comptes"), _t("Matériel et pilotes"), _t("Wi-Fi"), _t("Certificats"), _t("Appareils mobiles"),
          _t("Sauvegarde"), _t("Applications installées"), _t("VPN"), _t("Point d’accès sans fil mobile"),
-         _t("Contrôle parental"), _t("Notifications"), _t("Stockage")]
+         _t("Contrôle parental"), _t("Notifications"), _t("Stockage"),
+         _t("Polices")]
 GRAPHICS_PAGE = 24
 # Menu façon Windows 11 : catégories et sous-pages (même ordre que les
 # Paramètres PE, testexe/src/shell/settings.rs). Tout se règle ici : plus de
 # fenêtre « Réglages avancés » ni d’outil séparé.
-# Pages 29 à 44 n’existent que dans les Paramètres natifs.
+# Pages 29 à 45 n’existent que dans les Paramètres natifs.
 # Fin de Système : Récupération, Bureau à distance, Presse-papiers,
 # À propos (#892).
 CATEGORIES = [(_t("Système"), [8, 16, 43, 23, 44, 24, 19, 34, 0, 31, 27, 32, 9]),
               (_t("Bluetooth et appareils"), [22, 4, 26, 37]),
               (_t("Réseau et Internet"), [35, 2, 40, 41, 20, 28]),
-              (_t("Personnalisation"), [21, 13]),
+              (_t("Personnalisation"), [21, 13, 45]),
               (_t("Applications"), [39, 1, 10, 11, 15, 30]),
               (_t("Comptes"), [33, 38, 42]),
               (_t("Heure et langue"), [14]),
@@ -432,6 +434,7 @@ SEARCH_TERMS = {
     16: ("volume", "haut-parleurs", "speakers", "casque", "headphones", "micro", "microphone", "muet", "mute", "mélangeur", "mixer"),
     18: ("verrouillage", "lock", "mot de passe au réveil", "caméra", "camera", "autorisations", "permissions"),
     19: ("mode jeu", "game mode", "cœurs", "cores", "ventilateurs", "fans"),
+    45: ("police", "font", "fonts", "ttf", "otf", "installer une police", "install a font"),
     21: ("barre des tâches", "taskbar", "menu démarrer", "start menu", "thème", "theme", "couleur d’accentuation", "accent color", "mode sombre", "dark mode", "mode clair", "light mode",
          "arrière-plan", "background", "icônes du bureau", "desktop icons", "zone de notification", "system tray", "widgets", "masquer automatiquement", "auto-hide"),
     22: ("appareils", "devices", "manettes", "controllers", "webcam"),
@@ -1816,6 +1819,8 @@ PAGE_NAMES = {
     "family-group": 42, "family": 42, "parental": 42, "controle-parental": 42,
     # ms-settings:storagesense : Stockage et nettoyage automatique (#1327).
     "storagesense": 44, "storage": 44, "stockage": 44, "nettoyage-automatique": 44,
+    # ms-settings:fonts : polices installées (#1296).
+    "fonts": 45, "polices": 45, "personalization-fonts": 45,
 }
 
 

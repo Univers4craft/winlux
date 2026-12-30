@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import xml.etree.ElementTree as ET
 import gi
@@ -305,6 +306,19 @@ _TR = {
     'Démarrage': ('Startup', 'Inicio', 'Autostart'),
     'Désactiver pendant la frappe': ('Turn off while typing', 'Desactivar al escribir', 'Beim Tippen deaktivieren'),
     'Désinstaller': ('Uninstall', 'Desinstalar', 'Deinstallieren'),
+    "Polices": ("Fonts", "Fuentes", "Schriftarten"),
+    "Installer une police…": ("Install a font…", "Instalar una fuente…", "Schriftart installieren…"),
+    "Glissez-déposez des fichiers .ttf ou .otf ici pour les installer.": ("Drag and drop .ttf or .otf files here to install them.", "Arrastre aquí archivos .ttf u .otf para instalarlos.", "Ziehen Sie .ttf- oder .otf-Dateien hierher, um sie zu installieren."),
+    "Fichiers de police": ("Font files", "Archivos de fuente", "Schriftdateien"),
+    "Rechercher une police": ("Search fonts", "Buscar fuentes", "Schriftarten suchen"),
+    "Polices disponibles": ("Available fonts", "Fuentes disponibles", "Verfügbare Schriftarten"),
+    "Aucune police ne correspond.": ("No font matches.", "Ninguna fuente coincide.", "Keine passende Schriftart."),
+    "Police du système": ("System font", "Fuente del sistema", "Systemschriftart"),
+    "Votre police": ("Your font", "Su fuente", "Ihre Schriftart"),
+    "1 style": ("1 style", "1 estilo", "1 Schnitt"),
+    "{n} styles": ("{n} styles", "{n} estilos", "{n} Schnitte"),
+    "Désinstaller la police {name} ?": ("Uninstall the font {name}?", "¿Desinstalar la fuente {name}?", "Schriftart {name} deinstallieren?"),
+    "Bonjour, voici un aperçu de cette police.": ("Hello, here is a preview of this font.", "Hola, esta es una vista previa de esta fuente.", "Hallo, dies ist eine Vorschau dieser Schriftart."),
     'Empreinte': ('Fingerprint', 'Huella', 'Fingerabdruck'),
     'En attente de connexion': ('Waiting for a connection', 'Esperando una conexión', 'Warten auf Verbindung'),
     'En bas à droite': ('Bottom right', 'Abajo a la derecha', 'Unten rechts'),
@@ -1016,6 +1030,7 @@ PAGE_HOTSPOT = 41
 PAGE_PARENTAL = 42
 PAGE_NOTIFICATIONS = 43
 PAGE_STORAGE = 44
+PAGE_FONTS = 45
 PHONE_CONFIG = Path(os.environ.get("WINLUX_PHONE_CONFIG", Path.home() / ".config/winlux/phone"))
 PHONE_RUNTIME = Path(os.environ.get("WINLUX_PHONE_RUNTIME") or (Path(os.environ["XDG_RUNTIME_DIR"]) / "winlux-phone" if os.environ.get("XDG_RUNTIME_DIR") else Path.home() / ".cache/winlux/phone"))
 
@@ -1854,10 +1869,64 @@ def page_available(page, status=None):
         return module is not None and module.available()
     if page == PAGE_STORAGE:
         return storage_page() is not None
+    if page == PAGE_FONTS:
+        return have("winlux-fonts")
     if page == PAGE_PHONE:
         # Rien d’associé : pas de page (l’application Téléphone connecté associe).
         return bool(phone_devices())
     return True
+
+
+# ── Polices (winlux-fonts, #1296) ───────────────────────────────────────────
+
+FONT_SUFFIXES = (".ttf", ".otf", ".ttc", ".otc")
+
+
+def font_families(text):
+    """Familles de fonts.txt (font=famille|style|portée|chemin, écrit par
+    winlux-fonts list), triées sans casse : styles, et fichiers de
+    l'utilisateur, seuls désinstallables."""
+    families = {}
+    for line in text.splitlines():
+        if not line.startswith("font="): continue
+        parts = line[5:].split("|")
+        if len(parts) < 4 or not parts[0].strip(): continue
+        family, style, scope, path = parts[0].strip(), parts[1].strip(), parts[2], "|".join(parts[3:])
+        entry = families.setdefault(family.casefold(), {"family": family, "styles": set(), "user": [], "system": False})
+        if style: entry["styles"].add(style)
+        if scope == "user":
+            if path not in entry["user"]: entry["user"].append(path)
+        else:
+            entry["system"] = True
+    result = []
+    for key in sorted(families):
+        entry = families[key]
+        entry["styles"] = sorted(entry["styles"], key=str.casefold)
+        result.append(entry)
+    return result
+
+
+def own_file_text(path):
+    """Texte d'un fichier de /run/winlux, partagé par les comptes : lu
+    seulement si c'est un vrai fichier (pas un lien) appartenant au compte,
+    sinon "" (un autre compte ne peut pas glisser sa liste de polices)."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return ""
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 4 * 1024 * 1024:
+            return ""
+        with os.fdopen(descriptor, "r", encoding="utf-8", errors="replace") as handle:
+            descriptor = None
+            return handle.read()
+    finally:
+        if descriptor is not None: os.close(descriptor)
+
+
+def styles_text(count):
+    return _t("1 style") if count <= 1 else _t("{n} styles").format(n=count)
 
 
 # ── Sauvegarde (winlux-backup) ──────────────────────────────────────────────
@@ -2305,7 +2374,7 @@ class ExtraPages:
                    PAGE_BACKUP: "page_backup", PAGE_INSTALLED: "page_installed",
                    PAGE_VPN: "page_vpn", PAGE_HOTSPOT: "page_hotspot",
                    PAGE_PARENTAL: "page_parental", PAGE_NOTIFICATIONS: "page_notifications",
-                   PAGE_STORAGE: "page_storage"}
+                   PAGE_STORAGE: "page_storage", PAGE_FONTS: "page_fonts"}
     # Pages gardant leur cadre d’état, complétées par des réglages en dessous.
     EXTRA_SECTIONS = {9: "sections_about", 8: "sections_display", 2: "sections_network", 7: "sections_recovery", 19: "sections_cpu", 24: "sections_graphics"}
 
@@ -4414,6 +4483,104 @@ class ExtraPages:
         module = hotspot_page()
         if module is not None:
             self.hotspot_panel = module.page(self)
+
+    def page_fonts(self):
+        """Polices (#1296) : familles installées avec un aperçu, recherche,
+        installation par bouton ou glisser-déposer, désinstallation des
+        polices du compte. Tout passe par winlux-fonts."""
+        tool = shutil.which("winlux-fonts")
+        listed = False
+        if tool:
+            try: listed = subprocess.run([tool, "list"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
+            except (OSError, subprocess.SubprocessError): pass
+        # Liste fraîche, écrite par ce compte : jamais un ancien fichier ni
+        # celui d'un autre compte (/run/winlux est partagé).
+        families = font_families(own_file_text(RUN / "fonts.txt")) if listed else []
+        box = self.card()
+        files = Gtk.FileFilter()
+        files.set_name(_t("Fichiers de police"))
+        for suffix in FONT_SUFFIXES:
+            files.add_pattern("*" + suffix)
+            files.add_pattern("*" + suffix.upper())
+        button = Gtk.Button(label=_t("Installer une police…"))
+
+        def pick(*_):
+            dialog = Gtk.FileChooserNative.new(_t("Installer une police…"), self, Gtk.FileChooserAction.OPEN, None, None)
+            dialog.add_filter(files)
+            dialog.set_select_multiple(True)
+            if dialog.run() == Gtk.ResponseType.ACCEPT:
+                self.fonts_run([[tool or "winlux-fonts", "install", name] for name in dialog.get_filenames()])
+            dialog.destroy()
+        button.connect("clicked", pick)
+        self.row(box, _t("Installer une police…"), button, _t("Glissez-déposez des fichiers .ttf ou .otf ici pour les installer."))
+        # Glisser-déposer depuis le gestionnaire de fichiers.
+        box.drag_dest_set(Gtk.DestDefaults.ALL, [Gtk.TargetEntry.new("text/uri-list", 0, 0)], Gdk.DragAction.COPY)
+
+        def dropped(_widget, _context, _x, _y, data, _info, _time):
+            names = []
+            for uri in data.get_uris() or []:
+                try: name = GLib.filename_from_uri(uri)[0]
+                except GLib.Error: continue
+                if name.lower().endswith(FONT_SUFFIXES): names.append(name)
+            if names: self.fonts_run([[tool or "winlux-fonts", "install", name] for name in names])
+        box.connect("drag-data-received", dropped)
+
+        self.section(_t("Polices disponibles"))
+        search = Gtk.SearchEntry(placeholder_text=_t("Rechercher une police"))
+        self.body.pack_start(search, False, False, 0)
+        listing = self.card()
+        rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        empty = Gtk.Label(label=_t("Aucune police ne correspond."), margin=12)
+        empty.show()
+        rows.set_placeholder(empty)
+        sample = GLib.markup_escape_text(_t("Bonjour, voici un aperçu de cette police."))
+        for entry in families:
+            row = Gtk.ListBoxRow(activatable=False)
+            row.family = entry["family"].casefold()
+            line = Gtk.Box(spacing=12, margin=6)
+            texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            texts.pack_start(Gtk.Label(label=entry["family"], xalign=0), False, False, 0)
+            preview = Gtk.Label(xalign=0, ellipsize=3)
+            preview.set_markup(f'<span font_family="{GLib.markup_escape_text(entry["family"])}" size="large">{sample}</span>')
+            texts.pack_start(preview, False, False, 0)
+            kind = _t("Votre police") if entry["user"] and not entry["system"] else _t("Police du système")
+            detail = Gtk.Label(label=styles_text(len(entry["styles"])) + " · " + kind, xalign=0)
+            detail.get_style_context().add_class("subtitle")
+            texts.pack_start(detail, False, False, 0)
+            line.pack_start(texts, True, True, 0)
+            if entry["user"] and tool:
+                remove = Gtk.Button(label=_t("Désinstaller"), valign=Gtk.Align.CENTER)
+                remove.connect("clicked", lambda *_, e=entry: self.confirm(
+                    _t("Désinstaller la police {name} ?").format(name=e["family"]) + "\n\n" + "\n".join(e["user"]))
+                    and self.fonts_run([[tool, "remove", path] for path in e["user"]]))
+                line.pack_end(remove, False, False, 0)
+            row.add(line)
+            rows.add(row)
+        rows.set_filter_func(lambda row: search.get_text().strip().casefold() in row.family)
+        search.connect("search-changed", lambda *_: rows.invalidate_filter())
+        listing.pack_start(rows, False, False, 0)
+
+    def fonts_run(self, commands):
+        """Commandes winlux-fonts l'une après l'autre, sans figer la fenêtre ;
+        message d'erreur relu dans fonts-action.txt, page reconstruite à la fin."""
+        if not commands:
+            self.extra_refresh()
+            return
+        try:
+            process = subprocess.Popen(commands[0], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as error:
+            self.show_error(_t("L’opération a échoué"), str(error))
+            return
+
+        def wait():
+            if process.poll() is None: return True
+            if process.returncode:
+                self.show_error(_t("L’opération a échoué"), keyvals(own_file_text(RUN / "fonts-action.txt")).get("message", ""))
+                self.extra_refresh()
+            else:
+                self.fonts_run(commands[1:])
+            return False
+        GLib.timeout_add(200, wait)
 
     def page_storage(self):
         module = storage_page()
