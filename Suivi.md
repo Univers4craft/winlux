@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] shlwapi.dll exports SHStrDupA and SHStrDupW (same code as the shcore API set): Godot 4.8 stopped on SHStrDupW right after #434 was fixed (#1659).
 - [x] Native session systemctl: options before the command (`--root=/`, `--system`, `--quiet`…) and after it (`--no-reload`, `--now`) are accepted, so deb-systemd-helper no longer prints errors during apt installs; another `--root` is refused (#1634, found in the 30/12 VM pass).
 - [x] Programme sans icône : winlux-applications publie l'icône générique de programme (Forgejo #92, calc/dlg32/controls_suite montraient le dossier) ; test test-window-icon-generic.py.
 - [x] LsaOpenPolicy ouvre la stratégie locale en lecture, LsaQueryInformationPolicy sert les domaines principal, DNS (WORKGROUP) et des comptes (nom et SID de la machine) (Forgejo #335, msys2/Git for Windows : « lsa_open_policy(NULL) failed ») ; test strategie_locale_en_lecture_335.
