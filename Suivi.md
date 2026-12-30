@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Release notes for v0.3.0 (docs/releases/v0.3.0.md), which replaces the unpublished v0.2.22 and includes its notes; VERSION, ISO names of the site and wiki, reset fallback, and the wiki release table updated. test-update-page.py now picks the last five releases by version number, so v0.3.0 is checked too. No tag or publication.
 - [x] Squirrel installers: the app is taken from the package's `lib/<framework>/` folder, not only `lib/net45/` (Flow Launcher 2.1.4 ships `lib/net9.0/`) (#155).
 - [x] msiexec: RemoveFile runs before the files are laid down, as RemoveFiles before InstallFiles on Windows; ScreenToGif 2.43.2 no longer loses ScreenToGif.exe and gifski.dll right after installing them (#154).
 - [x] msiexec: a Shortcut table name that already ends in `.lnk` no longer becomes `X.lnk.lnk` (ScreenToGif 2.43.2) (#1582).
