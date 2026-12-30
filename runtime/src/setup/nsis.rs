@@ -2078,8 +2078,12 @@ fn execute(
         .unwrap_or_default();
     // LANG_NAME : « Name » du script, pour l'assistant (#1210).
     let (name, display) = product_names(&vm.string(-3), &get(&vm, "DisplayName"), &stem);
-    let version = get(&vm, "DisplayVersion");
-    let publisher = get(&vm, "Publisher");
+    // Sans DisplayVersion ni Publisher : les ressources de version de
+    // l'installateur (VIProductVersion, VIAddVersionKey), Luanti (#1259).
+    let version = or_version_key(get(&vm, "DisplayVersion"), stub, "ProductVersion");
+    let publisher = or_version_key(get(&vm, "Publisher"), stub, "CompanyName");
+    // Dossier posé par une section et non par l'en-tête ou .onInit (#1259).
+    let instdir = final_instdir(&instdir, &vm.vars[V_INSTDIR]);
     let skipped = std::mem::take(&mut vm.skipped);
     let ids = vm.uninstall_ids.clone();
     if let Some(d) = plugins_dir {
@@ -2094,6 +2098,27 @@ fn execute(
         ids,
         skipped,
     })
+}
+
+/// `value`, ou à défaut la chaîne `key` des ressources de version de l'exe.
+fn or_version_key(value: String, exe: &[u8], key: &str) -> String {
+    if !value.trim().is_empty() {
+        return value;
+    }
+    crate::netports::version_string(exe, key)
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Dossier d'installation retenu : celui d'avant les sections, sauf s'il
+/// était vide et qu'une section l'a posé (Luanti : `StrCpy $INSTDIR` dans
+/// sa section, #1259).
+fn final_instdir(before: &str, after: &str) -> String {
+    if before.trim().is_empty() {
+        after.trim().to_string()
+    } else {
+        before.to_string()
+    }
 }
 
 /// Ce qu'une exécution du script a appris du programme.
@@ -2948,6 +2973,43 @@ mod tests {
         lang: &str,
     ) -> Option<PluginDone> {
         plugin_call(dll, func, stack, lang, false)
+    }
+
+    #[test]
+    fn dossier_et_version_poses_hors_de_l_en_tete_1259() {
+        let dossier = "C:\\Users\\a\\AppData\\Local\\luanti\\5.18.1";
+        assert_eq!(final_instdir("", dossier), dossier);
+        assert_eq!(final_instdir("  ", dossier), dossier);
+        // Un dossier choisi avant les sections reste le dossier annoncé.
+        assert_eq!(final_instdir("C:\\Jeu", dossier), "C:\\Jeu");
+        assert_eq!(final_instdir("", ""), "");
+        // Version : la clé Uninstall d'abord, sinon la ressource de version
+        // (structures String de StringFileInfo, alignées sur 4 octets).
+        let mut exe = vec![0u8; 8];
+        for (key, value) in [("ProductVersion", "5.18.1"), ("CompanyName", "Luanti")] {
+            let start = exe.len();
+            exe.extend_from_slice(&[0, 0]);
+            exe.extend_from_slice(&(value.encode_utf16().count() as u16 + 1).to_le_bytes());
+            exe.extend_from_slice(&1u16.to_le_bytes());
+            for u in key.encode_utf16().chain([0]) {
+                exe.extend_from_slice(&u.to_le_bytes());
+            }
+            while exe.len() % 4 != 0 {
+                exe.push(0);
+            }
+            for u in value.encode_utf16().chain([0]) {
+                exe.extend_from_slice(&u.to_le_bytes());
+            }
+            while exe.len() % 4 != 0 {
+                exe.push(0);
+            }
+            let length = (exe.len() - start) as u16;
+            exe[start..start + 2].copy_from_slice(&length.to_le_bytes());
+        }
+        assert_eq!(or_version_key("1.0".into(), &exe, "ProductVersion"), "1.0");
+        assert_eq!(or_version_key(" ".into(), &exe, "ProductVersion"), "5.18.1");
+        assert_eq!(or_version_key(String::new(), &exe, "CompanyName"), "Luanti");
+        assert_eq!(or_version_key(String::new(), b"MZ", "ProductVersion"), "");
     }
 
     #[test]
