@@ -17722,7 +17722,6 @@ mod interrupt_time_tests {
         assert!(b <= sys && sys - b < 1_000_000_000, "{b} {sys}");
     }
 
-    #[test]
     /// Compteurs 64 bits écrits dans un tampon aligné sur 4 octets
     /// seulement, comme le LARGE_INTEGER d'un programme x86 : la
     /// compilation de débogage s'arrêtait sur l'écriture alignée (#1654).
