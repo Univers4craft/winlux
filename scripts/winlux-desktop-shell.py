@@ -34,6 +34,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -263,6 +264,15 @@ def fit_geometry(fit, source_width, source_height, width, height):
     if fit == "tile":
         return dw, dh, 0, 0
     return dw, dh, (width - dw) // 2, (height - dh) // 2
+
+
+def wallpaper_color():
+    """Couleur unie du fond (#1293) : « color » de wallpaper.json, (r, g, b)
+    entre 0 et 1, ou None quand le fond est une image."""
+    value = read_json(WALLPAPERS).get("color")
+    if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return tuple(int(value[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    return None
 
 
 def wallpaper_for(output, height):
@@ -663,6 +673,7 @@ class DesktopWindow(Gtk.Window):
         self.set_size_request(area.width, area.height)
         self.wallpaper = None
         self.wallpaper_path = None
+        self.color = None
         self.scaled = None
         self.entries = []
         self.selected = set()
@@ -696,15 +707,17 @@ class DesktopWindow(Gtk.Window):
         _x, _y, width, height = self.geometry
         path = wallpaper_for(self.shell.output_names.get(self.monitor, self.output_name()), height)
         fit = wallpaper_fit()
+        color = wallpaper_color()
         try:
-            key = (path, os.stat(path).st_mtime_ns, fit) if path else None
+            key = (path, os.stat(path).st_mtime_ns, fit, color) if path else (None, 0, fit, color)
         except OSError:
-            key = (path, 0, fit)
+            key = (path, 0, fit, color)
         if key == self.wallpaper_path:
             return
         self.wallpaper_path = key
         self.wallpaper = path
         self.fit = fit
+        self.color = color
         self.scaled = None
         self.queue_draw()
 
@@ -860,8 +873,13 @@ class DesktopWindow(Gtk.Window):
 
     def on_draw(self, _widget, cr):
         width, height = self.get_allocated_width(), self.get_allocated_height()
-        background = self.zoomed(width * self.get_scale_factor(), height * self.get_scale_factor())
-        if background is not None:
+        # Couleur unie (#1293) : l'image n'est alors ni décodée ni gardée.
+        color = getattr(self, "color", None)
+        background = None if color else self.zoomed(width * self.get_scale_factor(), height * self.get_scale_factor())
+        if color:
+            cr.set_source_rgb(*color)
+            cr.paint()
+        elif background is not None:
             cr.save()
             cr.scale(1 / self.get_scale_factor(), 1 / self.get_scale_factor())
             Gdk.cairo_set_source_pixbuf(cr, background, 0, 0)

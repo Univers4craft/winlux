@@ -573,6 +573,7 @@ def show_slide(picture, previous=None):
         except (OSError, ValueError): stored = {}
         if not isinstance(stored, dict): stored = {}
         stored.pop("outputs", None)
+        stored.pop("color", None)  # une image remplace la couleur unie (#1293)
         stored["default"] = shown
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(path.name + ".tmp")

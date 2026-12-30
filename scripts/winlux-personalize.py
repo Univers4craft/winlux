@@ -222,6 +222,24 @@ def set_wallpaper_fit(value):
     temporary.replace(wallpapers)
     print(_t("Préférence appliquée."))
 
+def set_wallpaper_color(value):
+    """Fond de couleur unie (#1293) : « color » de wallpaper.json, lu par le
+    bureau de Winlux et l'écran de verrouillage. « none » revient à l'image,
+    restée sous « default »."""
+    if value!="none" and not re.fullmatch(r"#[0-9a-fA-F]{6}",value): raise ValueError(_t("Couleur invalide"))
+    wallpapers=HOME/".config/winlux/wallpaper.json"
+    stored=read_wallpapers(wallpapers)
+    if value=="none": stored.pop("color",None)
+    else: stored["color"]=value.lower()
+    wallpapers.parent.mkdir(parents=True,exist_ok=True)
+    temporary=wallpapers.with_suffix(".tmp")
+    temporary.write_text(json.dumps(stored,ensure_ascii=False))
+    temporary.replace(wallpapers)
+    # Le fond animé Aurore n'a rien à faire sous une couleur unie.
+    if shutil.which("winlux-fond-anime"):
+        subprocess.run(["winlux-fond-anime","ensure"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=False)
+    print(_t("Préférence appliquée."))
+
 def apply(kind,value):
     try: state=json.loads(PREF.read_text())
     except (OSError,ValueError): state={"theme":"dark","accent":"#6a3df0"}
@@ -448,6 +466,7 @@ if __name__=="__main__":
                                 ("start-icon", "default"), ("wallpaper", "/usr/share/winlux/wallpapers/winlux-prisme-aurore.png")):
                 apply(kind, value)
         elif sys.argv[1] == "wallpaper-fit": set_wallpaper_fit(sys.argv[2])
+        elif sys.argv[1] == "wallpaper-color": set_wallpaper_color(sys.argv[2])
         else: apply(sys.argv[1],sys.argv[2])
     except (OSError,ValueError,subprocess.SubprocessError) as error:
         print(str(error),file=sys.stderr);raise SystemExit(1)
