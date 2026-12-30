@@ -1522,27 +1522,25 @@ unsafe extern "win64" fn sh_file_operation_w(op: *mut u8) -> i32 {
 
 const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
 
-/// LsaOpenPolicy : la base de stratégie locale de Windows n'existe pas ;
-/// les droits d'un compte Linux se règlent dans Paramètres > Comptes.
-/// Windows répond aussi « accès refusé » à un compte non administrateur.
+/// LsaOpenPolicy : la stratégie de la machine s'ouvre en lecture (nom et
+/// SID de la machine, #335) ; toute écriture est refusée, comme à un compte
+/// non administrateur : les droits d'un compte Linux se règlent dans
+/// Paramètres > Comptes.
 unsafe extern "win64" fn lsa_open_policy(
-    _sys: usize,
+    sys: usize,
     _attr: usize,
-    _access: u32,
+    access: u32,
     out: *mut usize,
 ) -> u32 {
-    if !out.is_null() {
-        *out = 0;
-    }
-    STATUS_ACCESS_DENIED
+    super::advapi32_releve::lsa_open_local_policy(sys as *const u8, access, out)
 }
 
 extern "win64" fn lsa_add_account_rights(_h: usize, _sid: usize, _rights: usize, _n: u32) -> u32 {
     STATUS_ACCESS_DENIED
 }
 
-extern "win64" fn lsa_close(_h: usize) -> u32 {
-    0
+extern "win64" fn lsa_close(h: usize) -> u32 {
+    super::advapi32_releve::lsa_close_policy(h)
 }
 
 /// LookupAccountNameW : seul le compte courant (et « Everyone ») a un SID

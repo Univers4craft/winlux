@@ -4876,6 +4876,12 @@ pub const BACKEND_GEOMETRY: u32 = 0x5751;
 /// posté par un programme : GetCurrentInputMessageSource le rattache à son
 /// appareil (#1932).
 pub const BACKEND_INPUT: u32 = 0x5752;
+/// `l_private` du WM_SIZE posté par CreateWindowEx. Il ne sort de la file
+/// qu'après les SetWindowPos du programme : il porte alors la taille client
+/// du moment, pas celle de la création. Windows n'annonce jamais une taille
+/// périmée ; 7-Zip mettait sa liste en page pour la hauteur de création
+/// (260 px) dans une fenêtre de 574 (#1047), WinDirStat pareil (#1094).
+pub const CREATION_SIZE: u32 = 0x5753;
 
 /// Messages souris de la zone client et du cadre, et WM_POINTER*.
 pub fn is_mouse_message(message: u32) -> bool {
@@ -5690,6 +5696,19 @@ pub fn take_message(q: &Queue, hwnd: usize, min: u32, max: u32) -> Option<Msg> {
             continue;
         }
         break m;
+    };
+    let taken = if taken.message == WM_SIZE && taken.l_private == CREATION_SIZE {
+        let lparam = window_client_rect(taken.hwnd).map_or(taken.lparam, |c| {
+            (((c.height() as u32 as usize & 0xFFFF) << 16) | (c.width() as u32 as usize & 0xFFFF))
+                as isize
+        });
+        Msg {
+            lparam,
+            l_private: 0,
+            ..taken
+        }
+    } else {
+        taken
     };
     if taken.message == WM_PAINT {
         // Le WM_PAINT n'est plus en file ; la zone reste invalidée tant que

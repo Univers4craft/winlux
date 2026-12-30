@@ -1217,11 +1217,26 @@ pub fn find_dll_file(dll: &str, importer: &Path) -> Option<PathBuf> {
     } else {
         format!("{want}.dll")
     };
-    // Assemblies privées du manifeste de l'exe : elles passent avant le
-    // dossier de l'appli (#3195).
+    // Assemblies du manifeste de l'exe (partagées dans WinSxS, puis
+    // privées) : elles passent avant le dossier de l'appli (#3195, #1113).
     if DLL_SEARCH.with(|slot| slot.borrow().is_none()) {
         if let Some(p) = private_assembly_file(&want, &want_dll) {
             return Some(p);
+        }
+        // Une DLL a son propre manifeste (mfc80.dll dépend de
+        // Microsoft.VC80.CRT) : ses assemblies partagées valent pour ses
+        // imports (#1113).
+        if let Some(m) = find_module_by_path(importer)
+            .filter(|m| main_module().is_none_or(|exe| exe.base != m.base))
+        {
+            if let Some(text) = dlls::resource::dll_manifest(m.base) {
+                if let Some((_, p)) = shared_assembly_files(&text, &winsxs_dir(), m.pe.x86)
+                    .into_iter()
+                    .find(|(n, _)| *n == want || *n == want_dll)
+                {
+                    return Some(p);
+                }
+            }
         }
     }
     for d in dirs {
@@ -1235,7 +1250,13 @@ pub fn find_dll_file(dll: &str, importer: &Path) -> Option<PathBuf> {
             }
         }
     }
-    None
+    // Écart voulu : une CRT Visual C++ 2005/2008 chargée sans manifeste
+    // (LoadLibrary depuis une DLL, manifeste absent) se prend dans WinSxS,
+    // où l'installe son redistribuable (#1113).
+    let x86 = find_module_by_path(importer)
+        .or_else(main_module)
+        .is_none_or(|m| m.pe.x86);
+    winsxs_runtime_file(&winsxs_dir(), &want_dll, x86)
 }
 
 /// Fichiers des assemblies privées déclarées par le manifeste de l'exe,
@@ -1257,8 +1278,14 @@ fn private_assembly_file(want: &str, want_dll: &str) -> Option<PathBuf> {
             side.push(".manifest");
             std::fs::read_to_string(side).ok()
         });
+        // Assemblies partagées (WinSxS) d'abord, puis privées : Learn,
+        // « Assembly Searching Sequence » (#1113).
         let files = match (manifest, exe.path.parent()) {
-            (Some(m), Some(appdir)) => private_assembly_files(&m, appdir),
+            (Some(m), Some(appdir)) => {
+                let mut files = shared_assembly_files(&m, &winsxs_dir(), exe.pe.x86);
+                files.extend(private_assembly_files(&m, appdir));
+                files
+            }
             _ => Vec::new(),
         };
         *g = Some((exe.base, files));
@@ -1322,6 +1349,233 @@ pub fn private_assembly_files(manifest: &str, appdir: &Path) -> Vec<(String, Pat
         }
     }
     out
+}
+
+/// `C:\Windows\WinSxS` côté Linux.
+fn winsxs_dir() -> PathBuf {
+    crate::paths::to_linux("C:\\Windows\\WinSxS")
+}
+
+/// Version d'assembly `a.b.c.d`.
+fn assembly_version(s: &str) -> Option<[u16; 4]> {
+    let mut v = [0u16; 4];
+    let mut parts = s.trim().split('.');
+    for slot in &mut v {
+        *slot = parts.next()?.parse().ok()?;
+    }
+    parts.next().is_none().then_some(v)
+}
+
+/// Dossiers et fichiers de `dir` (nom en minuscules, chemin).
+fn entries_ci(dir: &Path) -> Vec<(String, PathBuf)> {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| {
+                    (
+                        e.file_name().to_string_lossy().to_ascii_lowercase(),
+                        e.path(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Version demandée après la stratégie d'éditeur (Learn, « Publisher
+/// Configuration Files ») : un `<bindingRedirect oldVersion="a-b"
+/// newVersion="c"/>` posé dans WinSxS par l'installeur de l'assembly. Le
+/// dossier de la stratégie se nomme
+/// `<arch>_policy.<majeur>.<mineur>.<nom>_<jeton>_…`, rangé directement
+/// dans WinSxS (Vista et suivants, manifeste aussi dans `Manifests\`) ou
+/// dans `Policies\` (XP, fichiers `<version>.policy`). La plus haute
+/// redirection qui couvre la version demandée l'emporte.
+fn publisher_policy(
+    winsxs: &[(String, PathBuf)],
+    root: &Path,
+    prefix: &str,
+    version: [u16; 4],
+) -> [u16; 4] {
+    let mut files = Vec::new();
+    let policies = child_ci(root, "Policies")
+        .map(|d| entries_ci(&d))
+        .unwrap_or_default();
+    for (n, p) in winsxs.iter().chain(policies.iter()) {
+        if n.starts_with(prefix) && p.is_dir() {
+            files.extend(entries_ci(p));
+        }
+    }
+    if let Some(manifests) = child_ci(root, "Manifests") {
+        files.extend(
+            entries_ci(&manifests)
+                .into_iter()
+                .filter(|(n, _)| n.starts_with(prefix)),
+        );
+    }
+    let mut best: Option<[u16; 4]> = None;
+    for (n, p) in files {
+        if !(n.ends_with(".policy") || n.ends_with(".manifest")) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&p) else {
+            continue;
+        };
+        for tag in text.split("<bindingRedirect").skip(1) {
+            let tag = tag.split('>').next().unwrap_or("");
+            let (Some(old), Some(new)) = (xml_attr(tag, "oldVersion"), xml_attr(tag, "newVersion"))
+            else {
+                continue;
+            };
+            let Some(new) = assembly_version(&new) else {
+                continue;
+            };
+            let (low, high) = match old.split_once('-') {
+                Some((a, b)) => (assembly_version(a), assembly_version(b)),
+                None => (assembly_version(&old), assembly_version(&old)),
+            };
+            let (Some(low), Some(high)) = (low, high) else {
+                continue;
+            };
+            if low <= version && version <= high && best.is_none_or(|b| new > b) {
+                best = Some(new);
+            }
+        }
+    }
+    best.unwrap_or(version)
+}
+
+/// (nom en minuscules, chemin) de chaque fichier des assemblies partagées
+/// (celles qui ont un `publicKeyToken`) dont dépend `manifest`, trouvées
+/// dans `winsxs` (#1113). Learn, « Assembly Searching Sequence » : une
+/// assembly partagée se cherche d'abord dans WinSxS, après la stratégie
+/// d'éditeur, dans le dossier `<arch>_<nom>_<jeton>_<version>_<langue>_…`
+/// (Vista et suivants, langue `none` pour une assembly neutre ; `x-ww`
+/// sous XP). Écart voulu avec Windows : sans dossier de la version exacte,
+/// la plus haute version installée de même majeur.mineur, plus récente que
+/// celle demandée, est prise.
+pub fn shared_assembly_files(manifest: &str, winsxs: &Path, x86: bool) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let mut listing: Option<Vec<(String, PathBuf)>> = None;
+    for dep in manifest.split("<dependentAssembly").skip(1) {
+        let dep = dep.split("</dependentAssembly").next().unwrap_or(dep);
+        let Some(identity) = xml_tag(dep, "assemblyIdentity") else {
+            continue;
+        };
+        let attr = |a: &str| xml_attr(identity, a).map(|v| v.trim().to_ascii_lowercase());
+        let (Some(name), Some(token), Some(version)) = (
+            attr("name"),
+            attr("publicKeyToken"),
+            attr("version").as_deref().and_then(assembly_version),
+        ) else {
+            continue;
+        };
+        // Noms reconstruits en chemin : ni séparateur ni « .. ».
+        let safe = |s: &str| {
+            !s.is_empty()
+                && !s.contains("..")
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        };
+        if !safe(&name) || !safe(&token) || token == "null" {
+            continue;
+        }
+        let arch = match attr("processorArchitecture").as_deref() {
+            None | Some("") | Some("*") => if x86 { "x86" } else { "amd64" }.to_string(),
+            Some(a) if safe(a) => a.to_string(),
+            Some(_) => continue,
+        };
+        let language = attr("language").filter(|l| !l.is_empty() && l != "*" && l != "neutral");
+        let entries = listing.get_or_insert_with(|| entries_ci(winsxs));
+        let policy = format!(
+            "{arch}_policy.{}.{}.{name}_{token}_",
+            version[0], version[1]
+        );
+        let version = publisher_policy(entries, winsxs, &policy, version);
+        let prefix = format!("{arch}_{name}_{token}_");
+        let mut exact = None;
+        let mut higher: Option<([u16; 4], PathBuf)> = None;
+        for (n, p) in entries.iter() {
+            let Some(rest) = n.strip_prefix(&prefix) else {
+                continue;
+            };
+            let mut parts = rest.split('_');
+            let (Some(v), Some(lang)) = (parts.next().and_then(assembly_version), parts.next())
+            else {
+                continue;
+            };
+            let lang_ok = match &language {
+                Some(l) => lang == l,
+                None => lang == "none" || lang == "x-ww",
+            };
+            if !lang_ok || !p.is_dir() {
+                continue;
+            }
+            if v == version {
+                exact = Some(p.clone());
+            } else if v[..2] == version[..2]
+                && v > version
+                && higher.as_ref().is_none_or(|(h, _)| v > *h)
+            {
+                higher = Some((v, p.clone()));
+            }
+        }
+        let Some(dir) = exact.or(higher.map(|(_, p)| p)) else {
+            continue;
+        };
+        out.extend(entries_ci(&dir).into_iter().filter(|(_, p)| p.is_file()));
+    }
+    out
+}
+
+/// Assembly WinSxS des bibliothèques Visual C++ 2005 et 2008 (`msvcp80`,
+/// `mfc90u`…), pour `winsxs_runtime_file`.
+fn runtime_assembly(dll: &str) -> Option<String> {
+    let stem = dll.strip_suffix(".dll")?;
+    for ver in ["80", "90"] {
+        let Some(head) = stem.strip_suffix(ver).or_else(|| {
+            ["u", "d", "ud"]
+                .iter()
+                .find_map(|s| stem.strip_suffix(s)?.strip_suffix(ver))
+        }) else {
+            continue;
+        };
+        let family = match head {
+            "msvcr" | "msvcp" | "msvcm" => "crt",
+            "mfc" | "mfcm" => "mfc",
+            "atl" => "atl",
+            _ => continue,
+        };
+        return Some(format!("microsoft.vc{ver}.{family}"));
+    }
+    None
+}
+
+/// `dll` (en minuscules) d'une bibliothèque Visual C++ 2005/2008, dans la
+/// plus haute version de son assembly installée dans `winsxs` pour
+/// l'architecture voulue, quel que soit le jeton (#1113).
+pub fn winsxs_runtime_file(winsxs: &Path, dll: &str, x86: bool) -> Option<PathBuf> {
+    let name = runtime_assembly(dll)?;
+    let prefix = format!("{}_{name}_", if x86 { "x86" } else { "amd64" });
+    let mut best: Option<([u16; 4], PathBuf)> = None;
+    for (n, dir) in entries_ci(winsxs) {
+        let Some(rest) = n.strip_prefix(&prefix) else {
+            continue;
+        };
+        let mut parts = rest.split('_').skip(1);
+        let (Some(v), Some(lang)) = (parts.next().and_then(assembly_version), parts.next()) else {
+            continue;
+        };
+        if !(lang == "none" || lang == "x-ww") || best.as_ref().is_some_and(|(b, _)| *b >= v) {
+            continue;
+        }
+        if let Some((_, f)) = entries_ci(&dir)
+            .into_iter()
+            .find(|(f, p)| f == dll && p.is_file())
+        {
+            best = Some((v, f));
+        }
+    }
+    best.map(|(_, p)| p)
 }
 
 /// Contenu de la première balise `<tag …>` de `xml`.
@@ -1608,11 +1862,14 @@ fn fill_thunks(m: &Module, dll: &str, lookup_rva: usize, iat_rva: usize) -> Resu
         if dst.checked_add(width).is_none_or(|x| x > m.size) {
             return Err("IAT hors de l'image".into());
         }
+        // Rien n'oblige l'IAT d'un PE 64 bits à être alignée sur 8 : celle
+        // de Rufus 4.16 est à une adresse multiple de 4 seulement. Une
+        // écriture alignée y est un comportement indéfini.
         unsafe {
             if m.pe.x86 {
                 ((m.base + dst) as *mut u32).write_unaligned(addr as u32);
             } else {
-                *((m.base + dst) as *mut usize) = addr;
+                ((m.base + dst) as *mut usize).write_unaligned(addr);
             }
         }
         i += 1;
@@ -2476,5 +2733,160 @@ mod tests_assemblies_privees {
             vec![("ma.lib.dll".to_string(), appdir.join("Ma.Lib.dll"))]
         );
         let _ = std::fs::remove_dir_all(&appdir);
+    }
+}
+
+#[cfg(test)]
+mod tests_winsxs {
+    use std::path::Path;
+
+    fn dir(root: &Path, name: &str, files: &[(&str, &str)]) {
+        let d = root.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        for (f, text) in files {
+            std::fs::write(d.join(f), text).unwrap();
+        }
+    }
+
+    const EXE: &str = r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+<dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.VC80.CRT" version="8.0.50727.762" processorArchitecture="x86" publicKeyToken="1fc8b3b9a1e18e3b"></assemblyIdentity></dependentAssembly></dependency>
+</assembly>"#;
+
+    /// #1113 : la stratégie d'éditeur redirige 762 vers 6195, dont le
+    /// dossier WinSxS (disposition Vista) contient msvcp80.dll.
+    #[test]
+    fn assembly_partagee_par_la_strategie_d_editeur_1113() {
+        let root = std::env::temp_dir().join(format!("winlux-winsxs-1113-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let crt = "x86_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.6195_none_d09154e044272b9a";
+        dir(&root, crt, &[("msvcp80.dll", "MZ"), ("msvcr80.dll", "MZ")]);
+        dir(
+            &root,
+            "amd64_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.6195_none_88e41e092fab0294",
+            &[("msvcp80.dll", "MZ")],
+        );
+        dir(
+            &root,
+            "x86_policy.8.0.microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.6195_none_f8b4e6f3c9a8e3a1",
+            &[(
+                "8.0.50727.6195.policy",
+                "<assembly><dependency><dependentAssembly>\
+                 <assemblyIdentity name='Microsoft.VC80.CRT' processorArchitecture='x86' publicKeyToken='1fc8b3b9a1e18e3b'/>\
+                 <bindingRedirect oldVersion='8.0.41204.256-8.0.50608.0' newVersion='8.0.50727.6195'/>\
+                 <bindingRedirect oldVersion='8.0.50727.42-8.0.50727.6195' newVersion='8.0.50727.6195'/>\
+                 </dependentAssembly></dependency></assembly>",
+            )],
+        );
+        let files = super::shared_assembly_files(EXE, &root, true);
+        assert!(
+            files.contains(&(
+                "msvcp80.dll".to_string(),
+                root.join(crt).join("msvcp80.dll")
+            )),
+            "{files:?}"
+        );
+        // Programme 64 bits, architecture « * » : le dossier amd64.
+        let x64 = EXE.replace(
+            "processorArchitecture=\"x86\"",
+            "processorArchitecture=\"*\"",
+        );
+        let files = super::shared_assembly_files(&x64, &root, false);
+        assert!(
+            files
+                .iter()
+                .all(|(_, p)| p.to_string_lossy().contains("amd64_"))
+                && files.len() == 1,
+            "{files:?}"
+        );
+        // Assembly sans jeton (privée) ou nom qui sort du dossier : ignorée.
+        assert!(
+            super::shared_assembly_files(&EXE.replace("publicKeyToken", "x"), &root, true)
+                .is_empty()
+        );
+        let evil = EXE.replace("Microsoft.VC80.CRT", "../x");
+        assert!(super::shared_assembly_files(&evil, &root, true).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Sans manifeste : la plus haute version de l'assembly de la CRT, pour
+    /// l'architecture voulue.
+    #[test]
+    fn crt_sans_manifeste_1113() {
+        let root =
+            std::env::temp_dir().join(format!("winlux-winsxs-crt-1113-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let old = "x86_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.762_none_10b2f55f9bffb8f8";
+        let new = "x86_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.6195_none_d09154e044272b9a";
+        dir(&root, old, &[("msvcp80.dll", "MZ")]);
+        dir(&root, new, &[("MSVCP80.dll", "MZ")]);
+        dir(
+            &root,
+            "amd64_microsoft.vc80.crt_1fc8b3b9a1e18e3b_9.0.0.0_none_0",
+            &[("msvcp80.dll", "MZ")],
+        );
+        dir(
+            &root,
+            "x86_microsoft.vc90.mfc_1fc8b3b9a1e18e3b_9.0.30729.6161_none_0",
+            &[("mfc90u.dll", "MZ")],
+        );
+        let f = |d: &str, x86| super::winsxs_runtime_file(&root, d, x86);
+        assert_eq!(
+            f("msvcp80.dll", true),
+            Some(root.join(new).join("MSVCP80.dll"))
+        );
+        assert!(f("msvcp80.dll", false)
+            .unwrap()
+            .starts_with(root.join("amd64_microsoft.vc80.crt_1fc8b3b9a1e18e3b_9.0.0.0_none_0")));
+        assert!(f("mfc90u.dll", true).is_some());
+        assert_eq!(f("msvcr80.dll", true), None, "fichier absent");
+        assert_eq!(f("msvcp140.dll", true), None);
+        assert_eq!(f("kernel32.dll", true), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Disposition XP : dossier `…_x-ww_…`, stratégie dans `Policies\`, et
+    /// version exacte sans stratégie.
+    #[test]
+    fn assembly_partagee_disposition_xp_1113() {
+        let root =
+            std::env::temp_dir().join(format!("winlux-winsxs-xp-1113-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let v762 = "x86_Microsoft.VC80.CRT_1fc8b3b9a1e18e3b_8.0.50727.762_x-ww_6b128700";
+        dir(&root, v762, &[("MSVCP80.dll", "MZ")]);
+        let files = super::shared_assembly_files(EXE, &root, true);
+        assert_eq!(
+            files,
+            vec![(
+                "msvcp80.dll".to_string(),
+                root.join(v762).join("MSVCP80.dll")
+            )]
+        );
+        let v6195 = "x86_Microsoft.VC80.CRT_1fc8b3b9a1e18e3b_8.0.50727.6195_x-ww_44262b86";
+        dir(&root, v6195, &[("MSVCP80.dll", "MZ")]);
+        dir(
+            &root.join("Policies"),
+            "x86_policy.8.0.Microsoft.VC80.CRT_1fc8b3b9a1e18e3b_x-ww_77c24773",
+            &[("8.0.50727.6195.policy", "<bindingRedirect oldVersion=\"8.0.41204.256-8.0.50727.6195\" newVersion=\"8.0.50727.6195\"/>")],
+        );
+        let files = super::shared_assembly_files(EXE, &root, true);
+        assert_eq!(
+            files,
+            vec![(
+                "msvcp80.dll".to_string(),
+                root.join(v6195).join("MSVCP80.dll")
+            )]
+        );
+        // Sans stratégie : la plus haute version de même 8.0 si l'exacte manque.
+        std::fs::remove_dir_all(root.join("Policies")).unwrap();
+        std::fs::remove_dir_all(root.join(v762)).unwrap();
+        let files = super::shared_assembly_files(EXE, &root, true);
+        assert_eq!(
+            files,
+            vec![(
+                "msvcp80.dll".to_string(),
+                root.join(v6195).join("MSVCP80.dll")
+            )]
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

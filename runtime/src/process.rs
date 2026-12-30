@@ -995,6 +995,25 @@ pub fn teb_known(t: usize) -> bool {
         .contains(&t)
 }
 
+/// Bornes (StackLimit, StackBase) de la pile d'un thread vivant qui contient
+/// `address`, d'après les TEB connus. Un TEB n'est démappé qu'après son
+/// retrait de la liste, sous le même verrou : sa lecture ici est sûre.
+pub fn thread_stack_containing(address: usize) -> Option<(usize, usize)> {
+    let threads = THREAD_TEBS
+        .get()?
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    threads.iter().find_map(|&t| {
+        let (base, limit) = unsafe {
+            (
+                *((t + TEB_STACK_BASE) as *const usize),
+                *((t + TEB_STACK_LIMIT) as *const usize),
+            )
+        };
+        (limit < base && address >= limit && address < base).then_some((limit, base))
+    })
+}
+
 /// Lit une valeur TLS Win32 du TEB courant.
 pub fn tls_value(index: u32) -> Option<usize> {
     let t = teb();
