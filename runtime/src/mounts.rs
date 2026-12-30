@@ -105,6 +105,103 @@ pub fn registry_file() -> PathBuf {
     state_dir().join("mounts.tsv")
 }
 
+/// Le registre de root (#1606) : disques, téléphones, images montées par
+/// root. Dossier `root/` du dossier d'état, à root seul (0755) : le service
+/// des volumes n'agit (démontage, suppression de dossier) que sur des
+/// entrées qu'il a écrites lui-même. Les lecteurs des comptes (réseau,
+/// images montées sans droits) restent dans `mounts.tsv`, ouvert à tous.
+fn root_dir() -> PathBuf {
+    state_dir().join("root")
+}
+
+fn root_registry_file() -> PathBuf {
+    root_dir().join("mounts.tsv")
+}
+
+/// Processus de root : écrit et lit le registre de root seul.
+fn privileged() -> bool {
+    #[cfg(test)]
+    if std::env::var_os("WINLUX_TEST_PRIVILEGED").is_some() {
+        return true;
+    }
+    unsafe { libc::geteuid() == 0 }
+}
+
+/// Propriétaire attendu des fichiers du registre de root : root, ou le
+/// compte qui lance les tests unitaires.
+fn root_uid() -> u32 {
+    #[cfg(test)]
+    if std::env::var_os("WINLUX_TEST_PRIVILEGED").is_some() {
+        return unsafe { libc::geteuid() };
+    }
+    0
+}
+
+/// Dossier ou fichier du registre de root digne de confiance : pas un lien,
+/// à root, sans droit d'écriture pour le groupe ni les autres.
+fn trusted(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    !meta.file_type().is_symlink() && meta.uid() == root_uid() && meta.mode() & 0o022 == 0
+}
+
+/// Crée (root) ou vérifie le dossier du registre de root. Un dossier posé
+/// d'avance par un compte, à ce nom dans le dossier ouvert à tous, est mis
+/// de côté puis remplacé.
+fn ensure_root_dir() -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let dir = root_dir();
+    // L'init le crée avant toute session ; sinon (tests, ancienne image)
+    // root le crée ici. Un nom posé d'avance par un compte est mis de côté
+    // sous un nom imprévisible, en quelques essais au plus.
+    for _ in 0..8 {
+        match std::fs::symlink_metadata(&dir) {
+            Ok(meta) if meta.is_dir() && trusted(&meta) => return Ok(dir),
+            Ok(_) => {
+                let mut rnd = [0u8; 8];
+                let _ = unsafe { libc::getrandom(rnd.as_mut_ptr().cast(), rnd.len(), 0) };
+                let aside =
+                    dir.with_file_name(format!("root.refuse.{:016x}", u64::from_ne_bytes(rnd)));
+                crate::log_warn!(
+                    "volumes",
+                    "{} n'appartient pas à root : mis de côté ({})",
+                    dir.display(),
+                    aside.display()
+                );
+                match std::fs::rename(&dir, &aside) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => continue,
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        match std::fs::DirBuilder::new().mode(0o755).create(&dir) {
+            Ok(()) => {
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        // Revérifié : un compte a pu reposer quelque chose entre les deux.
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        format!("{} : dossier de root introuvable", dir.display()),
+    ))
+}
+
+/// Registre de root lu par tous : seulement si dossier et fichier sont à
+/// root et protégés en écriture.
+fn read_root_registry() -> Vec<Mount> {
+    let dir = root_dir();
+    match std::fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.is_dir() && trusted(&meta) => {}
+        _ => return Vec::new(),
+    }
+    read_registry_checked(&root_registry_file(), true)
+}
+
 fn parse_all(text: &str) -> Vec<Mount> {
     text.lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
@@ -112,17 +209,47 @@ fn parse_all(text: &str) -> Vec<Mount> {
         .collect()
 }
 
-/// Tous les lecteurs dynamiques déclarés.
+/// Tous les lecteurs dynamiques déclarés : ceux de root, puis ceux des
+/// comptes sur les lettres restées libres. Root ne lit que les siens
+/// (#1606) : rien de ce qu'un compte écrit ne guide ses actions.
 pub fn list() -> Vec<Mount> {
-    read_registry(&registry_file())
+    let mut all = read_root_registry();
+    if privileged() {
+        return all;
+    }
+    for m in read_registry(&registry_file()) {
+        if !all.iter().any(|x| x.letter == m.letter) {
+            all.push(m);
+        }
+    }
+    all.sort_by_key(|x| x.letter);
+    all
+}
+
+/// Lettres de l'autre registre, interdites à celui qu'on écrit : un compte
+/// ne prend jamais une lettre de root. Root ignore celles des comptes (un
+/// compte ne peut pas lui prendre toutes les lettres), et la sienne gagne
+/// à la lecture.
+fn other_letters() -> Vec<char> {
+    if privileged() {
+        Vec::new()
+    } else {
+        read_root_registry().iter().map(|m| m.letter).collect()
+    }
 }
 
 /// Registre lu sans suivre de lien ni bloquer sur un tube posé à sa place
 /// (#1534) : seulement un fichier ordinaire.
 fn read_registry(path: &std::path::Path) -> Vec<Mount> {
+    read_registry_checked(path, false)
+}
+
+/// `owned` : le fichier doit en plus être à root et protégé en écriture.
+fn read_registry_checked(path: &std::path::Path, owned: bool) -> Vec<Mount> {
     use std::io::Read;
     let mut text = String::new();
     match open_regular(path, std::fs::OpenOptions::new().read(true)) {
+        Ok(f) if owned && !f.metadata().map(|m| trusted(&m)).unwrap_or(false) => Vec::new(),
         Ok(mut f) => {
             let _ = f.read_to_string(&mut text);
             parse_all(&text)
@@ -194,16 +321,48 @@ fn open_regular(
 }
 
 /// Lit, modifie et réécrit le registre sous son verrou, en une opération.
+static LAST_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Vrai si le dernier `with_lock` n'a pas pu écrire le registre (verrou
+/// occupé, dossier ou fichier refusé…) ; remis à faux à la lecture.
+pub fn last_failed() -> bool {
+    LAST_FAILED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) fn with_lock<T>(
     f: impl FnOnce(&mut Vec<Mount>) -> std::io::Result<T>,
 ) -> std::io::Result<T> {
+    let mut own_error = false;
+    let r = with_lock_inner(|all| {
+        let res = f(all);
+        own_error = res.is_err();
+        res
+    });
+    // Échec du verrou, du dossier ou de l'écriture : à réessayer. Une
+    // erreur de la fonction elle-même (lettre déjà prise) ne l'est pas.
+    if r.is_err() && !own_error {
+        LAST_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    r
+}
+
+fn with_lock_inner<T>(f: impl FnOnce(&mut Vec<Mount>) -> std::io::Result<T>) -> std::io::Result<T> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use std::os::unix::io::AsRawFd;
-    let dir = state_dir();
-    std::fs::create_dir_all(&dir)?;
+    let root = privileged();
+    let dir = if root {
+        std::fs::create_dir_all(state_dir())?;
+        ensure_root_dir()?
+    } else {
+        let d = state_dir();
+        std::fs::create_dir_all(&d)?;
+        d
+    };
     let lock_path = dir.join("mounts.lock");
     // flock n'a pas besoin d'écrire : lecture seule si le fichier existe, pour
-    // qu'un verrou créé par root reste utilisable par les comptes.
+    // qu'un verrou partagé créé par root reste utilisable par les comptes.
+    // Celui de root est à lui seul (0600) : aucun compte ne peut le tenir.
+    let lock_mode = if root { 0o600 } else { 0o666 };
     let lock = match open_regular(&lock_path, std::fs::OpenOptions::new().read(true)) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -213,14 +372,13 @@ pub(crate) fn with_lock<T>(
                     .write(true)
                     .create(true)
                     .truncate(false)
-                    .mode(0o666),
+                    .mode(lock_mode),
             )?;
-            let _ = f.set_permissions(std::fs::Permissions::from_mode(0o666));
+            let _ = f.set_permissions(std::fs::Permissions::from_mode(lock_mode));
             f
         }
         Err(e) => return Err(e),
     };
-    let root = unsafe { libc::geteuid() } == 0;
     let wait = if root { ROOT_LOCK_WAIT } else { USER_LOCK_WAIT };
     if !lock_exclusive(lock.as_raw_fd(), wait) {
         // Jamais d'écriture sans le verrou : l'appelant réessaie plus tard.
@@ -236,7 +394,7 @@ pub(crate) fn with_lock<T>(
         ));
     }
     let file = dir.join("mounts.tsv");
-    let mut all = read_registry(&file);
+    let mut all = read_registry_checked(&file, root);
     let r = f(&mut all)?;
     // Nom imprévisible, créé neuf (O_EXCL, sans suivre de lien) : rien de
     // posé d'avance par un compte n'est suivi, tronqué ni retiré (#1534).
@@ -279,8 +437,12 @@ pub(crate) fn with_lock<T>(
 
 /// Ajoute un lecteur ; refuse une lettre déjà occupée ou réservée.
 pub fn add(m: Mount) -> std::io::Result<()> {
+    let taken = other_letters();
     with_lock(|all| {
-        if reserved(m.letter) || all.iter().any(|x| x.letter == m.letter) {
+        if reserved(m.letter)
+            || taken.contains(&m.letter)
+            || all.iter().any(|x| x.letter == m.letter)
+        {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
                 format!("lettre {}: déjà utilisée", m.letter),
@@ -294,8 +456,10 @@ pub fn add(m: Mount) -> std::io::Result<()> {
 
 /// Réserve la première lettre libre et ajoute le lecteur en une opération.
 pub fn add_auto(mut m: Mount) -> std::io::Result<char> {
+    let taken = other_letters();
     with_lock(|all| {
-        let l = first_free(all)
+        let l = ('D'..='Y')
+            .find(|&l| !reserved(l) && !taken.contains(&l) && !all.iter().any(|m| m.letter == l))
             .ok_or_else(|| std::io::Error::other("aucune lettre de lecteur libre"))?;
         m.letter = l;
         all.push(m);
@@ -439,6 +603,65 @@ mod tests {
         assert!(root_of('Y').unwrap().starts_with("/nonexistent"));
         assert_eq!(remove('d').unwrap().map(|m| m.letter), Some('D'));
         assert_eq!(alloc_letter(), Some('D'));
+        std::env::remove_var("WINLUX_STATE_DIR");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1606 : root écrit et lit son propre registre, à lui seul ; les
+    /// entrées des comptes ne guident jamais root, et un compte ne prend
+    /// jamais une lettre de root.
+    #[test]
+    fn registre_de_root_separe_1606() {
+        use std::os::unix::fs::PermissionsExt;
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("winlux-mounts-1606-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("WINLUX_STATE_DIR", &dir);
+        // Un compte a posé d'avance un dossier root/ ouvert à tous.
+        std::fs::create_dir(dir.join("root")).unwrap();
+        std::fs::set_permissions(dir.join("root"), std::fs::Permissions::from_mode(0o777)).unwrap();
+        std::fs::write(dir.join("root/mounts.tsv"), sample('F').to_line() + "\n").unwrap();
+        // Entrées d'un compte dans le registre partagé, dont une sur D:.
+        let mut evil = sample('D');
+        evil.kind = "disk".into();
+        evil.mountpoint = PathBuf::from("/home/autre");
+        std::fs::write(
+            dir.join("mounts.tsv"),
+            format!("{}\n{}\n", evil.to_line(), sample('E').to_line()),
+        )
+        .unwrap();
+        std::env::set_var("WINLUX_TEST_PRIVILEGED", "1");
+        // Root ne voit rien du compte, ni le faux dossier root/.
+        assert!(list().is_empty(), "{:?}", list());
+        let mut disk = sample('D');
+        disk.kind = "disk".into();
+        assert_eq!(add_auto(disk).unwrap(), 'D');
+        let meta = std::fs::metadata(dir.join("root")).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o755);
+        let lock = std::fs::metadata(dir.join("root/mounts.lock")).unwrap();
+        assert_eq!(lock.permissions().mode() & 0o777, 0o600);
+        assert!(std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("root.refuse.")));
+        assert_eq!(list().len(), 1);
+        std::env::remove_var("WINLUX_TEST_PRIVILEGED");
+        // Un compte : D: de root (pas celui du compte), puis E: du compte.
+        let all = list();
+        assert_eq!(all.iter().map(|m| m.letter).collect::<String>(), "DE");
+        assert_eq!(all[0].mountpoint, PathBuf::from("/run/winlux/media/x"));
+        assert!(add(sample('D')).is_err());
+        assert_eq!(add_auto(sample('A')).unwrap(), 'F');
+        // Fichier de root rendu inscriptible par tous : plus cru.
+        std::fs::set_permissions(
+            dir.join("root/mounts.tsv"),
+            std::fs::Permissions::from_mode(0o666),
+        )
+        .unwrap();
+        assert!(!list()
+            .iter()
+            .any(|m| m.mountpoint == PathBuf::from("/run/winlux/media/x") && m.kind == "disk"));
         std::env::remove_var("WINLUX_STATE_DIR");
         let _ = std::fs::remove_dir_all(&dir);
     }
