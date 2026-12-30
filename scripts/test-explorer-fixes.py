@@ -28,6 +28,13 @@ def ok(condition, label):
 
 
 explorer = (SHELL / "explorer.rs").read_text(encoding="utf-8")
+
+# #96 : la liste défile jusqu'à la sélection au clavier ; Page suivante et
+# Page précédente existent et avancent d'une page de lignes.
+keys = explorer[explorer.index("let cur_v = (0..p.nview)"):explorer.index("0x24 if p.nview > 0 => move_to(p, 0)")]
+ok("ensure_visible(p, &r, v)" in keys and "KEY_GEO.map" in keys, "#96 : sélection au clavier gardée visible (défilement)")
+ok("0x21 | 0x22 if p.nview > 0" in keys and "v + page" in keys, "#96 : Page suivante / Page précédente")
+ok("KEY_GEO = Some(geo);" in explorer, "#96 : géométrie du dernier dessin gardée pour le clavier")
 copy = (SHELL / "explorer_copy.rs").read_text(encoding="utf-8")
 notepad = (SHELL / "notepad.rs").read_text(encoding="utf-8")
 ffi = (ROOT / "runtime/src/archive/ffi.rs").read_text(encoding="utf-8")

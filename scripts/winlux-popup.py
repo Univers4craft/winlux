@@ -50,7 +50,7 @@ def _interface_lang():
         except OSError:
             pass
     code = (code or os.environ.get("LANG", "fr"))[:2].lower()
-    return code if code in ("fr", "en", "es", "de") else "fr"
+    return code if code in ("fr", "en", "es", "de") else ("en" if code.isalpha() and code not in ("c", "po") else "fr")
 
 
 _LANG = _interface_lang()
@@ -82,6 +82,8 @@ _TR = {
     'Application': ('Application', 'Aplicación', 'Anwendung'),
     'Volume Winlux': ('Winlux volume', 'Volumen de Winlux', 'Winlux-Lautstärke'),
     'Alimentation Winlux': ('Winlux power', 'Energía de Winlux', 'Winlux-Energie'),
+    'Réduire le calendrier': ('Collapse calendar', 'Contraer el calendario', 'Kalender einklappen'),
+    'Afficher le calendrier': ('Show calendar', 'Mostrar el calendario', 'Kalender anzeigen'),
     'Notifications et calendrier': ('Notifications and calendar', 'Notificaciones y calendario', 'Benachrichtigungen und Kalender'),
     'Volume de sortie': ('Output volume', 'Volumen de salida', 'Ausgabelautstärke'),
     'Volume de sortie, en pourcentage': ('Output volume, as a percentage', 'Volumen de salida, en porcentaje', 'Ausgabelautstärke in Prozent'),
@@ -666,6 +668,7 @@ class Popup(Gtk.Application):
         display=self.window.get_display()
         monitor=display.get_monitor_at_point(*display.get_default_seat().get_pointer().get_position()[1:])
         self.anchor=(monitor.get_workarea(),monitor.get_geometry())
+        if self.kind=="center":self.fit_center()
         self.place()
         GLib.idle_add(self.activate_seat)
 
@@ -679,6 +682,8 @@ class Popup(Gtk.Application):
         left=area.x>screen.x  # barre verticale à gauche (#110) : près de l'heure, en bas à gauche
         x=area.x+12 if left else area.x+area.width-width-12
         y=area.y+12 if top else area.y+area.height-height-12
+        # Jamais au-dessus du bord de l'écran (#1344) : l'en-tête reste visible.
+        x=max(area.x,x);y=max(area.y,y)
         if self.window.get_position()!=(x,y):self.window.move(x,y)
 
     def shape(self,widget,allocation):
@@ -1269,7 +1274,17 @@ class Popup(Gtk.Application):
         self.today_label=self.label("","title");self.today_button.add(self.today_label)
         self.today_button.set_tooltip_text(_t("Revenir à aujourd’hui"))
         self.today_button.connect("clicked",lambda *_:self.go_today())
-        body.pack_start(self.today_button,False,False,0)
+        # Calendrier repliable (#1344) : sur un petit écran ou à 200 %, il
+        # se replie de lui-même pour laisser voir les notifications.
+        top=Gtk.Box(spacing=4)
+        top.pack_start(self.today_button,True,True,0)
+        self.calendar_folded=False
+        self.fold_button=self.icon_button("pan-down-symbolic",_t("Réduire le calendrier"),self.toggle_calendar)
+        top.pack_end(self.fold_button,False,False,0)
+        body.pack_start(top,False,False,0)
+        self.month_box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
+        body.pack_start(self.month_box,False,False,0)
+        body=self.month_box
         nav=Gtk.Box(spacing=4)
         self.month_label=self.label("","title")
         nav.pack_start(self.month_label,True,True,0)
@@ -1291,6 +1306,33 @@ class Popup(Gtk.Application):
                 button=Gtk.Button(label="");button.get_style_context().add_class("day")
                 button.connect("clicked",self.pick_day)
                 self.grid.attach(button,column,row+1,1,1);self.days.append(button)
+
+    def show_calendar(self,folded):
+        self.month_box.set_visible(not folded)
+        tooltip=_t("Afficher le calendrier") if folded else _t("Réduire le calendrier")
+        self.fold_button.set_image(Gtk.Image.new_from_icon_name("pan-up-symbolic" if folded else "pan-down-symbolic",Gtk.IconSize.BUTTON))
+        self.fold_button.set_tooltip_text(tooltip);self.fold_button.get_accessible().set_name(tooltip)
+
+    def toggle_calendar(self):
+        self.calendar_folded=self.month_box.get_visible()
+        self.show_calendar(self.calendar_folded)
+        self.fit_center(keep_fold=True)
+
+    def fit_center(self,keep_fold=False):
+        """Le panneau tient dans la zone utile de l'écran (#1344) : d'abord le
+        calendrier se replie, puis la liste des notifications rétrécit et
+        défile. L'en-tête (Notifications, Ne pas déranger) reste visible."""
+        if not self.anchor:return
+        room=self.anchor[0].height-24
+        self.scroll.set_max_content_height(340)
+        if not keep_fold:self.show_calendar(self.calendar_folded)
+        natural=self.outer.get_preferred_height()[1]
+        if natural>room and self.month_box.get_visible() and not keep_fold:
+            self.show_calendar(True)
+            natural=self.outer.get_preferred_height()[1]
+        if natural>room:
+            self.scroll.set_max_content_height(max(60,340-(natural-room)))
+        self.window.resize(1,1)
 
     def notification_call(self,method,parameters=None):
         try:

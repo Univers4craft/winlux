@@ -1922,6 +1922,43 @@ unsafe extern "win64" fn crt_capture_previous_context(ctx: usize) {
 /// sans débogueur, ne fait rien (#2027).
 extern "win64" fn crt_debugger_hook(_code: i32) {}
 
+// ---------- Démarrage de la CRT de Visual C++ 2008 (msvcr90, #1136) ----------
+//
+// Le code de démarrage d'une DLL liée à msvcr90 (libtiff ou zlib d'un jeu
+// Cocos2d-x) les appelle avant DllMain : sans elles, le jeu s'arrêtait
+// sur 0xc0000139 dès son chargement.
+
+/// `_malloc_crt(size)` : allocation interne de la CRT, libérée par free().
+unsafe extern "win64" fn malloc_crt(n: usize) -> *mut c_void {
+    libc::malloc(n.max(1))
+}
+/// `_encoded_null()` : EncodePointer(NULL), la valeur « vide » des tables
+/// de pointeurs encodés (atexit, onexit).
+extern "win64" fn encoded_null() -> usize {
+    super::kernel32::encode_pointer(0)
+}
+/// `__CppXcptFilter(code, info)` : filtre d'exception du démarrage.
+/// EXCEPTION_CONTINUE_SEARCH : l'exception continue vers le gestionnaire
+/// suivant, comme quand aucun débogueur ne la prend.
+extern "win64" fn cpp_xcpt_filter(_code: u32, _info: *mut c_void) -> i32 {
+    0
+}
+/// `__clean_type_info_names_internal(list)` : libère les noms décorés mis
+/// en cache par type_info::name ; notre type_info ne les met pas en cache.
+extern "win64" fn clean_type_info_names_internal(_list: *mut c_void) {}
+/// `__telemetry_main_invoke_trigger` / `__telemetry_main_return_trigger`
+/// (vcruntime140) : sondes de télémétrie, sans effet.
+extern "win64" fn telemetry_trigger(_module: usize) {}
+/// `_fdtest(float*)` : comme `_dtest` pour un float. Classé en simple
+/// précision : un float dénormalisé redevient normal une fois en f64.
+unsafe extern "win64" fn fdtest(p: *const f32) -> i16 {
+    let x = p.read_unaligned();
+    if x.is_subnormal() {
+        return -2;
+    }
+    class(x as f64)
+}
+
 /// `__crtIsPackagedApp()` : jamais une application empaquetée (#1832).
 extern "win64" fn crt_is_packaged_app() -> i32 {
     0
@@ -2050,8 +2087,19 @@ pub fn exports() -> crate::dlls::Exports {
         "__crtIsPackagedApp" => fn crt_is_packaged_app, "__crtTerminateProcess" => fn crt_terminate_process,
         "__crt_debugger_hook" => fn crt_debugger_hook,
         "_calloc_crt" => fn super::crt_runtime::calloc,
-        // #435 : LÖVE 11.5 (msvcr120) appelle _malloc_crt au démarrage.
-        "_malloc_crt" => fn super::msvcrt::malloc,
+        // msvcr90 (#1136).
+        "_malloc_crt" => fn malloc_crt, "_encoded_null" => fn encoded_null,
+        "_encode_pointer" => fn super::kernel32::encode_pointer,
+        "_decode_pointer" => fn super::kernel32::decode_pointer,
+        "__CppXcptFilter" => fn cpp_xcpt_filter, "_crt_debugger_hook" => fn crt_debugger_hook,
+        "__clean_type_info_names_internal" => fn clean_type_info_names_internal,
+        "__telemetry_main_invoke_trigger" => fn telemetry_trigger,
+        "__telemetry_main_return_trigger" => fn telemetry_trigger,
+        "_fdtest" => fn fdtest,
+        // Noms décorés 32 bits d'operator delete et de set_terminate.
+        "??3@YAXPAX@Z" => fn op_delete,
+        "?set_terminate@@YAP6AXXZP6AXXZ@Z" => fn super::teams_win32::set_terminate,
+        // #435 : LÖVE 11.5 (msvcr120) appelle _realloc_crt au démarrage.
         "_realloc_crt" => fn super::crt_runtime::realloc,
     }
 }
@@ -2115,6 +2163,46 @@ mod tests {
             assert!(super::super::lookup("msvcrt", n).is_some(), "msvcrt!{n}");
         }
         assert_eq!(super::super::normalize("msvcr120.dll"), "msvcrt");
+    }
+
+    /// #1136 : le démarrage de la CRT de msvcr90 trouve ses fonctions.
+    #[test]
+    fn demarrage_crt_msvcr90_1136() {
+        let e = exports();
+        for n in [
+            "_malloc_crt",
+            "_encode_pointer",
+            "_decode_pointer",
+            "_encoded_null",
+            "__CppXcptFilter",
+            "_crt_debugger_hook",
+            "__clean_type_info_names_internal",
+            "__telemetry_main_invoke_trigger",
+            "__telemetry_main_return_trigger",
+            "_fdtest",
+            "??3@YAXPAX@Z",
+            "?set_terminate@@YAP6AXXZP6AXXZ@Z",
+        ] {
+            assert!(e.contains_key(n), "{n}");
+        }
+        assert!(super::super::lookup("msvcrt", "_malloc_crt").is_some());
+        assert!(super::super::lookup("ucrtbase", "__telemetry_main_invoke_trigger").is_some());
+        unsafe {
+            let p = malloc_crt(16);
+            assert!(!p.is_null());
+            libc::free(p);
+            assert!(!malloc_crt(0).is_null());
+            let v = 1.5f32;
+            assert_eq!(fdtest(&v), -1);
+            let z = 0.0f32;
+            assert_eq!(fdtest(&z), 0);
+            let inf = f32::INFINITY;
+            assert_eq!(fdtest(&inf), 1);
+            let tiny = f32::from_bits(1);
+            assert_eq!(fdtest(&tiny), -2);
+        }
+        assert_eq!(super::super::kernel32::decode_pointer(encoded_null()), 0);
+        assert_eq!(cpp_xcpt_filter(0xE06D7363, std::ptr::null_mut()), 0);
     }
 
     #[test]

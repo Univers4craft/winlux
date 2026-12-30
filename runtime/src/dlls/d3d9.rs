@@ -52,6 +52,11 @@ pub(crate) const D3DFMT_A8: u32 = 28;
 pub(crate) const D3DFMT_A8B8G8R8: u32 = 32;
 pub(crate) const D3DFMT_X8B8G8R8: u32 = 33;
 pub(crate) const D3DFMT_L8: u32 = 50;
+/// Formats signés (d3d9types.h) : bosselage et textures « normalizesigned »
+/// du moteur Source (#1170).
+pub(crate) const D3DFMT_V8U8: u32 = 60;
+pub(crate) const D3DFMT_Q8W8V8U8: u32 = 63;
+pub(crate) const D3DFMT_V16U16: u32 = 64;
 pub(crate) const D3DFMT_A8L8: u32 = 51;
 pub(crate) const D3DFMT_D16_LOCKABLE: u32 = 70;
 pub(crate) const D3DFMT_D32: u32 = 71;
@@ -147,6 +152,11 @@ pub(crate) fn format_info(f: u32) -> Option<FormatInfo> {
             gl::GL_UNSIGNED_BYTE,
             2,
         ),
+        // Signés normalisés : en mémoire U, V (puis W, Q), lus par D3D9 comme
+        // R, G, B, A ; pas des cibles de rendu, comme sur le matériel D3D9.
+        D3DFMT_V8U8 => fi(gl::GL_RG8_SNORM, gl::GL_RG, gl::GL_BYTE, 2),
+        D3DFMT_Q8W8V8U8 => fi(gl::GL_RGBA8_SNORM, gl::GL_RGBA, gl::GL_BYTE, 4),
+        D3DFMT_V16U16 => fi(gl::GL_RG16_SNORM, gl::GL_RG, gl::GL_SHORT, 4),
         D3DFMT_R16F => fi(gl::GL_R16F, gl::GL_RED, gl::GL_HALF_FLOAT, 2),
         D3DFMT_G16R16F => fi(gl::GL_RG16F, gl::GL_RG, gl::GL_HALF_FLOAT, 4),
         D3DFMT_A16B16G16R16F => fi(gl::GL_RGBA16F, gl::GL_RGBA, gl::GL_HALF_FLOAT, 8),
@@ -191,6 +201,10 @@ fn is_depth(f: u32) -> bool {
             | D3DFMT_D32
             | D3DFMT_D32F_LOCKABLE
     )
+}
+
+fn is_signed(f: u32) -> bool {
+    matches!(f, D3DFMT_V8U8 | D3DFMT_Q8W8V8U8 | D3DFMT_V16U16)
 }
 
 fn is_video(f: u32) -> bool {
@@ -700,7 +714,9 @@ unsafe extern "win64" fn d3d_check_format(
     if usage & D3DUSAGE_DEPTHSTENCIL != 0 && !is_depth(f) {
         return D3DERR_NOTAVAILABLE;
     }
-    if usage & D3DUSAGE_RENDERTARGET != 0 && (fi.block != 0 || is_depth(f) || is_video(f)) {
+    if usage & D3DUSAGE_RENDERTARGET != 0
+        && (fi.block != 0 || is_depth(f) || is_video(f) || is_signed(f))
+    {
         return D3DERR_NOTAVAILABLE;
     }
     if rtype == D3DRTYPE_VOLUMETEXTURE && (is_depth(f) || is_video(f)) {
@@ -5651,6 +5667,43 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1170 : V8U8, Q8W8V8U8 et V16U16 sont des textures signées
+    /// normalisées, pas des cibles de rendu.
+    #[test]
+    fn formats_signes_1170() {
+        let v = format_info(D3DFMT_V8U8).unwrap();
+        assert_eq!(
+            (v.internal, v.format, v.ty, v.bpp),
+            (gl::GL_RG8_SNORM, gl::GL_RG, gl::GL_BYTE, 2)
+        );
+        assert_eq!(
+            format_info(D3DFMT_Q8W8V8U8).unwrap().internal,
+            gl::GL_RGBA8_SNORM
+        );
+        assert_eq!(format_info(D3DFMT_V16U16).unwrap().bpp, 4);
+        unsafe {
+            let o = std::ptr::null_mut();
+            for f in [D3DFMT_V8U8, D3DFMT_Q8W8V8U8, D3DFMT_V16U16] {
+                assert_eq!(
+                    d3d_check_format(o, 0, 1, D3DFMT_X8R8G8B8, 0, D3DRTYPE_TEXTURE, f),
+                    S_OK
+                );
+                assert_eq!(
+                    d3d_check_format(
+                        o,
+                        0,
+                        1,
+                        D3DFMT_X8R8G8B8,
+                        D3DUSAGE_RENDERTARGET,
+                        D3DRTYPE_TEXTURE,
+                        f
+                    ),
+                    D3DERR_NOTAVAILABLE
+                );
+            }
+        }
+    }
 
     unsafe fn call<F>(obj: *mut Obj, idx: usize) -> F
     where

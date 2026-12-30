@@ -1,0 +1,6 @@
+# Winlux (#165) : une imprimante USB branchée reçoit sa file CUPS toute seule,
+# comme les imprimantes du réseau (cups-browsed) et l'IPP sur USB (ipp-usb).
+# Interface USB de classe imprimante (07/01) ; winlux-printer-auto tourne à
+# part (setsid) pour ne pas retenir udev.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ENV{INTERFACE}=="7/1/*", \
+  RUN+="/usr/bin/setsid -f /usr/lib/winlux/winlux-printer-auto"

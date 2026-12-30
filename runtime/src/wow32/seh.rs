@@ -248,7 +248,7 @@ fn dispatch(rec: u32, ctx: u32) -> bool {
         d.push(chain_now());
         d.len() - 1
     });
-    let result = walk(rec, ctx);
+    let result = call_vectored(rec, ctx) || walk(rec, ctx);
     DISPATCHES.with(|d| d.borrow_mut().truncate(depth));
     result
 }
@@ -619,6 +619,67 @@ pub(super) fn resume_regs(r: &Regs32, chain: u64) -> ! {
     resume(ctx.as_ptr() as usize as u32, chain, None)
 }
 
+// ---------------------------------------------------------------------
+// Gestionnaires vectoriels x86 (#1215)
+// ---------------------------------------------------------------------
+
+/// (poignée rendue au programme, gestionnaire x86), dans l'ordre d'appel.
+static VECTORED: std::sync::Mutex<Vec<(u32, u32)>> = std::sync::Mutex::new(Vec::new());
+static NEXT_VECTORED: AtomicU32 = AtomicU32::new(0x0E40_0010);
+
+/// `AddVectoredExceptionHandler(first, handler)` : en tête si `first` n'est
+/// pas nul, sinon en queue (page AddVectoredExceptionHandler de Microsoft
+/// Learn). Rend une poignée opaque, non nulle.
+pub extern "win64" fn add_vectored_exception_handler(first: u32, handler: u32) -> u32 {
+    if handler == 0 {
+        return 0;
+    }
+    let id = NEXT_VECTORED.fetch_add(0x10, Ordering::Relaxed);
+    let mut v = VECTORED.lock().unwrap_or_else(|e| e.into_inner());
+    if first != 0 {
+        v.insert(0, (id, handler));
+    } else {
+        v.push((id, handler));
+    }
+    id
+}
+
+/// `RemoveVectoredExceptionHandler(handle)` : non nul si la poignée était
+/// inscrite.
+pub extern "win64" fn remove_vectored_exception_handler(handle: u32) -> u32 {
+    let mut v = VECTORED.lock().unwrap_or_else(|e| e.into_inner());
+    match v.iter().position(|&(id, _)| id == handle) {
+        Some(i) => {
+            v.remove(i);
+            1
+        }
+        None => 0,
+    }
+}
+
+/// Appelle les gestionnaires vectoriels avec EXCEPTION_POINTERS x86, avant
+/// la chaîne fs:[0] ; `true` si l'un rend EXCEPTION_CONTINUE_EXECUTION (-1).
+fn call_vectored(rec: u32, ctx: u32) -> bool {
+    let handlers: Vec<u32> = VECTORED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|&(_, h)| h)
+        .collect();
+    if handlers.is_empty() {
+        return false;
+    }
+    let ptrs = [rec, ctx];
+    let p = ptrs.as_ptr() as usize as u32;
+    for h in handlers {
+        crate::trace!("wow32 : gestionnaire vectoriel 0x{h:x}");
+        if call32(h as usize, &[p]) as u32 as i32 == -1 {
+            return true;
+        }
+    }
+    false
+}
+
 /// `SetUnhandledExceptionFilter(filter)` : rend le précédent.
 pub extern "win64" fn set_unhandled_exception_filter(filter: u32) -> u32 {
     FILTER32.swap(filter, Ordering::Relaxed)
@@ -804,6 +865,37 @@ mod tests {
     }
 
     use super::*;
+
+    /// #1215 : les gestionnaires vectoriels x86 sont inscrits en tête ou en
+    /// queue, retirés par leur poignée, et servis aux programmes x86.
+    #[test]
+    fn gestionnaires_vectoriels_x86_1215() {
+        let a = add_vectored_exception_handler(0, 0x0040_1000);
+        let b = add_vectored_exception_handler(1, 0x0040_2000);
+        let c = add_vectored_exception_handler(0, 0x0040_3000);
+        assert!(a != 0 && b != 0 && c != 0 && a != b && b != c);
+        assert_eq!(add_vectored_exception_handler(0, 0), 0);
+        let order: Vec<u32> = VECTORED
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| [a, b, c].contains(&e.0))
+            .map(|e| e.1)
+            .collect();
+        assert_eq!(order, vec![0x0040_2000, 0x0040_1000, 0x0040_3000]);
+        for h in [a, b, c] {
+            assert_eq!(remove_vectored_exception_handler(h), 1);
+        }
+        assert_eq!(remove_vectored_exception_handler(a), 0);
+        for (dll, f) in [
+            ("kernel32.dll", "AddVectoredExceptionHandler"),
+            ("kernel32.dll", "RemoveVectoredExceptionHandler"),
+            ("ntdll.dll", "RtlAddVectoredExceptionHandler"),
+            ("ntdll.dll", "RtlRemoveVectoredExceptionHandler"),
+        ] {
+            assert!(super::super::override_for(dll, f).is_some(), "{dll}!{f}");
+        }
+    }
 
     #[test]
     fn dispositions_x86() {

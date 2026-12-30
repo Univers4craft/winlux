@@ -258,6 +258,13 @@ fn main() {
     if exe.as_os_str() == "--cmd" || (cmd::is_cmd(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(cmd::main(&rest));
     }
+    // powershell.exe : relais vers l'invite de commandes (#1040, #1519).
+    if cmd::powershell::is_powershell(&exe)
+        && !is_real_pe(&exe)
+        && (!exe.is_file() || paths::is_program_stub(&exe))
+    {
+        dlls::kernel32::exit_with(cmd::powershell::main(&rest));
+    }
     // find, findstr, sort, where… fournis par Winlux (module cmd, #690).
     if let Some(tool) = cmd::tools::tool_name(&exe)
         .filter(|_| !is_real_pe(&exe) && (!exe.is_file() || paths::is_program_stub(&exe)))
@@ -324,6 +331,13 @@ fn main() {
             dlls::kernel32::exit_with(1);
         }
     };
+    // Le contrôle parental reconnaît le programme au fichier chargé (#1387) :
+    // celui-ci (programme .NET, lancé depuis `source`) et celui que le
+    // chargeur projette (programme natif, rouvert par loader::load).
+    if !source.keep_open() {
+        eprintln!("winlux: {} ne peut pas rester ouvert", exe.display());
+        dlls::kernel32::exit_with(1);
+    }
     // Programme x86 : relancé tout de suite si la mémoire haute n'a pas
     // été réservée avant le premier malloc (#232). Avant la lecture du
     // registre : le processus relancé la refait, et la vue des polices
@@ -383,6 +397,7 @@ fn main() {
     // mémoire toute la vie du programme (300 Mo pour claude.exe, #997).
     drop(source);
     loader::take_inherited_base();
+    loader::keep_next_open();
     let image = match loader::load(&exe, true) {
         Ok(m) => m,
         Err(e) => {

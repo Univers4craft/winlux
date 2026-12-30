@@ -492,7 +492,36 @@ const LATER_EXPAND_DEFAULTS: [(&str, &str, &str); 6] = [
     ),
 ];
 
+/// Runtime Visual C++ 2015-2022 intégré (msvcp140, vcruntime140…) déclaré
+/// comme installé, aux clés que posent les redistribuables et que lisent
+/// les programmes d'amorçage (Unreal Engine 4/5 : `Installed`, `Major`,
+/// `Minor` sous VC\\Runtimes\\x64, #1096). Une clé posée par un vrai
+/// redistribuable (sa valeur `Installed` existe) n'est pas touchée.
+const VC_RUNTIME_KEYS: [&str; 3] = [
+    "hklm\\Software\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64",
+    "hklm\\Software\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64",
+    "hklm\\Software\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86",
+];
+
+fn add_vc_runtime(d: &mut Data) {
+    let (major, minor, build, rbuild) = crate::dlls::version::VC_RUNTIME_VERSION;
+    let dword = |v: u16| (v as u32).to_le_bytes().to_vec();
+    for k in VC_RUNTIME_KEYS {
+        if d.get(k, "Installed").is_some() {
+            continue;
+        }
+        d.set(k, "Installed", REG_DWORD, dword(1));
+        d.set(k, "Major", REG_DWORD, dword(major));
+        d.set(k, "Minor", REG_DWORD, dword(minor));
+        d.set(k, "Bld", REG_DWORD, dword(build));
+        d.set(k, "Rbld", REG_DWORD, dword(rbuild));
+        let version = format!("v{major}.{minor}.{build}.{rbuild:02}");
+        d.set(k, "Version", REG_SZ, utf16z(&version));
+    }
+}
+
 fn add_later_defaults(d: &mut Data) {
+    add_vc_runtime(d);
     for (k, n, v) in LATER_DEFAULTS {
         if d.get(k, n).is_none() {
             d.set(k, n, REG_SZ, utf16z(v));

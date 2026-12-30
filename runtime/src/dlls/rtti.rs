@@ -11,6 +11,11 @@
 //!   RVA du tableau des bases ;
 //! - BaseClassDescriptor : RVA du TypeDescriptor, bases contenues,
 //!   PMD { mdisp, pdisp, vdisp }, attributs.
+//!
+//! Programmes 32 bits (#1143) : pointeurs de 4 octets, vtable[-1] à
+//! `vt - 4`, nom du TypeDescriptor à `td + 8` (pVFTable et spare font
+//! 4 octets chacun), Complete Object Locator de signature 0 dont les
+//! champs sont des adresses absolues de 32 bits et non des RVA.
 
 use std::ffi::CStr;
 
@@ -25,8 +30,30 @@ unsafe fn rd_u32(p: usize) -> u32 {
     (p as *const u32).read_unaligned()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Taille de pointeur imposée par un test (0 : celle du programme).
+    static PS_TEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Taille des pointeurs du programme : 4 sous wow32, 8 sinon.
+fn ps() -> usize {
+    #[cfg(test)]
+    {
+        let v = PS_TEST.with(|c| c.get());
+        if v != 0 {
+            return v;
+        }
+    }
+    crate::wow32::pointer_size()
+}
+
 unsafe fn rd_ptr(p: usize) -> usize {
-    (p as *const usize).read_unaligned()
+    if ps() == 4 {
+        rd_u32(p) as usize
+    } else {
+        (p as *const usize).read_unaligned()
+    }
 }
 
 /// Locateur d'objet complet de l'objet polymorphe `obj`, et base de l'image.
@@ -35,11 +62,12 @@ unsafe fn locator(obj: usize) -> Option<(usize, usize)> {
     if vt == 0 {
         return None;
     }
-    let col = rd_ptr(vt - 8);
+    let col = rd_ptr(vt - ps());
     if col == 0 {
         return None;
     }
-    // Signature 1 (x64) : la base se déduit de pSelf.
+    // Signature 1 (x64) : la base se déduit de pSelf. Signature 0 (x86) :
+    // adresses absolues, base 0.
     let base = if rd_u32(col) == 1 {
         col.wrapping_sub(rd_i32(col + 20) as u32 as usize)
     } else {
@@ -61,7 +89,10 @@ unsafe fn complete_object(obj: usize, col: usize) -> usize {
 }
 
 fn rva(base: usize, r: i32) -> usize {
-    if base == 0 {
+    if base == 0 && ps() == 4 {
+        // Adresse absolue de 32 bits (au-delà de 2 Go sous wow32).
+        r as u32 as usize
+    } else if base == 0 {
         r as isize as usize
     } else {
         base.wrapping_add(r as u32 as usize)
@@ -69,7 +100,7 @@ fn rva(base: usize, r: i32) -> usize {
 }
 
 unsafe fn type_name<'a>(td: usize) -> &'a [u8] {
-    CStr::from_ptr((td + 16) as *const std::ffi::c_char).to_bytes()
+    CStr::from_ptr((td + 2 * ps()) as *const std::ffi::c_char).to_bytes()
 }
 
 /// Deux TypeDescriptor désignent le même type (même adresse ou même nom :
@@ -378,6 +409,58 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1143 : disposition x86 (pointeurs de 4 octets, COL de signature 0 aux
+    /// adresses absolues), en mémoire basse comme celle d'un programme 32 bits.
+    #[test]
+    fn dynamic_cast_et_typeid_x86_1143() {
+        unsafe {
+            let mem = libc::mmap(
+                std::ptr::null_mut(),
+                4096,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_32BIT,
+                -1,
+                0,
+            ) as usize;
+            assert_ne!(mem as isize, -1);
+            assert!(mem + 4096 <= u32::MAX as usize);
+            let put = |off: usize, v: u32| ((mem + off) as *mut u32).write_unaligned(v);
+            let abs = |off: usize| (mem + off) as u32;
+            let name = |off: usize, n: &[u8]| {
+                std::ptr::copy_nonoverlapping(n.as_ptr(), (mem + off + 8) as *mut u8, n.len())
+            };
+            // TypeDescriptor : pVFTable, spare (4 octets chacun), nom.
+            let (td_d, td_b, td_x) = (0x000, 0x040, 0x080);
+            name(td_d, b".?AVDerivee@@\0");
+            name(td_b, b".?AVBase@@\0");
+            name(td_x, b".?AVAutre@@\0");
+            // COL signature 0 : offset 0, cdOffset 0, pTD, pCHD.
+            let (col, chd, bca, bcd0, bcd1, vt, obj) =
+                (0x100, 0x120, 0x140, 0x160, 0x180, 0x1A4, 0x1C0);
+            put(col + 12, abs(td_d));
+            put(col + 16, abs(chd));
+            put(chd + 8, 2);
+            put(chd + 12, abs(bca));
+            put(bca, abs(bcd0));
+            put(bca + 4, abs(bcd1));
+            for (bcd, td) in [(bcd0, td_d), (bcd1, td_b)] {
+                put(bcd, abs(td));
+                put(bcd + 12, u32::MAX);
+            }
+            put(vt - 4, abs(col));
+            put(obj, abs(vt));
+            PS_TEST.with(|c| c.set(4));
+            let o = mem + obj;
+            assert_eq!(dynamic_cast(o, 0, mem + td_b, mem + td_d), o);
+            assert_eq!(dynamic_cast(o, 0, mem + td_d, mem + td_b), o);
+            assert_eq!(dynamic_cast(o, 0, mem + td_d, mem + td_x), 0);
+            assert_eq!(typeid_of(o), mem + td_d);
+            assert_eq!(rt_cast_to_void(o), o);
+            PS_TEST.with(|c| c.set(0));
+            libc::munmap(mem as *mut libc::c_void, 4096);
+        }
+    }
 
     #[test]
     fn bad_typeid_complete() {

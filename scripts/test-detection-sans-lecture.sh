@@ -3,7 +3,9 @@
 # plus tout le fichier, et elle reconnaît toujours les vrais installateurs.
 #   - programme ordinaire (testc/msvc/sanslecture_msvc.c) suivi de 256 Mo
 #     de données, lancé normalement : démarré (code 42) avec un pic de
-#     mémoire sous 128 Mo et en moins de 2 s (avant : 265 Mo, tout le
+#     mémoire sous 128 Mo et presque aussi vite que sans les données
+#     (limite : 2 s, ou 3 fois la référence + 1 s sous charge, #709 ; avant :
+#     265 Mo, tout le
 #     fichier parcouru par les détecteurs Inno, NSIS et 7z) ;
 #   - installateur NSIS bâti par makensis avec 32 Mo de contenu
 #     incompressible : reconnu (« nsis ») ;
@@ -46,26 +48,37 @@ block = bytes(range(256)) * 4096
 with open(sys.argv[1], "ab") as f:
     for _ in range(256): f.write(block)' ordinaire.exe
 cat stub.exe ordinaire.exe >ordinaire-gros.exe
-python3 -I - "$runtime" "$work/ordinaire-gros.exe" "$work/c" <<'PY'
+python3 -I - "$runtime" "$work/ordinaire-gros.exe" "$work/c" "$work/stub.exe" <<'PY'
 import os, subprocess, sys, time
-runtime, exe, drive = sys.argv[1:4]
+runtime, exe, drive, small = sys.argv[1:5]
 env = {k: v for k, v in os.environ.items()
        if k not in ("DISPLAY", "WAYLAND_DISPLAY", "WINLUX_UAC", "WINLUX_SETUP_NATIVE")}
 env.update(HOME=drive, WINLUX_HOME=drive, WINLUX_DRIVE_C=drive, WINLUX_GUI="headless")
-start = time.monotonic()
-p = subprocess.Popen([runtime, exe], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-_, status, usage = os.wait4(p.pid, 0)
-elapsed = time.monotonic() - start
-code = os.waitstatus_to_exitcode(status)
-peak = usage.ru_maxrss >> 10
+
+
+def launch(path):
+    start = time.monotonic()
+    p = subprocess.Popen([runtime, path], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    _, status, usage = os.wait4(p.pid, 0)
+    return time.monotonic() - start, os.waitstatus_to_exitcode(status), usage.ru_maxrss >> 10, p
+
+
+# Référence sur la même machine, au même moment : le même programme sans les
+# 256 Mo. Sous une forte charge (302 à ~20, #709), un lancement prend
+# plusieurs secondes, gros fichier ou pas : une limite fixe de 2 s échouait
+# alors que le pic de mémoire montrait que rien n'avait été lu.
+reference = min(launch(small)[0] for _ in range(2))
+elapsed, code, peak, p = launch(exe)
 size = os.path.getsize(exe) >> 20
-print(f"programme ordinaire de {size} Mo : code {code}, pic {peak} Mo, {elapsed * 1000:.0f} ms")
+limit = max(2.0, 3 * reference + 1.0)
+print(f"programme ordinaire de {size} Mo : code {code}, pic {peak} Mo, {elapsed * 1000:.0f} ms "
+      f"(référence sans les données : {reference * 1000:.0f} ms, limite {limit:.1f} s)")
 if code != 42:
     sys.exit(f"ÉCHEC : le programme n'a pas démarré (code {code}) : {p.stderr.read().decode(errors='replace')[-1500:]}")
 if peak >= 128:
     sys.exit(f"ÉCHEC : pic de {peak} Mo, le fichier a été parcouru avant le lancement")
-if elapsed >= 2:
-    sys.exit(f"ÉCHEC : {elapsed:.2f} s pour un programme qui sort aussitôt")
+if elapsed >= limit:
+    sys.exit(f"ÉCHEC : {elapsed:.2f} s pour un programme qui sort aussitôt (référence {reference:.2f} s)")
 PY
 
 # 2. NSIS réel (makensis).
