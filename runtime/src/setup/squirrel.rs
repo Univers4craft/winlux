@@ -5,7 +5,9 @@
 //! dans sa ressource `DATA` n° 131 : `Update.exe` (l'outil .NET de mise à
 //! jour), un fichier `RELEASES` et le paquet `<Id>-<version>-full.nupkg`.
 //! Ce paquet, lui aussi un ZIP, contient l'application dans `lib/net45/` et
-//! sa description dans `<Id>.nuspec`.
+//! sa description dans `<Id>.nuspec`. Les paquets récents la mettent sous
+//! le nom de leur framework (`lib/net9.0/` pour Flow Launcher 2.1.4, #155) :
+//! le seul dossier `lib/<framework>/` du paquet est retenu.
 //!
 //! Squirrel installe dans `%LocalAppData%\<Id>\app-<version>\`, copie
 //! `Update.exe` à côté et crée les raccourcis. Winlux fait de même sans
@@ -316,6 +318,30 @@ fn main_program(candidates: &[(String, u64)], spec: &Nuspec) -> Option<String> {
         .map(|(n, _)| n.clone())
 }
 
+/// Dossier de l'application dans le paquet (#155) : `lib/net45/` des paquets
+/// Squirrel classiques s'il existe, sinon le dossier `lib/<framework>/` qui
+/// porte le plus de fichiers (`lib/net9.0/` de Flow Launcher 2.1.4).
+fn app_folder(entries: &[ZipEntry]) -> Option<String> {
+    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+    for e in entries {
+        let Some(rest) = e.name.strip_prefix("lib/") else {
+            continue;
+        };
+        if let Some((tfm, tail)) = rest.split_once('/') {
+            if !tfm.is_empty() && !tail.is_empty() {
+                *counts.entry(format!("lib/{tfm}/")).or_default() += 1;
+            }
+        }
+    }
+    if counts.contains_key("lib/net45/") {
+        return Some("lib/net45/".into());
+    }
+    counts
+        .into_iter()
+        .max_by_key(|(_, n)| *n)
+        .map(|(dir, _)| dir)
+}
+
 pub fn install(
     data: &[u8],
     opts: &super::Options,
@@ -329,9 +355,11 @@ pub fn install(
         .log(&format!("{name} {} (Squirrel) → {app}", o.spec.version));
     inst.mkdirs_win(&app).map_err(|e| format!("{app} : {e}"))?;
 
+    let lib = app_folder(&o.nupkg_entries)
+        .ok_or_else(|| bad("aucun dossier lib/<framework>/ dans le paquet"))?;
     let mut programs = Vec::new();
     for e in o.nupkg_entries.clone() {
-        let Some(rel) = e.name.strip_prefix("lib/net45/") else {
+        let Some(rel) = e.name.strip_prefix(lib.as_str()) else {
             continue;
         };
         if rel.is_empty() {
@@ -619,6 +647,44 @@ pub mod tests {
             ("Update.exe".to_string(), 99),
         ];
         assert_eq!(main_program(&progs, &o.spec).as_deref(), Some("big.exe"));
+    }
+
+    #[test]
+    fn dossier_du_framework_du_paquet_155() {
+        let gui = gui64();
+        let dir = std::env::temp_dir().join(format!("wlx-squirrel-155-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut n = 0;
+        let mut list = |files: &[(&str, &[u8])]| {
+            n += 1;
+            let path = dir.join(format!("{n}.zip"));
+            std::fs::write(&path, stored_zip(files)).unwrap();
+            zip::list(&mut File::open(&path).unwrap()).unwrap()
+        };
+        // Paquet classique : lib/net45/.
+        let classic = list(&[("A.nuspec", b"x"), ("lib/net45/a.exe", &gui)]);
+        assert_eq!(app_folder(&classic).as_deref(), Some("lib/net45/"));
+        // Flow Launcher 2.1.4 : l'application sous lib/net9.0/.
+        let flow = list(&[
+            ("FlowLauncher.nuspec", b"x"),
+            ("lib/net9.0/Flow.Launcher.exe", &gui),
+            ("lib/net9.0/Flow.Launcher_ExecutionStub.exe", &gui),
+            ("lib/net9.0/Images/app.png", b"png"),
+        ]);
+        assert_eq!(app_folder(&flow).as_deref(), Some("lib/net9.0/"));
+        // net45 l'emporte s'il est là, même plus petit.
+        let both = list(&[
+            ("lib/net45/a.exe", &gui),
+            ("lib/net8.0/a.exe", &gui),
+            ("lib/net8.0/b.dll", b"x"),
+        ]);
+        assert_eq!(app_folder(&both).as_deref(), Some("lib/net45/"));
+        // Aucun dossier lib/<framework>/ : rien.
+        assert_eq!(
+            app_folder(&list(&[("A.nuspec", b"x"), ("lib/x.exe", &gui)])),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
