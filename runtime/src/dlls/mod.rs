@@ -203,6 +203,7 @@ pub mod msctf_profiles;
 pub mod mshwgst;
 pub mod msvcp140;
 pub mod msvcp140_1;
+pub mod msvcp140_atomic_wait;
 pub mod msvcrt;
 pub mod msxml;
 pub mod msxml_dom;
@@ -1443,6 +1444,11 @@ fn builtins() -> &'static Vec<Builtin> {
                 handle: 0,
             },
             Builtin {
+                name: "msvcp140_atomic_wait",
+                exports: msvcp140_atomic_wait::exports(),
+                handle: 0,
+            },
+            Builtin {
                 name: "msvcp140",
                 exports: {
                     let mut m = msvcp140::exports();
@@ -2157,6 +2163,7 @@ pub fn prefers_real_file(normalized: &str) -> bool {
         normalized,
         "msvcp140"
             | "msvcp140_1"
+            | "msvcp140_atomic_wait"
             | "libstdc++-6"
             | "libgcc_s_seh-1"
             | "libgcc_s_dw2-1"

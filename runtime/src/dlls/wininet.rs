@@ -7,9 +7,10 @@
 //! `INTERNET_FLAG_SECURE`) ont les mêmes valeurs. Une session ouverte avec
 //! `INTERNET_FLAG_ASYNC` est acceptée (#2587) : chaque opération y aboutit
 //! tout de suite et rend TRUE, ce que les pages HttpSendRequest et
-//! InternetReadFile de Microsoft Learn permettent en mode asynchrone ; le
-//! programme n'attend le rappel INTERNET_STATUS_REQUEST_COMPLETE qu'après
-//! ERROR_IO_PENDING, que Winlux ne rend jamais. FTP et Gopher ne sont pas
+//! InternetReadFile de Microsoft Learn permettent en mode asynchrone.
+//! HttpSendRequest et HttpEndRequest y envoient quand même
+//! INTERNET_STATUS_REQUEST_COMPLETE au rappel d'état : des programmes
+//! l'attendent quel que soit le BOOL rendu (#1232). FTP et Gopher ne sont pas
 //! gérés.
 
 use super::winhttp;
@@ -377,6 +378,7 @@ extern "win64" fn crack_url_a(url: *const u8, len: u32, _flags: u32, comps: *mut
 
 const INTERNET_STATUS_HANDLE_CREATED: u32 = 60;
 const INTERNET_STATUS_HANDLE_CLOSING: u32 = 70;
+const INTERNET_STATUS_REQUEST_COMPLETE: u32 = 100;
 
 /// Rappel d'état d'une poignée et son dwContext. Une poignée fille hérite
 /// du rappel de sa mère, avec son propre contexte (page
@@ -385,6 +387,8 @@ const INTERNET_STATUS_HANDLE_CLOSING: u32 = 70;
 struct Notify {
     callback: usize,
     context: usize,
+    /// Poignée d'une session INTERNET_FLAG_ASYNC (#1232).
+    is_async: bool,
 }
 
 fn notifies() -> &'static Mutex<HashMap<usize, Notify>> {
@@ -398,8 +402,15 @@ fn inherit(parent: usize, child: usize, context: usize) {
         return;
     }
     let mut m = lock(notifies());
-    let callback = m.get(&parent).map_or(0, |n| n.callback);
-    m.insert(child, Notify { callback, context });
+    let p = m.get(&parent).copied().unwrap_or_default();
+    m.insert(
+        child,
+        Notify {
+            callback: p.callback,
+            context,
+            is_async: p.is_async,
+        },
+    );
 }
 
 /// Poignée fille créée : INTERNET_STATUS_HANDLE_CREATED, puis la poignée.
@@ -485,6 +496,26 @@ fn notify(h: usize, status: u32, result: usize, error: u32) {
     DEPTH.with(|d| d.set(depth));
 }
 
+/// Fin d'un envoi dans une session asynchrone : Winlux aboutit tout de
+/// suite, mais le programme attend INTERNET_STATUS_REQUEST_COMPLETE avant
+/// de lire la réponse (#1232). dwResult porte le BOOL rendu, dwError le
+/// code d'erreur en cas d'échec.
+fn complete(req: usize, r: i32) -> i32 {
+    let is_async = lock(notifies()).get(&req).is_some_and(|n| n.is_async);
+    if is_async {
+        let error = if r == 0 {
+            crate::process::last_error()
+        } else {
+            0
+        };
+        notify(req, INTERNET_STATUS_REQUEST_COMPLETE, r as usize, error);
+        if r == 0 {
+            crate::process::set_last_error(error);
+        }
+    }
+    r
+}
+
 /// InternetSetStatusCallback : rend le rappel précédent (NULL s'il n'y en
 /// avait pas).
 extern "win64" fn internet_set_status_callback(h: usize, cb: usize) -> usize {
@@ -516,7 +547,11 @@ unsafe fn open_inner(
         );
     }
     // INTERNET_OPEN_TYPE_* = WINHTTP_ACCESS_TYPE_* (0 préconfiguré, 1 direct, 3 proxy, 4).
-    winhttp::open(agent, access, proxy, bypass, 0)
+    let h = winhttp::open(agent, access, proxy, bypass, 0);
+    if h != 0 && flags & INTERNET_FLAG_ASYNC != 0 {
+        lock(notifies()).entry(h).or_default().is_async = true;
+    }
+    h
 }
 
 extern "win64" fn internet_open_w(
@@ -707,7 +742,9 @@ extern "win64" fn http_send_request_w(
     optional: *const c_void,
     optlen: u32,
 ) -> i32 {
-    unsafe { send_inner(req, headers, len, optional, optlen) }
+    complete(req, unsafe {
+        send_inner(req, headers, len, optional, optlen)
+    })
 }
 
 extern "win64" fn http_send_request_a(
@@ -719,7 +756,7 @@ extern "win64" fn http_send_request_a(
 ) -> i32 {
     unsafe {
         let h = a2w_len(headers, len);
-        send_inner(req, ptr(&h), u32::MAX, optional, optlen)
+        complete(req, send_inner(req, ptr(&h), u32::MAX, optional, optlen))
     }
 }
 
@@ -744,7 +781,7 @@ extern "win64" fn http_send_request_ex(
 }
 
 extern "win64" fn http_end_request(req: usize, _out: usize, _flags: u32, _ctx: usize) -> i32 {
-    unsafe { winhttp::receive_response(req, null()) }
+    complete(req, unsafe { winhttp::receive_response(req, null()) })
 }
 
 extern "win64" fn internet_write_file(
@@ -1620,6 +1657,71 @@ mod tests {
                 (conn, 7, INTERNET_STATUS_HANDLE_CLOSING, conn as u64, 8),
             ]
         );
+    }
+
+    /// #1232 : dans une session asynchrone, HttpSendRequest envoie
+    /// INTERNET_STATUS_REQUEST_COMPLETE (dwResult TRUE) au rappel de la
+    /// requête ; une session synchrone n'en envoie pas.
+    #[test]
+    fn requete_asynchrone_terminee_1232() {
+        let _teb = crate::process::test_teb();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut req = [0u8; 2048];
+                let _ = s.read(&mut req).unwrap();
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                );
+            }
+        });
+        let agent = b"Test\0";
+        let host = b"127.0.0.1\0";
+        let verb = b"GET\0";
+        let object = b"/maitre\0";
+        let mut reqs = Vec::new();
+        for flags in [INTERNET_FLAG_ASYNC, 0] {
+            let session = internet_open_a(agent.as_ptr(), 1, null(), null(), flags);
+            internet_set_status_callback(session, record as *const () as usize);
+            let conn = internet_connect_a(session, host.as_ptr(), port, null(), null(), 3, 0, 5);
+            let req = http_open_request_a(
+                conn,
+                verb.as_ptr(),
+                object.as_ptr(),
+                null(),
+                null(),
+                null(),
+                0,
+                6,
+            );
+            assert_ne!(req, 0);
+            assert_eq!(http_send_request_a(req, null(), 0, null(), 0), 1);
+            reqs.push(req);
+            let mut buf = [0u8; 4];
+            let mut got = 0u32;
+            assert_eq!(
+                internet_read_file(req, buf.as_mut_ptr().cast(), 4, &mut got),
+                1
+            );
+            assert_eq!(&buf[..got as usize], b"ok");
+            for h in [req, conn, session] {
+                assert_eq!(internet_close_handle(h), 1);
+            }
+        }
+        server.join().unwrap();
+        let done = |req: usize| {
+            SEEN.lock()
+                .unwrap()
+                .iter()
+                .filter(|e| e.0 == req && e.2 == INTERNET_STATUS_REQUEST_COMPLETE)
+                .map(|e| (e.1, e.3, e.4))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(done(reqs[0]), vec![(6, 1, 16)]);
+        assert_eq!(done(reqs[1]), vec![]);
     }
 
     /// #2587 : une session INTERNET_FLAG_ASYNC est ouverte, et une requête y
