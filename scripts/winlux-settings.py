@@ -10,6 +10,7 @@ import subprocess
 import unicodedata
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gio, Gtk, GLib
 
 # Bytecode des pages dans le cache du compte (Gain #3027) : installées dans
@@ -58,7 +59,7 @@ def _interface_lang():
         except OSError:
             pass
     code = (code or os.environ.get("LANG", "fr"))[:2].lower()
-    return code if code in ("fr", "en", "es", "de") else "fr"
+    return code if code in ("fr", "en", "es", "de") else ("en" if code.isalpha() and code not in ("c", "po") else "fr")
 
 
 _LANG = _interface_lang()
@@ -955,6 +956,11 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         self.set_icon_name("preferences-system")
         self.set_default_size(1020, 740)
         self.set_size_request(720, 500)
+        # Échelle 200 % sur un petit écran (#1343) : la fenêtre se ramène à
+        # l'écran au lieu de le dépasser, boutons de titre hors de portée.
+        self.connect("realize", lambda *_: self.fit_screen())
+        self.get_screen().connect("size-changed", lambda *_: GLib.idle_add(self.fit_screen))
+        self.get_screen().connect("monitors-changed", lambda *_: GLib.idle_add(self.fit_screen))
         # Seule fenêtre de l'application en session ; sous Gtk.main() (tests),
         # la fermer quitte encore la boucle.
         self.connect("destroy", lambda *_: Gtk.main_level() and Gtk.main_quit())
@@ -1376,6 +1382,25 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
             switch.set_active(not switch.get_active())
         finally:
             self.restoring_switch = False
+
+    def fit_screen(self):
+        """Taille minimale et taille de la fenêtre bornées à la zone de travail
+        de son écran (#1343)."""
+        from gi.repository import Gdk
+        display = Gdk.Display.get_default()
+        if display is None: return False
+        gdk_window = self.get_window()
+        monitor = (display.get_monitor_at_window(gdk_window) if gdk_window is not None else None) \
+            or display.get_primary_monitor() or display.get_monitor(0)
+        if monitor is None: return False
+        area = monitor.get_workarea()
+        if area.width <= 0 or area.height <= 0: return False
+        self.set_size_request(min(720, area.width), min(500, area.height))
+        width, height = self.get_size()
+        if width > area.width or height > area.height:
+            self.resize(min(width, area.width), min(height, area.height))
+            self.move(area.x, area.y)
+        return False
 
     def execute(self, action, *extra):
         if self.process is not None or self.busy: return

@@ -209,12 +209,21 @@ pub extern "win64" fn set_handle_count(n: u32) -> u32 {
 
 /// IsBadReadPtr / IsBadWritePtr : vrai pour un pointeur nul (taille non
 /// nulle) ou une plage que le processus ne peut pas lire / écrire.
+///
+/// Lecture : une sonde d'un octet par page (process_vm_readv sur nous-mêmes,
+/// qui échoue proprement sur une page absente ou PROT_NONE), sans lire
+/// /proc/self/maps. Des jeux (GameMaker, #1135) vérifient ainsi des
+/// pointeurs et des chaînes en boucle : relire et analyser la carte
+/// mémoire à chaque appel, voire à chaque caractère, les figeait.
 fn bad_range(p: usize, len: usize, write: bool) -> i32 {
     if len == 0 {
         return 0;
     }
     if p == 0 || p.checked_add(len).is_none() {
         return 1;
+    }
+    if !write {
+        return (!readable(p, len)) as i32;
     }
     let Ok(maps) = std::fs::read_to_string("/proc/self/maps") else {
         return 0;
@@ -239,43 +248,90 @@ fn bad_range(p: usize, len: usize, write: bool) -> i32 {
     }
     0
 }
+
+const PAGE: usize = 4096;
+
+/// Vrai si chaque page de `[p, p + len)` se lit (un octet sondé par page).
+fn readable(p: usize, len: usize) -> bool {
+    // Une plage qui dépasse la fin de l'espace d'adresses ne se lit pas.
+    let Some(end) = p.checked_add(len - 1) else {
+        return false;
+    };
+    let last = end & !(PAGE - 1);
+    let mut page = p & !(PAGE - 1);
+    loop {
+        if !probe(page.max(p)) {
+            return false;
+        }
+        if page == last {
+            return true;
+        }
+        page += PAGE;
+    }
+}
+
+/// Lit un octet à `at` sans risquer de faute : process_vm_readv rend une
+/// erreur (EFAULT) au lieu d'un SIGSEGV.
+fn probe(at: usize) -> bool {
+    let mut byte = 0u8;
+    let local = libc::iovec {
+        iov_base: (&mut byte as *mut u8).cast(),
+        iov_len: 1,
+    };
+    let remote = libc::iovec {
+        iov_base: at as *mut libc::c_void,
+        iov_len: 1,
+    };
+    // SAFETY : un octet vers une variable locale ; l'adresse lue n'est
+    // touchée que par le noyau, qui vérifie qu'elle est lisible.
+    unsafe { libc::process_vm_readv(libc::getpid(), &local, 1, &remote, 1, 0) == 1 }
+}
+
 pub extern "win64" fn is_bad_read_ptr(p: usize, len: usize) -> i32 {
     bad_range(p, len, false)
 }
 pub extern "win64" fn is_bad_write_ptr(p: usize, len: usize) -> i32 {
     bad_range(p, len, true)
 }
-pub unsafe extern "win64" fn is_bad_string_ptr_a(p: *const u8, max: usize) -> i32 {
-    if p.is_null() {
+
+/// IsBadStringPtrA/W : la chaîne se lit jusqu'à son zéro final ou jusqu'à
+/// `max` caractères. Une seule sonde par page traversée.
+unsafe fn bad_string(p: usize, max: usize, unit: usize) -> i32 {
+    if p == 0 {
         return (max != 0) as i32;
     }
-    let mut i = 0;
-    while i < max {
-        if bad_range(p as usize + i, 1, false) != 0 {
+    let mut checked = usize::MAX;
+    for i in 0..max {
+        let Some(at) = i.checked_mul(unit).and_then(|o| p.checked_add(o)) else {
             return 1;
+        };
+        let Some(last) = at.checked_add(unit - 1) else {
+            return 1;
+        };
+        for page in [at & !(PAGE - 1), last & !(PAGE - 1)] {
+            if page != checked {
+                if !probe(page.max(p)) {
+                    return 1;
+                }
+                checked = page;
+            }
         }
-        if *p.add(i) == 0 {
+        let zero = if unit == 1 {
+            *(at as *const u8) == 0
+        } else {
+            (at as *const u16).read_unaligned() == 0
+        };
+        if zero {
             return 0;
         }
-        i += 1;
     }
     0
 }
+pub unsafe extern "win64" fn is_bad_string_ptr_a(p: *const u8, max: usize) -> i32 {
+    bad_string(p as usize, max, 1)
+}
 pub unsafe extern "win64" fn is_bad_string_ptr_w(p: *const u16, max: usize) -> i32 {
-    if p.is_null() {
-        return (max != 0) as i32;
-    }
-    let mut i = 0;
-    while i < max {
-        if bad_range(p as usize + 2 * i, 2, false) != 0 {
-            return 1;
-        }
-        if *p.add(i) == 0 {
-            return 0;
-        }
-        i += 1;
-    }
-    0
+    bad_string(p as usize, max, 2)
 }
 
 /// OpenMutexW : même chose qu'OpenMutexA, nom converti.
@@ -354,6 +410,50 @@ pub fn exports() -> super::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1135 : IsBadReadPtr / IsBadStringPtr sans /proc/self/maps, page
+    /// interdite (PROT_NONE) détectée, chaîne arrêtée par son zéro avant.
+    #[test]
+    fn pointeurs_et_chaines_sondes_par_page_1135() {
+        unsafe {
+            let base = libc::mmap(
+                std::ptr::null_mut(),
+                2 * PAGE,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            ) as usize;
+            assert_ne!(base as *mut libc::c_void, libc::MAP_FAILED);
+            libc::mprotect((base + PAGE) as *mut libc::c_void, PAGE, libc::PROT_NONE);
+            let end = base + PAGE;
+            assert_eq!(is_bad_read_ptr(base, PAGE), 0);
+            assert_eq!(is_bad_read_ptr(end - 8, 16), 1);
+            assert_eq!(is_bad_read_ptr(end, 1), 1);
+            assert_eq!(is_bad_read_ptr(0, 4), 1);
+            assert_eq!(is_bad_read_ptr(0, 0), 0);
+            assert_eq!(is_bad_read_ptr(usize::MAX - 2, 16), 1);
+            assert_eq!(is_bad_write_ptr(base, 16), 0);
+            // Chaîne qui finit juste avant la page interdite.
+            let s = (end - 4) as *mut u8;
+            s.copy_from(b"abc\0".as_ptr(), 4);
+            assert_eq!(is_bad_string_ptr_a(s, 100), 0);
+            // Sans zéro : la lecture déborde sur la page interdite.
+            s.copy_from(b"abcd".as_ptr(), 4);
+            assert_eq!(is_bad_string_ptr_a(s, 100), 1);
+            assert_eq!(is_bad_string_ptr_a(s, 4), 0);
+            // UTF-16 : un caractère à cheval sur la limite.
+            let w = (end - 1) as *const u16;
+            assert_eq!(is_bad_string_ptr_w(w, 1), 1);
+            let w = (end - 4) as *mut u16;
+            w.write_unaligned(0x41);
+            w.add(1).write_unaligned(0);
+            assert_eq!(is_bad_string_ptr_w(w, 10), 0);
+            assert_eq!(is_bad_string_ptr_a(std::ptr::null(), 0), 0);
+            assert_eq!(is_bad_string_ptr_a(std::ptr::null(), 1), 1);
+            libc::munmap(base as *mut libc::c_void, 2 * PAGE);
+        }
+    }
 
     #[test]
     fn atomes_chaines_et_entiers() {

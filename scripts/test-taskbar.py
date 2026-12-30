@@ -309,6 +309,17 @@ Gtk.main()
                and min(r[1] for r in rows) > 0 and max(r[1] + r[3] for r in rows) < height
                and rows[0][2] < max(r[2] for r in rows),
                f"capsule sans compositeur : fenêtre découpée, coins arrondis, rien autour ({len(rows)} bandes)")
+            # #1054 : le trait du haut de la capsule court sur toute sa
+            # longueur, y compris au-dessus de la zone Rechercher (le fond de
+            # la recherche le recouvrait).
+            search = next((item for item in current["items"] if item["name"] == "search"), None)
+            if search:
+                top = main["origin"][1] + 1
+                inside = main["origin"][1] + main["size"][1] // 2
+                sx = search["box"][0] + search["box"][2] // 2
+                tx = main["origin"][0] + 20
+                ok(pixel(sx, top) == pixel(tx, top),
+                   f"capsule : trait du haut continu au-dessus de Rechercher ({pixel(sx, top)} / {pixel(tx, top)})")
         write_conf(STYLE="floating", ALIGN="left")
         current = wait(lambda s: any(w["role"] == "main" and w["origin"][0] == 0 for w in s["windows"]))
         ok(any(w["role"] == "main" and w["origin"][0] == 0 for w in current["windows"]), "flottante alignée à gauche")
