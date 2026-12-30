@@ -703,7 +703,8 @@ pub fn run(
     log_file: Option<&Path>,
     overrides: &[(String, String)],
 ) -> i32 {
-    let data = match std::fs::read(path) {
+    // Projeté, pas lu entier (#1126).
+    let data = match crate::loader::ImageFile::open(path) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("winlux: {} : {e}", path.display());
