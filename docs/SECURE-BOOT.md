@@ -1,5 +1,30 @@
 # Secure Boot
 
+## Published ISOs: turn Secure Boot off for now
+
+The ISOs published today are built without the signed chain below (#1216):
+their GRUB and the Winlux kernel are not signed. A PC with Secure Boot on
+refuses them right away, before Winlux can show anything (on QEMU/OVMF:
+`Access Denied`, then "No bootable option or device was found").
+
+To start Winlux on such a PC:
+
+1. Restart and open the firmware menu (often F2, F10, F12, Del or Esc
+   while the maker's logo shows; on a PC that already runs another system,
+   its advanced restart options can open it too).
+2. Find **Secure Boot** (often under *Boot*, *Security* or
+   *Authentication*) and set it to **Disabled**. Some PCs first ask you to
+   set a supervisor password.
+3. Save and restart from the Winlux USB stick or DVD.
+
+An installed Winlux keeps working when Secure Boot stays off. Disk
+encryption (LUKS) does not depend on Secure Boot.
+
+The rest of this page describes the signed chain that the recipe can
+already build (`WINLUX_SECUREBOOT=1`), for the day release ISOs use it.
+
+## Chaîne signée (construction)
+
 Winlux démarre avec Secure Boot activé grâce à la chaîne de confiance standard
 des distributions Linux :
 
