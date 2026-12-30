@@ -67,7 +67,10 @@ ok("Détail long sur deux lignes." in full and "#12" not in full, "puces recoll�
 ok("<b>Gras</b>" in full and "<tt>code</tt>" in full and "&lt;b&gt;" in full, "gras, code, balises échappées")
 short = module["notes_markup"](notes, limit=1)
 ok(short == "•  Premier point corrigé.", f"aperçu : première phrase de la première puce ({short!r})")
-releases = sorted((HERE.parent / "docs/releases").glob("v0.2.*.md"))
+# Versions publiées vMAJ.MIN.CORR (sans les préversions), dans l'ordre des numéros.
+releases = sorted((f for f in (HERE.parent / "docs/releases").glob("v*.md")
+                   if all(x.isdigit() for x in f.stem[1:].split("."))),
+                  key=lambda f: [int(x) for x in f.stem[1:].split(".")])
 import gi
 gi.require_version("Pango", "1.0")
 from gi.repository import Pango

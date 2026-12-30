@@ -1001,6 +1001,9 @@ class Settings(EXTRA.ExtraPages, Gtk.Window):
         search = Gtk.SearchEntry(placeholder_text=_t("Rechercher un réglage"))
         side.pack_start(search, False, False, 0)
         nav_scroll = Gtk.ScrolledWindow()
+        # Pas de défilement horizontal : la colonne prend la largeur de son
+        # plus long libellé (« Datenschutz und Sicherheit », #1312), 240 px au moins.
+        nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         side.pack_start(nav_scroll, True, True, 0)
         self.nav = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         nav_scroll.add(self.nav)

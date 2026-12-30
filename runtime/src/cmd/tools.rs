@@ -839,6 +839,13 @@ fn where_cmd(argv: &[String], out: &mut dyn Write) -> i32 {
             let win = crate::paths::to_windows(&cwd);
             dirs.push((cwd, win));
         }
+        // C:\Windows\System32, comme dans le PATH de Windows (#1592) : ses
+        // outils intégrés (cmd.exe, reg.exe…) y sont trouvés.
+        const SYSTEM32: &str = "C:\\Windows\\System32";
+        let system32 = crate::paths::to_linux(SYSTEM32);
+        if !dirs.iter().any(|(h, _)| *h == system32) {
+            dirs.push((system32, SYSTEM32.to_string()));
+        }
         let path = std::env::var("PATH").unwrap_or_default();
         let sep = if path.contains(';') { ';' } else { ':' };
         for d in path.split(sep).filter(|d| !d.is_empty()) {
@@ -860,6 +867,13 @@ fn where_cmd(argv: &[String], out: &mut dyn Write) -> i32 {
                     .flatten()
                     .filter(|e| e.file_type().map(|t| !t.is_dir()).unwrap_or(false))
                     .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .chain(
+                        win.eq_ignore_ascii_case(SYSTEM32)
+                            .then(crate::paths::system32_builtin_names)
+                            .into_iter()
+                            .flatten()
+                            .map(String::from),
+                    )
                     .filter(|n| {
                         super::builtins::wildcard_match(p, n)
                             || (!p.contains('.')
@@ -869,6 +883,7 @@ fn where_cmd(argv: &[String], out: &mut dyn Write) -> i32 {
                     })
                     .collect();
                 names.sort_by_key(|n| n.to_lowercase());
+                names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
                 for n in names {
                     let full = format!("{}\\{n}", win.trim_end_matches('\\'));
                     if !results.contains(&full) {
