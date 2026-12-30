@@ -282,7 +282,6 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
-- [x] Settings › Display with several screens: screens are named "Écran 1 · écran intégré · <model>", "Écran 2 · DELL U2419H" (model from the EDID in /sys/class/drm), in the section titles, "Show only on" and "Main display"; the connector (HDMI-1, Virtual-2) is a detail line (#197).
 - [x] Native session systemctl: options before the command (`--root=/`, `--system`, `--quiet`…) and after it (`--no-reload`, `--now`) are accepted, so deb-systemd-helper no longer prints errors during apt installs; another `--root` is refused (#1634, found in the 30/12 VM pass).
 - [x] Programme sans icône : winlux-applications publie l'icône générique de programme (Forgejo #92, calc/dlg32/controls_suite montraient le dossier) ; test test-window-icon-generic.py.
 - [x] LsaOpenPolicy ouvre la stratégie locale en lecture, LsaQueryInformationPolicy sert les domaines principal, DNS (WORKGROUP) et des comptes (nom et SID de la machine) (Forgejo #335, msys2/Git for Windows : « lsa_open_policy(NULL) failed ») ; test strategie_locale_en_lecture_335.
@@ -303,6 +302,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] NSIS : l'assistant montre le Name du script, plus le DisplayName de la clé Uninstall (Forgejo #1210, Naev « (remove only) ») ; la liste des applications garde le DisplayName ; test nom_du_script_dans_l_assistant_1210.
 - [x] Installer, Import from Windows: "Select all" / "Select none" only show above items that can be ticked; hidden while scanning, without Windows, and when the profile found has nothing to import (#1320).
 - [x] msvcrt/ucrtbase: _set_error_mode (xemu 0.8.141): keeps the mode, returns the previous one, reads it with _REPORT_ERRMODE, -1/EINVAL otherwise (#444).
+- [x] Settings › Display with several screens: screens are named "Écran 1 · écran intégré · <model>", "Écran 2 · DELL U2419H" (model from the EDID in /sys/class/drm), in the section titles, "Show only on" and "Main display"; the connector (HDMI-1, Virtual-2) is a detail line (#197).
 - [x] test-campaign.py: when the parental-control check fails, its message carries the end of test-parental.py's output, to find the cause of the intermittent failure (#1589, diagnosis only).
 - [x] Setup (NSIS, Inno, 7-Zip, Squirrel): the installer file is mapped read-only instead of read whole into memory; a 723 MB NSIS installer no longer takes 723 MB of anonymous memory (#1126).
 - [x] Idle tests (#3170): the winlux-kuser thread, which keeps the KUSER_SHARED_DATA clocks current 64 times a second like the default Windows clock, is counted on its own (at most 70 a second) instead of in the idle budget; cost accepted (#918).
