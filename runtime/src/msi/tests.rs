@@ -322,6 +322,79 @@ fn raccourci_lisible() {
     assert_eq!(lnk.len(), 76 + 2 + 8 + 2 + 28 + 2 + 14 + 2 + 6);
 }
 
+/// RemoveFile en mode 3 sur un fichier que le paquet pose lui-même (#154) :
+/// ScreenToGif 2.43.2 retire « ScreenToGif.exe » et « gifski.dll » à
+/// l'installation pour effacer une ancienne copie. La suppression passe
+/// avant la pose des fichiers ; le programme installé reste.
+#[test]
+fn removefile_avant_la_pose_des_fichiers_154() {
+    let _a = crate::mounts::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _b = crate::dlls::advapi32::REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let env = Env::new("removefile-154");
+    let c = env.root.join("c");
+    std::fs::create_dir_all(c.join("windows")).unwrap();
+    std::fs::write(c.join("windows/winlux.ini"), "[Plugins]\r\nListe=x\r\n").unwrap();
+    let dir = env.root.join("c/Program Files/Winlux Tables");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("app.exe"), "ancienne copie").unwrap();
+    let bytes = include_bytes!("testdata/tables.msi");
+    let msi = env.root.join("tables.msi");
+    std::fs::write(&msi, bytes).unwrap();
+    let mut db = db::Database::parse(bytes).unwrap();
+    let table = db.tables.get_mut("RemoveFile").expect("table RemoveFile");
+    table.rows.push(vec![
+        db::Value::Str("rm154".into()),
+        db::Value::Str("Principal".into()),
+        db::Value::Str("app.exe".into()),
+        db::Value::Str("INSTALLDIR".into()),
+        db::Value::Int(3),
+    ]);
+    let opts = install::Options {
+        quiet: true,
+        ..Default::default()
+    };
+    let mut log = install::Logger {
+        quiet: true,
+        ..Default::default()
+    };
+    install::install_db(&db, &msi, &opts, &mut log).unwrap();
+    assert_eq!(
+        std::fs::read(dir.join("app.exe")).unwrap(),
+        b"MZ-winlux-test",
+        "le programme posé par le paquet reste, l'ancienne copie est remplacée"
+    );
+    // Image administrative (/a) : aucune suppression RemoveFile, même hors
+    // du dossier cible (comme avant #154).
+    std::fs::write(dir.join("garde.log"), "journal").unwrap();
+    db.tables.get_mut("RemoveFile").unwrap().rows.push(vec![
+        db::Value::Str("rm154b".into()),
+        db::Value::Str("Principal".into()),
+        db::Value::Str("*.log".into()),
+        db::Value::Str("WINLUX_DEHORS".into()),
+        db::Value::Int(3),
+    ]);
+    let admin = install::Options {
+        quiet: true,
+        admin: true,
+        props: vec![
+            (
+                "TARGETDIR".into(),
+                format!("{}\\image", crate::paths::to_windows(&env.root)),
+            ),
+            ("WINLUX_DEHORS".into(), crate::paths::to_windows(&dir)),
+        ],
+    };
+    let _ = install::install_db(&db, &msi, &admin, &mut log);
+    assert!(
+        dir.join("garde.log").exists(),
+        "image administrative : RemoveFile (*.log, mode 3) n'efface rien"
+    );
+}
+
 /// `testdata/tables.msi` : `tables.wxs` construit par wixl, puis les tables
 /// de `testdata/tables/*.idt` ajoutées par `msibuild -i` (wixl ne sait pas
 /// les écrire).
