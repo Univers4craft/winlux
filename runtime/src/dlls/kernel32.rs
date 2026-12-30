@@ -17613,7 +17613,10 @@ mod pile_virtual_query {
         let (limit, base) = (0x10_0000usize, 0x20_0000usize);
         let used = 0x1f_0000;
         let r = |a| super::stack_region_used(a, limit, base, used);
-        assert_eq!((r(used - 4096).state, r(used - 4096).protect), (0x1000, 0x104));
+        assert_eq!(
+            (r(used - 4096).state, r(used - 4096).protect),
+            (0x1000, 0x104)
+        );
         assert_eq!(r(used - 4096).base_address as usize, used - 4096);
         assert_eq!(r(used - 8192).state, 0x2000);
         assert_eq!(r(limit).region_size, used - 4096 - limit);
@@ -17658,7 +17661,10 @@ mod pile_virtual_query {
         let (calls, bottom) = boehm_walk(sp);
         stop_tx.send(()).unwrap();
         t.join().unwrap();
-        assert!(calls < 200, "{calls} appels, bas 0x{bottom:x}, pile 0x{sp:x}");
+        assert!(
+            calls < 200,
+            "{calls} appels, bas 0x{bottom:x}, pile 0x{sp:x}"
+        );
         assert!(bottom <= sp);
     }
 }
