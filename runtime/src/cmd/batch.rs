@@ -240,12 +240,9 @@ pub fn modify(value: &str, mods: &str) -> String {
 }
 
 fn time_of(meta: &std::fs::Metadata) -> String {
-    let secs = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as libc::time_t)
-        .unwrap_or(0);
+    // Secondes signées : un fichier d'avant 1970 garde sa date (#719) ;
+    // `duration_since(UNIX_EPOCH)` échouait et donnait 1970.
+    let secs = std::os::unix::fs::MetadataExt::mtime(meta) as libc::time_t;
     // SAFETY: localtime_r écrit dans une structure locale.
     let tm = unsafe {
         let mut tm: libc::tm = std::mem::zeroed();

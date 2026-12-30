@@ -1087,6 +1087,14 @@ fn builtins() -> &'static Vec<Builtin> {
                 exports: sandbox_dlls::netapi32_exports(),
                 handle: 0,
             },
+            // netutils.dll : la bibliothèque des tampons de netapi32
+            // (NetApiBuffer*), importée à part par melonDS (#449). Remplie
+            // plus bas avec les mêmes fonctions que netapi32.
+            Builtin {
+                name: "netutils",
+                exports: Exports::new(),
+                handle: 0,
+            },
             Builtin {
                 name: "wtsapi32",
                 exports: sandbox_dlls::wtsapi32_exports(),
@@ -1792,6 +1800,24 @@ fn add_basics(all: &mut [Builtin]) {
             for (name, addr) in exports {
                 b.exports.entry(name).or_insert(addr);
             }
+        }
+    }
+    // netutils.dll (#449) : les NetApiBuffer* de netapi32, mêmes adresses,
+    // pour qu'un tampon alloué par l'une se libère par l'autre.
+    let buffers: Vec<(&'static str, usize)> = all
+        .iter()
+        .find(|b| b.name == "netapi32")
+        .map(|b| {
+            b.exports
+                .iter()
+                .filter(|(name, _)| name.starts_with("NetApiBuffer"))
+                .map(|(&name, &addr)| (name, addr))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(b) = all.iter_mut().find(|b| b.name == "netutils") {
+        for (name, addr) in buffers {
+            b.exports.entry(name).or_insert(addr);
         }
     }
     // Contextes d'activation (WinForms, styles visuels).
@@ -3012,6 +3038,18 @@ mod tests {
         assert_eq!(w, ['é' as u16, 't' as u16, 0]);
         assert_eq!(unsafe { put_text_w("", w.as_mut_ptr(), 1) }, 0);
         assert_eq!(w[0], 0);
+    }
+
+    /// #449 : netutils.dll est intégrée et sert les tampons de netapi32
+    /// (NetApiBufferFree pour melonDS), aux mêmes adresses.
+    #[test]
+    fn netutils_tampons_de_netapi32_449() {
+        assert_eq!(normalize("NETUTILS.dll"), "netutils");
+        for name in ["NetApiBufferFree", "NetApiBufferAllocate"] {
+            let a = lookup("netutils", name);
+            assert!(a.is_some(), "netutils!{name}");
+            assert_eq!(a, lookup("netapi32", name), "{name}");
+        }
     }
 
     #[test]

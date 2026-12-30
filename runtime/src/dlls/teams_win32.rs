@@ -1522,6 +1522,13 @@ mod tests {
 
     #[test]
     fn paquets_installes_par_famille() {
+        // Change WINLUX_DRIVE_C : sous les verrous des tests qui en dépendent (#530).
+        let _env = crate::mounts::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _launch = crate::launch::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _teb = crate::process::test_teb();
         let dir = std::env::temp_dir().join(format!("winlux-2110-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
