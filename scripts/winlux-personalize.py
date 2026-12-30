@@ -262,9 +262,78 @@ def set_output_wallpaper(output,value):
         subprocess.run(["winlux-fond-anime","ensure"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=False)
     print(_t("Préférence appliquée."))
 
-def apply(kind,value):
+# ── Couleur d'accentuation tirée du fond (#1295) ────────────────────────────
+
+def dominant_color(pixels):
+    """Couleur dominante d'une suite de (r, g, b) : les teintes vives comptent
+    plus, le gris, le presque noir et le presque blanc ne comptent pas.
+    None s'il n'y a aucune couleur franche."""
+    buckets={}
+    for r,g,b in pixels:
+        high,low=max(r,g,b),min(r,g,b)
+        if high<40 or low>225: continue
+        saturation=(high-low)/high
+        if saturation<0.2: continue
+        entry=buckets.setdefault((r>>5,g>>5,b>>5),[0.0,0,0,0,0])
+        entry[0]+=saturation;entry[1]+=r;entry[2]+=g;entry[3]+=b;entry[4]+=1
+    if not buckets: return None
+    _weight,r,g,b,count=max(buckets.values(),key=lambda e:e[0])
+    return "#%02x%02x%02x"%(round(r/count),round(g/count),round(b/count))
+
+def usable_accent(color):
+    """Accent lisible : ni trop sombre ni trop pâle, assez saturé."""
+    import colorsys
+    r,g,b=(int(color[i:i+2],16)/255 for i in (1,3,5))
+    h,sat,v=colorsys.rgb_to_hsv(r,g,b)
+    r,g,b=colorsys.hsv_to_rgb(h,max(sat,0.45),min(max(v,0.55),0.9))
+    return "#%02x%02x%02x"%(round(r*255),round(g*255),round(b*255))
+
+def accent_from_picture(path):
+    """Accent d'une image (réduite à 48 × 27 pour le calcul), ou None."""
+    try:
+        import gi
+        gi.require_version("GdkPixbuf","2.0")
+        from gi.repository import GdkPixbuf
+        image=GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path),48,27,False)
+    except Exception: return None
+    data,stride,channels=image.get_pixels(),image.get_rowstride(),image.get_n_channels()
+    pixels=[]
+    for y in range(image.get_height()):
+        for x in range(image.get_width()):
+            o=y*stride+x*channels
+            if channels==4 and data[o+3]<128: continue
+            pixels.append((data[o],data[o+1],data[o+2]))
+    color=dominant_color(pixels)
+    return usable_accent(color) if color else None
+
+def current_wallpaper():
+    try: value=json.loads((HOME/".config/winlux/wallpaper.json").read_text(encoding="utf-8")).get("default")
+    except (OSError,ValueError,AttributeError): return None
+    return value if isinstance(value,str) and Path(value).is_file() else None
+
+def set_accent_auto(value):
+    """accent-auto on|off|refresh : l'accent suit le fond (diaporama compris)."""
+    if value not in ("on","off","refresh"): raise ValueError(_t("Réglage inconnu"))
+    try: state=json.loads(PREF.read_text())
+    except (OSError,ValueError): state={}
+    if value=="refresh":
+        if state.get("accent-auto")!="on": return
+        picture=current_wallpaper()
+        color=accent_from_picture(picture) if picture else None
+        if color and color!=state.get("accent"): apply("accent",color,auto=True)
+        return
+    if value=="off":
+        apply("accent-auto","off")
+        return
+    picture=current_wallpaper()
+    color=(accent_from_picture(picture) if picture else None) or state.get("accent") or "#6a3df0"
+    apply("accent",color,auto=True)
+
+def apply(kind,value,auto=False):
     try: state=json.loads(PREF.read_text())
     except (OSError,ValueError): state={"theme":"dark","accent":"#6a3df0"}
+    # Un accent choisi à la main arrête l'accent automatique (#1295).
+    if kind=="accent": state["accent-auto"]="on" if auto else "off"
     if kind=="theme" and value not in ("dark","light"): raise ValueError(_t("Thème inconnu"))
     if kind=="accent" and not re.fullmatch(r"#[0-9a-fA-F]{6}",value): raise ValueError(_t("Couleur invalide"))
     if kind in ("wallpaper", "start-icon") and not (kind == "start-icon" and value == "default"):
@@ -278,7 +347,8 @@ def apply(kind,value):
     if kind=="search" and value not in SEARCH_MODES: raise ValueError(_t("Réglage inconnu"))
     if kind=="taskbar-position" and value not in TASKBAR_POSITIONS: raise ValueError(_t("Réglage inconnu"))
     if kind in ("taskbar-autohide","taskbar-labels") and value not in SWITCHES: raise ValueError(_t("Réglage inconnu"))
-    if kind not in ("theme","accent","wallpaper","panel-size","start-icon")+tuple(TASKBAR_KINDS): raise ValueError(_t("Réglage inconnu"))
+    if kind in ("accent-surfaces","accent-auto") and value not in SWITCHES: raise ValueError(_t("Réglage inconnu"))
+    if kind not in ("theme","accent","wallpaper","panel-size","start-icon","accent-surfaces","accent-auto")+tuple(TASKBAR_KINDS): raise ValueError(_t("Réglage inconnu"))
     def query(channel,prop,value,typ):
         if channel=="xsettings":
             # Réglages XSETTINGS du compte : winlux-xsettings (xsettingsd).
@@ -311,6 +381,9 @@ def apply(kind,value):
         if fit in WALLPAPER_FITS: stored["fit"]=fit
         temporary.write_text(json.dumps(stored,ensure_ascii=False))
         temporary.replace(wallpapers)
+        # Accent automatique (#1295) : il suit le nouveau fond.
+        if state.get("accent-auto")=="on":
+            state["accent"]=accent_from_picture(value) or state.get("accent","#6a3df0")
         # Fond Aurore animé (#3079) : repris en revenant à Aurore, arrêté
         # sur un autre fond ; rien n'est lancé s'il est désactivé.
         if shutil.which("winlux-fond-anime"):
@@ -494,6 +567,7 @@ if __name__=="__main__":
                 apply(kind, value)
         elif sys.argv[1] == "wallpaper-fit": set_wallpaper_fit(sys.argv[2])
         elif sys.argv[1] == "wallpaper-color": set_wallpaper_color(sys.argv[2])
+        elif sys.argv[1] == "accent-auto": set_accent_auto(sys.argv[2])
         else: apply(sys.argv[1],sys.argv[2])
     except (OSError,ValueError,subprocess.SubprocessError) as error:
         print(str(error),file=sys.stderr);raise SystemExit(1)
