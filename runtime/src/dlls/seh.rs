@@ -2064,6 +2064,40 @@ pub extern "win64" fn raise_fail_fast_exception(
     crate::dlls::kernel32::flush_and_exit(code as i32)
 }
 
+/// `FatalAppExitA(action, message)` : affiche le message dans une boîte
+/// d'erreur puis termine le programme. Le démarrage de DevIL.dll (Worms
+/// W.M.D) la cherche avec GetProcAddress et échouait sans elle (#1575).
+pub unsafe extern "win64" fn fatal_app_exit_a(_action: u32, message: *const u8) -> ! {
+    let text = if message.is_null() {
+        String::new()
+    } else {
+        crate::dlls::cstr(message)
+    };
+    fatal_app_exit(&text)
+}
+
+/// `FatalAppExitW(action, message)` : voir `fatal_app_exit_a`.
+pub unsafe extern "win64" fn fatal_app_exit_w(_action: u32, message: *const u16) -> ! {
+    let text = if message.is_null() {
+        String::new()
+    } else {
+        crate::dlls::wstr(message)
+    };
+    fatal_app_exit(&text)
+}
+
+fn fatal_app_exit(text: &str) -> ! {
+    crate::log_error!("seh", "FatalAppExit : {text}");
+    eprintln!("winlux: le programme s'est arrêté (FatalAppExit) : {text}");
+    let mut w: Vec<u16> = text.encode_utf16().collect();
+    w.push(0);
+    let caption: Vec<u16> = "Erreur de l'application\0".encode_utf16().collect();
+    // MB_ICONSTOP | MB_SYSTEMMODAL, comme la boîte de Windows.
+    unsafe { crate::dlls::user32::message_box_w(0, w.as_ptr(), caption.as_ptr(), 0x1010) };
+    // Le code de sortie n'est pas documenté ; -1, comme un arrêt anormal.
+    crate::dlls::kernel32::flush_and_exit(-1)
+}
+
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "RtlCaptureContext" => fn rtl_capture_context,
@@ -2091,6 +2125,7 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
     let mut m = crate::exports! {
         "RaiseException" => fn raise_exception,
         "RaiseFailFastException" => fn raise_fail_fast_exception,
+        "FatalAppExitA" => fn fatal_app_exit_a, "FatalAppExitW" => fn fatal_app_exit_w,
         "AddVectoredExceptionHandler" => fn rtl_add_vectored_exception_handler,
         "RemoveVectoredExceptionHandler" => fn rtl_remove_vectored_exception_handler,
         "AddVectoredContinueHandler" => fn rtl_add_vectored_continue_handler,
@@ -2107,6 +2142,15 @@ pub fn kernel32_exports() -> crate::dlls::Exports {
 
 #[cfg(test)]
 mod tests {
+    /// #1575 : DevIL.dll (Worms W.M.D) cherche FatalAppExitA au démarrage.
+    #[test]
+    fn fatal_app_exit_exporte_1575() {
+        for n in ["FatalAppExitA", "FatalAppExitW"] {
+            assert!(crate::dlls::kernel32_proc(n, false).is_some(), "{n}");
+            assert!(crate::dlls::kernel32_proc(n, true).is_some(), "{n}");
+        }
+    }
+
     #[test]
     fn registres_d_une_faute_pour_le_journal() {
         let mut ctx = Context::zeroed();
