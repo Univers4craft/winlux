@@ -459,10 +459,24 @@ fn liste_deroulante_selection_et_texte() {
     assert_eq!(sendw(cb, 0x147, 0, 0), 2);
     assert_eq!(text_of(cb), "Serial");
     assert_eq!(notes(), vec![(30, 1)], "CBN_SELCHANGE");
-    // Ouverture : la fenêtre s'agrandit ; un clic dans la liste choisit.
+    // Ouverture : la liste est une fenêtre surgissante à part, sous le
+    // champ ; la combo garde sa hauteur (#937). Un clic dans la liste choisit.
+    let mut closed = Rect::default();
+    sendw(cb, 0x152, 0, &mut closed as *mut Rect as isize);
     sendw(cb, 0x14F, 1, 0);
     assert_eq!(sendw(cb, 0x157, 0, 0), 1);
-    assert!(gui::window_rect(cb).unwrap().height() > h);
+    assert_eq!(gui::window_rect(cb).unwrap().height(), h, "combo non agrandie");
+    let mut dropped = Rect::default();
+    assert_eq!(sendw(cb, 0x152, 0, &mut dropped as *mut Rect as isize), 1);
+    let mut under = gui::Point { x: 0, y: h };
+    unsafe { user32::client_to_screen(cb, &mut under) };
+    assert_eq!(
+        (dropped.left, dropped.top),
+        (under.x, under.y),
+        "liste juste sous le champ : {dropped:?}"
+    );
+    assert!(dropped.height() > h);
+    assert_eq!(closed, dropped, "même rectangle fermée ou ouverte");
     let ih = sendw(cb, 0x154, 0, 0) as isize;
     let y = h as isize + 2 + ih / 2;
     sendw(cb, WM_LBUTTONDOWN, 1, (y << 16) | 10);
