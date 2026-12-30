@@ -419,6 +419,15 @@ jobs:
       - name: Téléphone en USB ouvert avec une lettre de lecteur (#1309)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-phone-watch|')
         run: python3 -B scripts/test-phone-watch.py
+      - name: Cache des polices du système lisible à chaque démarrage (#462)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-cache-polices-droits|')
+        run: python3 -B scripts/test-cache-polices-droits.py
+      - name: Session refusée sur l'écran d'un autre bureau (#332)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-session-ecran-pris|')
+        run: python3 -B scripts/test-session-ecran-pris.py
+      - name: Imprimante USB configurée toute seule (#165)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-printer-auto|')
+        run: python3 -B scripts/test-printer-auto.py
 
       - name: Vérifier les plantages des applications Linux (winlux-core, #57)
         run: python3 -B scripts/test-core-linux.py
@@ -705,7 +714,7 @@ jobs:
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-captions-switch-live.py
 
       - name: Valider le réseau et les commandes des paramètres
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-control|') || contains(env.CI_TESTS, '|test-control-status-cost|') || contains(env.CI_TESTS, '|test-display|') || contains(env.CI_TESTS, '|test-fonts|') || contains(env.CI_TESTS, '|test-install-safety|') || contains(env.CI_TESTS, '|test-network|') || contains(env.CI_TESTS, '|test-power|') || contains(env.CI_TESTS, '|test-power-lock-handover|') || contains(env.CI_TESTS, '|test-power-reboot-guard|') || contains(env.CI_TESTS, '|test-power-terminal-hangup|') || contains(env.CI_TESTS, '|test-quick-menu-position|') || contains(env.CI_TESTS, '|test-second-session-taskbar|') || contains(env.CI_TESTS, '|test-speak|') || contains(env.CI_TESTS, '|test-store|') || contains(env.CI_TESTS, '|test-store-appstream-listes|') || contains(env.CI_TESTS, '|test-store-apt-reel|') || contains(env.CI_TESTS, '|test-store-catalogs|') || contains(env.CI_TESTS, '|test-store-compagnons-autorisation|') || contains(env.CI_TESTS, '|test-store-declencheurs|') || contains(env.CI_TESTS, '|test-store-description-windows|') || contains(env.CI_TESTS, '|test-store-editeurs|') || contains(env.CI_TESTS, '|test-store-installe-hors-boutique|') || contains(env.CI_TESTS, '|test-store-libreoffice-traductions|') || contains(env.CI_TESTS, '|test-store-licence|') || contains(env.CI_TESTS, '|test-store-listes-neuves|') || contains(env.CI_TESTS, '|test-store-locale-session|') || contains(env.CI_TESTS, '|test-store-paquet-systeme|') || contains(env.CI_TESTS, '|test-systemctl-power|') || contains(env.CI_TESTS, '|test-touchpad|')
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-control|') || contains(env.CI_TESTS, '|test-control-status-cost|') || contains(env.CI_TESTS, '|test-display|') || contains(env.CI_TESTS, '|test-fonts|') || contains(env.CI_TESTS, '|test-install-safety|') || contains(env.CI_TESTS, '|test-network|') || contains(env.CI_TESTS, '|test-power|') || contains(env.CI_TESTS, '|test-power-lock-handover|') || contains(env.CI_TESTS, '|test-power-reboot-guard|') || contains(env.CI_TESTS, '|test-power-terminal-hangup|') || contains(env.CI_TESTS, '|test-quick-menu-position|') || contains(env.CI_TESTS, '|test-second-session-taskbar|') || contains(env.CI_TESTS, '|test-speak|') || contains(env.CI_TESTS, '|test-store|') || contains(env.CI_TESTS, '|test-store-appstream-listes|') || contains(env.CI_TESTS, '|test-store-apt-reel|') || contains(env.CI_TESTS, '|test-store-catalogs|') || contains(env.CI_TESTS, '|test-store-compagnons-autorisation|') || contains(env.CI_TESTS, '|test-store-declencheurs|') || contains(env.CI_TESTS, '|test-store-description-windows|') || contains(env.CI_TESTS, '|test-store-editeurs|') || contains(env.CI_TESTS, '|test-store-installateur-ferme|') || contains(env.CI_TESTS, '|test-store-installe-hors-boutique|') || contains(env.CI_TESTS, '|test-store-libreoffice-traductions|') || contains(env.CI_TESTS, '|test-store-licence|') || contains(env.CI_TESTS, '|test-store-listes-neuves|') || contains(env.CI_TESTS, '|test-store-locale-session|') || contains(env.CI_TESTS, '|test-store-paquet-systeme|') || contains(env.CI_TESTS, '|test-store-premier-desinstaller|') || contains(env.CI_TESTS, '|test-systemctl-power|') || contains(env.CI_TESTS, '|test-touchpad|')
         run: |
           sh scripts/test-install-safety.sh
           sh scripts/test-network.sh
@@ -738,8 +747,11 @@ jobs:
           python3 -B scripts/test-store-editeurs.py
           python3 -B scripts/test-store-locale-session.py
           python3 -B scripts/test-session-language.py
+          python3 -B scripts/test-lang-fallback.py
           python3 -B scripts/test-store-licence.py
           python3 -B scripts/test-store-installe-hors-boutique.py
+          python3 -B scripts/test-store-installateur-ferme.py
+          python3 -B scripts/test-store-premier-desinstaller.py
           sh scripts/test-display.sh
           python3 -B scripts/test-compositor-restart.py
           python3 -B scripts/test-taskbar-restart.py
@@ -952,6 +964,10 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-winlux-open-rapide|')
         run: sh scripts/test-winlux-open-rapide.sh
 
+      - name: winlux-open, dernier recours xmessage lisible (Latin-1, titre Winlux, #63)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-winlux-open-xmessage|')
+        run: sh scripts/test-winlux-open-xmessage.sh
+
       - name: Installer Winlux sur l'hôte Ubuntu (binfmt, ./hello.exe, association, désinstallation, #27)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-host-install|')
         run: |
@@ -1103,6 +1119,10 @@ jobs:
       - name: Barre des tâches de Winlux sans xfce4-panel (positions, styles, masquage, zone de notification)
         run: /usr/bin/python3 -B scripts/test-taskbar.py
 
+      - name: Barre des tâches, applications épinglées et menu d'une application (#1336)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-taskbar-epingles|')
+        run: /usr/bin/python3 -B scripts/test-taskbar-epingles.py
+
       - name: Bureau de Winlux sans xfdesktop (fond, icônes, sélection, clavier, menus, glisser)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-desktop-shell|')
         run: /usr/bin/python3 -B scripts/test-desktop-shell.py
@@ -1154,6 +1174,10 @@ jobs:
       - name: Touches de volume du clavier sous openbox réel (pas de 2 %, sourdine, micro, indicateur)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-volume-keys|')
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-volume-keys.py
+
+      - name: Panneau Notifications et calendrier sur un petit écran à 200 % (#1344)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-popup-petit-ecran|')
+        run: /usr/bin/python3 -B scripts/test-popup-petit-ecran.py
 
       - name: Réglages rapides Win+A (tuiles selon le matériel, luminosité, mode avion, VPN, point d'accès, langues)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-boot-journaux|') || contains(env.CI_TESTS, '|test-brightness|') || contains(env.CI_TESTS, '|test-certificates|') || contains(env.CI_TESTS, '|test-display-page-follow|') || contains(env.CI_TESTS, '|test-ecran-veille-retour|') || contains(env.CI_TESTS, '|test-quick-settings|') || contains(env.CI_TESTS, '|test-shell-popups|') || contains(env.CI_TESTS, '|test-vpn-hotspot|') || contains(env.CI_TESTS, '|test-wifi|')

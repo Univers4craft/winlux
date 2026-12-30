@@ -25,7 +25,8 @@ if test -z "$lang" && test -r "$root/etc/winlux/locale.conf"; then
     lang=$(sed -n 's/^LANG=//p' "$root/etc/winlux/locale.conf" | head -n 1)
 fi
 lang=$(printf '%s' "${lang:-${LANG:-fr}}" | cut -c1-2 | tr 'A-Z' 'a-z')
-case "$lang" in fr|en|es|de) ;; *) lang=fr ;; esac
+# Langue sans traduction du bureau (it, pt…) : anglais (#1311).
+case "$lang" in fr|en|es|de) ;; [a-z][a-z]) test "$lang" = po && lang=fr || lang=en ;; *) lang=fr ;; esac
 
 # msg clé [valeur] : message traduit, relu et affiché par l'application Polices.
 msg() {

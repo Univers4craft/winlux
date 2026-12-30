@@ -178,6 +178,11 @@ if test -x /usr/sbin/cupsd && ! test -S /run/cups/cups.sock; then
     mkdir -p /run/cups /var/spool/cups/tmp /var/cache/cups
     /usr/sbin/cupsd -f >>/run/winlux/cups.log 2>&1 &
 fi
+# Imprimante USB déjà branchée au démarrage (#165) : la règle udev ne voit
+# que les branchements ; une passe, en arrière-plan, une fois CUPS prêt.
+if test -x /usr/lib/winlux/winlux-printer-auto; then
+    (setsid /usr/lib/winlux/winlux-printer-auto --boot >/dev/null 2>&1 &)
+fi
 # cups-browsed (s'il est livré) ajoute les imprimantes découvertes en mDNS.
 if test -x /usr/sbin/cups-browsed && ! pgrep -x cups-browsed >/dev/null 2>&1; then
     /usr/sbin/cups-browsed >/run/winlux/cups-browsed.log 2>&1 &

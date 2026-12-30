@@ -46,6 +46,10 @@ cp "$project/integration/native/network/90-winlux.conf" "$stage/usr/lib/NetworkM
 # pouvait pas le lire. Dans /usr pour arriver aussi par la mise à jour.
 mkdir -p "$stage/usr/lib/udev/rules.d"
 install -m 644 "$project/integration/native/udev/60-winlux-rfkill.rules" "$stage/usr/lib/udev/rules.d/60-winlux-rfkill.rules"
+# Imprimante USB branchée : file CUPS créée toute seule (#165).
+install -m 644 "$project/integration/native/udev/70-winlux-usb-printer.rules" "$stage/usr/lib/udev/rules.d/70-winlux-usb-printer.rules"
+mkdir -p "$stage/usr/lib/winlux"
+install -m 755 "$project/scripts/winlux-printer-auto.py" "$stage/usr/lib/winlux/winlux-printer-auto"
 mkdir -p "$stage/etc/polkit-1/rules.d"
 install -m 644 "$project/integration/native/network/50-winlux-network.rules" "$stage/etc/polkit-1/rules.d/50-winlux-network.rules"
 # Empreinte digitale (#659) : fprintd n'obéit qu'à root, donc au relais

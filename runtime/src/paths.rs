@@ -752,8 +752,9 @@ fn to_linux_inner(w: &str, archives: bool) -> PathBuf {
 /// find.exe…). Ils n'ont pas de fichier sous Windows chez l'utilisateur,
 /// mais des applis vérifient leur présence avant de les lancer : VSCodium
 /// ne propose « Command Prompt » que si `%windir%\System32\cmd.exe`
-/// existe (#653).
-const PROGRAM_STUBS: [&str; 14] = [
+/// existe (#653), et son profil « PowerShell » que si
+/// `WindowsPowerShell\v1.0\powershell.exe` existe (#1040).
+const PROGRAM_STUBS: [&str; 15] = [
     "cmd.exe",
     "reg.exe",
     "msiexec.exe",
@@ -768,6 +769,7 @@ const PROGRAM_STUBS: [&str; 14] = [
     "whoami.exe",
     "chcp.com",
     "regedit.exe",
+    "powershell.exe",
 ];
 
 /// Dossier des fichiers témoins de ces programmes.
@@ -792,9 +794,20 @@ fn program_stub(comps: &[String]) -> Option<PathBuf> {
         {
             "regedit.exe".to_string()
         }
+        // Le seul chemin où Windows range powershell.exe (relais, #1040).
+        [w, sys, dir, version, name]
+            if w.eq_ignore_ascii_case("Windows")
+                && (sys.eq_ignore_ascii_case("System32")
+                    || sys.eq_ignore_ascii_case("SysWOW64"))
+                && dir.eq_ignore_ascii_case("WindowsPowerShell")
+                && version.eq_ignore_ascii_case("v1.0")
+                && name.eq_ignore_ascii_case("powershell.exe") =>
+        {
+            "powershell.exe".to_string()
+        }
         _ => return None,
     };
-    if !PROGRAM_STUBS.contains(&name.as_str()) {
+    if !PROGRAM_STUBS.contains(&name.as_str()) || (name == "powershell.exe" && comps.len() != 5) {
         return None;
     }
     let dir = stub_dir()?;
@@ -813,6 +826,23 @@ fn program_stub(comps: &[String]) -> Option<PathBuf> {
     .ok()?;
     std::fs::rename(&tmp, &path).ok()?;
     Some(path)
+}
+
+/// Fichier témoin de `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
+/// créé au besoin : chemin absolu par lequel CreateProcess lance le relais
+/// PowerShell de Winlux (#1040, #1519).
+pub fn powershell_stub() -> Option<PathBuf> {
+    let comps: Vec<String> = [
+        "Windows",
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+    ]
+    .iter()
+    .map(|c| c.to_string())
+    .collect();
+    program_stub(&comps)
 }
 
 /// Le fichier est-il un témoin de programme intégré (voir `program_stub`) ?

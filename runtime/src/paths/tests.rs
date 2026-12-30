@@ -544,11 +544,43 @@ fn temoins_des_programmes_integres() {
     assert!(program_stub(&c("Windows\\System32\\notepad.exe")).is_none());
     assert!(program_stub(&c("Programs\\System32\\cmd.exe")).is_none());
     assert!(program_stub(&c("Windows\\System32\\sub\\cmd.exe")).is_none());
+    // #1040 : powershell.exe seulement à sa place de Windows.
+    assert!(program_stub(&c("Windows\\System32\\powershell.exe")).is_none());
+    assert!(program_stub(&c(
+        "Windows\\System32\\WindowsPowerShell\\v2.0\\powershell.exe"
+    ))
+    .is_none());
+
     assert!(!is_program_stub(Path::new("/usr/bin/cmd.exe")));
     if let Some(d) = stub_dir() {
         assert!(is_program_stub(&d.join("CMD.EXE")));
         assert!(!is_program_stub(&d.join("notepad.exe")));
     }
+}
+
+/// #1040 : `WindowsPowerShell\v1.0\powershell.exe` a son fichier témoin,
+/// créé dans le dossier de données de Winlux.
+#[test]
+fn temoin_de_powershell_1040() {
+    let env = Env::new("powershell");
+    let saved = std::env::var_os("XDG_DATA_HOME");
+    std::env::set_var("XDG_DATA_HOME", env.root.join("data"));
+    let c = |p: &str| p.split('\\').map(String::from).collect::<Vec<_>>();
+    let p = program_stub(&c(
+        "WINDOWS\\System32\\WindowsPowerShell\\v1.0\\PowerShell.exe",
+    ));
+    let q = powershell_stub();
+    let stub = p.as_deref().is_some_and(is_program_stub);
+    match saved {
+        Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+        None => std::env::remove_var("XDG_DATA_HOME"),
+    }
+    let p = p.expect("témoin");
+    assert!(p.starts_with(env.root.join("data")) && p.is_file(), "{p:?}");
+    assert!(p.ends_with("system32/powershell.exe"));
+    // Chemin absolu donné à l'enfant par CreateProcess.
+    assert_eq!(q.as_deref(), Some(p.as_path()));
+    assert!(p.is_absolute() && stub);
 }
 
 /// #634 : C:\Windows\System32\drivers\etc est le /etc de Linux, et
