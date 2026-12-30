@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Taskbar: a window button uses its launcher icon when the window has none of its own (libwnck fallback) or when its .desktop asks for it (X-Winlux-TaskbarIcon=launcher); the Terminal no longer shows the generic X (#1326).
 - [x] test-campaign.py: when the parental-control check fails, its message carries the end of test-parental.py's output, to find the cause of the intermittent failure (#1589, diagnosis only).
 - [x] Setup (NSIS, Inno, 7-Zip, Squirrel): the installer file is mapped read-only instead of read whole into memory; a 723 MB NSIS installer no longer takes 723 MB of anonymous memory (#1126).
 - [x] Idle tests (#3170): the winlux-kuser thread, which keeps the KUSER_SHARED_DATA clocks current 64 times a second like the default Windows clock, is counted on its own (at most 70 a second) instead of in the idle budget; cost accepted (#918).
