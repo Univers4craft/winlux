@@ -2792,8 +2792,8 @@ pub unsafe fn put_text_w(s: &str, buf: *mut u16, cap: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        kernel32_proc, kernelbase_handle, lookup, normalize, put_text_a, put_text_w,
-        KERNELBASE_FROM_ADVAPI32,
+        decode_ansi, encode_ansi, kernel32_proc, kernelbase_handle, lookup, normalize, put_text_a,
+        put_text_w, KERNELBASE_FROM_ADVAPI32,
     };
 
     /// La conpty.dll livrée par VSCodium, chargée par son chemin complet,
