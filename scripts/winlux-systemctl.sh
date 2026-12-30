@@ -383,8 +383,37 @@ esac
 
 mkdir -p "$ENABLED_DIR" "$RUN_DIR"
 
+# Options avant la commande (#1634) : deb-systemd-helper appelle
+# « systemctl --root=/ preset … », deb-systemd-invoke « --quiet --system … ».
+# Une autre racine (chroot, image disque) n'est pas gérée ici.
+while test "$#" -ge 1; do
+    case "$1" in
+        --root=/|--system|--quiet|-q|--no-reload|--no-block|--no-ask-password|--no-pager|--no-legend|--full|-l) shift ;;
+        --root)
+            test "${2:-}" = / || { echo "systemctl: --root ${2:-} non géré" >&2; exit 1; }
+            shift 2 ;;
+        --root=*) echo "systemctl: $1 non géré" >&2; exit 1 ;;
+        *) break ;;
+    esac
+done
+
 test "$#" -ge 1 || usage
 command=$1; shift
+# Options après la commande (enable --now x, start --no-block x) : jamais
+# prises pour un nom de service ; --now démarre ou arrête en plus.
+now=
+units=
+set -f
+for word in "$@"; do
+    case "$word" in
+        --now) now=1 ;;
+        -*) ;;
+        *) units="$units $word" ;;
+    esac
+done
+# shellcheck disable=SC2086
+set -- $units
+set +f
 
 case "$command" in
     start)      test "$#" -ge 1 || usage; for u in "$@"; do do_start "$u"; done ;;
@@ -394,8 +423,8 @@ case "$command" in
     reload-or-restart) test "$#" -ge 1 || usage; for u in "$@"; do do_reload "$u" 2>/dev/null || { do_stop "$u"; do_start "$u"; }; done ;;
     try-restart) test "$#" -ge 1 || usage; for u in "$@"; do is_running "$u" && { do_stop "$u"; do_start "$u"; } || true; done ;;
     status)     test "$#" -ge 1 || usage; rc=0; for u in "$@"; do do_status "$u" || rc=$?; done; exit $rc ;;
-    enable)     test "$#" -ge 1 || usage; for u in "$@"; do do_enable "$u"; done ;;
-    disable)    test "$#" -ge 1 || usage; for u in "$@"; do do_disable "$u"; done ;;
+    enable)     test "$#" -ge 1 || usage; for u in "$@"; do do_enable "$u"; test -z "$now" || do_start "$u"; done ;;
+    disable)    test "$#" -ge 1 || usage; for u in "$@"; do do_disable "$u"; test -z "$now" || do_stop "$u"; done ;;
     is-active)  test "$#" -ge 1 || usage; rc=0; for u in "$@"; do do_is_active "$u" || rc=$?; done; exit $rc ;;
     is-enabled) test "$#" -ge 1 || usage; rc=0; for u in "$@"; do do_is_enabled "$u" || rc=$?; done; exit $rc ;;
     mask)       test "$#" -ge 1 || usage; for u in "$@"; do do_mask "$u"; done ;;
