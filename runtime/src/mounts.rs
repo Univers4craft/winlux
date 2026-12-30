@@ -114,9 +114,21 @@ fn parse_all(text: &str) -> Vec<Mount> {
 
 /// Tous les lecteurs dynamiques déclarés.
 pub fn list() -> Vec<Mount> {
-    std::fs::read_to_string(registry_file())
-        .map(|t| parse_all(&t))
-        .unwrap_or_default()
+    read_registry(&registry_file())
+}
+
+/// Registre lu sans suivre de lien ni bloquer sur un tube posé à sa place
+/// (#1534) : seulement un fichier ordinaire.
+fn read_registry(path: &std::path::Path) -> Vec<Mount> {
+    use std::io::Read;
+    let mut text = String::new();
+    match open_regular(path, std::fs::OpenOptions::new().read(true)) {
+        Ok(mut f) => {
+            let _ = f.read_to_string(&mut text);
+            parse_all(&text)
+        }
+        Err(_) => Vec::new(),
+    }
 }
 
 pub fn get(letter: char) -> Option<Mount> {
@@ -138,17 +150,16 @@ pub fn alloc_letter() -> Option<char> {
     first_free(&list())
 }
 
-/// Plus longue attente du verrou pour root (#1534) : le dossier d'état est
-/// ouvert à tous (1777), un compte peut tenir `mounts.lock` aussi longtemps
-/// qu'il veut. Le service des volumes (root) ne l'attend pas indéfiniment.
+/// Plus longue attente du verrou (#1534) : le dossier d'état est ouvert à
+/// tous (1777), un compte peut tenir `mounts.lock` aussi longtemps qu'il veut.
+/// Le service des volumes (root) n'attend que quelques secondes et réessaie
+/// à son passage suivant ; un compte attend plus, mais jamais sans fin.
 const ROOT_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+const USER_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// `flock(LOCK_EX)` ; borné à `wait` si donné. Rend faux si le verrou n'a
-/// pas été obtenu à temps.
-fn lock_exclusive(fd: std::os::unix::io::RawFd, wait: Option<std::time::Duration>) -> bool {
-    let Some(wait) = wait else {
-        return unsafe { libc::flock(fd, libc::LOCK_EX) } == 0;
-    };
+/// `flock(LOCK_EX)`, au plus `wait`. Rend faux si le verrou n'a pas été
+/// obtenu à temps.
+fn lock_exclusive(fd: std::os::unix::io::RawFd, wait: std::time::Duration) -> bool {
     let until = std::time::Instant::now() + wait;
     loop {
         if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } == 0 {
@@ -161,22 +172,31 @@ fn lock_exclusive(fd: std::os::unix::io::RawFd, wait: Option<std::time::Duration
     }
 }
 
-/// Ouvre un fichier du dossier d'état sans suivre de lien symbolique : un
-/// compte ne peut pas y faire pointer root vers un fichier du système (#1534).
-fn open_nofollow(
+/// Ouvre un fichier ordinaire du dossier d'état : jamais à travers un lien
+/// symbolique (un compte y ferait pointer root vers un fichier du système),
+/// sans bloquer sur un tube nommé posé à sa place, et refusé s'il n'est pas
+/// un fichier ordinaire (#1534).
+fn open_regular(
     path: &std::path::Path,
     opts: &mut std::fs::OpenOptions,
 ) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
-    opts.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)
+    let f = opts
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(path)?;
+    if !f.metadata()?.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} : pas un fichier ordinaire", path.display()),
+        ));
+    }
+    Ok(f)
 }
 
 /// Lit, modifie et réécrit le registre sous son verrou, en une opération.
 pub(crate) fn with_lock<T>(
     f: impl FnOnce(&mut Vec<Mount>) -> std::io::Result<T>,
 ) -> std::io::Result<T> {
-    use std::io::Read;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use std::os::unix::io::AsRawFd;
     let dir = state_dir();
@@ -184,10 +204,10 @@ pub(crate) fn with_lock<T>(
     let lock_path = dir.join("mounts.lock");
     // flock n'a pas besoin d'écrire : lecture seule si le fichier existe, pour
     // qu'un verrou créé par root reste utilisable par les comptes.
-    let lock = match open_nofollow(&lock_path, std::fs::OpenOptions::new().read(true)) {
+    let lock = match open_regular(&lock_path, std::fs::OpenOptions::new().read(true)) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let f = open_nofollow(
+            let f = open_regular(
                 &lock_path,
                 std::fs::OpenOptions::new()
                     .write(true)
@@ -201,47 +221,50 @@ pub(crate) fn with_lock<T>(
         Err(e) => return Err(e),
     };
     let root = unsafe { libc::geteuid() } == 0;
-    if !lock_exclusive(lock.as_raw_fd(), root.then_some(ROOT_LOCK_WAIT)) {
-        // Mieux vaut une écriture sans verrou qu'un service des volumes figé :
-        // la lecture qui suit est fraîche, la fenêtre de course est minime.
+    let wait = if root { ROOT_LOCK_WAIT } else { USER_LOCK_WAIT };
+    if !lock_exclusive(lock.as_raw_fd(), wait) {
+        // Jamais d'écriture sans le verrou : l'appelant réessaie plus tard.
         crate::log_warn!(
             "volumes",
-            "verrou {} tenu plus de {} s : registre mis à jour sans lui",
+            "verrou {} tenu plus de {} s : registre laissé tel quel",
             lock_path.display(),
-            ROOT_LOCK_WAIT.as_secs()
+            wait.as_secs()
         );
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("{} : verrou occupé", lock_path.display()),
+        ));
     }
     let file = dir.join("mounts.tsv");
-    let mut text = String::new();
-    let mut all = match open_nofollow(&file, std::fs::OpenOptions::new().read(true)) {
-        Ok(mut f) => {
-            let _ = f.read_to_string(&mut text);
-            parse_all(&text)
-        }
-        Err(_) => Vec::new(),
-    };
+    let mut all = read_registry(&file);
     let r = f(&mut all)?;
-    let tmp = dir.join(format!("mounts.tsv.{}", std::process::id()));
-    {
-        // Fichier neuf seulement (O_EXCL) : un lien ou un fichier posé à ce
-        // nom par un compte est retiré, jamais suivi ni tronqué (#1534).
-        let new = || {
-            open_nofollow(
-                &tmp,
+    // Nom imprévisible, créé neuf (O_EXCL, sans suivre de lien) : rien de
+    // posé d'avance par un compte n'est suivi, tronqué ni retiré (#1534).
+    let (tmp, mut out) = {
+        let mut tries = 0;
+        loop {
+            let mut rnd = [0u8; 8];
+            let _ = unsafe { libc::getrandom(rnd.as_mut_ptr().cast(), rnd.len(), 0) };
+            let name = format!(
+                "mounts.tsv.{}.{:016x}",
+                std::process::id(),
+                u64::from_ne_bytes(rnd)
+            );
+            let path = dir.join(name);
+            match open_regular(
+                &path,
                 std::fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
                     .mode(0o644),
-            )
-        };
-        let mut out = match new() {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                std::fs::remove_file(&tmp)?;
-                new()?
+            ) {
+                Ok(f) => break (path, f),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 8 => tries += 1,
+                Err(e) => return Err(e),
             }
-            Err(e) => return Err(e),
-        };
+        }
+    };
+    {
         for m in all.iter() {
             writeln!(out, "{}", m.to_line())?;
         }
@@ -437,13 +460,13 @@ mod tests {
         let t = std::time::Instant::now();
         assert!(!lock_exclusive(
             other.as_raw_fd(),
-            Some(std::time::Duration::from_millis(200))
+            std::time::Duration::from_millis(200)
         ));
         assert!(t.elapsed() >= std::time::Duration::from_millis(200));
         drop(held);
         assert!(lock_exclusive(
             other.as_raw_fd(),
-            Some(std::time::Duration::from_millis(200))
+            std::time::Duration::from_millis(200)
         ));
         drop(other);
         // Lien au nom du fichier temporaire : la cible reste intacte.
@@ -460,6 +483,12 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "secret");
         let text = std::fs::read_to_string(dir.join("mounts.tsv")).unwrap();
         assert!(text.starts_with("Q\t"), "{text}");
+        // Tube nommé posé à la place du registre : lu comme vide, sans
+        // bloquer, et jamais pris pour le registre.
+        std::fs::remove_file(dir.join("mounts.tsv")).unwrap();
+        let fifo = std::ffi::CString::new(dir.join("mounts.tsv").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o666) }, 0);
+        assert!(read_registry(&dir.join("mounts.tsv")).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
