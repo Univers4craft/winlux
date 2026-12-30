@@ -413,12 +413,9 @@ fn cd(rest: &str, io: &Io, out: &mut dyn Write) -> i32 {
 }
 
 fn modified(meta: &std::fs::Metadata) -> String {
-    let secs = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as libc::time_t)
-        .unwrap_or(0);
+    // Secondes signées : un fichier d'avant 1970 garde sa date (#719) ;
+    // `duration_since(UNIX_EPOCH)` échouait et donnait 1970.
+    let secs = std::os::unix::fs::MetadataExt::mtime(meta) as libc::time_t;
     // SAFETY: localtime_r écrit dans une structure locale.
     let tm = unsafe {
         let mut tm: libc::tm = std::mem::zeroed();
@@ -1200,5 +1197,23 @@ mod tests_time_short {
         assert_eq!(super::time_short(" 0:33:12,45"), "00:33");
         assert_eq!(super::time_short(" 9:05:00.00"), "09:05");
         assert_eq!(super::time_short("14:07:59,99"), "14:07");
+    }
+
+    /// #719 : `dir` d'un fichier daté d'avant 1970 montre son année, pas 1970.
+    #[test]
+    fn dir_date_avant_1970_719() {
+        let d = std::env::temp_dir().join(format!("winlux-719-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("negatif");
+        let file = std::fs::File::create(&f).unwrap();
+        // -100 000 000 s : 31 octobre 1966 à 14 h 13 UTC.
+        file.set_modified(std::time::UNIX_EPOCH - std::time::Duration::from_secs(100_000_000))
+            .unwrap();
+        drop(file);
+        let meta = std::fs::metadata(&f).unwrap();
+        let shown = super::modified(&meta);
+        assert!(shown.starts_with("1966-"), "{shown}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
