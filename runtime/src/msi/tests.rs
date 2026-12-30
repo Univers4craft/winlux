@@ -569,3 +569,36 @@ fn contrat_de_licence_du_paquet() {
     assert_eq!(crate::setup::license::of_package(&sans), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #1647 : une session Linux qui exporte TMP=/tmp ne fait plus sortir
+/// Z:\tmp\ ; une valeur Windows posée par le programme reste suivie.
+#[test]
+fn tmp_de_la_session_linux_ignore_1647() {
+    let _a = crate::mounts::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let old: Vec<_> = ["TMP", "TEMP"]
+        .iter()
+        .map(|k| (*k, std::env::var_os(k)))
+        .collect();
+    std::env::set_var("TMP", "/tmp");
+    std::env::set_var("TEMP", "/tmp");
+    let profile = format!("{}\\", crate::paths::profile_windows());
+    let t = crate::dlls::kernel32::temp_path();
+    assert_eq!(t, format!("{profile}AppData\\Local\\Temp\\"));
+    let dir = std::env::temp_dir().join(format!("winlux-1647-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let w = crate::paths::to_windows(&dir);
+    std::env::set_var("TMP", &w);
+    assert_eq!(
+        crate::dlls::kernel32::temp_path().trim_end_matches('\\'),
+        w.trim_end_matches('\\')
+    );
+    for (k, v) in old {
+        match v {
+            Some(v) => std::env::set_var(k, v),
+            None => std::env::remove_var(k),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

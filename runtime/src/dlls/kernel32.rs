@@ -10242,9 +10242,15 @@ unsafe fn set_current_directory_str(path: &str) -> i32 {
 /// défaut : c'est un tmpfs, et un installateur qui y décompresse des
 /// centaines de Mo épuise la mémoire (#2326).
 pub(crate) fn temp_path() -> String {
+    // Une valeur en forme de chemin Linux (« /tmp ») vient de la session
+    // Linux qui a lancé le runtime, pas du programme Windows : elle désigne
+    // un tmpfs en mémoire et sortait Z:\tmp\ au lieu du dossier du profil
+    // (#1647, #2326). Une valeur Windows, même Z:\…, reste suivie.
     let p = ["TMP", "TEMP"]
         .iter()
-        .find_map(|k| env_value(k).filter(|v| !v.trim().is_empty()))
+        .find_map(|k| {
+            env_value(k).filter(|v| !v.trim().is_empty() && !v.trim_start().starts_with('/'))
+        })
         .map(|v| crate::paths::to_linux(&v))
         .filter(|p| p.is_absolute())
         .unwrap_or_else(crate::paths::profile_temp);
