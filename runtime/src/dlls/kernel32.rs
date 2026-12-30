@@ -5973,6 +5973,7 @@ pub(crate) fn is_guard_page_try(addr: usize) -> Option<bool> {
 /// validée jusqu'au sommet. coreclr cherche cette page de garde quand une
 /// exception n'est pas gérée : sans elle, il conclut à un débordement de
 /// pile et s'arrête sur « Stack overflow. » au lieu d'afficher l'exception.
+#[cfg(test)]
 fn stack_region(address: usize, limit: usize, base: usize) -> MemoryBasicInformation {
     stack_region_used(address, limit, base, limit)
 }
