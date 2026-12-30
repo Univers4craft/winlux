@@ -4213,9 +4213,9 @@ class ExtraPages:
             rates = [r for r in status.get(f"display_{n}_rates", "").split(",") if r]
             # Une seule fréquence (VM, écran 60 Hz) : rien à choisir, ligne masquée.
             if len(rates) > 1:
-                labels = {}
-                for rate in rates: labels.setdefault(rate_label(rate), rate)
-                choices = [("auto", _t("Automatique"))] + [(rate, label) for label, rate in labels.items()]
+                rate_names = {}
+                for rate in rates: rate_names.setdefault(rate_label(rate), rate)
+                choices = [("auto", _t("Automatique"))] + [(rate, label) for label, rate in rate_names.items()]
                 active = "auto" if status.get(f"display_{n}_rate_auto", "1") == "1" else status.get(f"display_{n}_rate")
                 self.combo(box, _t("Fréquence d’actualisation"), choices, active if active in dict(choices) else "auto",
                            lambda value, name=name: display_set("rate", name, value),
