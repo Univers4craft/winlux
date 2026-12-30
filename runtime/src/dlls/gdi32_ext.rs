@@ -207,6 +207,48 @@ pub unsafe extern "win64" fn get_text_charset(hdc: usize) -> i32 {
     tm.assume_init().char_set as i32
 }
 
+/// Bit de FONTSIGNATURE.fsCsb[0] d'un jeu de caractères (page
+/// « FONTSIGNATURE structure » et table des pages de code de Microsoft
+/// Learn) ; `None` pour un jeu sans bit.
+fn charset_csb_bit(charset: i32) -> Option<u32> {
+    Some(match charset {
+        0 => 0,    // ANSI_CHARSET, Latin 1
+        238 => 1,  // EASTEUROPE_CHARSET
+        204 => 2,  // RUSSIAN_CHARSET
+        161 => 3,  // GREEK_CHARSET
+        162 => 4,  // TURKISH_CHARSET
+        177 => 5,  // HEBREW_CHARSET
+        178 => 6,  // ARABIC_CHARSET
+        186 => 7,  // BALTIC_CHARSET
+        163 => 8,  // VIETNAMESE_CHARSET
+        222 => 16, // THAI_CHARSET
+        128 => 17, // SHIFTJIS_CHARSET
+        134 => 18, // GB2312_CHARSET
+        129 => 19, // HANGUL_CHARSET
+        136 => 20, // CHINESEBIG5_CHARSET
+        130 => 21, // JOHAB_CHARSET
+        2 => 31,   // SYMBOL_CHARSET
+        _ => return None,
+    })
+}
+
+/// GetTextCharsetInfo : GetTextCharset, et si `sig` n'est pas NULL la
+/// FONTSIGNATURE (fsUsb[4], fsCsb[2]) de la police. Winlux dessine en
+/// Unicode : fsUsb annonce les blocs latins (bits 0 à 3) et fsCsb le bit
+/// du jeu de caractères rendu (MPC-HC, #1518). `flags` est réservé.
+pub unsafe extern "win64" fn get_text_charset_info(hdc: usize, sig: *mut u32, _flags: u32) -> i32 {
+    let charset = get_text_charset(hdc);
+    if !sig.is_null() {
+        let mut v = [0u32; 6];
+        v[0] = 0xF;
+        if let Some(bit) = charset_csb_bit(charset) {
+            v[4] = 1 << bit;
+        }
+        std::ptr::copy_nonoverlapping(v.as_ptr(), sig, 6);
+    }
+    charset
+}
+
 // ── ExtTextOut ──────────────────────────────────────────────────────
 
 pub unsafe extern "win64" fn ext_text_out_a(
@@ -1593,6 +1635,7 @@ pub fn exports() -> crate::dlls::Exports {
         "GetTextMetricsA" => fn get_text_metrics_a,
         "GetTextMetricsW" => fn get_text_metrics_w,
         "GetTextCharset" => fn get_text_charset,
+        "GetTextCharsetInfo" => fn get_text_charset_info,
         "ExtTextOutA" => fn ext_text_out_a,
         "ExtTextOutW" => fn ext_text_out_w,
         "TextOutW" => fn text_out_w,
@@ -1750,5 +1793,31 @@ mod text_align_tests {
         gui::select_object(hdc, gui::DEFAULT_BITMAP);
         gui::delete_object(bmp);
         gui::free_dc(hdc);
+    }
+}
+
+#[cfg(test)]
+mod tests_text_charset_info_1518 {
+    use super::*;
+
+    /// #1518 : GetTextCharsetInfo est servie, rend le jeu de GetTextCharset
+    /// et remplit la FONTSIGNATURE.
+    #[test]
+    fn get_text_charset_info_1518() {
+        assert!(crate::dlls::lookup("gdi32", "GetTextCharsetInfo").is_some());
+        let mut sig = [0xAAAA_AAAAu32; 7];
+        // DC invalide : DEFAULT_CHARSET, sans bit fsCsb.
+        let r = unsafe { get_text_charset_info(0, sig.as_mut_ptr(), 0) };
+        assert_eq!(r, 1);
+        assert_eq!(&sig[..6], &[0xF, 0, 0, 0, 0, 0]);
+        assert_eq!(sig[6], 0xAAAA_AAAA, "24 octets seulement");
+        assert_eq!(
+            unsafe { get_text_charset_info(0, std::ptr::null_mut(), 0) },
+            1
+        );
+        assert_eq!(charset_csb_bit(0), Some(0));
+        assert_eq!(charset_csb_bit(204), Some(2));
+        assert_eq!(charset_csb_bit(128), Some(17));
+        assert_eq!(charset_csb_bit(1), None);
     }
 }

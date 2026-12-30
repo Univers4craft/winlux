@@ -5516,13 +5516,49 @@ fn resample(
     output
 }
 
+/// Connexion au serveur X perdue (#1432) : le serveur s'est arrêté ou la
+/// socket est fermée. Chaque lecture échoue alors aussitôt et `poll` rend la
+/// main sans attendre : une boucle de messages (boîte modale, GetMessage)
+/// tournait à 100 % d'un cœur pour toujours. Levé ici, lu par la boucle de
+/// messages une fois le verrou du backend relâché, qui termine le processus
+/// comme le fait tout programme X dont l'affichage disparaît.
+static CONNECTION_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn connection_lost() -> bool {
+    CONNECTION_LOST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn mark_connection_lost(why: &dyn std::fmt::Display) {
+    if !CONNECTION_LOST.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        crate::log_error!(
+            "gui",
+            "connexion au serveur X perdue ({why}) : fin du programme"
+        );
+    }
+}
+
+impl X11Backend {
+    /// Lit sans bloquer tous les événements arrivés ; une erreur de
+    /// connexion est notée (#1432) au lieu d'être prise pour « rien à lire ».
+    fn read_events(&mut self, into: &mut Vec<Event>) {
+        loop {
+            match self.conn.poll_for_event() {
+                Ok(Some(ev)) => into.push(ev),
+                Ok(None) => break,
+                Err(error) => {
+                    mark_connection_lost(&error);
+                    break;
+                }
+            }
+        }
+    }
+}
+
 impl gui::GuiBackend for X11Backend {
     fn pump(&mut self) -> Vec<PendingEvent> {
         // Événements déjà lus pendant `wait`, puis lecture non bloquante.
         let mut evs: Vec<Event> = std::mem::take(&mut self.pending);
-        while let Ok(Some(ev)) = self.conn.poll_for_event() {
-            evs.push(ev);
-        }
+        self.read_events(&mut evs);
         let mut out = std::mem::take(&mut self.deferred_events);
         for ev in evs {
             if let Some(p) = self.translate(ev) {
@@ -5550,6 +5586,9 @@ impl gui::GuiBackend for X11Backend {
         let timeout = timeout_ms.min(i32::MAX as u32) as i32;
         // SAFETY : `pfd` est une entrée valide pour la durée de l'appel.
         unsafe { libc::poll(&mut pfd, 1, timeout) };
+        if pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+            mark_connection_lost(&"socket fermée");
+        }
         self.poll_pending();
         // Backend réel : GetMessage doit continuer d'attendre.
         true
@@ -5560,11 +5599,11 @@ impl gui::GuiBackend for X11Backend {
     }
 
     fn poll_pending(&mut self) -> bool {
-        // Une erreur (connexion perdue) arrête la lecture : la boucle de
-        // messages se vide avec ce qui a déjà été lu.
-        while let Ok(Some(ev)) = self.conn.poll_for_event() {
-            self.pending.push(ev);
-        }
+        // Une erreur (connexion perdue) arrête la lecture et est notée : la
+        // boucle de messages termine le processus (#1432).
+        let mut evs = std::mem::take(&mut self.pending);
+        self.read_events(&mut evs);
+        self.pending = evs;
         !self.pending.is_empty()
     }
 

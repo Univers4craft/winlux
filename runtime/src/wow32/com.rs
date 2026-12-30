@@ -33,6 +33,19 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 const E_NOINTERFACE: u32 = 0x8000_4002;
+const S_FALSE: i32 = 1;
+/// Valeur posée dans la case 64 bits d'un paramètre de sortie d'interface
+/// avant l'appel : une adresse non canonique, qu'aucune méthode ne rend.
+/// `IEnumWbemClassObject::Next` en fin d'énumération rend S_FALSE sans
+/// écrire son objet ; Windows laisse alors la case du programme intacte,
+/// et Portal 2 (shaderapidx9) relâche ensuite le dernier objet rendu (#1153).
+const UNTOUCHED: u64 = 0xDEAD_0000_0000_1153;
+
+/// Case de sortie non écrite par la méthode : la garder telle quelle
+/// (S_FALSE) plutôt que d'y mettre NULL.
+fn keep_untouched_slot(r: u64) -> bool {
+    r as i32 == S_FALSE
+}
 const E_NOTIMPL: u32 = 0x8000_4001;
 
 /// Nature d'un argument d'une méthode ou d'une fonction, `this` exclu.
@@ -1792,6 +1805,8 @@ pub(super) unsafe fn from32(target: usize, this: Option<u64>, args: u32, kinds: 
                 match k {
                     Stat => statstg64(v, t),
                     Var => variant64(v, t),
+                    // Marque « non écrit » : voir UNTOUCHED (#1153).
+                    OutQ | Out(_) => temps[i][0] = UNTOUCHED,
                     _ => {}
                 }
                 slots.push(t as u64);
@@ -1830,6 +1845,15 @@ pub(super) unsafe fn from32(target: usize, this: Option<u64>, args: u32, kinds: 
         match k {
             OutQ | Out(_) => {
                 let v = temps[i][0];
+                if v == UNTOUCHED {
+                    // La méthode n'a pas écrit son paramètre de sortie : avec
+                    // S_FALSE, la case du programme reste telle quelle, comme
+                    // sous Windows ; sinon elle reçoit NULL comme avant.
+                    if !keep_untouched_slot(r) {
+                        wr(dst, 0);
+                    }
+                    continue;
+                }
                 let x = to32(v, f, &g);
                 if v != 0 && x == 0 && (r as i32) >= 0 {
                     r = E_NOINTERFACE as u64;
@@ -2333,6 +2357,19 @@ pub(super) fn override_for(dll: &str, func: &str) -> Option<super::crt::Override
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1153 : une case de sortie que la méthode n'a pas écrite reste
+    /// intacte avec S_FALSE ; avec S_OK ou un échec elle reçoit NULL.
+    #[test]
+    fn sortie_non_ecrite_gardee_sur_s_false_1153() {
+        assert!(keep_untouched_slot(1));
+        assert!(!keep_untouched_slot(0));
+        assert!(!keep_untouched_slot(0x8000_4005));
+        // Le marqueur n'est pas une adresse canonique x86-64 : aucune
+        // méthode ne peut rendre cette valeur comme interface.
+        let haut = UNTOUCHED >> 47;
+        assert!(haut != 0 && haut != 0x1_FFFF);
+    }
 
     #[test]
     fn d3dcompile_x86_rend_des_blobs() {

@@ -726,6 +726,20 @@ mod data {
         }
     }
 
+    /// Identifiant Plug and Play complet, comme sous Windows :
+    /// `PCI\\VEN_xxxx&DEV_xxxx&SUBSYS_xxxxxxxx&REV_xx\\<instance>`. Unity 2017
+    /// cherche `SUBSYS_` et lit le nombre qui suit sans vérifier qu'il
+    /// existe : sans lui, Bounce plantait au démarrage (#1148).
+    pub(super) fn pnp_device_id(desc: &super::super::dxgi::DxgiAdapterDesc) -> String {
+        format!(
+            "PCI\\VEN_{:04X}&DEV_{:04X}&SUBSYS_{:08X}&REV_{:02X}\\3&0&0&10",
+            desc.vendor_id,
+            desc.device_id,
+            desc.sub_sys_id,
+            desc.revision & 0xFF
+        )
+    }
+
     pub fn video_controllers() -> Vec<Vec<Prop>> {
         let desc = super::super::dxgi::adapter_desc();
         let len = desc.description.iter().position(|&c| c == 0).unwrap_or(128);
@@ -747,10 +761,7 @@ mod data {
             s("DeviceID", "VideoController1"),
             s("DriverVersion", "1.0.0.0"),
             s("Name", name.clone()),
-            s(
-                "PNPDeviceID",
-                format!("PCI\\VEN_{:04X}&DEV_{:04X}", desc.vendor_id, desc.device_id),
-            ),
+            s("PNPDeviceID", pnp_device_id(&desc)),
             s("Status", "OK"),
             u16p("VideoArchitecture", 5),
             u16p("VideoMemoryType", 2),

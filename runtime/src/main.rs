@@ -258,6 +258,13 @@ fn main() {
     if exe.as_os_str() == "--cmd" || (cmd::is_cmd(&exe) && !is_real_pe(&exe)) {
         dlls::kernel32::exit_with(cmd::main(&rest));
     }
+    // powershell.exe : relais vers l'invite de commandes (#1040, #1519).
+    if cmd::powershell::is_powershell(&exe)
+        && !is_real_pe(&exe)
+        && (!exe.is_file() || paths::is_program_stub(&exe))
+    {
+        dlls::kernel32::exit_with(cmd::powershell::main(&rest));
+    }
     // find, findstr, sort, where… fournis par Winlux (module cmd, #690).
     if let Some(tool) = cmd::tools::tool_name(&exe)
         .filter(|_| !is_real_pe(&exe) && (!exe.is_file() || paths::is_program_stub(&exe)))

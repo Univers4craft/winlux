@@ -4364,6 +4364,7 @@ pub fn pump_backend() {
         let mut b = lock(backend());
         b.pump()
     };
+    end_if_display_lost();
     // Un FocusOut suivi d'un FocusIn dans le même lot : le focus change de
     // fenêtre sans quitter le programme.
     let refocused = events.iter().any(|e| e.message == WM_SETFOCUS);
@@ -4730,7 +4731,17 @@ pub fn backend_is_interactive() -> bool {
     lock(backend()).event_fd().is_some()
 }
 
+/// Affichage disparu (#1432) : rien ne peut plus être montré ni reçu, et
+/// chaque attente rendrait la main aussitôt. Le programme se termine, verrou
+/// du backend relâché, comme un programme X dont le serveur s'arrête.
+fn end_if_display_lost() {
+    if crate::dlls::gui_x11::connection_lost() {
+        crate::dlls::kernel32::flush_and_exit(1);
+    }
+}
+
 pub fn wait_backend(timeout_ms: u32) -> bool {
+    end_if_display_lost();
     deliver_sent();
     let fd = {
         let mut b = lock(backend());
@@ -4751,6 +4762,13 @@ pub fn wait_backend(timeout_ms: u32) -> bool {
     }
     poll_fds(&[fd, q.wake.0], timeout_ms);
     q.wake.drain();
+    {
+        // Socket fermée : `poll` rend la main aussitôt, la lecture constate
+        // la perte et la boucle s'arrête au lieu de tourner (#1432).
+        let mut b = lock(backend());
+        b.poll_pending();
+    }
+    end_if_display_lost();
     deliver_sent();
     true
 }

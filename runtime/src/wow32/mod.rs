@@ -57,6 +57,7 @@ pub fn virtual_query32(addr: u32, info: u32, len: u32) -> u32 {
 pub fn virtual_query_ex32(process: u32, addr: u32, info: u32, len: u32) -> u32 {
     kernel::virtual_query_ex(process, addr, info, len)
 }
+mod glu;
 mod layout;
 mod ntreg;
 mod opengl;
@@ -1637,6 +1638,14 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
         "UnhandledExceptionFilter" if kernel => {
             (seh::unhandled_exception_filter as *const () as usize, "i>i")
         }
+        "AddVectoredExceptionHandler" | "RtlAddVectoredExceptionHandler" if kernel => (
+            seh::add_vectored_exception_handler as *const () as usize,
+            "ii>i",
+        ),
+        "RemoveVectoredExceptionHandler" | "RtlRemoveVectoredExceptionHandler" if kernel => (
+            seh::remove_vectored_exception_handler as *const () as usize,
+            "i>i",
+        ),
         "GetProcAddress" if kernel => (get_proc_address32 as *const () as usize, "ii>i"),
         "GetKeyboardLayoutList" if n == "user32" => {
             (keyboard_layout_list32 as *const () as usize, "ii>i")
@@ -1805,6 +1814,7 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
                 .or_else(|| vulkan::override_for(&n, func))
                 .or_else(|| sspi::override_for(&n, func))
                 .or_else(|| opengl::override_for(&n, func))
+                .or_else(|| glu::override_for(&n, func))
         }? {
             crt::Override::Data(addr) => return Some(addr),
             crt::Override::Native { target, sig, fix } => (target, sig, fix),

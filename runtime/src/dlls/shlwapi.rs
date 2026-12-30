@@ -362,6 +362,40 @@ pub unsafe extern "win64" fn str_pbrk_w(s: *const u16, set: *const u16) -> *cons
     std::ptr::null()
 }
 
+/// StrChrW : premier caractère `c` de `s`, ou NULL (Notepad3, Forgejo #433).
+/// Learn, « StrChrW function (shlwapi.h) » : la recherche distingue la casse
+/// et ne trouve pas le zéro final.
+pub unsafe extern "win64" fn str_chr_w(s: *const u16, c: u16) -> *const u16 {
+    if s.is_null() || c == 0 {
+        return std::ptr::null();
+    }
+    let mut p = s;
+    while *p != 0 {
+        if *p == c {
+            return p;
+        }
+        p = p.add(1);
+    }
+    std::ptr::null()
+}
+
+/// StrChrA : comme StrChrW, octet par octet (`c` est un WORD dont seul
+/// l'octet bas compte pour un caractère d'un octet).
+pub unsafe extern "win64" fn str_chr_a(s: *const u8, c: u16) -> *const u8 {
+    let c = (c & 0xFF) as u8;
+    if s.is_null() || c == 0 {
+        return std::ptr::null();
+    }
+    let mut p = s;
+    while *p != 0 {
+        if *p == c {
+            return p;
+        }
+        p = p.add(1);
+    }
+    std::ptr::null()
+}
+
 /// StrPBrkA : comme StrPBrkW, octet par octet (les caractères de tête des
 /// pages de code multioctets ne sont pas distingués).
 pub unsafe extern "win64" fn str_pbrk_a(s: *const u8, set: *const u8) -> *const u8 {
@@ -861,6 +895,8 @@ pub fn exports() -> crate::dlls::Exports {
         "StrStrIW" => fn str_str_iw,
         "StrPBrkW" => fn str_pbrk_w,
         "StrPBrkA" => fn str_pbrk_a,
+        "StrChrW" => fn str_chr_w,
+        "StrChrA" => fn str_chr_a,
     };
     // SHGetValue, SHRegGetUSValue, AssocQueryString… : voir shlwapi_reg.rs.
     m.extend(super::shlwapi_reg::exports());
@@ -1025,5 +1061,30 @@ mod tests {
         assert_eq!(unsafe { crate::dlls::wstr(root.as_ptr()) }, r"C:\");
         assert_eq!(unsafe { path_is_root_w(root.as_ptr()) }, 1);
         assert_eq!(unsafe { path_is_root_w(p.as_ptr()) }, 0);
+    }
+
+    /// #433 : StrChrW et StrChrA, exportées (Notepad3 s'arrêtait sur
+    /// StrChrW avant sa fenêtre).
+    #[test]
+    fn str_chr_trouve_le_premier_caractere() {
+        let e = exports();
+        assert_eq!(
+            e.get("StrChrW").copied(),
+            Some(str_chr_w as *const () as usize)
+        );
+        assert_eq!(
+            e.get("StrChrA").copied(),
+            Some(str_chr_a as *const () as usize)
+        );
+        let w: Vec<u16> = "a=b=c\0".encode_utf16().collect();
+        let p = unsafe { str_chr_w(w.as_ptr(), u16::from(b'=')) };
+        assert_eq!(p, unsafe { w.as_ptr().add(1) });
+        assert!(unsafe { str_chr_w(w.as_ptr(), u16::from(b'B')) }.is_null());
+        assert!(unsafe { str_chr_w(w.as_ptr(), 0) }.is_null());
+        let a = b"x/y\0";
+        // Seul l'octet bas du WORD compte.
+        let q = unsafe { str_chr_a(a.as_ptr(), 0x1200 | u16::from(b'/')) };
+        assert_eq!(q, unsafe { a.as_ptr().add(1) });
+        assert!(unsafe { str_chr_a(a.as_ptr(), u16::from(b'z')) }.is_null());
     }
 }
