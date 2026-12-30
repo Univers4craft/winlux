@@ -583,6 +583,47 @@ fn temoin_de_powershell_1040() {
     assert!(p.is_absolute() && stub);
 }
 
+/// #1562 : un outil intégré est donné à l'enfant par le chemin absolu de
+/// son témoin, jamais par un nom nu cherché dans son dossier courant.
+#[test]
+fn outils_integres_par_chemin_absolu_1562() {
+    let env = Env::new("outils");
+    let saved = std::env::var_os("XDG_DATA_HOME");
+    std::env::set_var("XDG_DATA_HOME", env.root.join("data"));
+    let vus: Vec<(PathBuf, bool)> = [
+        "cmd.exe",
+        "CMD",
+        "reg.exe",
+        "msiexec.exe",
+        "find.exe",
+        "regedit.exe",
+        "more.com",
+        "regedt32.exe",
+        "CHCP.COM",
+    ]
+    .iter()
+    .map(|n| {
+        let p = builtin_tool_path(n);
+        let stub = is_program_stub(&p);
+        (p, stub)
+    })
+    .collect();
+    let autre = builtin_tool_path("notepad.exe");
+    match saved {
+        Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+        None => std::env::remove_var("XDG_DATA_HOME"),
+    }
+    for (p, stub) in &vus {
+        assert!(p.is_absolute() && *stub && p.is_file(), "{p:?}");
+        assert!(p.starts_with(env.root.join("data")), "{p:?}");
+    }
+    assert!(vus[1].0.ends_with("system32/cmd.exe"));
+    assert!(vus[6].0.ends_with("system32/more.com"));
+    assert_eq!(vus[7].0, vus[5].0);
+    assert!(vus[8].0.ends_with("system32/chcp.com"));
+    assert_eq!(autre, PathBuf::from("notepad.exe"));
+}
+
 /// #634 : C:\Windows\System32\drivers\etc est le /etc de Linux, et
 /// hosts y existe.
 #[test]

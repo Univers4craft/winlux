@@ -845,6 +845,32 @@ pub fn powershell_stub() -> Option<PathBuf> {
     program_stub(&comps)
 }
 
+/// Chemin à donner à un processus enfant pour un outil intégré (`cmd.exe`,
+/// `reg.exe`, `msiexec.exe`, `find.exe`, `more.com`…) : le chemin absolu
+/// de son fichier témoin, que l'enfant reconnaît sans chercher. Un nom nu
+/// serait cherché dans le dossier courant de l'enfant, où un autre
+/// programme du même nom passerait avant l'outil (#1562). Sans dossier de
+/// données, le nom nu, comme avant.
+pub fn builtin_tool_path(name: &str) -> PathBuf {
+    let lower = name.to_ascii_lowercase();
+    let base = lower.strip_suffix(".exe").unwrap_or(&lower);
+    let base = base.strip_suffix(".com").unwrap_or(base);
+    // regedt32 est l'autre nom de l'éditeur du registre.
+    let base = if base == "regedt32" { "regedit" } else { base };
+    let found = [format!("{base}.exe"), format!("{base}.com")]
+        .into_iter()
+        .find(|n| PROGRAM_STUBS.contains(&n.as_str()) && n != "powershell.exe");
+    let stub = found.and_then(|n| {
+        let comps: Vec<String> = if n == "regedit.exe" {
+            vec!["Windows".into(), n]
+        } else {
+            vec!["Windows".into(), "System32".into(), n]
+        };
+        program_stub(&comps)
+    });
+    stub.unwrap_or_else(|| PathBuf::from(name))
+}
+
 /// Le fichier est-il un témoin de programme intégré (voir `program_stub`) ?
 pub fn is_program_stub(p: &Path) -> bool {
     stub_dir().is_some_and(|d| p.parent() == Some(d.as_path()))
