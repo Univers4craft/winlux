@@ -87,6 +87,42 @@ unsafe fn create_status(style: u32, text: &str, parent: usize, id: u32) -> usize
     })
 }
 
+/// CreateMappedBitmap (ordinal 8) : charge un RT_BITMAP du module et en
+/// remplace les couleurs. Sans table, la documentation publique donne la
+/// correspondance des boutons : noir → COLOR_BTNTEXT, gris →
+/// COLOR_BTNSHADOW, gris clair → COLOR_BTNFACE, blanc → COLOR_BTNHIGHLIGHT.
+/// `flags` (CMB_MASKED) n'a pas d'effet ici : le HBITMAP rendu est le même.
+pub unsafe extern "win64" fn create_mapped_bitmap(
+    inst: usize,
+    id: usize,
+    _flags: u32,
+    map: *const u32,
+    count: i32,
+) -> usize {
+    let Some(mut img) = crate::dlls::icons::load_bitmap_resource(inst, id) else {
+        crate::process::set_last_error(1814); // ERROR_RESOURCE_NAME_NOT_FOUND
+        return 0;
+    };
+    let table = mapped_bitmap_table(map, count);
+    crate::dlls::icons::map_colors(&mut img, &table);
+    crate::dlls::gui::bitmap_from_pixels(img.w, img.h, &img.px).unwrap_or(0)
+}
+
+/// Table COLORMAP {from, to} fournie, ou la table par défaut des boutons.
+unsafe fn mapped_bitmap_table(map: *const u32, count: i32) -> Vec<(u32, u32)> {
+    if !map.is_null() && count > 0 {
+        let pairs = std::slice::from_raw_parts(map, count as usize * 2);
+        return pairs.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+    }
+    let sys = |i: i32| crate::dlls::user32::get_sys_color(i);
+    vec![
+        (0x000000, sys(18)), // COLOR_BTNTEXT
+        (0x808080, sys(16)), // COLOR_BTNSHADOW
+        (0xC0C0C0, sys(15)), // COLOR_BTNFACE
+        (0xFFFFFF, sys(20)), // COLOR_BTNHIGHLIGHT
+    ]
+}
+
 /// CreateStatusWindowA
 pub unsafe extern "win64" fn create_status_window_a(
     style: u32,
@@ -408,6 +444,7 @@ pub fn exports() -> crate::dlls::Exports {
         "ImageList_SetImageCount" => fn image_list_set_image_count,
         "ImageList_GetImageCount" => fn image_list_get_image_count,
         "CreateStatusWindowA" => fn create_status_window_a,
+        "CreateMappedBitmap" => fn create_mapped_bitmap,
         "CreateStatusWindowW" => fn create_status_window_w,
         "PropertySheetA" => fn property_sheet_a,
         "PropertySheetW" => fn property_sheet_w,
@@ -442,5 +479,27 @@ mod tests {
         assert_eq!(&v[1..], &[6, 10, 19041, 2]);
         let mut bad = [12u32, 0, 0, 0, 0];
         assert_ne!(unsafe { super::dll_get_version(bad.as_mut_ptr()) }, 0);
+    }
+
+    #[test]
+    fn create_mapped_bitmap_438() {
+        // Table fournie par le programme : prise telle quelle.
+        let map = [0x0000FFu32, 0x00FF00, 0xFFFFFF, 0x123456];
+        let t = unsafe { super::mapped_bitmap_table(map.as_ptr(), 2) };
+        assert_eq!(t, vec![(0x0000FF, 0x00FF00), (0xFFFFFF, 0x123456)]);
+        // Sans table : les quatre couleurs des boutons.
+        let d = unsafe { super::mapped_bitmap_table(std::ptr::null(), 0) };
+        assert_eq!(d.len(), 4);
+        assert_eq!(d[2].1, crate::dlls::user32::get_sys_color(15));
+        let mut img = crate::dlls::icons::Image::blank(2, 1);
+        img.px = vec![0xFF00_00FF, 0x8000_1234];
+        crate::dlls::icons::map_colors(&mut img, &t);
+        assert_eq!(img.px, vec![0xFF00_FF00, 0x8000_1234]);
+        // Ressource absente : 0, sans plantage.
+        assert_eq!(
+            unsafe { super::create_mapped_bitmap(0, 999, 0, std::ptr::null(), 0) },
+            0
+        );
+        assert!(crate::dlls::lookup("comctl32", "#8").is_some());
     }
 }
