@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Fond par écran (Forgejo #1297) : menu des vignettes de fond (clic droit, touche Menu) avec Définir pour tous les écrans / pour l'écran N quand plusieurs écrans sont branchés, winlux-personalize wallpaper-output écrit outputs de wallpaper.json ; test scripts/test-wallpaper-screens.py.
 - [x] Ajustement du fond d'écran (Forgejo #1292) : Remplir, Ajuster, Étirer, Mosaïque, Centrer dans Personnalisation, clé fit de wallpaper.json, appliqué par winlux-desktop-shell ; test scripts/test-wallpaper-fit.py.
 - [x] Fond de couleur unie (Forgejo #1293) : Personnalisation propose Couleur unie (rangée de couleurs et couleur personnalisée), clé color de wallpaper.json lue par le bureau, l'écran de verrouillage et le fond animé ; test scripts/test-wallpaper-color.py.
 - [x] test-campaign.py: when the parental-control check fails, its message carries the end of test-parental.py's output, to find the cause of the intermittent failure (#1589, diagnosis only).
