@@ -756,8 +756,36 @@ class Tasks(Gtk.Box):
             button, window, self.screen.get_active_window()))) for signal in ("name-changed", "icon-changed", "state-changed")]
         return button
 
-    def update_button(self, button, window, active):
+    def launcher_pixbuf(self, desktop_id):
+        """Icône du lanceur .desktop d'une application, à la taille des boutons."""
+        info = self.pin_info(desktop_id) if desktop_id else None
+        icon = info.get_icon() if info is not None else None
+        if icon is None:
+            return None
+        found = Gtk.IconTheme.get_default().lookup_by_gicon(icon, self.icon, Gtk.IconLookupFlags.FORCE_SIZE)
+        try:
+            return found.load_icon() if found is not None else None
+        except GLib.Error:
+            return None
+
+    def window_pixbuf(self, window):
+        """Icône d'une fenêtre (#1326). Celle que la fenêtre publie, sauf si
+        elle n'en a pas (icône de secours de libwnck : le « X » générique) ou
+        si son lanceur demande la sienne (X-Winlux-TaskbarIcon=launcher, par
+        exemple le Terminal, dont xterm ne publie qu'une icône X11)."""
         pixbuf = window.get_icon()
+        fallback = getattr(window, "get_icon_is_fallback", lambda: False)()
+        desktop_id = self.app_of(window)
+        info = self.pin_info(desktop_id) if desktop_id else None
+        wants_launcher = info is not None and info.get_string("X-Winlux-TaskbarIcon") == "launcher"
+        if pixbuf is None or fallback or wants_launcher:
+            own = self.launcher_pixbuf(desktop_id)
+            if own is not None:
+                return own
+        return pixbuf
+
+    def update_button(self, button, window, active):
+        pixbuf = self.window_pixbuf(window)
         if pixbuf is not None and pixbuf.get_height() != self.icon:
             pixbuf = pixbuf.scale_simple(self.icon, self.icon, GdkPixbuf.InterpType.BILINEAR)
         button.image.set_from_pixbuf(pixbuf)

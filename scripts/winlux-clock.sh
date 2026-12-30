@@ -39,12 +39,17 @@ pick "$weekday" $days; dayname=$word
 # shellcheck disable=SC2086
 pick "$monthn" $months; monthname=$word
 
+# Infobulle sur deux lignes, le jour puis la date (#1313) : sur une seule,
+# « miércoles, 23 de diciembre de 2026 » sortait de l'écran par la droite,
+# l'horloge étant au bord. Une ligne courte tient toujours.
+nl='
+'
 case "$lang" in
     en) time="$hour12:$minute $ampm"; date="$monthn/$dayn/$year"
-        tooltip="$dayname, $monthname $dayn, $year" ;;
-    es) time="$hour:$minute"; date="$day/$month/$year"; tooltip="$dayname, $dayn de $monthname de $year" ;;
-    de) time="$hour:$minute"; date="$day.$month.$year"; tooltip="$dayname, $dayn. $monthname $year" ;;
-    *)  time="$hour:$minute"; date="$day/$month/$year"; tooltip="$dayname $dayn $monthname $year" ;;
+        tooltip="$dayname$nl$monthname $dayn, $year" ;;
+    es) time="$hour:$minute"; date="$day/$month/$year"; tooltip="$dayname$nl$dayn de $monthname de $year" ;;
+    de) time="$hour:$minute"; date="$day.$month.$year"; tooltip="$dayname$nl$dayn. $monthname $year" ;;
+    *)  time="$hour:$minute"; date="$day/$month/$year"; tooltip="$dayname$nl$dayn $monthname $year" ;;
 esac
 
 # La barre suit le thème du compte (#703) : texte clair sur barre sombre
