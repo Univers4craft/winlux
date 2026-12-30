@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] msiexec: a Shortcut table name that already ends in `.lnk` no longer becomes `X.lnk.lnk` (ScreenToGif 2.43.2) (#1582).
 - [x] kernel32: `FatalAppExitA` / `FatalAppExitW` (error box, then the program ends); Worms W.M.D's DevIL.dll looked FatalAppExitA up at start-up and its initialization failed with LastError 127. Test `fatal_app_exit_exporte_1575` (#1575).
 - [x] CRT: `_malloc_crt` and `_realloc_crt` added next to `_calloc_crt` (LÖVE 11.5, msvcr120, stopped on `_malloc_crt` before its window). Test `famille_crt_enveloppe_des_fonctions_existantes` extended (#435).
 - [x] Loader: the `ext-ms-win-shell32-shellfolders-l1-1-0` contract is served by shell32 (Windows Terminal 1.25 was refused at load for SHGetKnownFolderPath). Test `normalise_les_alias_de_dll` extended (#447).
