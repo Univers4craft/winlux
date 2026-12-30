@@ -696,7 +696,8 @@ unsafe fn create_window_inner(
             lparam: (((h as u32 as usize) << 16) | (w as u32 as usize)) as isize,
             time: now_tick(),
             pt: Point::default(),
-            l_private: 0,
+            // Marqué : sa taille est relue quand il sort de la file (#1047).
+            l_private: gui::CREATION_SIZE,
         },
     );
     if visible {
@@ -7388,6 +7389,61 @@ mod tests {
             assert!(VUS_2044.lock().unwrap().is_empty());
             assert_eq!(peek_message_w(&mut m, h, gui::WM_SIZE, gui::WM_SIZE, 1), 1);
             assert_eq!(m.lparam, pack_i16_pair(300, 200));
+            destroy_window(h);
+        }
+    }
+
+    unsafe extern "win64" fn proc_1047(h: usize, msg: u32, w: usize, l: isize) -> isize {
+        gui::def_window_proc(h, msg, w, l)
+    }
+
+    /// #1047 : le WM_SIZE posté par CreateWindowEx sort de la file après le
+    /// SetWindowPos du programme ; il annonce la taille du moment, jamais
+    /// celle de la création (7-Zip mettait sa liste en page pour 260 px).
+    #[test]
+    fn wm_size_de_creation_porte_la_taille_du_moment() {
+        let name: Vec<u16> = "Winlux1047".encode_utf16().chain([0]).collect();
+        unsafe {
+            let wc = gui::WndClassA {
+                style: 0,
+                wnd_proc: proc_1047 as *const () as usize,
+                cls_extra: 0,
+                wnd_extra: 0,
+                instance: 0,
+                icon: 0,
+                cursor: 0,
+                background: 0,
+                menu_name: std::ptr::null(),
+                class_name: name.as_ptr().cast(),
+            };
+            assert_ne!(register_class_w(&wc), 0);
+            let h = create_window_ex_w(
+                0,
+                name.as_ptr(),
+                name.as_ptr(),
+                0,
+                0,
+                0,
+                954,
+                260,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(h, 0);
+            // Le programme place la fenêtre avant de lire sa file.
+            assert_eq!(set_window_pos(h, 0, 0, 56, 958, 574, SWP_NOZORDER), 1);
+            let mut m = Msg::new(0, 0, 0, 0);
+            let mut tailles = Vec::new();
+            while peek_message_w(&mut m, h, gui::WM_SIZE, gui::WM_SIZE, 1) != 0 {
+                tailles.push(m.lparam);
+            }
+            assert!(!tailles.is_empty());
+            assert!(
+                tailles.iter().all(|&l| l == pack_i16_pair(958, 574)),
+                "{tailles:x?}"
+            );
             destroy_window(h);
         }
     }

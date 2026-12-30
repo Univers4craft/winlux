@@ -244,6 +244,22 @@ jobs:
           fi
           ls -l /dev/kvm || true
 
+      # Sur la 302, une construction d'ISO prend environ 30 Go (arbre, image
+      # squashfs, ISO) ; deux à la fois remplissaient le disque (#958). Le
+      # groupe « lourd-302 » les fait déjà passer une par une : ce contrôle
+      # arrête tout de suite, avec un message clair, une passe qui ne tiendrait
+      # pas, au lieu d'un mksquashfs coupé net au bout d'une heure.
+      - name: Vérifier la place libre avant l'ISO
+        if: github.server_url != 'https://github.com'
+        run: |
+          df -h .
+          free_kib=$(df -Pk . | awk 'NR==2 {print $4}')
+          need_kib=$((30 * 1024 * 1024))
+          if test "$free_kib" -lt "$need_kib"; then
+            echo "::error::Place libre insuffisante pour construire l'ISO : $((free_kib / 1048576)) Gio libres, 30 Gio nécessaires (#958). Une autre construction tourne-t-elle sur ce disque ?"
+            exit 1
+          fi
+
       - name: Construire l'ISO
         id: iso
         run: |

@@ -1940,7 +1940,7 @@ fn execute(
     path: &Path,
     opts: &Options,
     inst: Option<&mut Installer>,
-) -> Result<(String, String, String, String, Vec<String>, Vec<String>), String> {
+) -> Result<Executed, String> {
     let (script, mut data_src, fh) = load(data)?;
     if let Data::Solid { wanted, .. } = &mut data_src {
         *wanted = extract_reads(&script);
@@ -2072,34 +2072,96 @@ fn execute(
         }
         String::new()
     };
-    let mut name = get(&vm, "DisplayName");
-    if name.is_empty() {
-        name = vm.string(-3); // LANG_NAME : « Name » du script
-    }
-    if name.is_empty() {
-        name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-    }
-    let version = get(&vm, "DisplayVersion");
-    let publisher = get(&vm, "Publisher");
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    // LANG_NAME : « Name » du script, pour l'assistant (#1210).
+    let (name, display) = product_names(&vm.string(-3), &get(&vm, "DisplayName"), &stem);
+    // Sans DisplayVersion ni Publisher : les ressources de version de
+    // l'installateur (VIProductVersion, VIAddVersionKey), Luanti (#1259).
+    let version = or_version_key(get(&vm, "DisplayVersion"), stub, "ProductVersion");
+    let publisher = or_version_key(get(&vm, "Publisher"), stub, "CompanyName");
+    // Dossier posé par une section et non par l'en-tête ou .onInit (#1259).
+    let instdir = final_instdir(&instdir, &vm.vars[V_INSTDIR]);
     let skipped = std::mem::take(&mut vm.skipped);
     let ids = vm.uninstall_ids.clone();
     if let Some(d) = plugins_dir {
         let _ = std::fs::remove_dir_all(d);
     }
-    Ok((name, version, publisher, instdir, ids, skipped))
+    Ok(Executed {
+        name,
+        display,
+        version,
+        publisher,
+        instdir,
+        ids,
+        skipped,
+    })
+}
+
+/// `value`, ou à défaut la chaîne `key` des ressources de version de l'exe.
+fn or_version_key(value: String, exe: &[u8], key: &str) -> String {
+    if !value.trim().is_empty() {
+        return value;
+    }
+    crate::netports::version_string(exe, key)
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Dossier d'installation retenu : celui d'avant les sections, sauf s'il
+/// était vide et qu'une section l'a posé (Luanti : `StrCpy $INSTDIR` dans
+/// sa section, #1259).
+fn final_instdir(before: &str, after: &str) -> String {
+    if before.trim().is_empty() {
+        after.trim().to_string()
+    } else {
+        before.to_string()
+    }
+}
+
+/// Ce qu'une exécution du script a appris du programme.
+struct Executed {
+    /// Nom montré par l'assistant : « Name » du script.
+    name: String,
+    /// Nom de la liste des applications : DisplayName de la clé Uninstall.
+    display: String,
+    version: String,
+    publisher: String,
+    instdir: String,
+    ids: Vec<String>,
+    skipped: Vec<String>,
+}
+
+/// (nom de l'assistant, nom de la liste des applications). L'assistant
+/// montre le « Name » du script, comme Windows : un DisplayName comme
+/// « Naev (remove only) » ne vaut que pour la liste des applications
+/// (#1210). Chacun prend l'autre à défaut, puis le nom du fichier.
+fn product_names(script_name: &str, display_name: &str, stem: &str) -> (String, String) {
+    let script_name = script_name.trim();
+    let display_name = display_name.trim();
+    let pick = |first: &str, second: &str| {
+        [first, second, stem]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or_default()
+            .to_string()
+    };
+    (
+        pick(script_name, display_name),
+        pick(display_name, script_name),
+    )
 }
 
 pub fn info(data: &[u8], path: &Path) -> Result<Info, String> {
-    let (name, version, publisher, dir, _, _) = execute(data, path, &Options::default(), None)?;
+    let run = execute(data, path, &Options::default(), None)?;
     Ok(Info {
         kind: Kind::Nsis,
-        name,
-        version,
-        publisher,
-        default_dir: dir,
+        name: run.name,
+        version: run.version,
+        publisher: run.publisher,
+        default_dir: run.instdir,
     })
 }
 
@@ -2109,13 +2171,21 @@ pub fn install(
     opts: &Options,
     inst: &mut Installer,
 ) -> Result<(), String> {
-    let (name, version, publisher, dir, ids, skipped) = execute(data, path, opts, Some(inst))?;
+    let Executed {
+        name,
+        display,
+        version,
+        publisher,
+        instdir: dir,
+        ids,
+        skipped,
+    } = execute(data, path, opts, Some(inst))?;
     for s in &skipped {
         inst.log.log(s);
     }
     inst.adopt_untracked_files();
     inst.log.log(&format!("{name} {version} (NSIS) vers {dir}"));
-    inst.manifest.name = name;
+    inst.manifest.name = display;
     inst.manifest.version = version;
     inst.manifest.publisher = publisher;
     inst.manifest.location = dir;
@@ -2903,6 +2973,65 @@ mod tests {
         lang: &str,
     ) -> Option<PluginDone> {
         plugin_call(dll, func, stack, lang, false)
+    }
+
+    #[test]
+    fn dossier_et_version_poses_hors_de_l_en_tete_1259() {
+        let dossier = "C:\\Users\\a\\AppData\\Local\\luanti\\5.18.1";
+        assert_eq!(final_instdir("", dossier), dossier);
+        assert_eq!(final_instdir("  ", dossier), dossier);
+        // Un dossier choisi avant les sections reste le dossier annoncé.
+        assert_eq!(final_instdir("C:\\Jeu", dossier), "C:\\Jeu");
+        assert_eq!(final_instdir("", ""), "");
+        // Version : la clé Uninstall d'abord, sinon la ressource de version
+        // (structures String de StringFileInfo, alignées sur 4 octets).
+        let mut exe = vec![0u8; 8];
+        for (key, value) in [("ProductVersion", "5.18.1"), ("CompanyName", "Luanti")] {
+            let start = exe.len();
+            exe.extend_from_slice(&[0, 0]);
+            exe.extend_from_slice(&(value.encode_utf16().count() as u16 + 1).to_le_bytes());
+            exe.extend_from_slice(&1u16.to_le_bytes());
+            for u in key.encode_utf16().chain([0]) {
+                exe.extend_from_slice(&u.to_le_bytes());
+            }
+            while exe.len() % 4 != 0 {
+                exe.push(0);
+            }
+            for u in value.encode_utf16().chain([0]) {
+                exe.extend_from_slice(&u.to_le_bytes());
+            }
+            while exe.len() % 4 != 0 {
+                exe.push(0);
+            }
+            let length = (exe.len() - start) as u16;
+            exe[start..start + 2].copy_from_slice(&length.to_le_bytes());
+        }
+        assert_eq!(or_version_key("1.0".into(), &exe, "ProductVersion"), "1.0");
+        assert_eq!(or_version_key(" ".into(), &exe, "ProductVersion"), "5.18.1");
+        assert_eq!(or_version_key(String::new(), &exe, "CompanyName"), "Luanti");
+        assert_eq!(or_version_key(String::new(), b"MZ", "ProductVersion"), "");
+    }
+
+    #[test]
+    fn nom_du_script_dans_l_assistant_1210() {
+        // Naev 0.12.6 : Name « Naev », DisplayName « Naev (remove only) ».
+        assert_eq!(
+            product_names("Naev", "Naev (remove only)", "naev-0.12.6-win64"),
+            ("Naev".to_string(), "Naev (remove only)".to_string())
+        );
+        // Sans Name : le DisplayName partout ; sans les deux : le fichier.
+        assert_eq!(
+            product_names("", "Jeu", "setup"),
+            ("Jeu".to_string(), "Jeu".to_string())
+        );
+        assert_eq!(
+            product_names(" Jeu ", "", "setup"),
+            ("Jeu".to_string(), "Jeu".to_string())
+        );
+        assert_eq!(
+            product_names("", "  ", "setup"),
+            ("setup".to_string(), "setup".to_string())
+        );
     }
 
     #[test]
