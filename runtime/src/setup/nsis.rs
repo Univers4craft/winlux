@@ -760,6 +760,73 @@ impl<'a, 'b> Vm<'a, 'b> {
         }
     }
 
+    /// EW_EXTRACTFILE : les données vont d'abord dans un fichier temporaire
+    /// neuf du même dossier, copiées par morceaux (#1635). La cible n'est
+    /// ouverte (contrôles de create_file, programme ouvert…) puis remplacée
+    /// qu'une fois tout décodé : un installateur illisible ne tronque jamais
+    /// un fichier déjà là.
+    fn extract_to(&mut self, name: &str, offset: u32, plugins: bool) -> Result<(), CopyError> {
+        let path = crate::paths::to_linux(name);
+        let parent = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let made = if plugins {
+            std::fs::create_dir_all(&parent)
+        } else if let Some(inst) = self.inst.as_deref_mut() {
+            inst.mkdirs(&parent)
+        } else {
+            Ok(())
+        };
+        made.map_err(CopyError::Write)?;
+        let leaf = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut tries = 0u32;
+        let (tmp, file) = loop {
+            let tmp = parent.join(format!(
+                ".{leaf}.winlux-{}-{tries}.part",
+                std::process::id()
+            ));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+            {
+                Ok(f) => break (tmp, f),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tries < 16 => tries += 1,
+                Err(e) => return Err(CopyError::Write(e)),
+            }
+        };
+        let mut out = io::BufWriter::with_capacity(1 << 20, file);
+        let copied = match self.data.copy_to(offset, &mut out) {
+            Ok(_) => out
+                .into_inner()
+                .map_err(|e| CopyError::Write(e.into_error()))
+                .and_then(|f| f.sync_all().map_err(CopyError::Write)),
+            Err(e) => Err(e),
+        };
+        let placed = copied.and_then(|()| {
+            if plugins {
+                Ok(())
+            } else if let Some(inst) = self.inst.as_deref_mut() {
+                // Contrôles et suivi de la cible (dossier, programme ouvert,
+                // lecture seule, fichiers créés), sans la tronquer.
+                inst.prepare_file(name)
+                    .map(|_| ())
+                    .map_err(CopyError::Write)
+            } else {
+                Ok(())
+            }
+        });
+        let placed = placed.and_then(|()| std::fs::rename(&tmp, &path).map_err(CopyError::Write));
+        if placed.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        placed
+    }
+
     fn in_plugins(&self, win: &str) -> bool {
         let pd = self.vars[V_PLUGINSDIR].to_ascii_lowercase();
         !pd.is_empty() && win.to_ascii_lowercase().starts_with(&pd)
@@ -988,33 +1055,10 @@ impl<'a, 'b> Vm<'a, 'b> {
                         // (#1635) : un fichier de plusieurs Go s'installe aussi
                         // sur une petite machine.
                         let plugins = self.in_plugins(&name);
-                        let opened = if plugins {
-                            let path = crate::paths::to_linux(&name);
-                            path.parent()
-                                .map(std::fs::create_dir_all)
-                                .transpose()
-                                .and_then(|_| std::fs::File::create(&path))
-                                .map(|f| Some((path, f)))
-                        } else if let Some(inst) = self.inst.as_deref_mut() {
-                            inst.create_file(&name).map(Some)
+                        let res = if plugins || self.inst.is_some() {
+                            self.extract_to(&name, p[2] as u32, plugins)
                         } else {
-                            Ok(None)
-                        };
-                        let res = match opened {
-                            Ok(Some((path, file))) => {
-                                let mut out = io::BufWriter::with_capacity(1 << 20, file);
-                                let copied = self.data.copy_to(p[2] as u32, &mut out);
-                                let copied = match copied {
-                                    Ok(_) => out.flush().map_err(CopyError::Write),
-                                    Err(e) => Err(e),
-                                };
-                                // Données illisibles : l'installation s'arrête
-                                // et rollback retire les fichiers qu'elle a créés.
-                                let _ = path;
-                                copied
-                            }
-                            Ok(None) => Ok(()),
-                            Err(e) => Err(CopyError::Write(e)),
+                            Ok(())
                         };
                         match res {
                             Ok(()) => {}
