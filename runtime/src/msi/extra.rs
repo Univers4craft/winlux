@@ -557,19 +557,24 @@ pub fn remove_registry(
     db: &Database,
     ctx: &Context,
     comps: &HashSet<String>,
+    comps32: &HashSet<String>,
     all_users: bool,
     edits: &mut Vec<RegEdit>,
 ) {
     for r in db.rows("RemoveRegistry") {
-        if !comps.contains(&r.str("Component_")) {
+        let comp = r.str("Component_");
+        if !comps.contains(&comp) {
             continue;
         }
-        let key = format!(
-            "{}\\{}",
-            hive(r.int("Root").unwrap_or(-1), all_users),
-            ctx.format(&r.str("Key")).trim_matches('\\')
-        )
-        .to_lowercase();
+        let key = super::install::registry_view(
+            format!(
+                "{}\\{}",
+                hive(r.int("Root").unwrap_or(-1), all_users),
+                ctx.format(&r.str("Key")).trim_matches('\\')
+            )
+            .to_lowercase(),
+            comps32.contains(&comp),
+        );
         let name = ctx.format(&r.str("Name"));
         if name == "-" {
             edits.push(RegEdit::DeleteTree(key));
