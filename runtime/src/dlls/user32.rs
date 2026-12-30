@@ -1387,7 +1387,7 @@ unsafe fn send_to_foreign(hwnd: usize, message: u32, wparam: usize, lparam: isiz
             if wide {
                 t.encode_utf16().count() as isize
             } else {
-                t.len() as isize
+                crate::dlls::ansi_text(&t).len() as isize
             }
         }
         WM_GETTEXT if lparam != 0 => {
@@ -2500,7 +2500,10 @@ pub unsafe extern "win64" fn get_window_text_w(hwnd: usize, buf: *mut u16, cap: 
 }
 
 pub unsafe extern "win64" fn get_window_text_length_a(hwnd: usize) -> i32 {
-    window_text(hwnd).map(|t| t.len() as i32).unwrap_or(0)
+    // Longueur en octets ANSI, comme GetWindowTextA les rend (#1084).
+    window_text(hwnd)
+        .map(|t| crate::dlls::ansi_text(&t).len() as i32)
+        .unwrap_or(0)
 }
 
 pub unsafe extern "win64" fn get_window_text_length_w(hwnd: usize) -> i32 {
