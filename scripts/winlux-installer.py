@@ -4022,8 +4022,9 @@ class InstallerApp(Gtk.Application):
             "password": "",
             "autologin": False,
             "admin_password": "",
-            # Envoi automatique des plantages (#438) : proposé coché.
-            "crash_reports": True,
+            # Envoi automatique des plantages (#438) : proposé décoché (#1317),
+            # rien ne part sans un choix explicite.
+            "crash_reports": False,
             "password_hash": "",
             "timezone": None,
             "packages": [],
@@ -6104,7 +6105,7 @@ class InstallerApp(Gtk.Application):
         box.pack_start(autologin, False, False, 0)
         box.pack_start(self.admin_box, False, False, 0)
         crash_reports = Gtk.CheckButton(label=tr("crash_reports"))
-        crash_reports.set_active(bool(self.config.get("crash_reports", True)))
+        crash_reports.set_active(bool(self.config.get("crash_reports", False)))
         crash_reports.get_child().set_line_wrap(True)
         crash_reports.connect("toggled", lambda b: self.config.update({"crash_reports": b.get_active()}))
         box.pack_start(crash_reports, False, False, 0)
@@ -7279,7 +7280,7 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
             "username": self.config["username"],
             "fullname": self.config["fullname"],
             "autologin": self.config["autologin"],
-            "crash_reports": bool(self.config.get("crash_reports", True)),
+            "crash_reports": bool(self.config.get("crash_reports", False)),
             "timezone": self.config.get("timezone"),
             "packages": self.config.get("packages", []),
             "browser": self.config.get("browser"),
