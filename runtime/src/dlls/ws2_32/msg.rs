@@ -333,6 +333,10 @@ mod tests {
 
     #[test]
     fn udp_local_par_wsamsg() {
+        // Sous le verrou des tests ws2_32 : le WSACleanup d'un test voisin
+        // fermait ces deux sockets en plein envoi, et WSASendMsg rendait -1
+        // au hasard sous charge (#950).
+        let _wsa = super::super::tests::init();
         unsafe {
             let a = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
             let b = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
@@ -397,8 +401,11 @@ mod tests {
             assert_eq!(u32::from_le_bytes(r[32..36].try_into().unwrap()), 24);
             assert_eq!(i32::from_le_bytes(control[12..16].try_into().unwrap()), 19);
             assert_eq!(&control[16..20], &[127, 0, 0, 1]);
-            libc::close(a);
-            libc::close(b);
+            // closesocket, et non close : un numéro laissé dans la table
+            // serait refermé plus tard par WSACleanup alors qu'il a resservi.
+            assert_eq!(super::super::closesocket(a as usize), 0);
+            assert_eq!(super::super::closesocket(b as usize), 0);
         }
+        super::super::tests::cleanup();
     }
 }
