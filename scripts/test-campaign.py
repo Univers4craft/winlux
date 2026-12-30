@@ -753,7 +753,9 @@ parental = subprocess.run([sys.executable, "-B", str(SCRIPTS / "test-parental.py
                           timeout=600)
 ok(parental.returncode == 0 and "bob ne modifie rien : disable bob" in parental.stdout
    and "temps écoulé : bob ne déverrouille pas sa session" in parental.stdout,
-   "contrôle parental : le compte surveillé ne lève pas sa propre restriction")
+   "contrôle parental : le compte surveillé ne lève pas sa propre restriction"
+   + ("" if parental.returncode == 0 else
+      f" (code {parental.returncode}, fin de la sortie : {(parental.stdout + parental.stderr)[-1500:]!r})"))
 # #815 / #816 : copie renommée d'une application bloquée, VPN ou proxy hors du DNS filtrant.
 ok(parental.returncode == 0 and "copie renommée sans VERSIONINFO fermée par son empreinte (#815)" in parental.stdout
    and "copie renommée d'un .exe bloqué fermée (nom d'origine, #815)" in parental.stdout
