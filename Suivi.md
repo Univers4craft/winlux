@@ -296,6 +296,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] netutils.dll built in: the NetApiBuffer* functions of netapi32 at the same addresses (NetApiBufferFree for melonDS 1.1) (#449).
 - [x] msvcrt/ucrtbase: _wtempnam (wide _tempnam, yt-dlp 2026.12.12); _tempnam and _wtempnam share one temporary-name helper (#443).
 - [x] cmd.exe dir (and the batch %~t time): files dated before 1970 show their real date instead of 1970, from the signed mtime (#719).
+- [x] NSIS : dossier posé par une section et version tirée des ressources de version de l'installateur (Forgejo #1259, Luanti 5.18.1) ; test dossier_et_version_poses_hors_de_l_en_tete_1259.
 - [x] NSIS : l'assistant montre le Name du script, plus le DisplayName de la clé Uninstall (Forgejo #1210, Naev « (remove only) ») ; la liste des applications garde le DisplayName ; test nom_du_script_dans_l_assistant_1210.
 - [x] test-campaign.py: when the parental-control check fails, its message carries the end of test-parental.py's output, to find the cause of the intermittent failure (#1589, diagnosis only).
 - [x] Setup (NSIS, Inno, 7-Zip, Squirrel): the installer file is mapped read-only instead of read whole into memory; a 723 MB NSIS installer no longer takes 723 MB of anonymous memory (#1126).
