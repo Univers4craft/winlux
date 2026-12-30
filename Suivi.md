@@ -282,10 +282,15 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Programme sans icône : winlux-applications publie l'icône générique de programme (Forgejo #92, calc/dlg32/controls_suite montraient le dossier) ; test test-window-icon-generic.py.
 - [x] Drive registry: root waits at most 3 s for `mounts.lock`, the lock is opened read-only and every file of the shared folder without following symlinks, and the temporary file is always new; an account can no longer stall the volumes service or point root at a system file (#1534).
 - [x] Settings › Updates: "1 update available" / "18 updates available" instead of "mise(s) à jour disponible(s)"; the raw apt list moves under a collapsed "Show packages" expander, one "name (old → new)" line per package (#1324).
 - [x] Installer, Network page: on a PC without a Wi-Fi card (nothing in /sys/class/ieee80211, no wireless interface) the network list, the Wi-Fi password and Connect are hidden; one sentence says there is no Wi-Fi and the button only refreshes the wired status (#1319).
 - [x] Explorer command bar: the right-hand pane toggle is called "Volet Détails" (Details pane, Panel de detalles, Detailbereich), no longer "Détails" like the view button next to it (#770).
+- [x] Settings: the left column widens to its longest label instead of scrolling it out of sight; "Datenschutz und Sicherheit" (de) and "Zona con cobertura inalámbrica móvil" (es) are no longer cut (#1312).
+- [x] Taskbar clock: the date tooltip is on two short lines, day then date ("miércoles" / "23 de diciembre de 2026"), so it no longer runs off the right edge of the screen (#1313).
+- [x] Taskbar: a window button uses its launcher icon when the window has none of its own (libwnck fallback) or when its .desktop asks for it (X-Winlux-TaskbarIcon=launcher); the Terminal no longer shows the generic X (#1326).
+- [x] Switch user (winlux-lock switch): the sign-in screen opens with the other account selected (the first one, never root) and "Sign in" focused, instead of the current account; a plain lock still shows the session owner (#1322).
 - [x] test-campaign.py: when the parental-control check fails, its message carries the end of test-parental.py's output, to find the cause of the intermittent failure (#1589, diagnosis only).
 - [x] Setup (NSIS, Inno, 7-Zip, Squirrel): the installer file is mapped read-only instead of read whole into memory; a 723 MB NSIS installer no longer takes 723 MB of anonymous memory (#1126).
 - [x] Idle tests (#3170): the winlux-kuser thread, which keeps the KUSER_SHARED_DATA clocks current 64 times a second like the default Windows clock, is counted on its own (at most 70 a second) instead of in the idle budget; cost accepted (#918).
