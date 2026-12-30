@@ -5428,6 +5428,13 @@ class InstallerApp(Gtk.Application):
         self.import_total.get_style_context().add_class("progress-text")
         sel_row.pack_end(self.import_total, False, False, 0)
         box.pack_start(sel_row, False, False, 0)
+        # « Tout sélectionner » n'apparaît qu'au-dessus d'éléments cochables
+        # (#1320) : ni pendant la recherche, ni sans Windows, ni sur une liste vide.
+        self.import_sel_row = sel_row
+        for child in sel_row.get_children():
+            child.show()
+        sel_row.set_no_show_all(True)
+        sel_row.hide()
         self.import_space = Gtk.Label(label="", xalign=0)
         self.import_space.get_style_context().add_class("warning-text")
         box.pack_start(self.import_space, False, False, 0)
@@ -5487,6 +5494,7 @@ class InstallerApp(Gtk.Application):
             self.import_source.hide()
             self.import_warn.set_text("")
             self.import_src_current = None
+            self.import_sel_row.hide()
             self.on_import_toggled()
             return
         self.import_sub.set_text(tr("import_subtitle"))
@@ -5532,6 +5540,8 @@ class InstallerApp(Gtk.Application):
             self.import_items_box.pack_start(row, False, False, 0)
             self.import_checks[key] = cb
         self.import_items_box.show_all()
+        selectable = any(allowed for _key, _label, allowed in entries)
+        self.import_sel_row.set_visible(selectable)
         self.on_import_toggled()
 
     def on_import_select(self, _btn, value):
