@@ -2099,6 +2099,8 @@ pub fn exports() -> crate::dlls::Exports {
         // Noms décorés 32 bits d'operator delete et de set_terminate.
         "??3@YAXPAX@Z" => fn op_delete,
         "?set_terminate@@YAP6AXXZP6AXXZ@Z" => fn super::teams_win32::set_terminate,
+        // #435 : LÖVE 11.5 (msvcr120) appelle _realloc_crt au démarrage.
+        "_realloc_crt" => fn super::crt_runtime::realloc,
     }
 }
 
@@ -2156,6 +2158,11 @@ mod tests {
             super::super::crt_runtime::calloc as *const () as usize
         );
         assert!(e.contains_key("__crt_debugger_hook"));
+        // #435 : _malloc_crt et _realloc_crt, servis par msvcr120.
+        for n in ["_malloc_crt", "_realloc_crt"] {
+            assert!(super::super::lookup("msvcrt", n).is_some(), "msvcrt!{n}");
+        }
+        assert_eq!(super::super::normalize("msvcr120.dll"), "msvcrt");
     }
 
     /// #1136 : le démarrage de la CRT de msvcr90 trouve ses fonctions.

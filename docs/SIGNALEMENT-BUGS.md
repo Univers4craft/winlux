@@ -119,7 +119,7 @@ n'ouvre aucune fenêtre.
   système (Paramètres > Signaler un problème > « Jeton GitHub… »). Sans l'un ni
   l'autre, les rapports restent dans la file.
 - **Réglage** : `AUTO=on|off|default` dans `/etc/winlux/report.conf`. La case de
-  l'installateur (cochée par défaut, `account.crash_reports` en installation
+  l'installateur (décochée par défaut depuis #1317, `account.crash_reports` en installation
   automatique) écrit `on` ou `off`. `default` (système installé avant #438) =
   actif seulement si un jeton personnel est présent.
 - **Suivi** : `winlux-report --auto-status`, journal

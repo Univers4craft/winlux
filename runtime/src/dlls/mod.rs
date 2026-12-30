@@ -1921,6 +1921,14 @@ pub fn normalize(dll: &str) -> String {
     if let Some(&(_, host)) = CONTRATS_VERIFIES.iter().find(|&&(c, _)| c == base) {
         return host.into();
     }
+    // Dossiers connus du shell : Windows Terminal 1.25 importe
+    // SHGetKnownFolderPath par ce contrat (#447). Les pages sdk-api des
+    // fonctions de dossiers (SHGetKnownFolderPath, SHGetFolderPathW…) nomment
+    // shell32.dll. Hors de CONTRATS_VERIFIES : la liste complète des fonctions
+    // du contrat n'a pas été relevée dans un .def public.
+    if base == "ext-ms-win-shell32-shellfolders-l1-1-0" {
+        return "shell32".into();
+    }
     // l1-1-1 ajoute IsProcessInWDAGContainer au même module (isolatedcontainer.rs).
     if base == "api-ms-win-security-isolatedcontainer-l1-1-1" {
         return "api-ms-win-security-isolatedcontainer-l1-1-0".into();
@@ -2984,6 +2992,10 @@ mod tests {
         assert_eq!(normalize("KERNELBASE.dll"), "kernel32");
         assert_eq!(normalize("api-ms-win-crt-runtime-l1-1-0.dll"), "ucrtbase");
         assert_eq!(normalize("C:\\Windows\\System32\\MSVCR120.DLL"), "msvcrt");
+        // #447 : contrat des dossiers connus (Windows Terminal).
+        let h = normalize("ext-ms-win-shell32-shellfolders-l1-1-0.dll");
+        assert_eq!(h, "shell32");
+        assert!(lookup(&h, "SHGetKnownFolderPath").is_some());
         // #1140 : msvcp d'avant 2015 servie par la table de msvcp140.
         assert_eq!(normalize("MSVCP80.dll"), "msvcp140");
         assert_eq!(normalize("msvcp120.dll"), "msvcp140");
