@@ -952,12 +952,22 @@ pub fn remove(m: &Manifest, log: &mut Logger) {
     refresh_launchers();
 }
 
+/// Fichier de l'installateur projeté en lecture seule (#1126) : un
+/// installateur NSIS de 723 Mo (SuperTuxKart 1.5) lu par `fs::read` restait
+/// entier en mémoire anonyme pendant toute l'installation, et le noyau tuait
+/// le processus sur une machine de 3 Go. Projeté (comme `detect_file`, #997),
+/// il n'occupe que les pages lues, que le noyau reprend sous pression
+/// puisqu'elles sont sur le disque.
+fn open_installer(path: &Path) -> Result<crate::loader::ImageFile, String> {
+    crate::loader::ImageFile::open(path).map_err(|e| format!("{} : {e}", path.display()))
+}
+
 /// Informations sur un installateur.
 pub fn info(path: &Path) -> Result<Info, String> {
     if msix::is_package(path) {
         return msix::info(path);
     }
-    let data = std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?;
+    let data = open_installer(path)?;
     match detect(&data) {
         Some(Kind::Inno) => inno::info(&data),
         Some(Kind::Nsis) => nsis::info(&data, path),
@@ -976,7 +986,7 @@ pub fn install(path: &Path, opts: &Options, log: Logger) -> Result<Manifest, Str
         inst = Installer::new(Kind::Msix, log);
         msix::install(path, opts, &mut inst)
     } else {
-        let data = std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?;
+        let data = open_installer(path)?;
         let kind =
             detect(&data).ok_or("ce programme n'est pas un installateur NSIS ou Inno Setup")?;
         inst = Installer::new(kind, log);
