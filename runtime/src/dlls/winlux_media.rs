@@ -816,12 +816,23 @@ pub fn build_play_args(p: &PlayPlan) -> Vec<String> {
         a.push("-ss".into());
         a.push(format!("{:.3}", p.start_ms as f64 / 1000.0));
     }
-    a.push("-copyts".into());
+    // Pas de -copyts : avec lui et deux sorties (image et son), le
+    // out_time_us de ffmpeg 6.1 prenait une demi-seconde de flux de retard
+    // ou plus, et la position rendue au programme avançait trop lentement
+    // (#490). Les sous-titres texte, qui ont besoin des instants d'origine,
+    // les retrouvent par un décalage posé juste devant leur filtre.
     a.push("-i".into());
     a.push(p.input.to_string_lossy().into_owned());
 
     if let Some((index, w, h)) = p.video {
         let mut chain = format!("[0:{index}]");
+        // Après -ss sans -copyts, l'image repart de 0 : le filtre subtitles
+        // choisirait les lignes du début du film (#490).
+        let text_offset = if p.start_ms > 0 {
+            format!("setpts=PTS+{:.3}/TB,", p.start_ms as f64 / 1000.0)
+        } else {
+            String::new()
+        };
         match &p.subtitle {
             Subtitle::Embedded {
                 index: si,
@@ -838,12 +849,15 @@ pub fn build_play_args(p: &PlayPlan) -> Vec<String> {
                 ..
             } => {
                 chain.push_str(&format!(
-                    "subtitles=filename={}:si={ordinal},",
+                    "{text_offset}subtitles=filename={}:si={ordinal},",
                     p.input.to_string_lossy()
                 ));
             }
             Subtitle::External(path) => {
-                chain.push_str(&format!("subtitles=filename={},", path.to_string_lossy()));
+                chain.push_str(&format!(
+                    "{text_offset}subtitles=filename={},",
+                    path.to_string_lossy()
+                ));
             }
             Subtitle::None => {}
         }
@@ -1167,9 +1181,8 @@ impl Session {
             out_us / 1000
         };
         let mut pos = self.start_ms + played * self.speed_pct as u64 / 100;
-        // Lecture allée jusqu'au bout : la fin du fichier. Avec -copyts et
-        // deux sorties, le dernier out_time_us de ffmpeg 6.1 reste en deçà
-        // (497 ms pour 1 s jouée, #482).
+        // Lecture allée jusqu'au bout : la fin du fichier, même si le dernier
+        // rapport de ffmpeg s'arrête un peu avant (#482).
         if status == 2 && self.duration_ms > pos {
             pos = self.duration_ms;
         }
@@ -2333,7 +2346,8 @@ format.tags.title="Film"
         };
         let a = build_play_args(&plan);
         let joined = a.join(" ");
-        assert!(joined.contains("-hwaccel vaapi -readrate 1.500 -ss 61.500 -copyts -i /v/film.mkv"));
+        assert!(joined.contains("-hwaccel vaapi -readrate 1.500 -ss 61.500 -i /v/film.mkv"));
+        assert!(!joined.contains("-copyts"), "#490");
         assert!(joined.contains("[0:0][0:4]overlay="));
         assert!(joined.contains("setpts=(PTS-STARTPTS)/1.5000,scale=w=1280:h=720"));
         assert!(joined.contains("-map [vout] -f rawvideo -pix_fmt bgra pipe:1"));
@@ -2378,6 +2392,16 @@ format.tags.title="Film"
             ..plan
         };
         let joined = build_play_args(&text_sub).join(" ");
+        // Lecture reprise à 61,5 s sans -copyts : les sous-titres texte
+        // reçoivent les instants du film, pas ceux de la sortie (#490).
+        assert!(joined.contains(
+            "[0:0]setpts=PTS+61.500/TB,subtitles=filename=/v/film.mkv:si=0,setpts=(PTS-STARTPTS)/1.5000"
+        ));
+        let from_start = PlayPlan {
+            start_ms: 0,
+            ..text_sub
+        };
+        let joined = build_play_args(&from_start).join(" ");
         assert!(joined.contains("[0:0]subtitles=filename=/v/film.mkv:si=0,setpts"));
     }
 
@@ -2608,9 +2632,29 @@ format.tags.title="Film"
         };
         let mut s = open_session(&clip, &o, None).expect("session");
         let deadline = Instant::now() + Duration::from_secs(20);
-        while s.state().status < 2 && Instant::now() < deadline {
+        // Position la plus avancée vue PENDANT la lecture (#490) : à 2×
+        // depuis 1 s, le clip de 3 s finit vers 3 000 ms. Avec -copyts et
+        // deux sorties, out_time_us de ffmpeg 6.1 restait en retard d'une
+        // demi-seconde de flux ou plus : 1 944 ms au plus. Sans -copyts :
+        // 2 812 ms avec ffmpeg 6.1, 2 440 à 2 980 ms avec ffmpeg 8.0 (celui
+        // d'Ubuntu 26.04), dont le dernier rapport précède de 0,3 s le
+        // vidage de fin de flux. Le seuil laisse cette marge.
+        let mut playing_max = 0u32;
+        loop {
+            let st = s.state();
+            if st.status >= 2 || Instant::now() >= deadline {
+                break;
+            }
+            if st.status == 1 {
+                playing_max = playing_max.max(st.position_ms);
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
+        eprintln!("position la plus avancée pendant la lecture : {playing_max} ms");
+        assert!(
+            playing_max >= 2300,
+            "position en retard pendant la lecture : {playing_max} ms (#490)"
+        );
         let st = s.state();
         assert_eq!(
             st.status,
