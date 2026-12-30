@@ -708,10 +708,13 @@ unsafe fn load_image(
             match load_icon_resource(inst, name, w) {
                 Some(img) => new_icon(fit(img, cx, cy, w, h)),
                 None if inst == 0 && name < 0x10000 => new_icon(system_icon_for(name, w)),
-                None => {
-                    crate::process::set_last_error(1813);
-                    0
-                }
+                None => match expand_icon(inst, name) {
+                    Some((up, light)) => new_icon(chevron_icon(up, light, w.max(h))),
+                    None => {
+                        crate::process::set_last_error(1813);
+                        0
+                    }
+                },
             }
         }
         IMAGE_BITMAP => match load_bitmap_resource(inst, name) {
@@ -730,6 +733,59 @@ unsafe fn load_image(
         },
         _ => 0,
     }
+}
+
+/// Chevrons « déplier / replier » que Windows range dans comdlg32 (577,
+/// 578, et 579, 580 pour le thème sombre) et shell32 (16749, 16750) : Rufus
+/// les charge par LoadImage pour ses boutons d'options avancées (#617).
+/// Nous n'avons pas ces ressources : on dessine nos propres chevrons.
+/// Renvoie (vers le haut, clair sur sombre).
+fn expand_icon(inst: usize, name: usize) -> Option<(bool, bool)> {
+    match (super::builtin_by_handle(inst)?, name) {
+        ("comdlg32", 577) => Some((false, false)),
+        ("comdlg32", 578) => Some((true, false)),
+        ("comdlg32", 579) => Some((false, true)),
+        ("comdlg32", 580) => Some((true, true)),
+        ("shell32", 16749) => Some((true, false)),
+        ("shell32", 16750) => Some((false, false)),
+        _ => None,
+    }
+}
+
+/// Chevron d'un trait de 1/8 de la taille, lissé par sur-échantillonnage.
+fn chevron_icon(up: bool, light: bool, want: usize) -> Image {
+    let want = want.max(1);
+    let color: u32 = if light { 0x00D0_D0D0 } else { 0x0040_4040 };
+    let mut img = Image::blank(want, want);
+    let s = 32.0 / want as f32;
+    // Segment (ax, ay) → (bx, by) en unités de 32, sommet au milieu.
+    let (top, bottom) = (12.0f32, 20.0f32);
+    let (tip_y, end_y) = if up { (top, bottom) } else { (bottom, top) };
+    let segs = [(9.0f32, end_y, 16.0f32, tip_y), (16.0, tip_y, 23.0, end_y)];
+    let half = 1.6f32;
+    for y in 0..want {
+        for x in 0..want {
+            let mut n = 0u32;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let px = (x as f32 + (sx as f32 + 0.5) / 4.0) * s;
+                    let py = (y as f32 + (sy as f32 + 0.5) / 4.0) * s;
+                    let near = segs.iter().any(|&(ax, ay, bx, by)| {
+                        let (dx, dy) = (bx - ax, by - ay);
+                        let t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy))
+                            .clamp(0.0, 1.0);
+                        let (qx, qy) = (ax + t * dx - px, ay + t * dy - py);
+                        qx * qx + qy * qy <= half * half
+                    });
+                    n += u32::from(near);
+                }
+            }
+            if n > 0 {
+                img.px[y * want + x] = ((n * 255 / 16) << 24) | color;
+            }
+        }
+    }
+    img
 }
 
 fn fit(img: Image, cx: i32, cy: i32, w: usize, h: usize) -> Image {
@@ -1849,6 +1905,23 @@ pub fn comctl32_overrides() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #617 : chevrons de comdlg32/shell32 dessinés par nous ; « haut » et
+    /// « bas » sont l'un le miroir vertical de l'autre, et non vides.
+    #[test]
+    fn chevrons_deplier_replier_617() {
+        let up = chevron_icon(true, false, 16);
+        let down = chevron_icon(false, false, 16);
+        assert!(up.px.iter().filter(|p| *p >> 24 != 0).count() > 10);
+        assert_ne!(up, down);
+        for y in 0..16 {
+            for x in 0..16 {
+                assert_eq!(up.px[y * 16 + x], down.px[(15 - y) * 16 + x], "{x},{y}");
+            }
+        }
+        let light = chevron_icon(true, true, 16);
+        assert!(light.px.iter().any(|p| *p & 0xFF == 0xD0));
+    }
 
     /// #2855 : LoadIcon(NULL, IDI_*) rend un signe distinct par identifiant,
     /// aux couleurs attendues, à 16 comme à 32 pixels.

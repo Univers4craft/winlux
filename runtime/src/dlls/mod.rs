@@ -2773,15 +2773,31 @@ pub unsafe fn put_w(s: &str, buf: *mut u16, cap: u32) -> u32 {
 ///
 /// # Sécurité
 /// `buf` doit pointer sur `cap` octets inscriptibles (ou être nul).
+/// Le texte est rendu dans la page ANSI du programme, comme `cstr` le lit :
+/// « à » d'un titre UTF-8 (fenêtre de Steam) ne devient plus « Ã  » (#1084).
 pub unsafe fn put_text_a(s: &str, buf: *mut u8, cap: u32) -> u32 {
     if buf.is_null() || cap == 0 {
         return 0;
     }
-    let b = s.as_bytes();
+    let b = ansi_text(s);
     let n = b.len().min(cap as usize - 1);
     std::ptr::copy_nonoverlapping(b.as_ptr(), buf, n);
     *buf.add(n) = 0;
     n as u32
+}
+
+/// Octets ANSI d'un texte pour une API « A » (l'ASCII tel quel, sans
+/// conversion) ; UTF-8 si la page ANSI n'a rien pu rendre.
+pub fn ansi_text(s: &str) -> std::borrow::Cow<'_, [u8]> {
+    if s.is_ascii() {
+        return std::borrow::Cow::Borrowed(s.as_bytes());
+    }
+    let encoded = encode_ansi(s);
+    if encoded.is_empty() {
+        std::borrow::Cow::Borrowed(s.as_bytes())
+    } else {
+        std::borrow::Cow::Owned(encoded)
+    }
 }
 
 /// Variante large de [`put_text_a`] (`GetWindowTextW`, `GetClassNameW`…).
@@ -2802,8 +2818,8 @@ pub unsafe fn put_text_w(s: &str, buf: *mut u16, cap: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        kernel32_proc, kernelbase_handle, lookup, normalize, put_text_a, put_text_w,
-        KERNELBASE_FROM_ADVAPI32,
+        decode_ansi, encode_ansi, kernel32_proc, kernelbase_handle, lookup, normalize, put_text_a,
+        put_text_w, KERNELBASE_FROM_ADVAPI32,
     };
 
     /// La conpty.dll livrée par VSCodium, chargée par son chemin complet,
@@ -3006,6 +3022,17 @@ mod tests {
         assert_eq!(&a[..8], b"Bonjour\0");
         assert_eq!(unsafe { put_text_a("x", a.as_mut_ptr(), 0) }, 0);
         assert_eq!(unsafe { put_text_a("x", std::ptr::null_mut(), 4) }, 0);
+        // #1084 : titre UTF-8 d'une autre fenêtre rendu dans la page ANSI.
+        let title = "Se connecter à Steam";
+        let expect = encode_ansi(title);
+        let mut a = [0xAAu8; 64];
+        let n = unsafe { put_text_a(title, a.as_mut_ptr(), 64) } as usize;
+        assert_eq!(&a[..n], &expect[..]);
+        assert_eq!(a[n], 0);
+        if !expect.contains(&b'?') {
+            assert_eq!(decode_ansi(&a[..n]), title, "aller-retour ANSI");
+            assert_eq!(n, title.chars().count(), "un octet par caractère");
+        }
         let mut w = [0xAAAAu16; 3];
         assert_eq!(unsafe { put_text_w("été", w.as_mut_ptr(), 3) }, 2);
         assert_eq!(w, ['é' as u16, 't' as u16, 0]);
