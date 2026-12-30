@@ -1190,9 +1190,10 @@ unsafe extern "win64" fn mktemp(t: *mut u8) -> *mut u8 {
     std::ptr::null_mut()
 }
 
-/// `_tempnam(dossier, préfixe)` : chemin de fichier temporaire inexistant,
-/// alloué par malloc. `TMP` passe avant `dossier`, comme la CRT.
-unsafe extern "win64" fn tempnam(dir: *const u8, prefix: *const u8) -> *mut u8 {
+/// Chemin de fichier temporaire inexistant pour `_tempnam` / `_wtempnam` :
+/// `TMP` (GetTempPathW) passe avant `dossier`, comme la CRT ; à défaut,
+/// `C:\Windows\Temp\`.
+unsafe fn temp_name(dir: Option<String>, pre: &str) -> Option<String> {
     let tmp = {
         let mut w = [0u16; 512];
         let n =
@@ -1207,8 +1208,8 @@ unsafe extern "win64" fn tempnam(dir: *const u8, prefix: *const u8) -> *mut u8 {
     };
     let base = if !tmp.is_empty() {
         tmp
-    } else if !dir.is_null() && *dir != 0 {
-        super::cstr(dir)
+    } else if let Some(dir) = dir.filter(|d| !d.is_empty()) {
+        dir
     } else {
         "C:\\Windows\\Temp\\".to_string()
     };
@@ -1217,27 +1218,58 @@ unsafe extern "win64" fn tempnam(dir: *const u8, prefix: *const u8) -> *mut u8 {
     } else {
         format!("{base}\\")
     };
-    let pre = if prefix.is_null() {
-        String::new()
-    } else {
-        super::cstr(prefix)
-    };
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     for _ in 0..10_000 {
         let k = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let name = format!("{base}{pre}{:x}{k:x}", std::process::id());
         if !crate::paths::to_linux(&name).exists() {
-            let mut b = crate::dlls::encode_ansi(&name);
-            b.push(0);
-            let p = libc::malloc(b.len()) as *mut u8;
-            if !p.is_null() {
-                std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
-            }
-            return p;
+            return Some(name);
         }
     }
-    *errno() = 17;
-    std::ptr::null_mut()
+    None
+}
+
+/// `_tempnam(dossier, préfixe)` : chemin de fichier temporaire inexistant,
+/// alloué par malloc.
+unsafe extern "win64" fn tempnam(dir: *const u8, prefix: *const u8) -> *mut u8 {
+    let dir = (!dir.is_null()).then(|| super::cstr(dir));
+    let pre = if prefix.is_null() {
+        String::new()
+    } else {
+        super::cstr(prefix)
+    };
+    let Some(name) = temp_name(dir, &pre) else {
+        *errno() = 17;
+        return std::ptr::null_mut();
+    };
+    let mut b = crate::dlls::encode_ansi(&name);
+    b.push(0);
+    let p = libc::malloc(b.len()) as *mut u8;
+    if !p.is_null() {
+        std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
+    }
+    p
+}
+
+/// `_wtempnam(dossier, préfixe)` : version large de `_tempnam`, chaîne
+/// UTF-16 allouée par malloc (yt-dlp, #443).
+unsafe extern "win64" fn wtempnam(dir: *const u16, prefix: *const u16) -> *mut u16 {
+    let dir = (!dir.is_null()).then(|| super::wstr(dir));
+    let pre = if prefix.is_null() {
+        String::new()
+    } else {
+        super::wstr(prefix)
+    };
+    let Some(name) = temp_name(dir, &pre) else {
+        *errno() = 17;
+        return std::ptr::null_mut();
+    };
+    let w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let p = libc::malloc(w.len() * 2) as *mut u16;
+    if !p.is_null() {
+        std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+    }
+    p
 }
 
 unsafe extern "win64" fn fflush_nolock(f: *mut c_void) -> i32 {
@@ -2053,7 +2085,8 @@ pub fn exports() -> crate::dlls::Exports {
         "_wfopen_s" => fn wfopen_s, "_chsize" => fn chsize, "_wgetdcwd" => fn wgetdcwd, "_wcreat" => fn wcreat,
         "system" => fn system, "_wspawnvp" => fn wspawnvp, "_wspawnvpe" => fn wspawnvpe,
         "_wdupenv_s" => fn wdupenv_s, "_wgetenv_s" => fn wgetenv_s,
-        "_mktemp" => fn mktemp, "_tempnam" => fn tempnam, "_fflush_nolock" => fn fflush_nolock,
+        "_mktemp" => fn mktemp, "_tempnam" => fn tempnam, "_wtempnam" => fn wtempnam,
+        "_fflush_nolock" => fn fflush_nolock,
         "_strdate" => fn strdate, "_strtime" => fn strtime, "_wctime64" => fn wctime64, "_wctime" => fn wctime64,
         "_get_tzname" => fn get_tzname, "_ecvt" => fn ecvt, "_ecvt_s" => fn ecvt_s,
         // C++ et exceptions.
@@ -2124,6 +2157,30 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #443 : `_wtempnam` (yt-dlp) donne un chemin large inexistant, sous le
+    /// dossier temporaire, avec le préfixe demandé ; `_tempnam` aussi.
+    #[test]
+    fn wtempnam_et_tempnam_443() {
+        assert!(super::super::lookup("msvcrt", "_wtempnam").is_some());
+        assert!(super::super::lookup("ucrtbase", "_wtempnam").is_some());
+        unsafe {
+            let pre: Vec<u16> = "ytd".encode_utf16().chain(std::iter::once(0)).collect();
+            let p = wtempnam(std::ptr::null(), pre.as_ptr());
+            assert!(!p.is_null());
+            let name = super::super::wstr(p);
+            libc::free(p as *mut c_void);
+            let file = name.rsplit('\\').next().unwrap_or_default();
+            assert!(file.starts_with("ytd"), "{name}");
+            assert!(name.contains('\\'), "{name}");
+            assert!(!crate::paths::to_linux(&name).exists(), "{name}");
+            let a = tempnam(std::ptr::null(), b"ytd\0".as_ptr());
+            assert!(!a.is_null());
+            let ansi = super::super::cstr(a);
+            libc::free(a as *mut c_void);
+            assert_ne!(ansi, name, "deux appels, deux noms");
+        }
+    }
 
     /// #444 : `_set_error_mode` (xemu) garde le mode, rend l'ancien, le lit
     /// avec `_REPORT_ERRMODE` et refuse une valeur inconnue.
