@@ -736,6 +736,17 @@ failure_stop() {
         /bin/sh
         return
     fi
+    # Session live après une installation réussie (#1637) : le média est
+    # retiré, comme la page de fin le demande, et tout ce qui vient de lui
+    # (bureau, installateur) plante au premier accès, avant même d'envoyer
+    # le signal de « Redémarrer maintenant ». La marque vient de
+    # l'installateur (root) dans le dossier de root seul : redémarrage ici,
+    # avec la copie de BusyBox en mémoire, plutôt qu'un écran figé.
+    if test -n "${power_live:-}" && test -f /run/winlux-init/install-done && \
+        ! test -L /run/winlux-init/install-done; then
+        echo 'Winlux : installation terminée, redémarrage.'
+        safe_power reboot
+    fi
     while :; do
         if test -x /usr/bin/winlux-rescue-screen && test -n "${xorg_pid:-}" && \
             /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
