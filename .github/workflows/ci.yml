@@ -263,12 +263,17 @@ jobs:
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-partitioning|')
         run: python3 -B scripts/test-installer-partitioning.py
 
+      # Une seule fois pour tout le job, avant le premier test GTK : une
+      # sélection ciblée sans test-installer-startup n'avait ni xvfb ni GTK 3
+      # (« Namespace Gtk not available », #1585).
+      - name: Paquets des tests GTK sous xvfb
+        run: |
+          sudo apt-get install -y -q xvfb xauth python3-gi python3-gi-cairo gir1.2-gtk-3.0 \
+            || { sudo apt-get update -q && sudo apt-get install -y -q xvfb xauth python3-gi python3-gi-cairo gir1.2-gtk-3.0; }
+
       - name: Vérifier que l'installateur affiche la page de l'étape active
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-installer-startup|')
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q xvfb xauth python3-gi python3-gi-cairo gir1.2-gtk-3.0
-          xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-installer-startup.py
+        run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-installer-startup.py
 
       - name: Vérifier les comptes locaux, « Changer d'utilisateur » et la veille du menu Démarrer
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-accounts|')
@@ -469,6 +474,9 @@ jobs:
       - name: Vérifier que l'arrêt et le redémarrage par l'init ne restent jamais bloqués
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-init-power|')
         run: python3 -B scripts/test-init-power.py
+      - name: Vérifier que la session live redémarre seule après une installation réussie (#1637)
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-init-live-installe|')
+        run: python3 -B scripts/test-init-live-installe.py
       - name: Vérifier qu'une coupure après l'installation n'abîme plus les comptes (écran noir)
         if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-accounts-repair|')
         run: python3 -B scripts/test-accounts-repair.py
@@ -717,7 +725,7 @@ jobs:
         run: xvfb-run -a -s '-screen 0 1366x768x24' /usr/bin/python3 -B scripts/test-captions-switch-live.py
 
       - name: Valider le réseau et les commandes des paramètres
-        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-control|') || contains(env.CI_TESTS, '|test-control-status-cost|') || contains(env.CI_TESTS, '|test-display|') || contains(env.CI_TESTS, '|test-fonts|') || contains(env.CI_TESTS, '|test-install-safety|') || contains(env.CI_TESTS, '|test-network|') || contains(env.CI_TESTS, '|test-power|') || contains(env.CI_TESTS, '|test-power-lock-handover|') || contains(env.CI_TESTS, '|test-power-reboot-guard|') || contains(env.CI_TESTS, '|test-power-terminal-hangup|') || contains(env.CI_TESTS, '|test-quick-menu-position|') || contains(env.CI_TESTS, '|test-second-session-taskbar|') || contains(env.CI_TESTS, '|test-speak|') || contains(env.CI_TESTS, '|test-store|') || contains(env.CI_TESTS, '|test-store-appstream-listes|') || contains(env.CI_TESTS, '|test-store-apt-reel|') || contains(env.CI_TESTS, '|test-store-catalogs|') || contains(env.CI_TESTS, '|test-store-compagnons-autorisation|') || contains(env.CI_TESTS, '|test-store-declencheurs|') || contains(env.CI_TESTS, '|test-store-description-windows|') || contains(env.CI_TESTS, '|test-store-editeurs|') || contains(env.CI_TESTS, '|test-store-installateur-ferme|') || contains(env.CI_TESTS, '|test-store-installe-hors-boutique|') || contains(env.CI_TESTS, '|test-store-libreoffice-traductions|') || contains(env.CI_TESTS, '|test-store-licence|') || contains(env.CI_TESTS, '|test-store-listes-neuves|') || contains(env.CI_TESTS, '|test-store-locale-session|') || contains(env.CI_TESTS, '|test-store-paquet-systeme|') || contains(env.CI_TESTS, '|test-store-premier-desinstaller|') || contains(env.CI_TESTS, '|test-systemctl-power|') || contains(env.CI_TESTS, '|test-touchpad|')
+        if: env.CI_TESTS == '' || contains(env.CI_TESTS, '|test-control|') || contains(env.CI_TESTS, '|test-control-status-cost|') || contains(env.CI_TESTS, '|test-display|') || contains(env.CI_TESTS, '|test-fonts|') || contains(env.CI_TESTS, '|test-install-safety|') || contains(env.CI_TESTS, '|test-network|') || contains(env.CI_TESTS, '|test-power|') || contains(env.CI_TESTS, '|test-power-lock-handover|') || contains(env.CI_TESTS, '|test-power-reboot-guard|') || contains(env.CI_TESTS, '|test-power-terminal-hangup|') || contains(env.CI_TESTS, '|test-quick-menu-position|') || contains(env.CI_TESTS, '|test-second-session-taskbar|') || contains(env.CI_TESTS, '|test-speak|') || contains(env.CI_TESTS, '|test-store|') || contains(env.CI_TESTS, '|test-store-appstream-listes|') || contains(env.CI_TESTS, '|test-store-apt-reel|') || contains(env.CI_TESTS, '|test-store-catalogs|') || contains(env.CI_TESTS, '|test-store-compagnons-autorisation|') || contains(env.CI_TESTS, '|test-store-declencheurs|') || contains(env.CI_TESTS, '|test-store-description-windows|') || contains(env.CI_TESTS, '|test-store-editeurs|') || contains(env.CI_TESTS, '|test-store-installateur-ferme|') || contains(env.CI_TESTS, '|test-store-installe-hors-boutique|') || contains(env.CI_TESTS, '|test-store-libreoffice-traductions|') || contains(env.CI_TESTS, '|test-store-licence|') || contains(env.CI_TESTS, '|test-store-listes-neuves|') || contains(env.CI_TESTS, '|test-store-locale-session|') || contains(env.CI_TESTS, '|test-store-paquet-systeme|') || contains(env.CI_TESTS, '|test-store-premier-desinstaller|') || contains(env.CI_TESTS, '|test-systemctl-power|') || contains(env.CI_TESTS, '|test-systemctl-options|') || contains(env.CI_TESTS, '|test-touchpad|')
         run: |
           sh scripts/test-install-safety.sh
           sh scripts/test-network.sh
@@ -731,6 +739,7 @@ jobs:
           python3 -B scripts/test-power-reboot-guard.py
           python3 -B scripts/test-power-terminal-hangup.py
           python3 -B scripts/test-systemctl-power.py
+          python3 -B scripts/test-systemctl-options.py
           python3 -B scripts/test-power-lock-handover.py
           sh scripts/test-fonts.sh
           # Conteneur du runner Forgejo lancé en root : ces tests de la Boutique

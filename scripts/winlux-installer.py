@@ -33,6 +33,22 @@ HW_DETECT = os.path.join(SCRIPT_DIR, "winlux-hw-detect.sh")
 INSTALL_SH = next((p for p in (os.path.join(SCRIPT_DIR, "install.sh"), "/opt/winlux/scripts/install.sh") if os.path.exists(p)),
                   os.path.join(SCRIPT_DIR, "install.sh"))
 SECUREBOOT_SH = next((p for p in (os.path.join(SCRIPT_DIR, "winlux-secureboot.sh"), "/usr/bin/winlux-secureboot") if os.path.exists(p)), None)
+# Installation réussie, pour l'init de la session live (#1637) : dossier de
+# root seul (0700), créé par l'init au démarrage de la session live.
+INSTALL_DONE_MARK = "/run/winlux-init/install-done"
+
+
+def mark_install_done(path=INSTALL_DONE_MARK):
+    """Une fois le média retiré, plus rien de lui ne tourne : l'init redémarre
+    d'elle-même si le bureau tombe après une installation réussie (#1637)."""
+    if os.geteuid() != 0 or not os.path.isdir(os.path.dirname(path)):
+        return False
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError:
+        return False
+    os.close(fd)
+    return True
 
 
 def firmware_efi_bits():
@@ -729,6 +745,8 @@ TRANSLATIONS = {
         "network_scan": "Rechercher les réseaux",
         "network_scanning": "Recherche en cours...",
         "network_none": "Aucun réseau Wi-Fi détecté.",
+        "network_no_wifi": "Ce PC n'a pas de Wi-Fi : branchez un câble réseau, ou continuez sans connexion.",
+        "network_refresh": "Actualiser",
         "network_connected": "Connecté",
         "network_connect": "Se connecter",
         "network_password": "Mot de passe Wi-Fi :",
@@ -929,6 +947,8 @@ TRANSLATIONS = {
         "network_scan": "Scan networks",
         "network_scanning": "Scanning...",
         "network_none": "No Wi-Fi network detected.",
+        "network_no_wifi": "This PC has no Wi-Fi: plug in a network cable, or continue without a connection.",
+        "network_refresh": "Refresh",
         "network_connected": "Connected",
         "network_connect": "Connect",
         "network_password": "Wi-Fi password:",
@@ -1129,6 +1149,8 @@ TRANSLATIONS = {
         "network_scan": "Netzwerke suchen",
         "network_scanning": "Suche läuft...",
         "network_none": "Kein WLAN-Netzwerk gefunden.",
+        "network_no_wifi": "Dieser PC hat kein WLAN: Schließen Sie ein Netzwerkkabel an oder fahren Sie ohne Verbindung fort.",
+        "network_refresh": "Aktualisieren",
         "network_connected": "Verbunden",
         "network_connect": "Verbinden",
         "network_password": "WLAN-Passwort:",
@@ -1329,6 +1351,8 @@ TRANSLATIONS = {
         "network_scan": "Buscar redes",
         "network_scanning": "Buscando...",
         "network_none": "No se detectó ninguna red Wi-Fi.",
+        "network_no_wifi": "Este PC no tiene Wi-Fi: conecte un cable de red o continúe sin conexión.",
+        "network_refresh": "Actualizar",
         "network_connected": "Conectado",
         "network_connect": "Conectar",
         "network_password": "Contraseña Wi-Fi:",
@@ -1529,6 +1553,8 @@ TRANSLATIONS = {
         "network_scan": "Cerca reti",
         "network_scanning": "Ricerca in corso...",
         "network_none": "Nessuna rete Wi-Fi rilevata.",
+        "network_no_wifi": "Questo PC non ha il Wi-Fi: collega un cavo di rete o continua senza connessione.",
+        "network_refresh": "Aggiorna",
         "network_connected": "Connesso",
         "network_connect": "Connetti",
         "network_password": "Password Wi-Fi:",
@@ -1729,6 +1755,8 @@ TRANSLATIONS = {
         "network_scan": "Procurar redes",
         "network_scanning": "Procurando...",
         "network_none": "Nenhuma rede Wi-Fi detectada.",
+        "network_no_wifi": "Este PC não tem Wi-Fi: ligue um cabo de rede ou continue sem ligação.",
+        "network_refresh": "Atualizar",
         "network_connected": "Conectado",
         "network_connect": "Conectar",
         "network_password": "Senha do Wi-Fi:",
@@ -3543,6 +3571,29 @@ def nmcli_split(line):
     return fields
 
 
+def wifi_hardware_present(sys_root="/sys"):
+    """Une carte Wi-Fi est-elle là ? (#1319) Le noyau en liste une par phy
+    dans /sys/class/ieee80211 ; une interface sans fil a aussi « wireless »
+    ou « phy80211 » sous /sys/class/net/<nom>. Dossier illisible : on suppose
+    que oui, pour ne jamais cacher le Wi-Fi d'un PC qui en a."""
+    try:
+        if any(os.scandir(os.path.join(sys_root, "class/ieee80211"))):
+            return True
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return True
+    try:
+        for entry in os.scandir(os.path.join(sys_root, "class/net")):
+            if any(os.path.exists(os.path.join(entry.path, name)) for name in ("wireless", "phy80211")):
+                return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
+
+
 def nm_available():
     if not shutil.which("nmcli"):
         return False
@@ -4811,6 +4862,18 @@ class InstallerApp(Gtk.Application):
         self.btn_wifi_connect.connect("clicked", self.on_wifi_connect)
         connect_row.pack_end(self.btn_wifi_connect, False, False, 0)
         box.pack_start(connect_row, False, False, 0)
+        # PC sans carte Wi-Fi (#1319) : ni liste, ni mot de passe, ni « Se
+        # connecter » ; une phrase, et le bouton ne fait que relire l'état.
+        self.has_wifi = wifi_hardware_present()
+        if not self.has_wifi:
+            for widget in (scroll, connect_row):
+                widget.set_no_show_all(True)
+                widget.hide()
+            self.btn_scan.set_label(tr("network_refresh"))
+            no_wifi = Gtk.Label(label=tr("network_no_wifi"), xalign=0)
+            no_wifi.get_style_context().add_class("card-detail")
+            no_wifi.set_line_wrap(True)
+            box.pack_start(no_wifi, False, False, 0)
         self.net_message = Gtk.Label(label="", xalign=0)
         self.net_message.get_style_context().add_class("progress-text")
         self.net_message.set_line_wrap(True)
@@ -4982,24 +5045,29 @@ class InstallerApp(Gtk.Application):
         self.wifi_scanned = True
         self.btn_scan.set_sensitive(False)
         self.btn_scan.set_label(tr("network_scanning"))
+        has_wifi = getattr(self, "has_wifi", True)
 
         def work():
             if not nm_available():
                 GLib.idle_add(self.on_wifi_unavailable)
                 return
-            nets = scan_wifi()
+            nets = scan_wifi() if has_wifi else []
             status = network_status()
             GLib.idle_add(self.refresh_wifi_list, nets, status)
         threading.Thread(target=work, daemon=True).start()
 
+    def scan_label(self):
+        return tr("network_scan") if getattr(self, "has_wifi", True) else tr("network_refresh")
+
     def on_wifi_unavailable(self):
-        self.btn_scan.set_label(tr("network_scan"))
+        self.btn_scan.set_label(self.scan_label())
         self.btn_scan.set_sensitive(True)
-        self.net_message.set_text(tr("network_no_nm"))
+        if getattr(self, "has_wifi", True):
+            self.net_message.set_text(tr("network_no_nm"))
         return False
 
     def refresh_wifi_list(self, nets, status):
-        self.btn_scan.set_label(tr("network_scan"))
+        self.btn_scan.set_label(self.scan_label())
         self.btn_scan.set_sensitive(True)
         ethernet, ssid = status
         self.wifi_connected_ssid = ssid
@@ -5428,6 +5496,13 @@ class InstallerApp(Gtk.Application):
         self.import_total.get_style_context().add_class("progress-text")
         sel_row.pack_end(self.import_total, False, False, 0)
         box.pack_start(sel_row, False, False, 0)
+        # « Tout sélectionner » n'apparaît qu'au-dessus d'éléments cochables
+        # (#1320) : ni pendant la recherche, ni sans Windows, ni sur une liste vide.
+        self.import_sel_row = sel_row
+        for child in sel_row.get_children():
+            child.show()
+        sel_row.set_no_show_all(True)
+        sel_row.hide()
         self.import_space = Gtk.Label(label="", xalign=0)
         self.import_space.get_style_context().add_class("warning-text")
         box.pack_start(self.import_space, False, False, 0)
@@ -5487,6 +5562,7 @@ class InstallerApp(Gtk.Application):
             self.import_source.hide()
             self.import_warn.set_text("")
             self.import_src_current = None
+            self.import_sel_row.hide()
             self.on_import_toggled()
             return
         self.import_sub.set_text(tr("import_subtitle"))
@@ -5532,6 +5608,8 @@ class InstallerApp(Gtk.Application):
             self.import_items_box.pack_start(row, False, False, 0)
             self.import_checks[key] = cb
         self.import_items_box.show_all()
+        selectable = any(allowed for _key, _label, allowed in entries)
+        self.import_sel_row.set_visible(selectable)
         self.on_import_toggled()
 
     def on_import_select(self, _btn, value):
@@ -7708,6 +7786,7 @@ menuentry "Winlux secours (restauration ou console)" --unrestricted --hotkey=s {
         self.hardware_box.show()
 
     def show_done(self):
+        mark_install_done()
         self.fill_hardware_box()
         self.keep_awake(False)
         self.current_step = step_index("done")

@@ -145,6 +145,9 @@ _TR = {
     "Afficher seulement sur {name}": ("Show only on {name}", "Mostrar solo en {name}", "Nur auf {name} anzeigen"),
     "Écran principal": ("Main display", "Pantalla principal", "Hauptanzeige"),
     "écran intégré": ("built-in display", "pantalla integrada", "integrierte Anzeige"),
+    # #197 : écrans nommés en clair, le connecteur en détail.
+    "Écran {number}": ("Display {number}", "Pantalla {number}", "Bildschirm {number}"),
+    "Connecteur {name}": ("Connector {name}", "Conector {name}", "Anschluss {name}"),
     "Définition de l’écran": ("Display resolution", "Resolución de pantalla", "Bildschirmauflösung"),
     "Mise à l’échelle et disposition": ("Scale & layout", "Escala y diseño", "Skalierung und Anordnung"),
     "Fréquence d’actualisation": ("Refresh rate", "Frecuencia de actualización", "Bildwiederholfrequenz"),
@@ -579,7 +582,11 @@ _TR = {
     "jamais": ("never", "nunca", "nie"),
     "Aucune recherche pour l’instant.": ("Not checked yet.", "Todavía no se ha buscado.", "Noch nicht gesucht."),
     "Votre système est à jour.": ("Your system is up to date.", "El sistema está actualizado.", "Ihr System ist auf dem neuesten Stand."),
-    "{count} mise(s) à jour disponible(s)": ("{count} update(s) available", "{count} actualización(es) disponible(s)", "{count} Update(s) verfügbar"),
+    # #1324 : accord du nombre et liste lisible, repliée.
+    "1 mise à jour disponible": ("1 update available", "1 actualización disponible", "1 Update verfügbar"),
+    "{count} mises à jour disponibles": ("{count} updates available", "{count} actualizaciones disponibles", "{count} Updates verfügbar"),
+    "Programmes et bibliothèques du système, installés ensemble par « Tout installer ».": ("System programs and libraries, installed together by “Install all”.", "Programas y bibliotecas del sistema, instalados juntos con «Instalar todo».", "Systemprogramme und -bibliotheken, die „Alle installieren“ gemeinsam installiert."),
+    "Voir les paquets ({count})": ("Show packages ({count})", "Ver los paquetes ({count})", "Pakete anzeigen ({count})"),
     "Rechercher des mises à jour": ("Check for updates", "Buscar actualizaciones", "Nach Updates suchen"),
     "Tout installer": ("Install all", "Instalar todo", "Alle installieren"),
     "Recherche ou installation en cours…": ("Checking or installing…", "Buscando o instalando…", "Suche oder Installation läuft…"),
@@ -916,6 +923,21 @@ _TR = {
 def _t(text):
     row = _TR.get(text)
     return row[_COL[_LANG]] if row and _LANG in _COL else text
+
+
+def updates_available_text(count):
+    """« 1 mise à jour disponible », « 18 mises à jour disponibles » (#1324)."""
+    if count == 1:
+        return _t("1 mise à jour disponible")
+    return _t("{count} mises à jour disponibles").format(count=count)
+
+
+def package_update_line(line):
+    """« libfoo1 1.0-1 -> 1.0-2 » (winlux-sysupdate.sh) → « libfoo1 (1.0-1 → 1.0-2) »."""
+    parts = line.split()
+    if len(parts) == 4 and parts[2] == "->":
+        return f"{parts[0]} ({parts[1]} → {parts[3]})"
+    return line.strip()
 
 
 HOME = Path.home()
@@ -1341,6 +1363,63 @@ def display_signature(status):
     définitions… Change au branchement ou au débranchement d’un écran, et la
     page se reconstruit seule (#1442)."""
     return tuple(sorted((k, v) for k, v in status.items() if k.startswith("display_")))
+
+
+DRM_ROOT = "/sys/class/drm"
+
+
+def drm_connector_name(drm):
+    """« card0-HDMI-A-1 » → « HDMI-1 », le nom que lui donne xrandr
+    (pilote modesetting) ; « card0-eDP-1 » → « eDP-1 »."""
+    name = drm.split("-", 1)[1] if drm.startswith("card") and "-" in drm else drm
+    return name.replace("HDMI-A-", "HDMI-").replace("HDMI-B-", "HDMI-")
+
+
+def edid_monitor_name(data):
+    """Nom du modèle dans un EDID (descripteur 0xFC), sinon le code du
+    fabricant (trois lettres des octets 8-9) ; chaîne vide si illisible."""
+    if len(data) < 128 or data[:8] != b"\x00\xff\xff\xff\xff\xff\xff\x00":
+        return ""
+    for offset in (54, 72, 90, 108):
+        block = data[offset:offset + 18]
+        if block[:3] == b"\x00\x00\x00" and block[3] == 0xFC:
+            text = block[5:18].split(b"\x0a", 1)[0].decode("cp437", "replace").strip()
+            if text:
+                return text
+    code = (data[8] << 8) | data[9]
+    letters = "".join(chr(64 + ((code >> shift) & 31)) for shift in (10, 5, 0))
+    return letters if letters.isalpha() and letters.isupper() else ""
+
+
+def display_models(root=None):
+    """Connecteur xrandr → nom du modèle lu dans l'EDID du noyau (#197).
+    Lisible par tous dans /sys ; rien si /sys est absent ou illisible."""
+    models = {}
+    root = root or DRM_ROOT
+    try:
+        entries = sorted(os.listdir(root))
+    except OSError:
+        return models
+    for entry in entries:
+        try:
+            with open(os.path.join(root, entry, "edid"), "rb") as source:
+                name = edid_monitor_name(source.read(256))
+        except OSError:
+            continue
+        if name:
+            models[drm_connector_name(entry)] = name
+    return models
+
+
+def screen_label(number, connector, internal, model=""):
+    """« Écran 1 · écran intégré », « Écran 2 · DELL U2419H » : le nom
+    affiché ; le connecteur (Virtual-2, HDMI-1) n'est plus qu'un détail."""
+    parts = [_t("Écran {number}").format(number=number)]
+    if internal:
+        parts.append(_t("écran intégré"))
+    if model:
+        parts.append(model)
+    return " · ".join(parts)
 
 
 def rate_label(rate):
@@ -2990,12 +3069,17 @@ class ExtraPages:
         except ValueError: count = 0
         last = status.get("sysupdate_last", "jamais")
         title = _t("Aucune recherche pour l’instant.") if last == "jamais" and not count else _t("Votre système est à jour.")
-        self.row(box, title if not count else _t("{count} mise(s) à jour disponible(s)").format(count=count),
+        self.row(box, title if not count else updates_available_text(count),
                  None, _t("Dernière recherche : {date}").format(date=_t(last) if last == "jamais" else last))
         packages = read(RUN / "sysupdates.txt").strip().splitlines()
         if count and packages:
-            listing = Gtk.Label(label="\n".join(packages[:40]) + ("\n…" if len(packages) > 40 else ""), xalign=0, selectable=True)
-            box.pack_start(listing, False, False, 0)
+            # #1324 : une phrase lisible ; la liste brute d'apt reste repliée.
+            self.hint(_t("Programmes et bibliothèques du système, installés ensemble par « Tout installer »."), box)
+            details = Gtk.Expander(label=_t("Voir les paquets ({count})").format(count=len(packages)))
+            lines = [package_update_line(line) for line in packages[:40]]
+            listing = Gtk.Label(label="\n".join(lines) + ("\n…" if len(packages) > 40 else ""), xalign=0, selectable=True)
+            details.add(listing)
+            box.pack_start(details, False, False, 0)
         if busy: self.hint(_t("Recherche ou installation en cours…"), box)
         self.actions(box, [(_t("Rechercher des mises à jour"), lambda: self.execute("sysupdate-check"), not busy)]
                      + ([(_t("Tout installer"), lambda: self.execute("sysupdate-apply"), not busy)] if count else []))
@@ -4115,6 +4199,9 @@ class ExtraPages:
         except ValueError: count = 0
         if count < 1 or not status.get("display_1_name"): return
         names = [status.get(f"display_{n}_name", "") for n in range(1, count + 1)]
+        models = display_models()
+        labels = {name: screen_label(n, name, status.get(f"display_{n}_internal") == "1", models.get(name, ""))
+                  for n, name in enumerate(names, 1) if name}
 
         def display_set(*words):
             self.execute("display-set", *words)
@@ -4122,21 +4209,26 @@ class ExtraPages:
             self.section(_t("Plusieurs écrans"))
             box = self.card()
             layouts = [("extend", _t("Étendre ces écrans")), ("duplicate", _t("Dupliquer ces écrans"))]
-            layouts += [(f"only:{name}", _t("Afficher seulement sur {name}").format(name=name)) for name in names if name]
+            layouts += [(f"only:{name}", _t("Afficher seulement sur {name}").format(name=labels[name])) for name in names if name]
             self.combo(box, _t("Disposition"), layouts, status.get("display_layout", "extend"),
                        lambda value: display_set("layout", "only", value[5:]) if value.startswith("only:")
                        else display_set("layout", value))
             primary = next((name for n, name in enumerate(names, 1) if status.get(f"display_{n}_primary") == "1"), names[0])
-            self.combo(box, _t("Écran principal"), [(name, name) for name in names if name], primary,
+            self.combo(box, _t("Écran principal"), [(name, labels[name]) for name in names if name], primary,
                        lambda value: display_set("primary", value))
         for n, name in enumerate(names, 1):
             if not name: continue
             # Un seul écran : le groupe de Windows 11, pas un second « Écran »
             # sous le titre de la page (#803).
-            title = name if count > 1 else _t("Mise à l’échelle et disposition")
-            if status.get(f"display_{n}_internal") == "1": title += " · " + _t("écran intégré")
+            if count > 1:
+                title = labels[name]
+            else:
+                title = _t("Mise à l’échelle et disposition")
+                if status.get(f"display_{n}_internal") == "1": title += " · " + _t("écran intégré")
             self.section(title)
             box = self.card()
+            if count > 1:
+                self.hint(_t("Connecteur {name}").format(name=name), box)
             modes = [m for m in status.get(f"display_{n}_modes", "").split(",") if m]
             if modes:
                 mode = status.get(f"display_{n}_mode") or modes[0]
@@ -4145,9 +4237,9 @@ class ExtraPages:
             rates = [r for r in status.get(f"display_{n}_rates", "").split(",") if r]
             # Une seule fréquence (VM, écran 60 Hz) : rien à choisir, ligne masquée.
             if len(rates) > 1:
-                labels = {}
-                for rate in rates: labels.setdefault(rate_label(rate), rate)
-                choices = [("auto", _t("Automatique"))] + [(rate, label) for label, rate in labels.items()]
+                rate_names = {}
+                for rate in rates: rate_names.setdefault(rate_label(rate), rate)
+                choices = [("auto", _t("Automatique"))] + [(rate, label) for label, rate in rate_names.items()]
                 active = "auto" if status.get(f"display_{n}_rate_auto", "1") == "1" else status.get(f"display_{n}_rate")
                 self.combo(box, _t("Fréquence d’actualisation"), choices, active if active in dict(choices) else "auto",
                            lambda value, name=name: display_set("rate", name, value),
