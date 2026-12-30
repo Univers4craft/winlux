@@ -2635,7 +2635,10 @@ format.tags.title="Film"
         // Position la plus avancée vue PENDANT la lecture (#490) : à 2×
         // depuis 1 s, le clip de 3 s finit vers 3 000 ms. Avec -copyts et
         // deux sorties, out_time_us de ffmpeg 6.1 restait en retard d'une
-        // demi-seconde de flux ou plus, et la barre avançait trop lentement.
+        // demi-seconde de flux ou plus : 1 944 ms au plus. Sans -copyts :
+        // 2 812 ms avec ffmpeg 6.1, 2 440 à 2 980 ms avec ffmpeg 8.0 (celui
+        // d'Ubuntu 26.04), dont le dernier rapport précède de 0,3 s le
+        // vidage de fin de flux. Le seuil laisse cette marge.
         let mut playing_max = 0u32;
         loop {
             let st = s.state();
@@ -2649,7 +2652,7 @@ format.tags.title="Film"
         }
         eprintln!("position la plus avancée pendant la lecture : {playing_max} ms");
         assert!(
-            playing_max >= 2700,
+            playing_max >= 2300,
             "position en retard pendant la lecture : {playing_max} ms (#490)"
         );
         let st = s.state();
