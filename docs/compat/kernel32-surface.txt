@@ -184,6 +184,8 @@ ExitProcess
 ExitThread
 ExpandEnvironmentStringsA
 ExpandEnvironmentStringsW
+FatalAppExitA
+FatalAppExitW
 FileTimeToDosDateTime
 FileTimeToLocalFileTime
 FileTimeToSystemTime
