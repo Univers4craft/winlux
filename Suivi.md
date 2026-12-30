@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] CI: the unit-test job installs xvfb and GTK 3 in a step of its own before its first GTK test, so a targeted run without test-installer-startup no longer fails with "Namespace Gtk not available" (#1585).
 - [x] Squirrel installers: the app is taken from the package's `lib/<framework>/` folder, not only `lib/net45/` (Flow Launcher 2.1.4 ships `lib/net9.0/`) (#155).
 - [x] msiexec: RemoveFile runs before the files are laid down, as RemoveFiles before InstallFiles on Windows; ScreenToGif 2.43.2 no longer loses ScreenToGif.exe and gifski.dll right after installing them (#154).
 - [x] msiexec: a Shortcut table name that already ends in `.lnk` no longer becomes `X.lnk.lnk` (ScreenToGif 2.43.2) (#1582).
