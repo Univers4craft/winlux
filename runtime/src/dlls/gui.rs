@@ -6128,9 +6128,16 @@ pub fn window_style(hwnd: usize) -> Option<u32> {
 pub fn is_see_through_child(hwnd: usize) -> bool {
     const WS_CHILD: u32 = 0x4000_0000;
     const WS_EX_TRANSPARENT: u32 = 0x20;
-    let see_through = lock(windows())
-        .get(&hwnd)
-        .is_some_and(|w| w.style & WS_CHILD != 0 && w.ex_style & WS_EX_TRANSPARENT != 0);
+    // La fenêtre X d'un enfant est créée avant WM_NCCREATE, quand le
+    // contrôle n'est pas encore enregistré : la classe dit aussi si c'en est
+    // un. Sans cela, les STATIC WS_EX_TRANSPARENT de nsDialogs (page
+    // d'accueil NSIS) devenaient InputOnly et leur texte n'apparaissait
+    // jamais (#1159).
+    let see_through = lock(windows()).get(&hwnd).is_some_and(|w| {
+        w.style & WS_CHILD != 0
+            && w.ex_style & WS_EX_TRANSPARENT != 0
+            && super::controls::builtin_class(&w.class).is_none()
+    });
     see_through && super::controls::kind_of(hwnd).is_none()
 }
 
@@ -6852,6 +6859,13 @@ pub(crate) mod tests {
         insert_window(opaque, fenetre_essai(0x4600_0000, 0, parent));
         let haut = alloc_hwnd();
         insert_window(haut, fenetre_essai(0x06c8_0000, 0x20, 0));
+        // #1159 : STATIC WS_EX_TRANSPARENT de nsDialogs, avant WM_NCCREATE.
+        let texte = alloc_hwnd();
+        let mut w = fenetre_essai(0x5400_0000, 0x20, parent);
+        w.class = "STATIC".to_string();
+        insert_window(texte, w);
+        assert!(!is_see_through_child(texte));
+        destroy_window(texte);
         assert!(is_see_through_child(legacy));
         assert!(!is_see_through_child(opaque));
         assert!(!is_see_through_child(haut));
