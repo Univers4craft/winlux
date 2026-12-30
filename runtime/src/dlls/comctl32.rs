@@ -112,7 +112,7 @@ pub unsafe extern "win64" fn create_mapped_bitmap(
 unsafe fn mapped_bitmap_table(map: *const u32, count: i32) -> Vec<(u32, u32)> {
     if !map.is_null() && count > 0 {
         let pairs = std::slice::from_raw_parts(map, count as usize * 2);
-        return pairs.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+        return pairs.as_chunks::<2>().0.iter().map(|&[a, b]| (a, b)).collect();
     }
     let sys = |i: i32| crate::dlls::user32::get_sys_color(i);
     vec![
