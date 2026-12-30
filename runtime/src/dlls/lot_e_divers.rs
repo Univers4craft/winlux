@@ -1562,6 +1562,16 @@ mod tests {
 
     #[test]
     fn cache_et_cookies() {
+        // Le cache est sous C:\Users\… : un test qui change WINLUX_HOME ou
+        // WINLUX_DRIVE_C pendant celui-ci déplaçait le dossier entre
+        // CreateUrlCacheEntryW et l'écriture (NotFound, #530). Les deux
+        // verrous des tests qui touchent ces variables, toujours dans cet ordre.
+        let _env = crate::mounts::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _launch = crate::launch::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         unsafe {
             let url = utf16z("https://exemple.org/a/b.png");
             let mut name = [0u16; 260];
