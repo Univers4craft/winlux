@@ -1078,3 +1078,21 @@ fn nom_a_point_complete_par_pathext_1567() {
     assert!(has_pathext("a.CMD") && has_pathext("b.exe") && !has_pathext("vc_redist.x86"));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// #1568 : `cmd /c t.cmd` et `call t.cmd` trouvent le fichier du dossier courant.
+#[test]
+fn fichier_de_commandes_du_dossier_courant_1568() {
+    let _serie = serie();
+    let d = std::env::temp_dir().join(format!("winlux-1568-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("t.cmd"), "@exit /b 3\r\n").unwrap();
+    let saved = std::env::current_dir().unwrap();
+    std::env::set_current_dir(&d).unwrap();
+    let found = resolve("t.cmd");
+    let missing = resolve("absent.cmd");
+    std::env::set_current_dir(saved).unwrap();
+    assert!(matches!(found, Some(Launch::Batch(p)) if p.ends_with("t.cmd")));
+    assert!(missing.is_none());
+    let _ = std::fs::remove_dir_all(&d);
+}
