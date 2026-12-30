@@ -145,6 +145,9 @@ _TR = {
     "Afficher seulement sur {name}": ("Show only on {name}", "Mostrar solo en {name}", "Nur auf {name} anzeigen"),
     "Écran principal": ("Main display", "Pantalla principal", "Hauptanzeige"),
     "écran intégré": ("built-in display", "pantalla integrada", "integrierte Anzeige"),
+    # #197 : écrans nommés en clair, le connecteur en détail.
+    "Écran {number}": ("Display {number}", "Pantalla {number}", "Bildschirm {number}"),
+    "Connecteur {name}": ("Connector {name}", "Conector {name}", "Anschluss {name}"),
     "Définition de l’écran": ("Display resolution", "Resolución de pantalla", "Bildschirmauflösung"),
     "Mise à l’échelle et disposition": ("Scale & layout", "Escala y diseño", "Skalierung und Anordnung"),
     "Fréquence d’actualisation": ("Refresh rate", "Frecuencia de actualización", "Bildwiederholfrequenz"),
@@ -1341,6 +1344,63 @@ def display_signature(status):
     définitions… Change au branchement ou au débranchement d’un écran, et la
     page se reconstruit seule (#1442)."""
     return tuple(sorted((k, v) for k, v in status.items() if k.startswith("display_")))
+
+
+DRM_ROOT = "/sys/class/drm"
+
+
+def drm_connector_name(drm):
+    """« card0-HDMI-A-1 » → « HDMI-1 », le nom que lui donne xrandr
+    (pilote modesetting) ; « card0-eDP-1 » → « eDP-1 »."""
+    name = drm.split("-", 1)[1] if drm.startswith("card") and "-" in drm else drm
+    return name.replace("HDMI-A-", "HDMI-").replace("HDMI-B-", "HDMI-")
+
+
+def edid_monitor_name(data):
+    """Nom du modèle dans un EDID (descripteur 0xFC), sinon le code du
+    fabricant (trois lettres des octets 8-9) ; chaîne vide si illisible."""
+    if len(data) < 128 or data[:8] != b"\x00\xff\xff\xff\xff\xff\xff\x00":
+        return ""
+    for offset in (54, 72, 90, 108):
+        block = data[offset:offset + 18]
+        if block[:3] == b"\x00\x00\x00" and block[3] == 0xFC:
+            text = block[5:18].split(b"\x0a", 1)[0].decode("cp437", "replace").strip()
+            if text:
+                return text
+    code = (data[8] << 8) | data[9]
+    letters = "".join(chr(64 + ((code >> shift) & 31)) for shift in (10, 5, 0))
+    return letters if letters.isalpha() and letters.isupper() else ""
+
+
+def display_models(root=None):
+    """Connecteur xrandr → nom du modèle lu dans l'EDID du noyau (#197).
+    Lisible par tous dans /sys ; rien si /sys est absent ou illisible."""
+    models = {}
+    root = root or DRM_ROOT
+    try:
+        entries = sorted(os.listdir(root))
+    except OSError:
+        return models
+    for entry in entries:
+        try:
+            with open(os.path.join(root, entry, "edid"), "rb") as source:
+                name = edid_monitor_name(source.read(256))
+        except OSError:
+            continue
+        if name:
+            models[drm_connector_name(entry)] = name
+    return models
+
+
+def screen_label(number, connector, internal, model=""):
+    """« Écran 1 · écran intégré », « Écran 2 · DELL U2419H » : le nom
+    affiché ; le connecteur (Virtual-2, HDMI-1) n'est plus qu'un détail."""
+    parts = [_t("Écran {number}").format(number=number)]
+    if internal:
+        parts.append(_t("écran intégré"))
+    if model:
+        parts.append(model)
+    return " · ".join(parts)
 
 
 def rate_label(rate):
@@ -4115,6 +4175,9 @@ class ExtraPages:
         except ValueError: count = 0
         if count < 1 or not status.get("display_1_name"): return
         names = [status.get(f"display_{n}_name", "") for n in range(1, count + 1)]
+        models = display_models()
+        labels = {name: screen_label(n, name, status.get(f"display_{n}_internal") == "1", models.get(name, ""))
+                  for n, name in enumerate(names, 1) if name}
 
         def display_set(*words):
             self.execute("display-set", *words)
@@ -4122,21 +4185,26 @@ class ExtraPages:
             self.section(_t("Plusieurs écrans"))
             box = self.card()
             layouts = [("extend", _t("Étendre ces écrans")), ("duplicate", _t("Dupliquer ces écrans"))]
-            layouts += [(f"only:{name}", _t("Afficher seulement sur {name}").format(name=name)) for name in names if name]
+            layouts += [(f"only:{name}", _t("Afficher seulement sur {name}").format(name=labels[name])) for name in names if name]
             self.combo(box, _t("Disposition"), layouts, status.get("display_layout", "extend"),
                        lambda value: display_set("layout", "only", value[5:]) if value.startswith("only:")
                        else display_set("layout", value))
             primary = next((name for n, name in enumerate(names, 1) if status.get(f"display_{n}_primary") == "1"), names[0])
-            self.combo(box, _t("Écran principal"), [(name, name) for name in names if name], primary,
+            self.combo(box, _t("Écran principal"), [(name, labels[name]) for name in names if name], primary,
                        lambda value: display_set("primary", value))
         for n, name in enumerate(names, 1):
             if not name: continue
             # Un seul écran : le groupe de Windows 11, pas un second « Écran »
             # sous le titre de la page (#803).
-            title = name if count > 1 else _t("Mise à l’échelle et disposition")
-            if status.get(f"display_{n}_internal") == "1": title += " · " + _t("écran intégré")
+            if count > 1:
+                title = labels[name]
+            else:
+                title = _t("Mise à l’échelle et disposition")
+                if status.get(f"display_{n}_internal") == "1": title += " · " + _t("écran intégré")
             self.section(title)
             box = self.card()
+            if count > 1:
+                self.hint(_t("Connecteur {name}").format(name=name), box)
             modes = [m for m in status.get(f"display_{n}_modes", "").split(",") if m]
             if modes:
                 mode = status.get(f"display_{n}_mode") or modes[0]
