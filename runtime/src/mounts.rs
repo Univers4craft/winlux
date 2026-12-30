@@ -138,27 +138,110 @@ pub fn alloc_letter() -> Option<char> {
     first_free(&list())
 }
 
+/// Plus longue attente du verrou pour root (#1534) : le dossier d'état est
+/// ouvert à tous (1777), un compte peut tenir `mounts.lock` aussi longtemps
+/// qu'il veut. Le service des volumes (root) ne l'attend pas indéfiniment.
+const ROOT_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `flock(LOCK_EX)` ; borné à `wait` si donné. Rend faux si le verrou n'a
+/// pas été obtenu à temps.
+fn lock_exclusive(fd: std::os::unix::io::RawFd, wait: Option<std::time::Duration>) -> bool {
+    let Some(wait) = wait else {
+        return unsafe { libc::flock(fd, libc::LOCK_EX) } == 0;
+    };
+    let until = std::time::Instant::now() + wait;
+    loop {
+        if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Ouvre un fichier du dossier d'état sans suivre de lien symbolique : un
+/// compte ne peut pas y faire pointer root vers un fichier du système (#1534).
+fn open_nofollow(
+    path: &std::path::Path,
+    opts: &mut std::fs::OpenOptions,
+) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    opts.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+}
+
 /// Lit, modifie et réécrit le registre sous son verrou, en une opération.
 pub(crate) fn with_lock<T>(
     f: impl FnOnce(&mut Vec<Mount>) -> std::io::Result<T>,
 ) -> std::io::Result<T> {
+    use std::io::Read;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use std::os::unix::io::AsRawFd;
     let dir = state_dir();
     std::fs::create_dir_all(&dir)?;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(dir.join("mounts.lock"))?;
-    unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) };
+    let lock_path = dir.join("mounts.lock");
+    // flock n'a pas besoin d'écrire : lecture seule si le fichier existe, pour
+    // qu'un verrou créé par root reste utilisable par les comptes.
+    let lock = match open_nofollow(&lock_path, std::fs::OpenOptions::new().read(true)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let f = open_nofollow(
+                &lock_path,
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .mode(0o666),
+            )?;
+            let _ = f.set_permissions(std::fs::Permissions::from_mode(0o666));
+            f
+        }
+        Err(e) => return Err(e),
+    };
+    let root = unsafe { libc::geteuid() } == 0;
+    if !lock_exclusive(lock.as_raw_fd(), root.then_some(ROOT_LOCK_WAIT)) {
+        // Mieux vaut une écriture sans verrou qu'un service des volumes figé :
+        // la lecture qui suit est fraîche, la fenêtre de course est minime.
+        crate::log_warn!(
+            "volumes",
+            "verrou {} tenu plus de {} s : registre mis à jour sans lui",
+            lock_path.display(),
+            ROOT_LOCK_WAIT.as_secs()
+        );
+    }
     let file = dir.join("mounts.tsv");
-    let mut all = std::fs::read_to_string(&file)
-        .map(|t| parse_all(&t))
-        .unwrap_or_default();
+    let mut text = String::new();
+    let mut all = match open_nofollow(&file, std::fs::OpenOptions::new().read(true)) {
+        Ok(mut f) => {
+            let _ = f.read_to_string(&mut text);
+            parse_all(&text)
+        }
+        Err(_) => Vec::new(),
+    };
     let r = f(&mut all)?;
     let tmp = dir.join(format!("mounts.tsv.{}", std::process::id()));
     {
-        let mut out = std::fs::File::create(&tmp)?;
+        // Fichier neuf seulement (O_EXCL) : un lien ou un fichier posé à ce
+        // nom par un compte est retiré, jamais suivi ni tronqué (#1534).
+        let new = || {
+            open_nofollow(
+                &tmp,
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o644),
+            )
+        };
+        let mut out = match new() {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                std::fs::remove_file(&tmp)?;
+                new()?
+            }
+            Err(e) => return Err(e),
+        };
         for m in all.iter() {
             writeln!(out, "{}", m.to_line())?;
         }
@@ -334,6 +417,49 @@ mod tests {
         assert_eq!(remove('d').unwrap().map(|m| m.letter), Some('D'));
         assert_eq!(alloc_letter(), Some('D'));
         std::env::remove_var("WINLUX_STATE_DIR");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1534 : un compte qui tient le verrou ne fige pas root ; un lien posé
+    /// au nom du fichier temporaire n'est ni suivi ni tronqué.
+    #[test]
+    fn verrou_borne_et_liens_ignores_1534() {
+        use std::os::unix::io::AsRawFd;
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("winlux-mounts-1534-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Verrou tenu par une autre ouverture : l'attente bornée abandonne.
+        let lock = dir.join("mounts.lock");
+        let held = std::fs::File::create(&lock).unwrap();
+        assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+        let other = std::fs::File::open(&lock).unwrap();
+        let t = std::time::Instant::now();
+        assert!(!lock_exclusive(
+            other.as_raw_fd(),
+            Some(std::time::Duration::from_millis(200))
+        ));
+        assert!(t.elapsed() >= std::time::Duration::from_millis(200));
+        drop(held);
+        assert!(lock_exclusive(
+            other.as_raw_fd(),
+            Some(std::time::Duration::from_millis(200))
+        ));
+        drop(other);
+        // Lien au nom du fichier temporaire : la cible reste intacte.
+        let target = dir.join("cible");
+        std::fs::write(&target, "secret").unwrap();
+        std::os::unix::fs::symlink(
+            &target,
+            dir.join(format!("mounts.tsv.{}", std::process::id())),
+        )
+        .unwrap();
+        std::env::set_var("WINLUX_STATE_DIR", &dir);
+        add(sample('Q')).unwrap();
+        std::env::remove_var("WINLUX_STATE_DIR");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "secret");
+        let text = std::fs::read_to_string(dir.join("mounts.tsv")).unwrap();
+        assert!(text.starts_with("Q\t"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
