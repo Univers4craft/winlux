@@ -48,6 +48,18 @@ jobs:
           # attend jusqu'à 2 h (plusieurs paquets testés en même temps se
           # passent la main), sinon la suite est différée.
           borne=7168; marge=3072
+          # Conteneur dont l'échéance est passée (#1378) : son job, borné à
+          # 240 min, est fini ou perdu (annulé, exécutant tué) sans que son
+          # trap ait tourné. Il est retiré, et ne compte plus pour 7 Go.
+          maintenant=$(date +%s)
+          for c in $(docker ps -q --filter name=winlux-suite- --filter label=winlux.echeance); do
+            echeance=$(docker inspect -f '{{ index .Config.Labels "winlux.echeance" }}' "$c" 2>/dev/null)
+            case "$echeance" in ''|*[!0-9]*) continue ;; esac
+            if test "$echeance" -lt "$maintenant"; then
+              echo "Suite orpheline $c (échéance dépassée) : retirée"
+              docker rm -f "$c" >/dev/null 2>&1 || true
+            fi
+          done
           libre() {
             dispo=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)
             for c in $(docker ps -q --filter name=winlux-suite-); do
@@ -77,12 +89,15 @@ jobs:
             exec 9>/tmp/winlux-suite.lock
             flock 9
             if test "$(libre)" -ge $(( borne + marge )); then
+              # Échéance : 4 h après le départ, comme timeout-minutes ; la
+              # suite elle-même s'arrête avant (timeout ci-dessous).
               docker run -d --name "$nom" --init --shm-size=2g --cpus=12 \
+                --label winlux.echeance=$(( $(date +%s) + 240 * 60 )) \
                 --memory="${borne}m" --memory-swap="${borne}m" \
                 -e CARGO_BUILD_JOBS=8 -e RUST_TEST_THREADS=8 \
                 $verrou \
                 -v "$PWD/src:/src" -v winlux-cargo:/home/ci/.cargo/registry \
-                "$IMAGE" sh -c 'sudo chown -R 1001:1001 /home/ci/.cargo/registry; sh scripts/test-all.sh' >/dev/null
+                "$IMAGE" sh -c 'sudo chown -R 1001:1001 /home/ci/.cargo/registry; timeout -k 60 13800 sh scripts/test-all.sh' >/dev/null
               pret=1
             fi
             flock -u 9

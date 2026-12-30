@@ -76,7 +76,7 @@ test -x /usr/bin/time && mesure=1
 step() {
     name=$1; shift
     case "$name $*" in *"$filter"*) ;; *) return 0 ;; esac
-    cle=$(printf '%s' "$*" | sed -e 's#^sh -c ##' -e 's#/usr/bin/##g' -e "s/[\"']//g")
+    cle=$(printf '%s' "$*" | sed -e 's#^timeout -k 30 2700 ##' -e 's#^sh -c ##' -e 's#/usr/bin/##g' -e "s/[\"']//g")
     if printf '%s\n' "$deja" | grep -qxF -- "$cle"; then
         skip "$name" "même commande déjà lancée plus haut"; return 0
     fi
@@ -143,7 +143,9 @@ while IFS= read -r command; do
         command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 || { skip "$script" "MinGW-w64 absent"; continue; }
         step "scripts/build-mingw-tests.sh" sh scripts/build-mingw-tests.sh
     fi
-    step "$script" sh -c "$command"
+    # Au plus 45 min par étape (#1378) : test-games.py bloqué sous xvfb-run
+    # a tenu le conteneur de la suite 30 h sur le 302.
+    step "$script" timeout -k 30 2700 sh -c "$command"
 done <"$logs/steps.txt"
 
 # Fautes matérielles en exceptions SEH et suspension de threads (#269) :
