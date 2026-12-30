@@ -853,6 +853,17 @@ fn ensure_installer_dir() {
     let _ = std::fs::create_dir_all(crate::paths::to_linux("C:\\Windows\\Installer"));
 }
 
+/// Nom du fichier d'un raccourci de la table `Shortcut` : `.lnk` ajouté,
+/// sauf si le paquet l'écrit déjà (ScreenToGif 2.43.2 : « ScreenToGif.lnk »,
+/// devenu « ScreenToGif.lnk.lnk », #1582).
+fn link_name(name: &str) -> String {
+    if name.to_ascii_lowercase().ends_with(".lnk") {
+        name.to_string()
+    } else {
+        format!("{name}.lnk")
+    }
+}
+
 pub fn install(msi: &Path, opts: &Options, log: &mut Logger) -> i32 {
     ensure_installer_dir();
     if let Err(e) = std::fs::File::open(msi) {
@@ -877,7 +888,12 @@ pub fn install(msi: &Path, opts: &Options, log: &mut Logger) -> i32 {
     }
 }
 
-fn install_db(db: &Database, msi: &Path, opts: &Options, log: &mut Logger) -> Result<(), String> {
+pub(super) fn install_db(
+    db: &Database,
+    msi: &Path,
+    opts: &Options,
+    log: &mut Logger,
+) -> Result<(), String> {
     let mut ctx = Context::default();
     if !opts.admin {
         system_props(&mut ctx, db, opts);
@@ -1019,6 +1035,15 @@ fn install_db(db: &Database, msi: &Path, opts: &Options, log: &mut Logger) -> Re
         version: version.clone(),
         ..Manifest::default()
     };
+    // RemoveFile avant la pose des fichiers, comme RemoveFiles (3500) avant
+    // InstallFiles (4000) sous Windows : ScreenToGif 2.43.2 retire
+    // « ScreenToGif.exe » à l'installation (mode 3) pour effacer une
+    // ancienne copie, puis pose la nouvelle. Après la copie, Winlux effaçait
+    // le programme qu'il venait d'installer (#154). Pas pour une image
+    // administrative (/a) : elle ne touche qu'à son dossier cible.
+    if !opts.admin {
+        super::extra::remove_files(db, &ctx, &comps, &mut manifest);
+    }
     let mut media: Vec<(i32, String)> = db
         .rows("Media")
         .map(|r| (r.int("LastSequence").unwrap_or(0), r.str("Cabinet")))
@@ -1209,7 +1234,7 @@ fn install_db(db: &Database, msi: &Path, opts: &Options, log: &mut Logger) -> Re
                 ctx.get(&w)
             }
         };
-        let link = format!("{}{}.lnk", dir.target, long_name(&r.str("Name")));
+        let link = format!("{}{}", dir.target, link_name(long_name(&r.str("Name"))));
         crate::setup::hide_desktop_link(&link);
         let file = crate::paths::to_linux(&link);
         if let Some(parent) = file.parent() {
@@ -1264,7 +1289,6 @@ fn install_db(db: &Database, msi: &Path, opts: &Options, log: &mut Logger) -> Re
     }
     super::extra::remove_registry(db, &ctx, &comps, all_users, &mut edits);
     super::extra::environment(db, &ctx, &comps, &mut edits, &mut manifest);
-    super::extra::remove_files(db, &ctx, &comps, &mut manifest);
     let mut ini_dirs = Vec::new();
     super::extra::ini_files(db, &ctx, &comps, &mut manifest, &mut ini_dirs);
     manifest.dirs.extend(ini_dirs);
@@ -1564,6 +1588,17 @@ pub fn uninstall(code: &str, log: &mut Logger) -> i32 {
 #[cfg(test)]
 mod relais_tests {
     use super::*;
+
+    #[test]
+    fn nom_de_raccourci_sans_lnk_double_1582() {
+        assert_eq!(link_name("ScreenToGif"), "ScreenToGif.lnk");
+        assert_eq!(link_name("ScreenToGif.lnk"), "ScreenToGif.lnk");
+        assert_eq!(
+            link_name("Uninstall ScreenToGif.LNK"),
+            "Uninstall ScreenToGif.LNK"
+        );
+        assert_eq!(link_name("Lisez-moi.txt"), "Lisez-moi.txt.lnk");
+    }
 
     #[test]
     fn raccourci_bureau_demande_par_la_ligne_de_commande() {
