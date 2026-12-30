@@ -479,6 +479,17 @@ pub fn load_bitmap_resource(hmod: usize, name: usize) -> Option<Image> {
     )
 }
 
+/// Remplace dans `img` chaque couleur `from` (COLORREF) par `to`, en gardant
+/// l'alpha : c'est le cœur de CreateMappedBitmap (#438).
+pub fn map_colors(img: &mut Image, map: &[(u32, u32)]) {
+    for p in img.px.iter_mut() {
+        let rgb = *p & 0x00FF_FFFF;
+        if let Some(&(_, to)) = map.iter().find(|&&(from, _)| from & 0x00FF_FFFF == rgb) {
+            *p = (*p & 0xFF00_0000) | (to & 0x00FF_FFFF);
+        }
+    }
+}
+
 /// Icône de repli pour IDI_APPLICATION et les autres ressources système
 /// sans dessin propre : une fenêtre stylisée.
 fn system_icon(want: usize) -> Image {

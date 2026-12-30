@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] comctl32 ordinal 8 CreateMappedBitmap (Cmder, Forgejo #438) : ordinal lu dans ComCtl32.Lib du NuGet SDK 10.0.28000.3231, table de couleurs par défaut des boutons, test create_mapped_bitmap_438.
 - [x] Programme sans icône : winlux-applications publie l'icône générique de programme (Forgejo #92, calc/dlg32/controls_suite montraient le dossier) ; test test-window-icon-generic.py.
 - [x] LsaOpenPolicy ouvre la stratégie locale en lecture, LsaQueryInformationPolicy sert les domaines principal, DNS (WORKGROUP) et des comptes (nom et SID de la machine) (Forgejo #335, msys2/Git for Windows : « lsa_open_policy(NULL) failed ») ; test strategie_locale_en_lecture_335.
 - [x] Drive registry: root waits at most 3 s for `mounts.lock`, the lock is opened read-only and every file of the shared folder without following symlinks, and the temporary file is always new; an account can no longer stall the volumes service or point root at a system file (#1534).
