@@ -1307,15 +1307,26 @@ fn attach(d: &Device, cfg: &Config, owner: &(String, u32, u32)) -> Option<char> 
         backend,
         state: String::new(),
     };
-    let letter = match letter_hint {
+    let added = match letter_hint {
         Some(l) => {
             m.letter = l;
             match mounts::add(m.clone()) {
-                Ok(()) => l,
-                Err(_) => mounts::add_auto(m).ok()?,
+                Ok(()) => Ok(l),
+                Err(_) => mounts::add_auto(m),
             }
         }
-        None => mounts::add_auto(m).ok()?,
+        None => mounts::add_auto(m),
+    };
+    // Pas de lettre (registre verrouillé, plus de lettre libre) : rien de
+    // monté laissé sans lettre ; le passage suivant réessaie (#1606).
+    let letter = match added {
+        Ok(l) => l,
+        Err(e) => {
+            crate::log_warn!("volumes", "{} : pas de lettre ({e}), démonté", d.name);
+            unmount(&mp, false);
+            let _ = std::fs::remove_dir(&mp);
+            return None;
+        }
     };
     remember_letter(&probe.serial, letter);
     let notice = match reason {
@@ -1343,11 +1354,44 @@ fn attach(d: &Device, cfg: &Config, owner: &(String, u32, u32)) -> Option<char> 
 /// Retire un lecteur : démonte (paresseusement si le disque a disparu),
 /// supprime le dossier et la lettre.
 fn detach(m: &Mount, gone: bool) {
-    if is_mounted(&m.mountpoint) {
-        unmount(&m.mountpoint, gone);
+    // Seulement dans le dossier où le service monte lui-même (#1606) : une
+    // entrée qui désignerait un autre chemin ne fait ni démonter ni
+    // supprimer quoi que ce soit, elle est seulement retirée.
+    if own_mountpoint(&m.mountpoint) {
+        if is_mounted(&m.mountpoint) {
+            unmount(&m.mountpoint, gone);
+        }
+        let _ = std::fs::remove_dir(&m.mountpoint);
+    } else {
+        crate::log_warn!(
+            "volumes",
+            "{}: point de montage hors de {} ignoré : {}",
+            m.letter,
+            admin::path("media").display(),
+            m.mountpoint.display()
+        );
     }
-    let _ = std::fs::remove_dir(&m.mountpoint);
     let _ = mounts::remove(m.letter);
+}
+
+/// Point de montage créé par le service : `<media>/<compte>/<nom>`, sans
+/// `..` ni `.`, ni lien symbolique en chemin.
+fn own_mountpoint(mp: &Path) -> bool {
+    use std::path::Component;
+    let base = admin::path("media");
+    let Ok(rest) = mp.strip_prefix(&base) else {
+        return false;
+    };
+    let parts: Vec<_> = rest.components().collect();
+    if parts.len() != 2 || !parts.iter().all(|c| matches!(c, Component::Normal(_))) {
+        return false;
+    }
+    // Ni le dossier du compte ni base ne doivent être des liens.
+    [base.clone(), base.join(parts[0])].iter().all(|p| {
+        std::fs::symlink_metadata(p)
+            .map(|m| !m.file_type().is_symlink())
+            .unwrap_or(true)
+    })
 }
 
 /// Un passage de surveillance.
@@ -1389,9 +1433,12 @@ pub fn scan(cfg: &Config, owner: &(String, u32, u32), seen: &mut BTreeSet<String
         {
             continue;
         }
-        // Une seule tentative par branchement, réussie ou non.
-        seen.insert(node);
-        attach(&d, cfg, owner);
+        // Une seule tentative par branchement, réussie ou non, sauf quand
+        // le registre était occupé : nouvel essai au passage suivant.
+        seen.insert(node.clone());
+        if attach(&d, cfg, owner).is_none() && mounts::last_busy() {
+            seen.remove(&node);
+        }
     }
 }
 
@@ -1818,6 +1865,18 @@ mod tests {
         std::env::remove_var("WINLUX_TEST_GVFS_UID");
         std::env::remove_var("WINLUX_STATE_DIR");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1606 : detach n'agit que dans le dossier des montages du service.
+    #[test]
+    fn point_de_montage_du_service_seulement_1606() {
+        let base = admin::path("media");
+        assert!(own_mountpoint(&base.join("testeur").join("CLE USB")));
+        assert!(!own_mountpoint(&base.join("testeur")));
+        assert!(!own_mountpoint(&base.join("testeur/../../etc")));
+        assert!(!own_mountpoint(&base.join("testeur/a/b")));
+        assert!(!own_mountpoint(Path::new("/home/autre")));
+        assert!(!own_mountpoint(Path::new("/boot/efi")));
     }
 
     #[test]
