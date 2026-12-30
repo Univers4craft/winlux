@@ -974,6 +974,14 @@ mod partie7_690 {
             "{out}"
         );
         assert_eq!(outil("where", "/q pas-un-programme-690", "").0, 1);
+        // #1592 : les outils intégrés sont trouvés dans C:\Windows\System32.
+        let (code, out) = outil("where", "cmd", "");
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.lines()
+                .any(|l| l.eq_ignore_ascii_case("C:\\Windows\\System32\\cmd.exe")),
+            "{out}"
+        );
         // find et sort de Linux ne passent pas avant ceux de Winlux.
         assert!(matches!(resolve("find"), Some(Launch::Builtin("find.exe"))));
         assert!(matches!(

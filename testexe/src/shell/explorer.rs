@@ -2427,8 +2427,10 @@ fn details_button(g: &Geo) -> Rect {
     rect(g.command.right - 10 - w, g.command.top + 7, g.command.right - 10, g.command.top + 39)
 }
 
+/// « Volet Détails », pas « Détails » : le bouton d'affichage porte déjà le
+/// nom de la vue courante, souvent « Détails » lui aussi (#770).
 fn details_label() -> &'static [u8] {
-    tr4(&[b"D\xE9tails", b"Details", b"Detalles", b"Details"])
+    tr4(&[b"Volet D\xE9tails", b"Details pane", b"Panel de detalles", b"Detailbereich"])
 }
 
 fn extract_label() -> &'static [u8] {
