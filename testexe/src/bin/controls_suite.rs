@@ -24,6 +24,7 @@ extern "C" {
     fn IsDlgButtonChecked(dlg: Handle, id: i32) -> u32;
     fn EnableWindow(hwnd: Handle, enable: i32) -> i32;
     fn IsWindowEnabled(hwnd: Handle) -> i32;
+    fn ClientToScreen(hwnd: Handle, pt: *mut Point) -> i32;
 }
 
 #[link(name = "kernel32", kind = "raw-dylib")]
@@ -390,11 +391,16 @@ pub extern "C" fn mainCRTStartup() -> ! {
         check!(CLICKS_OPEN == 1, "BN_CLICKED au parent");
         let _ = (LIST_CHANGES, COMBO_CHANGES);
 
-        // Position écran d'un enfant = parent + position relative.
+        // Position écran d'un enfant = origine de la zone cliente du parent
+        // + position relative. Dans une session réelle, le gestionnaire de
+        // fenêtres décore et place la fenêtre principale : son origine n'est
+        // pas forcément celle demandée à la création (#93).
         let mut r: Rect = core::mem::zeroed();
         GetWindowRect(host, &mut r);
+        let mut origin = Point::default();
+        ClientToScreen(main, &mut origin);
         check!(
-            r.left == 80 + 24 && r.top == 60 + 50,
+            r.left == origin.x + 24 && r.top == origin.y + 50,
             "GetWindowRect d'un enfant"
         );
 
@@ -412,7 +418,12 @@ pub extern "C" fn mainCRTStartup() -> ! {
         }
         // MessageBox : vraie boîte modale sous X11 (fermée par Entrée), choix
         // par défaut sans affichage. Les deux donnent OK.
-        SetTimer(main, 2, if ms > 0 { 1500 } else { 20 }, press_enter as *const () as usize);
+        SetTimer(
+            main,
+            2,
+            if ms > 0 { 1500 } else { 20 },
+            press_enter as *const () as usize,
+        );
         let text = wide(b"Voulez-vous enregistrer la session \"serveur-maison\" ?\0");
         let caption = wide(b"Connexion\0");
         let answer = MessageBoxW(main, text.as_ptr(), caption.as_ptr(), 0x21); // MB_OKCANCEL | MB_ICONQUESTION
