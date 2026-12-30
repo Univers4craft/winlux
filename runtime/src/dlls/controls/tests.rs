@@ -432,9 +432,13 @@ fn liste_deroulante_garde_la_hauteur_du_champ() {
     // Champ plus haut : la fenêtre fermée suit.
     sendw(cb, 0x153, usize::MAX, 30);
     assert_eq!(gui::window_rect(cb).unwrap().height(), 36);
-    // La liste ouverte reprend la hauteur demandée.
+    // La liste ouverte, dans sa propre fenêtre, prend le reste de la
+    // hauteur demandée ; le champ ne bouge pas (#937).
     sendw(cb, 0x14F, 1, 0);
-    assert_eq!(gui::window_rect(cb).unwrap().height(), 170);
+    assert_eq!(gui::window_rect(cb).unwrap().height(), 36);
+    let mut dropped = Rect::default();
+    sendw(cb, 0x152, 0, &mut dropped as *mut Rect as isize);
+    assert_eq!(dropped.height(), 170 - 36);
     sendw(cb, 0x14F, 0, 0);
     assert_eq!(gui::window_rect(cb).unwrap().height(), 36);
     gui::destroy_window(p);
