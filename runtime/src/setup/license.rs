@@ -77,7 +77,7 @@ fn wizard_program() -> std::ffi::OsString {
 }
 
 /// Lancement direct d'un installateur NSIS ou Inno Setup, sans option ni
-/// parent (#1127) : comme sous Windows, l'assistant entier s'ouvre (accueil,
+/// parent (#1127) : l'assistant entier s'ouvre (accueil,
 /// contrat s'il y en a un, progression, fin), et non la seule page du
 /// contrat suivie d'une copie sans rien à l'écran (20 minutes pour
 /// SuperTuxKart). Rend son code de sortie ; `None` sans affichage, ou si
