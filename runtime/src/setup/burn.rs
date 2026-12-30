@@ -765,6 +765,25 @@ pub fn run(
     // Paquets réellement installés : un bundle qui n'en installe aucun n'a
     // pas réussi, même si rien n'a échoué (#1555).
     let mut installed = 0;
+    // Paquets laissés de côté parce qu'une version plus récente est déjà
+    // en place (#1114).
+    let mut newer = 0;
+    if !uninstall && !repair {
+        if let Some((other, version)) = newer_related_bundle(&bundle.manifest) {
+            log.log(&format!(
+                "{other} {version} est déjà installé, plus récent que {name} {} : rien n'est remplacé.",
+                bundle.manifest.version
+            ));
+            let _ = std::fs::remove_dir_all(&work);
+            if quiet && std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                eprintln!(
+                    "{}",
+                    quiet_summary(&name, uninstall, ERROR_PRODUCT_VERSION, log_file)
+                );
+            }
+            return ERROR_PRODUCT_VERSION;
+        }
+    }
     let chain: Vec<&Package> = if uninstall {
         bundle.manifest.chain.iter().rev().collect()
     } else {
@@ -820,6 +839,8 @@ pub fn run(
                     let r = crate::msi::install::install(&msi, &opts, &mut log);
                     if r == 0 || r == 3010 {
                         installed += 1;
+                    } else if r == ERROR_PRODUCT_VERSION {
+                        newer += 1;
                     } else {
                         status = r;
                     }
@@ -871,6 +892,12 @@ pub fn run(
     if uninstall {
         unregister(&bundle.manifest);
     }
+    if status == 0 && !uninstall && installed == 0 && newer > 0 {
+        log.log(&format!(
+            "{name} : une version plus récente est déjà installée, rien n'a changé."
+        ));
+        status = ERROR_PRODUCT_VERSION;
+    }
     if status == 0 && !uninstall && installed == 0 {
         log.log(&format!(
             "{name} : aucun paquet installé, installation en échec."
@@ -880,6 +907,7 @@ pub fn run(
     if status == 0 {
         if !uninstall {
             register(&bundle.manifest, path, &name);
+            remove_older_related(&bundle.manifest);
         }
         log.log(&format!("{name} : terminé."));
     }
@@ -997,6 +1025,105 @@ fn register(m: &Manifest, path: &Path, name: &str) {
         edits.push(sz("Publisher", &m.publisher));
     }
     crate::dlls::advapi32::apply_registry_edits(&edits);
+}
+
+/// « Another version of this product is already installed ».
+const ERROR_PRODUCT_VERSION: i32 = 1638;
+
+/// Version de bundle, complétée à quatre champs (`14.40.1` = `14.40.1.0`).
+fn bundle_version(s: &str) -> Option<[u64; 4]> {
+    let v = parse_version(s.trim())?;
+    if v.is_empty() || v.len() > 4 {
+        return None;
+    }
+    let mut out = [0; 4];
+    out[..v.len()].copy_from_slice(&v);
+    Some(out)
+}
+
+/// Clés Uninstall où un bundle peut être inscrit.
+const UNINSTALL_ROOTS: [&str; 3] = [
+    "hklm\\software\\wow6432node\\microsoft\\windows\\currentversion\\uninstall",
+    "hklm\\software\\microsoft\\windows\\currentversion\\uninstall",
+    "hkcu\\software\\microsoft\\windows\\currentversion\\uninstall",
+];
+
+/// Bundles installés de la même famille que `m` (un `BundleUpgradeCode`
+/// commun), autres que lui : (clé, nom, version).
+fn related_bundles(m: &Manifest) -> Vec<(String, String, String)> {
+    if m.upgrade_codes.is_empty() {
+        return Vec::new();
+    }
+    let text = |b: &[u8]| {
+        String::from_utf16_lossy(
+            &b.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let mut out = Vec::new();
+    for root in UNINSTALL_ROOTS {
+        let subkeys = crate::registry::read(|d| Ok(d.subkeys(root))).unwrap_or_default();
+        for sub in subkeys {
+            let name = sub.rsplit('\\').next().unwrap_or(&sub).to_string();
+            if name.eq_ignore_ascii_case(m.bundle_id.trim()) {
+                continue;
+            }
+            let key = format!("{root}\\{name}");
+            let read = |n: &str| crate::dlls::advapi32::read_registry_value_internal(&key, n);
+            let Some(codes) = read("BundleUpgradeCode") else {
+                continue;
+            };
+            let codes = text(&codes);
+            let same = codes.split('\0').any(|c| {
+                m.upgrade_codes
+                    .iter()
+                    .any(|u| !c.is_empty() && u.trim().eq_ignore_ascii_case(c.trim()))
+            });
+            if !same {
+                continue;
+            }
+            let field = |n: &str| {
+                read(n)
+                    .map(|b| text(&b).trim_end_matches('\0').to_string())
+                    .unwrap_or_default()
+            };
+            out.push((key.clone(), field("DisplayName"), field("BundleVersion")));
+        }
+    }
+    out
+}
+
+/// Bundle de la même famille déjà installé et plus récent : nom, version
+/// (#1114). Le moteur Burn ne rétrograde pas : il rend 1638 sans toucher
+/// aux paquets.
+fn newer_related_bundle(m: &Manifest) -> Option<(String, String)> {
+    let ours = bundle_version(&m.version)?;
+    related_bundles(m)
+        .into_iter()
+        .find_map(|(_, name, version)| {
+            bundle_version(&version)
+                .filter(|v| *v > ours)
+                .map(|_| (name, version))
+        })
+}
+
+/// Une fois installé, le bundle remplace les versions plus anciennes de sa
+/// famille : leur entrée disparaît de « Programmes installés » (#1114).
+fn remove_older_related(m: &Manifest) {
+    let Some(ours) = bundle_version(&m.version) else {
+        return;
+    };
+    let edits: Vec<_> = related_bundles(m)
+        .into_iter()
+        .filter(|(_, _, v)| bundle_version(v).is_some_and(|v| v < ours))
+        .map(|(key, _, _)| crate::dlls::advapi32::RegEdit::DeleteTree(key))
+        .collect();
+    if !edits.is_empty() {
+        crate::dlls::advapi32::apply_registry_edits(&edits);
+    }
 }
 
 /// Retire l'entrée Uninstall et la copie en cache du bundle (#1115).
@@ -1723,6 +1850,15 @@ pub mod tests {
         );
         let cached = text("BundleCachePath")
             .map(|p| crate::paths::to_linux(p.trim_end_matches('\0')).is_file());
+        // #1114 : un bundle plus ancien de la même famille ne remplace rien
+        // et rend 1638.
+        let older = REDIST_MANIFEST
+            .replace("{B1150000-", "{B1140000-")
+            .replace("Version=\"14.40.1\"", "Version=\"14.30.0\"");
+        let old_exe = root.join("vc_redist_ancien.x64.exe");
+        std::fs::write(&old_exe, build_bundle_with(&older, &[("a0", msi)])).unwrap();
+        let older_code = launch(&old_exe, &["/install".into(), "/quiet".into()]);
+        let after_older = std::fs::read(&dll).unwrap();
         assert_eq!(launch(&exe, &["/repair".into(), "/quiet".into()]), Some(0));
         let after_repair = std::fs::read(&dll).unwrap();
         assert_eq!(
@@ -1760,6 +1896,8 @@ pub mod tests {
         );
         assert_eq!(cached, Some(true), "copie dans le cache des paquets");
         assert!(entry_gone, "/uninstall retire l'entrée du bundle");
+        assert_eq!(older_code, Some(1638), "bundle plus ancien : 1638");
+        assert_eq!(after_older, b"abime", "bundle plus ancien : rien remplacé");
     }
 
     const REDIST_MANIFEST_LICENCE: &str = r#"<BurnManifest>
@@ -1934,6 +2072,9 @@ pub mod tests {
         assert!(bundle_cache(&m)
             .unwrap()
             .starts_with("C:\\ProgramData\\Package Cache\\{B115"));
+        assert_eq!(bundle_version("14.40.1"), bundle_version("14.40.1.0"));
+        assert!(bundle_version("14.52.37025.0") > bundle_version("14.9"));
+        assert!(bundle_version("1.2.3.4.5").is_none());
         for bad in [
             "..\\x",
             "..",
