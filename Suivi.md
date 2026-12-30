@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Installer, Network page: on a PC without a Wi-Fi card (nothing in /sys/class/ieee80211, no wireless interface) the network list, the Wi-Fi password and Connect are hidden; one sentence says there is no Wi-Fi and the button only refreshes the wired status (#1319).
 - [x] test-campaign.py: when the parental-control check fails, its message carries the end of test-parental.py's output, to find the cause of the intermittent failure (#1589, diagnosis only).
 - [x] Setup (NSIS, Inno, 7-Zip, Squirrel): the installer file is mapped read-only instead of read whole into memory; a 723 MB NSIS installer no longer takes 723 MB of anonymous memory (#1126).
 - [x] Idle tests (#3170): the winlux-kuser thread, which keeps the KUSER_SHARED_DATA clocks current 64 times a second like the default Windows clock, is counted on its own (at most 70 a second) instead of in the idle budget; cost accepted (#918).
