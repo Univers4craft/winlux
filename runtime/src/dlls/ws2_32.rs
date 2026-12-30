@@ -3948,7 +3948,9 @@ mod tests {
         WSA_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn init() -> std::sync::MutexGuard<'static, ()> {
+    /// Aussi pris par les tests de `msg` : WSACleanup ferme toutes les
+    /// sockets enregistrées, y compris celles d'un test voisin (#950).
+    pub(super) fn init() -> std::sync::MutexGuard<'static, ()> {
         let guard = serialise();
         unsafe {
             let mut d = [0u8; 408];
@@ -3956,7 +3958,7 @@ mod tests {
         }
         guard
     }
-    fn cleanup() {
+    pub(super) fn cleanup() {
         wsa_cleanup();
     }
 
