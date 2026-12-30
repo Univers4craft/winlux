@@ -282,6 +282,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Native session systemctl: options before the command (`--root=/`, `--system`, `--quiet`…) and after it (`--no-reload`, `--now`) are accepted, so deb-systemd-helper no longer prints errors during apt installs; another `--root` is refused (#1634, found in the 30/12 VM pass).
 - [x] Programme sans icône : winlux-applications publie l'icône générique de programme (Forgejo #92, calc/dlg32/controls_suite montraient le dossier) ; test test-window-icon-generic.py.
 - [x] Drive registry: root waits at most 3 s for `mounts.lock`, the lock is opened read-only and every file of the shared folder without following symlinks, and the temporary file is always new; an account can no longer stall the volumes service or point root at a system file (#1534).
 - [x] Settings › Updates: "1 update available" / "18 updates available" instead of "mise(s) à jour disponible(s)"; the raw apt list moves under a collapsed "Show packages" expander, one "name (old → new)" line per package (#1324).
