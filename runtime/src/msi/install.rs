@@ -1028,8 +1028,11 @@ pub(super) fn install_db(
     // InstallFiles (4000) sous Windows : ScreenToGif 2.43.2 retire
     // « ScreenToGif.exe » à l'installation (mode 3) pour effacer une
     // ancienne copie, puis pose la nouvelle. Après la copie, Winlux effaçait
-    // le programme qu'il venait d'installer (#154).
-    super::extra::remove_files(db, &ctx, &comps, &mut manifest);
+    // le programme qu'il venait d'installer (#154). Pas pour une image
+    // administrative (/a) : elle ne touche qu'à son dossier cible.
+    if !opts.admin {
+        super::extra::remove_files(db, &ctx, &comps, &mut manifest);
+    }
     let mut media: Vec<(i32, String)> = db
         .rows("Media")
         .map(|r| (r.int("LastSequence").unwrap_or(0), r.str("Cabinet")))

@@ -367,6 +367,32 @@ fn removefile_avant_la_pose_des_fichiers_154() {
         b"MZ-winlux-test",
         "le programme posé par le paquet reste, l'ancienne copie est remplacée"
     );
+    // Image administrative (/a) : aucune suppression RemoveFile, même hors
+    // du dossier cible (comme avant #154).
+    std::fs::write(dir.join("garde.log"), "journal").unwrap();
+    db.tables.get_mut("RemoveFile").unwrap().rows.push(vec![
+        db::Value::Str("rm154b".into()),
+        db::Value::Str("Principal".into()),
+        db::Value::Str("*.log".into()),
+        db::Value::Str("WINLUX_DEHORS".into()),
+        db::Value::Int(3),
+    ]);
+    let admin = install::Options {
+        quiet: true,
+        admin: true,
+        props: vec![
+            (
+                "TARGETDIR".into(),
+                format!("{}\\image", crate::paths::to_windows(&env.root)),
+            ),
+            ("WINLUX_DEHORS".into(), crate::paths::to_windows(&dir)),
+        ],
+    };
+    let _ = install::install_db(&db, &msi, &admin, &mut log);
+    assert!(
+        dir.join("garde.log").exists(),
+        "image administrative : RemoveFile (*.log, mode 3) n'efface rien"
+    );
 }
 
 /// `testdata/tables.msi` : `tables.wxs` construit par wixl, puis les tables
