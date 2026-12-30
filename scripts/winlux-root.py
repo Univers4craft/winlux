@@ -21,6 +21,7 @@ tourne en root et n'exécute que des actions connues :
   winlux-root check COMPTE                mot de passe lu sur l'entrée standard
   winlux-root elevate COMPTE              idem, et ouvre 5 minutes d'élévation
   winlux-root policy ACTION               user | admin | refusé (diagnostic)
+  winlux-root phone add|remove DOSSIER [NOM]  lettre de lecteur d'un téléphone (MTP)
 
 Options de connexion (#659) : op « signin » (code PIN, empreinte, par
 winlux-signin) et op « switch » avec « pin » ou « finger » au lieu du mot de
@@ -69,6 +70,9 @@ SOCKET = os.environ.get("WINLUX_ROOT_SOCKET", ROOT + "/run/winlux-root.sock")
 USERS_CONF = ROOT + "/etc/winlux/users.conf"
 CONFIG = ROOT + "/etc/winlux"
 CONTROL = os.environ.get("WINLUX_ROOT_CONTROL", "/usr/bin/winlux-control")
+# Runtime : lettres de lecteur des téléphones (op « phone », #1309).
+RUNTIME = os.environ.get("WINLUX_ROOT_RUNTIME", "/usr/bin/winlux")
+PHONE_LABEL = re.compile(r"[^\x00-\x1f\x7f]{0,64}")
 SHARE = "/usr/bin/winlux-share"
 SIGNIN = os.environ.get("WINLUX_ROOT_SIGNIN", "/usr/bin/winlux-signin")
 PARENTAL = os.environ.get("WINLUX_ROOT_PARENTAL", "/usr/bin/winlux-parental")
@@ -1009,8 +1013,62 @@ def effective_level(op, args, uid, name):
     return level
 
 
+def phone_point(uid, path):
+    """Dossier FUSE de GVFS d'un téléphone ou appareil photo de l'appelant
+    (#1309), sinon None : `/run/user/<uid>/gvfs/mtp:host=…` ou `gphoto2:…`,
+    un seul niveau, sans « .. » ni lien. Le compte n'enregistre ainsi qu'un
+    appareil qu'il a lui-même ouvert, jamais un dossier du système."""
+    if not isinstance(path, str):
+        return None
+    base = f"/run/user/{uid}/gvfs/"
+    tail = path[len(base):] if path.startswith(base) else ""
+    if not re.fullmatch(r"(mtp|gphoto2):host=[^/\x00-\x1f]{1,200}", tail) or ".." in tail:
+        return None
+    return path
+
+
+def gvfs_mounted(uid, mountinfo="/proc/self/mountinfo"):
+    """Vrai si /run/user/<uid>/gvfs est le montage FUSE de GVFS de ce compte
+    (gvfsd-fuse, user_id=<uid>) : sans lui, aucun appareil n'y est ouvert."""
+    point = f"/run/user/{uid}/gvfs"
+    try:
+        with open(mountinfo, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                left, _, right = line.partition(" - ")
+                fields, tail = left.split(), right.split()
+                if len(fields) > 4 and fields[4] == point and tail[:1] == ["fuse.gvfsd-fuse"] \
+                        and f"user_id={uid}" in (tail[2] if len(tail) > 2 else "").split(","):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def phone_request(uid, request):
+    """Op « phone » : `add` (dossier, nom) donne une lettre de lecteur au
+    téléphone, `remove` la rend. Permis à tout compte du bureau, pour ses
+    propres appareils, comme une clé USB."""
+    action, path = request.get("action"), phone_point(uid, request.get("path"))
+    label = request.get("label", "")
+    if action not in ("add", "remove") or path is None or \
+            not isinstance(label, str) or not PHONE_LABEL.fullmatch(label):
+        return {"error": "Demande refusée"}
+    if action == "add" and not gvfs_mounted(uid, ROOT + "/proc/self/mountinfo" if ROOT else "/proc/self/mountinfo"):
+        return {"error": "Aucun appareil ouvert par la session"}
+    args = [RUNTIME, "--volumes", "phone-" + action, path] + ([label] if action == "add" else [])
+    try:
+        done = subprocess.run(args, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError) as error:
+        return {"error": str(error)}
+    if done.returncode:
+        return {"error": (done.stderr or "").strip()[-300:] or f"code {done.returncode}"}
+    return {"status": 0, "letters": done.stdout.strip()}
+
+
 def handle(connection, uid, name, request, fds, admitted_here=False):
     op = request.get("op")
+    if op == "phone":
+        return phone_request(uid, request)
     if op in ("check", "elevate", "admin-check"):
         return check_request(uid, name, request)
     if op == "switch":
@@ -1140,6 +1198,18 @@ def serve():
                                 reply(connection, signin_child(connection, uid, name, request))
                             else:
                                 reply(connection, switch_request(uid, name, request, connection))
+                        finally:
+                            os._exit(0)
+                    continue
+                if request.get("op") == "phone":
+                    # Lancement du runtime : à part, le relais ne s'arrête
+                    # jamais sur une demande (#1309).
+                    close_all(fds)
+                    if os.fork() == 0:
+                        try:
+                            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+                            server.close()
+                            reply(connection, phone_request(uid, request))
                         finally:
                             os._exit(0)
                     continue
@@ -1331,6 +1401,17 @@ def main(argv):
                 return 1
             return int(answer.get("status", 1))
         return 1
+    if command == "phone" and rest[:1] in (["add"], ["remove"]) and len(rest) in (2, 3):
+        answer = request({"op": "phone", "action": rest[0], "path": rest[1],
+                          "label": rest[2] if len(rest) == 3 else ""})
+        if answer is None:
+            print("winlux-root : le service système ne répond pas", file=sys.stderr)
+            return 125
+        if "error" in answer:
+            print(answer["error"], file=sys.stderr)
+            return 1
+        print(answer.get("letters", ""))
+        return 0
     if command in ("check", "elevate") and len(rest) == 1:
         password = sys.stdin.readline().rstrip("\n")
         return 0 if verify(command, rest[0], password) else 1
