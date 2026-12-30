@@ -1003,16 +1003,21 @@ pub extern "win64" fn closesocket(s: usize) -> i32 {
     overlapped::close(s);
     // Sondages AFD de mio qui la surveillent : AFD_POLL_LOCAL_CLOSE (#1766).
     crate::dlls::afd::socket_closed(s);
+    // Le numéro est oublié AVANT de rendre le descripteur : dès close(), un
+    // autre thread peut recevoir ce même numéro de socket() et l'enregistrer ;
+    // l'oublier après effaçait alors la socket neuve, qui rendait
+    // WSAENOTSOCK à son premier envoi (#950). Linux libère le descripteur
+    // même quand close() échoue : il n'y a rien à restaurer.
+    lock(sockets()).remove(&s);
+    crate::dlls::kernel32::forget_completion_port(s);
+    // Un fd réutilisé ne doit pas hériter du masque WSAEventSelect.
+    lock(event_assoc()).remove(&s);
+    lock(async_sel()).remove(&s);
     let r = unsafe { libc::close(s as i32) };
     if r < 0 {
         set_error(last_error());
         SOCKET_ERROR
     } else {
-        lock(sockets()).remove(&s);
-        crate::dlls::kernel32::forget_completion_port(s);
-        // Un fd réutilisé ne doit pas hériter du masque WSAEventSelect.
-        lock(event_assoc()).remove(&s);
-        lock(async_sel()).remove(&s);
         0
     }
 }
@@ -5381,6 +5386,38 @@ mod tests {
             closesocket(srv);
             crate::dlls::kernel32::close_handle(port);
         }
+        cleanup();
+    }
+
+    #[test]
+    fn closesocket_ne_retire_pas_la_socket_neuve_d_un_autre_thread() {
+        // Un numéro rendu par close() peut resservir tout de suite à un
+        // socket() d'un autre thread : closesocket l'oubliait après close,
+        // et effaçait donc la socket neuve de la table.
+        let _wsa = init();
+        let perdues = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|sc| {
+            for _ in 0..4 {
+                sc.spawn(|| {
+                    for _ in 0..3000 {
+                        let s = socket(2, 2, 0);
+                        assert_ne!(s, INVALID_SOCKET);
+                        std::thread::yield_now();
+                        if !valid_socket(s) {
+                            perdues.fetch_add(1, Ordering::Relaxed);
+                            unsafe { libc::close(s as i32) };
+                        } else {
+                            assert_eq!(closesocket(s), 0);
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(
+            perdues.load(Ordering::Relaxed),
+            0,
+            "sockets effacées par un closesocket voisin"
+        );
         cleanup();
     }
 
