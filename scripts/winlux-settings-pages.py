@@ -486,6 +486,12 @@ _TR = {
     "Winlux Aube": ("Winlux Dawn", "Winlux Amanecer", "Winlux Morgenröte"),
     "Classique": ("Classic", "Clásico", "Klassisch"),
     "Choisir une photo…": ("Browse photos…", "Elegir una foto…", "Foto auswählen…"),
+    "Ajustement de l’image": ("Choose a fit for your desktop image", "Ajuste de la imagen", "Bildanpassung"),
+    "Remplir": ("Fill", "Rellenar", "Füllen"),
+    "Ajuster": ("Fit", "Ajustar", "Anpassen"),
+    "Étirer": ("Stretch", "Expandir", "Strecken"),
+    "Mosaïque": ("Tile", "Mosaico", "Kacheln"),
+    "Centrer": ("Centre", "Centrar", "Zentrieren"),
     "Mode de couleur": ("Color mode", "Modo de color", "Farbmodus"),
     "Sombre": ("Dark", "Oscuro", "Dunkel"),
     "Clair": ("Light", "Claro", "Hell"),
@@ -1734,6 +1740,18 @@ def desktop_wallpaper():
     return ""
 
 
+WALLPAPER_FITS = (("fill", "Remplir"), ("fit", "Ajuster"), ("stretch", "Étirer"), ("tile", "Mosaïque"), ("center", "Centrer"))
+
+
+def wallpaper_fit():
+    """Ajustement du fond (#1292) : clé « fit » de wallpaper.json, « fill » sinon."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "winlux/wallpaper.json"
+    try: stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError): stored = {}
+    fit = stored.get("fit") if isinstance(stored, dict) else None
+    return fit if fit in dict(WALLPAPER_FITS) else "fill"
+
+
 def wallpaper_variant(path, height=None):
     """Fond « Aurore » (#596) : définition 1440p ou 4K quand l'écran la vaut
     et qu'elle est installée, sinon le 1080p au nom court."""
@@ -2650,6 +2668,9 @@ class ExtraPages:
         box = self.card()
         self.row(box, _t("Choisir une photo…"), self.browse_button(
             _t("Choisir une photo…"), images, lambda path: fixed_then(["winlux-personalize", "wallpaper", path])))
+        # Ajustement de l'image (#1292), appliqué par le bureau de Winlux.
+        self.combo(box, _t("Ajustement de l’image"), [(key, _t(label)) for key, label in WALLPAPER_FITS], wallpaper_fit(),
+                   lambda value: self.tool(["winlux-personalize", "wallpaper-fit", value], refresh=False))
         modes = [("dark", _t("Sombre")), ("light", _t("Clair"))]
         if tool: modes.append(("auto", _t("Automatique : clair le jour, sombre le soir")))
         mode = "auto" if moods.get("theme_auto") == "on" else prefs.get("theme", "dark")

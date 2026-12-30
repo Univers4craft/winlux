@@ -199,6 +199,29 @@ def sync_system_theme(dark):
     try: subprocess.run([tool,"theme-dark" if dark else "theme-light"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10)
     except (OSError,subprocess.SubprocessError): pass
 
+# Ajustement du fond (#1292), lu par winlux-desktop-shell : « fill » remplit
+# l'écran en coupant ce qui dépasse, « fit » montre toute l'image, « stretch »
+# la déforme à la taille de l'écran, « tile » la répète, « center » la pose
+# à sa taille au milieu.
+WALLPAPER_FITS=("fill","fit","stretch","tile","center")
+
+def read_wallpapers(path):
+    try: stored=json.loads(path.read_text(encoding="utf-8"))
+    except (OSError,ValueError): return {}
+    return stored if isinstance(stored,dict) else {}
+
+def set_wallpaper_fit(value):
+    """Ajustement du fond : seule la clé « fit » de wallpaper.json change."""
+    if value not in WALLPAPER_FITS: raise ValueError(_t("Réglage inconnu"))
+    wallpapers=HOME/".config/winlux/wallpaper.json"
+    stored=read_wallpapers(wallpapers)
+    stored["fit"]=value
+    wallpapers.parent.mkdir(parents=True,exist_ok=True)
+    temporary=wallpapers.with_suffix(".tmp")
+    temporary.write_text(json.dumps(stored,ensure_ascii=False))
+    temporary.replace(wallpapers)
+    print(_t("Préférence appliquée."))
+
 def apply(kind,value):
     try: state=json.loads(PREF.read_text())
     except (OSError,ValueError): state={"theme":"dark","accent":"#6a3df0"}
@@ -242,7 +265,11 @@ def apply(kind,value):
         wallpapers=HOME/".config/winlux/wallpaper.json"
         wallpapers.parent.mkdir(parents=True,exist_ok=True)
         temporary=wallpapers.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"default":str(Path(value).resolve()),"outputs":{}},ensure_ascii=False))
+        stored={"default":str(Path(value).resolve()),"outputs":{}}
+        # L'ajustement choisi (#1292) reste en place quand l'image change.
+        fit=read_wallpapers(wallpapers).get("fit")
+        if fit in WALLPAPER_FITS: stored["fit"]=fit
+        temporary.write_text(json.dumps(stored,ensure_ascii=False))
         temporary.replace(wallpapers)
         # Fond Aurore animé (#3079) : repris en revenant à Aurore, arrêté
         # sur un autre fond ; rien n'est lancé s'il est désactivé.
@@ -420,6 +447,7 @@ if __name__=="__main__":
             for kind, value in (("taskbar-autohide", "off"), ("taskbar-labels", "off"), ("taskbar-position", "bottom"), ("taskbar-style", "classic"), ("search", "box"), ("theme", "dark"), ("accent", "#6a3df0"), ("panel-size", "40"),
                                 ("start-icon", "default"), ("wallpaper", "/usr/share/winlux/wallpapers/winlux-prisme-aurore.png")):
                 apply(kind, value)
+        elif sys.argv[1] == "wallpaper-fit": set_wallpaper_fit(sys.argv[2])
         else: apply(sys.argv[1],sys.argv[2])
     except (OSError,ValueError,subprocess.SubprocessError) as error:
         print(str(error),file=sys.stderr);raise SystemExit(1)
