@@ -2653,6 +2653,7 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         4 => 4,                               // SM_CYBORDER
         7 => 32,                              // SM_CYHSCROLL
         8 => 16,                              // SM_CYVSCROLL
+        5 | 6 => 1,                           // SM_CXBORDER / SM_CYBORDER (#1076)
         19 => 1,                              // SM_MOUSEPRESENT
         23 => i32::from(crate::dlls::mouse::current().swap_buttons), // SM_SWAPBUTTON
         36 | 37 => 4,                         // SM_CXDOUBLECLK / SM_CYDOUBLECLK
@@ -6580,6 +6581,14 @@ mod tests {
         assert_eq!(get_system_metrics(15), crate::dlls::menus::BAR_HEIGHT);
         assert_eq!((get_system_metrics(54), get_system_metrics(55)), (19, 19));
         assert_eq!(get_system_metrics(72), 15);
+    }
+
+    /// #1076 : SM_CXBORDER et SM_CYBORDER valent un pixel. La VCL (WinSCP)
+    /// donne à un TEdit tmHeight + 8 × SM_CYBORDER : à 0, les champs de
+    /// saisie n'avaient que la hauteur du texte.
+    #[test]
+    fn trait_de_bordure_d_un_pixel_1076() {
+        assert_eq!((get_system_metrics(5), get_system_metrics(6)), (1, 1));
     }
 
     /// #1574 : délai et zone de survol (minuteur des barres d'outils WinForms).
