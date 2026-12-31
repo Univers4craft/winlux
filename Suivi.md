@@ -287,6 +287,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] shlwapi.dll exports SHStrDupA and SHStrDupW (same code as the shcore API set): Godot 4.8 stopped on SHStrDupW right after #434 was fixed (#1659).
 - [x] Forgejo CI: the jobs that compile winlux (ci.yml Hygiène and the jobs after it, installation.yml Linux, sanitizers.yml ASan and Miri) no longer run on the Forgejo, whose 302 runner ran them outside the one-compilation limiter; two at once froze the 302 for 3 h 30 on 30/12. GitHub still runs them for every batch, and the 302 keeps only the tests-302 suite (#1652).
 - [x] controls_suite: the child-position check compares GetWindowRect with the parent's client origin from ClientToScreen, not with the creation position, which the window manager may change in a real session (#93).
+- [x] Windows.UI.Composition: the compositor serves ICompositor5 (comment, global playback rate, RequestCommitAsync completed at once; shapes and bounce animations logged as not done yet). ImageGlass 10 stopped on the refused QueryInterface (#533).
 - [x] Native session systemctl: options before the command (`--root=/`, `--system`, `--quiet`…) and after it (`--no-reload`, `--now`) are accepted, so deb-systemd-helper no longer prints errors during apt installs; another `--root` is refused (#1634, found in the 30/12 VM pass).
 - [x] Programme sans icône : winlux-applications publie l'icône générique de programme (Forgejo #92, calc/dlg32/controls_suite montraient le dossier) ; test test-window-icon-generic.py.
 - [x] LsaOpenPolicy ouvre la stratégie locale en lecture, LsaQueryInformationPolicy sert les domaines principal, DNS (WORKGROUP) et des comptes (nom et SID de la machine) (Forgejo #335, msys2/Git for Windows : « lsa_open_policy(NULL) failed ») ; test strategie_locale_en_lecture_335.
@@ -325,6 +326,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Release on the 302: check for 30 GiB free before building the ISO, with a clear message, instead of mksquashfs failing on a full disk an hour in (#958).
 - [x] Mise en forme rustfmt de la PR 1598 (Forgejo #1614).
 - [x] NSIS: an installer whose compressed header length has 0x31 as its low byte is no longer read as a solid bzip2 stream; the separate-blocks reading wins as soon as it yields the whole header (Forgejo #1669, intermittent test-sysdir-32bits.sh).
+- [x] Test memoire_d_un_autre_processus (psapi): waits for the `sleep` child to be asleep before walking its memory with VirtualQueryEx, and prints its state and maps if nothing is committed (Forgejo #1674, intermittent; cause not yet proven).
 - [x] Squirrel installers: the app is taken from the package's `lib/<framework>/` folder, not only `lib/net45/` (Flow Launcher 2.1.4 ships `lib/net9.0/`) (#155).
 - [x] msiexec: RemoveFile runs before the files are laid down, as RemoveFiles before InstallFiles on Windows; ScreenToGif 2.43.2 no longer loses ScreenToGif.exe and gifski.dll right after installing them (#154).
 - [x] msiexec: a Shortcut table name that already ends in `.lnk` no longer becomes `X.lnk.lnk` (ScreenToGif 2.43.2) (#1582).
