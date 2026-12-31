@@ -14,7 +14,7 @@ use super::lzma::{BcjReader, LzmaReader};
 use super::{le_u32, Folders, Info, Installer, Kind, Options};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Position de l'en-tête NSIS (`firstheader`), alignée sur 512 octets.
@@ -120,10 +120,69 @@ enum Data<'a> {
     Blocks { raw: &'a [u8], method: Method },
 }
 
+/// Où vont les données d'un fichier : erreurs d'écriture gardées à part,
+/// pour les distinguer d'un installateur illisible (#1635).
+struct Sink<'w> {
+    out: &'w mut dyn Write,
+    failed: Option<io::Error>,
+    written: u64,
+}
+
+impl Write for Sink<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self.out.write(buf) {
+            Ok(n) => {
+                self.written += n as u64;
+                Ok(n)
+            }
+            Err(e) => {
+                let kind = e.kind();
+                self.failed = Some(e);
+                Err(io::Error::new(kind, "écriture"))
+            }
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
+    }
+}
+
+/// Résultat d'une copie de fichier : erreur de lecture (données) ou
+/// d'écriture (destination).
+#[derive(Debug)]
+enum CopyError {
+    Data(io::Error),
+    Write(io::Error),
+}
+
 impl<'a> Data<'a> {
-    /// Contenu du bloc de données situé à `offset`.
+    /// Contenu du bloc de données situé à `offset`, en mémoire.
     fn read(&mut self, offset: u32) -> io::Result<Vec<u8>> {
-        let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
+        let mut out = Vec::new();
+        match self.copy_to(offset, &mut out) {
+            Ok(_) => Ok(out),
+            Err(CopyError::Data(e)) | Err(CopyError::Write(e)) => Err(e),
+        }
+    }
+
+    /// Copie le bloc de données situé à `offset` vers `out`, par morceaux :
+    /// un fichier de plusieurs Go n'est jamais gardé entier en mémoire
+    /// (#1635). Seuls les petits fichiers du cache d'un flux solide le sont.
+    fn copy_to(&mut self, offset: u32, out: &mut dyn Write) -> Result<u64, CopyError> {
+        let bad =
+            |m: &str| CopyError::Data(io::Error::new(io::ErrorKind::InvalidData, m.to_string()));
+        let mut sink = Sink {
+            out,
+            failed: None,
+            written: 0,
+        };
+        // Erreur de la copie : celle de l'écriture si c'est elle qui a échoué.
+        fn split(e: io::Error, sink: &mut Sink) -> CopyError {
+            match sink.failed.take() {
+                Some(w) => CopyError::Write(w),
+                None => CopyError::Data(e),
+            }
+        }
         match self {
             Data::Blocks { raw, method } => {
                 let off = offset as usize;
@@ -133,17 +192,21 @@ impl<'a> Data<'a> {
                     .get(off + 4..off + 4 + size)
                     .ok_or_else(|| bad("bloc tronqué"))?;
                 if len & 0x8000_0000 == 0 {
-                    return Ok(body.to_vec());
+                    sink.write_all(body).map_err(|e| split(e, &mut sink))?;
+                    return Ok(sink.written);
                 }
-                let mut out = Vec::new();
-                let mut r = decoder(*method, body)?;
-                match r.read_to_end(&mut out) {
-                    Ok(_) => Ok(out),
+                let mut r = decoder(*method, body).map_err(CopyError::Data)?;
+                match io::copy(&mut r, &mut sink) {
+                    Ok(n) => Ok(n),
                     // LZMA sans marqueur de fin : la fin du bloc suffit.
-                    Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && !out.is_empty() => {
-                        Ok(out)
+                    Err(e)
+                        if e.kind() == io::ErrorKind::UnexpectedEof
+                            && sink.failed.is_none()
+                            && sink.written > 0 =>
+                    {
+                        Ok(sink.written)
                     }
-                    Err(e) => Err(e),
+                    Err(e) => Err(split(e, &mut sink)),
                 }
             }
             Data::Solid {
@@ -165,49 +228,84 @@ impl<'a> Data<'a> {
                     *n = n.saturating_sub(1);
                     Some(*n)
                 };
-                if left == Some(0) {
-                    if let Some(hit) = cache.remove(&offset) {
-                        *cached -= hit.len();
-                        return Ok(hit);
+                let hit = if left == Some(0) {
+                    let h = cache.remove(&offset);
+                    if let Some(h) = &h {
+                        *cached -= h.len();
                     }
-                } else if let Some(hit) = cache.get(&offset) {
-                    return Ok(hit.clone());
+                    h
+                } else {
+                    cache.get(&offset).cloned()
+                };
+                if let Some(hit) = hit {
+                    sink.write_all(&hit).map_err(|e| split(e, &mut sink))?;
+                    return Ok(sink.written);
                 }
                 let target = *base + offset as u64;
                 if reader.is_none() || *pos > target {
                     if reader.is_some() {
                         *restarts += 1;
                     }
-                    *reader = Some(decoder(*method, raw)?);
+                    *reader = Some(decoder(*method, raw).map_err(CopyError::Data)?);
                     *pos = 0;
                 }
                 let r = reader.as_mut().ok_or_else(|| bad("flux"))?;
                 let mut buf = vec![0u8; 65536];
                 while *pos < target {
                     let n = ((target - *pos) as usize).min(buf.len());
-                    r.read_exact(&mut buf[..n])?;
+                    r.read_exact(&mut buf[..n]).map_err(CopyError::Data)?;
                     *pos += n as u64;
                 }
                 let mut len = [0u8; 4];
-                r.read_exact(&mut len)?;
+                r.read_exact(&mut len).map_err(CopyError::Data)?;
                 let size = u32::from_le_bytes(len) as usize & 0x7FFF_FFFF;
-                // La taille vient du flux : on lit au plus `size` octets sans
-                // allouer d'avance (un fichier ne peut dépasser le flux).
-                let mut out = Vec::with_capacity(size.min(16 << 20));
-                r.by_ref().take(size as u64).read_to_end(&mut out)?;
-                if out.len() != size {
-                    return Err(bad("fichier tronqué"));
-                }
-                *pos += 4 + size as u64;
                 let keep = match left {
                     None => size <= SOLID_CACHE_FILE,
                     Some(n) => n > 0,
-                };
-                if keep && *cached + size <= SOLID_CACHE_TOTAL {
+                } && *cached + size <= SOLID_CACHE_TOTAL;
+                if keep {
+                    // La taille vient du flux : on lit au plus `size` octets
+                    // sans allouer d'avance (un fichier ne peut dépasser le flux).
+                    let mut data = Vec::with_capacity(size.min(16 << 20));
+                    r.by_ref()
+                        .take(size as u64)
+                        .read_to_end(&mut data)
+                        .map_err(CopyError::Data)?;
+                    if data.len() != size {
+                        return Err(bad("fichier tronqué"));
+                    }
+                    *pos += 4 + size as u64;
                     *cached += size;
-                    cache.insert(offset, out.clone());
+                    cache.insert(offset, data.clone());
+                    sink.write_all(&data).map_err(|e| split(e, &mut sink))?;
+                    return Ok(sink.written);
                 }
-                Ok(out)
+                // Par morceaux : la position du flux suit ce qui a été lu, même
+                // si l'écriture échoue en route (le fichier suivant reste juste).
+                let mut done = 0u64;
+                while done < size as u64 {
+                    let n = ((size as u64 - done) as usize).min(buf.len());
+                    let got = r.read(&mut buf[..n]).map_err(CopyError::Data)?;
+                    if got == 0 {
+                        *pos += 4 + done;
+                        return Err(bad("fichier tronqué"));
+                    }
+                    done += got as u64;
+                    if let Err(e) = sink.write_all(&buf[..got]) {
+                        // Reste du fichier sauté, pour garder le flux aligné.
+                        while done < size as u64 {
+                            let n = ((size as u64 - done) as usize).min(buf.len());
+                            match r.read(&mut buf[..n]) {
+                                Ok(0) | Err(_) => break,
+                                Ok(k) => done += k as u64,
+                            }
+                        }
+                        *pos += 4 + done;
+                        return Err(split(e, &mut sink));
+                    }
+                }
+                *pos += 4 + size as u64;
+                Ok(sink.written)
             }
         }
     }
@@ -667,6 +765,73 @@ impl<'a, 'b> Vm<'a, 'b> {
         }
     }
 
+    /// EW_EXTRACTFILE : les données vont d'abord dans un fichier temporaire
+    /// neuf du même dossier, copiées par morceaux (#1635). La cible n'est
+    /// ouverte (contrôles de create_file, programme ouvert…) puis remplacée
+    /// qu'une fois tout décodé : un installateur illisible ne tronque jamais
+    /// un fichier déjà là.
+    fn extract_to(&mut self, name: &str, offset: u32, plugins: bool) -> Result<(), CopyError> {
+        let path = crate::paths::to_linux(name);
+        let parent = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let made = if plugins {
+            std::fs::create_dir_all(&parent)
+        } else if let Some(inst) = self.inst.as_deref_mut() {
+            inst.mkdirs(&parent)
+        } else {
+            Ok(())
+        };
+        made.map_err(CopyError::Write)?;
+        let leaf = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut tries = 0u32;
+        let (tmp, file) = loop {
+            let tmp = parent.join(format!(
+                ".{leaf}.winlux-{}-{tries}.part",
+                std::process::id()
+            ));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+            {
+                Ok(f) => break (tmp, f),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tries < 16 => tries += 1,
+                Err(e) => return Err(CopyError::Write(e)),
+            }
+        };
+        let mut out = io::BufWriter::with_capacity(1 << 20, file);
+        let copied = match self.data.copy_to(offset, &mut out) {
+            Ok(_) => out
+                .into_inner()
+                .map_err(|e| CopyError::Write(e.into_error()))
+                .and_then(|f| f.sync_all().map_err(CopyError::Write)),
+            Err(e) => Err(e),
+        };
+        let placed = copied.and_then(|()| {
+            if plugins {
+                Ok(())
+            } else if let Some(inst) = self.inst.as_deref_mut() {
+                // Contrôles et suivi de la cible (dossier, programme ouvert,
+                // lecture seule, fichiers créés), sans la tronquer.
+                inst.prepare_file(name)
+                    .map(|_| ())
+                    .map_err(CopyError::Write)
+            } else {
+                Ok(())
+            }
+        });
+        let placed = placed.and_then(|()| std::fs::rename(&tmp, &path).map_err(CopyError::Write));
+        if placed.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        placed
+    }
+
     fn in_plugins(&self, win: &str) -> bool {
         let pd = self.vars[V_PLUGINSDIR].to_ascii_lowercase();
         !pd.is_empty() && win.to_ascii_lowercase().starts_with(&pd)
@@ -891,38 +1056,34 @@ impl<'a, 'b> Vm<'a, 'b> {
                 if self.inst.is_some() {
                     let exists = crate::paths::to_linux(&name).exists();
                     if !(overwrite == 1 && exists) {
-                        match self.data.read(p[2] as u32) {
-                            Ok(bytes) => {
-                                let plugins = self.in_plugins(&name);
-                                let res = if plugins {
-                                    let path = crate::paths::to_linux(&name);
-                                    path.parent()
-                                        .map(std::fs::create_dir_all)
-                                        .transpose()
-                                        .and_then(|_| std::fs::write(&path, &bytes))
-                                } else if let Some(inst) = self.inst.as_deref_mut() {
-                                    inst.write_file(&name, &bytes).map(|_| ())
-                                } else {
-                                    Ok(())
-                                };
-                                if let Err(err) = res {
-                                    if let Some(inst) = self.inst.as_deref_mut() {
-                                        inst.log.log(&format!("{name} : {err}"));
-                                    }
-                                    // Programme ouvert que la personne n'a pas
-                                    // fermé : « Abandonner » de la boîte
-                                    // d'erreur de NSIS, l'installation
-                                    // s'arrête au lieu de sauter le fichier
-                                    // (#2900).
-                                    if err.kind() == std::io::ErrorKind::ResourceBusy {
-                                        return Err(Stop::Abort);
-                                    }
-                                    if overwrite == 2 {
-                                        self.error();
-                                    }
+                        // Copié par morceaux, jamais gardé entier en mémoire
+                        // (#1635) : un fichier de plusieurs Go s'installe aussi
+                        // sur une petite machine.
+                        let plugins = self.in_plugins(&name);
+                        let res = if plugins || self.inst.is_some() {
+                            self.extract_to(&name, p[2] as u32, plugins)
+                        } else {
+                            Ok(())
+                        };
+                        match res {
+                            Ok(()) => {}
+                            Err(CopyError::Write(err)) => {
+                                if let Some(inst) = self.inst.as_deref_mut() {
+                                    inst.log.log(&format!("{name} : {err}"));
+                                }
+                                // Programme ouvert que la personne n'a pas
+                                // fermé : « Abandonner » de la boîte
+                                // d'erreur de NSIS, l'installation
+                                // s'arrête au lieu de sauter le fichier
+                                // (#2900).
+                                if err.kind() == std::io::ErrorKind::ResourceBusy {
+                                    return Err(Stop::Abort);
+                                }
+                                if overwrite == 2 {
+                                    self.error();
                                 }
                             }
-                            Err(err) => {
+                            Err(CopyError::Data(err)) => {
                                 if let Some(inst) = self.inst.as_deref_mut() {
                                     inst.log
                                         .log(&format!("{name} : données illisibles ({err})"));
@@ -3649,6 +3810,106 @@ mod tests {
             unreachable!()
         };
         assert_eq!(restarts, 0, "relectures en arrière servies par le cache");
+    }
+
+    /// #1635 : un gros fichier d'un flux solide est copié par morceaux,
+    /// sans entrer dans le cache ; une écriture en échec est signalée comme
+    /// telle et le fichier suivant reste lisible.
+    #[test]
+    fn gros_fichier_copie_par_morceaux_1635() {
+        struct Compte {
+            total: u64,
+            plus_gros: usize,
+            echoue_apres: Option<u64>,
+        }
+        impl std::io::Write for Compte {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if self.echoue_apres.is_some_and(|n| self.total >= n) {
+                    return Err(std::io::Error::other("disque plein"));
+                }
+                self.total += buf.len() as u64;
+                self.plus_gros = self.plus_gros.max(buf.len());
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let big = SOLID_CACHE_FILE * 3;
+        let mut raw = Vec::new();
+        let mut offsets = Vec::new();
+        for (i, len) in [big, 10, big, 7].into_iter().enumerate() {
+            offsets.push(raw.len() as u32);
+            raw.extend_from_slice(&(len as u32).to_le_bytes());
+            raw.extend(std::iter::repeat_n(i as u8 + 1, len));
+        }
+        let mut data = Data::Solid {
+            raw: &raw,
+            method: Method::Stored,
+            reader: None,
+            pos: 0,
+            base: 0,
+            cache: std::collections::HashMap::new(),
+            cached: 0,
+            restarts: 0,
+            wanted: std::collections::HashMap::new(),
+        };
+        let mut out = Compte {
+            total: 0,
+            plus_gros: 0,
+            echoue_apres: None,
+        };
+        assert_eq!(data.copy_to(offsets[0], &mut out).unwrap(), big as u64);
+        assert_eq!(out.total, big as u64);
+        assert!(
+            out.plus_gros <= 65536,
+            "morceaux de {} octets",
+            out.plus_gros
+        );
+        assert_eq!(data.read(offsets[1]).unwrap(), vec![2u8; 10]);
+        // Écriture en échec au milieu du troisième : erreur d'écriture, puis
+        // le quatrième se lit sans repartir du début du flux.
+        let mut out = Compte {
+            total: 0,
+            plus_gros: 0,
+            echoue_apres: Some(1 << 20),
+        };
+        assert!(matches!(
+            data.copy_to(offsets[2], &mut out),
+            Err(CopyError::Write(_))
+        ));
+        assert_eq!(data.read(offsets[3]).unwrap(), vec![4u8; 7]);
+        let Data::Solid {
+            cache, restarts, ..
+        } = data
+        else {
+            unreachable!()
+        };
+        assert_eq!(restarts, 0);
+        assert!(cache.values().all(|v| v.len() <= SOLID_CACHE_FILE));
+        // Blocs séparés, stockés et compressés : même contenu par copy_to.
+        let mut blocks = Vec::new();
+        blocks.extend_from_slice(&(big as u32).to_le_bytes());
+        blocks.extend(std::iter::repeat_n(9u8, big));
+        let mut data = Data::Blocks {
+            raw: &blocks,
+            method: Method::Stored,
+        };
+        let mut out = Compte {
+            total: 0,
+            plus_gros: 0,
+            echoue_apres: None,
+        };
+        assert_eq!(data.copy_to(0, &mut out).unwrap(), big as u64);
+        let mut out = Compte {
+            total: 0,
+            plus_gros: 0,
+            echoue_apres: Some(0),
+        };
+        assert!(matches!(
+            data.copy_to(0, &mut out),
+            Err(CopyError::Write(_))
+        ));
     }
 
     #[test]
