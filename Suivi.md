@@ -283,6 +283,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] Drive registry split: root writes and reads only its own registry in a root-only folder (`/run/winlux/root/`, lock 0600), accounts keep the shared one and never take a root letter, readers merge both with root first; the volumes service only unmounts or removes folders under its own media folder, and a mount that gets no letter is undone and retried (#1606).
+- [x] comctl32 ordinal 8 CreateMappedBitmap (Cmder, Forgejo #438) : ordinal lu dans ComCtl32.Lib du NuGet SDK 10.0.28000.3231, table de couleurs par défaut des boutons, test create_mapped_bitmap_438.
 - [x] Native session systemctl: options before the command (`--root=/`, `--system`, `--quiet`…) and after it (`--no-reload`, `--now`) are accepted, so deb-systemd-helper no longer prints errors during apt installs; another `--root` is refused (#1634, found in the 30/12 VM pass).
 - [x] Programme sans icône : winlux-applications publie l'icône générique de programme (Forgejo #92, calc/dlg32/controls_suite montraient le dossier) ; test test-window-icon-generic.py.
 - [x] LsaOpenPolicy ouvre la stratégie locale en lecture, LsaQueryInformationPolicy sert les domaines principal, DNS (WORKGROUP) et des comptes (nom et SID de la machine) (Forgejo #335, msys2/Git for Windows : « lsa_open_policy(NULL) failed ») ; test strategie_locale_en_lecture_335.
