@@ -3432,7 +3432,9 @@ thread_local! {
 /// liste est ouverte, comme sous Windows.
 pub unsafe extern "win64" fn combo_list_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
     const WM_MOUSEACTIVATE: u32 = 0x0021;
-    let combo = COMBO_LISTS.with(|m| m.borrow().get(&hwnd).copied()).unwrap_or(0);
+    let combo = COMBO_LISTS
+        .with(|m| m.borrow().get(&hwnd).copied())
+        .unwrap_or(0);
     match msg {
         WM_PAINT | 0x0318 => {
             let mut ps: PaintStruct = std::mem::zeroed();
@@ -3661,11 +3663,22 @@ unsafe fn combobox_proc_impl(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
             // coordonnées d'écran.
             if lp != 0 {
                 let lr = combo_list_rect(hwnd, &snapshot_dropped(&c), r);
-                let mut a = gui::Point { x: lr.left, y: lr.top };
-                let mut b = gui::Point { x: lr.right, y: lr.bottom };
+                let mut a = gui::Point {
+                    x: lr.left,
+                    y: lr.top,
+                };
+                let mut b = gui::Point {
+                    x: lr.right,
+                    y: lr.bottom,
+                };
                 user32::client_to_screen(hwnd, &mut a);
                 user32::client_to_screen(hwnd, &mut b);
-                *(lp as *mut Rect) = Rect { left: a.x, top: a.y, right: b.x, bottom: b.y };
+                *(lp as *mut Rect) = Rect {
+                    left: a.x,
+                    top: a.y,
+                    right: b.x,
+                    bottom: b.y,
+                };
             }
             Some(1)
         }

@@ -469,7 +469,11 @@ fn liste_deroulante_selection_et_texte() {
     sendw(cb, 0x152, 0, &mut closed as *mut Rect as isize);
     sendw(cb, 0x14F, 1, 0);
     assert_eq!(sendw(cb, 0x157, 0, 0), 1);
-    assert_eq!(gui::window_rect(cb).unwrap().height(), h, "combo non agrandie");
+    assert_eq!(
+        gui::window_rect(cb).unwrap().height(),
+        h,
+        "combo non agrandie"
+    );
     let mut dropped = Rect::default();
     assert_eq!(sendw(cb, 0x152, 0, &mut dropped as *mut Rect as isize), 1);
     let mut under = gui::Point { x: 0, y: h };
