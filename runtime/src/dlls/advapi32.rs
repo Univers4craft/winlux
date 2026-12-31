@@ -192,6 +192,40 @@ unsafe fn create_impl(
     }
 }
 
+/// RegCreateKeyEx avec SECURITY_ATTRIBUTES : le descripteur fixe la DACL
+/// d'une clé qu'il crée (Learn, RegCreateKeyEx), donc compte comme
+/// RegSetKeySecurity pour une clé machine (#1685). La structure est lue
+/// d'après sa taille : 24 octets en x64, 12 en x86.
+unsafe fn create_ex(
+    root: usize,
+    sub: &str,
+    access: u32,
+    security: usize,
+    result: *mut usize,
+    disposition: *mut u32,
+) -> i32 {
+    let mut made = 0u32;
+    let out = if disposition.is_null() {
+        &mut made as *mut u32
+    } else {
+        disposition
+    };
+    let r = create_impl(root, sub, access, result, out);
+    if r == ERROR_SUCCESS && security != 0 && *out == REG_CREATED_NEW_KEY {
+        let sd = match std::ptr::read_unaligned(security as *const u32) {
+            24 => std::ptr::read_unaligned((security + 8) as *const usize),
+            12 => std::ptr::read_unaligned((security + 4) as *const u32) as usize,
+            _ => 0,
+        };
+        if sd != 0 {
+            if let Ok(path) = reg::handle_path(*result) {
+                crate::dlls::security::registry_key_security(&path, 0x4, sd as *const u8);
+            }
+        }
+    }
+    r
+}
+
 pub unsafe extern "win64" fn reg_open_key_ex_a(
     root: usize,
     sub: *const u8,
@@ -242,11 +276,11 @@ pub unsafe extern "win64" fn reg_create_key_ex_a(
     _class: *const u8,
     _options: u32,
     access: u32,
-    _security: usize,
+    security: usize,
     result: *mut usize,
     disposition: *mut u32,
 ) -> i32 {
-    create_impl(root, &text_a(sub), access, result, disposition)
+    create_ex(root, &text_a(sub), access, security, result, disposition)
 }
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "win64" fn reg_create_key_ex_w(
@@ -256,11 +290,11 @@ pub unsafe extern "win64" fn reg_create_key_ex_w(
     _class: *const u16,
     _options: u32,
     access: u32,
-    _security: usize,
+    security: usize,
     result: *mut usize,
     disposition: *mut u32,
 ) -> i32 {
-    create_impl(root, &text_w(sub), access, result, disposition)
+    create_ex(root, &text_w(sub), access, security, result, disposition)
 }
 pub unsafe extern "win64" fn reg_create_key_a(
     root: usize,
@@ -310,6 +344,16 @@ pub unsafe extern "win64" fn reg_close_key(handle: usize) -> i32 {
 
 pub extern "win64" fn reg_success_stub() -> i32 {
     ERROR_SUCCESS
+}
+
+/// RegSetKeySecurity : seule la DACL d'une clé machine compte, voir
+/// `security::registry_dacl` (#1685) ; sur une autre clé, accepté sans
+/// effet.
+pub unsafe extern "win64" fn reg_set_key_security(key: usize, info: u32, sd: *const u8) -> i32 {
+    match reg::handle_path(key) {
+        Ok(path) => crate::dlls::security::registry_key_security(&path, info, sd) as i32,
+        Err(e) => e,
+    }
 }
 
 // ── Valeurs ────────────────────────────────────────────────────────
@@ -1829,7 +1873,7 @@ pub fn exports() -> crate::dlls::Exports {
      "RegCreateKeyA"=>fn reg_create_key_a,"RegCreateKeyW"=>fn reg_create_key_w,
      "RegOpenCurrentUser"=>fn reg_open_current_user,"RegOpenUserClassesRoot"=>fn reg_open_user_classes_root,
      "RegCloseKey"=>fn reg_close_key,"RegFlushKey"=>fn reg_flush_key,
-     "RegDisablePredefinedCache"=>fn reg_success_stub,"RegSetKeySecurity"=>fn reg_success_stub,"RegDisablePredefinedCacheEx"=>fn reg_success_stub,
+     "RegDisablePredefinedCache"=>fn reg_success_stub,"RegSetKeySecurity"=>fn reg_set_key_security,"RegDisablePredefinedCacheEx"=>fn reg_success_stub,
      "RegSetValueExA"=>fn reg_set_value_ex_a,"RegSetValueExW"=>fn reg_set_value_ex_w,
      "RegSetValueA"=>fn reg_set_value_a,"RegSetValueW"=>fn reg_set_value_w,
      "RegSetKeyValueA"=>fn reg_set_key_value_a,"RegSetKeyValueW"=>fn reg_set_key_value_w,
@@ -2016,6 +2060,158 @@ mod tests {
             None => std::env::remove_var("WINLUX_REGISTRY_PATH"),
         }
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// #1685 : une clé machine qu'un installateur élevé ouvre en écriture
+    /// au groupe Users (Steam, HKLM\Software\Valve\Steam) reste inscriptible,
+    /// elle et ses sous-clés, aux programmes non élevés ; les autres clés
+    /// machine restent refusées.
+    #[test]
+    fn cle_machine_ouverte_aux_comptes_par_un_programme_eleve_1685() {
+        let _serial = REGISTRY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let path =
+            std::env::temp_dir().join(format!("winlux-registry-1685-{}.tsv", std::process::id()));
+        let previous = std::env::var_os("WINLUX_REGISTRY_PATH");
+        std::env::set_var("WINLUX_REGISTRY_PATH", &path);
+        let w = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        const HKLM: usize = 0x8000_0002;
+        const KEY_ALL: u32 = 0xF_003F;
+        const DACL: u32 = 0x4;
+        let create = |sub: &str| {
+            let (mut h, mut disp) = (0usize, 0u32);
+            let r = unsafe {
+                reg_create_key_ex_w(
+                    HKLM,
+                    w(sub).as_ptr(),
+                    0,
+                    std::ptr::null(),
+                    0,
+                    KEY_ALL,
+                    0,
+                    &mut h,
+                    &mut disp,
+                )
+            };
+            (r, h)
+        };
+        let set = |h: usize| unsafe {
+            reg_set_value_ex_w(h, w("V").as_ptr(), 0, 4, 1u32.to_le_bytes().as_ptr(), 4)
+        };
+        // Descripteur auto-relatif : une seule ACE d'accès, KEY_ALL_ACCESS,
+        // héritée (OI|CI), au SID S-1-5-32-<rid>.
+        let sd_for = |rid: u8| {
+            let sid = [1u8, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, rid, 2, 0, 0];
+            let mut ace = vec![0u8, 3, 24, 0];
+            ace.extend_from_slice(&KEY_ALL.to_le_bytes());
+            ace.extend_from_slice(&sid);
+            let mut acl = vec![2u8, 0, 32, 0, 1, 0, 0, 0];
+            acl.extend_from_slice(&ace);
+            let mut sd = vec![1u8, 0];
+            sd.extend_from_slice(&(0x8000u16 | 0x4).to_le_bytes());
+            sd.extend_from_slice(&[0; 12]);
+            sd.extend_from_slice(&20u32.to_le_bytes());
+            sd.extend_from_slice(&acl);
+            sd
+        };
+        let (users, admins) = (sd_for(0x21), sd_for(0x20));
+        let manifest = r#"<requestedExecutionLevel level="asInvoker" uiAccess="false"/>"#;
+        let standard =
+            || crate::uac::set_machine_registry_for_test(true, true, Some(manifest), false);
+        let elevated =
+            || crate::uac::set_machine_registry_for_test(true, true, Some(manifest), true);
+
+        crate::uac::set_machine_registry_for_test(false, false, None, false);
+        let (r, steam) = create("Software\\Wow6432Node\\Valve1685\\Steam");
+        assert_eq!(r, 0);
+        let (r, other) = create("Software\\Autre1685");
+        assert_eq!(r, 0);
+
+        standard();
+        assert_eq!(set(steam), ERROR_ACCESS_DENIED);
+        assert_eq!(
+            unsafe { reg_set_key_security(steam, DACL, users.as_ptr()) },
+            ERROR_ACCESS_DENIED,
+            "WRITE_DAC refusé au programme non élevé"
+        );
+        elevated();
+        assert_eq!(
+            unsafe { reg_set_key_security(steam, DACL, admins.as_ptr()) },
+            0
+        );
+        standard();
+        assert_eq!(
+            set(steam),
+            ERROR_ACCESS_DENIED,
+            "ouverte aux seuls administrateurs"
+        );
+
+        elevated();
+        assert_eq!(
+            unsafe { reg_set_key_security(steam, DACL, users.as_ptr()) },
+            0
+        );
+        standard();
+        assert_eq!(set(steam), 0, "ouverte au groupe Users");
+        let (r, apps) = create("Software\\Valve1685\\Steam\\Apps");
+        assert_eq!(r, 0, "sous-clé, nommée dans l'autre vue");
+        assert_eq!(set(apps), 0);
+        assert_eq!(
+            set(other),
+            ERROR_ACCESS_DENIED,
+            "les autres clés machine restent refusées"
+        );
+        assert_eq!(create("Software\\Valve1685\\Autre").0, ERROR_ACCESS_DENIED);
+
+        // RegCreateKeyExW avec SECURITY_ATTRIBUTES : la clé créée porte la DACL.
+        elevated();
+        let mut sa = [0u8; 24];
+        sa[..4].copy_from_slice(&24u32.to_le_bytes());
+        sa[8..16].copy_from_slice(&(users.as_ptr() as usize).to_le_bytes());
+        let (mut h, mut disp) = (0usize, 0u32);
+        let r = unsafe {
+            reg_create_key_ex_w(
+                HKLM,
+                w("Software\\Service1685").as_ptr(),
+                0,
+                std::ptr::null(),
+                0,
+                KEY_ALL,
+                sa.as_ptr() as usize,
+                &mut h,
+                &mut disp,
+            )
+        };
+        assert_eq!(r, 0);
+        standard();
+        assert_eq!(set(h), 0, "créée ouverte au groupe Users");
+        unsafe { reg_close_key(h) };
+
+        // SetNamedSecurityInfoW, DACL nulle : tout le monde peut tout faire.
+        elevated();
+        let name = w("MACHINE\\Software\\Autre1685");
+        assert_eq!(
+            unsafe {
+                crate::dlls::security::SetNamedSecurityInfoW(name.as_ptr(), 4, DACL, 0, 0, 0, 0)
+            },
+            0
+        );
+        standard();
+        assert_eq!(set(other), 0);
+
+        crate::uac::set_machine_registry_for_test(false, false, None, false);
+        unsafe {
+            reg_close_key(steam);
+            reg_close_key(other);
+            reg_close_key(apps);
+        }
+        match previous {
+            Some(p) => std::env::set_var("WINLUX_REGISTRY_PATH", p),
+            None => std::env::remove_var("WINLUX_REGISTRY_PATH"),
+        }
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("grants"));
     }
 
     /// #1300 : réarmer RegNotifyChangeKeyValue ne crée plus un thread par

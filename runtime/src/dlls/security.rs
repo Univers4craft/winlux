@@ -22,6 +22,7 @@ use std::os::unix::fs::MetadataExt;
 
 const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 const ERROR_INVALID_PARAMETER: u32 = 87;
+const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_NONE_MAPPED: u32 = 1332;
 
 /// Pseudo-handle de jeton : CloseHandle l'ignore sans dommage.
@@ -930,6 +931,12 @@ const SE_REGISTRY_WOW64_64KEY: u32 = 13;
 /// CLASSES_ROOT, CURRENT_USER, MACHINE ou USERS, suivie du chemin de la
 /// clé. `None` pour une racine inconnue, sinon l'existence de la clé.
 fn registry_object_exists(name: &str) -> Option<bool> {
+    registry_object_path(name).map(|p| p.is_some())
+}
+
+/// Chemin Winlux d'un nom d'objet SE_REGISTRY_KEY : `None` pour une racine
+/// inconnue, `Some(None)` pour une clé absente.
+fn registry_object_path(name: &str) -> Option<Option<String>> {
     let name = name.trim_start_matches('\\');
     let (root, rest) = name.split_once('\\').unwrap_or((name, ""));
     let root = match root.to_ascii_uppercase().as_str() {
@@ -940,7 +947,8 @@ fn registry_object_exists(name: &str) -> Option<bool> {
         _ => return None,
     };
     let path = crate::registry::canonical(&format!("{root}\\{rest}"))?;
-    crate::registry::read(|d| Ok(d.key(&path).is_some())).ok()
+    let exists = crate::registry::read(|d| Ok(d.key(&path).is_some())).ok()?;
+    Some(exists.then_some(path))
 }
 
 unsafe fn named_security_info(
@@ -1574,17 +1582,104 @@ pub unsafe extern "win64" fn GetSecurityInfo(
 
 /// SetSecurityInfo / SetNamedSecurityInfo : les droits Windows ne sont pas
 /// reportés sur les objets Linux (un canal ou un processus n'est de toute
-/// façon accessible qu'au compte qui l'a créé). Accepté sans effet.
+/// façon accessible qu'au compte qui l'a créé). Accepté sans effet, sauf
+/// pour une clé du registre : voir `registry_dacl` (#1685).
 pub unsafe extern "win64" fn SetSecurityInfo(
-    _handle: usize,
-    _kind: u32,
-    _info: u32,
+    handle: usize,
+    kind: u32,
+    info: u32,
     _owner: *mut u8,
     _group: *mut u8,
-    _dacl: *mut u8,
+    dacl: *mut u8,
     _sacl: *mut u8,
 ) -> u32 {
+    if matches!(
+        kind,
+        SE_REGISTRY_KEY | SE_REGISTRY_WOW64_32KEY | SE_REGISTRY_WOW64_64KEY
+    ) {
+        if let Ok(path) = crate::registry::handle_path(handle) {
+            return registry_dacl(&path, info, true, dacl);
+        }
+    }
     0
+}
+
+/// Comptes qui désignent « tout utilisateur » : Everyone, Interactive,
+/// Authenticated Users, Users (Learn, Well-known SIDs).
+const ANY_USER_SIDS: [&str; 4] = ["S-1-1-0", "S-1-5-4", "S-1-5-11", "S-1-5-32-545"];
+/// KEY_SET_VALUE, KEY_CREATE_SUB_KEY, GENERIC_ALL, GENERIC_WRITE.
+const KEY_WRITE_RIGHTS: u32 = 0x2 | 0x4 | 0x1000_0000 | 0x4000_0000;
+
+/// Vrai si l'ACL porte une ACE d'accès (ACCESS_ALLOWED_ACE_TYPE) qui donne
+/// un droit d'écriture de clé à un des comptes de `ANY_USER_SIDS`.
+pub(crate) fn acl_lets_any_user_write(acl: &[u8]) -> bool {
+    if acl.len() < 8 {
+        return false;
+    }
+    let count = u16::from_le_bytes([acl[4], acl[5]]) as usize;
+    let users: Vec<Vec<u8>> = ANY_USER_SIDS.iter().filter_map(|s| sid_bytes(s)).collect();
+    let mut off = 8;
+    for _ in 0..count {
+        if off + 8 > acl.len() {
+            break;
+        }
+        let size = u16::from_le_bytes([acl[off + 2], acl[off + 3]]) as usize;
+        if size < 8 || off + size > acl.len() {
+            break;
+        }
+        let mask = u32::from_le_bytes([acl[off + 4], acl[off + 5], acl[off + 6], acl[off + 7]]);
+        let sid = &acl[off + 8..off + size];
+        if acl[off] == 0 && mask & KEY_WRITE_RIGHTS != 0 && users.iter().any(|u| sid.starts_with(u))
+        {
+            return true;
+        }
+        off += size;
+    }
+    false
+}
+
+/// Nouvelle DACL d'une clé du registre (RegSetKeySecurity, SetSecurityInfo,
+/// SetNamedSecurityInfo). Un programme non élevé n'a pas WRITE_DAC sur une
+/// clé machine : ERROR_ACCESS_DENIED (#431). Un programme élevé qui ouvre la
+/// clé en écriture à tous les comptes, ou pose une DACL nulle, la rend
+/// inscriptible aux programmes non élevés, comme l'installateur de Steam
+/// pour sa clé (#1685). `present` : la DACL fait partie du descripteur ;
+/// présente mais nulle, elle laisse tout faire à tout le monde.
+pub(crate) unsafe fn registry_dacl(path: &str, info: u32, present: bool, dacl: *const u8) -> u32 {
+    const DACL_SECURITY_INFORMATION: u32 = 0x4;
+    const OWNER_SECURITY_INFORMATION: u32 = 0x1;
+    if info & (DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION) == 0 {
+        return 0;
+    }
+    if crate::registry::program_write_denied(path) {
+        crate::trace!("registre : sécurité de {path:?} refusée, programme non élevé (#431)");
+        return ERROR_ACCESS_DENIED;
+    }
+    if info & DACL_SECURITY_INFORMATION == 0 || !present {
+        return 0;
+    }
+    let open = if dacl.is_null() {
+        true
+    } else {
+        let len = std::ptr::read_unaligned(dacl.add(2) as *const u16) as usize;
+        len >= 8 && acl_lets_any_user_write(std::slice::from_raw_parts(dacl, len))
+    };
+    if open {
+        crate::trace!("registre : {path:?} ouverte en écriture aux comptes (#1685)");
+        if let Err(e) = crate::registry::grant_users_write(path) {
+            crate::trace!("registre : droit de {path:?} non noté : {e}");
+        }
+    }
+    0
+}
+
+/// RegSetKeySecurity : DACL d'une clé ouverte, tirée du descripteur.
+pub(crate) unsafe fn registry_key_security(path: &str, info: u32, sd: *const u8) -> u32 {
+    if sd.is_null() {
+        return ERROR_INVALID_PARAMETER;
+    }
+    let control = std::ptr::read_unaligned(sd.add(2) as *const u16);
+    registry_dacl(path, info, control & SE_DACL_PRESENT != 0, sd_part(sd, 16))
 }
 
 // ---------- Jetons du bac à sable de Chromium ----------
@@ -1995,17 +2090,45 @@ pub unsafe extern "win64" fn SetKernelObjectSecurity(_h: usize, _info: u32, _sd:
     1
 }
 
-/// SetNamedSecurityInfoW/A : comme SetSecurityInfo, sans effet sur Linux.
-pub unsafe extern "win64" fn SetNamedSecurityInfo(
-    _name: usize,
-    _kind: u32,
-    _info: u32,
+/// SetNamedSecurityInfoW/A : comme SetSecurityInfo, sans effet sur Linux
+/// sauf pour une clé du registre (CLASSES_ROOT, CURRENT_USER, MACHINE ou
+/// USERS suivi du chemin, #1685).
+unsafe fn set_named_security_info(name: &str, kind: u32, info: u32, dacl: usize) -> u32 {
+    if !matches!(
+        kind,
+        SE_REGISTRY_KEY | SE_REGISTRY_WOW64_32KEY | SE_REGISTRY_WOW64_64KEY
+    ) {
+        return 0;
+    }
+    match registry_object_path(name) {
+        Some(Some(path)) => registry_dacl(&path, info, true, dacl as *const u8),
+        Some(None) => 2, // ERROR_FILE_NOT_FOUND
+        None => ERROR_INVALID_PARAMETER,
+    }
+}
+
+pub unsafe extern "win64" fn SetNamedSecurityInfoW(
+    name: *const u16,
+    kind: u32,
+    info: u32,
     _owner: usize,
     _group: usize,
-    _dacl: usize,
+    dacl: usize,
     _sacl: usize,
 ) -> u32 {
-    0
+    set_named_security_info(&crate::dlls::wstr(name), kind, info, dacl)
+}
+
+pub unsafe extern "win64" fn SetNamedSecurityInfoA(
+    name: *const u8,
+    kind: u32,
+    info: u32,
+    _owner: usize,
+    _group: usize,
+    dacl: usize,
+    _sacl: usize,
+) -> u32 {
+    set_named_security_info(&crate::dlls::cstr(name), kind, info, dacl)
 }
 
 /// CreateProcessAsUserW : même compte Linux, donc CreateProcessW.
@@ -2790,8 +2913,8 @@ pub fn advapi32_exports() -> crate::dlls::Exports {
         "IsWellKnownSid" => fn IsWellKnownSid,
         "GetKernelObjectSecurity" => fn GetKernelObjectSecurity,
         "SetKernelObjectSecurity" => fn SetKernelObjectSecurity,
-        "SetNamedSecurityInfoW" => fn SetNamedSecurityInfo,
-        "SetNamedSecurityInfoA" => fn SetNamedSecurityInfo,
+        "SetNamedSecurityInfoW" => fn SetNamedSecurityInfoW,
+        "SetNamedSecurityInfoA" => fn SetNamedSecurityInfoA,
         "CreateProcessAsUserW" => fn CreateProcessAsUserW,
     }
 }
