@@ -240,6 +240,28 @@ def set_wallpaper_color(value):
         subprocess.run(["winlux-fond-anime","ensure"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=False)
     print(_t("Préférence appliquée."))
 
+def set_output_wallpaper(output,value):
+    """Fond d'un seul écran (#1297) : outputs[sortie] de wallpaper.json, lu
+    par le bureau de Winlux avant le fond commun « default »."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}",output): raise ValueError(_t("Réglage inconnu"))
+    path=Path(value).resolve(strict=True)
+    if not path.is_file(): raise ValueError(_t("Image invalide"))
+    from gi.repository import GdkPixbuf
+    if not GdkPixbuf.Pixbuf.get_file_info(str(path))[0]: raise ValueError(_t("Format d’image non reconnu"))
+    wallpapers=HOME/".config/winlux/wallpaper.json"
+    stored=read_wallpapers(wallpapers)
+    outputs=stored.get("outputs") if isinstance(stored.get("outputs"),dict) else {}
+    outputs[output]=str(path)
+    stored["outputs"]=outputs
+    stored.pop("color",None)  # une image choisie remplace la couleur unie
+    wallpapers.parent.mkdir(parents=True,exist_ok=True)
+    temporary=wallpapers.with_suffix(".tmp")
+    temporary.write_text(json.dumps(stored,ensure_ascii=False))
+    temporary.replace(wallpapers)
+    if shutil.which("winlux-fond-anime"):
+        subprocess.run(["winlux-fond-anime","ensure"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=False)
+    print(_t("Préférence appliquée."))
+
 def apply(kind,value):
     try: state=json.loads(PREF.read_text())
     except (OSError,ValueError): state={"theme":"dark","accent":"#6a3df0"}
@@ -458,6 +480,11 @@ if __name__=="__main__":
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(str(error), file=sys.stderr)
             raise SystemExit(1)
+        raise SystemExit(0)
+    if len(sys.argv)==4 and sys.argv[1]=="wallpaper-output":
+        try: set_output_wallpaper(sys.argv[2],sys.argv[3])
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            print(str(error),file=sys.stderr);raise SystemExit(1)
         raise SystemExit(0)
     try:
         if len(sys.argv)!=3: raise ValueError(_t("usage : winlux-personalize theme|accent|wallpaper|panel-size VALEUR"))
