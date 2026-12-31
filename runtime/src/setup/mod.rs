@@ -1273,6 +1273,8 @@ pub fn cli(args: &[String]) -> i32 {
                     opts.silent = true;
                 }
             }
+            // Options sans interface de Squirrel (#1633).
+            "--silent" | "-s" | "-silent" => opts.silent = true,
             "/nodesktop" | "--no-desktop" => opts.no_desktop = true,
             "--desktop" => opts.desktop = true,
             "--allow-unverified" => opts.allow_unverified = true,
@@ -1282,8 +1284,11 @@ pub fn cli(args: &[String]) -> i32 {
                     opts.dir = Some(d.trim_matches('"').to_string());
                 } else if let Some(d) = a.strip_prefix("--dir=") {
                     opts.dir = Some(d.to_string());
-                } else if lower.starts_with('/') && !Path::new(a).exists() {
-                    // Option propre à l'installateur : ignorée.
+                } else if (lower.starts_with('/') || lower.starts_with('-'))
+                    && !Path::new(a).exists()
+                {
+                    // Option propre à l'installateur (`/…`, `-…`, `--…`) :
+                    // ignorée, jamais prise pour le fichier (#1633).
                 } else if file.is_none() {
                     file = Some(a.clone());
                 }
@@ -1424,6 +1429,17 @@ pub fn le_u64(d: &[u8], off: usize) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une option inconnue de l'installateur n'est jamais prise pour le
+    /// fichier à installer (#1633) : sans fichier, l'aide (code 2).
+    #[test]
+    fn option_inconnue_pas_un_fichier_1633() {
+        assert_eq!(cli(&["--silent".to_string()]), 2);
+        assert_eq!(
+            cli(&["--une-option-inconnue".to_string(), "-x".to_string()]),
+            2
+        );
+    }
 
     /// Un programme ouvert n'est jamais réécrit sur place : l'installation
     /// attend qu'il soit fermé, ou s'arrête sur Annuler (#2900).
