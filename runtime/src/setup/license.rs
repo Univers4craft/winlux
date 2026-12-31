@@ -45,7 +45,12 @@ pub const REFUSED: i32 = 1602;
 pub fn silent_flag(args: &[String]) -> bool {
     args.iter().any(|a| {
         let l = a.to_ascii_lowercase();
-        let Some(o) = l.strip_prefix('/').or_else(|| l.strip_prefix('-')) else {
+        // `--silent` (Squirrel) comme `/S` ou `-s` (#1633).
+        let Some(o) = l
+            .strip_prefix("--")
+            .or_else(|| l.strip_prefix('/'))
+            .or_else(|| l.strip_prefix('-'))
+        else {
             return false;
         };
         matches!(o, "s" | "silent" | "verysilent" | "quiet" | "passive") || o.starts_with('q')
@@ -377,6 +382,17 @@ pub fn rtf_to_text(s: &str, bytes: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--silent` de Squirrel vaut option sans interface (#1633).
+    #[test]
+    fn option_silent_squirrel_1633() {
+        let v = |a: &[&str]| silent_flag(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(v(&["--silent"]));
+        assert!(v(&["-s"]));
+        assert!(v(&["/S"]));
+        assert!(!v(&["--desktop"]));
+        assert!(!v(&["setup.exe"]));
+    }
 
     #[test]
     fn rtf_en_texte() {
