@@ -432,9 +432,13 @@ fn liste_deroulante_garde_la_hauteur_du_champ() {
     // Champ plus haut : la fenêtre fermée suit.
     sendw(cb, 0x153, usize::MAX, 30);
     assert_eq!(gui::window_rect(cb).unwrap().height(), 36);
-    // La liste ouverte reprend la hauteur demandée.
+    // La liste ouverte, dans sa propre fenêtre, prend le reste de la
+    // hauteur demandée ; le champ ne bouge pas (#937).
     sendw(cb, 0x14F, 1, 0);
-    assert_eq!(gui::window_rect(cb).unwrap().height(), 170);
+    assert_eq!(gui::window_rect(cb).unwrap().height(), 36);
+    let mut dropped = Rect::default();
+    sendw(cb, 0x152, 0, &mut dropped as *mut Rect as isize);
+    assert_eq!(dropped.height(), 170 - 36);
     sendw(cb, 0x14F, 0, 0);
     assert_eq!(gui::window_rect(cb).unwrap().height(), 36);
     gui::destroy_window(p);
@@ -459,10 +463,28 @@ fn liste_deroulante_selection_et_texte() {
     assert_eq!(sendw(cb, 0x147, 0, 0), 2);
     assert_eq!(text_of(cb), "Serial");
     assert_eq!(notes(), vec![(30, 1)], "CBN_SELCHANGE");
-    // Ouverture : la fenêtre s'agrandit ; un clic dans la liste choisit.
+    // Ouverture : la liste est une fenêtre surgissante à part, sous le
+    // champ ; la combo garde sa hauteur (#937). Un clic dans la liste choisit.
+    let mut closed = Rect::default();
+    sendw(cb, 0x152, 0, &mut closed as *mut Rect as isize);
     sendw(cb, 0x14F, 1, 0);
     assert_eq!(sendw(cb, 0x157, 0, 0), 1);
-    assert!(gui::window_rect(cb).unwrap().height() > h);
+    assert_eq!(
+        gui::window_rect(cb).unwrap().height(),
+        h,
+        "combo non agrandie"
+    );
+    let mut dropped = Rect::default();
+    assert_eq!(sendw(cb, 0x152, 0, &mut dropped as *mut Rect as isize), 1);
+    let mut under = gui::Point { x: 0, y: h };
+    unsafe { user32::client_to_screen(cb, &mut under) };
+    assert_eq!(
+        (dropped.left, dropped.top),
+        (under.x, under.y),
+        "liste juste sous le champ : {dropped:?}"
+    );
+    assert!(dropped.height() > h);
+    assert_eq!(closed, dropped, "même rectangle fermée ou ouverte");
     let ih = sendw(cb, 0x154, 0, 0) as isize;
     let y = h as isize + 2 + ih / 2;
     sendw(cb, WM_LBUTTONDOWN, 1, (y << 16) | 10);
@@ -470,6 +492,14 @@ fn liste_deroulante_selection_et_texte() {
     assert_eq!(text_of(cb), "Telnet");
     assert_eq!(sendw(cb, 0x157, 0, 0), 0, "refermée après le choix");
     assert_eq!(gui::window_rect(cb).unwrap().height(), h);
+    // Un clic reçu par la fenêtre surgissante elle-même choisit aussi.
+    sendw(cb, 0x14F, 1, 0);
+    let popup = snapshot(cb).unwrap().list_popup;
+    assert_ne!(popup, 0, "liste ouverte dans sa fenêtre");
+    let y = 2 + ih + ih / 2;
+    sendw(popup, WM_LBUTTONDOWN, 1, (y << 16) | 10);
+    assert_eq!(sendw(cb, 0x147, 0, 0), 1, "deuxième ligne choisie");
+    assert_eq!(sendw(cb, 0x157, 0, 0), 0, "refermée après le choix");
     let mut buf = [0u16; 32];
     let n = sendw(cb, 0x148, 1, buf.as_mut_ptr() as isize);
     assert_eq!(String::from_utf16_lossy(&buf[..n as usize]), "SSH");
