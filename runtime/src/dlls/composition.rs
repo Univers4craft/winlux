@@ -105,6 +105,8 @@ const IID_PROPERTY_SET: Guid = iid("c9d6d202-5f67-4453-9117-9eadd430d3c2");
 const IID_COMPOSITOR2: Guid = iid("735081dc-5e24-45da-a38f-e32cc349a9a0");
 /// ICompositor5 (#533) : métadonnées publiques du SDK
 /// (Windows.Foundation.UniversalApiContract.winmd).
+/// Completed déjà posé (règle des actions WinRT).
+const E_ILLEGAL_DELEGATE_ASSIGNMENT: i32 = 0x8000_0018u32 as i32;
 const IID_COMPOSITOR5: Guid = iid("48ea31ad-7fcd-4076-a79c-90cc4b852c9b");
 const IID_LAYER_VISUAL: Guid = iid("af843985-0444-4887-8e83-b40b253f822c");
 const IID_BACKDROP_BRUSH: Guid = iid("c5acae58-3898-499e-8d7f-224e91286a5d");
@@ -414,6 +416,12 @@ struct SurfaceData {
 
 enum Data {
     None,
+    /// RequestCommitAsync (#533) : action terminée au cadre suivant, sur le
+    /// fil des validations ; `handler` (tenu) attend jusque-là.
+    Pending {
+        done: bool,
+        handler: *mut c_void,
+    },
     Compositor {
         /// Cibles de fenêtre (non tenues : elles se retirent en mourant).
         targets: Vec<*mut Obj>,
@@ -588,6 +596,7 @@ unsafe fn destroy(obj: *mut Obj) {
         }
         Data::SurfaceBrush { surface, .. } => com_release(surface),
         Data::Props(p) => classes::destroy(p),
+        Data::Pending { handler, .. } => com_release(handler),
         Data::Target { root, .. } => {
             let c = (*obj).compositor;
             if let Data::Compositor { targets, .. } = &mut lock(&(*c).st).data {
@@ -1108,14 +1117,34 @@ unsafe extern "win64" fn async_set_completed(this: *mut Slot, handler: *mut c_vo
     if handler.is_null() {
         return S_OK;
     }
+    // Pas encore terminée : le gestionnaire est appelé à la fin.
+    {
+        let mut st = lock(&(*owner(this)).st);
+        if let Data::Pending {
+            done: false,
+            handler: h,
+        } = &mut st.data
+        {
+            if !h.is_null() {
+                return E_ILLEGAL_DELEGATE_ASSIGNMENT;
+            }
+            com_add_ref(handler);
+            *h = handler;
+            return S_OK;
+        }
+    }
     // AsyncActionCompletedHandler::Invoke(asyncInfo, AsyncStatus.Completed).
     let f: unsafe extern "win64" fn(*mut c_void, *mut c_void, i32) -> i32 = vcall(handler, 3);
     f(handler, this as *mut c_void, 1);
     S_OK
 }
 
-unsafe extern "win64" fn async_get_completed(_: *mut Slot, out: *mut *mut c_void) -> i32 {
-    put_com(out, std::ptr::null_mut())
+unsafe extern "win64" fn async_get_completed(this: *mut Slot, out: *mut *mut c_void) -> i32 {
+    let h = match &lock(&(*owner(this)).st).data {
+        Data::Pending { handler, .. } => *handler,
+        _ => std::ptr::null_mut(),
+    };
+    put_com(out, h)
 }
 
 unsafe extern "win64" fn async_zero(_: *mut Slot, out: *mut u32) -> i32 {
@@ -1126,12 +1155,64 @@ unsafe extern "win64" fn async_zero(_: *mut Slot, out: *mut u32) -> i32 {
     S_OK
 }
 
-unsafe extern "win64" fn async_status(_: *mut Slot, out: *mut i32) -> i32 {
+unsafe extern "win64" fn async_status(this: *mut Slot, out: *mut i32) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
-    *out = 1; // Completed
+    // AsyncStatus : Started = 0, Completed = 1.
+    *out = match lock(&(*owner(this)).st).data {
+        Data::Pending { done: false, .. } => 0,
+        _ => 1,
+    };
     S_OK
+}
+
+/// Termine une action de RequestCommitAsync : appelle son gestionnaire,
+/// sans verrou tenu, puis lâche la référence prise à la mise en attente.
+unsafe fn finish_pending(obj: *mut Obj) {
+    let handler = match &mut lock(&(*obj).st).data {
+        Data::Pending { done, handler } => {
+            *done = true;
+            std::mem::replace(handler, std::ptr::null_mut())
+        }
+        _ => std::ptr::null_mut(),
+    };
+    if !handler.is_null() {
+        let f: unsafe extern "win64" fn(*mut c_void, *mut c_void, i32) -> i32 = vcall(handler, 3);
+        f(handler, default_iface(obj), 1);
+        com_release(handler);
+    }
+    obj_release(obj);
+}
+
+/// Durée d'un cadre : une action de RequestCommitAsync se termine après.
+const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// Met une action en attente du cadre suivant. Un programme qui redemande
+/// une validation depuis le gestionnaire (boucle de rendu) ne s'appelle
+/// donc pas lui-même sans fin : ImageGlass dépassait la pile.
+unsafe fn queue_pending(obj: *mut Obj) {
+    use std::sync::mpsc;
+    static QUEUE: std::sync::OnceLock<Mutex<mpsc::Sender<(usize, std::time::Instant)>>> =
+        std::sync::OnceLock::new();
+    obj_add_ref(obj);
+    let tx = QUEUE.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<(usize, std::time::Instant)>();
+        std::thread::Builder::new()
+            .name("winlux-composition-commit".into())
+            .spawn(move || {
+                for (o, at) in rx {
+                    let now = std::time::Instant::now();
+                    if at > now {
+                        std::thread::sleep(at - now);
+                    }
+                    unsafe { finish_pending(o as *mut Obj) };
+                }
+            })
+            .expect("fil des validations");
+        Mutex::new(tx)
+    });
+    let _ = lock(tx).send((obj as usize, std::time::Instant::now() + FRAME));
 }
 
 static ASYNC_ACTION_VT: VTable<9> = VTable(table::<9>(
@@ -1371,13 +1452,23 @@ unsafe extern "win64" fn compositor5_put_rate(_: *mut Slot, _rate: f32) -> i32 {
 }
 
 /// RequestCommitAsync : le rendu est synchrone, l'arbre est composé tout de
-/// suite et l'opération rendue est déjà terminée.
+/// suite ; l'action rendue se termine au cadre suivant, jamais pendant
+/// l'appel.
 unsafe extern "win64" fn compositor5_request_commit(this: *mut Slot, out: *mut *mut c_void) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
     commit(owner(this));
-    put_obj(out, new_obj(Kind::Async, std::ptr::null_mut(), Data::None))
+    let op = new_obj(
+        Kind::Async,
+        std::ptr::null_mut(),
+        Data::Pending {
+            done: false,
+            handler: std::ptr::null_mut(),
+        },
+    );
+    queue_pending(op);
+    put_obj(out, op)
 }
 
 /// Ordre des métadonnées publiques (MethodDef de `ICompositor5`).
@@ -3230,6 +3321,21 @@ mod tests {
             assert_eq!(commit(c5, &mut op), S_OK);
             assert!(!op.is_null());
             assert!(!call_qi(op, &IID_ASYNC_ACTION).is_null());
+            // Terminée au cadre suivant, pas pendant l'appel.
+            let info = call_qi(op, &IID_ASYNC_INFO);
+            let status: unsafe extern "win64" fn(*mut c_void, *mut i32) -> i32 = vcall(info, 7);
+            let mut st = -1;
+            assert_eq!(status(info, &mut st), S_OK);
+            assert_eq!(st, 0);
+            let t = std::time::Instant::now();
+            while t.elapsed() < std::time::Duration::from_secs(2) {
+                status(info, &mut st);
+                if st == 1 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(st, 1);
         }
     }
 
