@@ -677,9 +677,11 @@ static void owner_combo(void)
     SelectObject(mem, canvas);
     SendMessageW(cb, WM_PRINTCLIENT, (WPARAM)mem, PRF_CLIENT);
     CHECK(od_edit_draws == 1 && wcscmp(od_text, L"SFTP") == 0, "WM_DRAWITEM du champ (ODS_COMBOBOXEDIT)");
-    SendMessageW(cb, CB_SHOWDROPDOWN, TRUE, 0);
+    /* Comme sous Windows, la liste ouverte est une fenêtre surgissante à
+       part (#937) : c'est elle qui se peint à l'ouverture et demande un
+       WM_DRAWITEM par élément, pas WM_PRINTCLIENT sur la combo. */
     od_draws = 0;
-    SendMessageW(cb, WM_PRINTCLIENT, (WPARAM)mem, PRF_CLIENT);
+    SendMessageW(cb, CB_SHOWDROPDOWN, TRUE, 0);
     CHECK(od_draws >= 5, "WM_DRAWITEM pour chaque élément de la liste ouverte");
     SendMessageW(cb, CB_SHOWDROPDOWN, FALSE, 0);
     DeleteDC(mem);
