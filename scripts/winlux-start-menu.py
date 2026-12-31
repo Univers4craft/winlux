@@ -367,6 +367,58 @@ PALETTES = {
               "hover": "#e4ddf7", "footer": "#ebe7f6", "accent": "#6a3df0", "selected": "#6a3df0", "on_selected": "#ffffff",
               "side": "#ece8f8", "card": "#ffffff", "card_hover": "#f1ecff", "chip": "#e6dffd", "on_accent": "#ffffff"},
 }
+APPEARANCE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlux/appearance.json"
+
+
+def _mix(color, other, amount):
+    a = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(other[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * amount):02x}" for x, y in zip(a, b))
+
+
+def _luminance(color):
+    def channel(value):
+        value /= 255
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+    r, g, b = (channel(int(color[i:i + 2], 16)) for i in (1, 3, 5))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def accent_palette(accent):
+    """Menu teinté de l'accent (#1295) : fond en teinte foncée de l'accent
+    (luminance 0,05 au plus, texte blanc à plus de 10:1), surfaces voisines
+    tirées de ce fond, accent du texte éclairci jusqu'à 4,5:1 ; le reste suit
+    la palette sombre."""
+    amount = 0.55
+    while _luminance(_mix(accent, "#000000", amount)) > 0.05 and amount < 0.95:
+        amount += 0.05
+    bg = _mix(accent, "#000000", amount)
+    light = 0.6
+    text = _mix(accent, "#ffffff", light)
+    while (_luminance(text) + 0.05) / (_luminance(bg) + 0.05) < 4.5 and light < 1:
+        light = min(1, light + 0.05)
+        text = _mix(accent, "#ffffff", light)
+    colors = dict(PALETTES["dark"])
+    colors.update(bg=bg, side=_mix(bg, "#000000", 0.25), footer=_mix(bg, "#000000", 0.25),
+                  field=_mix(bg, "#000000", 0.4), border=_mix(bg, "#ffffff", 0.25),
+                  hover=_mix(bg, "#ffffff", 0.1), card=_mix(bg, "#ffffff", 0.05),
+                  card_hover=_mix(bg, "#ffffff", 0.12), chip=_mix(bg, "#ffffff", 0.08),
+                  fg="#ffffff", dim="#e4def2", accent=text)
+    return colors
+
+
+def menu_palette(dark):
+    """Palette du menu : claire, sombre, ou teintée de l'accent quand
+    « Afficher la couleur d'accentuation sur Démarrer » est activé (#1295)."""
+    try: appearance = json.loads(APPEARANCE.read_text(encoding="utf-8"))
+    except (OSError, ValueError): appearance = {}
+    if not isinstance(appearance, dict): appearance = {}
+    accent = appearance.get("accent")
+    if appearance.get("accent-surfaces") == "on" and isinstance(accent, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
+        return accent_palette(accent.lower())
+    return PALETTES["dark" if dark else "light"]
+
+
 MENU_CSS = Template("""
   #winlux-start { background: $bg; color: $fg; border: 1px solid $border; border-radius: 8px; }
   #winlux-start box, #winlux-start scrolledwindow, #winlux-start viewport { background: transparent; }
@@ -577,6 +629,7 @@ class Start(Gtk.Application):
         self.menu_side = taskbar_side()
         self.opened_at = time.monotonic()
         self.place(keyboard_shown)
+        self.apply_theme()
         self.window.show_all()
         # Volet « Pour vous » : dessiné tout de suite avec ce qui est connu,
         # mis à jour une fois le menu affiché.
@@ -888,7 +941,12 @@ class Start(Gtk.Application):
         Chaque nœud qui porte du texte ou une icône symbolique reçoit sa couleur :
         sinon le thème GTK impose la sienne (Adwaita clair : texte gris foncé des
         boutons et des champs) sur le fond du menu et le texte disparaît."""
-        self.css.load_from_data(MENU_CSS.substitute(PALETTES["dark" if dark_theme() else "light"]).encode())
+        colors = menu_palette(dark_theme())
+        # Rechargé seulement quand la palette change : le menu le vérifie à
+        # chaque ouverture (accent sur Démarrer, #1295).
+        if colors == getattr(self, "palette_shown", None): return
+        self.palette_shown = colors
+        self.css.load_from_data(MENU_CSS.substitute(colors).encode())
 
     def scroll_top(self):
         self.scroll.get_vadjustment().set_value(0)

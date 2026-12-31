@@ -34,6 +34,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -230,6 +231,47 @@ def default_wallpaper(height):
     for candidate in (SHARE / "wallpapers/winlux-prisme-nuit.png", SHARE / "wallpaper.bmp"):
         if candidate.is_file():
             return str(candidate)
+    return None
+
+
+WALLPAPER_FITS = ("fill", "fit", "stretch", "tile", "center")
+BACKDROP = 0x14121FFF  # fond sous une image qui ne couvre pas l'écran
+
+
+def wallpaper_fit():
+    """Ajustement du fond (#1292) : clé « fit » de wallpaper.json, « fill » sinon."""
+    fit = read_json(WALLPAPERS).get("fit")
+    return fit if fit in WALLPAPER_FITS else "fill"
+
+
+def fit_geometry(fit, source_width, source_height, width, height):
+    """Taille (dw, dh) de l'image décodée et position (x, y) de son coin dans
+    un écran width × height. Pour « tile », la première tuile en (0, 0)."""
+    if fit in ("tile", "center") and source_width * source_height > 50_000_000:
+        fit = "fit"  # une image géante n'est pas décodée à sa taille
+    if fit == "stretch":
+        return width, height, 0, 0
+    if fit in ("tile", "center"):
+        dw, dh = source_width, source_height
+    elif fit == "fit":
+        ratio = min(width / source_width, height / source_height)
+        dw = max(1, min(width, round(source_width * ratio)))
+        dh = max(1, min(height, round(source_height * ratio)))
+    else:
+        ratio = max(width / source_width, height / source_height)
+        dw = max(1, math.ceil(source_width * ratio))
+        dh = max(1, math.ceil(source_height * ratio))
+    if fit == "tile":
+        return dw, dh, 0, 0
+    return dw, dh, (width - dw) // 2, (height - dh) // 2
+
+
+def wallpaper_color():
+    """Couleur unie du fond (#1293) : « color » de wallpaper.json, (r, g, b)
+    entre 0 et 1, ou None quand le fond est une image."""
+    value = read_json(WALLPAPERS).get("color")
+    if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return tuple(int(value[i:i + 2], 16) / 255 for i in (1, 3, 5))
     return None
 
 
@@ -631,6 +673,7 @@ class DesktopWindow(Gtk.Window):
         self.set_size_request(area.width, area.height)
         self.wallpaper = None
         self.wallpaper_path = None
+        self.color = None
         self.scaled = None
         self.entries = []
         self.selected = set()
@@ -663,21 +706,28 @@ class DesktopWindow(Gtk.Window):
         """Note le fond à dessiner ; il est décodé au premier dessin (zoomed)."""
         _x, _y, width, height = self.geometry
         path = wallpaper_for(self.shell.output_names.get(self.monitor, self.output_name()), height)
+        fit = wallpaper_fit()
+        color = wallpaper_color()
         try:
-            key = (path, os.stat(path).st_mtime_ns) if path else None
+            key = (path, os.stat(path).st_mtime_ns, fit, color) if path else (None, 0, fit, color)
         except OSError:
-            key = (path, 0)
+            key = (path, 0, fit, color)
         if key == self.wallpaper_path:
             return
         self.wallpaper_path = key
         self.wallpaper = path
+        self.fit = fit
+        self.color = color
         self.scaled = None
         self.queue_draw()
 
     def zoomed(self, width, height):
-        """Fond « zoom » : remplit l'écran sans déformer, coupé au milieu.
+        """Fond à la taille de l'écran, selon l'ajustement choisi (#1292) :
+        « fill » remplit sans déformer et coupe au milieu, « fit » montre tout
+        avec des bandes, « stretch » déforme, « tile » répète, « center » pose
+        l'image à sa taille.
 
-        L'image est décodée directement à la taille de l'écran (un JPEG l'est
+        L'image est décodée directement à sa taille d'affichage (un JPEG l'est
         par le décodeur lui-même, bien plus vite) et seule la copie à la
         taille de l'écran reste en mémoire : une image 4K gardée entière
         coûtait 25 à 33 Mo par écran, à chaque fond du diaporama (#1298)."""
@@ -685,25 +735,46 @@ class DesktopWindow(Gtk.Window):
             return None
         if self.scaled is not None and self.scaled[0] == (width, height):
             return self.scaled[1]
-        cropped = None
+        screen = None
+        fit = getattr(self, "fit", "fill")
         try:
             _format, source_width, source_height = GdkPixbuf.Pixbuf.get_file_info(self.wallpaper)
             if _format is None or not source_width or not source_height:
                 raise GLib.Error("format inconnu")
-            ratio = max(width / source_width, height / source_height)
-            scaled = GdkPixbuf.Pixbuf.new_from_file_at_scale(self.wallpaper, max(1, math.ceil(source_width * ratio)),
-                                                             max(1, math.ceil(source_height * ratio)), False)
-            x = max(0, (scaled.get_width() - width) // 2)
-            y = max(0, (scaled.get_height() - height) // 2)
-            cropped = scaled.new_subpixbuf(x, y, min(width, scaled.get_width() - x),
-                                           min(height, scaled.get_height() - y)).copy()
-            del scaled
+            dw, dh, x, y = fit_geometry(fit, source_width, source_height, width, height)
+            if fit in ("tile", "center") and (dw, dh) != (source_width, source_height):
+                fit = "fit"  # image géante : montrée entière (fit_geometry)
+            if (dw, dh) == (source_width, source_height):
+                image = GdkPixbuf.Pixbuf.new_from_file(self.wallpaper)
+            else:
+                image = GdkPixbuf.Pixbuf.new_from_file_at_scale(self.wallpaper, dw, dh, False)
+            dw, dh = image.get_width(), image.get_height()
+            if fit in ("fill", "stretch") and x <= 0 and y <= 0 and dw >= width - x and dh >= height - y:
+                screen = image.new_subpixbuf(-x, -y, width, height).copy()
+            else:
+                screen = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, width, height)
+                screen.fill(BACKDROP)
+                if fit == "tile":
+                    # Une rangée, puis la rangée recopiée vers le bas : au plus
+                    # quelques milliers de copies, même pour une toute petite image.
+                    for column in range(0, width, dw):
+                        image.composite(screen, column, 0, min(dw, width - column), min(dh, height),
+                                        column, 0, 1, 1, GdkPixbuf.InterpType.NEAREST, 255)
+                    for row in range(dh, height, dh):
+                        screen.copy_area(0, 0, width, min(dh, height - row), screen, 0, row)
+                else:
+                    left, top = max(0, x), max(0, y)
+                    right, bottom = min(width, x + dw), min(height, y + dh)
+                    if right > left and bottom > top:
+                        image.composite(screen, left, top, right - left, bottom - top,
+                                        x, y, 1, 1, GdkPixbuf.InterpType.NEAREST, 255)
+            del image
             release_memory()
         except GLib.Error as error:
             print("bureau : fond illisible", self.wallpaper, error, file=sys.stderr)
         # Un fond illisible n'est pas redécodé à chaque dessin.
-        self.scaled = ((width, height), cropped)
-        return cropped
+        self.scaled = ((width, height), screen)
+        return screen
 
     # Grille ────────────────────────────────────────────────────────────────
     def work_area(self):
@@ -802,8 +873,13 @@ class DesktopWindow(Gtk.Window):
 
     def on_draw(self, _widget, cr):
         width, height = self.get_allocated_width(), self.get_allocated_height()
-        background = self.zoomed(width * self.get_scale_factor(), height * self.get_scale_factor())
-        if background is not None:
+        # Couleur unie (#1293) : l'image n'est alors ni décodée ni gardée.
+        color = getattr(self, "color", None)
+        background = None if color else self.zoomed(width * self.get_scale_factor(), height * self.get_scale_factor())
+        if color:
+            cr.set_source_rgb(*color)
+            cr.paint()
+        elif background is not None:
             cr.save()
             cr.scale(1 / self.get_scale_factor(), 1 / self.get_scale_factor())
             Gdk.cairo_set_source_pixbuf(cr, background, 0, 0)

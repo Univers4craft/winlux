@@ -10979,7 +10979,7 @@ pub extern "win64" fn query_performance_frequency(out: *mut i64) -> i32 {
         if out.is_null() {
             return 0;
         }
-        *out = 1_000_000_000;
+        out.write_unaligned(1_000_000_000);
     }
     1
 }
@@ -11013,7 +11013,7 @@ pub extern "win64" fn query_unbiased_interrupt_time(out: *mut u64) -> i32 {
     };
     unsafe {
         libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts);
-        *out = ts.tv_sec as u64 * 10_000_000 + ts.tv_nsec as u64 / 100;
+        out.write_unaligned(ts.tv_sec as u64 * 10_000_000 + ts.tv_nsec as u64 / 100);
     }
     1
 }
@@ -17720,6 +17720,26 @@ mod interrupt_time_tests {
         unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
         let sys = ts.tv_sec as i64 * 1_000_000_000 + ts.tv_nsec as i64;
         assert!(b <= sys && sys - b < 1_000_000_000, "{b} {sys}");
+    }
+
+    /// Compteurs 64 bits écrits dans un tampon aligné sur 4 octets
+    /// seulement, comme le LARGE_INTEGER d'un programme x86 : la
+    /// compilation de débogage s'arrêtait sur l'écriture alignée (#1654).
+    #[test]
+    fn compteurs_64_bits_dans_un_tampon_aligne_sur_4() {
+        let mut buf = [0u32; 4];
+        let p = buf.as_mut_ptr().wrapping_add(1) as *mut u8;
+        let p = if (p as usize) % 8 == 0 {
+            p.wrapping_add(4)
+        } else {
+            p
+        };
+        assert_eq!(super::query_performance_frequency(p as *mut i64), 1);
+        assert_eq!(unsafe { (p as *const i64).read_unaligned() }, 1_000_000_000);
+        assert_eq!(super::query_performance_counter(p as *mut i64), 1);
+        assert!(unsafe { (p as *const i64).read_unaligned() } > 0);
+        assert_eq!(super::query_unbiased_interrupt_time(p as *mut u64), 1);
+        assert!(unsafe { (p as *const u64).read_unaligned() } > 0);
     }
 
     #[test]

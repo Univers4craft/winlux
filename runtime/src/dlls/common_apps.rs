@@ -1708,6 +1708,8 @@ pub const ORDINALS: &[(&str, u16, &str)] = &[
     // CurrPorts, WinLister (#1073) : numéro lu dans ComCtl32.Lib (c/um/x64)
     // du paquet NuGet Microsoft.Windows.SDK.CPP.x64 10.0.28000.3231.
     ("comctl32", 6, "CreateStatusWindowA"),
+    // Cmder (#438) : numéro lu dans ComCtl32.Lib (c/um/x64) du même paquet.
+    ("comctl32", 8, "CreateMappedBitmap"),
     // Everything (#441) : numéro lu dans shell32.lib (c/um/x64) du paquet
     // NuGet Microsoft.Windows.SDK.CPP.x64 10.0.28000.3231.
     ("shell32", 16, "ILFindLastID"),

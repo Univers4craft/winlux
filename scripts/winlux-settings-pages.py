@@ -489,6 +489,16 @@ _TR = {
     "Winlux Aube": ("Winlux Dawn", "Winlux Amanecer", "Winlux Morgenröte"),
     "Classique": ("Classic", "Clásico", "Klassisch"),
     "Choisir une photo…": ("Browse photos…", "Elegir una foto…", "Foto auswählen…"),
+    "Choisir automatiquement une couleur d’accentuation d’après mon arrière-plan": ("Automatically pick an accent colour from my background", "Elegir automáticamente un color de énfasis según mi fondo", "Akzentfarbe automatisch aus meinem Hintergrund wählen"),
+    "Afficher la couleur d’accentuation sur Démarrer et la barre des tâches": ("Show accent colour on Start and taskbar", "Mostrar el color de énfasis en Inicio y en la barra de tareas", "Akzentfarbe auf Start und Taskleiste anzeigen"),
+    "Définir pour tous les écrans": ("Set for all screens", "Establecer para todas las pantallas", "Für alle Bildschirme festlegen"),
+    "Définir pour l’écran {n}": ("Set for screen {n}", "Establecer para la pantalla {n}", "Für Bildschirm {n} festlegen"),
+    "Ajustement de l’image": ("Choose a fit for your desktop image", "Ajuste de la imagen", "Bildanpassung"),
+    "Remplir": ("Fill", "Rellenar", "Füllen"),
+    "Ajuster": ("Fit", "Ajustar", "Anpassen"),
+    "Étirer": ("Stretch", "Expandir", "Strecken"),
+    "Mosaïque": ("Tile", "Mosaico", "Kacheln"),
+    "Centrer": ("Centre", "Centrar", "Zentrieren"),
     "Mode de couleur": ("Color mode", "Modo de color", "Farbmodus"),
     "Sombre": ("Dark", "Oscuro", "Dunkel"),
     "Clair": ("Light", "Claro", "Hell"),
@@ -1813,6 +1823,40 @@ def desktop_wallpaper():
     return ""
 
 
+WALLPAPER_FITS = (("fill", "Remplir"), ("fit", "Ajuster"), ("stretch", "Étirer"), ("tile", "Mosaïque"), ("center", "Centrer"))
+
+
+def wallpaper_fit():
+    """Ajustement du fond (#1292) : clé « fit » de wallpaper.json, « fill » sinon."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "winlux/wallpaper.json"
+    try: stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError): stored = {}
+    fit = stored.get("fit") if isinstance(stored, dict) else None
+    return fit if fit in dict(WALLPAPER_FITS) else "fill"
+
+
+def connected_screens(status):
+    """Noms des écrans branchés (display_N_name du statut), dans l'ordre de la
+    page Écran : la clé de chaque fond dans « outputs » (#1297)."""
+    try: count = min(8, int(status.get("display_count", "0")))
+    except (TypeError, ValueError): count = 0
+    names = [status.get(f"display_{n}_name", "") for n in range(1, count + 1)]
+    return [name for name in names if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,32}", name)]
+
+
+# Couleurs unies proposées pour le fond (#1293), choisies pour Winlux.
+BACKGROUND_COLORS = ("#1e1e2e", "#2b2d42", "#0f4c5c", "#1b4332", "#5f0f40", "#6a3df0", "#c9ada7", "#f2e9e4")
+
+
+def wallpaper_solid_color():
+    """Couleur unie du fond (#1293) : « color » de wallpaper.json, sinon None."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "winlux/wallpaper.json"
+    try: stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError): stored = {}
+    value = stored.get("color") if isinstance(stored, dict) else None
+    return value.lower() if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value) else None
+
+
 def wallpaper_variant(path, height=None):
     """Fond « Aurore » (#596) : définition 1440p ou 4K quand l'écran la vaut
     et qu'elle est installée, sinon le 1080p au nom court."""
@@ -2698,7 +2742,8 @@ class ExtraPages:
                                                                      align=self.status.get("align") or "center")),
                            False, False, 0)
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
-        heading = Gtk.Label(label=_t(named[current]) if current in named else (Path(current).name if current else _t("Couleur unie")),
+        solid = wallpaper_solid_color()
+        heading = Gtk.Label(label=_t("Couleur unie") if solid else _t(named[current]) if current in named else (Path(current).name if current else _t("Couleur unie")),
                             xalign=0, ellipsize=3)
         heading.get_style_context().add_class("hero-title")
         texts.pack_start(heading, False, False, 0)
@@ -2711,6 +2756,7 @@ class ExtraPages:
         self.body.pack_start(preview, False, False, 0)
         self.section(_t("Arrière-plan"))
         flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4, row_spacing=10, column_spacing=10)
+        screens = connected_screens(self.status)
         for path, title in wallpapers():
             button = Gtk.Button()
             # Fond en place : liseré de l'accentuation plutôt qu'une coche dans le texte.
@@ -2721,6 +2767,12 @@ class ExtraPages:
             inner.pack_start(Gtk.Label(label=_t(title)), False, False, 0)
             button.add(inner)
             button.connect("clicked", lambda *_, p=path: fixed_then(["winlux-personalize", "wallpaper", str(p)]))
+            if len(screens) > 1:
+                # Plusieurs écrans (#1297) : clic droit ou touche Menu, un fond
+                # pour tous ou pour un seul (outputs de wallpaper.json).
+                button.connect("button-press-event", lambda w, event, p=path: event.button == 3 and
+                               self.wallpaper_menu(w, screens, p, fixed_then, event) or False)
+                button.connect("popup-menu", lambda w, p=path: self.wallpaper_menu(w, screens, p, fixed_then, None))
             flow.add(button)
         self.body.pack_start(flow, False, False, 0)
         images = Gtk.FileFilter()
@@ -2729,6 +2781,9 @@ class ExtraPages:
         box = self.card()
         self.row(box, _t("Choisir une photo…"), self.browse_button(
             _t("Choisir une photo…"), images, lambda path: fixed_then(["winlux-personalize", "wallpaper", path])))
+        # Ajustement de l'image (#1292), appliqué par le bureau de Winlux.
+        self.combo(box, _t("Ajustement de l’image"), [(key, _t(label)) for key, label in WALLPAPER_FITS], wallpaper_fit(),
+                   lambda value: self.tool(["winlux-personalize", "wallpaper-fit", value], refresh=False))
         modes = [("dark", _t("Sombre")), ("light", _t("Clair"))]
         if tool: modes.append(("auto", _t("Automatique : clair le jour, sombre le soir")))
         mode = "auto" if moods.get("theme_auto") == "on" else prefs.get("theme", "dark")
@@ -2738,8 +2793,7 @@ class ExtraPages:
             else: fixed_then(["winlux-personalize", "theme", value])
         self.combo(box, _t("Mode de couleur"), modes, mode, set_mode,
                    _t("Lever et coucher du soleil calculés pour votre fuseau horaire.") if mode == "auto" else None)
-        if tool:
-            self.wallpaper_modes(box, tool, moods)
+        self.wallpaper_modes(box, tool, moods)
         self.animated_wallpaper(box)
         self.section(_t("Couleur d’accentuation"))
         palette = Gtk.Box(spacing=8)
@@ -2769,6 +2823,14 @@ class ExtraPages:
             round(v * 255) for v in (w.get_rgba().red, w.get_rgba().green, w.get_rgba().blue))]))
         palette.pack_start(custom, False, False, 0)
         self.body.pack_start(palette, False, False, 0)
+        # Accent tiré du fond et accent sur Démarrer et la barre (#1295).
+        box = self.card()
+        self.switch(box, _t("Choisir automatiquement une couleur d’accentuation d’après mon arrière-plan"),
+                    prefs.get("accent-auto") == "on",
+                    lambda on: self.tool(["winlux-personalize", "accent-auto", "on" if on else "off"]))
+        self.switch(box, _t("Afficher la couleur d’accentuation sur Démarrer et la barre des tâches"),
+                    prefs.get("accent-surfaces") == "on",
+                    lambda on: self.tool(["winlux-personalize", "accent-surfaces", "on" if on else "off"]))
         self.section(_t("Barre des tâches"))
         box = self.card()
         # Style, recherche et position de la barre (#703, #110), réglages du compte.
@@ -2875,13 +2937,32 @@ class ExtraPages:
                     lambda value: self.tool(["winlux-fond-anime", "enable" if value else "disable"]), hint)
 
     def wallpaper_modes(self, box, tool, moods):
-        """Diaporama ou fond selon l'heure (winlux-ambiance, #281)."""
+        """Image, couleur unie (#1293), diaporama ou fond selon l'heure
+        (winlux-ambiance, #281 ; ces deux-là seulement s'il est installé)."""
+        solid = wallpaper_solid_color()
         mode = moods.get("wallpaper", "fixed")
+        if solid and mode == "fixed": mode = "color"
         reopen = lambda: self.select(self.nav, None)
-        self.combo(box, _t("Personnaliser l’arrière-plan"),
-                   [("fixed", _t("Image")), ("slideshow", _t("Diaporama")),
-                    ("daynight", _t("Winlux Aube le jour, Winlux Nuit le soir"))], mode,
-                   lambda value: self.tool(tool + ["set", "WALLPAPER", value], refresh=False, after=reopen))
+        items = [("fixed", _t("Image")), ("color", _t("Couleur unie"))]
+        if tool:
+            items += [("slideshow", _t("Diaporama")), ("daynight", _t("Winlux Aube le jour, Winlux Nuit le soir"))]
+
+        def choose(value):
+            color = ["winlux-personalize", "wallpaper-color", (solid or BACKGROUND_COLORS[0]) if value == "color" else "none"]
+            ambiance = "fixed" if value in ("fixed", "color") else value
+            if tool and moods.get("wallpaper", "fixed") != ambiance:
+                # La couleur s'efface avant le diaporama, et ne se pose qu'une
+                # fois le diaporama arrêté.
+                if value == "color":
+                    self.tool(tool + ["set", "WALLPAPER", ambiance], refresh=False, after=lambda: self.tool(color, refresh=False, after=reopen))
+                else:
+                    self.tool(color, refresh=False, after=lambda: self.tool(tool + ["set", "WALLPAPER", ambiance], refresh=False, after=reopen))
+            else:
+                self.tool(color, refresh=False, after=reopen)
+        self.combo(box, _t("Personnaliser l’arrière-plan"), items, mode, choose)
+        if mode == "color":
+            self.solid_colors(box, solid or BACKGROUND_COLORS[0], reopen)
+            return
         if mode != "slideshow": return
         folder = moods.get("slide_folder") or ""
         chooser = Gtk.Button(label=_t("Parcourir…"))
@@ -2908,6 +2989,50 @@ class ExtraPages:
         self.switch(box, _t("Ordre aléatoire"), moods.get("slide_shuffle") == "on",
                     lambda on: self.tool(tool + ["set", "SLIDE_SHUFFLE", "on" if on else "off"], refresh=False))
         self.actions(box, [(_t("Image suivante"), lambda: self.tool(tool + ["next"], refresh=False), bool(folder))])
+
+    def wallpaper_menu(self, widget, screens, path, fixed_then, event):
+        """Menu d'une vignette de fond : tous les écrans, ou un seul (#1297)."""
+        menu = Gtk.Menu()
+        choices = [(_t("Définir pour tous les écrans"), ["winlux-personalize", "wallpaper", str(path)])]
+        choices += [(_t("Définir pour l’écran {n}").format(n=n) + f" ({name})",
+                     ["winlux-personalize", "wallpaper-output", name, str(path)]) for n, name in enumerate(screens, 1)]
+        for label, args in choices:
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", lambda *_, a=args: fixed_then(a))
+            menu.append(item)
+        menu.show_all()
+        menu.attach_to_widget(widget, None)
+        if event is not None: menu.popup_at_pointer(event)
+        else: menu.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+        return True
+
+    def solid_colors(self, box, solid, reopen):
+        """Rangée de couleurs unies du fond et couleur personnalisée (#1293)."""
+        palette = Gtk.Box(spacing=8)
+        for color in BACKGROUND_COLORS:
+            swatch = Gtk.Button(label="✓" if solid == color else " ")
+            swatch.set_size_request(36, 30)
+            swatch.set_tooltip_text(color.upper())
+            swatch.get_accessible().set_name(_t("Couleur unie") + " " + color.upper())
+            if solid == color: swatch.get_style_context().add_class("chosen")
+            provider = Gtk.CssProvider()
+            provider.load_from_data(f"button, button label {{ background: {color}; color: {text_on(color)}; font-weight: bold; "
+                                    f"border-color: {color}; }}".encode())
+            swatch.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_USER + 2)
+            swatch.connect("clicked", lambda *_, c=color: self.tool(["winlux-personalize", "wallpaper-color", c], refresh=False, after=reopen))
+            palette.pack_start(swatch, False, False, 0)
+        custom = Gtk.ColorButton(title=_t("Personnalisée…"))
+        current = Gdk.RGBA()
+        if not current.parse(solid): current.parse(BACKGROUND_COLORS[0])
+        custom.set_rgba(current)
+        custom.set_use_alpha(False)
+        custom.set_tooltip_text(_t("Personnalisée…"))
+        custom.get_accessible().set_name(_t("Personnalisée…"))
+        if solid not in BACKGROUND_COLORS: custom.get_style_context().add_class("chosen")
+        custom.connect("color-set", lambda w: self.tool(["winlux-personalize", "wallpaper-color", "#%02x%02x%02x" % tuple(
+            round(v * 255) for v in (w.get_rgba().red, w.get_rgba().green, w.get_rgba().blue))], refresh=False, after=reopen))
+        palette.pack_start(custom, False, False, 0)
+        self.row(box, _t("Couleur unie"), palette)
 
     def theme_files(self):
         """Thème complet (fond, couleur, barre, sons) en un fichier .wlxtheme (#281)."""

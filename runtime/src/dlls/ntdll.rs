@@ -808,7 +808,8 @@ pub unsafe extern "win64" fn rtl_query_performance_counter(counter: *mut i64) ->
     }
     let mut ts: libc::timespec = std::mem::zeroed();
     libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts);
-    *counter = ts.tv_sec as i64 * 1_000_000_000 + ts.tv_nsec as i64;
+    // Un programme x86 passe un LARGE_INTEGER aligné sur 4 octets seulement.
+    counter.write_unaligned(ts.tv_sec as i64 * 1_000_000_000 + ts.tv_nsec as i64);
     1
 }
 
@@ -816,7 +817,7 @@ pub unsafe extern "win64" fn rtl_query_performance_frequency(freq: *mut i64) -> 
     if freq.is_null() {
         return 0;
     }
-    *freq = 1_000_000_000; // nanoseconds
+    freq.write_unaligned(1_000_000_000); // nanoseconds
     1
 }
 

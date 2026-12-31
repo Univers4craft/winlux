@@ -573,6 +573,7 @@ def show_slide(picture, previous=None):
         except (OSError, ValueError): stored = {}
         if not isinstance(stored, dict): stored = {}
         stored.pop("outputs", None)
+        stored.pop("color", None)  # une image remplace la couleur unie (#1293)
         stored["default"] = shown
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(path.name + ".tmp")
@@ -600,6 +601,10 @@ def show_slide(picture, previous=None):
                            stderr=subprocess.DEVNULL, timeout=10)
         except (OSError, subprocess.SubprocessError):
             pass
+    # Accent automatique (#1295) : il suit l'image du diaporama.
+    try: auto = json.loads((path.parent / "appearance.json").read_text(encoding="utf-8")).get("accent-auto") == "on"
+    except (OSError, ValueError, AttributeError): auto = False
+    if auto: personalize("accent-auto", "refresh")
     return True
 
 
