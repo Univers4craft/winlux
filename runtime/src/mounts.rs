@@ -120,19 +120,26 @@ fn root_registry_file() -> PathBuf {
 
 /// Processus de root : écrit et lit le registre de root seul.
 fn privileged() -> bool {
+    // Tests unitaires : root ou compte selon `WINLUX_TEST_PRIVILEGED`, quel
+    // que soit le compte qui les lance (en root ou non).
     #[cfg(test)]
-    if std::env::var_os("WINLUX_TEST_PRIVILEGED").is_some() {
-        return true;
+    return std::env::var_os("WINLUX_TEST_PRIVILEGED").is_some();
+    #[cfg(not(test))]
+    unsafe {
+        libc::geteuid() == 0
     }
-    unsafe { libc::geteuid() == 0 }
 }
 
-/// Propriétaire attendu des fichiers du registre de root : root, ou le
-/// compte qui lance les tests unitaires.
+/// Propriétaire attendu des fichiers du registre de root : toujours root
+/// (uid 0). Seuls les tests unitaires, qui ne tournent pas en root en CI,
+/// nomment le compte qui joue root (`WINLUX_TEST_ROOT_UID`).
 fn root_uid() -> u32 {
     #[cfg(test)]
-    if std::env::var_os("WINLUX_TEST_PRIVILEGED").is_some() {
-        return unsafe { libc::geteuid() };
+    if let Some(uid) = std::env::var("WINLUX_TEST_ROOT_UID")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return uid;
     }
     0
 }
@@ -618,6 +625,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::env::set_var("WINLUX_STATE_DIR", &dir);
+        // Le compte qui lance les tests joue root (la CI ne tourne pas en root).
+        let me = unsafe { libc::geteuid() };
+        std::env::set_var("WINLUX_TEST_ROOT_UID", me.to_string());
         // Un compte a posé d'avance un dossier root/ ouvert à tous.
         std::fs::create_dir(dir.join("root")).unwrap();
         std::fs::set_permissions(dir.join("root"), std::fs::Permissions::from_mode(0o777)).unwrap();
@@ -662,6 +672,18 @@ mod tests {
         assert!(!list()
             .iter()
             .any(|m| m.mountpoint == PathBuf::from("/run/winlux/media/x") && m.kind == "disk"));
+        // Registre de root protégé mais à un autre compte que root : écarté.
+        std::fs::set_permissions(
+            dir.join("root/mounts.tsv"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        assert_eq!(list()[0].mountpoint, PathBuf::from("/run/winlux/media/x"));
+        std::env::set_var("WINLUX_TEST_ROOT_UID", (me + 1).to_string());
+        assert!(!list()
+            .iter()
+            .any(|m| m.mountpoint == PathBuf::from("/run/winlux/media/x") && m.kind == "disk"));
+        std::env::remove_var("WINLUX_TEST_ROOT_UID");
         std::env::remove_var("WINLUX_STATE_DIR");
         let _ = std::fs::remove_dir_all(&dir);
     }
