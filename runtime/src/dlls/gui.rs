@@ -4876,6 +4876,12 @@ pub const BACKEND_GEOMETRY: u32 = 0x5751;
 /// posté par un programme : GetCurrentInputMessageSource le rattache à son
 /// appareil (#1932).
 pub const BACKEND_INPUT: u32 = 0x5752;
+/// `l_private` du WM_SIZE posté par CreateWindowEx. Il ne sort de la file
+/// qu'après les SetWindowPos du programme : il porte alors la taille client
+/// du moment, pas celle de la création. Windows n'annonce jamais une taille
+/// périmée ; 7-Zip mettait sa liste en page pour la hauteur de création
+/// (260 px) dans une fenêtre de 574 (#1047), WinDirStat pareil (#1094).
+pub const CREATION_SIZE: u32 = 0x5753;
 
 /// Messages souris de la zone client et du cadre, et WM_POINTER*.
 pub fn is_mouse_message(message: u32) -> bool {
@@ -5691,6 +5697,19 @@ pub fn take_message(q: &Queue, hwnd: usize, min: u32, max: u32) -> Option<Msg> {
         }
         break m;
     };
+    let taken = if taken.message == WM_SIZE && taken.l_private == CREATION_SIZE {
+        let lparam = window_client_rect(taken.hwnd).map_or(taken.lparam, |c| {
+            (((c.height() as u32 as usize & 0xFFFF) << 16) | (c.width() as u32 as usize & 0xFFFF))
+                as isize
+        });
+        Msg {
+            lparam,
+            l_private: 0,
+            ..taken
+        }
+    } else {
+        taken
+    };
     if taken.message == WM_PAINT {
         // Le WM_PAINT n'est plus en file ; la zone reste invalidée tant que
         // BeginPaint/ValidateRect n'a pas été appelé (voir `pending_paint`).
@@ -6128,9 +6147,16 @@ pub fn window_style(hwnd: usize) -> Option<u32> {
 pub fn is_see_through_child(hwnd: usize) -> bool {
     const WS_CHILD: u32 = 0x4000_0000;
     const WS_EX_TRANSPARENT: u32 = 0x20;
-    let see_through = lock(windows())
-        .get(&hwnd)
-        .is_some_and(|w| w.style & WS_CHILD != 0 && w.ex_style & WS_EX_TRANSPARENT != 0);
+    // La fenêtre X d'un enfant est créée avant WM_NCCREATE, quand le
+    // contrôle n'est pas encore enregistré : la classe dit aussi si c'en est
+    // un. Sans cela, les STATIC WS_EX_TRANSPARENT de nsDialogs (page
+    // d'accueil NSIS) devenaient InputOnly et leur texte n'apparaissait
+    // jamais (#1159).
+    let see_through = lock(windows()).get(&hwnd).is_some_and(|w| {
+        w.style & WS_CHILD != 0
+            && w.ex_style & WS_EX_TRANSPARENT != 0
+            && super::controls::builtin_class(&w.class).is_none()
+    });
     see_through && super::controls::kind_of(hwnd).is_none()
 }
 
@@ -6852,6 +6878,13 @@ pub(crate) mod tests {
         insert_window(opaque, fenetre_essai(0x4600_0000, 0, parent));
         let haut = alloc_hwnd();
         insert_window(haut, fenetre_essai(0x06c8_0000, 0x20, 0));
+        // #1159 : STATIC WS_EX_TRANSPARENT de nsDialogs, avant WM_NCCREATE.
+        let texte = alloc_hwnd();
+        let mut w = fenetre_essai(0x5400_0000, 0x20, parent);
+        w.class = "STATIC".to_string();
+        insert_window(texte, w);
+        assert!(!is_see_through_child(texte));
+        destroy_window(texte);
         assert!(is_see_through_child(legacy));
         assert!(!is_see_through_child(opaque));
         assert!(!is_see_through_child(haut));

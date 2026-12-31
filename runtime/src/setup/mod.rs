@@ -20,6 +20,7 @@ pub mod license;
 pub mod lzma;
 pub mod msix;
 pub mod nsis;
+mod nsis_bzip2;
 pub mod programs;
 pub mod run;
 pub mod sevenz;
@@ -567,6 +568,16 @@ impl Installer {
 
     /// Ouvre un fichier en écriture (chemin Windows), dossiers compris.
     pub fn create_file(&mut self, win: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+        let path = self.prepare_file(win)?;
+        let f = std::fs::File::create(&path)?;
+        Ok((path, f))
+    }
+
+    /// Contrôles et suivi d'un fichier à poser, sans l'ouvrir : dossier
+    /// refusé, droits d'une version en lecture seule, programme ouvert
+    /// (attente ou abandon), fichier créé noté pour rollback et manifeste.
+    /// Pour qui le remplace d'un coup par un rename (NSIS, #1635).
+    pub fn prepare_file(&mut self, win: &str) -> std::io::Result<PathBuf> {
         let path = crate::paths::to_linux(win);
         // Un dossier (C:\ lui-même, nom vide) n'est jamais ouvert comme un
         // fichier, et ses droits ne sont pas touchés (#1722, #1723).
@@ -596,9 +607,8 @@ impl Installer {
         wait_image_free(&path, &mut |name| {
             crate::dlls::gui::backend_is_interactive() && ask_close(name)
         })?;
-        let f = std::fs::File::create(&path)?;
         self.note_file(&path);
-        Ok((path, f))
+        Ok(path)
     }
 
     /// Installation en échec : efface les fichiers qu'elle a créés et les
@@ -951,12 +961,22 @@ pub fn remove(m: &Manifest, log: &mut Logger) {
     refresh_launchers();
 }
 
+/// Fichier de l'installateur projeté en lecture seule (#1126) : un
+/// installateur NSIS de 723 Mo (SuperTuxKart 1.5) lu par `fs::read` restait
+/// entier en mémoire anonyme pendant toute l'installation, et le noyau tuait
+/// le processus sur une machine de 3 Go. Projeté (comme `detect_file`, #997),
+/// il n'occupe que les pages lues, que le noyau reprend sous pression
+/// puisqu'elles sont sur le disque.
+fn open_installer(path: &Path) -> Result<crate::loader::ImageFile, String> {
+    crate::loader::ImageFile::open(path).map_err(|e| format!("{} : {e}", path.display()))
+}
+
 /// Informations sur un installateur.
 pub fn info(path: &Path) -> Result<Info, String> {
     if msix::is_package(path) {
         return msix::info(path);
     }
-    let data = std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?;
+    let data = open_installer(path)?;
     match detect(&data) {
         Some(Kind::Inno) => inno::info(&data),
         Some(Kind::Nsis) => nsis::info(&data, path),
@@ -975,7 +995,7 @@ pub fn install(path: &Path, opts: &Options, log: Logger) -> Result<Manifest, Str
         inst = Installer::new(Kind::Msix, log);
         msix::install(path, opts, &mut inst)
     } else {
-        let data = std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?;
+        let data = open_installer(path)?;
         let kind =
             detect(&data).ok_or("ce programme n'est pas un installateur NSIS ou Inno Setup")?;
         inst = Installer::new(kind, log);
@@ -1262,6 +1282,8 @@ pub fn cli(args: &[String]) -> i32 {
                     opts.silent = true;
                 }
             }
+            // Options sans interface de Squirrel (#1633).
+            "--silent" | "-s" | "-silent" => opts.silent = true,
             "/nodesktop" | "--no-desktop" => opts.no_desktop = true,
             "--desktop" => opts.desktop = true,
             "--allow-unverified" => opts.allow_unverified = true,
@@ -1271,8 +1293,11 @@ pub fn cli(args: &[String]) -> i32 {
                     opts.dir = Some(d.trim_matches('"').to_string());
                 } else if let Some(d) = a.strip_prefix("--dir=") {
                     opts.dir = Some(d.to_string());
-                } else if lower.starts_with('/') && !Path::new(a).exists() {
-                    // Option propre à l'installateur : ignorée.
+                } else if (lower.starts_with('/') || lower.starts_with('-'))
+                    && !Path::new(a).exists()
+                {
+                    // Option propre à l'installateur (`/…`, `-…`, `--…`) :
+                    // ignorée, jamais prise pour le fichier (#1633).
                 } else if file.is_none() {
                     file = Some(a.clone());
                 }
@@ -1413,6 +1438,17 @@ pub fn le_u64(d: &[u8], off: usize) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une option inconnue de l'installateur n'est jamais prise pour le
+    /// fichier à installer (#1633) : sans fichier, l'aide (code 2).
+    #[test]
+    fn option_inconnue_pas_un_fichier_1633() {
+        assert_eq!(cli(&["--silent".to_string()]), 2);
+        assert_eq!(
+            cli(&["--une-option-inconnue".to_string(), "-x".to_string()]),
+            2
+        );
+    }
 
     /// Un programme ouvert n'est jamais réécrit sur place : l'installation
     /// attend qu'il soit fermé, ou s'arrête sur Annuler (#2900).
@@ -1602,6 +1638,13 @@ pub fn launch(exe: &Path, args: &[String]) -> Option<i32> {
     }
     if bundle || detected.is_some() {
         if let Err(code) = elevation::require(exe, &[]) {
+            return Some(code);
+        }
+    }
+    // Installateur lancé directement, avec affichage : l'assistant entier
+    // s'ouvre et fait l'installation (#1127).
+    if matches!(detected, Some(Kind::Nsis | Kind::Inno)) {
+        if let Some(code) = license::full_wizard(exe, args) {
             return Some(code);
         }
     }

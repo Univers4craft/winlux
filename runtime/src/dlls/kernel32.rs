@@ -5973,7 +5973,41 @@ pub(crate) fn is_guard_page_try(addr: usize) -> Option<bool> {
 /// validée jusqu'au sommet. coreclr cherche cette page de garde quand une
 /// exception n'est pas gérée : sans elle, il conclut à un débordement de
 /// pile et s'arrête sur « Stack overflow. » au lieu d'afficher l'exception.
+#[cfg(test)]
 fn stack_region(address: usize, limit: usize, base: usize) -> MemoryBasicInformation {
+    stack_region_used(address, limit, base, limit)
+}
+
+/// Plus basse page déjà touchée de la pile [limit, base), d'après mincore.
+/// Sous Windows, seule la partie haute d'une pile est validée, avec la page
+/// de garde juste dessous. Le ramasse-miettes de Mono (Boehm,
+/// GC_get_stack_min) descend page par page avec VirtualQuery jusqu'à cette
+/// garde : placée au bas de la réservation, il parcourait les 32 Mo de la
+/// pile d'un fil Unity (#1574).
+fn stack_lowest_used(limit: usize, base: usize) -> usize {
+    const PAGE: usize = 4096;
+    let (lo, hi) = (limit & !(PAGE - 1), base & !(PAGE - 1));
+    if hi <= lo {
+        return limit;
+    }
+    let mut present = vec![0u8; (hi - lo) / PAGE];
+    if unsafe { libc::mincore(lo as *mut c_void, hi - lo, present.as_mut_ptr()) } != 0 {
+        return limit;
+    }
+    present
+        .iter()
+        .position(|p| p & 1 != 0)
+        .map_or(limit, |i| lo + i * PAGE)
+}
+
+/// `stack_region` dont la partie validée commence à `used` (la plus basse
+/// page touchée), avec la page de garde juste dessous.
+fn stack_region_used(
+    address: usize,
+    limit: usize,
+    base: usize,
+    used: usize,
+) -> MemoryBasicInformation {
     const PAGE: usize = 4096;
     const MEM_COMMIT: u32 = 0x1000;
     const MEM_RESERVE: u32 = 0x2000;
@@ -5981,8 +6015,8 @@ fn stack_region(address: usize, limit: usize, base: usize) -> MemoryBasicInforma
     const PAGE_READWRITE: u32 = 4;
     const PAGE_GUARD: u32 = 0x100;
     let page = address & !(PAGE - 1);
-    let guard = limit + PAGE;
-    let committed = (limit + 2 * PAGE).min(base);
+    let committed = (used & !(PAGE - 1)).max(limit + 2 * PAGE).min(base);
+    let guard = committed.saturating_sub(PAGE).max(limit);
     let (lo, hi, state, protect) = if page < guard {
         (limit, guard, MEM_RESERVE, 0)
     } else if page < committed {
@@ -6014,8 +6048,15 @@ fn linux_region(address: usize) -> (Option<MemoryBasicInformation>, Option<usize
             )
         };
         if limit < base && address >= limit && address < base {
-            return (Some(stack_region(address, limit, base)), None);
+            let used = stack_lowest_used(limit, base);
+            return (Some(stack_region_used(address, limit, base, used)), None);
         }
+    }
+    // Pile d'un autre fil : le ramasse-miettes la parcourt depuis le pointeur
+    // de pile qu'il a relevé en arrêtant ce fil (#1574).
+    if let Some((limit, base)) = crate::process::thread_stack_containing(address) {
+        let used = stack_lowest_used(limit, base);
+        return (Some(stack_region_used(address, limit, base, used)), None);
     }
     if let Some(answer) = procmap_query(address) {
         return answer;
@@ -10242,9 +10283,15 @@ unsafe fn set_current_directory_str(path: &str) -> i32 {
 /// défaut : c'est un tmpfs, et un installateur qui y décompresse des
 /// centaines de Mo épuise la mémoire (#2326).
 pub(crate) fn temp_path() -> String {
+    // Une valeur en forme de chemin Linux (« /tmp ») vient de la session
+    // Linux qui a lancé le runtime, pas du programme Windows : elle désigne
+    // un tmpfs en mémoire et sortait Z:\tmp\ au lieu du dossier du profil
+    // (#1647, #2326). Une valeur Windows, même Z:\…, reste suivie.
     let p = ["TMP", "TEMP"]
         .iter()
-        .find_map(|k| env_value(k).filter(|v| !v.trim().is_empty()))
+        .find_map(|k| {
+            env_value(k).filter(|v| !v.trim().is_empty() && !v.trim_start().starts_with('/'))
+        })
         .map(|v| crate::paths::to_linux(&v))
         .filter(|p| p.is_absolute())
         .unwrap_or_else(crate::paths::profile_temp);
@@ -10932,7 +10979,7 @@ pub extern "win64" fn query_performance_frequency(out: *mut i64) -> i32 {
         if out.is_null() {
             return 0;
         }
-        *out = 1_000_000_000;
+        out.write_unaligned(1_000_000_000);
     }
     1
 }
@@ -10966,7 +11013,7 @@ pub extern "win64" fn query_unbiased_interrupt_time(out: *mut u64) -> i32 {
     };
     unsafe {
         libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts);
-        *out = ts.tv_sec as u64 * 10_000_000 + ts.tv_nsec as u64 / 100;
+        out.write_unaligned(ts.tv_sec as u64 * 10_000_000 + ts.tv_nsec as u64 / 100);
     }
     1
 }
@@ -17567,6 +17614,66 @@ mod pile_virtual_query {
         assert_eq!(haut.base_address as usize + haut.region_size, base);
         assert_eq!(haut.allocation_base as usize, limit);
     }
+
+    #[test]
+    fn la_garde_suit_la_partie_touchee_1574() {
+        let (limit, base) = (0x10_0000usize, 0x20_0000usize);
+        let used = 0x1f_0000;
+        let r = |a| super::stack_region_used(a, limit, base, used);
+        assert_eq!(
+            (r(used - 4096).state, r(used - 4096).protect),
+            (0x1000, 0x104)
+        );
+        assert_eq!(r(used - 4096).base_address as usize, used - 4096);
+        assert_eq!(r(used - 8192).state, 0x2000);
+        assert_eq!(r(limit).region_size, used - 4096 - limit);
+        assert_eq!((r(used).protect, r(used).region_size), (4, base - used));
+    }
+
+    /// Parcours de Boehm (GC_get_stack_min) : descendre de région en région
+    /// tant que la page est PAGE_READWRITE sans PAGE_GUARD. Rend le nombre
+    /// d'appels et le bas trouvé.
+    fn boehm_walk(start: usize) -> (usize, usize) {
+        let mut info: super::MemoryBasicInformation = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<super::MemoryBasicInformation>();
+        let query = |a: usize, info: &mut super::MemoryBasicInformation| unsafe {
+            super::virtual_query(a as *const _, info, size)
+        };
+        assert_eq!(query(start, &mut info), size);
+        let mut calls = 1;
+        loop {
+            let bottom = info.base_address as usize;
+            query(bottom - 1, &mut info);
+            calls += 1;
+            if info.protect & 4 == 0 || info.protect & 0x100 != 0 || calls > 100_000 {
+                return (calls, bottom);
+            }
+        }
+    }
+
+    #[test]
+    fn le_parcours_de_mono_s_arrete_vite_sur_une_autre_pile_1574() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        let t = std::thread::Builder::new()
+            .stack_size(32 << 20)
+            .spawn(move || {
+                crate::process::init_thread();
+                let marker = 0u8;
+                tx.send(&marker as *const u8 as usize).unwrap();
+                stop_rx.recv().ok();
+            })
+            .unwrap();
+        let sp = rx.recv().unwrap();
+        let (calls, bottom) = boehm_walk(sp);
+        stop_tx.send(()).unwrap();
+        t.join().unwrap();
+        assert!(
+            calls < 200,
+            "{calls} appels, bas 0x{bottom:x}, pile 0x{sp:x}"
+        );
+        assert!(bottom <= sp);
+    }
 }
 
 /// Attend (au plus 30 s) que le processus `pid` soit arrêté par SIGSTOP,
@@ -17613,6 +17720,26 @@ mod interrupt_time_tests {
         unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
         let sys = ts.tv_sec as i64 * 1_000_000_000 + ts.tv_nsec as i64;
         assert!(b <= sys && sys - b < 1_000_000_000, "{b} {sys}");
+    }
+
+    /// Compteurs 64 bits écrits dans un tampon aligné sur 4 octets
+    /// seulement, comme le LARGE_INTEGER d'un programme x86 : la
+    /// compilation de débogage s'arrêtait sur l'écriture alignée (#1654).
+    #[test]
+    fn compteurs_64_bits_dans_un_tampon_aligne_sur_4() {
+        let mut buf = [0u32; 4];
+        let p = buf.as_mut_ptr().wrapping_add(1) as *mut u8;
+        let p = if (p as usize) % 8 == 0 {
+            p.wrapping_add(4)
+        } else {
+            p
+        };
+        assert_eq!(super::query_performance_frequency(p as *mut i64), 1);
+        assert_eq!(unsafe { (p as *const i64).read_unaligned() }, 1_000_000_000);
+        assert_eq!(super::query_performance_counter(p as *mut i64), 1);
+        assert!(unsafe { (p as *const i64).read_unaligned() } > 0);
+        assert_eq!(super::query_unbiased_interrupt_time(p as *mut u64), 1);
+        assert!(unsafe { (p as *const u64).read_unaligned() } > 0);
     }
 
     #[test]

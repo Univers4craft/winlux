@@ -14,7 +14,7 @@ use super::lzma::{BcjReader, LzmaReader};
 use super::{le_u32, Folders, Info, Installer, Kind, Options};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Position de l'en-tête NSIS (`firstheader`), alignée sur 512 octets.
@@ -51,6 +51,8 @@ enum Method {
     Lzma,
     /// LZMA précédé d'un octet de filtre (1 = BCJ x86).
     LzmaFilter,
+    /// `SetCompressor bzip2` (#1203).
+    Bzip2,
 }
 
 fn guess_method(d: &[u8]) -> Method {
@@ -58,6 +60,8 @@ fn guess_method(d: &[u8]) -> Method {
         Method::Lzma
     } else if d.len() >= 7 && d[0] <= 1 && d[1] == 0x5D && d[2] == 0 && d[3] == 0 {
         Method::LzmaFilter
+    } else if super::nsis_bzip2::looks_like(d) {
+        Method::Bzip2
     } else {
         Method::Deflate
     }
@@ -68,6 +72,7 @@ fn decoder<'a>(method: Method, raw: &'a [u8]) -> io::Result<Box<dyn Read + 'a>> 
         Method::Stored => Box::new(raw),
         Method::Deflate => Box::new(crate::archive::inflate::Inflater::new(raw)),
         Method::Lzma => Box::new(LzmaReader::new(raw)?),
+        Method::Bzip2 => Box::new(super::nsis_bzip2::Bzip2Reader::new(raw)),
         Method::LzmaFilter => {
             let filter = raw[0] == 1;
             let l = LzmaReader::new(&raw[1..])?;
@@ -115,10 +120,69 @@ enum Data<'a> {
     Blocks { raw: &'a [u8], method: Method },
 }
 
+/// Où vont les données d'un fichier : erreurs d'écriture gardées à part,
+/// pour les distinguer d'un installateur illisible (#1635).
+struct Sink<'w> {
+    out: &'w mut dyn Write,
+    failed: Option<io::Error>,
+    written: u64,
+}
+
+impl Write for Sink<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self.out.write(buf) {
+            Ok(n) => {
+                self.written += n as u64;
+                Ok(n)
+            }
+            Err(e) => {
+                let kind = e.kind();
+                self.failed = Some(e);
+                Err(io::Error::new(kind, "écriture"))
+            }
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
+    }
+}
+
+/// Résultat d'une copie de fichier : erreur de lecture (données) ou
+/// d'écriture (destination).
+#[derive(Debug)]
+enum CopyError {
+    Data(io::Error),
+    Write(io::Error),
+}
+
 impl<'a> Data<'a> {
-    /// Contenu du bloc de données situé à `offset`.
+    /// Contenu du bloc de données situé à `offset`, en mémoire.
     fn read(&mut self, offset: u32) -> io::Result<Vec<u8>> {
-        let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
+        let mut out = Vec::new();
+        match self.copy_to(offset, &mut out) {
+            Ok(_) => Ok(out),
+            Err(CopyError::Data(e)) | Err(CopyError::Write(e)) => Err(e),
+        }
+    }
+
+    /// Copie le bloc de données situé à `offset` vers `out`, par morceaux :
+    /// un fichier de plusieurs Go n'est jamais gardé entier en mémoire
+    /// (#1635). Seuls les petits fichiers du cache d'un flux solide le sont.
+    fn copy_to(&mut self, offset: u32, out: &mut dyn Write) -> Result<u64, CopyError> {
+        let bad =
+            |m: &str| CopyError::Data(io::Error::new(io::ErrorKind::InvalidData, m.to_string()));
+        let mut sink = Sink {
+            out,
+            failed: None,
+            written: 0,
+        };
+        // Erreur de la copie : celle de l'écriture si c'est elle qui a échoué.
+        fn split(e: io::Error, sink: &mut Sink) -> CopyError {
+            match sink.failed.take() {
+                Some(w) => CopyError::Write(w),
+                None => CopyError::Data(e),
+            }
+        }
         match self {
             Data::Blocks { raw, method } => {
                 let off = offset as usize;
@@ -128,17 +192,21 @@ impl<'a> Data<'a> {
                     .get(off + 4..off + 4 + size)
                     .ok_or_else(|| bad("bloc tronqué"))?;
                 if len & 0x8000_0000 == 0 {
-                    return Ok(body.to_vec());
+                    sink.write_all(body).map_err(|e| split(e, &mut sink))?;
+                    return Ok(sink.written);
                 }
-                let mut out = Vec::new();
-                let mut r = decoder(*method, body)?;
-                match r.read_to_end(&mut out) {
-                    Ok(_) => Ok(out),
+                let mut r = decoder(*method, body).map_err(CopyError::Data)?;
+                match io::copy(&mut r, &mut sink) {
+                    Ok(n) => Ok(n),
                     // LZMA sans marqueur de fin : la fin du bloc suffit.
-                    Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && !out.is_empty() => {
-                        Ok(out)
+                    Err(e)
+                        if e.kind() == io::ErrorKind::UnexpectedEof
+                            && sink.failed.is_none()
+                            && sink.written > 0 =>
+                    {
+                        Ok(sink.written)
                     }
-                    Err(e) => Err(e),
+                    Err(e) => Err(split(e, &mut sink)),
                 }
             }
             Data::Solid {
@@ -160,49 +228,84 @@ impl<'a> Data<'a> {
                     *n = n.saturating_sub(1);
                     Some(*n)
                 };
-                if left == Some(0) {
-                    if let Some(hit) = cache.remove(&offset) {
-                        *cached -= hit.len();
-                        return Ok(hit);
+                let hit = if left == Some(0) {
+                    let h = cache.remove(&offset);
+                    if let Some(h) = &h {
+                        *cached -= h.len();
                     }
-                } else if let Some(hit) = cache.get(&offset) {
-                    return Ok(hit.clone());
+                    h
+                } else {
+                    cache.get(&offset).cloned()
+                };
+                if let Some(hit) = hit {
+                    sink.write_all(&hit).map_err(|e| split(e, &mut sink))?;
+                    return Ok(sink.written);
                 }
                 let target = *base + offset as u64;
                 if reader.is_none() || *pos > target {
                     if reader.is_some() {
                         *restarts += 1;
                     }
-                    *reader = Some(decoder(*method, raw)?);
+                    *reader = Some(decoder(*method, raw).map_err(CopyError::Data)?);
                     *pos = 0;
                 }
                 let r = reader.as_mut().ok_or_else(|| bad("flux"))?;
                 let mut buf = vec![0u8; 65536];
                 while *pos < target {
                     let n = ((target - *pos) as usize).min(buf.len());
-                    r.read_exact(&mut buf[..n])?;
+                    r.read_exact(&mut buf[..n]).map_err(CopyError::Data)?;
                     *pos += n as u64;
                 }
                 let mut len = [0u8; 4];
-                r.read_exact(&mut len)?;
+                r.read_exact(&mut len).map_err(CopyError::Data)?;
                 let size = u32::from_le_bytes(len) as usize & 0x7FFF_FFFF;
-                // La taille vient du flux : on lit au plus `size` octets sans
-                // allouer d'avance (un fichier ne peut dépasser le flux).
-                let mut out = Vec::with_capacity(size.min(16 << 20));
-                r.by_ref().take(size as u64).read_to_end(&mut out)?;
-                if out.len() != size {
-                    return Err(bad("fichier tronqué"));
-                }
-                *pos += 4 + size as u64;
                 let keep = match left {
                     None => size <= SOLID_CACHE_FILE,
                     Some(n) => n > 0,
-                };
-                if keep && *cached + size <= SOLID_CACHE_TOTAL {
+                } && *cached + size <= SOLID_CACHE_TOTAL;
+                if keep {
+                    // La taille vient du flux : on lit au plus `size` octets
+                    // sans allouer d'avance (un fichier ne peut dépasser le flux).
+                    let mut data = Vec::with_capacity(size.min(16 << 20));
+                    r.by_ref()
+                        .take(size as u64)
+                        .read_to_end(&mut data)
+                        .map_err(CopyError::Data)?;
+                    if data.len() != size {
+                        return Err(bad("fichier tronqué"));
+                    }
+                    *pos += 4 + size as u64;
                     *cached += size;
-                    cache.insert(offset, out.clone());
+                    cache.insert(offset, data.clone());
+                    sink.write_all(&data).map_err(|e| split(e, &mut sink))?;
+                    return Ok(sink.written);
                 }
-                Ok(out)
+                // Par morceaux : la position du flux suit ce qui a été lu, même
+                // si l'écriture échoue en route (le fichier suivant reste juste).
+                let mut done = 0u64;
+                while done < size as u64 {
+                    let n = ((size as u64 - done) as usize).min(buf.len());
+                    let got = r.read(&mut buf[..n]).map_err(CopyError::Data)?;
+                    if got == 0 {
+                        *pos += 4 + done;
+                        return Err(bad("fichier tronqué"));
+                    }
+                    done += got as u64;
+                    if let Err(e) = sink.write_all(&buf[..got]) {
+                        // Reste du fichier sauté, pour garder le flux aligné.
+                        while done < size as u64 {
+                            let n = ((size as u64 - done) as usize).min(buf.len());
+                            match r.read(&mut buf[..n]) {
+                                Ok(0) | Err(_) => break,
+                                Ok(k) => done += k as u64,
+                            }
+                        }
+                        *pos += 4 + done;
+                        return Err(split(e, &mut sink));
+                    }
+                }
+                *pos += 4 + size as u64;
+                Ok(sink.written)
             }
         }
     }
@@ -662,6 +765,73 @@ impl<'a, 'b> Vm<'a, 'b> {
         }
     }
 
+    /// EW_EXTRACTFILE : les données vont d'abord dans un fichier temporaire
+    /// neuf du même dossier, copiées par morceaux (#1635). La cible n'est
+    /// ouverte (contrôles de create_file, programme ouvert…) puis remplacée
+    /// qu'une fois tout décodé : un installateur illisible ne tronque jamais
+    /// un fichier déjà là.
+    fn extract_to(&mut self, name: &str, offset: u32, plugins: bool) -> Result<(), CopyError> {
+        let path = crate::paths::to_linux(name);
+        let parent = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let made = if plugins {
+            std::fs::create_dir_all(&parent)
+        } else if let Some(inst) = self.inst.as_deref_mut() {
+            inst.mkdirs(&parent)
+        } else {
+            Ok(())
+        };
+        made.map_err(CopyError::Write)?;
+        let leaf = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut tries = 0u32;
+        let (tmp, file) = loop {
+            let tmp = parent.join(format!(
+                ".{leaf}.winlux-{}-{tries}.part",
+                std::process::id()
+            ));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+            {
+                Ok(f) => break (tmp, f),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tries < 16 => tries += 1,
+                Err(e) => return Err(CopyError::Write(e)),
+            }
+        };
+        let mut out = io::BufWriter::with_capacity(1 << 20, file);
+        let copied = match self.data.copy_to(offset, &mut out) {
+            Ok(_) => out
+                .into_inner()
+                .map_err(|e| CopyError::Write(e.into_error()))
+                .and_then(|f| f.sync_all().map_err(CopyError::Write)),
+            Err(e) => Err(e),
+        };
+        let placed = copied.and_then(|()| {
+            if plugins {
+                Ok(())
+            } else if let Some(inst) = self.inst.as_deref_mut() {
+                // Contrôles et suivi de la cible (dossier, programme ouvert,
+                // lecture seule, fichiers créés), sans la tronquer.
+                inst.prepare_file(name)
+                    .map(|_| ())
+                    .map_err(CopyError::Write)
+            } else {
+                Ok(())
+            }
+        });
+        let placed = placed.and_then(|()| std::fs::rename(&tmp, &path).map_err(CopyError::Write));
+        if placed.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        placed
+    }
+
     fn in_plugins(&self, win: &str) -> bool {
         let pd = self.vars[V_PLUGINSDIR].to_ascii_lowercase();
         !pd.is_empty() && win.to_ascii_lowercase().starts_with(&pd)
@@ -886,38 +1056,34 @@ impl<'a, 'b> Vm<'a, 'b> {
                 if self.inst.is_some() {
                     let exists = crate::paths::to_linux(&name).exists();
                     if !(overwrite == 1 && exists) {
-                        match self.data.read(p[2] as u32) {
-                            Ok(bytes) => {
-                                let plugins = self.in_plugins(&name);
-                                let res = if plugins {
-                                    let path = crate::paths::to_linux(&name);
-                                    path.parent()
-                                        .map(std::fs::create_dir_all)
-                                        .transpose()
-                                        .and_then(|_| std::fs::write(&path, &bytes))
-                                } else if let Some(inst) = self.inst.as_deref_mut() {
-                                    inst.write_file(&name, &bytes).map(|_| ())
-                                } else {
-                                    Ok(())
-                                };
-                                if let Err(err) = res {
-                                    if let Some(inst) = self.inst.as_deref_mut() {
-                                        inst.log.log(&format!("{name} : {err}"));
-                                    }
-                                    // Programme ouvert que la personne n'a pas
-                                    // fermé : « Abandonner » de la boîte
-                                    // d'erreur de NSIS, l'installation
-                                    // s'arrête au lieu de sauter le fichier
-                                    // (#2900).
-                                    if err.kind() == std::io::ErrorKind::ResourceBusy {
-                                        return Err(Stop::Abort);
-                                    }
-                                    if overwrite == 2 {
-                                        self.error();
-                                    }
+                        // Copié par morceaux, jamais gardé entier en mémoire
+                        // (#1635) : un fichier de plusieurs Go s'installe aussi
+                        // sur une petite machine.
+                        let plugins = self.in_plugins(&name);
+                        let res = if plugins || self.inst.is_some() {
+                            self.extract_to(&name, p[2] as u32, plugins)
+                        } else {
+                            Ok(())
+                        };
+                        match res {
+                            Ok(()) => {}
+                            Err(CopyError::Write(err)) => {
+                                if let Some(inst) = self.inst.as_deref_mut() {
+                                    inst.log.log(&format!("{name} : {err}"));
+                                }
+                                // Programme ouvert que la personne n'a pas
+                                // fermé : « Abandonner » de la boîte
+                                // d'erreur de NSIS, l'installation
+                                // s'arrête au lieu de sauter le fichier
+                                // (#2900).
+                                if err.kind() == std::io::ErrorKind::ResourceBusy {
+                                    return Err(Stop::Abort);
+                                }
+                                if overwrite == 2 {
+                                    self.error();
                                 }
                             }
-                            Err(err) => {
+                            Err(CopyError::Data(err)) => {
                                 if let Some(inst) = self.inst.as_deref_mut() {
                                     inst.log
                                         .log(&format!("{name} : données illisibles ({err})"));
@@ -1694,6 +1860,36 @@ pub fn readable(data: &[u8]) -> Result<(), String> {
     load(data).map(|_| ())
 }
 
+/// Le corps est-il un flux « solide » ? (voir `load_at`)
+fn is_solid(body: &[u8], first: u32, header_len: usize) -> bool {
+    match guess_method(body) {
+        Method::Lzma | Method::LzmaFilter => true,
+        Method::Bzip2 => !blocks_header_reads(body, first, header_len),
+        _ => false,
+    }
+}
+
+/// Vrai quand `body` se lit en blocs séparés : un en-tête stocké de la
+/// bonne longueur, ou un bloc compressé dont la longueur tient dans le
+/// fichier et qui rend `header_len` octets (#1669).
+fn blocks_header_reads(body: &[u8], first: u32, header_len: usize) -> bool {
+    if first as usize == header_len && body.len() >= 4 + header_len {
+        return true;
+    }
+    let size = (first & 0x7FFF_FFFF) as usize;
+    if first & 0x8000_0000 == 0 || size >= body.len() {
+        return false;
+    }
+    let Some(raw) = body.get(4..4 + size) else {
+        return false;
+    };
+    let Ok(mut r) = decoder(guess_method(raw), raw) else {
+        return false;
+    };
+    let mut h = vec![0u8; header_len];
+    r.read_exact(&mut h).is_ok()
+}
+
 fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> {
     let flags = le_u32(data, fh).unwrap_or(0);
     if flags & 1 != 0 {
@@ -1710,10 +1906,14 @@ fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> 
     let end = (fh + total).min(data.len());
     let body = data.get(start..end).ok_or("installateur tronqué")?;
     let first = le_u32(body, 0).ok_or("installateur tronqué")?;
-    let solid_lzma = matches!(guess_method(body), Method::Lzma | Method::LzmaFilter);
+    // Un flux solide commence tout de suite par ses données compressées ;
+    // en blocs séparés, chaque bloc est précédé de sa longueur. Un flux
+    // bzip2 solide commence par 0x31 (#1203), mais une longueur de bloc
+    // dont l'octet de poids faible vaut 0x31 aussi (#1669) : la lecture en
+    // blocs l'emporte dès qu'elle rend l'en-tête entier.
+    let solid = is_solid(body, first, header_len);
     let (header, mut data_src) =
-        if !solid_lzma && first & 0x8000_0000 != 0 && ((first & 0x7FFF_FFFF) as usize) < body.len()
-        {
+        if !solid && first & 0x8000_0000 != 0 && ((first & 0x7FFF_FFFF) as usize) < body.len() {
             // Blocs séparés, en-tête compressé.
             let size = (first & 0x7FFF_FFFF) as usize;
             let method = guess_method(&body[4..]);
@@ -1940,7 +2140,7 @@ fn execute(
     path: &Path,
     opts: &Options,
     inst: Option<&mut Installer>,
-) -> Result<(String, String, String, String, Vec<String>, Vec<String>), String> {
+) -> Result<Executed, String> {
     let (script, mut data_src, fh) = load(data)?;
     if let Data::Solid { wanted, .. } = &mut data_src {
         *wanted = extract_reads(&script);
@@ -2072,34 +2272,96 @@ fn execute(
         }
         String::new()
     };
-    let mut name = get(&vm, "DisplayName");
-    if name.is_empty() {
-        name = vm.string(-3); // LANG_NAME : « Name » du script
-    }
-    if name.is_empty() {
-        name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-    }
-    let version = get(&vm, "DisplayVersion");
-    let publisher = get(&vm, "Publisher");
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    // LANG_NAME : « Name » du script, pour l'assistant (#1210).
+    let (name, display) = product_names(&vm.string(-3), &get(&vm, "DisplayName"), &stem);
+    // Sans DisplayVersion ni Publisher : les ressources de version de
+    // l'installateur (VIProductVersion, VIAddVersionKey), Luanti (#1259).
+    let version = or_version_key(get(&vm, "DisplayVersion"), stub, "ProductVersion");
+    let publisher = or_version_key(get(&vm, "Publisher"), stub, "CompanyName");
+    // Dossier posé par une section et non par l'en-tête ou .onInit (#1259).
+    let instdir = final_instdir(&instdir, &vm.vars[V_INSTDIR]);
     let skipped = std::mem::take(&mut vm.skipped);
     let ids = vm.uninstall_ids.clone();
     if let Some(d) = plugins_dir {
         let _ = std::fs::remove_dir_all(d);
     }
-    Ok((name, version, publisher, instdir, ids, skipped))
+    Ok(Executed {
+        name,
+        display,
+        version,
+        publisher,
+        instdir,
+        ids,
+        skipped,
+    })
+}
+
+/// `value`, ou à défaut la chaîne `key` des ressources de version de l'exe.
+fn or_version_key(value: String, exe: &[u8], key: &str) -> String {
+    if !value.trim().is_empty() {
+        return value;
+    }
+    crate::netports::version_string(exe, key)
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Dossier d'installation retenu : celui d'avant les sections, sauf s'il
+/// était vide et qu'une section l'a posé (Luanti : `StrCpy $INSTDIR` dans
+/// sa section, #1259).
+fn final_instdir(before: &str, after: &str) -> String {
+    if before.trim().is_empty() {
+        after.trim().to_string()
+    } else {
+        before.to_string()
+    }
+}
+
+/// Ce qu'une exécution du script a appris du programme.
+struct Executed {
+    /// Nom montré par l'assistant : « Name » du script.
+    name: String,
+    /// Nom de la liste des applications : DisplayName de la clé Uninstall.
+    display: String,
+    version: String,
+    publisher: String,
+    instdir: String,
+    ids: Vec<String>,
+    skipped: Vec<String>,
+}
+
+/// (nom de l'assistant, nom de la liste des applications). L'assistant
+/// montre le « Name » du script, comme Windows : un DisplayName comme
+/// « Naev (remove only) » ne vaut que pour la liste des applications
+/// (#1210). Chacun prend l'autre à défaut, puis le nom du fichier.
+fn product_names(script_name: &str, display_name: &str, stem: &str) -> (String, String) {
+    let script_name = script_name.trim();
+    let display_name = display_name.trim();
+    let pick = |first: &str, second: &str| {
+        [first, second, stem]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or_default()
+            .to_string()
+    };
+    (
+        pick(script_name, display_name),
+        pick(display_name, script_name),
+    )
 }
 
 pub fn info(data: &[u8], path: &Path) -> Result<Info, String> {
-    let (name, version, publisher, dir, _, _) = execute(data, path, &Options::default(), None)?;
+    let run = execute(data, path, &Options::default(), None)?;
     Ok(Info {
         kind: Kind::Nsis,
-        name,
-        version,
-        publisher,
-        default_dir: dir,
+        name: run.name,
+        version: run.version,
+        publisher: run.publisher,
+        default_dir: run.instdir,
     })
 }
 
@@ -2109,13 +2371,21 @@ pub fn install(
     opts: &Options,
     inst: &mut Installer,
 ) -> Result<(), String> {
-    let (name, version, publisher, dir, ids, skipped) = execute(data, path, opts, Some(inst))?;
+    let Executed {
+        name,
+        display,
+        version,
+        publisher,
+        instdir: dir,
+        ids,
+        skipped,
+    } = execute(data, path, opts, Some(inst))?;
     for s in &skipped {
         inst.log.log(s);
     }
     inst.adopt_untracked_files();
     inst.log.log(&format!("{name} {version} (NSIS) vers {dir}"));
-    inst.manifest.name = name;
+    inst.manifest.name = display;
     inst.manifest.version = version;
     inst.manifest.publisher = publisher;
     inst.manifest.location = dir;
@@ -2894,6 +3164,24 @@ fn os_info_read(flags: &[i32], spec: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn longueur_d_en_tete_en_0x31_n_est_pas_du_bzip2_solide_1669() {
+        // En-tête de 44 octets dans un bloc deflate « stocké » de 49 octets :
+        // la longueur 0x80000031 commence le corps par 0x31.
+        let header: Vec<u8> = (0..44u8).collect();
+        let mut body = (0x8000_0031u32).to_le_bytes().to_vec();
+        body.extend([0x01, 44, 0, !44, 0xFF]);
+        body.extend(&header);
+        body.extend([0u8; 16]); // premier bloc de fichier
+        assert_eq!(body[0], 0x31);
+        assert_eq!(guess_method(&body), Method::Bzip2, "le piège doit être là");
+        let first = le_u32(&body, 0).unwrap();
+        assert!(!is_solid(&body, first, header.len()));
+        // Flux bzip2 solide véritable (testdata de #1203) : toujours solide.
+        let raw = include_bytes!("testdata/nsis-bzip2-2500000.bz");
+        assert!(is_solid(raw, le_u32(raw, 0).unwrap(), 2_500_000 - 4));
+    }
+
     use super::*;
 
     fn plugin_call_t(
@@ -2903,6 +3191,65 @@ mod tests {
         lang: &str,
     ) -> Option<PluginDone> {
         plugin_call(dll, func, stack, lang, false)
+    }
+
+    #[test]
+    fn dossier_et_version_poses_hors_de_l_en_tete_1259() {
+        let dossier = "C:\\Users\\a\\AppData\\Local\\luanti\\5.18.1";
+        assert_eq!(final_instdir("", dossier), dossier);
+        assert_eq!(final_instdir("  ", dossier), dossier);
+        // Un dossier choisi avant les sections reste le dossier annoncé.
+        assert_eq!(final_instdir("C:\\Jeu", dossier), "C:\\Jeu");
+        assert_eq!(final_instdir("", ""), "");
+        // Version : la clé Uninstall d'abord, sinon la ressource de version
+        // (structures String de StringFileInfo, alignées sur 4 octets).
+        let mut exe = vec![0u8; 8];
+        for (key, value) in [("ProductVersion", "5.18.1"), ("CompanyName", "Luanti")] {
+            let start = exe.len();
+            exe.extend_from_slice(&[0, 0]);
+            exe.extend_from_slice(&(value.encode_utf16().count() as u16 + 1).to_le_bytes());
+            exe.extend_from_slice(&1u16.to_le_bytes());
+            for u in key.encode_utf16().chain([0]) {
+                exe.extend_from_slice(&u.to_le_bytes());
+            }
+            while exe.len() % 4 != 0 {
+                exe.push(0);
+            }
+            for u in value.encode_utf16().chain([0]) {
+                exe.extend_from_slice(&u.to_le_bytes());
+            }
+            while exe.len() % 4 != 0 {
+                exe.push(0);
+            }
+            let length = (exe.len() - start) as u16;
+            exe[start..start + 2].copy_from_slice(&length.to_le_bytes());
+        }
+        assert_eq!(or_version_key("1.0".into(), &exe, "ProductVersion"), "1.0");
+        assert_eq!(or_version_key(" ".into(), &exe, "ProductVersion"), "5.18.1");
+        assert_eq!(or_version_key(String::new(), &exe, "CompanyName"), "Luanti");
+        assert_eq!(or_version_key(String::new(), b"MZ", "ProductVersion"), "");
+    }
+
+    #[test]
+    fn nom_du_script_dans_l_assistant_1210() {
+        // Naev 0.12.6 : Name « Naev », DisplayName « Naev (remove only) ».
+        assert_eq!(
+            product_names("Naev", "Naev (remove only)", "naev-0.12.6-win64"),
+            ("Naev".to_string(), "Naev (remove only)".to_string())
+        );
+        // Sans Name : le DisplayName partout ; sans les deux : le fichier.
+        assert_eq!(
+            product_names("", "Jeu", "setup"),
+            ("Jeu".to_string(), "Jeu".to_string())
+        );
+        assert_eq!(
+            product_names(" Jeu ", "", "setup"),
+            ("Jeu".to_string(), "Jeu".to_string())
+        );
+        assert_eq!(
+            product_names("", "  ", "setup"),
+            ("setup".to_string(), "setup".to_string())
+        );
     }
 
     #[test]
@@ -3463,6 +3810,106 @@ mod tests {
             unreachable!()
         };
         assert_eq!(restarts, 0, "relectures en arrière servies par le cache");
+    }
+
+    /// #1635 : un gros fichier d'un flux solide est copié par morceaux,
+    /// sans entrer dans le cache ; une écriture en échec est signalée comme
+    /// telle et le fichier suivant reste lisible.
+    #[test]
+    fn gros_fichier_copie_par_morceaux_1635() {
+        struct Compte {
+            total: u64,
+            plus_gros: usize,
+            echoue_apres: Option<u64>,
+        }
+        impl std::io::Write for Compte {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if self.echoue_apres.is_some_and(|n| self.total >= n) {
+                    return Err(std::io::Error::other("disque plein"));
+                }
+                self.total += buf.len() as u64;
+                self.plus_gros = self.plus_gros.max(buf.len());
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let big = SOLID_CACHE_FILE * 3;
+        let mut raw = Vec::new();
+        let mut offsets = Vec::new();
+        for (i, len) in [big, 10, big, 7].into_iter().enumerate() {
+            offsets.push(raw.len() as u32);
+            raw.extend_from_slice(&(len as u32).to_le_bytes());
+            raw.extend(std::iter::repeat_n(i as u8 + 1, len));
+        }
+        let mut data = Data::Solid {
+            raw: &raw,
+            method: Method::Stored,
+            reader: None,
+            pos: 0,
+            base: 0,
+            cache: std::collections::HashMap::new(),
+            cached: 0,
+            restarts: 0,
+            wanted: std::collections::HashMap::new(),
+        };
+        let mut out = Compte {
+            total: 0,
+            plus_gros: 0,
+            echoue_apres: None,
+        };
+        assert_eq!(data.copy_to(offsets[0], &mut out).unwrap(), big as u64);
+        assert_eq!(out.total, big as u64);
+        assert!(
+            out.plus_gros <= 65536,
+            "morceaux de {} octets",
+            out.plus_gros
+        );
+        assert_eq!(data.read(offsets[1]).unwrap(), vec![2u8; 10]);
+        // Écriture en échec au milieu du troisième : erreur d'écriture, puis
+        // le quatrième se lit sans repartir du début du flux.
+        let mut out = Compte {
+            total: 0,
+            plus_gros: 0,
+            echoue_apres: Some(1 << 20),
+        };
+        assert!(matches!(
+            data.copy_to(offsets[2], &mut out),
+            Err(CopyError::Write(_))
+        ));
+        assert_eq!(data.read(offsets[3]).unwrap(), vec![4u8; 7]);
+        let Data::Solid {
+            cache, restarts, ..
+        } = data
+        else {
+            unreachable!()
+        };
+        assert_eq!(restarts, 0);
+        assert!(cache.values().all(|v| v.len() <= SOLID_CACHE_FILE));
+        // Blocs séparés, stockés et compressés : même contenu par copy_to.
+        let mut blocks = Vec::new();
+        blocks.extend_from_slice(&(big as u32).to_le_bytes());
+        blocks.extend(std::iter::repeat_n(9u8, big));
+        let mut data = Data::Blocks {
+            raw: &blocks,
+            method: Method::Stored,
+        };
+        let mut out = Compte {
+            total: 0,
+            plus_gros: 0,
+            echoue_apres: None,
+        };
+        assert_eq!(data.copy_to(0, &mut out).unwrap(), big as u64);
+        let mut out = Compte {
+            total: 0,
+            plus_gros: 0,
+            echoue_apres: Some(0),
+        };
+        assert!(matches!(
+            data.copy_to(0, &mut out),
+            Err(CopyError::Write(_))
+        ));
     }
 
     #[test]

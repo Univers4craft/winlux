@@ -29,6 +29,7 @@ import shutil
 import hmac
 import os
 import json
+import re
 import signal
 import subprocess
 import sys
@@ -646,6 +647,18 @@ def wallpaper_file():
     return None
 
 
+def wallpaper_color():
+    """Couleur unie du bureau (#1293) : « color » de wallpaper.json, « #rrggbb »."""
+    try:
+        home = Path(os.environ.get("HOME") or Path.home())
+        value = json.loads((home / ".config/winlux/wallpaper.json").read_text(encoding="utf-8")).get("color")
+        if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            return value
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
 def _channel(value):
     value /= 255
     return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
@@ -759,7 +772,13 @@ def run_lock(start="clock"):
             Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, 900)
             self.sharp = self.blurred = None
             source = wallpaper_file()
-            if source:
+            color = wallpaper_color()
+            if color:
+                # Fond de couleur unie (#1293) : la même couleur, nette ou floue.
+                self.sharp = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 64, 36)
+                self.sharp.fill((int(color[1:], 16) << 8) | 0xFF)
+                self.blurred = self.sharp
+            elif source:
                 try:
                     self.sharp = GdkPixbuf.Pixbuf.new_from_file(source)
                     # Flou « acrylique » : réduction puis agrandissements successifs.
@@ -794,8 +813,12 @@ def run_lock(start="clock"):
             GLib.timeout_add(100, self.watch_power)
             GLib.timeout_add(250, self.watch_release)
             self.tick()
-            if start == "signin":
+            if start == "switch":
+                self.select_other_account()
+            if start in ("signin", "switch"):
                 self.show_signin()
+                if start == "switch" and self.entry is None and self.user != self.owner:
+                    self.signin_button.grab_focus()
 
         @staticmethod
         def _geo(rect):
@@ -1006,6 +1029,15 @@ def run_lock(start="clock"):
                     self.accounts.pack_start(button, False, False, 0)
             if getattr(self, "user", self.owner) not in names:
                 self.select_account(self.owner)
+
+        def select_other_account(self):
+            """« Changer d'utilisateur » (#1322) : on vient pour un autre compte,
+            il est sélectionné d'office (le premier, root mis à part) plutôt
+            que celui de la session. Aucun autre compte : le propriétaire."""
+            self.fill_accounts()
+            others = [name for name in self.account_names if name not in (self.owner, "root")]
+            if others:
+                self.select_account(others[0])
 
         def select_account(self, name):
             """Compte affiché au centre : celui de la session ou un autre."""
@@ -1612,7 +1644,7 @@ def main(argv):
     if command == "now":
         return lock_now()
     if command == "switch":
-        return lock_now("signin")
+        return lock_now("switch")
     if command == "daemon":
         daemon()
         return 0

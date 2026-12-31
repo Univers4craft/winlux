@@ -2509,3 +2509,30 @@ fn souris_traverse_statique_et_cadre_de_groupe() {
     assert!(!passes_mouse_to_parent(bouton));
     unsafe { user32::destroy_window(p) };
 }
+
+#[test]
+fn barre_liste_sans_trait_boutons_au_bord_et_hauteur_windows_617() {
+    // Rufus : barre TBSTYLE_LIST | CCS_NODIVIDER de 18 px de haut, un
+    // bouton image 16 px + texte. Le bouton part du bord haut et ne fait
+    // que texte ou image + 6 (TB_GETPADDING) : son libellé n'est plus coupé.
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let tb = child(p, "ToolbarWindow32", "", 0x1948, 63, (0, 0, 300, 18));
+    assert!(tb != 0);
+    sendw(tb, 0x0420, 0, 0x0010_0010); // TB_SETBITMAPSIZE 16×16
+    let text: Vec<u16> = "Afficher les options".encode_utf16().chain([0]).collect();
+    let btn = TbButtonT {
+        bitmap: 0,
+        command: 7,
+        state: 0x04,        // TBSTATE_ENABLED
+        style: 0x40 | 0x10, // BTNS_SHOWTEXT | BTNS_AUTOSIZE
+        reserved: [0; 6],
+        data: 0,
+        string: text.as_ptr() as isize,
+    };
+    assert_ne!(sendw(tb, 0x0444, 1, &btn as *const _ as isize), 0); // TB_ADDBUTTONSW
+    let mut r = Rect::default();
+    assert_ne!(sendw(tb, 0x041D, 0, &mut r as *mut _ as isize), 0); // TB_GETITEMRECT
+    assert_eq!(r.top, 0, "{r:?}");
+    assert!(r.height() <= 22, "{r:?}");
+}

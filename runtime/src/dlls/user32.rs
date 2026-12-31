@@ -696,7 +696,8 @@ unsafe fn create_window_inner(
             lparam: (((h as u32 as usize) << 16) | (w as u32 as usize)) as isize,
             time: now_tick(),
             pt: Point::default(),
-            l_private: 0,
+            // Marqué : sa taille est relue quand il sort de la file (#1047).
+            l_private: gui::CREATION_SIZE,
         },
     );
     if visible {
@@ -1386,7 +1387,7 @@ unsafe fn send_to_foreign(hwnd: usize, message: u32, wparam: usize, lparam: isiz
             if wide {
                 t.encode_utf16().count() as isize
             } else {
-                t.len() as isize
+                crate::dlls::ansi_text(&t).len() as isize
             }
         }
         WM_GETTEXT if lparam != 0 => {
@@ -2499,7 +2500,10 @@ pub unsafe extern "win64" fn get_window_text_w(hwnd: usize, buf: *mut u16, cap: 
 }
 
 pub unsafe extern "win64" fn get_window_text_length_a(hwnd: usize) -> i32 {
-    window_text(hwnd).map(|t| t.len() as i32).unwrap_or(0)
+    // Longueur en octets ANSI, comme GetWindowTextA les rend (#1084).
+    window_text(hwnd)
+        .map(|t| crate::dlls::ansi_text(&t).len() as i32)
+        .unwrap_or(0)
 }
 
 pub unsafe extern "win64" fn get_window_text_length_w(hwnd: usize) -> i32 {
@@ -2649,6 +2653,7 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         4 => 4,                               // SM_CYBORDER
         7 => 32,                              // SM_CYHSCROLL
         8 => 16,                              // SM_CYVSCROLL
+        5 | 6 => 1,                           // SM_CXBORDER / SM_CYBORDER (#1076)
         19 => 1,                              // SM_MOUSEPRESENT
         23 => i32::from(crate::dlls::mouse::current().swap_buttons), // SM_SWAPBUTTON
         36 | 37 => 4,                         // SM_CXDOUBLECLK / SM_CYDOUBLECLK
@@ -6578,6 +6583,14 @@ mod tests {
         assert_eq!(get_system_metrics(72), 15);
     }
 
+    /// #1076 : SM_CXBORDER et SM_CYBORDER valent un pixel. La VCL (WinSCP)
+    /// donne à un TEdit tmHeight + 8 × SM_CYBORDER : à 0, les champs de
+    /// saisie n'avaient que la hauteur du texte.
+    #[test]
+    fn trait_de_bordure_d_un_pixel_1076() {
+        assert_eq!((get_system_metrics(5), get_system_metrics(6)), (1, 1));
+    }
+
     /// #1574 : délai et zone de survol (minuteur des barres d'outils WinForms).
     #[test]
     fn delai_et_zone_de_survol() {
@@ -7379,6 +7392,61 @@ mod tests {
             assert!(VUS_2044.lock().unwrap().is_empty());
             assert_eq!(peek_message_w(&mut m, h, gui::WM_SIZE, gui::WM_SIZE, 1), 1);
             assert_eq!(m.lparam, pack_i16_pair(300, 200));
+            destroy_window(h);
+        }
+    }
+
+    unsafe extern "win64" fn proc_1047(h: usize, msg: u32, w: usize, l: isize) -> isize {
+        gui::def_window_proc(h, msg, w, l)
+    }
+
+    /// #1047 : le WM_SIZE posté par CreateWindowEx sort de la file après le
+    /// SetWindowPos du programme ; il annonce la taille du moment, jamais
+    /// celle de la création (7-Zip mettait sa liste en page pour 260 px).
+    #[test]
+    fn wm_size_de_creation_porte_la_taille_du_moment() {
+        let name: Vec<u16> = "Winlux1047".encode_utf16().chain([0]).collect();
+        unsafe {
+            let wc = gui::WndClassA {
+                style: 0,
+                wnd_proc: proc_1047 as *const () as usize,
+                cls_extra: 0,
+                wnd_extra: 0,
+                instance: 0,
+                icon: 0,
+                cursor: 0,
+                background: 0,
+                menu_name: std::ptr::null(),
+                class_name: name.as_ptr().cast(),
+            };
+            assert_ne!(register_class_w(&wc), 0);
+            let h = create_window_ex_w(
+                0,
+                name.as_ptr(),
+                name.as_ptr(),
+                0,
+                0,
+                0,
+                954,
+                260,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(h, 0);
+            // Le programme place la fenêtre avant de lire sa file.
+            assert_eq!(set_window_pos(h, 0, 0, 56, 958, 574, SWP_NOZORDER), 1);
+            let mut m = Msg::new(0, 0, 0, 0);
+            let mut tailles = Vec::new();
+            while peek_message_w(&mut m, h, gui::WM_SIZE, gui::WM_SIZE, 1) != 0 {
+                tailles.push(m.lparam);
+            }
+            assert!(!tailles.is_empty());
+            assert!(
+                tailles.iter().all(|&l| l == pack_i16_pair(958, 574)),
+                "{tailles:x?}"
+            );
             destroy_window(h);
         }
     }

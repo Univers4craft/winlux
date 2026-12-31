@@ -897,6 +897,9 @@ pub fn exports() -> crate::dlls::Exports {
         "StrPBrkA" => fn str_pbrk_a,
         "StrChrW" => fn str_chr_w,
         "StrChrA" => fn str_chr_a,
+        // Godot 4.8 l'importe de shlwapi (#1659) ; même code que shcore.
+        "SHStrDupA" => fn super::shcore_obsolete::SHStrDupA,
+        "SHStrDupW" => fn super::shcore_obsolete::SHStrDupW,
     };
     // SHGetValue, SHRegGetUSValue, AssocQueryString… : voir shlwapi_reg.rs.
     m.extend(super::shlwapi_reg::exports());
@@ -913,6 +916,15 @@ pub fn exports() -> crate::dlls::Exports {
 
 #[cfg(test)]
 mod tests {
+    /// #1659 : Godot 4.8 importe SHStrDupW de shlwapi.dll.
+    #[test]
+    fn shstrdup_servi_par_shlwapi_1659() {
+        let m = super::exports();
+        for name in ["SHStrDupA", "SHStrDupW"] {
+            assert!(m.contains_key(name), "{name}");
+        }
+    }
+
     #[test]
     fn str_pbrk_trouve_le_premier_caractere_de_l_ensemble() {
         unsafe {

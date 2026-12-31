@@ -1087,6 +1087,14 @@ fn builtins() -> &'static Vec<Builtin> {
                 exports: sandbox_dlls::netapi32_exports(),
                 handle: 0,
             },
+            // netutils.dll : la bibliothèque des tampons de netapi32
+            // (NetApiBuffer*), importée à part par melonDS (#449). Remplie
+            // plus bas avec les mêmes fonctions que netapi32.
+            Builtin {
+                name: "netutils",
+                exports: Exports::new(),
+                handle: 0,
+            },
             Builtin {
                 name: "wtsapi32",
                 exports: sandbox_dlls::wtsapi32_exports(),
@@ -1792,6 +1800,24 @@ fn add_basics(all: &mut [Builtin]) {
             for (name, addr) in exports {
                 b.exports.entry(name).or_insert(addr);
             }
+        }
+    }
+    // netutils.dll (#449) : les NetApiBuffer* de netapi32, mêmes adresses,
+    // pour qu'un tampon alloué par l'une se libère par l'autre.
+    let buffers: Vec<(&'static str, usize)> = all
+        .iter()
+        .find(|b| b.name == "netapi32")
+        .map(|b| {
+            b.exports
+                .iter()
+                .filter(|(name, _)| name.starts_with("NetApiBuffer"))
+                .map(|(&name, &addr)| (name, addr))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(b) = all.iter_mut().find(|b| b.name == "netutils") {
+        for (name, addr) in buffers {
+            b.exports.entry(name).or_insert(addr);
         }
     }
     // Contextes d'activation (WinForms, styles visuels).
@@ -2747,15 +2773,31 @@ pub unsafe fn put_w(s: &str, buf: *mut u16, cap: u32) -> u32 {
 ///
 /// # Sécurité
 /// `buf` doit pointer sur `cap` octets inscriptibles (ou être nul).
+/// Le texte est rendu dans la page ANSI du programme, comme `cstr` le lit :
+/// « à » d'un titre UTF-8 (fenêtre de Steam) ne devient plus « Ã  » (#1084).
 pub unsafe fn put_text_a(s: &str, buf: *mut u8, cap: u32) -> u32 {
     if buf.is_null() || cap == 0 {
         return 0;
     }
-    let b = s.as_bytes();
+    let b = ansi_text(s);
     let n = b.len().min(cap as usize - 1);
     std::ptr::copy_nonoverlapping(b.as_ptr(), buf, n);
     *buf.add(n) = 0;
     n as u32
+}
+
+/// Octets ANSI d'un texte pour une API « A » (l'ASCII tel quel, sans
+/// conversion) ; UTF-8 si la page ANSI n'a rien pu rendre.
+pub fn ansi_text(s: &str) -> std::borrow::Cow<'_, [u8]> {
+    if s.is_ascii() {
+        return std::borrow::Cow::Borrowed(s.as_bytes());
+    }
+    let encoded = encode_ansi(s);
+    if encoded.is_empty() {
+        std::borrow::Cow::Borrowed(s.as_bytes())
+    } else {
+        std::borrow::Cow::Owned(encoded)
+    }
 }
 
 /// Variante large de [`put_text_a`] (`GetWindowTextW`, `GetClassNameW`…).
@@ -2776,8 +2818,8 @@ pub unsafe fn put_text_w(s: &str, buf: *mut u16, cap: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        kernel32_proc, kernelbase_handle, lookup, normalize, put_text_a, put_text_w,
-        KERNELBASE_FROM_ADVAPI32,
+        decode_ansi, encode_ansi, kernel32_proc, kernelbase_handle, lookup, normalize, put_text_a,
+        put_text_w, KERNELBASE_FROM_ADVAPI32,
     };
 
     /// La conpty.dll livrée par VSCodium, chargée par son chemin complet,
@@ -2980,11 +3022,34 @@ mod tests {
         assert_eq!(&a[..8], b"Bonjour\0");
         assert_eq!(unsafe { put_text_a("x", a.as_mut_ptr(), 0) }, 0);
         assert_eq!(unsafe { put_text_a("x", std::ptr::null_mut(), 4) }, 0);
+        // #1084 : titre UTF-8 d'une autre fenêtre rendu dans la page ANSI.
+        let title = "Se connecter à Steam";
+        let expect = encode_ansi(title);
+        let mut a = [0xAAu8; 64];
+        let n = unsafe { put_text_a(title, a.as_mut_ptr(), 64) } as usize;
+        assert_eq!(&a[..n], &expect[..]);
+        assert_eq!(a[n], 0);
+        if !expect.contains(&b'?') {
+            assert_eq!(decode_ansi(&a[..n]), title, "aller-retour ANSI");
+            assert_eq!(n, title.chars().count(), "un octet par caractère");
+        }
         let mut w = [0xAAAAu16; 3];
         assert_eq!(unsafe { put_text_w("été", w.as_mut_ptr(), 3) }, 2);
         assert_eq!(w, ['é' as u16, 't' as u16, 0]);
         assert_eq!(unsafe { put_text_w("", w.as_mut_ptr(), 1) }, 0);
         assert_eq!(w[0], 0);
+    }
+
+    /// #449 : netutils.dll est intégrée et sert les tampons de netapi32
+    /// (NetApiBufferFree pour melonDS), aux mêmes adresses.
+    #[test]
+    fn netutils_tampons_de_netapi32_449() {
+        assert_eq!(normalize("NETUTILS.dll"), "netutils");
+        for name in ["NetApiBufferFree", "NetApiBufferAllocate"] {
+            let a = lookup("netutils", name);
+            assert!(a.is_some(), "netutils!{name}");
+            assert_eq!(a, lookup("netapi32", name), "{name}");
+        }
     }
 
     #[test]

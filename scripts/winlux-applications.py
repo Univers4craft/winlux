@@ -406,7 +406,15 @@ def window_icon_file(pid, target, regedit, theme):
         name = name or SHELL_APP_ICONS.get(mode)
         if name and "name" not in theme: theme["name"] = icon_theme()
         icon = theme_icon(name, theme["name"]) if name else None
+        # A program with no icon at all gets the generic program icon (#92):
+        # with no _NET_WM_ICON, the taskbar and the title bar fell back on
+        # another icon (the folder of Explorer).
+        if icon is None:
+            if "name" not in theme: theme["name"] = icon_theme()
+            icon = theme_icon(GENERIC_PROGRAM_ICON, theme["name"])
     return icon
+
+GENERIC_PROGRAM_ICON = "application-x-executable"
 
 # Pixels already decoded, one file per icon file (#3198): a window of an app
 # seen before gets its icon without glycin, fork or decoding. The stamp holds

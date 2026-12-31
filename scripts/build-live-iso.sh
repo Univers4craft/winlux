@@ -736,6 +736,17 @@ failure_stop() {
         /bin/sh
         return
     fi
+    # Session live après une installation réussie (#1637) : le média est
+    # retiré, comme la page de fin le demande, et tout ce qui vient de lui
+    # (bureau, installateur) plante au premier accès, avant même d'envoyer
+    # le signal de « Redémarrer maintenant ». La marque vient de
+    # l'installateur (root) dans le dossier de root seul : redémarrage ici,
+    # avec la copie de BusyBox en mémoire, plutôt qu'un écran figé.
+    if test -n "${power_live:-}" && test -f /run/winlux-init/install-done && \
+        ! test -L /run/winlux-init/install-done; then
+        echo 'Winlux : installation terminée, redémarrage.'
+        safe_power reboot
+    fi
     while :; do
         if test -x /usr/bin/winlux-rescue-screen && test -n "${xorg_pid:-}" && \
             /bin/busybox kill -0 "$xorg_pid" 2>/dev/null; then
@@ -1202,6 +1213,11 @@ test -n "$desktop_user" || /bin/busybox touch /etc/winlux/live-session
     # effacer ou remplacer les marqueurs des autres (#1301).
     /bin/busybox rm -rf /run/winlux/lock
     /bin/busybox mkdir -m 1777 /run/winlux/lock
+    # Registre des lecteurs de root (#1606) : à root seul, créé avant toute
+    # session pour qu'aucun compte ne puisse en réserver le nom.
+    /bin/busybox rm -rf /run/winlux/root
+    /bin/busybox mkdir -m 0755 /run/winlux/root
+    /bin/busybox chown 0:0 /run/winlux/root
     /bin/busybox mkdir -p /run/winlux/journal
     /bin/busybox chown 0:0 /run/winlux/journal
     /bin/busybox chmod 0755 /run/winlux/journal

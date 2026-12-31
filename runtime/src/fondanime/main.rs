@@ -169,7 +169,22 @@ fn load_stars() -> Vec<Star> {
 /// sans réglage, le fond Aurore livré.
 fn desktop_wallpapers() -> String {
     let text = std::fs::read_to_string(config_dir().join("wallpaper.json")).unwrap_or_default();
-    let fields = json_strings(&text);
+    wallpapers_listing(&text)
+}
+
+/// Listing de `desktop_wallpapers` à partir du texte de wallpaper.json. Une
+/// couleur unie (`"color": "#rrggbb"`, #1293) couvre tous les écrans : elle
+/// tient lieu d'image, et n'étant pas l'Aurore, le fond animé s'arrête.
+fn wallpapers_listing(text: &str) -> String {
+    let fields = json_strings(text);
+    if let Some((_, color)) = fields
+        .iter()
+        .find(|(k, v)| k == "color" && v.starts_with('#'))
+    {
+        return format!(
+            "/backdrop/single-workspace-mode true\n/backdrop/screen0/monitor*/workspace0/last-image {color}\n"
+        );
+    }
     let fallback = fields
         .iter()
         .find(|(k, _)| k == "default")
@@ -1608,6 +1623,21 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn couleur_unie_arrete_l_aurore_1293() {
+        let aurore = r#"{"default": "/usr/share/winlux/wallpapers/winlux-prisme-aurore.png", "outputs": {}}"#;
+        let listing = wallpapers_listing(aurore);
+        let shown = wallpaper_of(&listing, "HDMI-1", 0).unwrap();
+        assert!(is_aurora(&shown));
+        let solid = r##"{"default": "/usr/share/winlux/wallpapers/winlux-prisme-aurore.png", "outputs": {"HDMI-1": "/usr/share/winlux/wallpapers/winlux-prisme-aurore.png"}, "color": "#1e1e2e"}"##;
+        let listing = wallpapers_listing(solid);
+        assert_eq!(
+            wallpaper_of(&listing, "HDMI-1", 0).as_deref(),
+            Some("#1e1e2e")
+        );
+        assert!(!is_aurora("#1e1e2e"));
+    }
 
     #[test]
     fn aurore_sombre_seulement() {

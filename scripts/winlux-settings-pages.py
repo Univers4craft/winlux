@@ -145,6 +145,9 @@ _TR = {
     "Afficher seulement sur {name}": ("Show only on {name}", "Mostrar solo en {name}", "Nur auf {name} anzeigen"),
     "Écran principal": ("Main display", "Pantalla principal", "Hauptanzeige"),
     "écran intégré": ("built-in display", "pantalla integrada", "integrierte Anzeige"),
+    # #197 : écrans nommés en clair, le connecteur en détail.
+    "Écran {number}": ("Display {number}", "Pantalla {number}", "Bildschirm {number}"),
+    "Connecteur {name}": ("Connector {name}", "Conector {name}", "Anschluss {name}"),
     "Définition de l’écran": ("Display resolution", "Resolución de pantalla", "Bildschirmauflösung"),
     "Mise à l’échelle et disposition": ("Scale & layout", "Escala y diseño", "Skalierung und Anordnung"),
     "Fréquence d’actualisation": ("Refresh rate", "Frecuencia de actualización", "Bildwiederholfrequenz"),
@@ -486,6 +489,16 @@ _TR = {
     "Winlux Aube": ("Winlux Dawn", "Winlux Amanecer", "Winlux Morgenröte"),
     "Classique": ("Classic", "Clásico", "Klassisch"),
     "Choisir une photo…": ("Browse photos…", "Elegir una foto…", "Foto auswählen…"),
+    "Choisir automatiquement une couleur d’accentuation d’après mon arrière-plan": ("Automatically pick an accent colour from my background", "Elegir automáticamente un color de énfasis según mi fondo", "Akzentfarbe automatisch aus meinem Hintergrund wählen"),
+    "Afficher la couleur d’accentuation sur Démarrer et la barre des tâches": ("Show accent colour on Start and taskbar", "Mostrar el color de énfasis en Inicio y en la barra de tareas", "Akzentfarbe auf Start und Taskleiste anzeigen"),
+    "Définir pour tous les écrans": ("Set for all screens", "Establecer para todas las pantallas", "Für alle Bildschirme festlegen"),
+    "Définir pour l’écran {n}": ("Set for screen {n}", "Establecer para la pantalla {n}", "Für Bildschirm {n} festlegen"),
+    "Ajustement de l’image": ("Choose a fit for your desktop image", "Ajuste de la imagen", "Bildanpassung"),
+    "Remplir": ("Fill", "Rellenar", "Füllen"),
+    "Ajuster": ("Fit", "Ajustar", "Anpassen"),
+    "Étirer": ("Stretch", "Expandir", "Strecken"),
+    "Mosaïque": ("Tile", "Mosaico", "Kacheln"),
+    "Centrer": ("Centre", "Centrar", "Zentrieren"),
     "Mode de couleur": ("Color mode", "Modo de color", "Farbmodus"),
     "Sombre": ("Dark", "Oscuro", "Dunkel"),
     "Clair": ("Light", "Claro", "Hell"),
@@ -579,7 +592,11 @@ _TR = {
     "jamais": ("never", "nunca", "nie"),
     "Aucune recherche pour l’instant.": ("Not checked yet.", "Todavía no se ha buscado.", "Noch nicht gesucht."),
     "Votre système est à jour.": ("Your system is up to date.", "El sistema está actualizado.", "Ihr System ist auf dem neuesten Stand."),
-    "{count} mise(s) à jour disponible(s)": ("{count} update(s) available", "{count} actualización(es) disponible(s)", "{count} Update(s) verfügbar"),
+    # #1324 : accord du nombre et liste lisible, repliée.
+    "1 mise à jour disponible": ("1 update available", "1 actualización disponible", "1 Update verfügbar"),
+    "{count} mises à jour disponibles": ("{count} updates available", "{count} actualizaciones disponibles", "{count} Updates verfügbar"),
+    "Programmes et bibliothèques du système, installés ensemble par « Tout installer ».": ("System programs and libraries, installed together by “Install all”.", "Programas y bibliotecas del sistema, instalados juntos con «Instalar todo».", "Systemprogramme und -bibliotheken, die „Alle installieren“ gemeinsam installiert."),
+    "Voir les paquets ({count})": ("Show packages ({count})", "Ver los paquetes ({count})", "Pakete anzeigen ({count})"),
     "Rechercher des mises à jour": ("Check for updates", "Buscar actualizaciones", "Nach Updates suchen"),
     "Tout installer": ("Install all", "Instalar todo", "Alle installieren"),
     "Recherche ou installation en cours…": ("Checking or installing…", "Buscando o instalando…", "Suche oder Installation läuft…"),
@@ -916,6 +933,21 @@ _TR = {
 def _t(text):
     row = _TR.get(text)
     return row[_COL[_LANG]] if row and _LANG in _COL else text
+
+
+def updates_available_text(count):
+    """« 1 mise à jour disponible », « 18 mises à jour disponibles » (#1324)."""
+    if count == 1:
+        return _t("1 mise à jour disponible")
+    return _t("{count} mises à jour disponibles").format(count=count)
+
+
+def package_update_line(line):
+    """« libfoo1 1.0-1 -> 1.0-2 » (winlux-sysupdate.sh) → « libfoo1 (1.0-1 → 1.0-2) »."""
+    parts = line.split()
+    if len(parts) == 4 and parts[2] == "->":
+        return f"{parts[0]} ({parts[1]} → {parts[3]})"
+    return line.strip()
 
 
 HOME = Path.home()
@@ -1343,6 +1375,63 @@ def display_signature(status):
     return tuple(sorted((k, v) for k, v in status.items() if k.startswith("display_")))
 
 
+DRM_ROOT = "/sys/class/drm"
+
+
+def drm_connector_name(drm):
+    """« card0-HDMI-A-1 » → « HDMI-1 », le nom que lui donne xrandr
+    (pilote modesetting) ; « card0-eDP-1 » → « eDP-1 »."""
+    name = drm.split("-", 1)[1] if drm.startswith("card") and "-" in drm else drm
+    return name.replace("HDMI-A-", "HDMI-").replace("HDMI-B-", "HDMI-")
+
+
+def edid_monitor_name(data):
+    """Nom du modèle dans un EDID (descripteur 0xFC), sinon le code du
+    fabricant (trois lettres des octets 8-9) ; chaîne vide si illisible."""
+    if len(data) < 128 or data[:8] != b"\x00\xff\xff\xff\xff\xff\xff\x00":
+        return ""
+    for offset in (54, 72, 90, 108):
+        block = data[offset:offset + 18]
+        if block[:3] == b"\x00\x00\x00" and block[3] == 0xFC:
+            text = block[5:18].split(b"\x0a", 1)[0].decode("cp437", "replace").strip()
+            if text:
+                return text
+    code = (data[8] << 8) | data[9]
+    letters = "".join(chr(64 + ((code >> shift) & 31)) for shift in (10, 5, 0))
+    return letters if letters.isalpha() and letters.isupper() else ""
+
+
+def display_models(root=None):
+    """Connecteur xrandr → nom du modèle lu dans l'EDID du noyau (#197).
+    Lisible par tous dans /sys ; rien si /sys est absent ou illisible."""
+    models = {}
+    root = root or DRM_ROOT
+    try:
+        entries = sorted(os.listdir(root))
+    except OSError:
+        return models
+    for entry in entries:
+        try:
+            with open(os.path.join(root, entry, "edid"), "rb") as source:
+                name = edid_monitor_name(source.read(256))
+        except OSError:
+            continue
+        if name:
+            models[drm_connector_name(entry)] = name
+    return models
+
+
+def screen_label(number, connector, internal, model=""):
+    """« Écran 1 · écran intégré », « Écran 2 · DELL U2419H » : le nom
+    affiché ; le connecteur (Virtual-2, HDMI-1) n'est plus qu'un détail."""
+    parts = [_t("Écran {number}").format(number=number)]
+    if internal:
+        parts.append(_t("écran intégré"))
+    if model:
+        parts.append(model)
+    return " · ".join(parts)
+
+
 def rate_label(rate):
     """« 143.97 » → « 144 Hz », comme Windows."""
     try: return f"{round(float(rate))} Hz"
@@ -1732,6 +1821,40 @@ def desktop_wallpaper():
     for candidate in (share / "wallpapers/winlux-prisme-aurore.png", share / "wallpapers/winlux-prisme-nuit.png"):
         if candidate.is_file(): return str(candidate)
     return ""
+
+
+WALLPAPER_FITS = (("fill", "Remplir"), ("fit", "Ajuster"), ("stretch", "Étirer"), ("tile", "Mosaïque"), ("center", "Centrer"))
+
+
+def wallpaper_fit():
+    """Ajustement du fond (#1292) : clé « fit » de wallpaper.json, « fill » sinon."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "winlux/wallpaper.json"
+    try: stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError): stored = {}
+    fit = stored.get("fit") if isinstance(stored, dict) else None
+    return fit if fit in dict(WALLPAPER_FITS) else "fill"
+
+
+def connected_screens(status):
+    """Noms des écrans branchés (display_N_name du statut), dans l'ordre de la
+    page Écran : la clé de chaque fond dans « outputs » (#1297)."""
+    try: count = min(8, int(status.get("display_count", "0")))
+    except (TypeError, ValueError): count = 0
+    names = [status.get(f"display_{n}_name", "") for n in range(1, count + 1)]
+    return [name for name in names if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,32}", name)]
+
+
+# Couleurs unies proposées pour le fond (#1293), choisies pour Winlux.
+BACKGROUND_COLORS = ("#1e1e2e", "#2b2d42", "#0f4c5c", "#1b4332", "#5f0f40", "#6a3df0", "#c9ada7", "#f2e9e4")
+
+
+def wallpaper_solid_color():
+    """Couleur unie du fond (#1293) : « color » de wallpaper.json, sinon None."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "winlux/wallpaper.json"
+    try: stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError): stored = {}
+    value = stored.get("color") if isinstance(stored, dict) else None
+    return value.lower() if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value) else None
 
 
 def wallpaper_variant(path, height=None):
@@ -2619,7 +2742,8 @@ class ExtraPages:
                                                                      align=self.status.get("align") or "center")),
                            False, False, 0)
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
-        heading = Gtk.Label(label=_t(named[current]) if current in named else (Path(current).name if current else _t("Couleur unie")),
+        solid = wallpaper_solid_color()
+        heading = Gtk.Label(label=_t("Couleur unie") if solid else _t(named[current]) if current in named else (Path(current).name if current else _t("Couleur unie")),
                             xalign=0, ellipsize=3)
         heading.get_style_context().add_class("hero-title")
         texts.pack_start(heading, False, False, 0)
@@ -2632,6 +2756,7 @@ class ExtraPages:
         self.body.pack_start(preview, False, False, 0)
         self.section(_t("Arrière-plan"))
         flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4, row_spacing=10, column_spacing=10)
+        screens = connected_screens(self.status)
         for path, title in wallpapers():
             button = Gtk.Button()
             # Fond en place : liseré de l'accentuation plutôt qu'une coche dans le texte.
@@ -2642,6 +2767,12 @@ class ExtraPages:
             inner.pack_start(Gtk.Label(label=_t(title)), False, False, 0)
             button.add(inner)
             button.connect("clicked", lambda *_, p=path: fixed_then(["winlux-personalize", "wallpaper", str(p)]))
+            if len(screens) > 1:
+                # Plusieurs écrans (#1297) : clic droit ou touche Menu, un fond
+                # pour tous ou pour un seul (outputs de wallpaper.json).
+                button.connect("button-press-event", lambda w, event, p=path: event.button == 3 and
+                               self.wallpaper_menu(w, screens, p, fixed_then, event) or False)
+                button.connect("popup-menu", lambda w, p=path: self.wallpaper_menu(w, screens, p, fixed_then, None))
             flow.add(button)
         self.body.pack_start(flow, False, False, 0)
         images = Gtk.FileFilter()
@@ -2650,6 +2781,9 @@ class ExtraPages:
         box = self.card()
         self.row(box, _t("Choisir une photo…"), self.browse_button(
             _t("Choisir une photo…"), images, lambda path: fixed_then(["winlux-personalize", "wallpaper", path])))
+        # Ajustement de l'image (#1292), appliqué par le bureau de Winlux.
+        self.combo(box, _t("Ajustement de l’image"), [(key, _t(label)) for key, label in WALLPAPER_FITS], wallpaper_fit(),
+                   lambda value: self.tool(["winlux-personalize", "wallpaper-fit", value], refresh=False))
         modes = [("dark", _t("Sombre")), ("light", _t("Clair"))]
         if tool: modes.append(("auto", _t("Automatique : clair le jour, sombre le soir")))
         mode = "auto" if moods.get("theme_auto") == "on" else prefs.get("theme", "dark")
@@ -2659,8 +2793,7 @@ class ExtraPages:
             else: fixed_then(["winlux-personalize", "theme", value])
         self.combo(box, _t("Mode de couleur"), modes, mode, set_mode,
                    _t("Lever et coucher du soleil calculés pour votre fuseau horaire.") if mode == "auto" else None)
-        if tool:
-            self.wallpaper_modes(box, tool, moods)
+        self.wallpaper_modes(box, tool, moods)
         self.animated_wallpaper(box)
         self.section(_t("Couleur d’accentuation"))
         palette = Gtk.Box(spacing=8)
@@ -2690,6 +2823,14 @@ class ExtraPages:
             round(v * 255) for v in (w.get_rgba().red, w.get_rgba().green, w.get_rgba().blue))]))
         palette.pack_start(custom, False, False, 0)
         self.body.pack_start(palette, False, False, 0)
+        # Accent tiré du fond et accent sur Démarrer et la barre (#1295).
+        box = self.card()
+        self.switch(box, _t("Choisir automatiquement une couleur d’accentuation d’après mon arrière-plan"),
+                    prefs.get("accent-auto") == "on",
+                    lambda on: self.tool(["winlux-personalize", "accent-auto", "on" if on else "off"]))
+        self.switch(box, _t("Afficher la couleur d’accentuation sur Démarrer et la barre des tâches"),
+                    prefs.get("accent-surfaces") == "on",
+                    lambda on: self.tool(["winlux-personalize", "accent-surfaces", "on" if on else "off"]))
         self.section(_t("Barre des tâches"))
         box = self.card()
         # Style, recherche et position de la barre (#703, #110), réglages du compte.
@@ -2796,13 +2937,32 @@ class ExtraPages:
                     lambda value: self.tool(["winlux-fond-anime", "enable" if value else "disable"]), hint)
 
     def wallpaper_modes(self, box, tool, moods):
-        """Diaporama ou fond selon l'heure (winlux-ambiance, #281)."""
+        """Image, couleur unie (#1293), diaporama ou fond selon l'heure
+        (winlux-ambiance, #281 ; ces deux-là seulement s'il est installé)."""
+        solid = wallpaper_solid_color()
         mode = moods.get("wallpaper", "fixed")
+        if solid and mode == "fixed": mode = "color"
         reopen = lambda: self.select(self.nav, None)
-        self.combo(box, _t("Personnaliser l’arrière-plan"),
-                   [("fixed", _t("Image")), ("slideshow", _t("Diaporama")),
-                    ("daynight", _t("Winlux Aube le jour, Winlux Nuit le soir"))], mode,
-                   lambda value: self.tool(tool + ["set", "WALLPAPER", value], refresh=False, after=reopen))
+        items = [("fixed", _t("Image")), ("color", _t("Couleur unie"))]
+        if tool:
+            items += [("slideshow", _t("Diaporama")), ("daynight", _t("Winlux Aube le jour, Winlux Nuit le soir"))]
+
+        def choose(value):
+            color = ["winlux-personalize", "wallpaper-color", (solid or BACKGROUND_COLORS[0]) if value == "color" else "none"]
+            ambiance = "fixed" if value in ("fixed", "color") else value
+            if tool and moods.get("wallpaper", "fixed") != ambiance:
+                # La couleur s'efface avant le diaporama, et ne se pose qu'une
+                # fois le diaporama arrêté.
+                if value == "color":
+                    self.tool(tool + ["set", "WALLPAPER", ambiance], refresh=False, after=lambda: self.tool(color, refresh=False, after=reopen))
+                else:
+                    self.tool(color, refresh=False, after=lambda: self.tool(tool + ["set", "WALLPAPER", ambiance], refresh=False, after=reopen))
+            else:
+                self.tool(color, refresh=False, after=reopen)
+        self.combo(box, _t("Personnaliser l’arrière-plan"), items, mode, choose)
+        if mode == "color":
+            self.solid_colors(box, solid or BACKGROUND_COLORS[0], reopen)
+            return
         if mode != "slideshow": return
         folder = moods.get("slide_folder") or ""
         chooser = Gtk.Button(label=_t("Parcourir…"))
@@ -2829,6 +2989,50 @@ class ExtraPages:
         self.switch(box, _t("Ordre aléatoire"), moods.get("slide_shuffle") == "on",
                     lambda on: self.tool(tool + ["set", "SLIDE_SHUFFLE", "on" if on else "off"], refresh=False))
         self.actions(box, [(_t("Image suivante"), lambda: self.tool(tool + ["next"], refresh=False), bool(folder))])
+
+    def wallpaper_menu(self, widget, screens, path, fixed_then, event):
+        """Menu d'une vignette de fond : tous les écrans, ou un seul (#1297)."""
+        menu = Gtk.Menu()
+        choices = [(_t("Définir pour tous les écrans"), ["winlux-personalize", "wallpaper", str(path)])]
+        choices += [(_t("Définir pour l’écran {n}").format(n=n) + f" ({name})",
+                     ["winlux-personalize", "wallpaper-output", name, str(path)]) for n, name in enumerate(screens, 1)]
+        for label, args in choices:
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", lambda *_, a=args: fixed_then(a))
+            menu.append(item)
+        menu.show_all()
+        menu.attach_to_widget(widget, None)
+        if event is not None: menu.popup_at_pointer(event)
+        else: menu.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+        return True
+
+    def solid_colors(self, box, solid, reopen):
+        """Rangée de couleurs unies du fond et couleur personnalisée (#1293)."""
+        palette = Gtk.Box(spacing=8)
+        for color in BACKGROUND_COLORS:
+            swatch = Gtk.Button(label="✓" if solid == color else " ")
+            swatch.set_size_request(36, 30)
+            swatch.set_tooltip_text(color.upper())
+            swatch.get_accessible().set_name(_t("Couleur unie") + " " + color.upper())
+            if solid == color: swatch.get_style_context().add_class("chosen")
+            provider = Gtk.CssProvider()
+            provider.load_from_data(f"button, button label {{ background: {color}; color: {text_on(color)}; font-weight: bold; "
+                                    f"border-color: {color}; }}".encode())
+            swatch.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_USER + 2)
+            swatch.connect("clicked", lambda *_, c=color: self.tool(["winlux-personalize", "wallpaper-color", c], refresh=False, after=reopen))
+            palette.pack_start(swatch, False, False, 0)
+        custom = Gtk.ColorButton(title=_t("Personnalisée…"))
+        current = Gdk.RGBA()
+        if not current.parse(solid): current.parse(BACKGROUND_COLORS[0])
+        custom.set_rgba(current)
+        custom.set_use_alpha(False)
+        custom.set_tooltip_text(_t("Personnalisée…"))
+        custom.get_accessible().set_name(_t("Personnalisée…"))
+        if solid not in BACKGROUND_COLORS: custom.get_style_context().add_class("chosen")
+        custom.connect("color-set", lambda w: self.tool(["winlux-personalize", "wallpaper-color", "#%02x%02x%02x" % tuple(
+            round(v * 255) for v in (w.get_rgba().red, w.get_rgba().green, w.get_rgba().blue))], refresh=False, after=reopen))
+        palette.pack_start(custom, False, False, 0)
+        self.row(box, _t("Couleur unie"), palette)
 
     def theme_files(self):
         """Thème complet (fond, couleur, barre, sons) en un fichier .wlxtheme (#281)."""
@@ -2990,12 +3194,17 @@ class ExtraPages:
         except ValueError: count = 0
         last = status.get("sysupdate_last", "jamais")
         title = _t("Aucune recherche pour l’instant.") if last == "jamais" and not count else _t("Votre système est à jour.")
-        self.row(box, title if not count else _t("{count} mise(s) à jour disponible(s)").format(count=count),
+        self.row(box, title if not count else updates_available_text(count),
                  None, _t("Dernière recherche : {date}").format(date=_t(last) if last == "jamais" else last))
         packages = read(RUN / "sysupdates.txt").strip().splitlines()
         if count and packages:
-            listing = Gtk.Label(label="\n".join(packages[:40]) + ("\n…" if len(packages) > 40 else ""), xalign=0, selectable=True)
-            box.pack_start(listing, False, False, 0)
+            # #1324 : une phrase lisible ; la liste brute d'apt reste repliée.
+            self.hint(_t("Programmes et bibliothèques du système, installés ensemble par « Tout installer »."), box)
+            details = Gtk.Expander(label=_t("Voir les paquets ({count})").format(count=len(packages)))
+            lines = [package_update_line(line) for line in packages[:40]]
+            listing = Gtk.Label(label="\n".join(lines) + ("\n…" if len(packages) > 40 else ""), xalign=0, selectable=True)
+            details.add(listing)
+            box.pack_start(details, False, False, 0)
         if busy: self.hint(_t("Recherche ou installation en cours…"), box)
         self.actions(box, [(_t("Rechercher des mises à jour"), lambda: self.execute("sysupdate-check"), not busy)]
                      + ([(_t("Tout installer"), lambda: self.execute("sysupdate-apply"), not busy)] if count else []))
@@ -4115,6 +4324,9 @@ class ExtraPages:
         except ValueError: count = 0
         if count < 1 or not status.get("display_1_name"): return
         names = [status.get(f"display_{n}_name", "") for n in range(1, count + 1)]
+        models = display_models()
+        labels = {name: screen_label(n, name, status.get(f"display_{n}_internal") == "1", models.get(name, ""))
+                  for n, name in enumerate(names, 1) if name}
 
         def display_set(*words):
             self.execute("display-set", *words)
@@ -4122,21 +4334,26 @@ class ExtraPages:
             self.section(_t("Plusieurs écrans"))
             box = self.card()
             layouts = [("extend", _t("Étendre ces écrans")), ("duplicate", _t("Dupliquer ces écrans"))]
-            layouts += [(f"only:{name}", _t("Afficher seulement sur {name}").format(name=name)) for name in names if name]
+            layouts += [(f"only:{name}", _t("Afficher seulement sur {name}").format(name=labels[name])) for name in names if name]
             self.combo(box, _t("Disposition"), layouts, status.get("display_layout", "extend"),
                        lambda value: display_set("layout", "only", value[5:]) if value.startswith("only:")
                        else display_set("layout", value))
             primary = next((name for n, name in enumerate(names, 1) if status.get(f"display_{n}_primary") == "1"), names[0])
-            self.combo(box, _t("Écran principal"), [(name, name) for name in names if name], primary,
+            self.combo(box, _t("Écran principal"), [(name, labels[name]) for name in names if name], primary,
                        lambda value: display_set("primary", value))
         for n, name in enumerate(names, 1):
             if not name: continue
             # Un seul écran : le groupe de Windows 11, pas un second « Écran »
             # sous le titre de la page (#803).
-            title = name if count > 1 else _t("Mise à l’échelle et disposition")
-            if status.get(f"display_{n}_internal") == "1": title += " · " + _t("écran intégré")
+            if count > 1:
+                title = labels[name]
+            else:
+                title = _t("Mise à l’échelle et disposition")
+                if status.get(f"display_{n}_internal") == "1": title += " · " + _t("écran intégré")
             self.section(title)
             box = self.card()
+            if count > 1:
+                self.hint(_t("Connecteur {name}").format(name=name), box)
             modes = [m for m in status.get(f"display_{n}_modes", "").split(",") if m]
             if modes:
                 mode = status.get(f"display_{n}_mode") or modes[0]
@@ -4145,9 +4362,9 @@ class ExtraPages:
             rates = [r for r in status.get(f"display_{n}_rates", "").split(",") if r]
             # Une seule fréquence (VM, écran 60 Hz) : rien à choisir, ligne masquée.
             if len(rates) > 1:
-                labels = {}
-                for rate in rates: labels.setdefault(rate_label(rate), rate)
-                choices = [("auto", _t("Automatique"))] + [(rate, label) for label, rate in labels.items()]
+                rate_names = {}
+                for rate in rates: rate_names.setdefault(rate_label(rate), rate)
+                choices = [("auto", _t("Automatique"))] + [(rate, label) for label, rate in rate_names.items()]
                 active = "auto" if status.get(f"display_{n}_rate_auto", "1") == "1" else status.get(f"display_{n}_rate")
                 self.combo(box, _t("Fréquence d’actualisation"), choices, active if active in dict(choices) else "auto",
                            lambda value, name=name: display_set("rate", name, value),
