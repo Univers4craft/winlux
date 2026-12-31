@@ -326,6 +326,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 - [x] Release on the 302: check for 30 GiB free before building the ISO, with a clear message, instead of mksquashfs failing on a full disk an hour in (#958).
 - [x] Mise en forme rustfmt de la PR 1598 (Forgejo #1614).
 - [x] NSIS: an installer whose compressed header length has 0x31 as its low byte is no longer read as a solid bzip2 stream; the separate-blocks reading wins as soon as it yields the whole header (Forgejo #1669, intermittent test-sysdir-32bits.sh).
+- [x] Test memoire_d_un_autre_processus (psapi): waits for the `sleep` child to be asleep before walking its memory with VirtualQueryEx, and prints its state and maps if nothing is committed (Forgejo #1674, intermittent; cause not yet proven).
 - [x] Squirrel installers: the app is taken from the package's `lib/<framework>/` folder, not only `lib/net45/` (Flow Launcher 2.1.4 ships `lib/net9.0/`) (#155).
 - [x] msiexec: RemoveFile runs before the files are laid down, as RemoveFiles before InstallFiles on Windows; ScreenToGif 2.43.2 no longer loses ScreenToGif.exe and gifski.dll right after installing them (#154).
 - [x] msiexec: a Shortcut table name that already ends in `.lnk` no longer becomes `X.lnk.lnk` (ScreenToGif 2.43.2) (#1582).
