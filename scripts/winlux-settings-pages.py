@@ -489,6 +489,8 @@ _TR = {
     "Winlux Aube": ("Winlux Dawn", "Winlux Amanecer", "Winlux Morgenröte"),
     "Classique": ("Classic", "Clásico", "Klassisch"),
     "Choisir une photo…": ("Browse photos…", "Elegir una foto…", "Foto auswählen…"),
+    "Définir pour tous les écrans": ("Set for all screens", "Establecer para todas las pantallas", "Für alle Bildschirme festlegen"),
+    "Définir pour l’écran {n}": ("Set for screen {n}", "Establecer para la pantalla {n}", "Für Bildschirm {n} festlegen"),
     "Ajustement de l’image": ("Choose a fit for your desktop image", "Ajuste de la imagen", "Bildanpassung"),
     "Remplir": ("Fill", "Rellenar", "Füllen"),
     "Ajuster": ("Fit", "Ajustar", "Anpassen"),
@@ -1831,6 +1833,15 @@ def wallpaper_fit():
     return fit if fit in dict(WALLPAPER_FITS) else "fill"
 
 
+def connected_screens(status):
+    """Noms des écrans branchés (display_N_name du statut), dans l'ordre de la
+    page Écran : la clé de chaque fond dans « outputs » (#1297)."""
+    try: count = min(8, int(status.get("display_count", "0")))
+    except (TypeError, ValueError): count = 0
+    names = [status.get(f"display_{n}_name", "") for n in range(1, count + 1)]
+    return [name for name in names if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,32}", name)]
+
+
 # Couleurs unies proposées pour le fond (#1293), choisies pour Winlux.
 BACKGROUND_COLORS = ("#1e1e2e", "#2b2d42", "#0f4c5c", "#1b4332", "#5f0f40", "#6a3df0", "#c9ada7", "#f2e9e4")
 
@@ -2743,6 +2754,7 @@ class ExtraPages:
         self.body.pack_start(preview, False, False, 0)
         self.section(_t("Arrière-plan"))
         flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4, row_spacing=10, column_spacing=10)
+        screens = connected_screens(self.status)
         for path, title in wallpapers():
             button = Gtk.Button()
             # Fond en place : liseré de l'accentuation plutôt qu'une coche dans le texte.
@@ -2753,6 +2765,12 @@ class ExtraPages:
             inner.pack_start(Gtk.Label(label=_t(title)), False, False, 0)
             button.add(inner)
             button.connect("clicked", lambda *_, p=path: fixed_then(["winlux-personalize", "wallpaper", str(p)]))
+            if len(screens) > 1:
+                # Plusieurs écrans (#1297) : clic droit ou touche Menu, un fond
+                # pour tous ou pour un seul (outputs de wallpaper.json).
+                button.connect("button-press-event", lambda w, event, p=path: event.button == 3 and
+                               self.wallpaper_menu(w, screens, p, fixed_then, event) or False)
+                button.connect("popup-menu", lambda w, p=path: self.wallpaper_menu(w, screens, p, fixed_then, None))
             flow.add(button)
         self.body.pack_start(flow, False, False, 0)
         images = Gtk.FileFilter()
@@ -2961,6 +2979,22 @@ class ExtraPages:
         self.switch(box, _t("Ordre aléatoire"), moods.get("slide_shuffle") == "on",
                     lambda on: self.tool(tool + ["set", "SLIDE_SHUFFLE", "on" if on else "off"], refresh=False))
         self.actions(box, [(_t("Image suivante"), lambda: self.tool(tool + ["next"], refresh=False), bool(folder))])
+
+    def wallpaper_menu(self, widget, screens, path, fixed_then, event):
+        """Menu d'une vignette de fond : tous les écrans, ou un seul (#1297)."""
+        menu = Gtk.Menu()
+        choices = [(_t("Définir pour tous les écrans"), ["winlux-personalize", "wallpaper", str(path)])]
+        choices += [(_t("Définir pour l’écran {n}").format(n=n) + f" ({name})",
+                     ["winlux-personalize", "wallpaper-output", name, str(path)]) for n, name in enumerate(screens, 1)]
+        for label, args in choices:
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", lambda *_, a=args: fixed_then(a))
+            menu.append(item)
+        menu.show_all()
+        menu.attach_to_widget(widget, None)
+        if event is not None: menu.popup_at_pointer(event)
+        else: menu.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+        return True
 
     def solid_colors(self, box, solid, reopen):
         """Rangée de couleurs unies du fond et couleur personnalisée (#1293)."""
