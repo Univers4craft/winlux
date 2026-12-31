@@ -2865,6 +2865,11 @@ unsafe fn present_surface(d: &Dev, surface: *mut Obj, window: usize) {
         gl::GL_LINEAR as u32,
     );
     (glx.SwapBuffers)(gs.ctx.display, drawable);
+    if window == d.window {
+        // Première image montrée dans la fenêtre de l'appareil : à partir
+        // de là seulement, le backend la laisse à Direct3D (#1672).
+        gs.ctx.mark_presented();
+    }
     (g.BindFramebuffer)(gl::GL_FRAMEBUFFER, 0);
     if other {
         (glx.MakeCurrent)(gs.ctx.display, gs.ctx.drawable, gs.ctx.context);
