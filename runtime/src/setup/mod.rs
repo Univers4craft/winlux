@@ -1641,6 +1641,13 @@ pub fn launch(exe: &Path, args: &[String]) -> Option<i32> {
             return Some(code);
         }
     }
+    // Installateur lancé directement, avec affichage : l'assistant entier
+    // s'ouvre et fait l'installation (#1127).
+    if matches!(detected, Some(Kind::Nsis | Kind::Inno)) {
+        if let Some(code) = license::full_wizard(exe, args) {
+            return Some(code);
+        }
+    }
     // Contrat de licence ni accepté (assistant) ni couvert par une option
     // silencieuse : sa page s'ouvre, refus = 1602 (#2123). Seulement pour
     // un installateur : un programme ordinaire n'est pas relu (#997).
