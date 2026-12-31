@@ -489,6 +489,8 @@ _TR = {
     "Winlux Aube": ("Winlux Dawn", "Winlux Amanecer", "Winlux Morgenröte"),
     "Classique": ("Classic", "Clásico", "Klassisch"),
     "Choisir une photo…": ("Browse photos…", "Elegir una foto…", "Foto auswählen…"),
+    "Choisir automatiquement une couleur d’accentuation d’après mon arrière-plan": ("Automatically pick an accent colour from my background", "Elegir automáticamente un color de énfasis según mi fondo", "Akzentfarbe automatisch aus meinem Hintergrund wählen"),
+    "Afficher la couleur d’accentuation sur Démarrer et la barre des tâches": ("Show accent colour on Start and taskbar", "Mostrar el color de énfasis en Inicio y en la barra de tareas", "Akzentfarbe auf Start und Taskleiste anzeigen"),
     "Définir pour tous les écrans": ("Set for all screens", "Establecer para todas las pantallas", "Für alle Bildschirme festlegen"),
     "Définir pour l’écran {n}": ("Set for screen {n}", "Establecer para la pantalla {n}", "Für Bildschirm {n} festlegen"),
     "Ajustement de l’image": ("Choose a fit for your desktop image", "Ajuste de la imagen", "Bildanpassung"),
@@ -2821,6 +2823,14 @@ class ExtraPages:
             round(v * 255) for v in (w.get_rgba().red, w.get_rgba().green, w.get_rgba().blue))]))
         palette.pack_start(custom, False, False, 0)
         self.body.pack_start(palette, False, False, 0)
+        # Accent tiré du fond et accent sur Démarrer et la barre (#1295).
+        box = self.card()
+        self.switch(box, _t("Choisir automatiquement une couleur d’accentuation d’après mon arrière-plan"),
+                    prefs.get("accent-auto") == "on",
+                    lambda on: self.tool(["winlux-personalize", "accent-auto", "on" if on else "off"]))
+        self.switch(box, _t("Afficher la couleur d’accentuation sur Démarrer et la barre des tâches"),
+                    prefs.get("accent-surfaces") == "on",
+                    lambda on: self.tool(["winlux-personalize", "accent-surfaces", "on" if on else "off"]))
         self.section(_t("Barre des tâches"))
         box = self.card()
         # Style, recherche et position de la barre (#703, #110), réglages du compte.
