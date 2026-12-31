@@ -1337,6 +1337,41 @@ pub fn close_handle(handle: usize) -> bool {
 }
 
 /// Ouvre une clé existante.
+/// Écriture d'un programme Windows non élevé dans la partie machine du
+/// registre (#431) : refusée avec ERROR_ACCESS_DENIED, comme le fait l'ACL de
+/// HKLM pour un jeton standard. Une clé de HKCR va dans HKLM\Software\Classes
+/// sauf si elle, ou une de ses parentes, existe déjà dans HKCU. Les écritures
+/// internes de Winlux (installation, Paramètres, regedit) ne passent pas par
+/// ici.
+pub fn program_write_denied(path: &str) -> bool {
+    if !crate::uac::machine_registry_denied() {
+        return false;
+    }
+    machine_target(path)
+}
+
+fn machine_target(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    if lower == HKCR || lower.starts_with("hkcr\\") {
+        let rest = &path[HKCR.len()..];
+        let in_user = read(|d| {
+            let mut sub = rest;
+            loop {
+                if sub.is_empty() {
+                    return Ok(false);
+                }
+                if d.raw_key(&format!("{USER_CLASSES}{sub}")).is_some() {
+                    return Ok(true);
+                }
+                sub = sub.rfind('\\').map_or("", |i| &sub[..i]);
+            }
+        })
+        .unwrap_or(false);
+        return !in_user;
+    }
+    lower == "hklm" || lower.starts_with("hklm\\")
+}
+
 pub fn open(path: &str) -> Result<usize, i32> {
     read(|d| {
         if d.key(path).is_some() {
