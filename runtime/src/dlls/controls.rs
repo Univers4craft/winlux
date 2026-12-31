@@ -3468,6 +3468,20 @@ pub unsafe extern "win64" fn combo_list_proc(hwnd: usize, msg: u32, wp: usize, l
         }
         WM_ERASEBKGND => 1,
         WM_MOUSEACTIVATE => 3, // MA_NOACTIVATE
+        // Souris sur la liste : c'est la combo qui choisit, en coordonnées
+        // de sa propre zone cliente (le pointeur est dans une autre fenêtre X,
+        // la capture de la combo ne l'y ramène pas).
+        0x0200..=0x0209 if combo != 0 => {
+            let mut at = gui::Point {
+                x: (lp & 0xFFFF) as i16 as i32,
+                y: ((lp >> 16) & 0xFFFF) as i16 as i32,
+            };
+            user32::client_to_screen(hwnd, &mut at);
+            user32::screen_to_client(combo, &mut at);
+            let lp = ((at.y as u16 as isize) << 16) | at.x as u16 as isize;
+            send(combo, msg, wp, lp)
+        }
+        0x020A if combo != 0 => send(combo, msg, wp, lp), // WM_MOUSEWHEEL
         WM_NCDESTROY => {
             COMBO_LISTS.with(|m| m.borrow_mut().remove(&hwnd));
             0

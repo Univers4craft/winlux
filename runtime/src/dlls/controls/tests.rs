@@ -492,6 +492,14 @@ fn liste_deroulante_selection_et_texte() {
     assert_eq!(text_of(cb), "Telnet");
     assert_eq!(sendw(cb, 0x157, 0, 0), 0, "refermée après le choix");
     assert_eq!(gui::window_rect(cb).unwrap().height(), h);
+    // Un clic reçu par la fenêtre surgissante elle-même choisit aussi.
+    sendw(cb, 0x14F, 1, 0);
+    let popup = snapshot(cb).unwrap().list_popup;
+    assert_ne!(popup, 0, "liste ouverte dans sa fenêtre");
+    let y = 2 + ih + ih / 2;
+    sendw(popup, WM_LBUTTONDOWN, 1, (y << 16) | 10);
+    assert_eq!(sendw(cb, 0x147, 0, 0), 1, "deuxième ligne choisie");
+    assert_eq!(sendw(cb, 0x157, 0, 0), 0, "refermée après le choix");
     let mut buf = [0u16; 32];
     let n = sendw(cb, 0x148, 1, buf.as_mut_ptr() as isize);
     assert_eq!(String::from_utf16_lossy(&buf[..n as usize]), "SSH");
