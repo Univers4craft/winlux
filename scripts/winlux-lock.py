@@ -29,6 +29,7 @@ import shutil
 import hmac
 import os
 import json
+import re
 import signal
 import subprocess
 import sys
@@ -646,6 +647,18 @@ def wallpaper_file():
     return None
 
 
+def wallpaper_color():
+    """Couleur unie du bureau (#1293) : « color » de wallpaper.json, « #rrggbb »."""
+    try:
+        home = Path(os.environ.get("HOME") or Path.home())
+        value = json.loads((home / ".config/winlux/wallpaper.json").read_text(encoding="utf-8")).get("color")
+        if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            return value
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
 def _channel(value):
     value /= 255
     return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
@@ -759,7 +772,13 @@ def run_lock(start="clock"):
             Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, 900)
             self.sharp = self.blurred = None
             source = wallpaper_file()
-            if source:
+            color = wallpaper_color()
+            if color:
+                # Fond de couleur unie (#1293) : la même couleur, nette ou floue.
+                self.sharp = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 64, 36)
+                self.sharp.fill((int(color[1:], 16) << 8) | 0xFF)
+                self.blurred = self.sharp
+            elif source:
                 try:
                     self.sharp = GdkPixbuf.Pixbuf.new_from_file(source)
                     # Flou « acrylique » : réduction puis agrandissements successifs.
