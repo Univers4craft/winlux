@@ -48,6 +48,14 @@ const IID_IMPLICIT: Guid = iid("0598a3ff-0a92-4c9d-a427-b25519250dbf");
 const IID_STEP_EASING: Guid = iid("d0caa74b-560c-4a0b-a5f6-206ca8c3ecd6");
 const IID_EASING: Guid = iid("5145e356-bf79-4ea8-8cc2-6b5b472e6c9a");
 const IID_VISUAL_SET: Guid = iid("338faa70-54c8-40a7-8029-c9ceeb0aa250");
+// Effets (#1663) : métadonnées publiques du SDK
+// (Windows.Foundation.UniversalApiContract.winmd).
+pub(super) const IID_EFFECT_SOURCE_PARAMETER: Guid = iid("858ab13a-3292-4e4e-b3bb-2b6c6544a6ee");
+pub(super) const IID_EFFECT_SOURCE_PARAMETER_FACTORY: Guid =
+    iid("b3d9f276-aba3-4724-acf3-d0397464db1c");
+const IID_GRAPHICS_EFFECT_SOURCE: Guid = iid("2d8f9ddc-4339-4eb9-9216-f9deb75658a2");
+const IID_EFFECT_FACTORY: Guid = iid("be5624af-ba7e-4510-9850-41c0b4ff74df");
+const IID_EFFECT_BRUSH: Guid = iid("bf7f795e-83cc-44bf-a447-3e3c071789ec");
 
 /// Identifiants des interfaces paramétrées.
 pub(super) struct Generic {
@@ -943,6 +951,211 @@ static PAIR_VT: VTable<8> = VTable(table::<8>(
 ));
 
 // ---------------------------------------------------------------------
+// Effets (#1663) : CompositionEffectSourceParameter, CompositionEffectFactory,
+// CompositionEffectBrush.
+//
+// Le graphe d'effets (IGraphicsEffect) est gardé, les sources nommées d'un
+// pinceau d'effet aussi, mais le rendu logiciel ne l'applique pas encore :
+// un pinceau d'effet ne dessine rien. Le journal le dit à la création.
+// ---------------------------------------------------------------------
+
+pub(super) const EFFECT_SOURCE_PARAMETER_CLASS: &str =
+    "Windows.UI.Composition.CompositionEffectSourceParameter";
+
+/// CompositionEffectFactoryLoadStatus (Microsoft Learn) : Success = 0.
+const LOAD_SUCCESS: i32 = 0;
+
+/// Paramètre de source : son nom (Props.key).
+unsafe extern "win64" fn esp_get_name(this: *mut Slot, out: *mut usize) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    match with(this, |p| p.key.clone()) {
+        Some(name) => create_hstring(&name, out),
+        None => RO_E_CLOSED,
+    }
+}
+
+static EFFECT_SOURCE_PARAMETER_VT: VTable<7> =
+    VTable(table::<7>(&INSPECTABLE, &[esp_get_name as *const ()]));
+
+/// ICompositionEffectSourceParameterFactory::Create(name).
+pub(super) unsafe fn new_source_parameter(name: usize, out: *mut *mut c_void) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let mut props = Props::new(&[]);
+    props.key = hstring(name);
+    put_obj(
+        out,
+        new_obj(
+            Kind::EffectSourceParameter,
+            std::ptr::null_mut(),
+            Data::Props(props),
+        ),
+    )
+}
+
+/// ICompositor::CreateEffectFactory(effect) : la fabrique garde l'effet
+/// (objs 0).
+pub(super) unsafe extern "win64" fn create_effect_factory(
+    this: *mut Slot,
+    effect: *mut c_void,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = std::ptr::null_mut();
+    if effect.is_null() {
+        return E_INVALIDARG;
+    }
+    let hr = create(this, Kind::EffectFactory, &[], out);
+    if hr >= 0 {
+        com_add_ref(effect);
+        if let Some(o) = ours(*out) {
+            if let Data::Props(p) = &mut lock(&(*o).st).data {
+                p.objs[0] = effect;
+            }
+        }
+    }
+    hr
+}
+
+/// CreateEffectFactory(effect, animatableProperties) : les propriétés
+/// animables ne servent qu'aux animations, pas encore faites.
+pub(super) unsafe extern "win64" fn create_effect_factory_with(
+    this: *mut Slot,
+    effect: *mut c_void,
+    _animatable: *mut c_void,
+    out: *mut *mut c_void,
+) -> i32 {
+    create_effect_factory(this, effect, out)
+}
+
+unsafe extern "win64" fn effect_factory_create_brush(
+    this: *mut Slot,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = std::ptr::null_mut();
+    let Some(effect) = with(this, |p| p.objs[0]) else {
+        return RO_E_CLOSED;
+    };
+    let c = compositor_of(owner(this));
+    let hr = put_obj(
+        out,
+        new_obj(Kind::EffectBrush, c, Data::Props(Props::new(&[]))),
+    );
+    if hr >= 0 {
+        com_add_ref(effect);
+        if let Some(o) = ours(*out) {
+            if let Data::Props(p) = &mut lock(&(*o).st).data {
+                p.objs[0] = effect;
+            }
+        }
+    }
+    hr
+}
+
+/// ExtendedError : aucune erreur (S_OK).
+unsafe extern "win64" fn effect_factory_error(this: *mut Slot, out: *mut i32) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    if with(this, |_| ()).is_none() {
+        return RO_E_CLOSED;
+    }
+    *out = S_OK;
+    S_OK
+}
+
+/// LoadStatus : Success, l'effet est gardé tel quel.
+unsafe extern "win64" fn effect_factory_status(this: *mut Slot, out: *mut i32) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    if with(this, |_| ()).is_none() {
+        return RO_E_CLOSED;
+    }
+    *out = LOAD_SUCCESS;
+    S_OK
+}
+
+static EFFECT_FACTORY_VT: VTable<9> = VTable(table::<9>(
+    &INSPECTABLE,
+    &[
+        effect_factory_create_brush as *const (),
+        effect_factory_error as *const (),
+        effect_factory_status as *const (),
+    ],
+));
+
+/// GetSourceParameter(name) : le pinceau posé sous ce nom, ou nul.
+unsafe extern "win64" fn effect_brush_get_source(
+    this: *mut Slot,
+    name: usize,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let key = hstring(name);
+    match with(this, |p| {
+        p.map
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map_or(std::ptr::null_mut(), |(_, v)| *v)
+    }) {
+        Some(b) => put_com(out, b),
+        None => RO_E_CLOSED,
+    }
+}
+
+/// SetSourceParameter(name, brush) : un pinceau nul retire la source.
+unsafe extern "win64" fn effect_brush_set_source(
+    this: *mut Slot,
+    name: usize,
+    brush: *mut c_void,
+) -> i32 {
+    let key = hstring(name);
+    com_add_ref(brush);
+    let old = with(this, |p| {
+        let at = p.map.iter().position(|(k, _)| *k == key);
+        match (at, brush.is_null()) {
+            (Some(i), true) => Some(p.map.remove(i).1),
+            (Some(i), false) => Some(std::mem::replace(&mut p.map[i].1, brush)),
+            (None, true) => None,
+            (None, false) => {
+                p.map.push((key, brush));
+                None
+            }
+        }
+    });
+    match old {
+        Some(old) => {
+            com_release(old.unwrap_or(std::ptr::null_mut()));
+            changed(owner(this));
+            S_OK
+        }
+        None => {
+            com_release(brush);
+            RO_E_CLOSED
+        }
+    }
+}
+
+static EFFECT_BRUSH_VT: VTable<8> = VTable(table::<8>(
+    &INSPECTABLE,
+    &[
+        effect_brush_get_source as *const (),
+        effect_brush_set_source as *const (),
+    ],
+));
+
+// ---------------------------------------------------------------------
 // Classes, interfaces et création
 // ---------------------------------------------------------------------
 
@@ -962,6 +1175,9 @@ pub(super) fn class(kind: Kind) -> &'static str {
         Kind::Iterator => "Windows.Foundation.Collections.IIterator`1",
         Kind::MapView => "Windows.Foundation.Collections.IMapView`2",
         Kind::Pair => "Windows.Foundation.Collections.IKeyValuePair`2",
+        Kind::EffectSourceParameter => EFFECT_SOURCE_PARAMETER_CLASS,
+        Kind::EffectFactory => "Windows.UI.Composition.CompositionEffectFactory",
+        Kind::EffectBrush => "Windows.UI.Composition.CompositionEffectBrush",
         _ => "",
     }
 }
@@ -980,6 +1196,19 @@ pub(super) fn ifaces(kind: Kind) -> Vec<(Guid, *const ())> {
     };
     let g = generic();
     match kind {
+        // Pas un CompositionObject : `Kind::ifaces` n'ajoute rien.
+        Kind::EffectSourceParameter => vec![
+            (
+                IID_EFFECT_SOURCE_PARAMETER,
+                EFFECT_SOURCE_PARAMETER_VT.ptr(),
+            ),
+            (IID_GRAPHICS_EFFECT_SOURCE, EMPTY_VT.ptr()),
+        ],
+        Kind::EffectFactory => vec![(IID_EFFECT_FACTORY, EFFECT_FACTORY_VT.ptr())],
+        Kind::EffectBrush => vec![
+            (IID_EFFECT_BRUSH, EFFECT_BRUSH_VT.ptr()),
+            (IID_BRUSH, EMPTY_VT.ptr()),
+        ],
         Kind::MaskBrush => vec![
             (IID_MASK_BRUSH, MASK_BRUSH_VT.ptr()),
             (IID_BRUSH, EMPTY_VT.ptr()),
@@ -1037,6 +1266,9 @@ pub(super) fn ifaces(kind: Kind) -> Vec<(Guid, *const ())> {
 /// Tables de ce module (pour reconnaître nos objets).
 pub(super) fn is_ours(vt: *const ()) -> bool {
     [
+        EFFECT_SOURCE_PARAMETER_VT.ptr(),
+        EFFECT_FACTORY_VT.ptr(),
+        EFFECT_BRUSH_VT.ptr(),
         MASK_BRUSH_VT.ptr(),
         NINE_GRID_VT.ptr(),
         DROP_SHADOW_VT.ptr(),
@@ -1389,6 +1621,88 @@ mod tests {
             com_release(qi_ok(step, &IID_EASING));
 
             for p in [step, visual, shadow, nine, color, mask, c2, comp] {
+                com_release(p);
+            }
+        }
+    }
+
+    unsafe fn hs(text: &str) -> usize {
+        let w: Vec<u16> = text.encode_utf16().collect();
+        let mut h = 0usize;
+        super::super::super::electron_win32::WindowsCreateString(
+            w.as_ptr(),
+            w.len() as u32,
+            &mut h,
+        );
+        h
+    }
+
+    /// #1663 : paramètre de source nommé, fabrique d'effet et pinceau d'effet.
+    #[test]
+    fn effets_gardes_1663() {
+        unsafe {
+            // Fabrique d'activation : Create(name) puis get_Name.
+            let mut f = 0usize;
+            assert_eq!(
+                super::super::activation_factory(
+                    EFFECT_SOURCE_PARAMETER_CLASS,
+                    &IID_EFFECT_SOURCE_PARAMETER_FACTORY as *const Guid as *const u8,
+                    &mut f,
+                ),
+                Some(S_OK)
+            );
+            let f = f as *mut c_void;
+            let create: unsafe extern "win64" fn(*mut c_void, usize, *mut *mut c_void) -> i32 =
+                vcall(f, 6);
+            let mut param = std::ptr::null_mut();
+            assert_eq!(create(f, hs("Backdrop"), &mut param), S_OK);
+            assert!(!param.is_null());
+            let _ = qi_ok(param, &IID_GRAPHICS_EFFECT_SOURCE);
+            let get_name: unsafe extern "win64" fn(*mut c_void, *mut usize) -> i32 =
+                vcall(param, 6);
+            let mut name = 0usize;
+            assert_eq!(get_name(param, &mut name), S_OK);
+            assert_eq!(hstring(name), "Backdrop");
+
+            // CreateEffectFactory(effect) : le paramètre sert d'effet ici.
+            let comp = default_iface(new_compositor());
+            let cef: unsafe extern "win64" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> i32 =
+                vcall(comp, 11);
+            let mut nul = std::ptr::null_mut();
+            assert_eq!(cef(comp, std::ptr::null_mut(), &mut nul), E_INVALIDARG);
+            let mut factory = std::ptr::null_mut();
+            assert_eq!(cef(comp, param, &mut factory), S_OK);
+            let _ = qi_ok(factory, &IID_EFFECT_FACTORY);
+            let get_i32 = |slot: usize| {
+                let g: unsafe extern "win64" fn(*mut c_void, *mut i32) -> i32 =
+                    vcall(factory, slot);
+                let mut v = 7;
+                assert_eq!(g(factory, &mut v), S_OK);
+                v
+            };
+            assert_eq!(get_i32(7), S_OK);
+            assert_eq!(get_i32(8), LOAD_SUCCESS);
+
+            // CreateBrush, puis les sources nommées.
+            let brush = out0(factory, 6);
+            let _ = qi_ok(brush, &IID_EFFECT_BRUSH);
+            let _ = qi_ok(brush, &IID_BRUSH);
+            let get_src: unsafe extern "win64" fn(*mut c_void, usize, *mut *mut c_void) -> i32 =
+                vcall(brush, 6);
+            let set_src: unsafe extern "win64" fn(*mut c_void, usize, *mut c_void) -> i32 =
+                vcall(brush, 7);
+            let mut got = 1 as *mut c_void;
+            assert_eq!(get_src(brush, hs("Backdrop"), &mut got), S_OK);
+            assert!(got.is_null());
+            let color = out0(comp, 7);
+            assert_eq!(set_src(brush, hs("Backdrop"), color), S_OK);
+            assert_eq!(get_src(brush, hs("Backdrop"), &mut got), S_OK);
+            assert_eq!(ours(got), ours(color));
+            com_release(got);
+            assert_eq!(set_src(brush, hs("Backdrop"), std::ptr::null_mut()), S_OK);
+            assert_eq!(get_src(brush, hs("Backdrop"), &mut got), S_OK);
+            assert!(got.is_null());
+            for p in [color, brush, factory, param, comp] {
                 com_release(p);
             }
         }

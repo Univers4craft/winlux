@@ -9,6 +9,7 @@ comdlg32_ui.rs	DrawItem	a-verifier
 comdlg32_ui.rs	LvColumnW	a-verifier	
 comdlg32_ui.rs	LvItemW	a-verifier	
 composition.rs	BitmapProps1	a-verifier	
+composition.rs	EspFactory	a-verifier	WinRT activation factory object, same layout question as Factory
 composition.rs	Factory	a-verifier	
 composition.rs	Handler	a-verifier	
 composition.rs	Slot	a-verifier	
