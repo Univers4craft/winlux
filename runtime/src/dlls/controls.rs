@@ -230,6 +230,11 @@ struct Ctl {
     dropped: bool,
     closed_h: i32,
     full_h: i32,
+    // Liste ouverte : fenêtre surgissante à part (ComboLBox), sa hauteur, et
+    // la largeur posée par CB_SETDROPPEDWIDTH.
+    list_popup: usize,
+    list_h: i32,
+    drop_w: i32,
     // SCROLLBAR
     min: i32,
     max: i32,
@@ -261,6 +266,9 @@ impl Ctl {
             dropped: false,
             closed_h: 0,
             full_h: 0,
+            list_popup: 0,
+            list_h: 0,
+            drop_w: 0,
             min: 0,
             max: 100,
             pos: 0,
@@ -328,6 +336,7 @@ pub fn builtin_class(name: &str) -> Option<usize> {
             "edit" | "msctls_netaddress" => edit_proc,
             "listbox" | "combolbox" => listbox_proc,
             "combobox" => combobox_proc,
+            "winlux.combolist" => combo_list_proc,
             "scrollbar" => scrollbar_proc,
             "#32768" => popup::popup_proc,
             // Client MDI (#2321).
@@ -931,7 +940,7 @@ pub fn forced_height(hwnd: usize, requested: i32) -> Option<i32> {
         // tombait sous l'arbre voisin (« Remote site » de FileZilla, #841).
         Kind::ComboBox if combo_type(hwnd) != CBS_SIMPLE => {
             let c = snapshot(hwnd)?;
-            if c.dropped || c.closed_h <= 0 {
+            if c.closed_h <= 0 {
                 return None;
             }
             if requested > c.closed_h {
@@ -3277,6 +3286,19 @@ fn combo_text_rect(hwnd: usize, c: &Ctl, r: Rect) -> Rect {
 }
 
 fn combo_list_rect(hwnd: usize, c: &Ctl, r: Rect) -> Rect {
+    // Liste ouverte dans sa fenêtre surgissante, placée juste sous le champ :
+    // son rectangle dans le repère client de la combo.
+    if c.list_popup != 0 {
+        // Même convention que la liste dessinée dans la combo : le cadre
+        // compris, les éléments commencent une ligne plus bas.
+        let top = c.closed_h.max(1);
+        return Rect {
+            left: r.left,
+            top,
+            right: r.left + r.width().max(c.drop_w),
+            bottom: top + c.list_h,
+        };
+    }
     let top = combo_text_rect(hwnd, c, r).bottom;
     Rect {
         left: r.left,
@@ -3379,7 +3401,10 @@ fn paint_combobox(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
         p.line(cx - 4, cy - 2, cx, cy + 2, col, 1);
         p.line(cx, cy + 2, cx + 4, cy - 2, col, 1);
     }
-    if c.dropped || simple {
+    if c.list_popup != 0 {
+        // Les éléments sont dessinés dans la fenêtre de la liste.
+        invalidate(c.list_popup);
+    } else if c.dropped || simple {
         let lr = combo_list_rect(hwnd, c, r);
         p.fill(lr, FIELD);
         p.frame(lr, CONTROL_BORDER);
@@ -3393,8 +3418,66 @@ fn paint_combobox(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
     }
 }
 
-/// Ouvre ou ferme la liste déroulante : la fenêtre s'agrandit vers le bas
-/// pour la contenir et passe devant ses voisines.
+/// Classe de la fenêtre surgissante d'une liste déroulante ouverte.
+pub const COMBO_LIST_CLASS: &str = "Winlux.ComboList";
+
+thread_local! {
+    /// Liste surgissante -> sa COMBOBOX.
+    static COMBO_LISTS: std::cell::RefCell<HashMap<usize, usize>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+/// Procédure de la liste surgissante : elle dessine les éléments de sa
+/// COMBOBOX. La souris va à la combo, qui garde la capture pendant que la
+/// liste est ouverte, comme sous Windows.
+pub unsafe extern "win64" fn combo_list_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
+    const WM_MOUSEACTIVATE: u32 = 0x0021;
+    let combo = COMBO_LISTS.with(|m| m.borrow().get(&hwnd).copied()).unwrap_or(0);
+    match msg {
+        WM_PAINT | 0x0318 => {
+            let mut ps: PaintStruct = std::mem::zeroed();
+            let hdc = if msg == WM_PAINT {
+                user32::begin_paint(hwnd, &mut ps)
+            } else {
+                wp
+            };
+            if hdc != 0 {
+                if let Some(c) = snapshot(combo).filter(|_| combo != 0) {
+                    let p = Painter {
+                        hdc,
+                        font: font_of(&c),
+                    };
+                    let lr = client(hwnd);
+                    p.fill(lr, FIELD);
+                    p.frame(lr, CONTROL_BORDER);
+                    let inner = Rect {
+                        left: lr.left + 1,
+                        top: lr.top + 1,
+                        right: lr.right - 1,
+                        bottom: lr.bottom - 1,
+                    };
+                    paint_items(combo, &c, &p, inner, 3); // ODT_COMBOBOX
+                }
+                if msg == WM_PAINT {
+                    user32::end_paint(hwnd, &ps);
+                }
+            }
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_MOUSEACTIVATE => 3, // MA_NOACTIVATE
+        WM_NCDESTROY => {
+            COMBO_LISTS.with(|m| m.borrow_mut().remove(&hwnd));
+            0
+        }
+        _ => user32::def_window_proc_w(hwnd, msg, wp, lp),
+    }
+}
+
+/// Ouvre ou ferme la liste déroulante. Comme sous Windows, la liste est une
+/// fenêtre surgissante à part, sous le champ ; la combo garde sa hauteur
+/// fermée. Un programme qui dessine lui-même sa combo (Paint.NET) dessinait
+/// sinon toute la combo agrandie comme un grand champ vide (#937).
 fn combo_drop(hwnd: usize, open: bool) {
     if combo_type(hwnd) == CBS_SIMPLE {
         return;
@@ -3405,43 +3488,92 @@ fn combo_drop(hwnd: usize, open: bool) {
     if c.dropped == open {
         return;
     }
-    let rect = gui::window_rect(hwnd).unwrap_or_default();
-    let ih = item_height(&c);
-    let wanted = ih * (c.items.len() as i32).clamp(1, 8) + 4;
-    let list_h = (c.full_h - c.closed_h).max(wanted.min(ih * 8 + 4));
-    let h = if open {
-        c.closed_h + list_h
-    } else {
-        c.closed_h
-    };
+    let list_h = combo_list_height(&c);
     if open {
         notify(hwnd, 7); // CBN_DROPDOWN
     }
-    with_ctl(hwnd, |c| {
+    let closed_h = if c.closed_h > 0 {
+        c.closed_h
+    } else {
+        client(hwnd).height()
+    };
+    let popup = if open {
+        let width = client(hwnd).width().max(c.drop_w);
+        let mut at = gui::Point { x: 0, y: closed_h };
+        unsafe { user32::client_to_screen(hwnd, &mut at) };
+        open_combo_list(hwnd, at.x, at.y, width, list_h)
+    } else {
+        0
+    };
+    let old = with_ctl(hwnd, |c| {
         c.dropped = open;
+        c.list_h = list_h;
         if open && c.sel >= 0 {
             c.top = (c.sel - 3).max(0);
         }
-    });
-    unsafe {
-        user32::set_window_pos(
-            hwnd,
-            0,
-            rect.left,
-            rect.top,
-            rect.width(),
-            h,
-            0x0004 | 0x0010,
-        );
+        std::mem::replace(&mut c.list_popup, popup)
+    })
+    .unwrap_or(0);
+    if old != 0 {
+        unsafe { user32::destroy_window(old) };
     }
     if open {
-        gui::with_backend_public(|b| b.raise_window(hwnd));
         gui::set_capture(hwnd);
     } else {
         gui::release_capture();
         notify(hwnd, 8); // CBN_CLOSEUP
     }
     invalidate(hwnd);
+}
+
+/// Hauteur de la liste ouverte : celle demandée à la création sous le
+/// champ, au moins de quoi montrer jusqu'à 8 éléments.
+fn combo_list_height(c: &Ctl) -> i32 {
+    let ih = item_height(c);
+    let wanted = ih * (c.items.len() as i32).clamp(1, 8) + 4;
+    (c.full_h - c.closed_h).max(wanted.min(ih * 8 + 4))
+}
+
+/// État de `c` tel qu'une fois la liste ouverte (CB_GETDROPPEDCONTROLRECT).
+fn snapshot_dropped(c: &Ctl) -> Ctl {
+    let mut d = c.clone();
+    if d.list_popup == 0 {
+        d.list_popup = usize::MAX;
+        d.list_h = combo_list_height(c);
+    }
+    d
+}
+
+/// Crée la fenêtre surgissante de la liste de `combo`, en coordonnées
+/// d'écran, au premier plan, sans l'activer.
+fn open_combo_list(combo: usize, x: i32, y: i32, w: i32, h: i32) -> usize {
+    let class: Vec<u16> = COMBO_LIST_CLASS.encode_utf16().chain([0]).collect();
+    let owner = gui::top_level_of(combo);
+    let popup = unsafe {
+        user32::create_window_ex_w(
+            0x0000_0008 | 0x0000_0080, // WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+            class.as_ptr(),
+            [0u16].as_ptr(),
+            0x8000_0000, // WS_POPUP
+            x,
+            y,
+            w,
+            h,
+            owner,
+            0,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if popup == 0 {
+        return 0;
+    }
+    COMBO_LISTS.with(|m| m.borrow_mut().insert(popup, combo));
+    unsafe {
+        user32::show_window(popup, 8); // SW_SHOWNA
+        user32::update_window(popup);
+    }
+    popup
 }
 
 /// Traduit un message CB_* vers son équivalent LB_* pour la liste.
@@ -3524,7 +3656,26 @@ unsafe fn combobox_proc_impl(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
             Some(1)
         }
         0x0157 => Some(c.dropped as isize), // CB_GETDROPPEDSTATE
-        0x0152 => Some(0),                  // CB_GETDROPPEDCONTROLRECT (géré ci-dessous)
+        0x0152 => {
+            // CB_GETDROPPEDCONTROLRECT : rectangle de la liste ouverte, en
+            // coordonnées d'écran.
+            if lp != 0 {
+                let lr = combo_list_rect(hwnd, &snapshot_dropped(&c), r);
+                let mut a = gui::Point { x: lr.left, y: lr.top };
+                let mut b = gui::Point { x: lr.right, y: lr.bottom };
+                user32::client_to_screen(hwnd, &mut a);
+                user32::client_to_screen(hwnd, &mut b);
+                *(lp as *mut Rect) = Rect { left: a.x, top: a.y, right: b.x, bottom: b.y };
+            }
+            Some(1)
+        }
+        0x0160 => {
+            // CB_SETDROPPEDWIDTH
+            let w = (wp as i32).max(0);
+            with_ctl(hwnd, |c| c.drop_w = w);
+            Some(w.max(r.width()) as isize)
+        }
+        0x015F => Some(r.width().max(c.drop_w) as isize), // CB_GETDROPPEDWIDTH
         0x0153 => {
             // CB_SETITEMHEIGHT : wp = -1 pour le champ, sinon les éléments
             if wp as isize == -1 {
@@ -3546,7 +3697,7 @@ unsafe fn combobox_proc_impl(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
         } else {
             item_height(&c) as isize
         }), // CB_GETITEMHEIGHT
-        0x0155 | 0x0156 | 0x015F | 0x0160 | 0x0159 | 0x015A | 0x015E | 0x0164 => Some(0),
+        0x0155 | 0x0156 | 0x0159 | 0x015A | 0x015E | 0x0164 => Some(0),
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             if !enabled(hwnd) {
                 return Some(0);
@@ -3556,7 +3707,7 @@ unsafe fn combobox_proc_impl(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Opt
             let inside_text = y < tr.bottom && y >= 0;
             if c.dropped || combo_type(hwnd) == CBS_SIMPLE {
                 let lr = combo_list_rect(hwnd, &c, r);
-                if y > lr.top && y < lr.bottom && x >= 0 && x < r.width() {
+                if y > lr.top && y < lr.bottom && x >= lr.left && x < lr.right {
                     let i = c.top + (y - lr.top - 1) / item_height(&c);
                     if i >= 0 && (i as usize) < c.items.len() {
                         let changed = with_ctl(hwnd, |c| std::mem::replace(&mut c.sel, i) != i)?;
@@ -3940,7 +4091,11 @@ unsafe fn control_proc_impl(kind: Kind, hwnd: usize, msg: u32, wp: usize, lp: is
             return 0;
         }
         WM_NCDESTROY => {
-            lock(state()).remove(&hwnd);
+            // Liste encore ouverte : elle part avec sa combo.
+            let popup = lock(state()).remove(&hwnd).map_or(0, |c| c.list_popup);
+            if popup != 0 {
+                user32::destroy_window(popup);
+            }
             lock(static_images()).remove(&hwnd);
             lock(button_images()).remove(&hwnd);
             comctl::forget(hwnd);
