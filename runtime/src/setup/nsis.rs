@@ -1699,6 +1699,36 @@ pub fn readable(data: &[u8]) -> Result<(), String> {
     load(data).map(|_| ())
 }
 
+/// Le corps est-il un flux « solide » ? (voir `load_at`)
+fn is_solid(body: &[u8], first: u32, header_len: usize) -> bool {
+    match guess_method(body) {
+        Method::Lzma | Method::LzmaFilter => true,
+        Method::Bzip2 => !blocks_header_reads(body, first, header_len),
+        _ => false,
+    }
+}
+
+/// Vrai quand `body` se lit en blocs séparés : un en-tête stocké de la
+/// bonne longueur, ou un bloc compressé dont la longueur tient dans le
+/// fichier et qui rend `header_len` octets (#1669).
+fn blocks_header_reads(body: &[u8], first: u32, header_len: usize) -> bool {
+    if first as usize == header_len && body.len() >= 4 + header_len {
+        return true;
+    }
+    let size = (first & 0x7FFF_FFFF) as usize;
+    if first & 0x8000_0000 == 0 || size >= body.len() {
+        return false;
+    }
+    let Some(raw) = body.get(4..4 + size) else {
+        return false;
+    };
+    let Ok(mut r) = decoder(guess_method(raw), raw) else {
+        return false;
+    };
+    let mut h = vec![0u8; header_len];
+    r.read_exact(&mut h).is_ok()
+}
+
 fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> {
     let flags = le_u32(data, fh).unwrap_or(0);
     if flags & 1 != 0 {
@@ -1716,14 +1746,11 @@ fn load_at(data: &[u8], fh: usize) -> Result<(Script, Data<'_>, usize), String> 
     let body = data.get(start..end).ok_or("installateur tronqué")?;
     let first = le_u32(body, 0).ok_or("installateur tronqué")?;
     // Un flux solide commence tout de suite par ses données compressées ;
-    // en blocs séparés, chaque bloc est précédé de sa longueur. En bzip2,
-    // le premier octet 0x31 d'un flux solide peut aussi former une longueur
-    // à bit haut : c'est le bloc suivant qui tranche (#1203).
-    let solid = match guess_method(body) {
-        Method::Lzma | Method::LzmaFilter => true,
-        Method::Bzip2 => guess_method(body.get(4..).unwrap_or(&[])) != Method::Bzip2,
-        _ => false,
-    };
+    // en blocs séparés, chaque bloc est précédé de sa longueur. Un flux
+    // bzip2 solide commence par 0x31 (#1203), mais une longueur de bloc
+    // dont l'octet de poids faible vaut 0x31 aussi (#1669) : la lecture en
+    // blocs l'emporte dès qu'elle rend l'en-tête entier.
+    let solid = is_solid(body, first, header_len);
     let (header, mut data_src) =
         if !solid && first & 0x8000_0000 != 0 && ((first & 0x7FFF_FFFF) as usize) < body.len() {
             // Blocs séparés, en-tête compressé.
@@ -2976,6 +3003,24 @@ fn os_info_read(flags: &[i32], spec: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn longueur_d_en_tete_en_0x31_n_est_pas_du_bzip2_solide_1669() {
+        // En-tête de 44 octets dans un bloc deflate « stocké » de 49 octets :
+        // la longueur 0x80000031 commence le corps par 0x31.
+        let header: Vec<u8> = (0..44u8).collect();
+        let mut body = (0x8000_0031u32).to_le_bytes().to_vec();
+        body.extend([0x01, 44, 0, !44, 0xFF]);
+        body.extend(&header);
+        body.extend([0u8; 16]); // premier bloc de fichier
+        assert_eq!(body[0], 0x31);
+        assert_eq!(guess_method(&body), Method::Bzip2, "le piège doit être là");
+        let first = le_u32(&body, 0).unwrap();
+        assert!(!is_solid(&body, first, header.len()));
+        // Flux bzip2 solide véritable (testdata de #1203) : toujours solide.
+        let raw = include_bytes!("testdata/nsis-bzip2-2500000.bz");
+        assert!(is_solid(raw, le_u32(raw, 0).unwrap(), 2_500_000 - 4));
+    }
+
     use super::*;
 
     fn plugin_call_t(
