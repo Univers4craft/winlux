@@ -779,6 +779,12 @@ impl GlContext {
         true
     }
 
+    /// Vrai quand le contexte a une fenêtre X où présenter (cherchée si elle
+    /// manquait à la création).
+    pub(crate) fn window_ready(&self) -> bool {
+        self.resolve_target()
+    }
+
     pub fn present(&self) {
         let Some(glx) = gl::glx() else { return };
         let Some(g) = gl::gl() else { return };
