@@ -568,6 +568,16 @@ impl Installer {
 
     /// Ouvre un fichier en écriture (chemin Windows), dossiers compris.
     pub fn create_file(&mut self, win: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+        let path = self.prepare_file(win)?;
+        let f = std::fs::File::create(&path)?;
+        Ok((path, f))
+    }
+
+    /// Contrôles et suivi d'un fichier à poser, sans l'ouvrir : dossier
+    /// refusé, droits d'une version en lecture seule, programme ouvert
+    /// (attente ou abandon), fichier créé noté pour rollback et manifeste.
+    /// Pour qui le remplace d'un coup par un rename (NSIS, #1635).
+    pub fn prepare_file(&mut self, win: &str) -> std::io::Result<PathBuf> {
         let path = crate::paths::to_linux(win);
         // Un dossier (C:\ lui-même, nom vide) n'est jamais ouvert comme un
         // fichier, et ses droits ne sont pas touchés (#1722, #1723).
@@ -597,9 +607,8 @@ impl Installer {
         wait_image_free(&path, &mut |name| {
             crate::dlls::gui::backend_is_interactive() && ask_close(name)
         })?;
-        let f = std::fs::File::create(&path)?;
         self.note_file(&path);
-        Ok((path, f))
+        Ok(path)
     }
 
     /// Installation en échec : efface les fichiers qu'elle a créés et les
