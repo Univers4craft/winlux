@@ -2668,7 +2668,7 @@ static PROPERTY_SET_VT: VTable<22> = VTable(table::<22>(
 ));
 
 /// Toutes les tables de ce module (pour reconnaître nos objets).
-static ALL_VTS: [fn() -> *const (); 28] = [
+static ALL_VTS: [fn() -> *const (); 29] = [
     || EMPTY_VT.ptr(),
     || CLOSABLE_VT.ptr(),
     || OBJECT_VT.ptr(),
@@ -2695,6 +2695,7 @@ static ALL_VTS: [fn() -> *const (); 28] = [
     || SURFACE_INTEROP_VT.ptr(),
     || PROPERTY_SET_VT.ptr(),
     || COMPOSITOR2_VT.ptr(),
+    || COMPOSITOR5_VT.ptr(),
     || BACKDROP_BRUSH_VT.ptr(),
     || LAYER_VISUAL_VT.ptr(),
 ];
@@ -3205,8 +3206,6 @@ mod tests {
         h_invoke as *const (),
     ]);
 
-    /// Teams (#2224) : un ContainerVisual répond à IVisual2, mémorise
-    /// RelativeOffsetAdjustment, RelativeSizeAdjustment et ParentForTransform.
     /// #533 : le compositeur sert ICompositor5 (commentaire, vitesse des
     /// animations, RequestCommitAsync déjà terminée).
     #[test]
@@ -3236,6 +3235,8 @@ mod tests {
 
     /// #2710 : le compositeur sert ICompositor2 ; LayerVisual et
     /// CompositionBackdropBrush sont servis (les autres classes : #2715).
+    /// Teams (#2224) : un ContainerVisual répond à IVisual2, mémorise
+    /// RelativeOffsetAdjustment, RelativeSizeAdjustment et ParentForTransform.
     #[test]
     fn compositeur2_2710() {
         unsafe {
