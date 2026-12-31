@@ -110,6 +110,8 @@ def preferences():
     values["DARK"] = appearance.get("theme", "dark") != "light"
     accent = str(appearance.get("accent", "#6a3df0"))
     values["ACCENT"] = accent if re.fullmatch(r"#[0-9a-fA-F]{6}", accent) else "#6a3df0"
+    # « Afficher la couleur d'accentuation sur Démarrer et la barre » (#1295).
+    values["ACCENT_SURFACES"] = appearance.get("accent-surfaces") == "on"
     values["WIDGETS"] = widgets_button()
     values["ASSISTANT"] = assistant_launcher()
     return values
@@ -209,8 +211,35 @@ def mix(color, other, amount):
     return "#" + "".join(f"{round(x + (y - x) * amount):02x}" for x, y in zip(a, b))
 
 
-def palette(dark, accent):
-    """Couleurs de la barre (#703) : sombre ou claire, repères à l'accent."""
+def luminance(color):
+    """Luminance relative WCAG d'une couleur #rrggbb."""
+    def channel(value):
+        value /= 255
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+    r, g, b = (channel(int(color[i:i + 2], 16)) for i in (1, 3, 5))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def accent_surface(accent, ceiling=0.06):
+    """Teinte foncée de l'accent pour une surface (#1295) : assez sombre pour
+    que le texte blanc dépasse 7:1, quelle que soit la couleur choisie."""
+    amount = 0.5
+    shade = mix(accent, "#000000", amount)
+    while luminance(shade) > ceiling and amount < 0.95:
+        amount += 0.05
+        shade = mix(accent, "#000000", amount)
+    return shade
+
+
+def palette(dark, accent, surfaces=False):
+    """Couleurs de la barre (#703) : sombre ou claire, repères à l'accent ;
+    teinte foncée de l'accent quand il est demandé sur la barre (#1295)."""
+    if surfaces:
+        colors = dict(bar=accent_surface(accent), fg="#ffffff", hover="rgba(255,255,255,0.12)",
+                      active="rgba(255,255,255,0.18)", dot="#d8d2e6", line="rgba(255,255,255,0.12)",
+                      line_rgb=(1, 1, 1, 0.12))
+        colors["mark"] = mix(accent, "#ffffff", 0.45)
+        return colors
     if dark:
         colors = dict(bar="#1c1a26", fg="#f3f0fa", hover="rgba(255,255,255,0.08)",
                       active="rgba(255,255,255,0.12)", dot="#9a93ad", line="rgba(255,255,255,0.09)",
@@ -230,7 +259,7 @@ def margin(size):
 
 
 def css(prefs):
-    colors = palette(prefs["DARK"], prefs["ACCENT"])
+    colors = palette(prefs["DARK"], prefs["ACCENT"], prefs.get("ACCENT_SURFACES", False))
     edge = margin(prefs["SIZE"])
     top, _side, bottom = FLOAT_MARGIN
     top, bottom = top + FLOAT_PAD, bottom + FLOAT_PAD
@@ -1251,7 +1280,7 @@ class BarWindow(Gtk.Window):
 
     # Peinture : fond plein (classique, barre d'état) ou capsule arrondie.
     def on_draw(self, _widget, cr):
-        colors = palette(self.prefs["DARK"], self.prefs["ACCENT"])
+        colors = palette(self.prefs["DARK"], self.prefs["ACCENT"], self.prefs.get("ACCENT_SURFACES", False))
         width, height = self.get_allocated_width(), self.get_allocated_height()
         bar = [int(colors["bar"][i:i + 2], 16) / 255 for i in (1, 3, 5)]
         line = colors["line_rgb"]

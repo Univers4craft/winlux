@@ -45,7 +45,12 @@ pub const REFUSED: i32 = 1602;
 pub fn silent_flag(args: &[String]) -> bool {
     args.iter().any(|a| {
         let l = a.to_ascii_lowercase();
-        let Some(o) = l.strip_prefix('/').or_else(|| l.strip_prefix('-')) else {
+        // `--silent` (Squirrel) comme `/S` ou `-s` (#1633).
+        let Some(o) = l
+            .strip_prefix("--")
+            .or_else(|| l.strip_prefix('/'))
+            .or_else(|| l.strip_prefix('-'))
+        else {
             return false;
         };
         matches!(o, "s" | "silent" | "verysilent" | "quiet" | "passive") || o.starts_with('q')
@@ -54,11 +59,46 @@ pub fn silent_flag(args: &[String]) -> bool {
 
 /// Lancé par un installateur déjà accepté (programme lancé par NSIS, Inno,
 /// Burn : `WINLUX_SETUP_DEPTH`), un sous-installateur suit son parent.
-fn nested() -> bool {
+pub(crate) fn nested() -> bool {
     std::env::var("WINLUX_SETUP_DEPTH")
         .ok()
         .and_then(|d| d.parse::<u32>().ok())
         .is_some_and(|d| d > 0)
+}
+
+/// Un affichage graphique est-il là (X11 ou Wayland) ?
+fn has_display() -> bool {
+    ["DISPLAY", "WAYLAND_DISPLAY"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some_and(|d| !d.is_empty()))
+}
+
+/// Programme de l'assistant : `WINLUX_SETUP_WIZARD`, sinon
+/// `winlux-setup-wizard`.
+fn wizard_program() -> std::ffi::OsString {
+    std::env::var_os("WINLUX_SETUP_WIZARD")
+        .filter(|w| !w.is_empty())
+        .unwrap_or_else(|| "winlux-setup-wizard".into())
+}
+
+/// Lancement direct d'un installateur NSIS ou Inno Setup, sans option ni
+/// parent (#1127) : l'assistant entier s'ouvre (accueil,
+/// contrat s'il y en a un, progression, fin), et non la seule page du
+/// contrat suivie d'une copie sans rien à l'écran (20 minutes pour
+/// SuperTuxKart). Rend son code de sortie ; `None` sans affichage, ou si
+/// l'assistant ne peut pas être lancé : l'installation se fait alors comme
+/// avant.
+pub fn full_wizard(path: &Path, args: &[String]) -> Option<i32> {
+    if !args.is_empty() || nested() || !has_display() {
+        return None;
+    }
+    let mut cmd = std::process::Command::new(wizard_program());
+    cmd.arg(path);
+    if let Ok(me) = std::env::current_exe() {
+        cmd.env("WINLUX_BIN", me);
+    }
+    let status = cmd.status().ok()?;
+    Some(status.code().unwrap_or(1))
 }
 
 /// Réponse de l'utilisateur à la page du contrat.
@@ -73,16 +113,10 @@ enum Answer {
 /// (`winlux-setup-wizard FICHIER --contrat-seulement`, ou le programme
 /// désigné par `WINLUX_SETUP_WIZARD`) et attend la réponse.
 fn ask(path: &Path) -> Answer {
-    let display = ["DISPLAY", "WAYLAND_DISPLAY"]
-        .iter()
-        .any(|v| std::env::var_os(v).is_some_and(|d| !d.is_empty()));
-    if !display {
+    if !has_display() {
         return Answer::NoDisplay;
     }
-    let wizard = std::env::var_os("WINLUX_SETUP_WIZARD")
-        .filter(|w| !w.is_empty())
-        .unwrap_or_else(|| "winlux-setup-wizard".into());
-    let mut cmd = std::process::Command::new(wizard);
+    let mut cmd = std::process::Command::new(wizard_program());
     cmd.arg(path).arg("--contrat-seulement");
     if let Ok(me) = std::env::current_exe() {
         cmd.env("WINLUX_BIN", me);
@@ -378,6 +412,17 @@ pub fn rtf_to_text(s: &str, bytes: bool) -> String {
 mod tests {
     use super::*;
 
+    /// `--silent` de Squirrel vaut option sans interface (#1633).
+    #[test]
+    fn option_silent_squirrel_1633() {
+        let v = |a: &[&str]| silent_flag(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(v(&["--silent"]));
+        assert!(v(&["-s"]));
+        assert!(v(&["/S"]));
+        assert!(!v(&["--desktop"]));
+        assert!(!v(&["setup.exe"]));
+    }
+
     #[test]
     fn rtf_en_texte() {
         let rtf = r#"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fswiss Arial;}}{\colortbl;\red0\green0\blue0;}
@@ -398,6 +443,62 @@ L'utilisateur accepte\~les termes. Caf\'e9 \u8364?\par
         assert_eq!(tidy(&from_bytes(rtf)), "\u{41f}\u{440}\u{438}");
         let raw = b"{\\rtf1\\ansi Caf\xe9\\par}";
         assert_eq!(tidy(&from_bytes(raw)), "Café");
+    }
+
+    /// #1127 : lancement direct sans option, avec affichage : l'assistant
+    /// entier reçoit le seul chemin et son code est rendu ; avec une option,
+    /// sans affichage ou sous un autre installateur, rien n'est lancé.
+    #[test]
+    fn assistant_entier_au_lancement_direct_1127() {
+        let _l = crate::mounts::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("winlux-1127-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("assistant.sh");
+        let seen = dir.join("args.txt");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s|' \"$@\" > '{}'\nexit 7\n",
+                seen.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let keep: Vec<_> = [
+            "WINLUX_SETUP_WIZARD",
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "WINLUX_SETUP_DEPTH",
+        ]
+        .iter()
+        .map(|k| (*k, std::env::var_os(k)))
+        .collect();
+        std::env::set_var("WINLUX_SETUP_WIZARD", &script);
+        std::env::remove_var("WAYLAND_DISPLAY");
+        std::env::remove_var("WINLUX_SETUP_DEPTH");
+        let exe = Path::new("/tmp/setup-1127.exe");
+        std::env::set_var("DISPLAY", ":99");
+        assert_eq!(full_wizard(exe, &[]), Some(7));
+        assert_eq!(
+            std::fs::read_to_string(&seen).unwrap(),
+            "/tmp/setup-1127.exe|"
+        );
+        assert_eq!(full_wizard(exe, &["/S".to_string()]), None);
+        std::env::set_var("WINLUX_SETUP_DEPTH", "1");
+        assert_eq!(full_wizard(exe, &[]), None);
+        std::env::remove_var("WINLUX_SETUP_DEPTH");
+        std::env::remove_var("DISPLAY");
+        assert_eq!(full_wizard(exe, &[]), None);
+        for (k, v) in keep {
+            match v {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

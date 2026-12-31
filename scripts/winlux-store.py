@@ -2450,6 +2450,8 @@ def silent_flag(args):
     contrat ; même règle que le runtime (setup/license.rs)."""
     for a in args:
         o = a.lower()
+        if o.startswith("--"):  # --silent (Squirrel, #1633)
+            o = "-" + o[2:]
         if o[:1] in ("/", "-"):
             o = o[1:]
             if o in ("s", "silent", "verysilent", "quiet", "passive") or o.startswith("q"):

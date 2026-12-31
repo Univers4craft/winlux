@@ -199,9 +199,141 @@ def sync_system_theme(dark):
     try: subprocess.run([tool,"theme-dark" if dark else "theme-light"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10)
     except (OSError,subprocess.SubprocessError): pass
 
-def apply(kind,value):
+# Ajustement du fond (#1292), lu par winlux-desktop-shell : « fill » remplit
+# l'écran en coupant ce qui dépasse, « fit » montre toute l'image, « stretch »
+# la déforme à la taille de l'écran, « tile » la répète, « center » la pose
+# à sa taille au milieu.
+WALLPAPER_FITS=("fill","fit","stretch","tile","center")
+
+def read_wallpapers(path):
+    try: stored=json.loads(path.read_text(encoding="utf-8"))
+    except (OSError,ValueError): return {}
+    return stored if isinstance(stored,dict) else {}
+
+def set_wallpaper_fit(value):
+    """Ajustement du fond : seule la clé « fit » de wallpaper.json change."""
+    if value not in WALLPAPER_FITS: raise ValueError(_t("Réglage inconnu"))
+    wallpapers=HOME/".config/winlux/wallpaper.json"
+    stored=read_wallpapers(wallpapers)
+    stored["fit"]=value
+    wallpapers.parent.mkdir(parents=True,exist_ok=True)
+    temporary=wallpapers.with_suffix(".tmp")
+    temporary.write_text(json.dumps(stored,ensure_ascii=False))
+    temporary.replace(wallpapers)
+    print(_t("Préférence appliquée."))
+
+def set_wallpaper_color(value):
+    """Fond de couleur unie (#1293) : « color » de wallpaper.json, lu par le
+    bureau de Winlux et l'écran de verrouillage. « none » revient à l'image,
+    restée sous « default »."""
+    if value!="none" and not re.fullmatch(r"#[0-9a-fA-F]{6}",value): raise ValueError(_t("Couleur invalide"))
+    wallpapers=HOME/".config/winlux/wallpaper.json"
+    stored=read_wallpapers(wallpapers)
+    if value=="none": stored.pop("color",None)
+    else: stored["color"]=value.lower()
+    wallpapers.parent.mkdir(parents=True,exist_ok=True)
+    temporary=wallpapers.with_suffix(".tmp")
+    temporary.write_text(json.dumps(stored,ensure_ascii=False))
+    temporary.replace(wallpapers)
+    # Le fond animé Aurore n'a rien à faire sous une couleur unie.
+    if shutil.which("winlux-fond-anime"):
+        subprocess.run(["winlux-fond-anime","ensure"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=False)
+    print(_t("Préférence appliquée."))
+
+def set_output_wallpaper(output,value):
+    """Fond d'un seul écran (#1297) : outputs[sortie] de wallpaper.json, lu
+    par le bureau de Winlux avant le fond commun « default »."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}",output): raise ValueError(_t("Réglage inconnu"))
+    path=Path(value).resolve(strict=True)
+    if not path.is_file(): raise ValueError(_t("Image invalide"))
+    from gi.repository import GdkPixbuf
+    if not GdkPixbuf.Pixbuf.get_file_info(str(path))[0]: raise ValueError(_t("Format d’image non reconnu"))
+    wallpapers=HOME/".config/winlux/wallpaper.json"
+    stored=read_wallpapers(wallpapers)
+    outputs=stored.get("outputs") if isinstance(stored.get("outputs"),dict) else {}
+    outputs[output]=str(path)
+    stored["outputs"]=outputs
+    stored.pop("color",None)  # une image choisie remplace la couleur unie
+    wallpapers.parent.mkdir(parents=True,exist_ok=True)
+    temporary=wallpapers.with_suffix(".tmp")
+    temporary.write_text(json.dumps(stored,ensure_ascii=False))
+    temporary.replace(wallpapers)
+    if shutil.which("winlux-fond-anime"):
+        subprocess.run(["winlux-fond-anime","ensure"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=False)
+    print(_t("Préférence appliquée."))
+
+# ── Couleur d'accentuation tirée du fond (#1295) ────────────────────────────
+
+def dominant_color(pixels):
+    """Couleur dominante d'une suite de (r, g, b) : les teintes vives comptent
+    plus, le gris, le presque noir et le presque blanc ne comptent pas.
+    None s'il n'y a aucune couleur franche."""
+    buckets={}
+    for r,g,b in pixels:
+        high,low=max(r,g,b),min(r,g,b)
+        if high<40 or low>225: continue
+        saturation=(high-low)/high
+        if saturation<0.2: continue
+        entry=buckets.setdefault((r>>5,g>>5,b>>5),[0.0,0,0,0,0])
+        entry[0]+=saturation;entry[1]+=r;entry[2]+=g;entry[3]+=b;entry[4]+=1
+    if not buckets: return None
+    _weight,r,g,b,count=max(buckets.values(),key=lambda e:e[0])
+    return "#%02x%02x%02x"%(round(r/count),round(g/count),round(b/count))
+
+def usable_accent(color):
+    """Accent lisible : ni trop sombre ni trop pâle, assez saturé."""
+    import colorsys
+    r,g,b=(int(color[i:i+2],16)/255 for i in (1,3,5))
+    h,sat,v=colorsys.rgb_to_hsv(r,g,b)
+    r,g,b=colorsys.hsv_to_rgb(h,max(sat,0.45),min(max(v,0.55),0.9))
+    return "#%02x%02x%02x"%(round(r*255),round(g*255),round(b*255))
+
+def accent_from_picture(path):
+    """Accent d'une image (réduite à 48 × 27 pour le calcul), ou None."""
+    try:
+        import gi
+        gi.require_version("GdkPixbuf","2.0")
+        from gi.repository import GdkPixbuf
+        image=GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path),48,27,False)
+    except Exception: return None
+    data,stride,channels=image.get_pixels(),image.get_rowstride(),image.get_n_channels()
+    pixels=[]
+    for y in range(image.get_height()):
+        for x in range(image.get_width()):
+            o=y*stride+x*channels
+            if channels==4 and data[o+3]<128: continue
+            pixels.append((data[o],data[o+1],data[o+2]))
+    color=dominant_color(pixels)
+    return usable_accent(color) if color else None
+
+def current_wallpaper():
+    try: value=json.loads((HOME/".config/winlux/wallpaper.json").read_text(encoding="utf-8")).get("default")
+    except (OSError,ValueError,AttributeError): return None
+    return value if isinstance(value,str) and Path(value).is_file() else None
+
+def set_accent_auto(value):
+    """accent-auto on|off|refresh : l'accent suit le fond (diaporama compris)."""
+    if value not in ("on","off","refresh"): raise ValueError(_t("Réglage inconnu"))
+    try: state=json.loads(PREF.read_text())
+    except (OSError,ValueError): state={}
+    if value=="refresh":
+        if state.get("accent-auto")!="on": return
+        picture=current_wallpaper()
+        color=accent_from_picture(picture) if picture else None
+        if color and color!=state.get("accent"): apply("accent",color,auto=True)
+        return
+    if value=="off":
+        apply("accent-auto","off")
+        return
+    picture=current_wallpaper()
+    color=(accent_from_picture(picture) if picture else None) or state.get("accent") or "#6a3df0"
+    apply("accent",color,auto=True)
+
+def apply(kind,value,auto=False):
     try: state=json.loads(PREF.read_text())
     except (OSError,ValueError): state={"theme":"dark","accent":"#6a3df0"}
+    # Un accent choisi à la main arrête l'accent automatique (#1295).
+    if kind=="accent": state["accent-auto"]="on" if auto else "off"
     if kind=="theme" and value not in ("dark","light"): raise ValueError(_t("Thème inconnu"))
     if kind=="accent" and not re.fullmatch(r"#[0-9a-fA-F]{6}",value): raise ValueError(_t("Couleur invalide"))
     if kind in ("wallpaper", "start-icon") and not (kind == "start-icon" and value == "default"):
@@ -215,7 +347,8 @@ def apply(kind,value):
     if kind=="search" and value not in SEARCH_MODES: raise ValueError(_t("Réglage inconnu"))
     if kind=="taskbar-position" and value not in TASKBAR_POSITIONS: raise ValueError(_t("Réglage inconnu"))
     if kind in ("taskbar-autohide","taskbar-labels") and value not in SWITCHES: raise ValueError(_t("Réglage inconnu"))
-    if kind not in ("theme","accent","wallpaper","panel-size","start-icon")+tuple(TASKBAR_KINDS): raise ValueError(_t("Réglage inconnu"))
+    if kind in ("accent-surfaces","accent-auto") and value not in SWITCHES: raise ValueError(_t("Réglage inconnu"))
+    if kind not in ("theme","accent","wallpaper","panel-size","start-icon","accent-surfaces","accent-auto")+tuple(TASKBAR_KINDS): raise ValueError(_t("Réglage inconnu"))
     def query(channel,prop,value,typ):
         if channel=="xsettings":
             # Réglages XSETTINGS du compte : winlux-xsettings (xsettingsd).
@@ -242,8 +375,15 @@ def apply(kind,value):
         wallpapers=HOME/".config/winlux/wallpaper.json"
         wallpapers.parent.mkdir(parents=True,exist_ok=True)
         temporary=wallpapers.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"default":str(Path(value).resolve()),"outputs":{}},ensure_ascii=False))
+        stored={"default":str(Path(value).resolve()),"outputs":{}}
+        # L'ajustement choisi (#1292) reste en place quand l'image change.
+        fit=read_wallpapers(wallpapers).get("fit")
+        if fit in WALLPAPER_FITS: stored["fit"]=fit
+        temporary.write_text(json.dumps(stored,ensure_ascii=False))
         temporary.replace(wallpapers)
+        # Accent automatique (#1295) : il suit le nouveau fond.
+        if state.get("accent-auto")=="on":
+            state["accent"]=accent_from_picture(value) or state.get("accent","#6a3df0")
         # Fond Aurore animé (#3079) : repris en revenant à Aurore, arrêté
         # sur un autre fond ; rien n'est lancé s'il est désactivé.
         if shutil.which("winlux-fond-anime"):
@@ -414,12 +554,20 @@ if __name__=="__main__":
             print(str(error), file=sys.stderr)
             raise SystemExit(1)
         raise SystemExit(0)
+    if len(sys.argv)==4 and sys.argv[1]=="wallpaper-output":
+        try: set_output_wallpaper(sys.argv[2],sys.argv[3])
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            print(str(error),file=sys.stderr);raise SystemExit(1)
+        raise SystemExit(0)
     try:
         if len(sys.argv)!=3: raise ValueError(_t("usage : winlux-personalize theme|accent|wallpaper|panel-size VALEUR"))
         if sys.argv[1] == "reset" and sys.argv[2] == "default":
             for kind, value in (("taskbar-autohide", "off"), ("taskbar-labels", "off"), ("taskbar-position", "bottom"), ("taskbar-style", "classic"), ("search", "box"), ("theme", "dark"), ("accent", "#6a3df0"), ("panel-size", "40"),
                                 ("start-icon", "default"), ("wallpaper", "/usr/share/winlux/wallpapers/winlux-prisme-aurore.png")):
                 apply(kind, value)
+        elif sys.argv[1] == "wallpaper-fit": set_wallpaper_fit(sys.argv[2])
+        elif sys.argv[1] == "wallpaper-color": set_wallpaper_color(sys.argv[2])
+        elif sys.argv[1] == "accent-auto": set_accent_auto(sys.argv[2])
         else: apply(sys.argv[1],sys.argv[2])
     except (OSError,ValueError,subprocess.SubprocessError) as error:
         print(str(error),file=sys.stderr);raise SystemExit(1)

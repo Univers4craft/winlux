@@ -70,6 +70,11 @@ jobs:
   linux:
     name: Linux (tests + .deb)
     needs: meta
+    # Pas sur le Forgejo : ces jobs compilent winlux dans les conteneurs du
+    # runner de la 302, hors du limiteur /opt/compil/rustc-verrou ; deux à la
+    # fois ont saturé sa mémoire le 30/12/2026 (#1652). GitHub les joue pour
+    # chaque lot, et la 302 garde la seule suite tests-302 (une compilation).
+    if: github.server_url == 'https://github.com'
     runs-on: ${{ (contains(github.event.pull_request.title, '[light]') && vars.CI_RUNNER_LIGHT) || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
