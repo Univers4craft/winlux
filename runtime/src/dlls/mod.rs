@@ -189,6 +189,7 @@ pub mod lot_f_propsys;
 pub mod lot_f_winmm;
 pub mod memoire_etendue;
 pub mod menus;
+pub mod nc_scroll;
 pub mod mfcapture;
 pub mod mfplat;
 pub mod mfreader;
