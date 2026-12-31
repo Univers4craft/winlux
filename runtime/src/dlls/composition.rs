@@ -1201,6 +1201,9 @@ unsafe fn queue_pending(obj: *mut Obj) {
         std::thread::Builder::new()
             .name("winlux-composition-commit".into())
             .spawn(move || {
+                // Le gestionnaire est du code du programme : il lui faut un
+                // thread Windows (TEB, TLS), pas un simple thread du runtime.
+                crate::process::thread_attach_current();
                 for (o, at) in rx {
                     let now = std::time::Instant::now();
                     if at > now {
