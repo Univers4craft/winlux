@@ -2634,6 +2634,32 @@ pub extern "win64" fn get_foreground_window() -> usize {
     gui::first_window().unwrap_or(1)
 }
 
+#[derive(Clone, Copy)]
+enum FrameMetric {
+    /// Bord gauche (égal au droit).
+    Side,
+    /// Bord du bas, qui est aussi celui des côtés du haut hors titre.
+    Bottom,
+    /// Haut du cadre moins son bord : la barre de titre.
+    Caption,
+}
+
+/// Mesure du cadre d'une fenêtre de premier niveau, tirée du même cadre que
+/// celui qu'AdjustWindowRectEx ajoute (gauche, droite, haut, bas).
+fn frame_metric(kind: u8, which: FrameMetric) -> i32 {
+    let mut e = None;
+    with_backend(|be| e = be.frame_for_kind(kind));
+    frame_metric_of(e.unwrap_or([0; 4]), which)
+}
+
+fn frame_metric_of([l, _r, t, b]: [i32; 4], which: FrameMetric) -> i32 {
+    match which {
+        FrameMetric::Side => l.max(0),
+        FrameMetric::Bottom => b.max(0),
+        FrameMetric::Caption => (t - b).max(0),
+    }
+}
+
 pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
     use crate::dlls::gui::theme;
     let _ = theme::ACCENT; // thème présent et lié
@@ -2650,9 +2676,6 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         81 => 1,                              // SM_SAMEDISPLAYFORMAT
         2 => 4,                               // SM_CYCAPTION
         3 => 4,                               // SM_CXBORDER
-        4 => 4,                               // SM_CYBORDER
-        7 => 32,                              // SM_CYHSCROLL
-        8 => 16,                              // SM_CYVSCROLL
         5 | 6 => 1,                           // SM_CXBORDER / SM_CYBORDER (#1076)
         19 => 1,                              // SM_MOUSEPRESENT
         23 => i32::from(crate::dlls::mouse::current().swap_buttons), // SM_SWAPBUTTON
@@ -2688,6 +2711,23 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         // (Learn, GetSystemMetrics). Un PC sans interrupteur mode tablette
         // n'est jamais en mode tablette (#1933).
         0x2003 => crate::dlls::evdev::slate_mode_metric(),
+        // Cadre et barre de titre : ceux qu'AdjustWindowRectEx annonce, pour
+        // qu'un programme qui calcule la taille de sa fenêtre par ces mesures
+        // (gVim : zone client + 2 × (SM_CXFRAME + SM_CXPADDEDBORDER), plus
+        // SM_CYCAPTION en haut) retrouve la zone client que la fenêtre
+        // reçoit. Sinon chaque WM_SIZE redemande une autre taille, sans fin,
+        // jusqu'au débordement de pile (#1680, #1651).
+        4 => frame_metric(gui::FRAME_NORMAL, FrameMetric::Caption), // SM_CYCAPTION
+        7 => frame_metric(gui::FRAME_FIXED, FrameMetric::Side),     // SM_CXDLGFRAME
+        8 => frame_metric(gui::FRAME_FIXED, FrameMetric::Bottom),   // SM_CYDLGFRAME
+        32 => frame_metric(gui::FRAME_NORMAL, FrameMetric::Side),   // SM_CXFRAME
+        33 => frame_metric(gui::FRAME_NORMAL, FrameMetric::Bottom), // SM_CYFRAME
+        51 => frame_metric(gui::FRAME_TOOL, FrameMetric::Caption),  // SM_CYSMCAPTION
+        // SM_CXPADDEDBORDER : compris dans SM_CXFRAME ci-dessus.
+        92 => 0,
+        // SM_CXEDGE / SM_CYEDGE : bord 3D de 2 pixels à 96 ppp (Learn,
+        // GetSystemMetrics).
+        45 | 46 => 2,
         90 => 96, // LOGPIXELSX
         91 => 96, // LOGPIXELSY
         _ => 0,
@@ -6727,6 +6767,26 @@ mod tests {
         unsafe { screen_to_client(hwnd, &mut back) };
         assert_eq!((back.x, back.y), (0, 0));
         unsafe { destroy_window(hwnd) };
+    }
+
+    #[test]
+    fn mesures_du_cadre_tirees_du_cadre_du_gestionnaire_1680() {
+        let frame = [4, 4, 27, 4];
+        assert_eq!(frame_metric_of(frame, FrameMetric::Side), 4);
+        assert_eq!(frame_metric_of(frame, FrameMetric::Bottom), 4);
+        assert_eq!(frame_metric_of(frame, FrameMetric::Caption), 23);
+        // Ce que gVim recalcule : client + 2 × SM_CXFRAME, + SM_CYCAPTION.
+        let (cw, ch) = (800, 600);
+        assert_eq!(
+            cw + 2 * frame_metric_of(frame, FrameMetric::Side),
+            cw + frame[0] + frame[1]
+        );
+        assert_eq!(
+            ch + 2 * frame_metric_of(frame, FrameMetric::Bottom)
+                + frame_metric_of(frame, FrameMetric::Caption),
+            ch + frame[2] + frame[3]
+        );
+        assert_eq!(frame_metric_of([0; 4], FrameMetric::Caption), 0);
     }
 
     #[test]
