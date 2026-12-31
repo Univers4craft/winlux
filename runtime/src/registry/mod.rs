@@ -1336,7 +1336,6 @@ pub fn close_handle(handle: usize) -> bool {
         .is_some_and(|m| m.remove(&handle).is_some())
 }
 
-/// Ouvre une clé existante.
 /// Écriture d'un programme Windows non élevé dans la partie machine du
 /// registre (#431) : refusée avec ERROR_ACCESS_DENIED, comme le fait l'ACL de
 /// HKLM pour un jeton standard. Une clé de HKCR va dans HKLM\Software\Classes
@@ -1372,6 +1371,7 @@ fn machine_target(path: &str) -> bool {
     lower == "hklm" || lower.starts_with("hklm\\")
 }
 
+/// Ouvre une clé existante.
 pub fn open(path: &str) -> Result<usize, i32> {
     read(|d| {
         if d.key(path).is_some() {
