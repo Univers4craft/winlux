@@ -575,6 +575,11 @@ pub(crate) struct GlContext {
     pending_hwnd: std::sync::atomic::AtomicUsize,
     /// Fenêtre X trouvée plus tard pour `pending_hwnd` (0 : aucune).
     late: AtomicU64,
+    /// Fenêtre X signalée au backend comme présentée par Direct3D, à la
+    /// première présentation et non à la création : WPF crée son appareil
+    /// sur une fenêtre transparente qu'il peint par UpdateLayeredWindow,
+    /// sans jamais y présenter (#1672).
+    marked: std::sync::atomic::AtomicBool,
 }
 
 unsafe impl Send for GlContext {}
@@ -644,9 +649,7 @@ impl GlContext {
             } else {
                 0
             };
-            if let Some(x) = found {
-                crate::dlls::gui::mark_direct3d_window(x);
-            } else if pending != 0 {
+            if found.is_none() && pending != 0 {
                 log_warn!(
                     "dxgi",
                     "fenêtre 0x{:x} sans fenêtre X : présentation différée",
@@ -687,6 +690,8 @@ impl GlContext {
                 suivi: PresentTrace::default(),
                 pending_hwnd: std::sync::atomic::AtomicUsize::new(pending),
                 late: AtomicU64::new(0),
+                // Sans fenêtre (hwnd 0), rien à signaler : surtout pas la racine.
+                marked: std::sync::atomic::AtomicBool::new(hwnd == 0),
             };
             ctx.create_backbuffer(g);
             Some(ctx)
@@ -734,6 +739,17 @@ impl GlContext {
         (g.BindFramebuffer)(gl::GL_FRAMEBUFFER, 0);
     }
 
+    /// Signale une fois au backend que la fenêtre X de la chaîne est
+    /// présentée par Direct3D : il ne la repeint plus en GDI (#1374).
+    pub(crate) fn mark_presented(&self) {
+        if self.marked.load(Ordering::Acquire) || !self.resolve_target() {
+            return;
+        }
+        if !self.marked.swap(true, Ordering::AcqRel) {
+            crate::dlls::gui::mark_direct3d_window(self.target());
+        }
+    }
+
     /// Fenêtre X où présenter : celle trouvée après coup, sinon celle de
     /// la création.
     pub(crate) fn target(&self) -> u64 {
@@ -752,7 +768,6 @@ impl GlContext {
         let Some(x) = drawable_for(hwnd) else {
             return false;
         };
-        crate::dlls::gui::mark_direct3d_window(x);
         self.late.store(x, Ordering::Release);
         self.pending_hwnd.store(0, Ordering::Release);
         log_info!(
@@ -771,6 +786,7 @@ impl GlContext {
         if !self.resolve_target() {
             return;
         }
+        self.mark_presented();
         unsafe {
             // Le contexte de la chaîne doit être courant sur SA fenêtre : un
             // thread qui présente avec un autre contexte (hors écran, de
