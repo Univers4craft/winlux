@@ -719,6 +719,39 @@ pub fn sync_bar(hwnd: usize, hot: Option<usize>) {
     }
 }
 
+/// Rectangle écran (gauche, haut, droite, bas) de l'élément `pos` de la
+/// barre de menus de `hwnd` (GetMenuItemRect). Seule la barre a une place
+/// connue hors de son affichage : un menu surgissant fermé ou un séparateur
+/// donnent None. La barre se calcule ici même si elle n'est pas encore
+/// affichée, car un programme la mesure avant (gVim, #1680).
+pub fn bar_item_rect(hwnd: usize, menu: usize, pos: u32) -> Option<[i32; 4]> {
+    use crate::dlls::gui;
+    if menu == 0 || lock(menus()).window_menu.get(&hwnd).copied() != Some(menu) {
+        return None;
+    }
+    let child = gui::window_style(hwnd).is_some_and(|s| s & WS_CHILD != 0)
+        && gui::window_parent(hwnd).is_some_and(|p| p != 0);
+    if child {
+        return None;
+    }
+    let all = items(menu)?;
+    let entry = all.get(pos as usize)?;
+    if entry.flags & MF_SEPARATOR != 0 {
+        return None;
+    }
+    let index = all[..pos as usize]
+        .iter()
+        .filter(|it| it.flags & MF_SEPARATOR == 0)
+        .count();
+    let stored = lock(bars()).get(&hwnd).and_then(|b| b.get(index).cloned());
+    let slot = match stored {
+        Some(s) => s,
+        None => layout_bar(menu).get(index)?.clone(),
+    };
+    let (ox, oy) = gui::content_origin(hwnd)?;
+    Some([ox + slot.left, oy, ox + slot.right, oy + BAR_HEIGHT])
+}
+
 /// Menu de la barre sous un point écran, par position (None hors barre).
 pub fn bar_hit(hwnd: usize, screen_x: i32, screen_y: i32) -> Option<usize> {
     use crate::dlls::gui;
@@ -872,6 +905,44 @@ pub fn user32_overrides() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rectangle_d_un_element_de_la_barre_de_menus_1680() {
+        use crate::dlls::gui;
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let hwnd = unsafe {
+            crate::dlls::user32::create_window_ex_w(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0x00CF_0000,
+                100,
+                100,
+                400,
+                300,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(hwnd, 0);
+        let bar = create();
+        append(bar, MF_POPUP, create(), Some("&Fichier".into()));
+        append(bar, MF_SEPARATOR, 0, None);
+        append(bar, MF_POPUP, create(), Some("&Edition".into()));
+        assert_eq!(set_menu(hwnd, bar), 1);
+        let (ox, oy) = gui::content_origin(hwnd).unwrap();
+        let first = bar_item_rect(hwnd, bar, 0).expect("premier titre");
+        assert_eq!((first[0], first[1], first[3]), (ox, oy, oy + BAR_HEIGHT));
+        assert!(first[2] > first[0]);
+        let second = bar_item_rect(hwnd, bar, 2).expect("titre après le séparateur");
+        assert_eq!(second[0], first[2], "suit le premier titre");
+        assert_eq!(bar_item_rect(hwnd, bar, 1), None, "séparateur");
+        assert_eq!(bar_item_rect(hwnd, bar, 3), None, "hors du menu");
+        assert_eq!(bar_item_rect(hwnd, create(), 0), None, "pas la barre");
+        unsafe { crate::dlls::user32::destroy_window(hwnd) };
+    }
 
     #[test]
     fn vider_un_menu_par_deletemenu_se_termine() {
