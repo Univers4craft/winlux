@@ -572,11 +572,18 @@ unsafe extern "win64" fn hilite_menu_item(_hwnd: usize, menu: usize, item: u32, 
     .unwrap_or(0)
 }
 
-/// GetMenuItemRect : Winlux ne calcule pas la position des éléments de
-/// menu hors de son propre rendu ; la fonction échoue comme pour un menu
-/// non affiché.
-extern "win64" fn get_menu_item_rect(_hwnd: usize, _menu: usize, _item: u32, _out: usize) -> i32 {
-    fail(ERROR_INVALID_PARAMETER)
+/// GetMenuItemRect : rectangle écran d'un élément de la barre de menus
+/// (Learn, GetMenuItemRect). Un menu surgissant fermé n'a pas de place à
+/// l'écran : la fonction échoue alors et laisse `out` intact.
+extern "win64" fn get_menu_item_rect(hwnd: usize, menu: usize, item: u32, out: usize) -> i32 {
+    if out == 0 {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+    let Some(r) = crate::dlls::menus::bar_item_rect(hwnd, menu, item) else {
+        return fail(ERROR_INVALID_PARAMETER);
+    };
+    unsafe { std::ptr::copy_nonoverlapping(r.as_ptr(), out as *mut i32, 4) };
+    1
 }
 
 // ── Couleurs système ────────────────────────────────────────────────────
