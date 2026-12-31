@@ -283,6 +283,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 ## DÉJÀ FAIT
 
 - [x] Window scroll bars: a top-level window with WS_VSCROLL / WS_HSCROLL gets its bars drawn beside the client area, which shrinks accordingly; arrows, track and thumb send WM_VSCROLL / WM_HSCROLL (SB_LINE*, SB_PAGE*, SB_THUMBTRACK/POSITION, SB_ENDSCROLL), SIF_TRACKPOS follows the thumb, GetSystemMetrics gives 17 for the four scroll bar sizes. PuTTY's history scrolls with the mouse (#1660, Refs #1651).
+- [x] Windows.UI.Composition effects: CompositionEffectSourceParameter (activation factory, Name), ICompositor::CreateEffectFactory, CompositionEffectFactory (CreateBrush, ExtendedError, LoadStatus) and CompositionEffectBrush (named sources kept and read back). The effect graph is kept but not rendered yet (#1663).
 - [x] Drive registry split: root writes and reads only its own registry in a root-only folder (`/run/winlux/root/`, lock 0600), accounts keep the shared one and never take a root letter, readers merge both with root first; the volumes service only unmounts or removes folders under its own media folder, and a mount that gets no letter is undone and retried (#1606).
 - [x] comctl32 ordinal 8 CreateMappedBitmap (Cmder, Forgejo #438) : ordinal lu dans ComCtl32.Lib du NuGet SDK 10.0.28000.3231, table de couleurs par défaut des boutons, test create_mapped_bitmap_438.
 - [x] shlwapi.dll exports SHStrDupA and SHStrDupW (same code as the shcore API set): Godot 4.8 stopped on SHStrDupW right after #434 was fixed (#1659).

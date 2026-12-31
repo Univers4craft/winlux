@@ -205,6 +205,10 @@ enum Kind {
     Iterator,
     MapView,
     Pair,
+    // Effets (#1663), dans `classes`.
+    EffectSourceParameter,
+    EffectFactory,
+    EffectBrush,
 }
 
 impl Kind {
@@ -312,6 +316,8 @@ impl Kind {
             // Parcours, vues et paires : interfaces données à la création,
             // pas des CompositionObject.
             Kind::Iterator | Kind::MapView | Kind::Pair => return Vec::new(),
+            // Paramètre de source d'effet : pas un CompositionObject (#1663).
+            Kind::EffectSourceParameter => return classes::ifaces(self),
             _ => classes::ifaces(self),
         };
         v.extend_from_slice(&object);
@@ -900,6 +906,72 @@ static FACTORY_VT: VTable<7> = VTable([
     factory_activate as *const (),
 ]);
 
+/// Fabrique de CompositionEffectSourceParameter (#1663) : la classe n'a
+/// pas de constructeur sans argument, seulement
+/// ICompositionEffectSourceParameterFactory::Create(name).
+#[repr(C)]
+struct EspFactory {
+    vt: *const (),
+}
+unsafe impl Sync for EspFactory {}
+
+static ESP_FACTORY: EspFactory = EspFactory {
+    vt: &ESP_FACTORY_VT as *const VTable<7> as *const (),
+};
+
+unsafe extern "win64" fn esp_factory_qi(
+    this: *mut EspFactory,
+    riid: *const u8,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = std::ptr::null_mut();
+    let Some(g) = read_guid(riid) else {
+        return E_INVALIDARG;
+    };
+    if [
+        IID_IUNKNOWN,
+        IID_IINSPECTABLE,
+        IID_IAGILEOBJECT,
+        classes::IID_EFFECT_SOURCE_PARAMETER_FACTORY,
+    ]
+    .contains(&g)
+    {
+        *out = this as *mut c_void;
+        return S_OK;
+    }
+    super::comobj::log_no_interface(classes::EFFECT_SOURCE_PARAMETER_CLASS, riid);
+    E_NOINTERFACE
+}
+
+unsafe extern "win64" fn esp_factory_ref(_: *mut EspFactory) -> u32 {
+    1
+}
+
+unsafe extern "win64" fn esp_factory_class_name(_: *mut EspFactory, out: *mut usize) -> i32 {
+    create_hstring(classes::EFFECT_SOURCE_PARAMETER_CLASS, out)
+}
+
+unsafe extern "win64" fn esp_factory_create(
+    _: *mut EspFactory,
+    name: usize,
+    out: *mut *mut c_void,
+) -> i32 {
+    classes::new_source_parameter(name, out)
+}
+
+static ESP_FACTORY_VT: VTable<7> = VTable([
+    esp_factory_qi as *const (),
+    esp_factory_ref as *const (),
+    esp_factory_ref as *const (),
+    get_iids as *const (),
+    esp_factory_class_name as *const (),
+    trust_level as *const (),
+    esp_factory_create as *const (),
+]);
+
 unsafe fn new_compositor() -> *mut Obj {
     new_obj(
         Kind::Compositor,
@@ -930,6 +1002,13 @@ unsafe fn new_controller() -> *mut Obj {
 /// `RoGetActivationFactory` pour les classes de ce module : `None` si la
 /// classe n'est pas d'ici.
 pub unsafe fn activation_factory(class: &str, iid: *const u8, out: *mut usize) -> Option<i32> {
+    if class == classes::EFFECT_SOURCE_PARAMETER_CLASS {
+        return Some(esp_factory_qi(
+            &ESP_FACTORY as *const EspFactory as *mut EspFactory,
+            iid,
+            out as *mut *mut c_void,
+        ));
+    }
     let f = match class {
         CONTROLLER_CLASS => &CONTROLLER_FACTORY,
         COMPOSITOR_CLASS => &COMPOSITOR_FACTORY,
@@ -1368,8 +1447,8 @@ static COMPOSITOR_VT: VTable<30> = VTable(table::<30>(
         compositor_color_brush_with as *const (),
         compositor_container as *const (),
         unsupported!("ICompositor::CreateCubicBezierEasingFunction"),
-        unsupported!("ICompositor::CreateEffectFactory"),
-        unsupported!("ICompositor::CreateEffectFactoryWithProperties"),
+        classes::create_effect_factory as *const (),
+        classes::create_effect_factory_with as *const (),
         unsupported!("ICompositor::CreateExpressionAnimation"),
         unsupported!("ICompositor::CreateExpressionAnimationWithExpression"),
         compositor_inset_clip as *const (),
