@@ -2634,6 +2634,32 @@ pub extern "win64" fn get_foreground_window() -> usize {
     gui::first_window().unwrap_or(1)
 }
 
+#[derive(Clone, Copy)]
+enum FrameMetric {
+    /// Bord gauche (égal au droit).
+    Side,
+    /// Bord du bas, qui est aussi celui des côtés du haut hors titre.
+    Bottom,
+    /// Haut du cadre moins son bord : la barre de titre.
+    Caption,
+}
+
+/// Mesure du cadre d'une fenêtre de premier niveau, tirée du même cadre que
+/// celui qu'AdjustWindowRectEx ajoute (gauche, droite, haut, bas).
+fn frame_metric(kind: u8, which: FrameMetric) -> i32 {
+    let mut e = None;
+    with_backend(|be| e = be.frame_for_kind(kind));
+    frame_metric_of(e.unwrap_or([0; 4]), which)
+}
+
+fn frame_metric_of([l, _r, t, b]: [i32; 4], which: FrameMetric) -> i32 {
+    match which {
+        FrameMetric::Side => l.max(0),
+        FrameMetric::Bottom => b.max(0),
+        FrameMetric::Caption => (t - b).max(0),
+    }
+}
+
 pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
     use crate::dlls::gui::theme;
     let _ = theme::ACCENT; // thème présent et lié
@@ -2648,18 +2674,17 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         79 => crate::dlls::monitors::virtual_rect().height(),
         80 => crate::dlls::monitors::count(), // SM_CMONITORS
         81 => 1,                              // SM_SAMEDISPLAYFORMAT
-        2 => 4,                               // SM_CYCAPTION
-        3 => 4,                               // SM_CXBORDER
-        4 => 4,                               // SM_CYBORDER
-        7 => 32,                              // SM_CYHSCROLL
-        8 => 16,                              // SM_CYVSCROLL
-        5 | 6 => 1,                           // SM_CXBORDER / SM_CYBORDER (#1076)
-        19 => 1,                              // SM_MOUSEPRESENT
+        // SM_CXVSCROLL (2), SM_CYHSCROLL (3), SM_CYVSCROLL (20) et
+        // SM_CXHSCROLL (21) : l'épaisseur des barres de défilement que Winlux
+        // dessine (nc_scroll, #1660 ; Refs #1651).
+        2 | 3 | 20 | 21 => crate::dlls::nc_scroll::BAR,
+        5 | 6 => 1, // SM_CXBORDER / SM_CYBORDER (#1076)
+        19 => 1,    // SM_MOUSEPRESENT
         23 => i32::from(crate::dlls::mouse::current().swap_buttons), // SM_SWAPBUTTON
-        36 | 37 => 4,                         // SM_CXDOUBLECLK / SM_CYDOUBLECLK
-        68 | 69 => 4,                         // SM_CXDRAG / SM_CYDRAG (#1138)
-        43 => 3,                              // SM_CMOUSEBUTTONS
-        75 => 1,                              // SM_MOUSEWHEELPRESENT
+        36 | 37 => 4, // SM_CXDOUBLECLK / SM_CYDOUBLECLK
+        68 | 69 => 4, // SM_CXDRAG / SM_CYDRAG (#1138)
+        43 => 3,    // SM_CMOUSEBUTTONS
+        75 => 1,    // SM_MOUSEWHEELPRESENT
         // Icônes : 32 px, petite icône 16 px.
         11 | 12 => 32, // SM_CXICON / SM_CYICON
         49 | 50 => 16, // SM_CXSMICON / SM_CYSMICON
@@ -2688,6 +2713,23 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         // (Learn, GetSystemMetrics). Un PC sans interrupteur mode tablette
         // n'est jamais en mode tablette (#1933).
         0x2003 => crate::dlls::evdev::slate_mode_metric(),
+        // Cadre et barre de titre : ceux qu'AdjustWindowRectEx annonce, pour
+        // qu'un programme qui calcule la taille de sa fenêtre par ces mesures
+        // (gVim : zone client + 2 × (SM_CXFRAME + SM_CXPADDEDBORDER), plus
+        // SM_CYCAPTION en haut) retrouve la zone client que la fenêtre
+        // reçoit. Sinon chaque WM_SIZE redemande une autre taille, sans fin,
+        // jusqu'au débordement de pile (#1680, #1651).
+        4 => frame_metric(gui::FRAME_NORMAL, FrameMetric::Caption), // SM_CYCAPTION
+        7 => frame_metric(gui::FRAME_FIXED, FrameMetric::Side),     // SM_CXDLGFRAME
+        8 => frame_metric(gui::FRAME_FIXED, FrameMetric::Bottom),   // SM_CYDLGFRAME
+        32 => frame_metric(gui::FRAME_NORMAL, FrameMetric::Side),   // SM_CXFRAME
+        33 => frame_metric(gui::FRAME_NORMAL, FrameMetric::Bottom), // SM_CYFRAME
+        51 => frame_metric(gui::FRAME_TOOL, FrameMetric::Caption),  // SM_CYSMCAPTION
+        // SM_CXPADDEDBORDER : compris dans SM_CXFRAME ci-dessus.
+        92 => 0,
+        // SM_CXEDGE / SM_CYEDGE : bord 3D de 2 pixels à 96 ppp (Learn,
+        // GetSystemMetrics).
+        45 | 46 => 2,
         90 => 96, // LOGPIXELSX
         91 => 96, // LOGPIXELSY
         _ => 0,
@@ -5535,14 +5577,53 @@ pub unsafe extern "win64" fn msg_wait_for_multiple_objects_ex(
 // ---------- Scroll bar stubs ----------
 
 /// Barres de défilement d'une fenêtre (SB_HORZ 0, SB_VERT 1) : min, max,
-/// page, position. Elles ne sont pas encore dessinées, mais un programme
-/// relit ce qu'il a posé (#711).
-#[derive(Clone, Copy, Default)]
+/// page, position (#711). Celles d'une fenêtre de premier niveau sont
+/// dessinées et répondent à la souris (nc_scroll, #1660).
+#[derive(Clone, Copy)]
 struct WindowBar {
     min: i32,
     max: i32,
     page: u32,
     pos: i32,
+    /// Position du pouce pendant qu'on le tire (SIF_TRACKPOS).
+    track: Option<i32>,
+}
+
+/// Valeurs par défaut d'une barre de fenêtre : 0 à 100 (Learn,
+/// « About Scroll Bars »).
+impl Default for WindowBar {
+    fn default() -> Self {
+        WindowBar {
+            min: 0,
+            max: 100,
+            page: 0,
+            pos: 0,
+            track: None,
+        }
+    }
+}
+
+/// Valeurs d'une barre de fenêtre, pour la dessiner (#1660).
+pub(crate) fn scroll_values(hwnd: usize, bar: i32) -> super::nc_scroll::Values {
+    with_bar(hwnd, bar, |b| super::nc_scroll::Values {
+        min: b.min,
+        max: b.max,
+        page: b.page,
+        pos: b.pos,
+    })
+    .unwrap_or_default()
+}
+
+/// Position du pouce tiré (SIF_TRACKPOS), ou fin du geste.
+pub(crate) fn set_scroll_track(hwnd: usize, bar: i32, track: Option<i32>) {
+    with_bar(hwnd, bar, |b| b.track = track);
+}
+
+/// Barre redessinée après un changement demandé avec `redraw`.
+fn repaint_bar(hwnd: usize, bar: i32, redraw: bool) {
+    if redraw && (0..=1).contains(&bar) {
+        super::nc_scroll::paint(hwnd);
+    }
 }
 
 fn window_bars() -> &'static Mutex<HashMap<(usize, i32), WindowBar>> {
@@ -5588,7 +5669,7 @@ pub unsafe extern "win64" fn get_scroll_info(hwnd: usize, bar: i32, info: *mut c
             *si.add(5) = b.pos;
         }
         if mask & 0x10 != 0 {
-            *si.add(6) = b.pos;
+            *si.add(6) = b.track.unwrap_or(b.pos);
         }
         1
     })
@@ -5623,6 +5704,7 @@ pub unsafe extern "win64" fn set_scroll_info(
         b.clamp();
         b.pos
     })
+    .inspect(|_| repaint_bar(hwnd, bar, redraw != 0))
     .unwrap_or(0)
 }
 
@@ -5651,6 +5733,7 @@ pub unsafe extern "win64" fn set_scroll_pos(hwnd: usize, bar: i32, pos: i32, red
         b.clamp();
         old
     })
+    .inspect(|_| repaint_bar(hwnd, bar, redraw != 0))
     .unwrap_or(0)
 }
 
@@ -5672,6 +5755,7 @@ pub unsafe extern "win64" fn set_scroll_range(
         b.clamp();
         1
     })
+    .inspect(|_| repaint_bar(hwnd, bar, redraw != 0))
     .unwrap_or(0)
 }
 
@@ -6727,6 +6811,26 @@ mod tests {
         unsafe { screen_to_client(hwnd, &mut back) };
         assert_eq!((back.x, back.y), (0, 0));
         unsafe { destroy_window(hwnd) };
+    }
+
+    #[test]
+    fn mesures_du_cadre_tirees_du_cadre_du_gestionnaire_1680() {
+        let frame = [4, 4, 27, 4];
+        assert_eq!(frame_metric_of(frame, FrameMetric::Side), 4);
+        assert_eq!(frame_metric_of(frame, FrameMetric::Bottom), 4);
+        assert_eq!(frame_metric_of(frame, FrameMetric::Caption), 23);
+        // Ce que gVim recalcule : client + 2 × SM_CXFRAME, + SM_CYCAPTION.
+        let (cw, ch) = (800, 600);
+        assert_eq!(
+            cw + 2 * frame_metric_of(frame, FrameMetric::Side),
+            cw + frame[0] + frame[1]
+        );
+        assert_eq!(
+            ch + 2 * frame_metric_of(frame, FrameMetric::Bottom)
+                + frame_metric_of(frame, FrameMetric::Caption),
+            ch + frame[2] + frame[3]
+        );
+        assert_eq!(frame_metric_of([0; 4], FrameMetric::Caption), 0);
     }
 
     #[test]
@@ -8618,6 +8722,72 @@ mod tests_messages {
     unsafe extern "win64" fn crochet_suivant(_code: i32, w: usize, _l: isize) -> isize {
         VUS.with(|v| v.borrow_mut().push((w, 0xFFFF)));
         0
+    }
+
+    /// #1660 : les barres d'une fenêtre de premier niveau (WS_VSCROLL,
+    /// WS_HSCROLL) sont hors de sa zone client ; SIF_TRACKPOS donne le pouce
+    /// tiré ; une barre jamais réglée va de 0 à 100.
+    #[test]
+    fn barres_de_defilement_hors_de_la_zone_client_1660() {
+        let _teb = crate::process::test_teb();
+        let name: Vec<u16> = "Winlux1660Barres".encode_utf16().chain([0]).collect();
+        let wc = gui::WndClassA {
+            style: 0,
+            wnd_proc: def_window_proc_w as *const () as usize,
+            cls_extra: 0,
+            wnd_extra: 0,
+            instance: 0x40_0000,
+            icon: 0,
+            cursor: 0,
+            background: 0,
+            menu_name: std::ptr::null(),
+            class_name: name.as_ptr().cast(),
+        };
+        unsafe {
+            assert_ne!(register_class_w(&wc), 0);
+            let make = |style: u32| {
+                create_window_ex_w(
+                    0,
+                    name.as_ptr(),
+                    std::ptr::null(),
+                    style,
+                    0,
+                    0,
+                    400,
+                    300,
+                    0,
+                    0,
+                    0x40_0000,
+                    std::ptr::null_mut(),
+                )
+            };
+            // WS_POPUP, sans cadre : la zone client est le rectangle moins
+            // les barres.
+            let both = make(0x8000_0000 | 0x0020_0000 | 0x0010_0000);
+            assert_ne!(both, 0);
+            let mut c = Rect::default();
+            assert_eq!(get_client_rect(both, &mut c), 1);
+            let bar = crate::dlls::nc_scroll::BAR;
+            assert_eq!((c.width(), c.height()), (400 - bar, 300 - bar));
+            let plain = make(0x8000_0000);
+            assert_eq!(get_client_rect(plain, &mut c), 1);
+            assert_eq!((c.width(), c.height()), (400, 300));
+            // Plage par défaut, puis valeurs posées et pouce tiré.
+            let mut si = [28i32, 0x17, -1, -1, -1, -1, -1];
+            assert_eq!(get_scroll_info(both, 1, si.as_mut_ptr().cast()), 1);
+            assert_eq!(&si[2..], &[0, 100, 0, 0, 0]);
+            let set = [28i32, 0x7, 0, 223, 24, 200, 0];
+            assert_eq!(set_scroll_info(both, 1, set.as_ptr().cast(), 1), 200);
+            set_scroll_track(both, 1, Some(57));
+            assert_eq!(get_scroll_info(both, 1, si.as_mut_ptr().cast()), 1);
+            assert_eq!(&si[2..], &[0, 223, 24, 200, 57]);
+            set_scroll_track(both, 1, None);
+            assert_eq!(get_scroll_info(both, 1, si.as_mut_ptr().cast()), 1);
+            assert_eq!(si[6], 200);
+            gui::destroy_window(both);
+            gui::destroy_window(plain);
+            assert_eq!(unregister_class_w(name.as_ptr(), 0x40_0000), 1);
+        }
     }
 
     /// Une fenêtre de premier niveau encore cachée a déjà la zone client

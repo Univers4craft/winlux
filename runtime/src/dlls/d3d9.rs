@@ -1423,9 +1423,16 @@ fn create_gl(window: usize, w: u32, h: u32) -> Option<GlState> {
     if window == 0 {
         return None;
     }
-    // Garde-fou : sans fenêtre X réelle, on ne tente pas GLX (en headless,
-    // dessiner sur la racine reviendrait à peindre le bureau).
-    crate::dlls::gui::native_window(window)?;
+    // Garde-fou : sans affichage réel (headless), on ne tente pas GLX. Avec
+    // un affichage, une fenêtre encore sans fenêtre X (fenêtre cachée de
+    // 1×1 où WPF crée son appareil) garde un contexte : il ne présente
+    // rien tant qu'elle n'en a pas, et les chaînes d'échange
+    // supplémentaires présentent dans leurs propres fenêtres (#1632).
+    if crate::dlls::gui::native_window(window).is_none()
+        && !crate::dlls::gui::backend_is_interactive()
+    {
+        return None;
+    }
     let legacy = glc::legacy()?;
     let mut ctx = GlContext::create_for_window(window)?;
     ctx.resize(w, h);
@@ -2829,7 +2836,12 @@ unsafe fn present_surface(d: &Dev, surface: *mut Obj, window: usize) {
     let s = lock(m);
     gs.make_current();
     let drawable = if window == d.window {
-        gs.ctx.drawable
+        // Fenêtre de l'appareil encore sans fenêtre X : rien à montrer, et
+        // surtout pas sur la racine (#1632).
+        if !gs.ctx.window_ready() {
+            return;
+        }
+        gs.ctx.target()
     } else {
         match crate::dlls::gui::native_window(window) {
             Some(x) => x,
@@ -2865,6 +2877,11 @@ unsafe fn present_surface(d: &Dev, surface: *mut Obj, window: usize) {
         gl::GL_LINEAR as u32,
     );
     (glx.SwapBuffers)(gs.ctx.display, drawable);
+    if window == d.window {
+        // Première image montrée dans la fenêtre de l'appareil : à partir
+        // de là seulement, le backend la laisse à Direct3D (#1672).
+        gs.ctx.mark_presented();
+    }
     (g.BindFramebuffer)(gl::GL_FRAMEBUFFER, 0);
     if other {
         (glx.MakeCurrent)(gs.ctx.display, gs.ctx.drawable, gs.ctx.context);

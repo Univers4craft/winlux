@@ -210,6 +210,7 @@ pub mod msxml;
 pub mod msxml_dom;
 pub(crate) mod named_objects;
 pub mod named_pipes;
+pub mod nc_scroll;
 pub mod ncrypt;
 pub mod netfw;
 pub mod netfw2;

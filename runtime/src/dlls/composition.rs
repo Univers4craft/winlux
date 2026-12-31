@@ -103,6 +103,11 @@ const IID_SURFACE_INTEROP: Guid = iid("fd04e6e3-fe0c-4c3c-ab19-a07601a576ee");
 const IID_PROPERTY_SET: Guid = iid("c9d6d202-5f67-4453-9117-9eadd430d3c2");
 /// ICompositor2, ILayerVisual, ICompositionBackdropBrush (#2710).
 const IID_COMPOSITOR2: Guid = iid("735081dc-5e24-45da-a38f-e32cc349a9a0");
+/// ICompositor5 (#533) : métadonnées publiques du SDK
+/// (Windows.Foundation.UniversalApiContract.winmd).
+/// Completed déjà posé (règle des actions WinRT).
+const E_ILLEGAL_DELEGATE_ASSIGNMENT: i32 = 0x8000_0018u32 as i32;
+const IID_COMPOSITOR5: Guid = iid("48ea31ad-7fcd-4076-a79c-90cc4b852c9b");
 const IID_LAYER_VISUAL: Guid = iid("af843985-0444-4887-8e83-b40b253f822c");
 const IID_BACKDROP_BRUSH: Guid = iid("c5acae58-3898-499e-8d7f-224e91286a5d");
 
@@ -200,6 +205,10 @@ enum Kind {
     Iterator,
     MapView,
     Pair,
+    // Effets (#1663), dans `classes`.
+    EffectSourceParameter,
+    EffectFactory,
+    EffectBrush,
 }
 
 impl Kind {
@@ -241,6 +250,7 @@ impl Kind {
                 return vec![
                     (IID_COMPOSITOR, COMPOSITOR_VT.ptr()),
                     (IID_COMPOSITOR2, COMPOSITOR2_VT.ptr()),
+                    (IID_COMPOSITOR5, COMPOSITOR5_VT.ptr()),
                     (IID_DESKTOP_INTEROP, DESKTOP_INTEROP_VT.ptr()),
                     (IID_COMPOSITOR_INTEROP, COMPOSITOR_INTEROP_VT.ptr()),
                     (IID_CLOSABLE, CLOSABLE_VT.ptr()),
@@ -306,6 +316,8 @@ impl Kind {
             // Parcours, vues et paires : interfaces données à la création,
             // pas des CompositionObject.
             Kind::Iterator | Kind::MapView | Kind::Pair => return Vec::new(),
+            // Paramètre de source d'effet : pas un CompositionObject (#1663).
+            Kind::EffectSourceParameter => return classes::ifaces(self),
             _ => classes::ifaces(self),
         };
         v.extend_from_slice(&object);
@@ -410,6 +422,12 @@ struct SurfaceData {
 
 enum Data {
     None,
+    /// RequestCommitAsync (#533) : action terminée au cadre suivant, sur le
+    /// fil des validations ; `handler` (tenu) attend jusque-là.
+    Pending {
+        done: bool,
+        handler: *mut c_void,
+    },
     Compositor {
         /// Cibles de fenêtre (non tenues : elles se retirent en mourant).
         targets: Vec<*mut Obj>,
@@ -584,6 +602,7 @@ unsafe fn destroy(obj: *mut Obj) {
         }
         Data::SurfaceBrush { surface, .. } => com_release(surface),
         Data::Props(p) => classes::destroy(p),
+        Data::Pending { handler, .. } => com_release(handler),
         Data::Target { root, .. } => {
             let c = (*obj).compositor;
             if let Data::Compositor { targets, .. } = &mut lock(&(*c).st).data {
@@ -887,6 +906,72 @@ static FACTORY_VT: VTable<7> = VTable([
     factory_activate as *const (),
 ]);
 
+/// Fabrique de CompositionEffectSourceParameter (#1663) : la classe n'a
+/// pas de constructeur sans argument, seulement
+/// ICompositionEffectSourceParameterFactory::Create(name).
+#[repr(C)]
+struct EspFactory {
+    vt: *const (),
+}
+unsafe impl Sync for EspFactory {}
+
+static ESP_FACTORY: EspFactory = EspFactory {
+    vt: &ESP_FACTORY_VT as *const VTable<7> as *const (),
+};
+
+unsafe extern "win64" fn esp_factory_qi(
+    this: *mut EspFactory,
+    riid: *const u8,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = std::ptr::null_mut();
+    let Some(g) = read_guid(riid) else {
+        return E_INVALIDARG;
+    };
+    if [
+        IID_IUNKNOWN,
+        IID_IINSPECTABLE,
+        IID_IAGILEOBJECT,
+        classes::IID_EFFECT_SOURCE_PARAMETER_FACTORY,
+    ]
+    .contains(&g)
+    {
+        *out = this as *mut c_void;
+        return S_OK;
+    }
+    super::comobj::log_no_interface(classes::EFFECT_SOURCE_PARAMETER_CLASS, riid);
+    E_NOINTERFACE
+}
+
+unsafe extern "win64" fn esp_factory_ref(_: *mut EspFactory) -> u32 {
+    1
+}
+
+unsafe extern "win64" fn esp_factory_class_name(_: *mut EspFactory, out: *mut usize) -> i32 {
+    create_hstring(classes::EFFECT_SOURCE_PARAMETER_CLASS, out)
+}
+
+unsafe extern "win64" fn esp_factory_create(
+    _: *mut EspFactory,
+    name: usize,
+    out: *mut *mut c_void,
+) -> i32 {
+    classes::new_source_parameter(name, out)
+}
+
+static ESP_FACTORY_VT: VTable<7> = VTable([
+    esp_factory_qi as *const (),
+    esp_factory_ref as *const (),
+    esp_factory_ref as *const (),
+    get_iids as *const (),
+    esp_factory_class_name as *const (),
+    trust_level as *const (),
+    esp_factory_create as *const (),
+]);
+
 unsafe fn new_compositor() -> *mut Obj {
     new_obj(
         Kind::Compositor,
@@ -917,6 +1002,13 @@ unsafe fn new_controller() -> *mut Obj {
 /// `RoGetActivationFactory` pour les classes de ce module : `None` si la
 /// classe n'est pas d'ici.
 pub unsafe fn activation_factory(class: &str, iid: *const u8, out: *mut usize) -> Option<i32> {
+    if class == classes::EFFECT_SOURCE_PARAMETER_CLASS {
+        return Some(esp_factory_qi(
+            &ESP_FACTORY as *const EspFactory as *mut EspFactory,
+            iid,
+            out as *mut *mut c_void,
+        ));
+    }
     let f = match class {
         CONTROLLER_CLASS => &CONTROLLER_FACTORY,
         COMPOSITOR_CLASS => &COMPOSITOR_FACTORY,
@@ -1104,14 +1196,34 @@ unsafe extern "win64" fn async_set_completed(this: *mut Slot, handler: *mut c_vo
     if handler.is_null() {
         return S_OK;
     }
+    // Pas encore terminée : le gestionnaire est appelé à la fin.
+    {
+        let mut st = lock(&(*owner(this)).st);
+        if let Data::Pending {
+            done: false,
+            handler: h,
+        } = &mut st.data
+        {
+            if !h.is_null() {
+                return E_ILLEGAL_DELEGATE_ASSIGNMENT;
+            }
+            com_add_ref(handler);
+            *h = handler;
+            return S_OK;
+        }
+    }
     // AsyncActionCompletedHandler::Invoke(asyncInfo, AsyncStatus.Completed).
     let f: unsafe extern "win64" fn(*mut c_void, *mut c_void, i32) -> i32 = vcall(handler, 3);
     f(handler, this as *mut c_void, 1);
     S_OK
 }
 
-unsafe extern "win64" fn async_get_completed(_: *mut Slot, out: *mut *mut c_void) -> i32 {
-    put_com(out, std::ptr::null_mut())
+unsafe extern "win64" fn async_get_completed(this: *mut Slot, out: *mut *mut c_void) -> i32 {
+    let h = match &lock(&(*owner(this)).st).data {
+        Data::Pending { handler, .. } => *handler,
+        _ => std::ptr::null_mut(),
+    };
+    put_com(out, h)
 }
 
 unsafe extern "win64" fn async_zero(_: *mut Slot, out: *mut u32) -> i32 {
@@ -1122,12 +1234,67 @@ unsafe extern "win64" fn async_zero(_: *mut Slot, out: *mut u32) -> i32 {
     S_OK
 }
 
-unsafe extern "win64" fn async_status(_: *mut Slot, out: *mut i32) -> i32 {
+unsafe extern "win64" fn async_status(this: *mut Slot, out: *mut i32) -> i32 {
     if out.is_null() {
         return E_POINTER;
     }
-    *out = 1; // Completed
+    // AsyncStatus : Started = 0, Completed = 1.
+    *out = match lock(&(*owner(this)).st).data {
+        Data::Pending { done: false, .. } => 0,
+        _ => 1,
+    };
     S_OK
+}
+
+/// Termine une action de RequestCommitAsync : appelle son gestionnaire,
+/// sans verrou tenu, puis lâche la référence prise à la mise en attente.
+unsafe fn finish_pending(obj: *mut Obj) {
+    let handler = match &mut lock(&(*obj).st).data {
+        Data::Pending { done, handler } => {
+            *done = true;
+            std::mem::replace(handler, std::ptr::null_mut())
+        }
+        _ => std::ptr::null_mut(),
+    };
+    if !handler.is_null() {
+        let f: unsafe extern "win64" fn(*mut c_void, *mut c_void, i32) -> i32 = vcall(handler, 3);
+        f(handler, default_iface(obj), 1);
+        com_release(handler);
+    }
+    obj_release(obj);
+}
+
+/// Durée d'un cadre : une action de RequestCommitAsync se termine après.
+const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// Met une action en attente du cadre suivant. Un programme qui redemande
+/// une validation depuis le gestionnaire (boucle de rendu) ne s'appelle
+/// donc pas lui-même sans fin : ImageGlass dépassait la pile.
+unsafe fn queue_pending(obj: *mut Obj) {
+    use std::sync::mpsc;
+    static QUEUE: std::sync::OnceLock<Mutex<mpsc::Sender<(usize, std::time::Instant)>>> =
+        std::sync::OnceLock::new();
+    obj_add_ref(obj);
+    let tx = QUEUE.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<(usize, std::time::Instant)>();
+        std::thread::Builder::new()
+            .name("winlux-composition-commit".into())
+            .spawn(move || {
+                // Le gestionnaire est du code du programme : il lui faut un
+                // thread Windows (TEB, TLS), pas un simple thread du runtime.
+                crate::process::thread_attach_current();
+                for (o, at) in rx {
+                    let now = std::time::Instant::now();
+                    if at > now {
+                        std::thread::sleep(at - now);
+                    }
+                    unsafe { finish_pending(o as *mut Obj) };
+                }
+            })
+            .expect("fil des validations");
+        Mutex::new(tx)
+    });
+    let _ = lock(tx).send((obj as usize, std::time::Instant::now() + FRAME));
 }
 
 static ASYNC_ACTION_VT: VTable<9> = VTable(table::<9>(
@@ -1280,8 +1447,8 @@ static COMPOSITOR_VT: VTable<30> = VTable(table::<30>(
         compositor_color_brush_with as *const (),
         compositor_container as *const (),
         unsupported!("ICompositor::CreateCubicBezierEasingFunction"),
-        unsupported!("ICompositor::CreateEffectFactory"),
-        unsupported!("ICompositor::CreateEffectFactoryWithProperties"),
+        classes::create_effect_factory as *const (),
+        classes::create_effect_factory_with as *const (),
         unsupported!("ICompositor::CreateExpressionAnimation"),
         unsupported!("ICompositor::CreateExpressionAnimationWithExpression"),
         compositor_inset_clip as *const (),
@@ -1333,6 +1500,85 @@ static COMPOSITOR2_VT: VTable<19> = VTable(table::<19>(
 ));
 
 static BACKDROP_BRUSH_VT: VTable<6> = VTable(INSPECTABLE);
+
+// ICompositor5 (#533) ----------------------------------------------------
+//
+// ImageGlass 10 le demande au compositeur et s'arrêtait (RaiseFailFastException)
+// sur le refus. Le commentaire et la vitesse de lecture des animations sont
+// gardés ; les formes vectorielles et les animations à rebond ne sont pas
+// encore faites et le disent au journal.
+
+unsafe extern "win64" fn compositor5_get_comment(_: *mut Slot, out: *mut usize) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    // HSTRING nul : chaîne vide.
+    *out = 0;
+    S_OK
+}
+
+unsafe extern "win64" fn compositor5_put_comment(_: *mut Slot, _comment: usize) -> i32 {
+    S_OK
+}
+
+unsafe extern "win64" fn compositor5_get_rate(_: *mut Slot, out: *mut f32) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 1.0;
+    S_OK
+}
+
+unsafe extern "win64" fn compositor5_put_rate(_: *mut Slot, _rate: f32) -> i32 {
+    S_OK
+}
+
+/// RequestCommitAsync : le rendu est synchrone, l'arbre est composé tout de
+/// suite ; l'action rendue se termine au cadre suivant, jamais pendant
+/// l'appel.
+unsafe extern "win64" fn compositor5_request_commit(this: *mut Slot, out: *mut *mut c_void) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    commit(owner(this));
+    let op = new_obj(
+        Kind::Async,
+        std::ptr::null_mut(),
+        Data::Pending {
+            done: false,
+            handler: std::ptr::null_mut(),
+        },
+    );
+    queue_pending(op);
+    put_obj(out, op)
+}
+
+/// Ordre des métadonnées publiques (MethodDef de `ICompositor5`).
+static COMPOSITOR5_VT: VTable<26> = VTable(table::<26>(
+    &INSPECTABLE,
+    &[
+        compositor5_get_comment as *const (),
+        compositor5_put_comment as *const (),
+        compositor5_get_rate as *const (),
+        compositor5_put_rate as *const (),
+        unsupported!("ICompositor5::CreateBounceScalarAnimation"),
+        unsupported!("ICompositor5::CreateBounceVector2Animation"),
+        unsupported!("ICompositor5::CreateBounceVector3Animation"),
+        unsupported!("ICompositor5::CreateContainerShape"),
+        unsupported!("ICompositor5::CreateEllipseGeometry"),
+        unsupported!("ICompositor5::CreateLineGeometry"),
+        unsupported!("ICompositor5::CreatePathGeometry"),
+        unsupported!("ICompositor5::CreatePathGeometryWithPath"),
+        unsupported!("ICompositor5::CreatePathKeyFrameAnimation"),
+        unsupported!("ICompositor5::CreateRectangleGeometry"),
+        unsupported!("ICompositor5::CreateRoundedRectangleGeometry"),
+        unsupported!("ICompositor5::CreateShapeVisual"),
+        unsupported!("ICompositor5::CreateSpriteShape"),
+        unsupported!("ICompositor5::CreateSpriteShapeWithGeometry"),
+        unsupported!("ICompositor5::CreateViewBox"),
+        compositor5_request_commit as *const (),
+    ],
+));
 
 // ILayerVisual (#2710) ----------------------------------------------------
 
@@ -2595,7 +2841,7 @@ static PROPERTY_SET_VT: VTable<22> = VTable(table::<22>(
 ));
 
 /// Toutes les tables de ce module (pour reconnaître nos objets).
-static ALL_VTS: [fn() -> *const (); 28] = [
+static ALL_VTS: [fn() -> *const (); 29] = [
     || EMPTY_VT.ptr(),
     || CLOSABLE_VT.ptr(),
     || OBJECT_VT.ptr(),
@@ -2622,6 +2868,7 @@ static ALL_VTS: [fn() -> *const (); 28] = [
     || SURFACE_INTEROP_VT.ptr(),
     || PROPERTY_SET_VT.ptr(),
     || COMPOSITOR2_VT.ptr(),
+    || COMPOSITOR5_VT.ptr(),
     || BACKDROP_BRUSH_VT.ptr(),
     || LAYER_VISUAL_VT.ptr(),
 ];
@@ -3132,10 +3379,52 @@ mod tests {
         h_invoke as *const (),
     ]);
 
-    /// Teams (#2224) : un ContainerVisual répond à IVisual2, mémorise
-    /// RelativeOffsetAdjustment, RelativeSizeAdjustment et ParentForTransform.
+    /// #533 : le compositeur sert ICompositor5 (commentaire, vitesse des
+    /// animations, RequestCommitAsync déjà terminée).
+    #[test]
+    fn compositeur_sert_icompositor5_533() {
+        unsafe {
+            let comp = default_iface(new_compositor());
+            let c5 = call_qi(comp, &IID_COMPOSITOR5);
+            assert!(!c5.is_null());
+            assert_eq!(ours(c5), ours(comp));
+            let get_rate: unsafe extern "win64" fn(*mut c_void, *mut f32) -> i32 = vcall(c5, 8);
+            let mut rate = 0.0f32;
+            assert_eq!(get_rate(c5, &mut rate), S_OK);
+            assert_eq!(rate, 1.0);
+            let get_comment: unsafe extern "win64" fn(*mut c_void, *mut usize) -> i32 =
+                vcall(c5, 6);
+            let mut h = 1usize;
+            assert_eq!(get_comment(c5, &mut h), S_OK);
+            assert_eq!(h, 0);
+            let commit: unsafe extern "win64" fn(*mut c_void, *mut *mut c_void) -> i32 =
+                vcall(c5, 25);
+            let mut op = std::ptr::null_mut();
+            assert_eq!(commit(c5, &mut op), S_OK);
+            assert!(!op.is_null());
+            assert!(!call_qi(op, &IID_ASYNC_ACTION).is_null());
+            // Terminée au cadre suivant, pas pendant l'appel.
+            let info = call_qi(op, &IID_ASYNC_INFO);
+            let status: unsafe extern "win64" fn(*mut c_void, *mut i32) -> i32 = vcall(info, 7);
+            let mut st = -1;
+            assert_eq!(status(info, &mut st), S_OK);
+            assert_eq!(st, 0);
+            let t = std::time::Instant::now();
+            while t.elapsed() < std::time::Duration::from_secs(2) {
+                status(info, &mut st);
+                if st == 1 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(st, 1);
+        }
+    }
+
     /// #2710 : le compositeur sert ICompositor2 ; LayerVisual et
     /// CompositionBackdropBrush sont servis (les autres classes : #2715).
+    /// Teams (#2224) : un ContainerVisual répond à IVisual2, mémorise
+    /// RelativeOffsetAdjustment, RelativeSizeAdjustment et ParentForTransform.
     #[test]
     fn compositeur2_2710() {
         unsafe {

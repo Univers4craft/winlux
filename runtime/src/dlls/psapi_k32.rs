@@ -460,8 +460,27 @@ mod tests {
             .arg("30")
             .spawn()
             .unwrap();
+        // spawn() peut rendre la main dès que le noyau a remplacé la mémoire
+        // de l'enfant, avant que sleep y soit projeté : son maps ne montre
+        // alors que la pile provisoire de l'exec, au-dessus de l'espace
+        // utilisateur de Windows (#1674, hypothèse). On attend qu'il dorme ;
+        // en cas d'échec, le message donne son état et son maps.
+        let pid = child.id();
+        let state = || {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            let state = stat
+                .rfind(')')
+                .and_then(|i| stat[i + 1..].trim_start().chars().next());
+            (state, stat)
+        };
+        let t0 = std::time::Instant::now();
+        while state().0 != Some('S') && t0.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let maps = || std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap_or_default();
+        assert_eq!(state().0, Some('S'), "sleep endormi : {}", state().1);
         unsafe {
-            let h = open_process(0x0410, 0, child.id());
+            let h = open_process(0x0410, 0, pid);
             assert_ne!(h, 0);
             let size = std::mem::size_of::<MemoryBasicInformation>();
             let mut addr = 0usize;
@@ -481,7 +500,13 @@ mod tests {
                 assert!(regions < 100_000);
             }
             assert_eq!(crate::dlls::kernel32::get_last_error(), 87);
-            assert!(committed > 0, "le programme du processus est projeté");
+            assert!(
+                committed > 0,
+                "le programme du processus est projeté ({} régions, état {:?})\n{}",
+                regions,
+                state().0,
+                maps()
+            );
             // NtQueryVirtualMemory accepte le même handle.
             let mut m: MemoryBasicInformation = std::mem::zeroed();
             let mut ret = 0usize;
