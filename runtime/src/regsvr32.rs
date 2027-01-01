@@ -159,7 +159,7 @@ fn register(dll: &str, o: &Options) -> i32 {
     let pe = crate::pe::PeImage::parse(&source).ok();
     let x86 = pe.as_ref().is_some_and(|pe| pe.x86);
     if x86 {
-        crate::wow32::reexec_if_needed();
+        crate::wow32::reexec_if_needed(&path);
     }
     crate::paths::install_windows_env();
     crate::wow32::apply_env(x86);
