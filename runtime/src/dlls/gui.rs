@@ -5895,8 +5895,44 @@ fn top_level_window(hwnd: usize) -> usize {
     current
 }
 
+thread_local! {
+    /// Touche qui activera la barre de menus à son relâchement (#1760) :
+    /// Alt (0x12) ou F10 (0x79) pressée seule. Toute autre touche pressée
+    /// entre-temps l'annule (Alt+F, Maj+F10…).
+    static MENU_KEY: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Une touche pressée : arme ou désarme l'activation de la barre de menus
+/// au relâchement d'Alt ou de F10. Appelée par DefWindowProc et par
+/// TranslateMessage, pour qu'un programme qui traite lui-même Alt+lettre
+/// ne laisse pas la barre s'ouvrir au relâchement d'Alt.
+pub fn note_key_down(vk: usize, lparam: isize) {
+    let repeat = lparam & (1 << 30) != 0;
+    MENU_KEY.with(|k| match vk {
+        0x12 | 0xA4 | 0xA5 => {
+            if !repeat {
+                k.set(0x12)
+            }
+        }
+        0x79 if get_key_state(0x10) >= 0 && get_key_state(0x11) >= 0 => {
+            if !repeat {
+                k.set(0x79)
+            }
+        }
+        _ => k.set(0),
+    });
+}
+
+/// La boucle des menus a commencé : le relâchement en cours ne la relance pas.
+pub fn reset_menu_key() {
+    MENU_KEY.with(|k| k.set(0));
+}
+
 pub fn def_window_proc(hwnd: usize, message: u32, wparam: usize, lparam: isize) -> isize {
     crate::dlls::pointer::on_default(message);
+    if matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN) {
+        note_key_down(wparam, lparam);
+    }
     match message {
         // WM_WINDOWPOSCHANGING : la taille demandée est soumise aux bornes
         // que la fenêtre donne dans WM_GETMINMAXINFO (#1093).
@@ -6064,6 +6100,8 @@ pub fn def_window_proc(hwnd: usize, message: u32, wparam: usize, lparam: isize) 
                 0xF060 => unsafe {
                     crate::dlls::user32::post_message_w(hwnd, 0x0010, 0, 0);
                 },
+                // SC_KEYMENU : barre de menus au clavier (#1760).
+                0xF100 => crate::dlls::menus::key_menu(hwnd, lparam as u32),
                 _ => {}
             }
             0
@@ -6095,6 +6133,25 @@ pub fn def_window_proc(hwnd: usize, message: u32, wparam: usize, lparam: isize) 
         }
         WM_KEYDOWN | 0x0104 if wparam == 0x79 && get_key_state(0x10) < 0 => {
             send_context_menu(hwnd, hwnd, -1);
+            0
+        }
+        // Alt ou F10 relâchée seule (#1760) : WM_SYSCOMMAND SC_KEYMENU à la
+        // fenêtre de premier niveau, lParam 0 : la barre de menus s'active
+        // au clavier (Learn : WM_SYSKEYUP, WM_SYSCOMMAND).
+        0x0105 if matches!(wparam, 0x12 | 0xA4 | 0xA5 | 0x79) => {
+            let vk = if wparam == 0x79 { 0x79 } else { 0x12 };
+            let armed = MENU_KEY.with(|k| k.replace(0)) == vk;
+            if armed {
+                let top = top_level_window(hwnd);
+                unsafe { crate::dlls::user32::send_message_w(top, 0x0112, 0xF100, 0) };
+            }
+            0
+        }
+        // Alt+lettre (#1760) : WM_SYSCOMMAND SC_KEYMENU avec la lettre, à la
+        // fenêtre de premier niveau, qui ouvre le menu qui la souligne.
+        WM_SYSCHAR if lparam & (1 << 29) != 0 => {
+            let top = top_level_window(hwnd);
+            unsafe { crate::dlls::user32::send_message_w(top, 0x0112, 0xF100, wparam as isize) };
             0
         }
         // Alt+F4 (WM_SYSKEYDOWN, VK_F4, Alt tenu : bit 29) : WM_SYSCOMMAND
