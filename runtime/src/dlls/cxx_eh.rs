@@ -18,7 +18,7 @@ use super::seh::{
     self, Context, DispatcherContext, ExceptionRecord, EXCEPTION_EXIT_UNWIND,
     EXCEPTION_NONCONTINUABLE, EXCEPTION_TARGET_UNWIND, EXCEPTION_UNWINDING,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
 pub const CXX_EXCEPTION: u32 = 0xE06D_7363;
@@ -531,6 +531,7 @@ pub unsafe extern "win64" fn cxx_frame_handler3(
     let ip_state = fi.state_at(d.control_pc);
 
     if r.flags & (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND) != 0 {
+        let _in_flight = InFlight::new(unwinding_cxx(r));
         let target = r.flags & EXCEPTION_TARGET_UNWIND != 0
             && r.code == STATUS_UNWIND_CONSOLIDATE
             && r.info[0] == call_catch as *const () as usize;
@@ -914,6 +915,7 @@ pub unsafe extern "win64" fn cxx_frame_handler4(
     let level = current_level(None, frame, ip_state);
 
     if r.flags & (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND) != 0 {
+        let _in_flight = InFlight::new(unwinding_cxx(r));
         let target = r.flags & EXCEPTION_TARGET_UNWIND != 0
             && r.code == STATUS_UNWIND_CONSOLIDATE
             && r.info[0] == call_catch as *const () as usize;
@@ -1059,8 +1061,60 @@ pub unsafe extern "win64" fn current_exception() -> *mut usize {
 pub unsafe extern "win64" fn current_exception_context() -> *mut usize {
     CURRENT_SLOTS.with(|s| s.borrow_mut().as_mut_ptr().add(1))
 }
+thread_local! {
+    /// Déroulements dus à une exception C++ en cours sur ce thread (#1747).
+    static IN_FLIGHT: Cell<i32> = const { Cell::new(0) };
+}
+
+/// Garde posée autour des destructeurs qu'un déroulement appelle : tant
+/// qu'elle vit, une exception C++ est lancée et pas encore rattrapée, et
+/// `std::uncaught_exceptions()` la compte (#1747). Un déroulement de
+/// longjmp ou d'une exception SEH ne compte pas, comme sous Windows où
+/// seul un lancer C++ incrémente ce compteur. Servie aussi au code x86
+/// (`wow32/cxx.rs`) : même thread, même compteur.
+pub(crate) struct InFlight(bool);
+
+impl InFlight {
+    pub(crate) fn new(cxx: bool) -> Self {
+        if cxx {
+            IN_FLIGHT.with(|c| c.set(c.get() + 1));
+        }
+        InFlight(cxx)
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        if self.0 {
+            IN_FLIGHT.with(|c| c.set((c.get() - 1).max(0)));
+        }
+    }
+}
+
+/// Vrai si le déroulement x64 décrit par `r` vient d'une exception C++ :
+/// l'exception elle-même (vers un `__except`), ou la consolidation vers un
+/// `catch` dont l'exception d'origine est C++.
+unsafe fn unwinding_cxx(r: &ExceptionRecord) -> bool {
+    r.code == CXX_EXCEPTION
+        || (r.code == STATUS_UNWIND_CONSOLIDATE
+            && r.info[0] == call_catch as *const () as usize
+            && r.info[4] != 0
+            && (*(r.info[4] as *const ExceptionRecord)).code == CXX_EXCEPTION)
+}
+
+/// Exceptions C++ lancées et pas encore rattrapées sur ce thread.
+pub(crate) fn in_flight() -> i32 {
+    IN_FLIGHT.with(Cell::get)
+}
+
+/// `__uncaught_exceptions()` et `std::uncaught_exceptions()`.
 pub unsafe extern "win64" fn uncaught_exceptions() -> i32 {
-    0
+    in_flight()
+}
+
+/// `__uncaught_exception()` et `std::uncaught_exception()` : un booléen.
+pub unsafe extern "win64" fn uncaught_exception() -> i32 {
+    (in_flight() > 0) as i32
 }
 pub unsafe extern "win64" fn std_terminate() {
     eprintln!("winlux: std::terminate() appelé par le programme (exception C++ non capturée)");
@@ -1096,7 +1150,7 @@ pub fn exports() -> crate::dlls::Exports {
         "__current_exception" => fn current_exception,
         "__current_exception_context" => fn current_exception_context,
         "__uncaught_exceptions" => fn uncaught_exceptions,
-        "__uncaught_exception" => fn uncaught_exceptions,
+        "__uncaught_exception" => fn uncaught_exception,
         "__std_terminate" => fn std_terminate,
         "_is_exception_typeof" => fn is_exception_typeof,
     }
@@ -1105,6 +1159,35 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1747 : le compteur suit les gardes C++ seulement, imbriquées.
+    #[test]
+    fn exceptions_non_rattrapees_comptees() {
+        assert_eq!(in_flight(), 0);
+        {
+            let _seh = InFlight::new(false);
+            assert_eq!(unsafe { uncaught_exception() }, 0);
+            let _a = InFlight::new(true);
+            assert_eq!(
+                unsafe { (uncaught_exception(), uncaught_exceptions()) },
+                (1, 1)
+            );
+            let _b = InFlight::new(true);
+            assert_eq!(in_flight(), 2);
+        }
+        assert_eq!(in_flight(), 0);
+        let mut r = ExceptionRecord::new(CXX_EXCEPTION, 0, 0);
+        assert!(unsafe { unwinding_cxx(&r) });
+        r.code = 0xC000_0005;
+        assert!(!unsafe { unwinding_cxx(&r) });
+        let mut c = ExceptionRecord::new(STATUS_UNWIND_CONSOLIDATE, 0, 0);
+        c.info[0] = call_catch as *const () as usize;
+        c.info[4] = &r as *const ExceptionRecord as usize;
+        assert!(!unsafe { unwinding_cxx(&c) });
+        r.code = CXX_EXCEPTION;
+        c.info[4] = &r as *const ExceptionRecord as usize;
+        assert!(unsafe { unwinding_cxx(&c) });
+    }
 
     fn engage(frame: u64, state: i32) {
         ACTIVE.with(|a| {

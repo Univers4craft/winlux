@@ -442,8 +442,12 @@ extern "win64" fn frame_handler(rec: u32, frame: u32, ctx: u32, _dc: u32, fi: u3
         });
         // Les destructeurs du cadre d'abord (un local du bloc `catch` peut
         // encore désigner l'objet), l'objet ensuite, comme le chemin du
-        // `catch`.
-        local_unwind(&fi, frame, -1);
+        // `catch`. Pendant ces destructeurs, une exception C++ qui se
+        // propage compte pour `std::uncaught_exceptions` (#1747).
+        {
+            let _in_flight = crate::dlls::cxx_eh::InFlight::new(spare != 0);
+            local_unwind(&fi, frame, -1);
+        }
         release(gone);
         return 1;
     }
@@ -506,7 +510,12 @@ extern "win64" fn frame_handler(rec: u32, frame: u32, ctx: u32, _dc: u32, fi: u3
             }
             // Cadres posés au-dessus : déroulés et retirés de la chaîne.
             seh::rtl_unwind(frame, 0, rec, 0);
-            local_unwind(&fi, frame, low - 1);
+            {
+                // Locaux du `try` rattrapé : l'exception n'est pas encore
+                // rattrapée pendant leurs destructeurs (#1747).
+                let _in_flight = crate::dlls::cxx_eh::InFlight::new(cxx);
+                local_unwind(&fi, frame, low - 1);
+            }
             wr(frame + 8, (low - 1) as u32);
             // Règle 1c : un `catch` de ce cadre que ce `try` ne contient pas
             // est abandonné ; une entrée hors de la chaîne SEH est périmée.
