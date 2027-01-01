@@ -3238,15 +3238,26 @@ impl X11Backend {
                 });
                 // Le VK désigne la touche physique (niveau non modifié), tandis
                 // que le caractère tient compte de Maj/Caps Lock.
-                let vk = xkb
+                let found = xkb
                     .and_then(|(base, shifted, _, _)| key_levels_to_vk(base, shifted))
                     .or_else(|| {
                         syms.as_deref().and_then(|s| {
                             key_levels_to_vk(base.unwrap_or(0), s.get(1).copied().unwrap_or(0))
                         })
                     })
-                    .or_else(|| layout_vk(e.detail))
-                    .unwrap_or(e.detail as usize);
+                    .or_else(|| layout_vk(e.detail));
+                // Caractère sans touche dans la disposition Windows (keysym
+                // posé sur un keycode libre par une méthode de saisie ou
+                // xdotool) : VK_PACKET, comme une saisie KEYEVENTF_UNICODE
+                // (#928). Avant, le keycode X partait comme VK : le « é »
+                // tapé ainsi arrivait en VK_APPS ou VK_BACK, et ToUnicodeEx
+                // (PuTTY) n'en tirait rien.
+                let packet = found.is_none() && sym.map(keysym_to_char).unwrap_or(0) != 0;
+                let vk = if packet {
+                    VK_PACKET
+                } else {
+                    found.unwrap_or(e.detail as usize)
+                };
                 let alt = e.state.contains(x11rb::protocol::xproto::KeyButMask::MOD1);
                 if self.overlay.hotkey(vk, ctrl, shift, alt) {
                     // Raccourci de l'overlay : consommé, jamais transmis au jeu.
@@ -3294,7 +3305,8 @@ impl X11Backend {
                     gui::set_key_prefix(hwnd, vk, lparam, prefix as u16);
                 }
                 let ch = typed.ch.and_then(|c| u16::try_from(c as u32).ok());
-                gui::set_key_char(hwnd, vk, lparam, ch);
+                let wparam = packet_wparam(vk, ch);
+                gui::set_key_char(hwnd, wparam, lparam, ch);
                 Some(PendingEvent {
                     hwnd,
                     message: if system {
@@ -3302,7 +3314,7 @@ impl X11Backend {
                     } else {
                         gui::WM_KEYDOWN
                     },
-                    wparam: vk,
+                    wparam,
                     lparam,
                 })
             }
@@ -3320,7 +3332,7 @@ impl X11Backend {
                 ) {
                     return Some(self.altgr_events(hwnd, false));
                 }
-                let vk = xkb
+                let found = xkb
                     .and_then(|(base, shifted, _, _)| key_levels_to_vk(base, shifted))
                     .or_else(|| {
                         syms.as_deref().and_then(|s| {
@@ -3330,8 +3342,20 @@ impl X11Backend {
                             )
                         })
                     })
-                    .or_else(|| layout_vk(e.detail))
-                    .unwrap_or(e.detail as usize);
+                    .or_else(|| layout_vk(e.detail));
+                // Même règle qu'à la pression : VK_PACKET pour un caractère
+                // sans touche dans la disposition (#928).
+                let released = xkb
+                    .map(|(_, _, sym, _)| sym)
+                    .or_else(|| syms.as_deref().and_then(base_keysym))
+                    .map(keysym_to_char)
+                    .unwrap_or(0);
+                let packet = found.is_none() && released != 0;
+                let vk = if packet {
+                    VK_PACKET
+                } else {
+                    found.unwrap_or(e.detail as usize)
+                };
                 gui::update_async_key_state(vk, false);
                 let alt = e.state.contains(x11rb::protocol::xproto::KeyButMask::MOD1);
                 let ctrl = e
@@ -3348,7 +3372,7 @@ impl X11Backend {
                     } else {
                         gui::WM_KEYUP
                     },
-                    wparam: vk,
+                    wparam: packet_wparam(vk, packet.then_some(released)),
                     lparam,
                 })
             }
@@ -4393,6 +4417,20 @@ fn hotkey_x_mods(mods: u32) -> u16 {
     x
 }
 
+/// VK_PACKET : un caractère Unicode passé comme une frappe (Learn,
+/// « Virtual-Key Codes » et KEYBDINPUT).
+const VK_PACKET: usize = 0xE7;
+
+/// `wParam` d'un message clavier. Pour VK_PACKET, Learn le décrit comme le
+/// mot bas d'une valeur de touche virtuelle de 32 bits : le mot haut porte
+/// le caractère, que TranslateMessage poste en WM_CHAR.
+fn packet_wparam(vk: usize, ch: Option<u16>) -> usize {
+    match ch {
+        Some(c) if vk == VK_PACKET => VK_PACKET | (c as usize) << 16,
+        _ => vk,
+    }
+}
+
 fn vk_is_extended(vk: usize) -> bool {
     matches!(vk, 0x21..=0x2E | 0x5B..=0x5D)
 }
@@ -4765,6 +4803,18 @@ mod tests {
         assert_eq!(keysym_to_vk(0xFFEC), Some(0x5C)); // Super droit
         assert_eq!(keysym_to_vk(0xFE03), Some(0x12)); // AltGr
         assert_eq!(keysym_to_vk(0x1008_FF12), None);
+    }
+
+    /// #928 : un caractère sans touche part en VK_PACKET, le caractère dans
+    /// le mot haut de wParam ; les autres touches gardent leur VK.
+    #[test]
+    fn vk_packet_porte_le_caractere_928() {
+        assert_eq!(packet_wparam(VK_PACKET, Some(0xE9)), 0x00E9_00E7);
+        assert_eq!(packet_wparam(VK_PACKET, Some(0x20AC)), 0x20AC_00E7);
+        assert_eq!(packet_wparam(VK_PACKET, None), VK_PACKET);
+        assert_eq!(packet_wparam(0x32, Some(0xE9)), 0x32);
+        assert_eq!(keysym_to_vk(0xE9), None, "é n'a pas de VK propre");
+        assert_eq!(keysym_to_char(0xE9), 0xE9);
     }
 
     #[test]

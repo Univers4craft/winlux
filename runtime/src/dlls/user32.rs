@@ -1105,6 +1105,16 @@ pub unsafe extern "win64" fn translate_message(msg: *const Msg) -> i32 {
             gui::Msg::new(m.hwnd, char_message, prefix as usize, m.lparam),
         );
     }
+    // VK_PACKET : le caractère est dans le mot haut de wParam (Learn,
+    // KEYBDINPUT : TranslateMessage poste le WM_CHAR du caractère). PuTTY
+    // reconstruit le message avant de le traduire, lParam modifié (#928).
+    if m.wparam & 0xFFFF == 0xE7 && m.wparam >> 16 != 0 {
+        let _ = gui::take_key_char(m.hwnd, m.wparam, m.lparam);
+        return gui::post_to_window(
+            m.hwnd,
+            gui::Msg::new(m.hwnd, char_message, (m.wparam >> 16) & 0xFFFF, m.lparam),
+        ) as i32;
+    }
     if let Some(ch) = gui::take_key_char(m.hwnd, m.wparam, m.lparam) {
         return gui::post_to_window(
             m.hwnd,
