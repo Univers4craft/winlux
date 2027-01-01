@@ -327,7 +327,15 @@ fn wait_events(h: usize, fd: i32) -> u32 {
     }
 }
 
-pub unsafe extern "win64" fn WaitCommEvent(h: usize, out: *mut u32, ov: *mut usize) -> i32 {
+/// `ov` est l'OVERLAPPED du programme, lu et écrit à sa disposition (x86 ou
+/// x64). En `*mut usize`, le pont x86 en faisait une case de 8 octets prêtée
+/// le temps de l'appel : l'événement lu y était nul, et le fil d'attente
+/// écrivait plus tard dans cette case libérée (#1755).
+pub unsafe extern "win64" fn WaitCommEvent(
+    h: usize,
+    out: *mut u32,
+    ov: *mut std::ffi::c_void,
+) -> i32 {
     let Some(fd) = crate::dlls::kernel32::fd_of_handle(h) else {
         crate::process::set_last_error(ERROR_INVALID_HANDLE);
         return 0;
@@ -345,9 +353,8 @@ pub unsafe extern "win64" fn WaitCommEvent(h: usize, out: *mut u32, ov: *mut usi
     }
     // Asynchrone : STATUS_PENDING, puis un fil remplit le masque, termine
     // l'OVERLAPPED et signale son événement.
-    *ov = 0x103;
-    *ov.add(1) = 0;
     let (out, ov) = (out as usize, ov as usize);
+    crate::dlls::kernel32::ov_set(ov, 0x103, 0);
     let spawned = std::thread::Builder::new()
         .name("winlux-commevent".into())
         .spawn(move || {
@@ -356,10 +363,8 @@ pub unsafe extern "win64" fn WaitCommEvent(h: usize, out: *mut u32, ov: *mut usi
                 if out != 0 {
                     *(out as *mut u32) = ev;
                 }
-                let ov = ov as *mut usize;
-                *ov.add(1) = 0;
-                *ov = 0;
-                let event = *ov.add(3);
+                crate::dlls::kernel32::ov_set(ov, 0, 0);
+                let event = crate::dlls::kernel32::ov_event(ov);
                 if event != 0 {
                     crate::dlls::kernel32::set_event(event & !1);
                 }
