@@ -1336,6 +1336,118 @@ pub fn close_handle(handle: usize) -> bool {
         .is_some_and(|m| m.remove(&handle).is_some())
 }
 
+/// Écriture d'un programme Windows non élevé dans la partie machine du
+/// registre (#431) : refusée avec ERROR_ACCESS_DENIED, comme le fait l'ACL de
+/// HKLM pour un jeton standard. Une clé de HKCR va dans HKLM\Software\Classes
+/// sauf si elle, ou une de ses parentes, existe déjà dans HKCU. Les écritures
+/// internes de Winlux (installation, Paramètres, regedit) ne passent pas par
+/// ici.
+pub fn program_write_denied(path: &str) -> bool {
+    if !crate::uac::machine_registry_denied() {
+        return false;
+    }
+    machine_target(path) && !users_may_write(path)
+}
+
+// ── Clés machine ouvertes en écriture aux comptes (#1685) ──────────
+
+/// Fichier des clés machine qu'un programme élevé a ouvertes en écriture à
+/// tous les comptes (ACE d'accès de Users, Everyone, Authenticated Users ou
+/// Interactive, ou DACL nulle), une clé par ligne. L'installateur de Steam
+/// le fait pour HKLM\Software\Valve\Steam, que le client écrit ensuite
+/// sans être élevé. La clé et ses sous-clés héritent du droit.
+fn grants_path() -> PathBuf {
+    let mut p = store_path();
+    p.set_extension("grants");
+    p
+}
+
+/// Forme comparée : minuscules, HKCR ramené à HKLM\Software\Classes, et
+/// la vue 32 bits (Wow6432Node) confondue avec la vue 64 bits : le droit
+/// porte sur la clé que le programme nomme, quelle que soit sa vue.
+fn grant_key(path: &str) -> Option<String> {
+    let lower = path.to_lowercase();
+    let lower = if lower == HKCR || lower.starts_with("hkcr\\") {
+        format!("hklm\\software\\classes{}", &lower[HKCR.len()..])
+    } else {
+        lower
+    };
+    if lower != "hklm" && !lower.starts_with("hklm\\") {
+        return None;
+    }
+    let wow = "hklm\\software\\wow6432node";
+    Some(if lower == wow || lower.starts_with(&format!("{wow}\\")) {
+        format!("hklm\\software{}", &lower[wow.len()..])
+    } else {
+        lower
+    })
+}
+
+fn load_grants() -> Vec<String> {
+    std::fs::read_to_string(grants_path())
+        .map(|s| {
+            s.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Vrai si la clé, ou une de ses parentes, a été ouverte en écriture aux
+/// comptes.
+pub fn users_may_write(path: &str) -> bool {
+    let Some(k) = grant_key(path) else {
+        return false;
+    };
+    load_grants()
+        .iter()
+        .any(|g| k == *g || (k.starts_with(g.as_str()) && k[g.len()..].starts_with('\\')))
+}
+
+/// Note qu'une clé machine est ouverte en écriture aux comptes.
+pub fn grant_users_write(path: &str) -> std::io::Result<()> {
+    let Some(k) = grant_key(path) else {
+        return Ok(());
+    };
+    if load_grants().contains(&k) {
+        return Ok(());
+    }
+    let p = grants_path();
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&p)?;
+    writeln!(f, "{k}")
+}
+
+fn machine_target(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    if lower == HKCR || lower.starts_with("hkcr\\") {
+        let rest = &path[HKCR.len()..];
+        let in_user = read(|d| {
+            let mut sub = rest;
+            loop {
+                if sub.is_empty() {
+                    return Ok(false);
+                }
+                if d.raw_key(&format!("{USER_CLASSES}{sub}")).is_some() {
+                    return Ok(true);
+                }
+                sub = sub.rfind('\\').map_or("", |i| &sub[..i]);
+            }
+        })
+        .unwrap_or(false);
+        return !in_user;
+    }
+    lower == "hklm" || lower.starts_with("hklm\\")
+}
+
 /// Ouvre une clé existante.
 pub fn open(path: &str) -> Result<usize, i32> {
     read(|d| {

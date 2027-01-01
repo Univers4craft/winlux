@@ -1268,7 +1268,7 @@ fn registry_status(error: i32) -> i32 {
 
 pub unsafe extern "win64" fn nt_create_key(
     out: *mut usize,
-    _access: u32,
+    access: u32,
     attrs: *const u8,
     _title: u32,
     class: *const u8,
@@ -1289,6 +1289,7 @@ pub unsafe extern "win64" fn nt_create_key(
     registry_status(crate::dlls::advapi32::create_native_key(
         root,
         &text,
+        access,
         out,
         disposition,
     ))

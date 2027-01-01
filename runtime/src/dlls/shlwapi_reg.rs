@@ -159,6 +159,9 @@ unsafe fn input(data: *const u8, size: u32, kind: u32, ansi: bool) -> Vec<u8> {
 }
 
 fn store(path: &str, name: &str, kind: u32, bytes: Vec<u8>) -> i32 {
+    if reg::program_write_denied(path) {
+        return ERROR_ACCESS_DENIED;
+    }
     status(reg::write(|d| {
         d.ensure(path);
         d.set(path, name, kind, bytes);
@@ -167,6 +170,9 @@ fn store(path: &str, name: &str, kind: u32, bytes: Vec<u8>) -> i32 {
 }
 
 fn remove_value(path: &str, name: &str) -> i32 {
+    if reg::program_write_denied(path) {
+        return ERROR_ACCESS_DENIED;
+    }
     status(reg::write(|d| {
         if d.exists(path) && d.delete_value(path, name) {
             Ok(())
@@ -301,7 +307,7 @@ fn delete_key(root: usize, sub: &str, only_empty: bool) -> i32 {
         Err(e) => return e,
     };
     // Une ruche entière (HKCU, HKLM, HKCR…) ne se supprime pas.
-    if !path.contains('\\') {
+    if !path.contains('\\') || reg::program_write_denied(&path) {
         return ERROR_ACCESS_DENIED;
     }
     status(reg::write(|d| {
@@ -751,6 +757,12 @@ fn us_set(sub: &str, name: &str, kind: u32, bytes: Vec<u8>, flags: u32) -> i32 {
             continue;
         }
         let path = reg::join(root, sub);
+        if reg::program_write_denied(&path) {
+            if result != ERROR_SUCCESS {
+                result = ERROR_ACCESS_DENIED;
+            }
+            continue;
+        }
         let r = status(reg::write(|d| {
             if flags & force == 0 && d.get(&path, name).is_some() {
                 return Ok(());
@@ -850,6 +862,11 @@ unsafe fn us_open(
     };
     if let Some(flags) = create {
         let flags = if flags == 0 { SHREGSET_HKCU } else { flags };
+        if flags & (SHREGSET_HKLM | SHREGSET_FORCE_HKLM) != 0
+            && reg::program_write_denied(&reg::join("hklm", &sub))
+        {
+            return ERROR_ACCESS_DENIED;
+        }
         let r = status(reg::write(|d| {
             if flags & (SHREGSET_HKCU | SHREGSET_FORCE_HKCU) != 0 {
                 d.ensure(&reg::join("hkcu", &sub));

@@ -175,11 +175,85 @@ pub fn request(level: Level, forced: bool, exe: &Path) -> Result<(), i32> {
     }
 }
 
+/// Registre machine vu par le programme lancé (#431) : rien tant qu'aucun
+/// .exe n'est lancé (outils et installateurs internes de Winlux), sinon
+/// protégé, ou virtualisé pour un programme 32 bits sans
+/// `requestedExecutionLevel`, dont Windows redirige les écritures vers le
+/// VirtualStore de l'utilisateur au lieu de les refuser.
+static MACHINE_REGISTRY: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(MACHINE_FREE);
+const MACHINE_FREE: u8 = 0;
+const MACHINE_GUARDED: u8 = 1;
+const MACHINE_VIRTUALIZED: u8 = 2;
+
+/// Le programme a-t-il un manifeste qui déclare son niveau d'exécution ?
+/// Seule la présence compte : `asInvoker` coupe aussi la virtualisation.
+pub fn declares_level(manifest: &str) -> bool {
+    manifest
+        .to_ascii_lowercase()
+        .contains("requestedexecutionlevel")
+}
+
+/// Règle d'un programme lancé : virtualisé s'il est 32 bits et ne déclare
+/// pas son niveau, protégé sinon.
+fn machine_rule(x86: bool, manifest: Option<&str>) -> u8 {
+    if x86 && !manifest.is_some_and(declares_level) {
+        MACHINE_VIRTUALIZED
+    } else {
+        MACHINE_GUARDED
+    }
+}
+
+/// Vrai quand une écriture du programme dans HKLM doit être refusée
+/// (ERROR_ACCESS_DENIED) : programme lancé, protégé et non élevé.
+pub fn machine_registry_denied() -> bool {
+    #[cfg(test)]
+    {
+        let (rule, elevated) = TEST_RULE.with(|r| r.get());
+        rule == MACHINE_GUARDED && !elevated
+    }
+    #[cfg(not(test))]
+    {
+        MACHINE_REGISTRY.load(std::sync::atomic::Ordering::Relaxed) == MACHINE_GUARDED
+            && !crate::dlls::security::elevated()
+    }
+}
+
+// En test, la règle est propre au fil : les autres tests, en parallèle,
+// gardent le registre libre.
+#[cfg(test)]
+thread_local! {
+    static TEST_RULE: std::cell::Cell<(u8, bool)> = const { std::cell::Cell::new((MACHINE_FREE, false)) };
+}
+
+/// Pose la règle du fil de test : programme lancé (`x86`, manifeste) ou
+/// aucun (`launched` faux), élevé ou non.
+#[cfg(test)]
+pub(crate) fn set_machine_registry_for_test(
+    launched: bool,
+    x86: bool,
+    manifest: Option<&str>,
+    elevated: bool,
+) {
+    let rule = if launched {
+        machine_rule(x86, manifest)
+    } else {
+        MACHINE_FREE
+    };
+    TEST_RULE.with(|r| r.set((rule, elevated)));
+}
+
 /// Au lancement d'un .exe : lit le manifeste, demande l'élévation si besoin.
 /// Ne revient pas si l'utilisateur refuse.
 pub fn check_launch(base: usize, exe: &Path) {
-    let level = crate::dlls::resource::manifest(base)
-        .map(|m| level_of(&m))
+    let manifest = crate::dlls::resource::manifest(base);
+    MACHINE_REGISTRY.store(
+        machine_rule(crate::wow32::active(), manifest.as_deref()),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let level = manifest
+        .as_deref()
+        .map(level_of)
         .unwrap_or(Level::AsInvoker);
     // `runas` (ShellExecuteEx) : le parent pose WINLUX_ELEVATE=1.
     let forced = std::env::var("WINLUX_ELEVATE").is_ok_and(|v| v == "1");
