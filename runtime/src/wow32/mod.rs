@@ -684,6 +684,11 @@ fn reserve_high(limit: usize) {
 /// Limite choisie par `early_init`, 0 si le programme n'est pas x86.
 static EARLY_LIMIT: AtomicUsize = AtomicUsize::new(0);
 
+/// Ce processus est déjà la relance de `reexec_if_needed` : une seconde
+/// relance referait la même chose, sans fin (programme x86 lancé par un
+/// chemin Windows, DLL x86 de regsvr32 : #1750).
+static REEXECUTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Variable d'environnement posée par `reexec` : le constructeur du
 /// nouveau processus fait alors la réservation avant le premier malloc.
 const REEXEC_VAR: &str = "WINLUX_WOW32_EXEC";
@@ -717,20 +722,35 @@ extern "C" fn early_init(
     }
     // Pas d'héritage par les processus enfants : chacun refait le test.
     unsafe { libc::unsetenv(var.as_ptr() as *const libc::c_char) };
-    let mut path = unsafe { *argv.add(1) };
-    // Action personnalisée DLL d'un paquet MSI (#833) : la DLL suit.
-    if !path.is_null()
-        && argc >= 3
-        && unsafe { std::ffi::CStr::from_ptr(path) }.to_bytes() == b"--msi-dll-action"
-    {
-        path = unsafe { *argv.add(2) };
-    }
+    REEXECUTED.store(true, Ordering::Relaxed);
+    // Rien n'est alloué ici : le tas ne doit pas s'ouvrir avant la
+    // réservation.
+    let count = (1..argc as usize)
+        .take_while(|&i| !unsafe { *argv.add(i) }.is_null())
+        .count();
+    let arg = |i: usize| unsafe { std::ffi::CStr::from_ptr(*argv.add(i + 1)) }.to_bytes();
+    // Le chemin Linux de l'image, posé par `reexec_if_needed` : l'argument
+    // peut être un chemin Windows (`Z:\…`, `C:\…`) que rien ne sait
+    // traduire ici.
+    let image = b"WINLUX_WOW32_IMAGE\0";
+    let given = unsafe { libc::getenv(image.as_ptr() as *const libc::c_char) };
+    let path = if given.is_null() {
+        let Some(index) = image_arg(count, arg) else {
+            return;
+        };
+        unsafe { *argv.add(index + 1) }
+    } else {
+        given
+    };
     if path.is_null() || unsafe { *path } == b'-' as libc::c_char {
         return;
     }
     let mut head = [0u8; 4096];
     let n = unsafe {
         let fd = libc::open(path, libc::O_RDONLY | libc::O_CLOEXEC);
+        // Pas d'héritage non plus (la chaîne reste lisible : unsetenv ne
+        // fait que la retirer de l'environnement).
+        libc::unsetenv(image.as_ptr() as *const libc::c_char);
         if fd < 0 {
             return;
         }
@@ -747,8 +767,9 @@ extern "C" fn early_init(
 
 /// Relance le runtime pour que `early_init` réserve la mémoire haute avant
 /// le premier malloc. Ne revient qu'en cas d'échec d'exec.
-pub fn reexec_if_needed() {
+pub fn reexec_if_needed(image: &std::path::Path) {
     if EARLY_LIMIT.load(Ordering::Relaxed) != 0
+        || REEXECUTED.load(Ordering::Relaxed)
         || std::env::var_os("WINLUX_WOW32_NO_REEXEC").is_some()
     {
         return;
@@ -761,11 +782,43 @@ pub fn reexec_if_needed() {
     let mut cmd = std::process::Command::new("/proc/self/exe");
     cmd.arg0(std::env::args_os().next().unwrap_or_default())
         .args(args)
-        .env(REEXEC_VAR, "1");
+        .env(REEXEC_VAR, "1")
+        .env("WINLUX_WOW32_IMAGE", image);
     // Code de sortie et marque de plantage attendus par winlux-open (#1045).
     crate::dlls::kernel32::keep_exit_files_across_exec(&mut cmd);
     let error = cmd.exec();
     crate::trace!("wow32 : relance impossible ({error}), réservation tardive");
+}
+
+/// Argument (indice dans `args`, sans argv[0]) qui désigne l'image à
+/// lancer : le programme, la DLL d'une action MSI (#833) après
+/// `--msi-dll-action`, ou la DLL de regsvr32 (`--regsvr32` ou
+/// `regsvr32.exe`), premier argument qui n'est pas une option (#1750).
+/// Comme regsvr32::parse, un chemin Linux commençant par `/` n'est pas une
+/// option. None : rien à lire.
+fn image_arg<'a>(count: usize, arg: impl Fn(usize) -> &'a [u8]) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let first = arg(0);
+    if first == b"--msi-dll-action" {
+        return (count >= 2).then_some(1);
+    }
+    let name = first
+        .rsplit(|&c| c == b'/' || c == b'\\')
+        .next()
+        .unwrap_or(first);
+    if first == b"--regsvr32"
+        || name.eq_ignore_ascii_case(b"regsvr32.exe")
+        || name.eq_ignore_ascii_case(b"regsvr32")
+    {
+        return (1..count).find(|&i| {
+            let a = arg(i);
+            let linux_path = a.first() == Some(&b'/') && a[1..].contains(&b'/');
+            linux_path || !matches!(a.first(), Some(b'/') | Some(b'-'))
+        });
+    }
+    (first.first() != Some(&b'-')).then_some(0)
 }
 
 /// En-tête d'un programme x86 natif (PE32, machine 0x14c, sans en-tête
@@ -3398,6 +3451,27 @@ pub fn x86_vtable(name: &str, methods: &[(usize, u8)]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1750 : l'image que le constructeur lit avant de réserver la
+    /// mémoire haute, y compris la DLL de regsvr32.
+    #[test]
+    fn image_lue_par_le_constructeur_1750() {
+        let pick = |v: &[&'static [u8]]| image_arg(v.len(), |i| v[i]);
+        assert_eq!(pick(&[b"prog.exe", b"/x"]), Some(0));
+        assert_eq!(pick(&[b"--msi-dll-action", b"a.dll", b"Entree"]), Some(1));
+        assert_eq!(pick(&[b"--regsvr32", b"/s", b"/home/u/m32.dll"]), Some(2));
+        assert_eq!(
+            pick(&[b"regsvr32.exe", b"/s", b"/u", b"C:\\m32.dll"]),
+            Some(3)
+        );
+        assert_eq!(
+            pick(&[b"C:\\Windows\\SysWOW64\\REGSVR32.EXE", b"-s", b"m.dll"]),
+            Some(2)
+        );
+        assert_eq!(pick(&[b"--regsvr32", b"/s"]), None);
+        assert_eq!(pick(&[b"--version"]), None);
+        assert_eq!(pick(&[]), None);
+    }
 
     /// Index des signatures sans allocation (Gain #3073) : mêmes réponses
     /// que l'ancien index à clés `format!("{module}::{name}")`, pour le

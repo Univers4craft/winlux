@@ -344,7 +344,7 @@ fn main() {
     // qu'elle construit était jetée (#2947).
     let x86 = pe::PeImage::parse(&source).is_ok_and(|pe| pe.x86);
     if x86 {
-        wow32::reexec_if_needed();
+        wow32::reexec_if_needed(&exe);
     }
     // Variables d'environnement Windows écrites par les installateurs.
     msi::extra::apply_registry_environment();
@@ -507,7 +507,7 @@ fn msi_dll_action(args: &[String]) -> ! {
     let source = std::fs::read(&path).unwrap_or_default();
     let x86 = pe::PeImage::parse(&source).is_ok_and(|pe| pe.x86);
     if x86 {
-        wow32::reexec_if_needed();
+        wow32::reexec_if_needed(&path);
     }
     paths::install_windows_env();
     wow32::apply_env(x86);
