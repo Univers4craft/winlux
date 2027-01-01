@@ -520,12 +520,14 @@ extern "win64" fn winerror_map(code: i32) -> i32 {
     winerror_errno(code)
 }
 
-extern "win64" fn ret_false() -> i32 {
-    0
+/// `std::uncaught_exception()` (#1747) : une exception C++ se déroule.
+extern "win64" fn uncaught_exception() -> i32 {
+    (crate::dlls::cxx_eh::in_flight() > 0) as i32
 }
 
+/// `std::uncaught_exceptions()` (#1747) : leur nombre.
 extern "win64" fn uncaught_exceptions() -> i32 {
-    0
+    crate::dlls::cxx_eh::in_flight()
 }
 
 /// `Concurrency::task_continuation_context::task_continuation_context()`
@@ -596,7 +598,7 @@ pub fn exports() -> Exports {
         "?_Random_device@std@@YAIXZ" => fn random_device,
         "?_Syserror_map@std@@YAPEBDH@Z" => fn syserror_map,
         "?_Winerror_map@std@@YAHH@Z" => fn winerror_map,
-        "?uncaught_exception@std@@YA_NXZ" => fn ret_false,
+        "?uncaught_exception@std@@YA_NXZ" => fn uncaught_exception,
         "?uncaught_exceptions@std@@YAHXZ" => fn uncaught_exceptions,
         "??0task_continuation_context@Concurrency@@AEAA@XZ" => fn task_continuation_context_ctor,
     }
