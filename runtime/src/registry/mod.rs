@@ -1368,7 +1368,14 @@ fn grants_path() -> PathBuf {
 /// Forme comparée : minuscules, HKCR ramené à HKLM\Software\Classes, et
 /// la vue 32 bits (Wow6432Node) confondue avec la vue 64 bits : le droit
 /// porte sur la clé que le programme nomme, quelle que soit sa vue.
+/// Un chemin qui porte un caractère de contrôle, ou dont un segment a des
+/// blancs aux bords, n'a pas de forme comparée : le fichier des droits
+/// tient une clé par ligne, et ses lignes sont lues après trim. Un saut de
+/// ligne dans un nom aurait donné un droit à une autre clé (#1718).
 fn grant_key(path: &str) -> Option<String> {
+    if path.chars().any(char::is_control) || path.split('\\').any(|s| s.trim() != s) {
+        return None;
+    }
     let lower = path.to_lowercase();
     let lower = if lower == HKCR || lower.starts_with("hkcr\\") {
         format!("hklm\\software\\classes{}", &lower[HKCR.len()..])
