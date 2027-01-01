@@ -178,7 +178,8 @@ unsafe extern "win64" fn FindPackagesByPackageFamily(
     family: *const u16,
     _filters: u32,
     count: *mut u32,
-    full_names: *mut *mut u16,
+    // Tableau de PWSTR (#1755) : voir write_watch::get_write_watch.
+    full_names: *mut std::ffi::c_void,
     buffer_len: *mut u32,
     buffer: *mut u16,
     properties: *mut u32,
@@ -206,7 +207,8 @@ unsafe extern "win64" fn FindPackagesByPackageFamily(
     let mut at = buffer;
     for (i, n) in names.iter().enumerate() {
         std::ptr::copy_nonoverlapping(n.as_ptr(), at, n.len());
-        *full_names.add(i) = at;
+        let slot = full_names as usize + i * crate::dlls::legacy_com::ptr_size();
+        crate::dlls::legacy_com::put_ptr(slot, at as usize);
         if !properties.is_null() {
             *properties.add(i) = 0;
         }
@@ -1570,7 +1572,7 @@ mod tests {
                 fam.as_ptr(),
                 0x10,
                 &mut count,
-                names.as_mut_ptr(),
+                names.as_mut_ptr().cast(),
                 &mut chars,
                 buf.as_mut_ptr(),
                 props.as_mut_ptr(),
