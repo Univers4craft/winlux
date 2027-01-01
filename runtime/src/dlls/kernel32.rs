@@ -18339,6 +18339,29 @@ mod tests_cache_pilotes_1683 {
         assert!(std::env::var_os(name).is_none());
         assert!(env_value(name).is_none());
     }
+    /// Les variables de chemin que steamclient64.dll pose pour ses jeux
+    /// (relevé du banc, #1683) sont toutes traduites pour les pilotes.
+    /// MESA_DISK_CACHE_SINGLE_FILE, posée aussi, est un booléen.
+    #[test]
+    fn variables_de_steamclient_traduites_1683() {
+        for name in [
+            "MESA_SHADER_CACHE_DIR",
+            "__GL_SHADER_DISK_CACHE_PATH",
+            "DXVK_STATE_CACHE_PATH",
+            "STEAM_FOSSILIZE_DUMP_PATH",
+        ] {
+            assert!(crate::paths::DRIVER_CACHE_VARS.contains(&name), "{name}");
+        }
+        let name = "STEAM_FOSSILIZE_DUMP_PATH";
+        let win = "C:\\Program Files (x86)\\Steam\\steamapps\\shadercache\\827920\\fozpipelinesv6";
+        set_env_value(name, Some(win)).unwrap();
+        assert_eq!(
+            std::path::PathBuf::from(std::env::var(name).unwrap()),
+            crate::paths::to_linux(win)
+        );
+        assert_eq!(env_value(name).as_deref(), Some(win));
+        set_env_value(name, None).unwrap();
+    }
 }
 
 #[cfg(test)]

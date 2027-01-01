@@ -1309,6 +1309,9 @@ pub const DRIVER_CACHE_VARS: &[&str] = &[
     "MESA_GLSL_CACHE_DIR",
     "DXVK_STATE_CACHE_PATH",
     "VKD3D_SHADER_CACHE_PATH",
+    // Posée aussi par steamclient64.dll (banc, #1683) ; lue par la couche
+    // Vulkan Fossilize de Steam quand l'hôte l'a installée.
+    "STEAM_FOSSILIZE_DUMP_PATH",
 ];
 
 /// Valeur Windows d'une variable de cache traduite pour les pilotes, gardée
