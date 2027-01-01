@@ -3136,6 +3136,12 @@ extern "C" {
 /// Passerelles 64 → 32 déjà créées : fonction x86 → passerelle, et l'inverse.
 static CALLBACKS: Mutex<Option<(HashMap<u32, usize>, HashMap<usize, u32>)>> = Mutex::new(None);
 
+/// Procédure de dialogue x86 appelable en win64, avec la passerelle des
+/// procédures de fenêtre (messages convertis).
+pub fn dlgproc64(proc32: u32) -> usize {
+    user::wndproc64(proc32)
+}
+
 /// Adresse appelable en win64 pour la fonction x86 `target` (une
 /// passerelle par fonction). Une passerelle déjà donnée reste telle quelle.
 pub fn callback64(target: u32) -> usize {

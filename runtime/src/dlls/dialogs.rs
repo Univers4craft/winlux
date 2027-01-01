@@ -1762,5 +1762,7 @@ pub fn user32_overrides() -> Exports {
     }
 }
 
+pub(crate) mod propsheet;
+
 #[cfg(test)]
 pub(crate) mod tests;

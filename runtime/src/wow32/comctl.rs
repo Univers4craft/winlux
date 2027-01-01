@@ -743,6 +743,7 @@ fn notify_layout(code: i32) -> (&'static Layout, bool) {
     static NMUPDOWN: OnceLock<Layout> = OnceLock::new();
     static NMCBEENDEDITW: OnceLock<Layout> = OnceLock::new();
     static NMCBEENDEDITA: OnceLock<Layout> = OnceLock::new();
+    static PSHNOTIFY: OnceLock<Layout> = OnceLock::new();
     let nm = &[(NMHDR, 0u16, 0u16)];
     match code {
         // LVN_ITEMCHANGING … BEGINRDRAG : NMLISTVIEW.
@@ -851,6 +852,15 @@ fn notify_layout(code: i32) -> (&'static Layout, bool) {
             let tail: &[F] = &[D(12, 24), D(16, 28), N(20, 32, 260), D(280, 292)];
             (
                 build(&NMCBEENDEDITA, 284, 296, &[(NMHDR, 0, 0), (tail, 0, 0)]),
+                false,
+            )
+        }
+        // PSN_FIRST … PSN_LAST (feuilles de propriétés, #1684) : PSHNOTIFY,
+        // NMHDR suivi de lParam. Le résultat passe par DWLP_MSGRESULT.
+        -299..=-200 => {
+            let tail: &[F] = &[P(12, 24)];
+            (
+                build(&PSHNOTIFY, 16, 32, &[(NMHDR, 0, 0), (tail, 0, 0)]),
                 false,
             )
         }
@@ -1104,11 +1114,29 @@ mod tests {
             assert!(e64 <= l.size64, "x64 {e64} > {}", l.size64);
         }
         for code in [
-            -101, -150, -155, -402, -452, -403, -710, -713, -722, -805, -806, -2,
+            -101, -150, -155, -202, -402, -452, -403, -710, -713, -722, -805, -806, -2,
         ] {
             let (l, _) = notify_layout(code);
             let (e32, e64) = ends(l);
             assert!(e32 <= l.size32 && e64 <= l.size64, "code {code}");
+        }
+    }
+
+    /// #1684 : une notification PSN_* de la feuille atteint une page x86
+    /// en PSHNOTIFY 32 bits (NMHDR de 12 octets, lParam à l'octet 12).
+    #[test]
+    fn pshnotify_converti_pour_une_page_x86_1684() {
+        let mut n64 = [0u8; 32];
+        n64[0..8].copy_from_slice(&0x4_0012u64.to_le_bytes());
+        n64[16..20].copy_from_slice(&(-202i32).to_le_bytes());
+        n64[24..32].copy_from_slice(&1u64.to_le_bytes());
+        let c = convert_to_x86(0, 0x004E, 0, n64.as_ptr() as isize).expect("WM_NOTIFY converti");
+        let x86 = unsafe { std::slice::from_raw_parts(c.lparam as usize as *const u8, 16) };
+        assert_eq!(&x86[0..4], &0x4_0012u32.to_le_bytes(), "hwndFrom");
+        assert_eq!(&x86[8..12], &(-202i32).to_le_bytes(), "code PSN_APPLY");
+        assert_eq!(&x86[12..16], &1u32.to_le_bytes(), "lParam (bouton OK)");
+        if let Some(done) = c.done {
+            done(0);
         }
     }
 

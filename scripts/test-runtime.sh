@@ -11,6 +11,7 @@ test -x "$runtime" || { echo "runtime absent : $runtime" >&2; exit 1; }
 # audioplayer calc imageviewer mediaplayer pdfviewer postit screenshot sysinfo taskmgr
 # infobulle_suivie : sous xvfb-run, par test-infobulle-suivie.sh, qui en prend une capture (#938).
 # cadre_tardif : sous xvfb-run, openbox lancé pendant sa pause, par test-cadre-gestionnaire-tardif.sh (Forgejo #1724).
+# feuille_proprietes : sous xvfb-run avec openbox, cliquée par test-feuille-proprietes.sh (Forgejo #1684).
 # loadlib_search : lancé depuis un Bureau factice par test-loadlibrary-personal-cwd.sh (#1019).
 # souris_apparition : sous xvfb-run, sans gestionnaire de fenêtres, par test-souris-apparition.sh.
 # clavier_putty : sous xvfb-run, sans gestionnaire de fenêtres, par test-clavier-putty.sh (#928).
