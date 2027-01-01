@@ -2214,6 +2214,95 @@ mod tests {
         let _ = std::fs::remove_file(path.with_extension("grants"));
     }
 
+    /// #1715 : un Steam installé avant la garde des écritures machine n'a pas
+    /// de droit enregistré pour sa clé. La migration faite une fois par
+    /// registre rend inscriptibles les clés d'éditeur déjà présentes, pas
+    /// HKCR, Policies ni les clés créées après elle.
+    #[test]
+    fn cles_d_editeur_anterieures_a_la_garde_restent_inscriptibles_1715() {
+        let _serial = REGISTRY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let path =
+            std::env::temp_dir().join(format!("winlux-registry-1715-{}.tsv", std::process::id()));
+        let _ = std::fs::remove_file(path.with_extension("grants"));
+        let previous = std::env::var_os("WINLUX_REGISTRY_PATH");
+        std::env::set_var("WINLUX_REGISTRY_PATH", &path);
+        let w = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        const HKLM: usize = 0x8000_0002;
+        const KEY_ALL: u32 = 0xF_003F;
+        let create = |sub: &str| {
+            let (mut h, mut disp) = (0usize, 0u32);
+            let r = unsafe {
+                reg_create_key_ex_w(
+                    HKLM,
+                    w(sub).as_ptr(),
+                    0,
+                    std::ptr::null(),
+                    0,
+                    KEY_ALL,
+                    0,
+                    &mut h,
+                    &mut disp,
+                )
+            };
+            (r, h)
+        };
+        let set = |h: usize| unsafe {
+            reg_set_value_ex_w(h, w("V").as_ptr(), 0, 4, 1u32.to_le_bytes().as_ptr(), 4)
+        };
+        let manifest = r#"<requestedExecutionLevel level="asInvoker" uiAccess="false"/>"#;
+        let standard =
+            || crate::uac::set_machine_registry_for_test(true, true, Some(manifest), false);
+        let migrate =
+            || crate::registry::read(|d| Ok(crate::registry::migrate_grants(d).is_ok())).unwrap();
+
+        // Registre d'avant la garde : clés écrites sans contrôle.
+        crate::uac::set_machine_registry_for_test(false, false, None, false);
+        let (_, steam) = create("Software\\Wow6432Node\\Valve1715\\Steam");
+        let (_, classes) = create("Software\\Classes\\Vim1715.Application");
+        let (_, policies) = create("Software\\Policies\\Editeur1715");
+        standard();
+        assert_eq!(set(steam), ERROR_ACCESS_DENIED, "symptôme de #1715");
+
+        assert!(migrate());
+        standard();
+        assert_eq!(set(steam), 0, "clé d'éditeur déjà présente");
+        let (r, apps) = create("Software\\Valve1715\\Steam\\Apps");
+        assert_eq!(r, 0, "sous-clé, dans l'autre vue");
+        assert_eq!(
+            set(classes),
+            ERROR_ACCESS_DENIED,
+            "HKCR reste refusé (#431)"
+        );
+        assert_eq!(set(policies), ERROR_ACCESS_DENIED, "Policies reste refusé");
+
+        // Une clé créée après la migration suit la garde, même si la
+        // migration est redemandée.
+        crate::uac::set_machine_registry_for_test(false, false, None, false);
+        let (_, late) = create("Software\\Nouveau1715");
+        assert!(migrate());
+        standard();
+        assert_eq!(
+            set(late),
+            ERROR_ACCESS_DENIED,
+            "clé venue après la migration"
+        );
+
+        crate::uac::set_machine_registry_for_test(false, false, None, false);
+        unsafe {
+            for h in [steam, classes, policies, apps, late] {
+                reg_close_key(h);
+            }
+        }
+        match previous {
+            Some(p) => std::env::set_var("WINLUX_REGISTRY_PATH", p),
+            None => std::env::remove_var("WINLUX_REGISTRY_PATH"),
+        }
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("grants"));
+    }
+
     /// #1300 : réarmer RegNotifyChangeKeyValue ne crée plus un thread par
     /// appel ; l'événement est signalé au changement suivant du registre.
     #[test]
