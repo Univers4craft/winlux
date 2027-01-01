@@ -10151,6 +10151,9 @@ pub(crate) fn env_value(name: &str) -> Option<String> {
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.clone());
     }
+    if let Some(windows) = crate::paths::driver_cache_windows_value(name) {
+        return Some(windows);
+    }
     std::env::var_os(name)
         .or_else(|| {
             std::env::vars_os()
@@ -10171,10 +10174,14 @@ fn set_env_value(name: &str, value: Option<&str>) -> Result<(), u32> {
     if name.is_empty() || name.contains('=') || name.contains('\0') {
         return Err(87);
     }
-    if let Some(v) = value {
-        std::env::set_var(name, v);
-    } else {
-        std::env::remove_var(name);
+    match value {
+        // Cache des pilotes graphiques : chemin Windows traduit (#1683).
+        Some(v) if crate::paths::set_driver_cache_var(name, v) => {}
+        Some(v) => std::env::set_var(name, v),
+        None => {
+            crate::paths::set_driver_cache_var(name, "");
+            std::env::remove_var(name)
+        }
     }
     Ok(())
 }
@@ -18285,6 +18292,42 @@ mod tests_procmap_query_1165 {
             libc::munmap(p as *mut c_void, 4096);
             libc::munmap((p + 2 * 4096) as *mut c_void, 4096);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_cache_pilotes_1683 {
+    use super::*;
+
+    #[test]
+    fn variable_de_cache_des_pilotes_traduite_pour_linux_1683() {
+        let name = "DXVK_STATE_CACHE_PATH";
+        let win = "C:\\Program Files (x86)\\Steam\\steamapps\\shadercache\\827920";
+        set_env_value(name, Some(win)).unwrap();
+        // Les pilotes Linux lisent un chemin Linux, jamais la forme Windows.
+        let linux = std::env::var(name).unwrap();
+        assert!(
+            linux.starts_with('/'),
+            "valeur vue par les pilotes : {linux}"
+        );
+        assert!(
+            !linux.contains('\\'),
+            "valeur vue par les pilotes : {linux}"
+        );
+        assert!(linux.ends_with("steamapps/shadercache/827920"), "{linux}");
+        assert_eq!(
+            std::path::PathBuf::from(&linux),
+            crate::paths::to_linux(win)
+        );
+        // Le programme relit ce qu'il a écrit.
+        assert_eq!(env_value(name).as_deref(), Some(win));
+        // Une valeur qui n'est pas un chemin Windows passe telle quelle.
+        set_env_value(name, Some("/var/cache/dxvk")).unwrap();
+        assert_eq!(std::env::var(name).unwrap(), "/var/cache/dxvk");
+        assert_eq!(env_value(name).as_deref(), Some("/var/cache/dxvk"));
+        set_env_value(name, None).unwrap();
+        assert!(std::env::var_os(name).is_none());
+        assert!(env_value(name).is_none());
     }
 }
 
