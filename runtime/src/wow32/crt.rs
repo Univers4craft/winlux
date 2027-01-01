@@ -1805,7 +1805,11 @@ pub(super) fn override_for(n: &str, func: &str) -> Option<Override> {
             Override::Data(type_info_code(false))
         }
         // std::exception et std::bad_cast de msvcrt x86 (thiscall).
-        f if f.contains("exception@@") || f.contains("bad_cast@@") => {
+        f if f.contains("exception@@")
+            || f.contains("bad_cast@@")
+            || f.contains("exception@std@@")
+            || f.contains("bad_cast@std@@") =>
+        {
             Override::Data(exc_code(func)?)
         }
         // FuncInfo dans eax : petit code d'entrée propre (voir `cxx`).
@@ -2282,7 +2286,97 @@ fn type_info_code(equal: bool) -> usize {
     }
 }
 
+// Les mêmes classes dans l'espace std, comme les exportent msvcr80 à
+// msvcr120 en x86 (msvcp110 de Worms W.M.D, steam_api.dll, #1736). Même
+// disposition { vftable, what, doFree }.
+const EXC_STD_NAMES: [&str; 10] = [
+    "??0exception@std@@QAE@XZ",
+    "??0exception@std@@QAE@ABQBD@Z",
+    "??0exception@std@@QAE@ABQBDH@Z",
+    "??0exception@std@@QAE@ABV01@@Z",
+    "??1exception@std@@UAE@XZ",
+    "?what@exception@std@@UBEPBDXZ",
+    "??4exception@std@@QAEAAV01@ABV01@@Z",
+    "??0bad_cast@std@@QAE@ABV01@@Z",
+    "??0bad_cast@std@@QAE@PBD@Z",
+    "??1bad_cast@std@@UAE@XZ",
+];
+
+/// exception(const char* const&, int) : garde le pointeur, sans copie ni
+/// libération (doFree = 0).
+extern "win64" fn exc_ctor_nocopy(this: u64, pp: u64, _: u64) -> u64 {
+    unsafe {
+        exc_ctor(this, 0);
+        if pp as u32 != 0 {
+            wr32(this + 4, rd32(pp));
+        }
+    }
+    this as u32 as u64
+}
+/// exception::operator= : libère son texte, reprend celui de `other`
+/// (copié si `other` le possédait) ; la table virtuelle de `this` reste.
+extern "win64" fn exc_assign(this: u64, other: u64) -> u64 {
+    if this as u32 == other as u32 {
+        return this as u32 as u64;
+    }
+    unsafe {
+        let vtable = rd32(this);
+        exc_dtor(this, 0);
+        exc_copy(this, other);
+        wr32(this, vtable);
+    }
+    this as u32 as u64
+}
+/// bad_cast(const char*) : texte copié, table virtuelle de bad_cast.
+extern "win64" fn bad_cast_str(this: u64, text: u64) -> u64 {
+    unsafe {
+        exc_ctor(this, 0);
+        let d = exc_dup(text as u32);
+        wr32(this + 4, d);
+        wr32(this + 8, (d != 0) as u32);
+        wr32(this, exc_tables().1);
+    }
+    this as u32 as u64
+}
+
+/// Code x86 thiscall à deux arguments : `push [esp+8]` deux fois (le
+/// second, puis le premier), `push ecx`, appel d'une passerelle cdecl
+/// « iii>i », `add esp, 12 ; ret 8`.
+fn exc_thunk2(target: usize, label: &str) -> usize {
+    let native = super::native_stub(target, "iii>i", label) as u32;
+    let mut c = vec![0xFF, 0x74, 0x24, 0x08, 0xFF, 0x74, 0x24, 0x08, 0x51, 0xB8];
+    c.extend_from_slice(&native.to_le_bytes());
+    c.extend_from_slice(&[0xFF, 0xD0, 0x83, 0xC4, 0x0C, 0xC2, 0x08, 0x00]);
+    super::alloc_code(&c) as usize
+}
+
+fn exc_std_code(func: &str) -> Option<usize> {
+    let i = EXC_STD_NAMES.iter().position(|n| *n == func)?;
+    static CODES: OnceLock<Vec<usize>> = OnceLock::new();
+    let codes = CODES.get_or_init(|| {
+        let f = |t: extern "win64" fn(u64, u64) -> u64, args: u8, name: &str| {
+            exc_thunk(t as *const () as usize, args, name)
+        };
+        vec![
+            f(exc_ctor, 0, EXC_STD_NAMES[0]),
+            f(exc_ctor_str, 1, EXC_STD_NAMES[1]),
+            exc_thunk2(exc_ctor_nocopy as *const () as usize, EXC_STD_NAMES[2]),
+            f(exc_copy, 1, EXC_STD_NAMES[3]),
+            f(exc_dtor, 0, EXC_STD_NAMES[4]),
+            f(exc_what, 0, EXC_STD_NAMES[5]),
+            f(exc_assign, 1, EXC_STD_NAMES[6]),
+            f(bad_cast_copy, 1, EXC_STD_NAMES[7]),
+            f(bad_cast_str, 1, EXC_STD_NAMES[8]),
+            f(exc_dtor, 0, EXC_STD_NAMES[9]),
+        ]
+    });
+    codes.get(i).copied()
+}
+
 fn exc_code(func: &str) -> Option<usize> {
+    if let Some(c) = exc_std_code(func) {
+        return Some(c);
+    }
     let i = EXC_NAMES.iter().position(|n| *n == func)?;
     static CODES: OnceLock<Vec<usize>> = OnceLock::new();
     let codes = CODES.get_or_init(|| {
@@ -2305,6 +2399,44 @@ fn exc_code(func: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// std::exception et std::bad_cast x86 dans l'espace std (#1736) :
+    /// constructeurs, affectation, what, et tous les noms servis.
+    #[test]
+    fn exception_std_x86() {
+        let low = crate::wow32::alloc_low(256, false);
+        let (a, b, c, text, pp) = (
+            low as u64,
+            (low + 16) as u64,
+            (low + 32) as u64,
+            (low + 64) as u64,
+            (low + 96) as u64,
+        );
+        unsafe {
+            std::ptr::copy_nonoverlapping(b"boom\0".as_ptr(), text as usize as *mut u8, 5);
+            wr32(pp, text as u32);
+            // Sans copie : le pointeur est gardé, doFree = 0.
+            exc_ctor_nocopy(a, pp, 1);
+            assert_eq!(rd32(a + 4), text as u32);
+            assert_eq!(rd32(a + 8), 0);
+            assert_eq!(exc_what(a, 0), text);
+            // Copie possédée, puis affectation : texte recopié, table gardée.
+            exc_ctor_str(b, pp);
+            assert_eq!(rd32(b + 8), 1);
+            assert_ne!(rd32(b + 4), text as u32);
+            bad_cast_str(c, text);
+            assert_eq!(rd32(c), exc_tables().1);
+            exc_assign(c, b);
+            assert_eq!(rd32(c), exc_tables().1);
+            assert_eq!(rd32(c + 8), 1);
+            assert_ne!(rd32(c + 4), rd32(b + 4));
+            exc_dtor(b, 0);
+            exc_dtor(c, 0);
+        }
+        for n in EXC_STD_NAMES {
+            assert!(override_for("msvcr110", n).is_some(), "{n}");
+        }
+    }
 
     /// type_info::operator== et != x86 : noms décorés à +8 (#1253).
     #[test]
