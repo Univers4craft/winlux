@@ -1301,15 +1301,32 @@ fn thread_calls_enabled(module: usize) -> bool {
         .contains(&module)
 }
 
+/// Bases des DLL initialisées, dans l'ordre de chargement (sans l'exe).
+fn thread_call_bases() -> Vec<usize> {
+    loader::MODULES
+        .lock()
+        .unwrap()
+        .iter()
+        .skip(1)
+        .filter(|m| m.initialized)
+        .map(|m| m.base)
+        .collect()
+}
+
 pub fn thread_attach_current() {
     init_thread();
-    let mods = loader::MODULES.lock().unwrap().clone();
     // Comme Windows : une DLL qui n'a pas encore reçu DLL_PROCESS_ATTACH
     // (en cours de chargement par un autre thread) ne reçoit pas
     // DLL_THREAD_ATTACH. Sinon un thread né pendant la liaison des imports
     // de SDL3.dll exécutait son rappel TLS avant que sa section de code soit
     // exécutable : faute d'exécution dans steamwebhelper (#1612).
-    for m in mods.into_iter().skip(1).filter(|m| m.initialized) {
+    // Chaque module est relu juste avant l'appel et tenu en mémoire pendant :
+    // un FreeLibrary d'un autre thread entre-temps ne laisse plus ce thread
+    // appeler du code démappé (Steam, #1722).
+    for base in thread_call_bases() {
+        let Some((m, _tenu)) = loader::use_module(base) else {
+            continue;
+        };
         run_tls_callbacks(&m, DLL_THREAD_ATTACH);
         if let Some(e) = m.entry().filter(|_| thread_calls_enabled(m.base)) {
             let dllmain =
@@ -1325,8 +1342,10 @@ pub fn thread_detach_current() {
     if teb() == 0 {
         return;
     }
-    let mods = loader::MODULES.lock().unwrap().clone();
-    for m in mods.into_iter().skip(1).rev().filter(|m| m.initialized) {
+    for base in thread_call_bases().into_iter().rev() {
+        let Some((m, _tenu)) = loader::use_module(base) else {
+            continue;
+        };
         run_tls_callbacks(&m, DLL_THREAD_DETACH);
         if let Some(e) = m.entry().filter(|_| thread_calls_enabled(m.base)) {
             let dllmain =
