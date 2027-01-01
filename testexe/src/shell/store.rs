@@ -1114,6 +1114,11 @@ pub unsafe fn draw(g: &mut Gfx, f: &Frame) {
                 b"An installation is already running: wait for it to finish.",
             ));
         } else {
+            // Le nom de l'application visée d'abord : « Opération en
+            // cours… » seul ne disait pas laquelle (#99).
+            if let Some(k) = (0..APP_COUNT).find(|&k| app_field(k, F_KEY) == OP_TARGET.get()) {
+                line.push(app_field(k, F_NAME)).push(t(b" : ", b": "));
+            }
             line.push(OP_MESSAGE.get());
         }
         text_fit(
@@ -1529,9 +1534,17 @@ unsafe fn draw_hero(g: &mut Gfx, body: &Rect, y: i32, featured: &[usize]) -> i32
         2,
         hr.bottom,
     );
+    // Application en cours d'installation : sa barre de progression à la
+    // place du bouton, comme sur les cartes (#99).
+    let installing = OP_ACTIVE && OP_TARGET.get() == app_field(i, F_KEY);
     let (label, _, action) = state_action(i);
     let probe = rect(tx, hr.bottom - 62, tx + 160, hr.bottom - 30);
-    let br = button(g, tx, hr.bottom - 62, label, true, hot(&probe));
+    let br = if installing {
+        progress_bar(g, tx, hr.bottom - 48, 160, OP_PERCENT);
+        rect(tx, hr.bottom - 62, tx + 160, hr.bottom - 30)
+    } else {
+        button(g, tx, hr.bottom - 62, label, true, hot(&probe))
+    };
     let mut info: Buf<80> = Buf::new();
     info.push(t(b"Gratuit", b"Free"))
         .push(b" \x95 ")
@@ -1545,7 +1558,9 @@ unsafe fn draw_hero(g: &mut Gfx, body: &Rect, y: i32, featured: &[usize]) -> i32
         info.get(),
     );
     hit(hr, Action::Open(i as u16));
-    hit(br, action);
+    if !installing {
+        hit(br, action);
+    }
     // Côté droit : grande icône, puis vignettes des autres sélections.
     if w > 640 {
         let big = 112;
@@ -2777,6 +2792,12 @@ pub unsafe fn tick(_f: &Frame) -> bool {
         let was = (DETAIL_READY, DETAIL_PARTIAL);
         load_detail();
         repaint |= (DETAIL_READY, DETAIL_PARTIAL) != was;
+    }
+    // Pendant une opération, le bandeau reste sur ce qu'il montrait : il
+    // passait à une autre application, et l'on croyait installer celle-là
+    // (#99).
+    if OP_ACTIVE {
+        HERO_TICK = now;
     }
     if VIEW == View::Home && SEARCH.n == 0 && now.wrapping_sub(HERO_TICK) > 7000 {
         HERO = (HERO + 1) % 12;
