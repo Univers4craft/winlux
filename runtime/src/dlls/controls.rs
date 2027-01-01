@@ -1724,6 +1724,36 @@ fn wrapped_rows(font: usize, text: &[char], width: i32) -> Vec<(usize, String)> 
     rows
 }
 
+/// Le champ multiligne passe-t-il à la ligne tout seul ? (sans
+/// ES_AUTOHSCROLL ni barre horizontale ; pour l'instant sur les champs en
+/// lecture seule : licence de « À propos » de Notepad++, d'IExpress).
+fn wraps_rows(hwnd: usize) -> bool {
+    let s = style(hwnd);
+    s & ES_MULTILINE != 0 && s & (ES_AUTOHSCROLL | ES_READONLY | WS_HSCROLL) == ES_READONLY
+}
+
+/// Rangées affichées d'un champ multiligne : (indice du premier caractère,
+/// contenu). `top_line` compte ces rangées, pas les lignes du texte : un
+/// paragraphe coupé en dix rangées en compte dix (#1117).
+fn edit_rows(hwnd: usize, font: usize, all: &[char], width: i32) -> Vec<(usize, String)> {
+    if wraps_rows(hwnd) {
+        wrapped_rows(font, all, width)
+    } else {
+        let starts = line_starts(all);
+        (0..starts.len())
+            .map(|l| (starts[l], line_text(all, &starts, l)))
+            .collect()
+    }
+}
+
+/// Rangée où se trouve la position `pos` : la dernière qui commence avant
+/// elle (à une coupure, le curseur va au début de la rangée suivante).
+fn row_of(rows: &[(usize, String)], pos: usize) -> usize {
+    rows.iter()
+        .rposition(|(start, _)| *start <= pos)
+        .unwrap_or(0)
+}
+
 /// Contenu d'une ligne sans `\r\n`.
 fn line_text(text: &[char], starts: &[usize], line: usize) -> String {
     let start = starts[line];
@@ -1855,15 +1885,9 @@ fn paint_edit_text(
     // Retour à la ligne automatique (champ multiligne sans ES_AUTOHSCROLL
     // ni barre horizontale), pour l'instant sur les champs en lecture
     // seule : licence de « À propos » de Notepad++.
-    let wraps =
-        multiline && style(hwnd) & (ES_AUTOHSCROLL | ES_READONLY | WS_HSCROLL) == ES_READONLY;
-    let rows: Vec<(usize, String)> = if wraps {
-        wrapped_rows(p.font, &all, area.width())
-    } else if multiline {
-        let starts = line_starts(&all);
-        (0..starts.len())
-            .map(|l| (starts[l], line_text(&all, &starts, l)))
-            .collect()
+    let wraps = multiline && wraps_rows(hwnd);
+    let rows: Vec<(usize, String)> = if multiline {
+        edit_rows(hwnd, p.font, &all, area.width())
     } else {
         vec![(0, all.iter().collect())]
     };
@@ -1969,7 +1993,7 @@ fn keep_caret_visible(hwnd: usize) {
     if multiline {
         let lh = line_height(font);
         let visible = (area.height() / lh).max(1) as usize;
-        let (line, _) = line_col(&all, c.edit.caret);
+        let line = row_of(&edit_rows(hwnd, font, &all, area.width()), c.edit.caret);
         with_ctl(hwnd, |c| {
             if line < c.edit.top_line {
                 c.edit.top_line = line;
@@ -2304,11 +2328,11 @@ fn edit_hit(hwnd: usize, c: &Ctl, area: Rect, x: i32, y: i32) -> usize {
     let all = chars(&text);
     let multiline = c.kind == Kind::Edit && style(hwnd) & ES_MULTILINE != 0;
     if multiline {
-        let starts = line_starts(&all);
+        let rows = edit_rows(hwnd, font, &all, area.width());
         let lh = line_height(font);
-        let line = (c.edit.top_line + ((y - area.top).max(0) / lh) as usize).min(starts.len() - 1);
-        let content = line_text(&all, &starts, line);
-        starts[line] + hit_char(font, &displayed(&c.edit, &content), x - area.left)
+        let line = (c.edit.top_line + ((y - area.top).max(0) / lh) as usize).min(rows.len() - 1);
+        let (start, content) = &rows[line];
+        start + hit_char(font, &displayed(&c.edit, content), x - area.left)
     } else {
         let shown = displayed(&c.edit, &text);
         let width = measure(font, &shown).0;
@@ -2360,7 +2384,15 @@ unsafe fn edit_common(hwnd: usize, msg: u32, wp: usize, lp: isize, area: Rect) -
                     c.edit.caret = e;
                 }
             });
-            keep_caret_visible(hwnd);
+            // Un EDIT multiligne ne fait pas défiler le curseur jusqu'à la
+            // sélection : le programme envoie EM_SCROLLCARET pour cela
+            // (référence Win32 d'EM_SCROLLCARET). Sinon la sélection de tout
+            // le texte par le dialogue, au focus, montrait la fin de la
+            // licence d'IExpress au lieu du début (#1117). RichEdit garde
+            // son défilement.
+            if style(hwnd) & ES_MULTILINE == 0 || richedit::is_rich(hwnd) {
+                keep_caret_visible(hwnd);
+            }
             invalidate(hwnd);
             Some(1)
         }
@@ -2491,14 +2523,16 @@ unsafe fn edit_common(hwnd: usize, msg: u32, wp: usize, lp: isize, area: Rect) -
 /// quand la dernière ligne touche le bas (sinon le journal de FileZilla, qui
 /// fait défiler jusqu'à sa dernière ligne, ne montrait qu'une ligne, #795).
 fn max_top_line(hwnd: usize, area: Rect) -> usize {
-    let lines = title(hwnd).matches('\n').count();
+    let Some(c) = snapshot(hwnd) else {
+        return 0;
+    };
+    let font = font_of(&c);
+    let rows = edit_rows(hwnd, font, &chars(&title(hwnd)), area.width()).len();
     if !richedit::is_rich(hwnd) {
-        return lines;
+        return rows.saturating_sub(1);
     }
-    let visible = snapshot(hwnd).map_or(1, |c| {
-        (area.height() / line_height(font_of(&c)).max(1)).max(1)
-    }) as usize;
-    (lines + 1).saturating_sub(visible)
+    let visible = (area.height() / line_height(font).max(1)).max(1) as usize;
+    rows.saturating_sub(visible)
 }
 
 unsafe fn edit_proc_impl(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
