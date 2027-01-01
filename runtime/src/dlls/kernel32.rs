@@ -18247,15 +18247,25 @@ mod tests_procmap_query_1165 {
             return;
         }
         unsafe {
-            let p = libc::mmap(
-                std::ptr::null_mut(),
-                3 * 4096,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                -1,
-                0,
-            ) as usize;
-            assert_ne!(p as *mut c_void, libc::MAP_FAILED);
+            // Loin sous les projections habituelles (32 Tio et au-dessus) :
+            // Linux place une projection sans adresse imposée dans le plus
+            // haut trou assez grand, et un trou d'une page juste sous les
+            // dernières projections était comblé par le premier mmap d'une
+            // page d'un autre test en parallèle (#1710). Ici, il reste de
+            // plus hauts trous, et le nôtre reste libre.
+            let p = (0..64usize)
+                .map(|k| {
+                    libc::mmap(
+                        (0x2000_0000_0000usize + (k << 30)) as *mut c_void,
+                        3 * 4096,
+                        libc::PROT_READ | libc::PROT_WRITE,
+                        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
+                        -1,
+                        0,
+                    )
+                })
+                .find(|&q| q != libc::MAP_FAILED)
+                .expect("aucune place libre pour les trois pages") as usize;
             // Un trou d'une page au milieu, deux projections autour.
             libc::munmap((p + 4096) as *mut c_void, 4096);
             let (none, next) = procmap_query(p + 4096 + 16).unwrap();
