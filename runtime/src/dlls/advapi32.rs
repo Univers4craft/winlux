@@ -46,6 +46,12 @@ fn sub_path(root: usize, sub: &str) -> Result<String, i32> {
     sub_path_view(root, sub, 0)
 }
 
+/// Comme `sub_path`, pour écrire ou supprimer : une classe COM que seule la
+/// vue 64 bits connaît n'est pas touchée par un programme x86 (#1759).
+fn sub_path_write(root: usize, sub: &str) -> Result<String, i32> {
+    sub_path_view(root, sub, crate::wow32::WRITE_INTENT)
+}
+
 /// Chemin d'une sous-clé dans la vue du registre du programme : un
 /// programme x86 (ou `KEY_WOW64_32KEY`) voit `HKLM\Software\Wow6432Node`.
 fn sub_path_view(root: usize, sub: &str, access: u32) -> Result<String, i32> {
@@ -63,7 +69,9 @@ fn sub_path_view(root: usize, sub: &str, access: u32) -> Result<String, i32> {
     const KEY_WOW64_32KEY: u32 = 0x0200;
     const WRITE_INTENT: u32 = 0x0002 | 0x0004 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000;
     if access & KEY_WOW64_32KEY != 0 && access & WRITE_INTENT != 0 && !crate::wow32::active() {
-        return Ok(crate::wow32::wow_path(&path).unwrap_or(path));
+        return Ok(crate::wow32::wow_path(&path)
+            .or_else(|| crate::wow32::wow_classes_path(&path))
+            .unwrap_or(path));
     }
     let exists = |p: &str| reg::read(|d| Ok(d.exists(p))).unwrap_or(false);
     Ok(crate::wow32::registry_view(&path, access, &exists))
@@ -416,7 +424,7 @@ pub unsafe extern "win64" fn reg_set_value_ex_w(
 
 /// RegSetKeyValue : crée la sous-clé au besoin puis écrit la valeur.
 fn set_key_value(root: usize, sub: &str, name: &str, kind: u32, bytes: Vec<u8>) -> i32 {
-    let path = match sub_path(root, sub) {
+    let path = match sub_path_write(root, sub) {
         Ok(p) => p,
         Err(e) => return e,
     };
@@ -794,7 +802,7 @@ pub unsafe extern "win64" fn reg_delete_key_value_a(
     sub: *const u8,
     name: *const u8,
 ) -> i32 {
-    match sub_path(root, &text_a(sub)) {
+    match sub_path_write(root, &text_a(sub)) {
         Ok(p) => delete_value_impl(&p, &text_a(name)),
         Err(e) => e,
     }
@@ -804,7 +812,7 @@ pub unsafe extern "win64" fn reg_delete_key_value_w(
     sub: *const u16,
     name: *const u16,
 ) -> i32 {
-    match sub_path(root, &text_w(sub)) {
+    match sub_path_write(root, &text_w(sub)) {
         Ok(p) => delete_value_impl(&p, &text_w(name)),
         Err(e) => e,
     }
@@ -841,7 +849,8 @@ fn delete_key_view(root: usize, sub: &str, sam: u32) -> i32 {
     let view = if sam & 0x0300 != 0 {
         sam | 0x0001_0000
     } else {
-        0
+        // DELETE : pas de repli sur la vue 64 bits pour une classe (#1759).
+        0x0001_0000
     };
     let path = match sub_path_view(root, sub, view) {
         Ok(p) => p,
@@ -891,7 +900,7 @@ pub unsafe extern "win64" fn reg_delete_key_ex_w(
 /// RegDeleteTree : sans sous-clé, vide la clé (valeurs et sous-clés) sans
 /// la supprimer ; avec sous-clé, supprime cette sous-clé et son contenu.
 fn delete_tree_impl(root: usize, sub: &str) -> i32 {
-    let path = match sub_path(root, sub) {
+    let path = match sub_path_write(root, sub) {
         Ok(p) => p,
         Err(e) => return e,
     };
@@ -956,7 +965,7 @@ pub unsafe extern "win64" fn reg_rename_key(
     sub: *const u16,
     new_name: *const u16,
 ) -> i32 {
-    let path = match sub_path(handle, &text_w(sub)) {
+    let path = match sub_path_write(handle, &text_w(sub)) {
         Ok(p) => p,
         Err(e) => return e,
     };
@@ -1447,7 +1456,7 @@ pub unsafe extern "win64" fn winlux_reg_rename_key_a(
     sub: *const u8,
     new_name: *const u8,
 ) -> i32 {
-    let path = match sub_path(handle, &text_a(sub)) {
+    let path = match sub_path_write(handle, &text_a(sub)) {
         Ok(p) => p,
         Err(e) => return e,
     };
