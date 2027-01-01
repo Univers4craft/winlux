@@ -1796,6 +1796,14 @@ pub(super) fn override_for(n: &str, func: &str) -> Option<Override> {
         // type_info::~type_info (thiscall, sans argument sur la pile) : le
         // nom décoré mis en cache n'est jamais alloué ici, rien à libérer.
         "??1type_info@@UAE@XZ" => Override::Data(ret_code()),
+        // type_info::operator== et != (thiscall, un argument) : bool
+        // depuis msvcr110, int dans msvcrt et msvcr80 à msvcr100 (#1253).
+        "??8type_info@@QBE_NABV0@@Z" | "??8type_info@@QBEHABV0@@Z" => {
+            Override::Data(type_info_code(true))
+        }
+        "??9type_info@@QBE_NABV0@@Z" | "??9type_info@@QBEHABV0@@Z" => {
+            Override::Data(type_info_code(false))
+        }
         // std::exception et std::bad_cast de msvcrt x86 (thiscall).
         f if f.contains("exception@@") || f.contains("bad_cast@@") => {
             Override::Data(exc_code(func)?)
@@ -2224,6 +2232,56 @@ fn exc_thunk(target: usize, args: u8, label: &str) -> usize {
     super::alloc_code(&c) as usize
 }
 
+// ---------------------------------------------------------------------
+// type_info::operator== et != de la CRT x86 (#1253)
+// ---------------------------------------------------------------------
+//
+// Disposition x86 : { vftable, données de nom (4), nom décoré[] à +8 }.
+// Deux type_info désignent le même type quand leurs noms décorés sont
+// égaux (même règle que `__std_type_info_compare` en x64).
+
+/// Vrai si les type_info x86 `a` et `b` nomment le même type.
+unsafe fn type_info_same32(a: u32, b: u32) -> bool {
+    if a == b {
+        return true;
+    }
+    if a == 0 || b == 0 {
+        return false;
+    }
+    let na = std::ffi::CStr::from_ptr((a as usize + 8) as *const std::ffi::c_char);
+    let nb = std::ffi::CStr::from_ptr((b as usize + 8) as *const std::ffi::c_char);
+    na == nb
+}
+extern "win64" fn type_info_eq32(this: u64, other: u64) -> u64 {
+    unsafe { type_info_same32(this as u32, other as u32) as u64 }
+}
+extern "win64" fn type_info_ne32(this: u64, other: u64) -> u64 {
+    unsafe { !type_info_same32(this as u32, other as u32) as u64 }
+}
+
+fn type_info_code(equal: bool) -> usize {
+    static CODES: OnceLock<(usize, usize)> = OnceLock::new();
+    let (eq, ne) = *CODES.get_or_init(|| {
+        (
+            exc_thunk(
+                type_info_eq32 as *const () as usize,
+                1,
+                "type_info::operator==",
+            ),
+            exc_thunk(
+                type_info_ne32 as *const () as usize,
+                1,
+                "type_info::operator!=",
+            ),
+        )
+    });
+    if equal {
+        eq
+    } else {
+        ne
+    }
+}
+
 fn exc_code(func: &str) -> Option<usize> {
     let i = EXC_NAMES.iter().position(|n| *n == func)?;
     static CODES: OnceLock<Vec<usize>> = OnceLock::new();
@@ -2247,6 +2305,33 @@ fn exc_code(func: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// type_info::operator== et != x86 : noms décorés à +8 (#1253).
+    #[test]
+    fn type_info_egalite_x86() {
+        let low = crate::wow32::alloc_low(64, false);
+        let put = |off: usize, name: &[u8]| unsafe {
+            std::ptr::copy_nonoverlapping(name.as_ptr(), (low + off + 8) as *mut u8, name.len());
+        };
+        put(0, b".?AVa@@\0");
+        put(20, b".?AVa@@\0");
+        put(40, b".?AVb@@\0");
+        let (a, a2, b) = (low as u64, (low + 20) as u64, (low + 40) as u64);
+        assert_eq!(type_info_eq32(a, a), 1);
+        assert_eq!(type_info_eq32(a, a2), 1);
+        assert_eq!(type_info_eq32(a, b), 0);
+        assert_eq!(type_info_ne32(a, b), 1);
+        assert_eq!(type_info_ne32(a, a2), 0);
+        assert_eq!(type_info_eq32(a, 0), 0);
+        for n in [
+            "??8type_info@@QBE_NABV0@@Z",
+            "??9type_info@@QBE_NABV0@@Z",
+            "??8type_info@@QBEHABV0@@Z",
+            "??9type_info@@QBEHABV0@@Z",
+        ] {
+            assert!(override_for("msvcrt", n).is_some(), "{n}");
+        }
+    }
 
     fn conv(fmt: &str, words: &[u32], scan: bool) -> Vec<u64> {
         let f: Vec<u32> = fmt.chars().map(|c| c as u32).collect();
