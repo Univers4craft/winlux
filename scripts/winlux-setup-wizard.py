@@ -14,10 +14,17 @@ runtime (actions personnalisées et programmes lancés par l'installateur compri
   winlux --setup FICHIER.exe [/D=dossier] [/nodesktop | --desktop]
   winlux --msiexec /i FICHIER.msi /qn
 
-Usage : winlux-setup-wizard FICHIER [--runtime CHEMIN] [--contrat-seulement]
+Bundle Burn déjà installé (#1118) : à la place de l'accueil, la page
+« Modifier » propose Réparer, Désinstaller ou Fermer, et le runtime répare
+(/repair) ou désinstalle (/uninstall) le bundle.
+
+Usage : winlux-setup-wizard FICHIER [--runtime CHEMIN] [--contrat-seulement | --modification-seulement]
 --contrat-seulement : seulement la page du contrat, pour une installation
 lancée directement (`winlux setup.exe`, `msiexec /i` sans /q) : 0 si
 l'utilisateur accepte (le runtime installe alors), 1602 sinon.
+--modification-seulement : seulement la page « Modifier », pour un bundle
+déjà installé lancé directement : 10 pour Réparer, 11 pour Désinstaller
+(le runtime le fait alors), 1602 pour Fermer.
 Code de sortie : celui de l'installation, 1602 si l'utilisateur annule.
 Installeur web (#896, #2750) : le runtime rend 4 sans `--allow-download` et
 décrit le paquet officiel (lignes `download.*`). L'assistant pose alors la
@@ -27,7 +34,9 @@ question (paquet, version, éditeur, source, fichier, empreinte SHA-256),
 WINLUX_SETUP_WIZARD_AUTO=1 enchaîne les pages sans clic (tests) ; devant un
 contrat il annule, sauf avec WINLUX_SETUP_WIZARD_AUTO_LICENCE=accepte ;
 devant un téléchargement il refuse, sauf avec
-WINLUX_SETUP_WIZARD_AUTO_TELECHARGEMENT=accepte.
+WINLUX_SETUP_WIZARD_AUTO_TELECHARGEMENT=accepte ; devant la page
+« Modifier » il ferme, sauf avec WINLUX_SETUP_WIZARD_AUTO_MODIFICATION=reparer
+ou =desinstaller.
 """
 import os
 import subprocess
@@ -40,6 +49,9 @@ ROOT = os.environ.get("WINLUX_ROOT", "")
 CANCELLED = 1602
 # Code du runtime : téléchargement à confirmer (runtime/src/setup/web.rs).
 NEEDS_CONSENT = 4
+# Choix de la page « Modifier » rendus au runtime (runtime/src/setup/burn.rs).
+CHOICE_REPAIR = 10
+CHOICE_UNINSTALL = 11
 
 
 def interface_lang():
@@ -140,6 +152,20 @@ _TR = {
          "Winlux omitió {count} paso(s) propio(s) de Windows: programas que el instalador ejecuta en Windows y que Winlux no ejecuta. Si el programa instalado no funciona como se espera, el detalle de abajo y el registro indican cuáles.",
          "Winlux hat {count} Windows-spezifische(n) Schritt(e) übersprungen: Programme, die das Installationsprogramm unter Windows startet und Winlux nicht. Falls das installierte Programm nicht wie erwartet funktioniert, zeigen die Details unten und das Protokoll, welche."),
     "Étapes sautées": ("Skipped steps", "Pasos omitidos", "Übersprungene Schritte"),
+    "Modifier l'installation de {name}": ("Modify {name} setup", "Modificar la instalación de {name}",
+                                          "Installation von {name} ändern"),
+    "{name} est déjà installé. Vous pouvez le réparer ou le désinstaller.":
+        ("{name} is already installed. You can repair or uninstall it.",
+         "{name} ya está instalado. Puede repararlo o desinstalarlo.",
+         "{name} ist bereits installiert. Sie können es reparieren oder deinstallieren."),
+    "Réparer": ("Repair", "Reparar", "Reparieren"),
+    "Désinstaller": ("Uninstall", "Desinstalar", "Deinstallieren"),
+    "Fermer": ("Close", "Cerrar", "Schließen"),
+    "Réparation en cours…": ("Repairing…", "Reparando…", "Reparatur läuft…"),
+    "Désinstallation en cours…": ("Uninstalling…", "Desinstalando…", "Deinstallation läuft…"),
+    "{name} est réparé.": ("{name} has been repaired.", "{name} se ha reparado.", "{name} wurde repariert."),
+    "{name} est désinstallé.": ("{name} has been uninstalled.", "{name} se ha desinstalado.",
+                                "{name} wurde deinstalliert."),
 }
 
 # Début d'une ligne de journal du runtime pour un programme non lancé
@@ -190,8 +216,10 @@ def read_info(runtime, path):
     if len(parts) < 5:
         return None
     kind, name, version, publisher, folder = parts[:5]
+    # Sixième colonne, bundle Burn : « installed » s'il est déjà installé (#1118).
+    installed = len(parts) > 5 and parts[5] == "installed"
     return {"kind": kind, "name": name or Path(path).stem, "version": version,
-            "publisher": publisher, "folder": folder}
+            "publisher": publisher, "folder": folder, "installed": installed}
 
 
 def download_fields(output):
@@ -293,8 +321,11 @@ def linux_to_win(path):
         return "Z:" + path.replace("/", "\\")
 
 
-def command(runtime, path, info, folder=None, desktop=True):
-    """Ligne de commande de l'installation silencieuse faite par le runtime."""
+def command(runtime, path, info, folder=None, desktop=True, action=None):
+    """Ligne de commande de l'installation silencieuse faite par le runtime.
+    `action` : « repair » ou « uninstall » pour un bundle déjà installé (#1118)."""
+    if action in ("repair", "uninstall"):
+        return [runtime, path, "/" + action, "/quiet", "/norestart"]
     if info["kind"] == "msi":
         return [runtime, "--msiexec", "/i", path, "/qn"]
     if info["kind"] == "burn":
@@ -371,12 +402,19 @@ def main(argv):
     only_license = "--contrat-seulement" in args
     if only_license:
         args.remove("--contrat-seulement")
+    only_modify = "--modification-seulement" in args
+    if only_modify:
+        args.remove("--modification-seulement")
     if not args:
         print(__doc__, file=sys.stderr)
         return 2
     path = os.path.abspath(args[0])
     info = read_info(runtime, path)
-    license = read_license(runtime, path) if info is not None else None
+    # Bundle déjà installé : page « Modifier », pas de contrat (#1118).
+    maintenance = info is not None and info.get("installed", False) and not only_license
+    if only_modify and not maintenance:
+        return CANCELLED
+    license = read_license(runtime, path) if info is not None and not maintenance else None
     if only_license:
         if license is None:
             return 0
@@ -387,7 +425,7 @@ def main(argv):
     from gi.repository import GLib, Gtk, Pango
 
     auto = os.environ.get("WINLUX_SETUP_WIZARD_AUTO") == "1"
-    state = {"code": CANCELLED}
+    state = {"code": CANCELLED, "action": None}
     if info is None:
         dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
                                    text=tr("Programme d'installation inconnu"))
@@ -522,13 +560,25 @@ def main(argv):
     done_page.pack_start(skipped_box, True, True, 0)
     stack.add_named(done_page, "done")
 
+    # Modifier : bundle déjà installé (#1118).
+    modify_page = page(tr("Modifier l'installation de {name}", name=info["name"]))
+    text(modify_page, tr("{name} est déjà installé. Vous pouvez le réparer ou le désinstaller.", name=info["name"]))
+    if info["version"]:
+        text(modify_page, tr("Version {version}", version=info["version"]))
+    if info["publisher"]:
+        text(modify_page, tr("Éditeur : {publisher}", publisher=info["publisher"]))
+    stack.add_named(modify_page, "modify")
+    progress_title = progress_page.get_children()[0].get_children()[1]
+
     cancel = Gtk.Button(label=tr("Annuler"))
     back = Gtk.Button(label=tr("Précédent"), no_show_all=True)
     install = Gtk.Button(label=tr("Suivant") if license else tr("Installer"))
     install.get_style_context().add_class("suggested-action")
     finish = Gtk.Button(label=tr("Terminer"), no_show_all=True)
     finish.get_style_context().add_class("suggested-action")
-    for b in (cancel, back, install, finish):
+    repair = Gtk.Button(label=tr("Réparer"), no_show_all=True)
+    uninstall = Gtk.Button(label=tr("Désinstaller"), no_show_all=True)
+    for b in (repair, uninstall, cancel, back, install, finish):
         b.set_size_request(110, -1)
         buttons.pack_start(b, False, False, 0)
 
@@ -536,8 +586,10 @@ def main(argv):
         state["code"] = code
         bar.set_fraction(1.0)
         if code in (0, 3010):
+            done = {"repair": "{name} est réparé.", "uninstall": "{name} est désinstallé."}.get(
+                state["action"], "{name} est installé.")
             done_title.set_markup("<span size='x-large' weight='bold'>%s</span>"
-                                  % GLib.markup_escape_text(tr("{name} est installé.", name=info["name"])))
+                                  % GLib.markup_escape_text(tr(done, name=info["name"])))
             # Seulement si l'installation a posé ou refait un lanceur.
             if menu_entries() != state["menu"]:
                 done_text.set_text(tr("Vous le trouverez dans le menu Démarrer."))
@@ -642,7 +694,8 @@ def main(argv):
         return True
 
     def start(_button):
-        argv = command(runtime, path, info, folder_entry.get_text().strip() or None, desktop.get_active())
+        argv = command(runtime, path, info, folder_entry.get_text().strip() or None, desktop.get_active(),
+                       state["action"])
         if os.environ.get("WINLUX_SETUP_WIZARD_TRACE"):
             Path(os.environ["WINLUX_SETUP_WIZARD_TRACE"]).write_text("")
         trace(argv)
@@ -680,6 +733,34 @@ def main(argv):
         back.hide()
         start(button)
 
+    def modify(action):
+        if only_modify:
+            # Le runtime qui a ouvert cette page répare ou désinstalle.
+            state["code"] = CHOICE_REPAIR if action == "repair" else CHOICE_UNINSTALL
+            win.destroy()
+            return
+        state["action"] = action
+        title = "Réparation en cours…" if action == "repair" else "Désinstallation en cours…"
+        progress_title.set_markup("<span size='x-large' weight='bold'>%s</span>"
+                                  % GLib.markup_escape_text(tr(title)))
+        repair.hide()
+        uninstall.hide()
+        start(None)
+
+    def show_modify():
+        stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        stack.set_visible_child_name("modify")
+        install.hide()
+        cancel.set_label(tr("Fermer"))
+        repair.show()
+        uninstall.show()
+        repair.get_style_context().add_class("suggested-action")
+        repair.grab_focus()
+        if auto:
+            choice = os.environ.get("WINLUX_SETUP_WIZARD_AUTO_MODIFICATION", "")
+            target = {"reparer": repair, "desinstaller": uninstall}.get(choice, cancel)
+            GLib.timeout_add(300, lambda: target.clicked() or False)
+
     def previous_page(_button):
         stack.set_visible_child_name("welcome")
         install.set_label(tr("Suivant"))
@@ -690,11 +771,15 @@ def main(argv):
         stack.get_visible_child_name() != "license" or b.get_active()))
     install.connect("clicked", next_page)
     back.connect("clicked", previous_page)
+    repair.connect("clicked", lambda _b: modify("repair"))
+    uninstall.connect("clicked", lambda _b: modify("uninstall"))
     cancel.connect("clicked", lambda _b: win.destroy())
     finish.connect("clicked", lambda _b: win.destroy())
     win.connect("destroy", Gtk.main_quit)
     win.show_all()
-    if only_license:
+    if maintenance:
+        show_modify()
+    elif only_license:
         stack.set_transition_type(Gtk.StackTransitionType.NONE)
         show_license()
     elif auto:
