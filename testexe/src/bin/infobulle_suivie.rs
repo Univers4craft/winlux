@@ -1,7 +1,8 @@
 //! Test PE (#938) : infobulle en mode suivi, montrée par le programme.
 //! C'est la suite d'appels de WinForms (ToolTip.Show, utilisé par les
-//! barres ToolStrip de Paint.NET) : une fenêtre tooltips_class32 WS_POPUP
-//! possédée par la fenêtre du programme, un outil TTF_TRACK | TTF_ABSOLUTE
+//! barres ToolStrip de Paint.NET) : une fenêtre tooltips_class32 créée
+//! avec TTS_ALWAYSTIP | TTS_NOPREFIX seuls (ni WS_POPUP ni ExStyle, #1714)
+//! et possédée par la fenêtre du programme, un outil TTF_TRACK | TTF_ABSOLUTE
 //! (TTM_ADDTOOLW), puis TTM_TRACKPOSITION et TTM_TRACKACTIVATE(TRUE).
 //!
 //! Réussit si l'infobulle est visible, à la position demandée et à la
@@ -83,12 +84,15 @@ pub extern "C" fn mainCRTStartup() -> ! {
             core::ptr::null_mut(),
         );
         check!(!win.is_null(), "fenetre creee");
-        // WS_POPUP, WS_EX_TOPMOST, possédée par la fenêtre du programme.
+        // Comme WinForms (ToolTip.CreateParams) : TTS_ALWAYSTIP |
+        // TTS_NOPREFIX seuls, ExStyle 0, possédée par la fenêtre du
+        // programme. L'infobulle doit quand même être WS_POPUP et
+        // WS_EX_TOOLWINDOW (#1714).
         let tip = CreateWindowExA(
-            0x8,
+            0,
             c"tooltips_class32".as_ptr(),
             core::ptr::null(),
-            0x8000_0000,
+            0x3,
             0,
             0,
             0,
@@ -99,6 +103,14 @@ pub extern "C" fn mainCRTStartup() -> ! {
             core::ptr::null_mut(),
         );
         check!(!tip.is_null(), "infobulle creee");
+        check!(
+            GetWindowLongA(tip, -16) as u32 & 0x8000_0000 != 0,
+            "infobulle WS_POPUP"
+        );
+        check!(
+            GetWindowLongA(tip, -20) as u32 & 0x80 != 0,
+            "infobulle WS_EX_TOOLWINDOW"
+        );
         // « Rectangle » en UTF-16.
         let text: [u16; 10] = [
             b'R' as u16,
@@ -152,6 +164,12 @@ pub extern "C" fn mainCRTStartup() -> ! {
             r.right - r.left == (size & 0xFFFF) as i32
                 && r.bottom - r.top == ((size >> 16) & 0xFFFF) as i32,
             "taille de TTM_GETBUBBLESIZE"
+        );
+        let mut c: Rect = core::mem::zeroed();
+        GetClientRect(tip, &mut c);
+        check!(
+            c.right == r.right - r.left && c.bottom == r.bottom - r.top,
+            "infobulle sans cadre (zone client = bulle)"
         );
         // Laissée affichée pour la capture du script.
         pump(4000);
