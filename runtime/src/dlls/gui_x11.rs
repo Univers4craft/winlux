@@ -1017,8 +1017,14 @@ pub struct X11Backend {
     /// Le gestionnaire n'a pas répondu à _NET_REQUEST_FRAME_EXTENTS : on ne
     /// le lui redemande plus (pas d'attente à chaque affichage).
     extents_unanswered: bool,
-    /// _NET_REQUEST_FRAME_EXTENTS figure dans _NET_SUPPORTED (lu une fois).
+    /// _NET_REQUEST_FRAME_EXTENTS figure dans _NET_SUPPORTED (lu une fois,
+    /// relu si un gestionnaire apparaît ensuite, #1724).
     extents_declared: Option<bool>,
+    /// Gestionnaire présent (_NET_SUPPORTING_WM_CHECK) quand on a renoncé
+    /// au cadre, et dernière fois qu'on l'a regardé : un gestionnaire lancé
+    /// après le programme fait reprendre la mesure (#1724).
+    gave_up_wm: Option<u32>,
+    wm_rechecked: Option<std::time::Instant>,
     /// Cadre mesuré par genre de fenêtre (gui::FRAME_*), physique, pour
     /// AdjustWindowRectEx avant toute fenêtre de ce genre (#3016).
     kind_extents: HashMap<u8, [i32; 4]>,
@@ -1359,6 +1365,8 @@ impl X11Backend {
             popups: std::collections::HashSet::new(),
             extents_unanswered: false,
             extents_declared: None,
+            gave_up_wm: None,
+            wm_rechecked: None,
             kind_extents: HashMap::new(),
             content: HashMap::new(),
             fonts: HashMap::new(),
@@ -3732,6 +3740,7 @@ impl X11Backend {
     /// est demandé par _NET_REQUEST_FRAME_EXTENTS (EWMH), qui vaut pour une
     /// fenêtre non encore affichée. Mesuré une fois par genre (#3016).
     fn probe_kind_extents(&mut self, kind: u8) -> [i32; 4] {
+        self.recheck_late_wm();
         if let Some(e) = self.kind_extents.get(&kind) {
             return *e;
         }
@@ -3785,6 +3794,60 @@ impl X11Backend {
     fn extents_timed_out(&mut self) {
         let declared = self.extents_declared();
         self.extents_unanswered = give_up_extents(declared);
+        if self.extents_unanswered {
+            self.gave_up_wm = self.wm_check_window();
+            self.wm_rechecked = Some(std::time::Instant::now());
+        }
+    }
+
+    /// Fenêtre témoin du gestionnaire en place (_NET_SUPPORTING_WM_CHECK sur
+    /// la racine, EWMH), ou rien sans gestionnaire EWMH.
+    fn wm_check_window(&self) -> Option<u32> {
+        let root = self.conn.setup().roots[self.screen].root;
+        let atom = self
+            .conn
+            .intern_atom(true, b"_NET_SUPPORTING_WM_CHECK")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        if atom == 0 {
+            return None;
+        }
+        self.conn
+            .get_property(false, root, atom, AtomEnum::WINDOW, 0, 1)
+            .ok()?
+            .reply()
+            .ok()?
+            .value32()?
+            .next()
+            .filter(|&w| w != 0)
+    }
+
+    /// Après avoir renoncé au cadre : si un autre gestionnaire est apparu
+    /// depuis (lancé après le programme), tout ce qu'on avait conclu est
+    /// oublié et le cadre sera de nouveau demandé. Sinon la fenêtre restait
+    /// sans cadre connu pour tout le processus : 402x325 au lieu de 400x300
+    /// sous openbox démarré après le programme (#1724). Regardé au plus une
+    /// fois par demi-seconde.
+    fn recheck_late_wm(&mut self) {
+        if !self.extents_unanswered {
+            return;
+        }
+        if self
+            .wm_rechecked
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(500))
+        {
+            return;
+        }
+        self.wm_rechecked = Some(std::time::Instant::now());
+        let now = self.wm_check_window();
+        if wm_appeared(self.gave_up_wm, now) {
+            self.extents_unanswered = false;
+            self.extents_declared = None;
+            self.kind_extents.clear();
+            self.gave_up_wm = None;
+        }
     }
 
     fn probe_kind_extents_uncached(&mut self, kind: u8) -> Option<[i32; 4]> {
@@ -3894,6 +3957,7 @@ impl X11Backend {
             return;
         };
         let top = Self::top_xwin(&w);
+        self.recheck_late_wm();
         let mut found = self.read_extents(top);
         if found.is_none() && !self.extents_unanswered {
             let root = self.conn.setup().roots[self.screen].root;
@@ -4532,9 +4596,27 @@ fn give_up_extents(declared: bool) -> bool {
     !declared
 }
 
+/// Un gestionnaire est là qui n'y était pas quand on a renoncé au cadre
+/// (aucun avant, ou un autre à la place) (#1724).
+fn wm_appeared(gave_up: Option<u32>, now: Option<u32>) -> bool {
+    now.is_some() && now != gave_up
+}
+
 #[cfg(test)]
 mod tests {
-    use super::give_up_extents;
+    use super::{give_up_extents, wm_appeared};
+
+    #[test]
+    fn gestionnaire_lance_apres_le_programme_refait_la_mesure_1724() {
+        // Aucun gestionnaire quand on a renoncé, openbox ensuite.
+        assert!(wm_appeared(None, Some(0x60_0001)));
+        // Un autre gestionnaire a remplacé le premier.
+        assert!(wm_appeared(Some(0x40_0001), Some(0x60_0001)));
+        // Rien de changé, ou le gestionnaire est parti : rien à refaire.
+        assert!(!wm_appeared(None, None));
+        assert!(!wm_appeared(Some(0x40_0001), Some(0x40_0001)));
+        assert!(!wm_appeared(Some(0x40_0001), None));
+    }
 
     #[test]
     fn cadre_sans_reponse_redemande_si_le_gestionnaire_le_gere() {
