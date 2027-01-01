@@ -156,37 +156,29 @@ pub unsafe extern "win64" fn create_status_window_w(
     create_status(style, &t, parent, id)
 }
 
-/// PropertySheet (stub)
-pub unsafe extern "win64" fn property_sheet_a(_psh: *const c_void) -> isize {
-    0
+/// PropertySheetA : feuille de propriétés (#1684).
+pub unsafe extern "win64" fn property_sheet_a(psh: *const c_void) -> isize {
+    super::dialogs::propsheet::property_sheet(psh as usize, false)
 }
 /// CreatePropertySheetPageW/A : copie de la description de page
-/// (PROPSHEETPAGE, dwSize octets), rendue comme HPROPSHEETPAGE.
+/// (PROPSHEETPAGE, dwSize octets), rendue comme HPROPSHEETPAGE ; le rappel
+/// de page reçoit PSPCB_ADDREF.
 pub unsafe extern "win64" fn create_property_sheet_page(psp: *const u32) -> usize {
-    if psp.is_null() {
-        return 0;
-    }
-    let size = (psp.read_unaligned() as usize).clamp(4, 0x1000);
-    let mut copy = vec![0u8; size].into_boxed_slice();
-    std::ptr::copy_nonoverlapping(psp as *const u8, copy.as_mut_ptr(), size);
-    Box::into_raw(copy) as *mut u8 as usize
+    super::dialogs::propsheet::copy_page(psp as usize)
 }
 
-/// DestroyPropertySheetPage : libère la copie.
+/// DestroyPropertySheetPage : PSPCB_RELEASE, puis libère la copie.
 pub unsafe extern "win64" fn destroy_property_sheet_page(page: usize) -> i32 {
     if page == 0 {
         return 0;
     }
-    let size = ((page as *const u32).read_unaligned() as usize).clamp(4, 0x1000);
-    drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(
-        page as *mut u8,
-        size,
-    )));
+    super::dialogs::propsheet::free_page(page);
     1
 }
 
-pub unsafe extern "win64" fn property_sheet_w(_psh: *const c_void) -> isize {
-    0
+/// PropertySheetW : feuille de propriétés (#1684).
+pub unsafe extern "win64" fn property_sheet_w(psh: *const c_void) -> isize {
+    super::dialogs::propsheet::property_sheet(psh as usize, true)
 }
 
 /// CreateToolbarEx : barre d'outils enfant, ses images et ses boutons.
