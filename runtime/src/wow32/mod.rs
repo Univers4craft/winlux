@@ -3100,6 +3100,8 @@ fn callback_args(dll: &str, func: &str) -> u32 {
         "_beginthread" if crt => bit(0),
         "CreateThread" | "CreateTimerQueueTimer" | "RegisterWaitForSingleObject" => bit(2),
         "CreateRemoteThread" | "CreateRemoteThreadEx" => bit(3),
+        // StartAddress, septième argument (Forgejo #1756).
+        "RtlCreateUserThread" => bit(6),
         "QueueUserWorkItem"
         | "FlsAlloc"
         | "SetConsoleCtrlHandler"
