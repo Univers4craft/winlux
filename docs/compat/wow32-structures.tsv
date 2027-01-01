@@ -25,6 +25,7 @@ controls/comctl.rs	NmHdr	a-verifier
 controls/comctl.rs	NmItemActivate	a-verifier	
 controls/comctl.rs	NmListView	a-verifier	
 controls/comctl.rs	TcItem	a-verifier	
+controls/comctl.rs	ToolInfo	x86	TOOLINFO traduit par wow32/comctl.rs (disposition TOOLINFO, 48 octets en x86, 72 en 64 bits, vérifiée par dispositions_dans_leurs_tailles) ; taille 64 bits vérifiée à la compilation (#938)
 controls/comctl.rs	TvItem	a-verifier	
 controls/datetime.rs	NmDateTimeChange	a-verifier	
 controls/tests.rs	LvColumnW	interne	test unitaire
@@ -33,6 +34,7 @@ controls/tests.rs	TbButtonT	interne	test unitaire
 controls/tests.rs	TcItemW	interne	test unitaire
 controls/tests.rs	TestTcItem	interne	test unitaire
 controls/tests.rs	TextRange	interne	test unitaire
+controls/tests.rs	ToolInfoW	interne	test unitaire
 controls/tests.rs	TvInsert	interne	test unitaire
 coremessaging.rs	Controller	a-verifier	
 coremessaging.rs	Handler	a-verifier	

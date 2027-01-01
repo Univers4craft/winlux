@@ -2323,6 +2323,104 @@ fn infobulle_delais_par_defaut_et_reglages() {
     assert_eq!(sendw(tip, 0x0416, 0, 0), 0x00FF_00FF);
 }
 
+/// TOOLINFOW 64 bits (TTTOOLINFOW_V2_SIZE + lpReserved : 72 octets).
+#[repr(C)]
+struct ToolInfoW {
+    cb_size: u32,
+    flags: u32,
+    hwnd: usize,
+    id: usize,
+    rect: Rect,
+    hinst: usize,
+    text: *const u16,
+    param: isize,
+    reserved: usize,
+}
+
+/// #938 : une infobulle en mode suivi (TTF_TRACK | TTF_ABSOLUTE), montrée
+/// par le programme lui-même comme le fait WinForms (ToolTip.Show pour les
+/// boutons des barres ToolStrip de Paint.NET) : TTM_ADDTOOLW, puis
+/// TTM_TRACKPOSITION et TTM_TRACKACTIVATE(TRUE). Avant, tout message autre
+/// que TTM_ADDTOOL rendait 0 et la fenêtre ne s'affichait jamais.
+#[test]
+fn infobulle_suivie_affichee_a_sa_position_938() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    const TTM_ADDTOOLW: u32 = 0x0432;
+    const TTM_GETTOOLINFOW: u32 = 0x0435;
+    const TTM_TRACKACTIVATE: u32 = 0x0411;
+    const TTM_TRACKPOSITION: u32 = 0x0412;
+    const TTM_GETBUBBLESIZE: u32 = 0x041E;
+    const TTM_UPDATETIPTEXTW: u32 = 0x0439;
+    let p = parent_window();
+    let class = w("tooltips_class32");
+    // WS_POPUP, fenêtre possédée par la fenêtre du programme.
+    let tip = unsafe {
+        user32::create_window_ex_w(
+            0x8, // WS_EX_TOPMOST
+            class.as_ptr(),
+            std::ptr::null(),
+            0x8000_0000,
+            0,
+            0,
+            0,
+            0,
+            p,
+            0,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(tip, 0);
+    notify_codes();
+    let texte = w("Rectangle");
+    let mut ti = ToolInfoW {
+        cb_size: 72,
+        flags: 0x0020 | 0x0080, // TTF_TRACK | TTF_ABSOLUTE
+        hwnd: p,
+        id: 7,
+        rect: Rect::default(),
+        hinst: 0,
+        text: texte.as_ptr(),
+        param: 0,
+        reserved: 0,
+    };
+    let info: *mut ToolInfoW = &mut ti;
+    let lp = info as isize;
+    assert_eq!(sendw(tip, TTM_ADDTOOLW, 0, lp), 1);
+    // TTM_GETTOOLINFOW : l'outil existe, son texte est rendu.
+    let mut lu = [0u16; 80];
+    unsafe { (*info).text = lu.as_mut_ptr() };
+    assert_eq!(sendw(tip, TTM_GETTOOLINFOW, 0, lp), 1);
+    assert_eq!(String::from_utf16_lossy(&lu[..9]), "Rectangle");
+    unsafe { (*info).text = texte.as_ptr() };
+    sendw(tip, TTM_TRACKPOSITION, 0, (200 << 16) | 150);
+    sendw(tip, TTM_TRACKACTIVATE, 1, lp);
+    assert!(gui::is_window_visible(tip), "infobulle suivie non affichée");
+    assert_eq!(notify_codes(), vec![-521], "TTN_SHOW");
+    let mut r = Rect::default();
+    unsafe { user32::get_window_rect(tip, &mut r) };
+    assert_eq!((r.left, r.top), (150, 200));
+    let taille = sendw(tip, TTM_GETBUBBLESIZE, 0, lp);
+    assert_eq!(
+        (r.width(), r.height()),
+        ((taille & 0xFFFF) as i32, (taille >> 16) as i32)
+    );
+    assert!(r.width() > 20 && r.height() > 10, "{r:?}");
+    // Texte plus long pendant l'affichage : la bulle s'élargit.
+    let long = w("Rectangle (touche O pour les ellipses)");
+    unsafe { (*info).text = long.as_ptr() };
+    sendw(tip, TTM_UPDATETIPTEXTW, 0, lp);
+    let mut r2 = Rect::default();
+    unsafe { user32::get_window_rect(tip, &mut r2) };
+    assert!(r2.width() > r.width(), "{r:?} -> {r2:?}");
+    // TTM_TRACKACTIVATE(FALSE) : cachée, TTN_POP.
+    sendw(tip, TTM_TRACKACTIVATE, 0, lp);
+    assert!(!gui::is_window_visible(tip));
+    assert_eq!(notify_codes(), vec![-522], "TTN_POP");
+    gui::destroy_window(tip);
+    gui::destroy_window(p);
+}
+
 /// Verrou mort entre deux fils d'interface (#3041) : un fil tape dans un
 /// champ (WM_CHAR, mesure du texte) pendant qu'un autre crée des fenêtres
 /// enfants (backend, puis nature des voisines). Le champ ne doit jamais

@@ -2,7 +2,7 @@
 //! colonnes (SysListView32), onglets (SysTabControl32), barre d'état
 //! (msctls_statusbar32), barre de progression (msctls_progress32), curseur
 //! (msctls_trackbar32), flèches haut/bas (msctls_updown32) et info-bulles
-//! (tooltips_class32, sans affichage).
+//! (tooltips_class32, affichée en mode suivi : TTF_TRACK).
 //!
 //! Même principe que les contrôles de user32 : une fenêtre enfant peinte
 //! par Winlux, qui prévient son parent par `WM_NOTIFY`.
@@ -121,6 +121,13 @@ pub(super) struct CommonState {
     tt_delays: [Option<i32>; 3],
     tt_max_width: Option<i32>,
     tt_colors: [Option<u32>; 2],
+    /// Outils inscrits (TTM_ADDTOOL), l'outil suivi affiché
+    /// (TTM_TRACKACTIVATE), la position de suivi (TTM_TRACKPOSITION, en
+    /// coordonnées écran) et TTM_ACTIVATE(FALSE).
+    tt_tools: Vec<TtTool>,
+    tt_tracked: Option<(usize, usize)>,
+    tt_pos: (i32, i32),
+    tt_inactive: bool,
 }
 
 #[derive(Clone)]
@@ -222,6 +229,7 @@ pub(super) fn paint(kind: Kind, hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
         Kind::TrackBar => paint_trackbar(hwnd, p, r),
         Kind::UpDown => paint_updown(hwnd, c, p, r),
         Kind::ToolBar | Kind::ReBar | Kind::ComboBoxEx => super::bars::paint(kind, hwnd, c, p, r),
+        Kind::ToolTip => paint_tooltip(hwnd, c, p, r),
         _ => {}
     }
 }
@@ -250,8 +258,14 @@ pub(super) unsafe fn proc_impl(
 }
 
 // =====================================================================
-// tooltips_class32 (sans affichage)
+// tooltips_class32
 // =====================================================================
+//
+// Affichage en mode suivi seulement (TTF_TRACK) : le programme place et
+// montre lui-même l'infobulle par TTM_TRACKPOSITION et TTM_TRACKACTIVATE.
+// C'est le chemin de WinForms (ToolTip.Show, pour les barres ToolStrip de
+// Paint.NET, #938). L'affichage automatique au survol (TTF_SUBCLASS,
+// TTM_RELAYEVENT) n'est pas encore fait.
 
 const TTDT_AUTOMATIC: usize = 0;
 const TTDT_RESHOW: usize = 1;
@@ -272,9 +286,428 @@ fn tooltip_delay(hwnd: usize, which: usize) -> i32 {
     }
 }
 
+const TTF_TRACK: u32 = 0x0020;
+const TTN_SHOW: i32 = -521;
+const TTN_POP: i32 = -522;
+/// Marges intérieures de la bulle (horizontale, verticale) et bordure.
+const TT_PAD: (i32, i32) = (8, 5);
+const TT_BORDER: u32 = 0x0076_7676;
+
+/// Un outil inscrit : identifié par (hwnd, uId), comme TOOLINFO.
+#[derive(Clone, Default)]
+struct TtTool {
+    flags: u32,
+    hwnd: usize,
+    id: usize,
+    rect: Rect,
+    hinst: usize,
+    /// Texte, ou identifiant de chaîne de `hinst` (lpszText < 0x10000).
+    text: String,
+    text_res: u32,
+    param: isize,
+}
+
+/// TOOLINFOW / TOOLINFOA en 64 bits (mêmes positions, texte A ou W). Les
+/// appelants x86 passent par la disposition TOOLINFO de wow32/comctl.rs.
+#[repr(C)]
+struct ToolInfo {
+    cb_size: u32,
+    flags: u32,
+    hwnd: usize,
+    id: usize,
+    rect: Rect,
+    hinst: usize,
+    text: usize,
+    param: isize,
+    reserved: usize,
+}
+
+// Même taille que la disposition TOOLINFO de wow32 (72 octets en 64 bits).
+const _: () = assert!(std::mem::size_of::<ToolInfo>() == 72);
+
+/// Taille de TOOLINFO jusqu'à lParam compris (TTTOOLINFO_V2_SIZE en 64 bits).
+const TOOLINFO_V2: u32 = 64;
+
+/// Identité (hwnd, uId) d'un TOOLINFO du programme.
+unsafe fn tool_key(lp: isize) -> Option<(usize, usize)> {
+    if lp == 0 {
+        return None;
+    }
+    let ti = lp as *const ToolInfo;
+    Some((
+        std::ptr::addr_of!((*ti).hwnd).read_unaligned(),
+        std::ptr::addr_of!((*ti).id).read_unaligned(),
+    ))
+}
+
+/// Outil décrit par un TOOLINFO du programme (`wide` : message W).
+unsafe fn read_tool(lp: isize, wide: bool) -> Option<TtTool> {
+    let (hwnd, id) = tool_key(lp)?;
+    let ti = lp as *const ToolInfo;
+    let size = std::ptr::addr_of!((*ti).cb_size).read_unaligned();
+    let text = std::ptr::addr_of!((*ti).text).read_unaligned();
+    let mut tool = TtTool {
+        flags: std::ptr::addr_of!((*ti).flags).read_unaligned(),
+        hwnd,
+        id,
+        rect: std::ptr::addr_of!((*ti).rect).read_unaligned(),
+        hinst: std::ptr::addr_of!((*ti).hinst).read_unaligned(),
+        param: if size >= TOOLINFO_V2 {
+            std::ptr::addr_of!((*ti).param).read_unaligned()
+        } else {
+            0
+        },
+        ..TtTool::default()
+    };
+    set_tool_text(&mut tool, text, wide);
+    Some(tool)
+}
+
+/// Texte d'un outil : chaîne, ressource de `hinst`, ou rien.
+/// LPSTR_TEXTCALLBACK (TTN_GETDISPINFO) n'est pas servi : texte vide.
+unsafe fn set_tool_text(tool: &mut TtTool, text: usize, wide: bool) {
+    tool.text_res = 0;
+    tool.text = match read_text_ptr(text, wide) {
+        Some(t) => t,
+        None => {
+            if text != 0 && text < 0x10000 {
+                tool.text_res = text as u32;
+            }
+            String::new()
+        }
+    };
+}
+
+/// Texte à afficher (chaîne de ressource chargée au moment voulu).
+fn tool_text(tool: &TtTool) -> String {
+    if tool.text_res == 0 {
+        return tool.text.clone();
+    }
+    let mut buf = [0u16; 1024];
+    let n = unsafe { user32::load_string_w(tool.hinst, tool.text_res, buf.as_mut_ptr(), 1024) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+/// Remplit le TOOLINFO du programme avec `tool` (TTM_GETTOOLINFO) : le texte
+/// va dans le tampon lpszText s'il y en a un (80 caractères, la taille que
+/// la documentation de TTM_GETTEXT donne aux anciens appelants).
+unsafe fn write_tool(lp: isize, tool: &TtTool, wide: bool) {
+    let ti = lp as *mut ToolInfo;
+    let size = std::ptr::addr_of!((*ti).cb_size).read_unaligned();
+    std::ptr::addr_of_mut!((*ti).flags).write_unaligned(tool.flags);
+    std::ptr::addr_of_mut!((*ti).rect).write_unaligned(tool.rect);
+    std::ptr::addr_of_mut!((*ti).hinst).write_unaligned(tool.hinst);
+    if size >= TOOLINFO_V2 {
+        std::ptr::addr_of_mut!((*ti).param).write_unaligned(tool.param);
+    }
+    let text = std::ptr::addr_of!((*ti).text).read_unaligned();
+    if text >= 0x10000 && text != usize::MAX && text != u32::MAX as usize {
+        write_text_ptr(text, 80, &tool_text(tool), wide);
+    }
+}
+
+fn find_tool(hwnd: usize, key: (usize, usize)) -> Option<TtTool> {
+    common_snapshot(hwnd)
+        .tt_tools
+        .into_iter()
+        .find(|t| (t.hwnd, t.id) == key)
+}
+
+/// Lignes et taille de la bulle pour `text`. Sans TTM_SETMAXTIPWIDTH, une
+/// seule ligne ; avec, coupure aux mots et aux retours à la ligne.
+fn tooltip_layout(hwnd: usize, text: &str) -> (Vec<String>, i32, i32) {
+    let font = snapshot(hwnd)
+        .map(|c| font_of(&c))
+        .unwrap_or_else(|| gdi32::get_stock_object(17));
+    let lines = match common_snapshot(hwnd).tt_max_width {
+        Some(w) if w >= 0 => wrap(font, text, (w - 2 * TT_PAD.0).max(1)),
+        _ => vec![text.replace(['\r', '\n'], " ")],
+    };
+    let lh = line_height(font);
+    let w = lines.iter().map(|l| measure(font, l).0).max().unwrap_or(0);
+    (
+        lines.clone(),
+        w + 2 * TT_PAD.0,
+        lh * lines.len().max(1) as i32 + 2 * TT_PAD.1,
+    )
+}
+
+/// Prévient la fenêtre de l'outil (TTN_SHOW, TTN_POP) ; idFrom = uId.
+fn tooltip_notify(hwnd: usize, tool: &TtTool, code: i32) -> isize {
+    if tool.hwnd == 0 {
+        return 0;
+    }
+    let mut hdr = NmHdr {
+        hwnd_from: hwnd,
+        id_from: tool.id,
+        code,
+    };
+    send(
+        tool.hwnd,
+        WM_NOTIFY,
+        tool.id,
+        &mut hdr as *mut NmHdr as isize,
+    )
+}
+
+/// Place l'infobulle suivie à sa position (coordonnées écran), gardée dans
+/// l'écran, à la taille de son texte.
+fn place_tooltip(hwnd: usize, tool: &TtTool) {
+    let (_, w, h) = tooltip_layout(hwnd, &tool_text(tool));
+    let (mut x, mut y) = common_snapshot(hwnd).tt_pos;
+    let (sw, sh) = (user32::get_system_metrics(0), user32::get_system_metrics(1));
+    if sw > 0 && sh > 0 {
+        x = x.min(sw - w).max(0);
+        y = y.min(sh - h).max(0);
+    }
+    // Une infobulle créée en fenêtre enfant (rare) se place dans son parent.
+    if style(hwnd) & 0x4000_0000 != 0 {
+        let mut pt = gui::Point { x, y };
+        unsafe { user32::screen_to_client(parent(hwnd), &mut pt) };
+        (x, y) = (pt.x, pt.y);
+    }
+    unsafe {
+        // HWND_TOPMOST, SWP_NOACTIVATE.
+        user32::set_window_pos(hwnd, usize::MAX, x, y, w, h, 0x0010);
+    }
+}
+
+/// Montre l'outil suivi (TTM_TRACKACTIVATE(TRUE)) : taille, position,
+/// TTN_SHOW (qui rend TRUE si le programme a placé la bulle lui-même),
+/// puis affichage sans activation.
+fn show_tracked(hwnd: usize) {
+    let s = common_snapshot(hwnd);
+    let Some(tool) = s.tt_tracked.and_then(|k| find_tool(hwnd, k)) else {
+        return;
+    };
+    if s.tt_inactive || tool_text(&tool).is_empty() {
+        return;
+    }
+    place_tooltip(hwnd, &tool);
+    if tooltip_notify(hwnd, &tool, TTN_SHOW) != 0 && user32::window_diag() {
+        eprintln!("winlux[fenetre] infobulle {hwnd:#x} placée par le programme (TTN_SHOW)");
+    }
+    unsafe {
+        user32::show_window(hwnd, 4); // SW_SHOWNOACTIVATE
+    }
+    invalidate(hwnd);
+}
+
+fn hide_tooltip(hwnd: usize) {
+    let tracked = with_common(hwnd, |s| s.tt_tracked.take());
+    if !gui::is_window_visible(hwnd) {
+        return;
+    }
+    unsafe {
+        user32::show_window(hwnd, 0);
+    }
+    if let Some(tool) = tracked.and_then(|k| find_tool(hwnd, k)) {
+        tooltip_notify(hwnd, &tool, TTN_POP);
+    }
+}
+
+/// Texte changé ou outil mis à jour pendant l'affichage : nouvelle taille.
+fn refresh_tracked(hwnd: usize, key: (usize, usize)) {
+    if common_snapshot(hwnd).tt_tracked == Some(key) && gui::is_window_visible(hwnd) {
+        if let Some(tool) = find_tool(hwnd, key) {
+            place_tooltip(hwnd, &tool);
+            invalidate(hwnd);
+        }
+    }
+}
+
+fn paint_tooltip(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
+    let s = common_snapshot(hwnd);
+    let bk = s.tt_colors[0].unwrap_or_else(|| user32::get_sys_color(24)); // COLOR_INFOBK
+    let fg = s.tt_colors[1].unwrap_or_else(|| user32::get_sys_color(23)); // COLOR_INFOTEXT
+    p.fill(r, bk);
+    p.frame(r, TT_BORDER);
+    let Some(tool) = s.tt_tracked.and_then(|k| find_tool(hwnd, k)) else {
+        return;
+    };
+    let (lines, _, _) = tooltip_layout(hwnd, &tool_text(&tool));
+    let lh = line_height(font_of(c));
+    for (i, line) in lines.iter().enumerate() {
+        p.raw_text(
+            r.left + TT_PAD.0,
+            r.top + TT_PAD.1 + lh * i as i32,
+            lh,
+            line,
+            fg,
+        );
+    }
+}
+
+/// Messages qui portent un TOOLINFO en version W (les autres : A).
+fn tooltip_wide(msg: u32) -> bool {
+    (0x0432..=0x043B).contains(&msg)
+}
+
 fn tooltip_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
+    let wide = tooltip_wide(msg);
     Some(match msg {
-        0x0404 | 0x0432 => 1, // TTM_ADDTOOLA/W
+        // TTM_ADDTOOLA/W : un outil de même (hwnd, uId) est remplacé.
+        0x0404 | 0x0432 => {
+            let Some(tool) = (unsafe { read_tool(lp, wide) }) else {
+                return Some(0);
+            };
+            with_common(hwnd, |s| {
+                s.tt_tools
+                    .retain(|t| (t.hwnd, t.id) != (tool.hwnd, tool.id));
+                s.tt_tools.push(tool);
+            });
+            1
+        }
+        // TTM_DELTOOLA/W
+        0x0405 | 0x0433 => {
+            if let Some(key) = unsafe { tool_key(lp) } {
+                if common_snapshot(hwnd).tt_tracked == Some(key) {
+                    hide_tooltip(hwnd);
+                }
+                with_common(hwnd, |s| s.tt_tools.retain(|t| (t.hwnd, t.id) != key));
+            }
+            0
+        }
+        // TTM_NEWTOOLRECTA/W
+        0x0406 | 0x0434 => {
+            if let Some(tool) = unsafe { read_tool(lp, wide) } {
+                with_common(hwnd, |s| {
+                    for t in s
+                        .tt_tools
+                        .iter_mut()
+                        .filter(|t| (t.hwnd, t.id) == (tool.hwnd, tool.id))
+                    {
+                        t.rect = tool.rect;
+                    }
+                });
+            }
+            0
+        }
+        // TTM_GETTOOLINFOA/W : TRUE si l'outil existe.
+        0x0408 | 0x0435 => match unsafe { tool_key(lp) }.and_then(|k| find_tool(hwnd, k)) {
+            Some(tool) => {
+                unsafe { write_tool(lp, &tool, wide) };
+                1
+            }
+            None => 0,
+        },
+        // TTM_SETTOOLINFOA/W : sans effet sur un outil inconnu.
+        0x0409 | 0x0436 => {
+            if let Some(tool) = unsafe { read_tool(lp, wide) } {
+                let key = (tool.hwnd, tool.id);
+                with_common(hwnd, |s| {
+                    if let Some(t) = s.tt_tools.iter_mut().find(|t| (t.hwnd, t.id) == key) {
+                        *t = tool;
+                    }
+                });
+                refresh_tracked(hwnd, key);
+            }
+            0
+        }
+        // TTM_GETTEXTA/W : wParam = taille du tampon lpszText (W) ; 80 en A.
+        0x040B | 0x0438 => {
+            if let Some(tool) = unsafe { tool_key(lp) }.and_then(|k| find_tool(hwnd, k)) {
+                let buf =
+                    unsafe { std::ptr::addr_of!((*(lp as *const ToolInfo)).text).read_unaligned() };
+                let cap = if wide {
+                    wp.min(i32::MAX as usize) as i32
+                } else {
+                    80
+                };
+                unsafe { write_text_ptr(buf, cap, &tool_text(&tool), wide) };
+            }
+            0
+        }
+        // TTM_UPDATETIPTEXTA/W
+        0x040C | 0x0439 => {
+            if let Some(key) = unsafe { tool_key(lp) } {
+                let text =
+                    unsafe { std::ptr::addr_of!((*(lp as *const ToolInfo)).text).read_unaligned() };
+                with_common(hwnd, |s| {
+                    if let Some(t) = s.tt_tools.iter_mut().find(|t| (t.hwnd, t.id) == key) {
+                        unsafe { set_tool_text(t, text, wide) };
+                    }
+                });
+                refresh_tracked(hwnd, key);
+            }
+            0
+        }
+        // TTM_GETTOOLCOUNT
+        0x040D => common_snapshot(hwnd).tt_tools.len() as isize,
+        // TTM_ACTIVATE : désactivée, l'infobulle se cache et ne s'affiche plus.
+        0x0401 => {
+            with_common(hwnd, |s| s.tt_inactive = wp == 0);
+            if wp == 0 {
+                hide_tooltip(hwnd);
+            }
+            0
+        }
+        // TTM_TRACKACTIVATE : wParam TRUE/FALSE, lParam = l'outil.
+        0x0411 => {
+            if wp != 0 {
+                let Some(key) = (unsafe { tool_key(lp) }) else {
+                    return Some(0);
+                };
+                if find_tool(hwnd, key).is_some_and(|t| t.flags & TTF_TRACK != 0) {
+                    with_common(hwnd, |s| s.tt_tracked = Some(key));
+                    show_tracked(hwnd);
+                }
+            } else {
+                hide_tooltip(hwnd);
+            }
+            0
+        }
+        // TTM_TRACKPOSITION : MAKELPARAM(x, y) en coordonnées écran.
+        0x0412 => {
+            let pos = (
+                lp as u32 as i32 as i16 as i32,
+                (lp as u32 >> 16) as i16 as i32,
+            );
+            let tracked = with_common(hwnd, |s| {
+                s.tt_pos = pos;
+                s.tt_tracked
+            });
+            if let Some(key) = tracked {
+                refresh_tracked(hwnd, key);
+            }
+            0
+        }
+        // TTM_POP
+        0x041C => {
+            hide_tooltip(hwnd);
+            0
+        }
+        // TTM_GETBUBBLESIZE : MAKELONG(largeur, hauteur) de la bulle de l'outil.
+        0x041E => match unsafe { tool_key(lp) }.and_then(|k| find_tool(hwnd, k)) {
+            Some(tool) => {
+                let (_, w, h) = tooltip_layout(hwnd, &tool_text(&tool));
+                ((w & 0xFFFF) | ((h & 0xFFFF) << 16)) as isize
+            }
+            None => 0,
+        },
+        // TTM_GETCURRENTTOOLA/W : l'outil affiché ; lParam NULL demande
+        // seulement s'il y en a un.
+        0x040F | 0x043B => {
+            let shown = gui::is_window_visible(hwnd);
+            match common_snapshot(hwnd)
+                .tt_tracked
+                .filter(|_| shown)
+                .and_then(|k| find_tool(hwnd, k))
+            {
+                Some(tool) => {
+                    if lp != 0 {
+                        unsafe {
+                            let ti = lp as *mut ToolInfo;
+                            std::ptr::addr_of_mut!((*ti).hwnd).write_unaligned(tool.hwnd);
+                            std::ptr::addr_of_mut!((*ti).id).write_unaligned(tool.id);
+                            write_tool(lp, &tool, wide);
+                        }
+                    }
+                    1
+                }
+                None => 0,
+            }
+        }
         // TTM_SETDELAYTIME : LOWORD(lParam) en ms, -1 rend la valeur par
         // défaut ; TTDT_AUTOMATIC règle les trois d'après l'apparition.
         0x0403 => {
@@ -306,6 +739,7 @@ fn tooltip_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
             with_common(hwnd, |s| {
                 s.tt_colors[(msg - 0x0413) as usize] = Some(wp as u32)
             });
+            invalidate(hwnd);
             0
         }
         0x0416 | 0x0417 => {
