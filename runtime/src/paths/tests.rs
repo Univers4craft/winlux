@@ -543,6 +543,12 @@ fn canonique_par_dossier_egale_canonicalize() {
 /// C:\Windows) ont un fichier témoin.
 #[test]
 fn temoins_des_programmes_integres() {
+    // `stub_dir()` est lu deux fois (ici puis dans `is_program_stub`) :
+    // sans le verrou, un test voisin qui change XDG_DATA_HOME entre les deux
+    // faisait échouer le test au hasard (#1702).
+    let _guard = crate::mounts::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let c = |p: &str| p.split('\\').map(String::from).collect::<Vec<_>>();
     assert!(program_stub(&c("Windows\\notepad.exe")).is_none());
     assert!(program_stub(&c("Windows\\System32\\notepad.exe")).is_none());
