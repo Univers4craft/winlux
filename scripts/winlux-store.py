@@ -2724,12 +2724,61 @@ def apt_candidate(name):
     return any(line.strip().startswith("Candidate:") and "(none)" not in line for line in out.splitlines())
 
 
+def store_lock_stale(lock):
+    """Le verrou d'installation appartient à un Store qui n'existe plus (#1038).
+
+    Un Store arrêté par SIGTERM ou SIGKILL (session fermée, `timeout`) ne
+    passe pas par son `finally` : sans ce contrôle, toute installation suivante
+    répondait « déjà en cours » jusqu'au redémarrage."""
+    try:
+        pid = int((lock / "pid").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        # Verrou sans propriétaire (ancien format, ou pid pas encore écrit) :
+        # périmé seulement s'il n'est plus tout jeune.
+        try:
+            return time.time() - lock.stat().st_mtime > 30
+        except OSError:
+            return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        pass  # vivant, à un autre compte
+    try:
+        # PID repris par un autre programme depuis.
+        return b"winlux-store" not in Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+
+
+def store_lock_held(lock=None):
+    lock = lock or RUN / "store.lock"
+    return lock.exists() and not store_lock_stale(lock)
+
+
+def take_store_lock(lock):
+    """Prend le verrou d'installation, en reprenant un verrou périmé."""
+    for attempt in range(2):
+        try:
+            lock.mkdir(parents=True)
+        except FileExistsError:
+            if attempt or not store_lock_stale(lock):
+                return False
+            shutil.rmtree(lock, ignore_errors=True)
+            continue
+        try:
+            (lock / "pid").write_text(f"{os.getpid()}\n")
+        except OSError:
+            pass
+        return True
+    return False
+
+
 def operate(action, target, hook=None, reindex=True, known=""):
     progress = Progress(action, target, hook)
     lock = RUN / "store.lock"
-    try:
-        lock.mkdir(parents=True)
-    except FileExistsError:
+    if not take_store_lock(lock):
         progress(0, tr("busy"), "error")
         return 1
     try:
@@ -2785,7 +2834,7 @@ def operate(action, target, hook=None, reindex=True, known=""):
             progress(0, tr("failed", code=code, log=STORE_RUN / "store.log"), "error")
         return code
     finally:
-        lock.rmdir()
+        shutil.rmtree(lock, ignore_errors=True)
         try:
             if reindex:
                 sources, apps = collect(False)
@@ -2982,7 +3031,7 @@ def starter_run():
                 if entry and entry[1] != "i":
                     # Le Store installe déjà autre chose : on attend son tour.
                     waited = 0
-                    while (RUN / "store.lock").exists() and waited < 3600:
+                    while store_lock_held() and waited < 3600:
                         time.sleep(3)
                         waited += 3
                     starter_write(resolved, ident, 0)
