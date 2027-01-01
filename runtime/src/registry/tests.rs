@@ -1127,3 +1127,21 @@ fn migration_1715_ignore_noms_douteux_et_arbres_partages() {
         ]
     );
 }
+
+/// #1718 : un droit noté pour une clé dont le nom porte un saut de ligne
+/// (ou des blancs aux bords) ne donne rien à une autre clé.
+#[test]
+fn droit_d_une_cle_au_nom_douteux_ne_vaut_pas_pour_une_autre_1718() {
+    let s = Sandbox::new("1718");
+    let _ = std::fs::remove_file(s.path.with_extension("grants"));
+    grant_users_write("hklm\\Software\\x\nhklm\\software\\microsoft").unwrap();
+    grant_users_write("hklm\\Software\\ Editeur1718").unwrap();
+    assert!(!users_may_write("hklm\\Software\\Microsoft\\Windows"));
+    assert!(!users_may_write("hklm\\Software\\Editeur1718"));
+    assert!(!users_may_write(
+        "hklm\\Software\\x\nhklm\\software\\microsoft"
+    ));
+    grant_users_write("hklm\\Software\\Valve1718").unwrap();
+    assert!(users_may_write("hklm\\Software\\Valve1718\\Steam"));
+    let _ = std::fs::remove_file(s.path.with_extension("grants"));
+}
