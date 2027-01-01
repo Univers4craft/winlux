@@ -42,6 +42,7 @@ mod crt;
 mod cxx;
 mod dispcall;
 mod dpapi;
+mod eptr;
 mod fiber;
 mod jobs;
 mod kernel;
@@ -1710,6 +1711,12 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
             return Some(f);
         }
     }
+    // exception_ptr x86 de msvcr100 à msvcr120 (#1738).
+    if crt {
+        if let Some(f) = eptr::override_for(func) {
+            return Some(f);
+        }
+    }
     if kernel {
         if let Some(f) = fiber::override_for(func) {
             return Some(f);
@@ -1887,6 +1894,9 @@ pub fn x86_only_candidates() -> Vec<(&'static str, String)> {
             "__CxxFrameHandler",
             "__CxxFrameHandler2",
         ] {
+            v.push((crt, f.to_string()));
+        }
+        for f in eptr::NAMES {
             v.push((crt, f.to_string()));
         }
     }
@@ -3100,6 +3110,8 @@ fn callback_args(dll: &str, func: &str) -> u32 {
         "_beginthread" if crt => bit(0),
         "CreateThread" | "CreateTimerQueueTimer" | "RegisterWaitForSingleObject" => bit(2),
         "CreateRemoteThread" | "CreateRemoteThreadEx" => bit(3),
+        // StartAddress, septième argument (Forgejo #1756).
+        "RtlCreateUserThread" => bit(6),
         "QueueUserWorkItem"
         | "FlsAlloc"
         | "SetConsoleCtrlHandler"
