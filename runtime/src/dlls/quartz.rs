@@ -1923,12 +1923,10 @@ unsafe extern "win64" fn fm_register_filter(
     }
     // Un moniker donné en entrée choisirait un autre emplacement
     // d'inscription : pas servi.
+    // En x86, le pont passe une case de 8 octets qui porte la valeur
+    // d'entrée étendue (signature `p`).
     if moniker != 0 {
-        let given = if super::legacy_com::x86() {
-            (moniker as *const u32).read_unaligned() as usize
-        } else {
-            (moniker as *const usize).read_unaligned()
-        };
+        let given = (moniker as *const usize).read_unaligned();
         if given != 0 {
             return E_NOTIMPL;
         }
@@ -1971,6 +1969,18 @@ unsafe extern "win64" fn fm_enum_matching_filters(this: usize, out: usize) -> i3
     E_NOTIMPL
 }
 
+// Signatures x86 des méthodes d'IFilterMapper2 (strmif.h, Learn) : `p`
+// seulement pour une case que la méthode remplit (IMoniker **,
+// IEnumMoniker **), que le pont relit et recopie en 4 octets au retour.
+// Un GUID, un nom ou une REGFILTER2 passés en entrée sont des `i` : marqués
+// `p`, la méthode lisait une case de 8 octets au lieu de la donnée, et le
+// retour écrivait dans le CLSID constant du programme, en lecture seule
+// (Forgejo #1751).
+const FM_CREATE_CATEGORY: &str = "iii";
+const FM_UNREGISTER_FILTER: &str = "iii";
+const FM_REGISTER_FILTER: &str = "iipiii";
+const FM_ENUM_MATCHING_FILTERS: &str = "piiiiiiiiiiiiii";
+
 fn filter_mapper_vtable() -> usize {
     vtable_sig(
         "IFilterMapper2",
@@ -1978,10 +1988,13 @@ fn filter_mapper_vtable() -> usize {
             (f(fm_qi as *const ()), "ip"),
             (f(fm_addref as *const ()), ""),
             (f(fm_release as *const ()), ""),
-            (f(fm_create_category as *const ()), "pip"),
-            (f(fm_unregister_filter as *const ()), "ppp"),
-            (f(fm_register_filter as *const ()), "pppppp"),
-            (f(fm_enum_matching_filters as *const ()), "piiiiipppiiippp"),
+            (f(fm_create_category as *const ()), FM_CREATE_CATEGORY),
+            (f(fm_unregister_filter as *const ()), FM_UNREGISTER_FILTER),
+            (f(fm_register_filter as *const ()), FM_REGISTER_FILTER),
+            (
+                f(fm_enum_matching_filters as *const ()),
+                FM_ENUM_MATCHING_FILTERS,
+            ),
         ],
     )
 }
@@ -2186,6 +2199,20 @@ mod tests {
             None => std::env::remove_var("WINLUX_REGISTRY_PATH"),
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1751 : seuls IMoniker ** (RegisterFilter) et IEnumMoniker **
+    /// (EnumMatchingFilters) sont des cases remplies par la méthode ; le pont
+    /// x86 écrivait en retour dans chaque argument marqué `p`, dont le CLSID
+    /// constant du programme.
+    #[test]
+    fn signatures_x86_du_repertoire_des_filtres_1751() {
+        assert_eq!(FM_CREATE_CATEGORY, "iii");
+        assert_eq!(FM_UNREGISTER_FILTER, "iii");
+        assert_eq!(FM_REGISTER_FILTER.find('p'), Some(2));
+        assert_eq!(FM_REGISTER_FILTER.len(), 6);
+        assert_eq!(FM_ENUM_MATCHING_FILTERS.len(), 15);
+        assert_eq!(FM_ENUM_MATCHING_FILTERS.rfind('p'), Some(0));
     }
 
     #[test]

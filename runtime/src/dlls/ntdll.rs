@@ -1555,7 +1555,10 @@ pub unsafe extern "win64" fn nt_notify_change_multiple_keys(
     event: usize,
     _apc_routine: usize,
     _apc_context: usize,
-    io_status: *mut usize,
+    // IO_STATUS_BLOCK { Status/Pointer, Information } : deux champs de la
+    // taille d'un pointeur. En `*mut usize`, le pont x86 en faisait une seule
+    // case et Information ne revenait pas au programme (#1755).
+    io_status: *mut c_void,
     filter: u32,
     watch_tree: u8,
     _buffer: usize,
@@ -1581,18 +1584,13 @@ pub unsafe extern "win64" fn nt_notify_change_multiple_keys(
             return STATUS_INVALID_PARAMETER;
         }
     }
-    if asynchronous == 0 {
-        if !io_status.is_null() {
-            *io_status = 0;
-            *io_status.add(1) = 0;
-        }
-        return 0;
-    }
+    let status = if asynchronous == 0 { 0 } else { STATUS_PENDING };
     if !io_status.is_null() {
-        *io_status = STATUS_PENDING as usize;
-        *io_status.add(1) = 0;
+        let at = io_status as usize;
+        crate::dlls::legacy_com::put_ptr(at, status as usize);
+        crate::dlls::legacy_com::put_ptr(at + crate::dlls::legacy_com::ptr_size(), 0);
     }
-    STATUS_PENDING as i32
+    status as i32
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1601,7 +1599,7 @@ pub unsafe extern "win64" fn nt_notify_change_key(
     event: usize,
     apc_routine: usize,
     apc_context: usize,
-    io_status: *mut usize,
+    io_status: *mut c_void,
     filter: u32,
     watch_tree: u8,
     buffer: usize,
@@ -2255,7 +2253,20 @@ mod memory_tests {
         let mut io = [7usize; 2];
         unsafe {
             assert_eq!(
-                nt_notify_change_multiple_keys(hkcu, 0, 0, 0, 1, 0, io.as_mut_ptr(), 4, 1, 0, 0, 1),
+                nt_notify_change_multiple_keys(
+                    hkcu,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    io.as_mut_ptr().cast(),
+                    4,
+                    1,
+                    0,
+                    0,
+                    1
+                ),
                 STATUS_PENDING as i32
             );
             assert_eq!(io, [STATUS_PENDING as usize, 0]);
@@ -2267,7 +2278,7 @@ mod memory_tests {
                     0,
                     1,
                     0,
-                    io.as_mut_ptr(),
+                    io.as_mut_ptr().cast(),
                     4,
                     1,
                     0,
@@ -2277,11 +2288,24 @@ mod memory_tests {
                 STATUS_INVALID_HANDLE
             );
             assert_eq!(
-                nt_notify_change_key(hkcu, 0, 1, 0, io.as_mut_ptr(), 0, 1, 0, 0, 1),
+                nt_notify_change_key(hkcu, 0, 1, 0, io.as_mut_ptr().cast(), 0, 1, 0, 0, 1),
                 STATUS_INVALID_PARAMETER
             );
             assert_eq!(
-                nt_notify_change_multiple_keys(hkcu, 2, 0, 0, 1, 0, io.as_mut_ptr(), 4, 1, 0, 0, 1),
+                nt_notify_change_multiple_keys(
+                    hkcu,
+                    2,
+                    0,
+                    0,
+                    1,
+                    0,
+                    io.as_mut_ptr().cast(),
+                    4,
+                    1,
+                    0,
+                    0,
+                    1
+                ),
                 STATUS_INVALID_PARAMETER
             );
         }
@@ -2856,7 +2880,10 @@ pub unsafe extern "win64" fn rtl_create_user_thread(
     start: usize,
     param: usize,
     thread: *mut usize,
-    client_id: *mut usize,
+    // CLIENT_ID { UniqueProcess, UniqueThread } : deux champs de la taille
+    // d'un pointeur. En `*mut usize`, le pont x86 en faisait une seule case
+    // et UniqueThread ne revenait pas au programme (#1755).
+    client_id: *mut c_void,
 ) -> i32 {
     let own = process == usize::MAX
         || crate::dlls::kernel32::get_process_id(process) == std::process::id();
@@ -2890,8 +2917,9 @@ pub unsafe extern "win64" fn rtl_create_user_thread(
         *thread = h;
     }
     if !client_id.is_null() {
-        *client_id = std::process::id() as usize;
-        *client_id.add(1) = tid as usize;
+        let at = client_id as usize;
+        crate::dlls::legacy_com::put_ptr(at, std::process::id() as usize);
+        crate::dlls::legacy_com::put_ptr(at + crate::dlls::legacy_com::ptr_size(), tid as usize);
     }
     STATUS_SUCCESS
 }
@@ -4189,7 +4217,7 @@ mod ouvertures_tests {
                 fil as usize,
                 0x3327,
                 &mut h,
-                cid.as_mut_ptr(),
+                cid.as_mut_ptr().cast(),
             );
             assert_eq!(st, STATUS_SUCCESS);
             assert_ne!(h, 0);
