@@ -1187,7 +1187,9 @@ pub fn flush() {
 /// Lecture cohérente du registre.
 pub fn read<T>(f: impl FnOnce(&Data) -> Result<T, i32>) -> Result<T, i32> {
     let mut cache = crate::dlls::lock(&CACHE);
-    f(current(&mut cache)?)
+    let data = current(&mut cache)?;
+    migrate_once(data);
+    f(data)
 }
 
 /// Modification atomique : relit le fichier sous verrou, applique, écrit.
@@ -1207,6 +1209,7 @@ pub fn write<T>(f: impl FnOnce(&mut Data) -> Result<T, i32>) -> Result<T, i32> {
         }
         _ => load_with_live(&path)?,
     };
+    migrate_once(&data);
     let proxy_before = proxy_values(&data);
     let out = f(&mut data)?;
     sync_proxy(&proxy_before, &data);
@@ -1388,7 +1391,7 @@ fn load_grants() -> Vec<String> {
         .map(|s| {
             s.lines()
                 .map(str::trim)
-                .filter(|l| !l.is_empty())
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
                 .map(str::to_string)
                 .collect()
         })
@@ -1424,6 +1427,104 @@ pub fn grant_users_write(path: &str) -> std::io::Result<()> {
         .append(true)
         .open(&p)?;
     writeln!(f, "{k}")
+}
+
+/// Repère, dans le fichier des droits, de la migration faite une fois par
+/// registre (#1715).
+const GRANTS_MIGRATED: &str = "# existing vendor keys granted once (#1715)";
+
+/// Clés de `hklm\Software` qui ne sont pas celles d'un éditeur, ou que
+/// plusieurs programmes partagent (couches Vulkan de Khronos, sources ODBC,
+/// OpenSSH) : elles restent refusées aux programmes non élevés, même après
+/// la migration.
+const NOT_VENDOR: &[&str] = &[
+    "classes",
+    "clients",
+    "khronos",
+    "microsoft",
+    "odbc",
+    "openssh",
+    "policies",
+    "registeredapplications",
+    "winlux",
+];
+
+/// Clés d'éditeur (`hklm\Software\<éditeur>`, vue 32 bits confondue) déjà
+/// présentes dans le registre.
+fn vendor_keys(d: &Data) -> Vec<String> {
+    let mut out: Vec<String> = d
+        .keys
+        .keys()
+        .filter_map(|k| {
+            let g = grant_key(k)?;
+            let mut parts = g.splitn(4, '\\');
+            let (_, sw, vendor) = (parts.next()?, parts.next()?, parts.next()?);
+            // Un nom qui porte un caractère de contrôle (un saut de ligne
+            // écrirait une seconde ligne, pour une autre clé, dans le
+            // fichier des droits) ou des blancs aux bords (comparé après
+            // trim) n'est pas migré.
+            let clean = !vendor.is_empty()
+                && vendor.trim() == vendor
+                && !vendor.chars().any(char::is_control);
+            (sw == "software" && clean && !NOT_VENDOR.contains(&vendor))
+                .then(|| format!("hklm\\software\\{vendor}"))
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Migration faite une fois par registre (#1715). Avant la garde des
+/// écritures machine (#431), un programme non élevé écrivait partout dans
+/// HKLM, et RegSetKeySecurity ne notait rien : un Steam installé alors n'a
+/// pas de droit enregistré pour sa clé, que son installateur avait pourtant
+/// ouverte au groupe Users, et affiche « le chemin du registre de Steam
+/// n'est pas accessible en écriture ». Les clés d'éditeur déjà présentes
+/// la première fois qu'un runtime muni de cette migration lit le registre
+/// restent donc inscriptibles, comme si leur installateur les avait
+/// ouvertes aux comptes. Les clés créées ensuite suivent la garde. HKCR,
+/// Microsoft, Policies, Clients et RegisteredApplications n'en font pas
+/// partie : gVim continue de voir HKCR refusé (#431).
+pub(crate) fn migrate_grants(d: &Data) -> std::io::Result<()> {
+    let p = grants_path();
+    let text = std::fs::read_to_string(&p).unwrap_or_default();
+    if text.lines().any(|l| l.trim() == GRANTS_MIGRATED) {
+        return Ok(());
+    }
+    let known = load_grants();
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    use std::io::Write;
+    let mut out = format!("{GRANTS_MIGRATED}\n");
+    for k in vendor_keys(d) {
+        if !known.contains(&k) {
+            out.push_str(&k);
+            out.push('\n');
+        }
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&p)?
+        .write_all(out.as_bytes())
+}
+
+/// La migration #1715 se fait avant la première lecture ou écriture du
+/// processus : l'état migré est celui que le processus a trouvé, pas celui
+/// qu'il laisse (un installateur élevé lancé après elle ne donne pas de
+/// droit à ses clés).
+fn migrate_once(d: &Data) {
+    #[cfg(not(test))]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let _ = migrate_grants(d);
+        });
+    }
+    #[cfg(test)]
+    let _ = d;
 }
 
 fn machine_target(path: &str) -> bool {

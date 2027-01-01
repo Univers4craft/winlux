@@ -1099,3 +1099,31 @@ fn runtime_visual_cpp_declare() {
     assert!(old.get(x64, "Major").is_none());
     assert!(old.get(x86, "Installed").is_some());
 }
+
+/// #1715 : la migration ne retient que des noms d'éditeur propres, hors
+/// des arbres partagés. Un saut de ligne dans un nom de clé aurait écrit
+/// une seconde ligne, pour Microsoft, dans le fichier des droits.
+#[test]
+fn migration_1715_ignore_noms_douteux_et_arbres_partages() {
+    let mut d = Data::empty();
+    for k in [
+        "hklm\\Software\\Wow6432Node\\Valve\\Steam",
+        "hklm\\Software\\Editeur",
+        "hklm\\Software\\x\nhklm\\software\\microsoft",
+        "hklm\\Software\\ blanc",
+        "hklm\\Software\\Khronos\\Vulkan\\ImplicitLayers",
+        "hklm\\Software\\ODBC\\ODBC.INI",
+        "hklm\\Software\\OpenSSH",
+        "hklm\\Software\\Classes\\Vim.Application",
+        "hkcu\\Software\\Perso",
+    ] {
+        d.raw_set(k, "V", REG_DWORD, 1u32.to_le_bytes().to_vec());
+    }
+    assert_eq!(
+        vendor_keys(&d),
+        vec![
+            "hklm\\software\\editeur".to_string(),
+            "hklm\\software\\valve".to_string(),
+        ]
+    );
+}
