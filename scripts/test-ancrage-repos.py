@@ -51,6 +51,22 @@ def move(x, y):
     subprocess.run(["xdotool", "mousemove_relative", "--", "1", "0"], check=True)
 
 
+def settle(proc, limit=30.0):
+    """Attend la fin du démarrage du suivi (import de GTK, connexion X) : une
+    seconde entière sans réveil, au plus `limit` secondes. Sur une machine
+    chargée, cache disque froid, le démarrage durait plus que les 2 s
+    prévues et la mesure « souris immobile » comptait ses lectures de
+    fichiers (87 à 174 réveils/s, #1405). Un suivi qui ne se rendort jamais
+    échoue toujours : la mesure suit l'attente."""
+    end = time.monotonic() + limit
+    while time.monotonic() < end and proc.poll() is None:
+        before = wakeups(proc.pid)
+        time.sleep(1.0)
+        if wakeups(proc.pid) == before:
+            return True
+    return False
+
+
 def idle_rate(proc, seconds=3.0):
     before = wakeups(proc.pid)
     time.sleep(seconds)
@@ -65,6 +81,7 @@ try:
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     procs.append(watch)
     time.sleep(2)
+    print("suivi démarré et au repos" if settle(watch) else "suivi toujours actif après 30 s")
     move(500, 400)
     time.sleep(1.0)  # trois tours après l'arrêt de la souris
     rate = idle_rate(watch)
