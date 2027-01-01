@@ -1919,6 +1919,15 @@ pub unsafe extern "win64" fn set_window_pos(
         crate::process::set_last_error(1400); // ERROR_INVALID_WINDOW_HANDLE
         return 0;
     };
+    // Boîte d'après un modèle que le programme redimensionne lui-même : son
+    // rectangle n'est plus celui du modèle entouré du cadre supposé, c'est
+    // celui que le programme a voulu. Le cadre appris à l'affichage est alors
+    // pris dans ce rectangle (la zone client en est l'intérieur), au lieu
+    // de remettre la zone client du modèle : la boîte de WinDirStat
+    // (450x132, cadre 4x46) recevait 446x86 puis de nouveau 450x132 (#1094).
+    if flags & SWP_NOSIZE == 0 && (cx, cy) != (old.width(), old.height()) {
+        super::dialogs::forget_assumed_frame(hwnd);
+    }
     // WM_WINDOWPOSCHANGING, envoyé avant tout changement : la fenêtre peut
     // y corriger la position ou la taille demandées (contraintes de la VCL,
     // de WinForms…), comme sous Windows (#1251).
