@@ -2417,11 +2417,22 @@ fn take_own_frame(hwnd: usize) {
 /// La fenêtre répond-elle à WM_NCHITTEST par une barre de titre ou un
 /// bouton de légende quelque part dans sa bande du haut ? C'est le signe
 /// qu'elle se déplace et se ferme sans le cadre du gestionnaire.
+///
+/// La bande sondée est le haut de sa zone client, là où elle dessine : tant
+/// que le cadre du gestionnaire est là, le rectangle Win32 le comprend, et
+/// le haut du rectangle est la barre de titre du gestionnaire. Une fenêtre
+/// qui ramène le point dans sa zone client (ScreenToClient, comme SDL pour
+/// Steam) le trouvait au-dessus d'elle ou dans son bord du haut (HTTOP),
+/// jamais sur sa légende, et le cadre restait : deux barres de titre
+/// (#1056).
 unsafe fn has_own_caption(hwnd: usize) -> bool {
     let Some(r) = gui::window_rect(hwnd) else {
         return false;
     };
-    let (w, h) = (r.width(), r.height());
+    let top = gui::client_origin(hwnd)
+        .map_or(r.top, |(_, y)| y)
+        .clamp(r.top, r.bottom);
+    let (w, h) = (r.width(), r.bottom - top);
     if w <= 0 || h <= 0 {
         return false;
     }
@@ -2439,7 +2450,7 @@ unsafe fn has_own_caption(hwnd: usize) -> bool {
             if x <= r.left || x >= r.right {
                 continue;
             }
-            let lp = pack_i16_pair(x, r.top + dy);
+            let lp = pack_i16_pair(x, top + dy);
             // HTCAPTION, HTSYSMENU, HTMINBUTTON, HTMAXBUTTON, HTCLOSE.
             if matches!(send_message_w(hwnd, 0x0084, 0, lp), 2 | 3 | 8 | 9 | 20) {
                 return true;
@@ -7921,6 +7932,72 @@ mod tests {
             assert!(own(hwnd));
             assert!(!pending_frame().iter().any(|(h, _, _)| *h == hwnd));
             destroy_window(autre);
+            destroy_window(hwnd);
+        }
+    }
+
+    unsafe extern "win64" fn proc_legende_sdl(h: usize, msg: u32, w: usize, l: isize) -> isize {
+        // SDL (Steam) : toute la surface au WM_NCCALCSIZE, et WM_NCHITTEST
+        // d'après le point ramené dans la zone client : bord du haut sur
+        // 8 pixels, barre de titre jusqu'à 40.
+        if msg == 0x0083 {
+            return 0;
+        }
+        if msg == 0x0084 {
+            let mut p = Point {
+                x: (l & 0xFFFF) as i16 as i32,
+                y: ((l >> 16) & 0xFFFF) as i16 as i32,
+            };
+            screen_to_client(h, &mut p);
+            return match p.y {
+                0..=7 => 12,
+                8..=39 => 2,
+                _ => 1,
+            };
+        }
+        gui::def_window_proc(h, msg, w, l)
+    }
+
+    /// #1056 : avec le cadre du gestionnaire encore là (2,2,39,7 au banc,
+    /// Steam), la sonde de légende vise le haut de la zone client, pas la
+    /// barre de titre du gestionnaire comprise dans le rectangle Win32.
+    #[test]
+    fn legende_trouvee_sous_le_cadre_du_gestionnaire_1056() {
+        unsafe {
+            let name: Vec<u16> = "Winlux1056Sdl".encode_utf16().chain([0]).collect();
+            let wc = gui::WndClassA {
+                style: 0,
+                wnd_proc: proc_legende_sdl as *const () as usize,
+                cls_extra: 0,
+                wnd_extra: 0,
+                instance: 0,
+                icon: 0,
+                cursor: 0,
+                background: 0,
+                menu_name: std::ptr::null(),
+                class_name: name.as_ptr().cast(),
+            };
+            assert_ne!(register_class_w(&wc), 0);
+            let hwnd = create_window_ex_w(
+                0,
+                name.as_ptr(),
+                name.as_ptr(),
+                0x06CF_0000,
+                62,
+                79,
+                1400,
+                900,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(hwnd, 0);
+            gui::set_frame_keep_outer(hwnd, [2, 2, 39, 7]);
+            assert!(
+                has_own_caption(hwnd),
+                "légende sous le cadre du gestionnaire non trouvée"
+            );
             destroy_window(hwnd);
         }
     }
