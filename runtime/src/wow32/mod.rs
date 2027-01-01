@@ -38,6 +38,7 @@ mod com_webbrowser;
 mod com_winrt;
 mod comctl;
 mod comdlg;
+mod concrt;
 mod crt;
 mod cxx;
 mod dispcall;
@@ -1664,6 +1665,12 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
             return Some(f);
         }
     }
+    // ConcRT x86 de msvcr110 / msvcr120 : fonctions cdecl (#1742).
+    if crt {
+        if let Some(f) = concrt::override_for(func) {
+            return Some(f);
+        }
+    }
     if kernel {
         if let Some(f) = fiber::override_for(func) {
             return Some(f);
@@ -1846,6 +1853,9 @@ pub fn x86_only_candidates() -> Vec<(&'static str, String)> {
         for f in eptr::NAMES {
             v.push((crt, f.to_string()));
         }
+        for f in concrt::names() {
+            v.push((crt, f.to_string()));
+        }
     }
     for f in [
         "InterlockedIncrement",
@@ -1865,6 +1875,11 @@ pub fn x86_only_candidates() -> Vec<(&'static str, String)> {
 pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
     let n = crate::dlls::normalize(dll);
     if let Some(code) = fiber::code_for(n == "kernel32" || n == "ntdll", func) {
+        return Some(code);
+    }
+    // ConcRT x86 de msvcr110 / msvcr120 : méthodes thiscall (#1742).
+    let crt_dll = n == "msvcrt" || n == "ucrtbase" || n.starts_with("msvcr");
+    if let Some(code) = concrt::code_for(crt_dll, func) {
         return Some(code);
     }
     let label = format!("{}!{func}", dll.to_ascii_lowercase());
