@@ -5310,12 +5310,13 @@ mod tests {
                 1
             );
             assert_eq!(n, 0);
-            assert_eq!(
-                setsockopt(cli, WIN_SOL_SOCKET, 0x7010, std::ptr::null(), 0),
-                0
-            );
+            // #752 : l'échec vu sous charge (-1 au lieu de 0) dit maintenant
+            // son code : 10038 si la socket a été fermée ou reprise par un
+            // autre test, 997 si l'envoi est resté en attente.
+            let r = setsockopt(cli, WIN_SOL_SOCKET, 0x7010, std::ptr::null(), 0);
+            assert_eq!(r, 0, "SO_UPDATE_CONNECT_CONTEXT : {}", wsa_get_last_error());
             let acc = accept(srv, std::ptr::null_mut(), std::ptr::null_mut());
-            assert_ne!(acc, INVALID_SOCKET);
+            assert_ne!(acc, INVALID_SOCKET, "accept : {}", wsa_get_last_error());
 
             // Réception sans données : en attente, puis paquet à l'arrivée.
             let mut data = [0u8; 16];
@@ -5348,7 +5349,8 @@ mod tests {
             let sov = new_overlapped();
             let sovp = &*sov as *const _ as usize;
             let mut sent = 0u32;
-            assert_eq!(wsa_send(cli, &sb, 1, &mut sent, 0, sovp, 0), 0);
+            let r = wsa_send(cli, &sb, 1, &mut sent, 0, sovp, 0);
+            assert_eq!(r, 0, "WSASend immédiat : {}", wsa_get_last_error());
             assert_eq!(sent, 5);
             assert_eq!(next_packet(port), (1, 5, 7, sovp));
             let mut back = [0u8; 8];
