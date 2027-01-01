@@ -1264,7 +1264,7 @@ unsafe fn draw_rail(g: &mut Gfx, f: &Frame) {
         Glyph::Download,
         t(b"Biblioth\xE8que", b"Library"),
         lib,
-        UPDATES > 0,
+        UPDATES + SYSTEM_UPDATES > 0,
         Action::Nav(4),
     );
     item(
@@ -1999,7 +1999,9 @@ unsafe fn draw_library(g: &mut Gfx, body: &Rect) {
     let mut y = body.top - SCROLL;
     let mut title: Buf<64> = Buf::new();
     title.push(t(b"Mises \xE0 jour", b"Updates"));
-    title.push(b" (").num(UPDATES).push(b")");
+    // Les mises à jour du système comptent aussi : « Mises à jour (0) »
+    // au-dessus de « 17 mises à jour du système » se contredisait (#100).
+    title.push(b" (").num(UPDATES + SYSTEM_UPDATES).push(b")");
     heading(g, body.left, y, title.get(), body);
     if y >= body.top {
         let label = t(b"Tout mettre \xE0 jour", b"Update all");
@@ -2011,10 +2013,17 @@ unsafe fn draw_library(g: &mut Gfx, body: &Rect) {
     y += 40;
     if SYSTEM_UPDATES > 0 && y >= body.top && y + 20 <= body.bottom {
         let mut s: Buf<120> = Buf::new();
-        s.num(SYSTEM_UPDATES).push(t(
-            b" mise(s) \xE0 jour du syst\xE8me Linux (apt) incluse(s) dans \xAB Tout mettre \xE0 jour \xBB.",
-            b" Linux system update(s) (apt) included in \"Update all\".",
-        ));
+        s.num(SYSTEM_UPDATES).push(if SYSTEM_UPDATES == 1 {
+            t(
+                b" mise \xE0 jour du syst\xE8me Linux (apt) incluse dans \xAB Tout mettre \xE0 jour \xBB.",
+                b" Linux system update (apt) included in \"Update all\".",
+            )
+        } else {
+            t(
+                b" mises \xE0 jour du syst\xE8me Linux (apt) incluses dans \xAB Tout mettre \xE0 jour \xBB.",
+                b" Linux system updates (apt) included in \"Update all\".",
+            )
+        });
         text(g.hdc, g.f.caption, p.text2, body.left, y, s.get());
     }
     y += 28;
@@ -2026,7 +2035,9 @@ unsafe fn draw_library(g: &mut Gfx, body: &Rect) {
             any = true;
         }
     }
-    if !any {
+    // « Tout est à jour » seulement quand il ne reste rien, système compris
+    // (#100).
+    if !any && SYSTEM_UPDATES == 0 {
         if y >= body.top && y + 20 <= body.bottom {
             text(
                 g.hdc,
@@ -3020,10 +3031,16 @@ const STORE_TRANSLATIONS: &[(&[u8], &[u8], &[u8], &[u8])] = &[
         b"Alle aktualisieren",
     ),
     (
-        b" mise(s) \xE0 jour du syst\xE8me Linux (apt) incluse(s) dans \xAB Tout mettre \xE0 jour \xBB.",
-        b" Linux system update(s) (apt) included in \"Update all\".",
-        b" actualizaci\xF3n(es) del sistema Linux (apt) incluida(s) en \xABActualizar todo\xBB.",
-        b" Linux-Systemupdate(s) (apt) in \x84Alle aktualisieren\x93 enthalten.",
+        b" mise \xE0 jour du syst\xE8me Linux (apt) incluse dans \xAB Tout mettre \xE0 jour \xBB.",
+        b" Linux system update (apt) included in \"Update all\".",
+        b" actualizaci\xF3n del sistema Linux (apt) incluida en \xABActualizar todo\xBB.",
+        b" Linux-Systemupdate (apt) in \x84Alle aktualisieren\x93 enthalten.",
+    ),
+    (
+        b" mises \xE0 jour du syst\xE8me Linux (apt) incluses dans \xAB Tout mettre \xE0 jour \xBB.",
+        b" Linux system updates (apt) included in \"Update all\".",
+        b" actualizaciones del sistema Linux (apt) incluidas en \xABActualizar todo\xBB.",
+        b" Linux-Systemupdates (apt) in \x84Alle aktualisieren\x93 enthalten.",
     ),
     (
         b"Tout est \xE0 jour.",

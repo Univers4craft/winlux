@@ -380,6 +380,15 @@ unsafe extern "win64" fn type_info_compare(a: usize, b: usize) -> i32 {
     }
 }
 
+/// type_info::operator== / != (x64, this dans rcx) : même type quand les
+/// noms décorés sont égaux (#1253). bool depuis msvcr110, int avant.
+unsafe extern "win64" fn type_info_eq(a: usize, b: usize) -> i32 {
+    (a == b || (a != 0 && b != 0 && type_info_compare(a, b) == 0)) as i32
+}
+unsafe extern "win64" fn type_info_ne(a: usize, b: usize) -> i32 {
+    (type_info_eq(a, b) == 0) as i32
+}
+
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
         "_telli64" => fn telli64, "_tell" => fn tell, "_eof" => fn eof, "_commit" => fn commit,
@@ -395,12 +404,42 @@ pub fn exports() -> crate::dlls::Exports {
         "_set_abort_behavior" => fn set_abort_behavior, "_set_new_handler" => fn set_new_handler,
         "_crt_at_quick_exit" => fn crt_at_quick_exit,
         "__std_type_info_compare" => fn type_info_compare,
+        "??8type_info@@QEBA_NAEBV0@@Z" => fn type_info_eq, "??9type_info@@QEBA_NAEBV0@@Z" => fn type_info_ne,
+        "??8type_info@@QEBAHAEBV0@@Z" => fn type_info_eq, "??9type_info@@QEBAHAEBV0@@Z" => fn type_info_ne,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// type_info::operator== / != x64 : noms décorés à +16 (#1253).
+    #[test]
+    fn type_info_egalite_x64() {
+        let mk = |n: &[u8]| {
+            let mut v = vec![0u8; 16];
+            v.extend_from_slice(n);
+            v
+        };
+        let (a, a2, b) = (mk(b".?AVa@@\0"), mk(b".?AVa@@\0"), mk(b".?AVb@@\0"));
+        let (pa, pa2, pb) = (
+            a.as_ptr() as usize,
+            a2.as_ptr() as usize,
+            b.as_ptr() as usize,
+        );
+        unsafe {
+            assert_eq!(type_info_eq(pa, pa2), 1);
+            assert_eq!(type_info_eq(pa, pb), 0);
+            assert_eq!(type_info_ne(pa, pb), 1);
+            assert_eq!(type_info_eq(pa, 0), 0);
+        }
+        for n in [
+            "??8type_info@@QEBA_NAEBV0@@Z",
+            "??9type_info@@QEBAHAEBV0@@Z",
+        ] {
+            assert!(crate::dlls::lookup("msvcrt", n).is_some(), "{n}");
+        }
+    }
 
     #[test]
     fn imports_crt_de_l_odt_servis() {
