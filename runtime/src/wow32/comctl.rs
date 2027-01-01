@@ -163,6 +163,51 @@ static TOOLINFO: Layout = Layout {
     ],
 };
 
+/// MSG de TTM_RELAYEVENT (#1708) : hwnd, message, wParam, lParam, time, pt.
+static MSG: Layout = Layout {
+    size32: 28,
+    size64: 48,
+    fields: &[
+        P(0, 0),
+        D(4, 8),
+        P(8, 16),
+        P(12, 24),
+        D(16, 32),
+        N(20, 36, 8),
+    ],
+};
+
+/// NMTTDISPINFOW / NMTTDISPINFOA (TTN_GETDISPINFO, #1708) : NMHDR,
+/// lpszText, szText[80], hinst, uFlags, lParam.
+static NMTTDISPINFOW: Layout = Layout {
+    size32: 188,
+    size64: 216,
+    fields: &[
+        P(0, 0),
+        P(4, 8),
+        D(8, 16),
+        P(12, 24),
+        N(16, 32, 160),
+        P(176, 192),
+        D(180, 200),
+        P(184, 208),
+    ],
+};
+static NMTTDISPINFOA: Layout = Layout {
+    size32: 108,
+    size64: 136,
+    fields: &[
+        P(0, 0),
+        P(4, 8),
+        D(8, 16),
+        P(12, 24),
+        N(16, 32, 80),
+        P(96, 112),
+        D(100, 120),
+        P(104, 128),
+    ],
+};
+
 /// COMBOBOXEXITEM : iItem est un INT_PTR, pszText et lParam des pointeurs.
 /// Lue telle quelle, la structure x86 donnait au contrôle un pszText fait
 /// de iImage et iSelectedImage (0x1_0000_0000 pour les images 0 et 1 :
@@ -608,6 +653,8 @@ pub(super) fn convert_message(
             0x408 | 0x435 | 0x40E | 0x43A | 0x40F | 0x43B if lparam != 0 => {
                 Some(struct_in(&TOOLINFO, lparam, rd(lparam) as usize, wp, true))
             }
+            // RELAYEVENT : un MSG (#1708).
+            0x407 if lparam != 0 => Some(struct_in(&MSG, lparam, MSG.size32, wp, false)),
             // ADDTOOL, DELTOOL, NEWTOOLRECT, SETTOOLINFO, UPDATETIPTEXT,
             // GETTEXT (A/W, le texte va dans le tampon lpszText du programme),
             // TRACKACTIVATE et GETBUBBLESIZE (#938).
@@ -640,6 +687,41 @@ fn struct_out(layout: &'static Layout, ptr: usize, wparam: usize, back: bool) ->
         done: Some(Box::new(move |r| {
             if back {
                 unsafe { layout.to64(x86.as_ptr() as usize, ptr as *mut u8) };
+            }
+            drop(x86);
+            r
+        })),
+    }
+}
+
+/// NMTTDISPINFO pour le code x86. Le contrôle fait pointer lpszText sur
+/// szText : le code x86 reçoit l'adresse de son szText à lui, et s'il
+/// pointe lpszText dans son szText, la valeur rendue désigne le szText 64
+/// bits (le tampon x86 est libéré au retour).
+fn dispinfo_out(ptr: usize, wparam: usize, wide: bool) -> Converted {
+    let layout: &'static Layout = if wide { &NMTTDISPINFOW } else { &NMTTDISPINFOA };
+    let sz_len = if wide { 160 } else { 80 };
+    let mut x86 = vec![0u64; (layout.size32 + 256) / 8];
+    let base = x86.as_mut_ptr() as usize;
+    unsafe {
+        layout.to32(ptr as *const u8, base);
+        let text64 = ((ptr + 24) as *const u64).read_unaligned() as usize;
+        if text64 == ptr + 32 {
+            ((base + 12) as *mut u32).write_unaligned((base + 16) as u32);
+        }
+    }
+    Converted {
+        wparam,
+        lparam: base as isize,
+        done: Some(Box::new(move |r| {
+            let base = x86.as_ptr() as usize;
+            unsafe {
+                let text32 = ((base + 12) as *const u32).read_unaligned() as usize;
+                layout.to64(base, ptr as *mut u8);
+                if (base + 16..base + 16 + sz_len).contains(&text32) {
+                    ((ptr + 24) as *mut u64)
+                        .write_unaligned((ptr + 32 + (text32 - base - 16)) as u64);
+                }
             }
             drop(x86);
             r
@@ -853,6 +935,8 @@ pub(super) fn convert_to_x86(
                 {
                     (nmmouse(), false)
                 }
+                // TTN_GETDISPINFOA / W : lpszText peut désigner szText.
+                -520 | -530 => return Some(dispinfo_out(ptr, wparam, code == -530)),
                 _ => notify_layout(code),
             };
             Some(struct_out(layout, ptr, wparam, back))
@@ -1001,6 +1085,9 @@ mod tests {
             &TBBUTTON,
             &TBBUTTONINFO,
             &TOOLINFO,
+            &MSG,
+            &NMTTDISPINFOW,
+            &NMTTDISPINFOA,
             &COMBOBOXEXITEM,
             &REBARBANDINFO,
             &DRAWITEMSTRUCT,

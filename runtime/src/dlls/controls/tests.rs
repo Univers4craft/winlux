@@ -88,6 +88,14 @@ extern "win64" fn parent_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> is
                 }
             }
         }
+        if code == -530 {
+            // TTN_GETDISPINFOW : NMHDR (24), lpszText (24), szText[80] (32).
+            unsafe {
+                let s = w("Aide au survol");
+                let sz = (lp as *mut u8).add(32) as *mut u16;
+                std::ptr::copy_nonoverlapping(s.as_ptr(), sz, s.len());
+            }
+        }
         if code == -177 {
             // LVN_GETDISPINFOW : NMHDR (24 octets) puis LVITEMW
             unsafe {
@@ -2487,6 +2495,149 @@ fn infobulle_de_winforms_sans_ws_popup_reste_une_bulle_1714() {
     );
     assert_eq!((r.left, r.top), (150, 200));
     sendw(tip, TTM_TRACKACTIVATE, 0, lp);
+    gui::destroy_window(tip);
+    gui::destroy_window(p);
+}
+
+/// #1708 : infobulle au survol. Un outil TTF_SUBCLASS voit les messages de
+/// souris de sa fenêtre au passage de DispatchMessage ; un autre les reçoit
+/// par TTM_RELAYEVENT. Pointeur posé sur l'outil pendant le délai
+/// d'apparition : la bulle s'ouvre sous lui, son texte LPSTR_TEXTCALLBACK
+/// demandé par TTN_GETDISPINFOW ; un clic la cache, et elle se cache aussi
+/// quand le pointeur quitte l'outil.
+#[test]
+fn infobulle_au_survol_et_texte_demande_1708() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _c = gui::CURSOR_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    const TTM_ADDTOOLW: u32 = 0x0432;
+    const TTM_SETDELAYTIME: u32 = 0x0403;
+    const TTM_RELAYEVENT: u32 = 0x0407;
+    let p = parent_window();
+    let class = w("tooltips_class32");
+    let tip = unsafe {
+        user32::create_window_ex_w(
+            0,
+            class.as_ptr(),
+            std::ptr::null(),
+            0x01,
+            0,
+            0,
+            0,
+            0,
+            p,
+            0,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(tip, 0);
+    let pump_for = |ms: u64, until: &dyn Fn() -> bool| {
+        let start = std::time::Instant::now();
+        let mut m: gui::Msg = unsafe { std::mem::zeroed() };
+        while start.elapsed() < std::time::Duration::from_millis(ms) && !until() {
+            while unsafe { user32::peek_message_w(&mut m, 0, 0, 0, 1) } != 0 {
+                unsafe { user32::dispatch_message_w(&m) };
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let pump = |until: &dyn Fn() -> bool| pump_for(2000, until);
+    let mouse = |msg: u32, x: i32, y: i32| {
+        let m = gui::Msg::new(p, msg, 0, ((y << 16) | (x & 0xFFFF)) as isize);
+        unsafe { user32::dispatch_message_w(&m) };
+    };
+    let cursor_at = |x: i32, y: i32| {
+        let mut pt = gui::Point { x, y };
+        unsafe { user32::client_to_screen(p, &mut pt) };
+        gui::set_cursor_screen_pos(pt.x, pt.y);
+        pt
+    };
+    sendw(tip, TTM_SETDELAYTIME, 3, 1); // TTDT_INITIAL : 1 ms
+                                        // Outil TTF_SUBCLASS, texte demandé (LPSTR_TEXTCALLBACK).
+    let mut ti = ToolInfoW {
+        cb_size: 64,
+        flags: 0x0010,
+        hwnd: p,
+        id: 3,
+        rect: Rect {
+            left: 10,
+            top: 10,
+            right: 110,
+            bottom: 40,
+        },
+        hinst: 0,
+        text: usize::MAX as *const u16,
+        param: 0,
+        reserved: 0,
+    };
+    assert_eq!(
+        sendw(tip, TTM_ADDTOOLW, 0, &mut ti as *mut ToolInfoW as isize),
+        1
+    );
+    notify_codes();
+    let at = cursor_at(20, 20);
+    mouse(0x0200, 20, 20);
+    pump(&|| gui::is_window_visible(tip));
+    assert!(gui::is_window_visible(tip), "bulle au survol non affichée");
+    let codes = notify_codes();
+    assert!(codes.contains(&-530), "TTN_GETDISPINFOW : {codes:?}");
+    assert!(codes.contains(&-521), "TTN_SHOW : {codes:?}");
+    let mut r = Rect::default();
+    unsafe { user32::get_window_rect(tip, &mut r) };
+    assert_eq!((r.left, r.top), (at.x, at.y + 20), "sous le pointeur");
+    // « Aide au survol » est plus large qu'une bulle vide.
+    assert!(r.width() > 40, "{r:?}");
+    // Un clic la cache, et le pointeur resté sur l'outil ne la rouvre pas.
+    mouse(0x0201, 20, 20);
+    assert!(!gui::is_window_visible(tip));
+    assert!(notify_codes().contains(&-522), "TTN_POP");
+    mouse(0x0200, 21, 20);
+    pump_for(150, &|| gui::is_window_visible(tip));
+    assert!(!gui::is_window_visible(tip), "rouverte après un clic");
+    // Hors de l'outil puis de nouveau dessus : elle revient.
+    mouse(0x0200, 200, 100);
+    cursor_at(30, 20);
+    mouse(0x0200, 30, 20);
+    pump(&|| gui::is_window_visible(tip));
+    assert!(gui::is_window_visible(tip), "pas rouverte au retour");
+    // Le pointeur quitte l'outil sans message de souris (vers une autre
+    // fenêtre) : la bulle se cache d'elle-même.
+    cursor_at(300, 300);
+    pump(&|| !gui::is_window_visible(tip));
+    assert!(
+        !gui::is_window_visible(tip),
+        "restée après la sortie du pointeur"
+    );
+
+    // Outil sans TTF_SUBCLASS : rien sans TTM_RELAYEVENT, affiché avec.
+    let texte = w("Relayé");
+    let mut t2 = ToolInfoW {
+        cb_size: 64,
+        flags: 0,
+        hwnd: p,
+        id: 4,
+        rect: Rect {
+            left: 10,
+            top: 60,
+            right: 110,
+            bottom: 90,
+        },
+        hinst: 0,
+        text: texte.as_ptr(),
+        param: 0,
+        reserved: 0,
+    };
+    assert_eq!(
+        sendw(tip, TTM_ADDTOOLW, 0, &mut t2 as *mut ToolInfoW as isize),
+        1
+    );
+    cursor_at(20, 70);
+    let mut m = gui::Msg::new(p, 0x0200, 0, (70 << 16) | 20);
+    sendw(tip, TTM_RELAYEVENT, 0, &mut m as *mut gui::Msg as isize);
+    pump(&|| gui::is_window_visible(tip));
+    assert!(gui::is_window_visible(tip), "TTM_RELAYEVENT");
     gui::destroy_window(tip);
     gui::destroy_window(p);
 }
