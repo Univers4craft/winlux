@@ -167,6 +167,63 @@ pub fn pin(base: usize) {
     }
 }
 
+/// Modules dont le code est en cours d'appel par un thread qui naît ou
+/// meurt (DLL_THREAD_ATTACH/DETACH, rappels TLS) : base → (appels en cours,
+/// taille à démapper quand le dernier finit). Sous Windows, le verrou du
+/// chargeur sépare ces appels de FreeLibrary ; ici, un module libéré
+/// pendant un tel appel sort de la liste tout de suite mais n'est démappé
+/// qu'à la fin du dernier appel (#1722).
+static IN_USE: Mutex<Vec<(usize, u32, Option<usize>)>> = Mutex::new(Vec::new());
+
+/// Un module tenu en mémoire le temps d'un appel de thread.
+pub struct ModuleUse(usize);
+
+impl Drop for ModuleUse {
+    fn drop(&mut self) {
+        let unmap = {
+            let mut used = IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(i) = used.iter().position(|u| u.0 == self.0) else {
+                return;
+            };
+            used[i].1 -= 1;
+            if used[i].1 != 0 {
+                return;
+            }
+            used.swap_remove(i).2
+        };
+        if let Some(size) = unmap {
+            libc_munmap(self.0, size);
+        }
+    }
+}
+
+/// Le module `base` s'il est encore chargé et initialisé, tenu en mémoire
+/// jusqu'à la fin de la garde rendue : un FreeLibrary concurrent ne le
+/// démappe pas sous l'appel (#1722).
+pub fn use_module(base: usize) -> Option<(Module, ModuleUse)> {
+    let mods = MODULES.lock().unwrap();
+    let m = mods.iter().find(|m| m.base == base && m.initialized)?;
+    let mut used = IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+    match used.iter_mut().find(|u| u.0 == base) {
+        Some(u) => u.1 += 1,
+        None => used.push((base, 1, None)),
+    }
+    Some((m.clone(), ModuleUse(base)))
+}
+
+/// Démappe un module retiré de la liste, ou le laisse au dernier appel de
+/// thread en cours sur lui.
+fn unmap_unless_in_use(base: usize, size: usize) {
+    {
+        let mut used = IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(u) = used.iter_mut().find(|u| u.0 == base) {
+            u.2 = Some(size);
+            return;
+        }
+    }
+    libc_munmap(base, size);
+}
+
 /// Retire de la liste et démappe un module dont le compteur est tombé à
 /// zéro (après son DllMain(DLL_PROCESS_DETACH)). Rend le module retiré.
 pub fn unload(base: usize) -> Option<Module> {
@@ -181,7 +238,7 @@ pub fn unload(base: usize) -> Option<Module> {
     };
     crate::ldr::sync();
     crate::dlls::kernel32::unregister_image(m.base);
-    libc_munmap(m.base, m.size);
+    unmap_unless_in_use(m.base, m.size);
     Some(m)
 }
 
@@ -2928,5 +2985,112 @@ mod tests_winsxs {
             )]
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod tests_modules_tenus_1722 {
+    use super::*;
+
+    fn mapped(base: usize, size: usize) -> bool {
+        let mut v = vec![0u8; size.div_ceil(PAGE)];
+        unsafe { libc::mincore(base as *mut libc::c_void, size, v.as_mut_ptr()) == 0 }
+    }
+
+    fn fake(base: usize, size: usize) -> Module {
+        Module {
+            name: format!("winlux-1722-{base:x}.dll"),
+            path: format!("/tmp/winlux-1722-{base:x}.dll").into(),
+            base,
+            size,
+            pe: crate::pe::PeImage {
+                characteristics: 0,
+                entry_rva: 0,
+                image_base: 0,
+                section_alignment: 0x1000,
+                size_of_image: size as u32,
+                size_of_headers: 0,
+                subsystem: 3,
+                dll_characteristics: 0,
+                stack_reserve: 0,
+                stack_commit: 0,
+                dirs: vec![crate::pe::DataDir::default(); 16],
+                sections: vec![],
+                il_only32: false,
+                x86: false,
+            },
+            tls: None,
+            initialized: true,
+            refcount: 0,
+        }
+    }
+
+    /// #1722 : un thread qui s'attache tient le module ; un autre thread le
+    /// libère pendant l'appel. Le module sort de la liste tout de suite, mais
+    /// ses pages restent là jusqu'à la fin de l'appel, puis sont rendues.
+    #[test]
+    fn module_libere_pendant_l_attache_d_un_thread_1722() {
+        let size = 2 * PAGE;
+        let base = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        } as usize;
+        assert_ne!(base, libc::MAP_FAILED as usize);
+        unsafe { *(base as *mut u8) = 0xc3 };
+        MODULES.lock().unwrap().push(fake(base, size));
+
+        let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let (freed_tx, freed_rx) = std::sync::mpsc::channel::<()>();
+        // Thread qui naît : tient le module le temps de son DLL_THREAD_ATTACH.
+        let attach = std::thread::spawn(move || {
+            let (m, tenu) = use_module(base).expect("module chargé");
+            held_tx.send(()).unwrap();
+            freed_rx.recv().unwrap();
+            // Le module a été libéré par l'autre thread : son code est
+            // toujours lisible pendant l'appel.
+            let first = unsafe { *(m.base as *const u8) };
+            drop(tenu);
+            first
+        });
+        held_rx.recv().unwrap();
+        // Autre thread : FreeLibrary du dernier utilisateur (comme `unload`).
+        MODULES.lock().unwrap().retain(|m| m.base != base);
+        unmap_unless_in_use(base, size);
+        assert!(mapped(base, size), "démappé sous l'appel du thread");
+        assert!(use_module(base).is_none(), "plus dans la liste");
+        freed_tx.send(()).unwrap();
+        assert_eq!(attach.join().unwrap(), 0xc3);
+        // Fin de l'appel : démappé.
+        assert!(!mapped(base, size));
+    }
+
+    /// Un module absent ou déjà détaché (DLL_PROCESS_DETACH fait) n'est pas
+    /// appelé, et sans appel en cours, la libération démappe tout de suite.
+    #[test]
+    fn module_detache_ou_sans_appel_en_cours_1722() {
+        let size = PAGE;
+        let base = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        } as usize;
+        let mut m = fake(base, size);
+        m.initialized = false;
+        MODULES.lock().unwrap().push(m);
+        assert!(use_module(base).is_none());
+        MODULES.lock().unwrap().retain(|m| m.base != base);
+        unmap_unless_in_use(base, size);
+        assert!(!mapped(base, size));
     }
 }
