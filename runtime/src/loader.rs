@@ -282,13 +282,34 @@ pub fn find_module_by_addr(addr: usize) -> Option<Module> {
 }
 
 pub fn find_module_by_name(name: &str) -> Option<Module> {
-    let n = dlls::normalize(name);
     MODULES
         .lock()
         .unwrap()
         .iter()
-        .find(|m| dlls::normalize(&m.name) == n)
+        .find(|m| same_module_name(&m.name, name))
         .cloned()
+}
+
+/// Vrai si le module chargé `loaded` répond au nom `wanted`. Les noms
+/// normalisés se comparent (casse, chemin, « .dll », contrats api-ms-win),
+/// sauf pour les redistribuables dont la vraie DLL passe avant la nôtre :
+/// msvcp80 à msvcp120 se normalisent tous en msvcp140, mais un vrai
+/// msvcp110.dll chargé n'est pas MSVCP80.dll. DevIL.dll (Worms W.M.D)
+/// demandait les exports de msvcp80 et recevait le vrai msvcp110 (#1733).
+fn same_module_name(loaded: &str, wanted: &str) -> bool {
+    let n = dlls::normalize(wanted);
+    if dlls::normalize(loaded) != n {
+        return false;
+    }
+    if !dlls::prefers_real_file(&n) {
+        return true;
+    }
+    let base = |s: &str| {
+        let l = s.to_ascii_lowercase();
+        let l = l.rsplit(['\\', '/']).next().unwrap_or(&l).to_string();
+        l.strip_suffix(".dll").map(str::to_string).unwrap_or(l)
+    };
+    base(loaded) == base(wanted)
 }
 
 pub fn find_module_by_path(path: &Path) -> Option<Module> {
@@ -2062,6 +2083,25 @@ pub fn mark_initialized(base: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Un vrai msvcp110.dll chargé ne répond pas à MSVCP80.dll ni à
+    /// msvcp120.dll, même nom normalisé (msvcp140) ; la casse, le chemin et
+    /// « .dll » restent libres, et les autres alias aussi (#1733).
+    #[test]
+    fn nom_de_module_des_redistribuables_sans_alias() {
+        assert!(super::same_module_name("msvcp110.dll", "MSVCP110.DLL"));
+        assert!(super::same_module_name("msvcp110.dll", "msvcp110"));
+        assert!(super::same_module_name(
+            "msvcp110.dll",
+            "C:\\Windows\\SysWOW64\\msvcp110.dll"
+        ));
+        assert!(!super::same_module_name("msvcp110.dll", "MSVCP80.dll"));
+        assert!(!super::same_module_name("msvcp110.dll", "msvcp120.dll"));
+        assert!(!super::same_module_name("msvcp110.dll", "msvcp140.dll"));
+        assert!(!super::same_module_name("msvcp140.dll", "msvcp110.dll"));
+        assert!(super::same_module_name("KERNEL32.dll", "kernel32"));
+        assert!(!super::same_module_name("user32.dll", "gdi32.dll"));
+    }
+
     /// #3244 : un chargement en données (LoadLibraryEx AS_DATAFILE,
     /// DONT_RESOLVE_DLL_REFERENCES) ne lit pas tout le fichier. PE32+ minimal
     /// (une section .rsrc vide) suivi de 64 Mo : moins de 1 Mo lu par ce fil.
