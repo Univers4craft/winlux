@@ -570,6 +570,43 @@ fn cadre_appris_a_l_affichage_garde_la_zone_client_1149() {
 }
 
 #[test]
+fn boite_redimensionnee_par_le_programme_garde_sa_taille_1094() {
+    // Comme WinDirStat : la boîte est créée sans cadre (sonde sans
+    // réponse), le programme lui donne lui-même 450x132, puis le vrai cadre
+    // n'est connu qu'à l'affichage. Le rectangle voulu par le programme
+    // reste, la zone client en est l'intérieur : plus de retour à la zone
+    // client du modèle, qui faisait alterner WM_SIZE 446x86 et 450x132.
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe extern "win64" fn proc_(h: usize, msg: u32, _wp: usize, _lp: isize) -> isize {
+        if msg == WM_INITDIALOG {
+            // SWP_NOZORDER
+            user32::set_window_pos(h, 0, 100, 200, 450, 132, 0x0004);
+        }
+        (msg == WM_INITDIALOG) as isize
+    }
+    gui::TEST_FRAME.with(|f| f.set(None));
+    let data = template(false);
+    let dlg = unsafe {
+        create_dialog_indirect_param_w(0, data.as_ptr(), 0, proc_ as *const () as usize, 0)
+    };
+    assert_ne!(dlg, 0);
+    let frame = [2, 2, 44, 2];
+    gui::TEST_FRAME.with(|f| f.set(Some(frame)));
+    unsafe { user32::show_window(dlg, 5) };
+    let mut window = Rect::default();
+    let mut client = Rect::default();
+    unsafe {
+        user32::get_window_rect(dlg, &mut window);
+        user32::get_client_rect(dlg, &mut client);
+    }
+    gui::TEST_FRAME.with(|f| f.set(None));
+    gui::destroy_window(dlg);
+    assert_eq!((window.left, window.top), (100, 200));
+    assert_eq!((window.width(), window.height()), (450, 132));
+    assert_eq!((client.width(), client.height()), (446, 86));
+}
+
+#[test]
 fn ws_visible_du_style_suit_la_visibilite_3247() {
     // Learn, « Window Styles » : ShowWindow et SetWindowPos posent et ôtent
     // WS_VISIBLE ; « IsWindowVisible » : visible si le style le porte.
