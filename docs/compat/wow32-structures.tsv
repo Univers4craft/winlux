@@ -26,6 +26,8 @@ controls/comctl.rs	NmItemActivate	a-verifier
 controls/comctl.rs	NmListView	a-verifier	
 controls/comctl.rs	TcItem	a-verifier	
 controls/comctl.rs	ToolInfo	x86	TOOLINFO traduit par wow32/comctl.rs (disposition TOOLINFO, 48 octets en x86, 72 en 64 bits, vérifiée par dispositions_dans_leurs_tailles) ; taille 64 bits vérifiée à la compilation (#938)
+controls/comctl.rs	TtDispInfoA	x86	NMTTDISPINFOA traduit par wow32/comctl.rs (dispinfo_out, 108 octets en x86, 136 en 64 bits, vérifiées par dispositions_dans_leurs_tailles et à la compilation) ; lpszText qui désigne szText recalé (#1708)
+controls/comctl.rs	TtDispInfoW	x86	NMTTDISPINFOW traduit par wow32/comctl.rs (dispinfo_out, 188 octets en x86, 216 en 64 bits, vérifiées par dispositions_dans_leurs_tailles et à la compilation) ; lpszText qui désigne szText recalé (#1708)
 controls/comctl.rs	TvItem	a-verifier	
 controls/datetime.rs	NmDateTimeChange	a-verifier	
 controls/tests.rs	LvColumnW	interne	test unitaire

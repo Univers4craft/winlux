@@ -128,6 +128,10 @@ pub(super) struct CommonState {
     tt_tracked: Option<(usize, usize)>,
     tt_pos: (i32, i32),
     tt_inactive: bool,
+    /// Outil sous le pointeur (affichage au survol, #1708) et texte de la
+    /// bulle affichée quand il vient de TTN_GETDISPINFO.
+    tt_hover: Option<(usize, usize)>,
+    tt_text: Option<String>,
 }
 
 #[derive(Clone)]
@@ -171,6 +175,7 @@ fn common_snapshot(hwnd: usize) -> CommonState {
 
 pub(super) fn forget(hwnd: usize) {
     lock(common()).remove(&hwnd);
+    lock(hover_windows()).retain(|&(w, t)| w != hwnd && t != hwnd);
 }
 
 pub(super) fn class_kind(name: &str) -> Option<Kind> {
@@ -261,11 +266,17 @@ pub(super) unsafe fn proc_impl(
 // tooltips_class32
 // =====================================================================
 //
-// Affichage en mode suivi seulement (TTF_TRACK) : le programme place et
-// montre lui-même l'infobulle par TTM_TRACKPOSITION et TTM_TRACKACTIVATE.
-// C'est le chemin de WinForms (ToolTip.Show, pour les barres ToolStrip de
-// Paint.NET, #938). L'affichage automatique au survol (TTF_SUBCLASS,
-// TTM_RELAYEVENT) n'est pas encore fait.
+// Deux modes d'affichage :
+// - suivi (TTF_TRACK) : le programme place et montre lui-même l'infobulle
+//   par TTM_TRACKPOSITION et TTM_TRACKACTIVATE. C'est le chemin de WinForms
+//   (ToolTip.Show, pour les barres ToolStrip de Paint.NET, #938) ;
+// - survol (#1708) : les messages de souris de la fenêtre de l'outil
+//   arrivent par TTM_RELAYEVENT, ou d'eux-mêmes pour un outil TTF_SUBCLASS
+//   (vus ici au passage de DispatchMessage, pas par une vraie sous-classe :
+//   les messages de souris envoyés par SendMessage n'y passent pas). Le
+//   pointeur posé sur l'outil pendant le délai d'apparition montre la
+//   bulle sous lui ; elle se cache au délai de disparition, à un clic, ou
+//   quand le pointeur quitte l'outil.
 
 const TTDT_AUTOMATIC: usize = 0;
 const TTDT_RESHOW: usize = 1;
@@ -286,7 +297,21 @@ fn tooltip_delay(hwnd: usize, which: usize) -> i32 {
     }
 }
 
+const TTF_IDISHWND: u32 = 0x0001;
+const TTF_SUBCLASS: u32 = 0x0010;
 const TTF_TRACK: u32 = 0x0020;
+const TTF_DI_SETITEM: u32 = 0x8000;
+const TTN_GETDISPINFOA: i32 = -520;
+const TTN_GETDISPINFOW: i32 = -530;
+/// Minuteurs de l'infobulle au survol : apparition, disparition, sortie du
+/// pointeur (vérifiée toutes les 100 ms).
+const TT_TIMER_SHOW: usize = 0x7701;
+const TT_TIMER_POP: usize = 0x7702;
+const TT_TIMER_LEAVE: usize = 0x7703;
+/// La bulle au survol s'ouvre sous le pointeur, décalée de la hauteur
+/// d'un curseur ordinaire (inférence : la position exacte dépend du
+/// curseur, comctl32 ne la documente pas).
+const TT_CURSOR_OFFSET: i32 = 20;
 const TTN_SHOW: i32 = -521;
 const TTN_POP: i32 = -522;
 /// Marges intérieures de la bulle (horizontale, verticale) et bordure.
@@ -305,6 +330,10 @@ struct TtTool {
     text: String,
     text_res: u32,
     param: isize,
+    /// lpszText = LPSTR_TEXTCALLBACK : texte demandé par TTN_GETDISPINFO.
+    callback: bool,
+    /// Inscrit par un message W (TTN_GETDISPINFOW) ou A.
+    wide: bool,
 }
 
 /// TOOLINFOW / TOOLINFOA en 64 bits (mêmes positions, texte A ou W). Les
@@ -360,13 +389,15 @@ unsafe fn read_tool(lp: isize, wide: bool) -> Option<TtTool> {
         ..TtTool::default()
     };
     set_tool_text(&mut tool, text, wide);
+    tool.wide = wide;
     Some(tool)
 }
 
-/// Texte d'un outil : chaîne, ressource de `hinst`, ou rien.
-/// LPSTR_TEXTCALLBACK (TTN_GETDISPINFO) n'est pas servi : texte vide.
+/// Texte d'un outil : chaîne, ressource de `hinst`, ou LPSTR_TEXTCALLBACK
+/// (demandé à l'affichage par TTN_GETDISPINFO).
 unsafe fn set_tool_text(tool: &mut TtTool, text: usize, wide: bool) {
     tool.text_res = 0;
+    tool.callback = text == usize::MAX || text == 0xFFFF_FFFF;
     tool.text = match read_text_ptr(text, wide) {
         Some(t) => t,
         None => {
@@ -453,7 +484,7 @@ fn tooltip_notify(hwnd: usize, tool: &TtTool, code: i32) -> isize {
 /// Place l'infobulle suivie à sa position (coordonnées écran), gardée dans
 /// l'écran, à la taille de son texte.
 fn place_tooltip(hwnd: usize, tool: &TtTool) {
-    let (_, w, h) = tooltip_layout(hwnd, &tool_text(tool));
+    let (_, w, h) = tooltip_layout(hwnd, &shown_text(hwnd, tool));
     let (mut x, mut y) = common_snapshot(hwnd).tt_pos;
     let (sw, sh) = (user32::get_system_metrics(0), user32::get_system_metrics(1));
     if sw > 0 && sh > 0 {
@@ -480,7 +511,7 @@ fn show_tracked(hwnd: usize) {
     let Some(tool) = s.tt_tracked.and_then(|k| find_tool(hwnd, k)) else {
         return;
     };
-    if s.tt_inactive || tool_text(&tool).is_empty() {
+    if s.tt_inactive || shown_text(hwnd, &tool).is_empty() {
         return;
     }
     place_tooltip(hwnd, &tool);
@@ -494,7 +525,12 @@ fn show_tracked(hwnd: usize) {
 }
 
 fn hide_tooltip(hwnd: usize) {
-    let tracked = with_common(hwnd, |s| s.tt_tracked.take());
+    let tracked = with_common(hwnd, |s| {
+        s.tt_text = None;
+        s.tt_tracked.take()
+    });
+    user32::kill_timer(hwnd, TT_TIMER_POP);
+    user32::kill_timer(hwnd, TT_TIMER_LEAVE);
     if !gui::is_window_visible(hwnd) {
         return;
     }
@@ -516,6 +552,269 @@ fn refresh_tracked(hwnd: usize, key: (usize, usize)) {
     }
 }
 
+/// Texte de la bulle affichée : celui rendu par TTN_GETDISPINFO s'il y en
+/// a un, sinon celui de l'outil.
+fn shown_text(hwnd: usize, tool: &TtTool) -> String {
+    common_snapshot(hwnd)
+        .tt_text
+        .filter(|_| tool.callback)
+        .unwrap_or_else(|| tool_text(tool))
+}
+
+/// NMTTDISPINFOW / NMTTDISPINFOA en 64 bits.
+#[repr(C)]
+struct TtDispInfoW {
+    hdr: NmHdr,
+    text: usize,
+    sz: [u16; 80],
+    hinst: usize,
+    flags: u32,
+    param: isize,
+}
+#[repr(C)]
+struct TtDispInfoA {
+    hdr: NmHdr,
+    text: usize,
+    sz: [u8; 80],
+    hinst: usize,
+    flags: u32,
+    param: isize,
+}
+// Tailles que donne la disposition de wow32/comctl.rs (216 et 136 octets).
+const _: () = assert!(std::mem::size_of::<TtDispInfoW>() == 216);
+const _: () = assert!(std::mem::size_of::<TtDispInfoA>() == 136);
+
+/// Texte d'un outil LPSTR_TEXTCALLBACK, demandé à la fenêtre de l'outil par
+/// TTN_GETDISPINFO (idFrom = uId) : chaîne pointée par lpszText, tampon
+/// szText, ou ressource de hinst si lpszText est un identifiant. Avec
+/// TTF_DI_SETITEM, le texte est retenu et n'est plus redemandé.
+fn dispinfo_text(hwnd: usize, tool: &TtTool) -> String {
+    macro_rules! ask {
+        ($t:ty, $code:expr, $wide:expr) => {{
+            let mut nm: $t = unsafe { std::mem::zeroed() };
+            nm.hdr = NmHdr {
+                hwnd_from: hwnd,
+                id_from: tool.id,
+                code: $code,
+            };
+            nm.text = nm.sz.as_ptr() as usize;
+            nm.hinst = tool.hinst;
+            nm.flags = tool.flags;
+            nm.param = tool.param;
+            if tool.hwnd != 0 {
+                send(tool.hwnd, WM_NOTIFY, tool.id, &mut nm as *mut $t as isize);
+            }
+            let own = nm.sz.as_ptr() as usize;
+            let text = if nm.text != 0 && nm.text < 0x10000 && nm.hinst != 0 {
+                let mut buf = [0u16; 1024];
+                let n = unsafe {
+                    user32::load_string_w(nm.hinst, nm.text as u32, buf.as_mut_ptr(), 1024)
+                };
+                String::from_utf16_lossy(&buf[..n.max(0) as usize])
+            } else if nm.text == own || nm.text == 0 {
+                unsafe { read_text_ptr(own, $wide) }.unwrap_or_default()
+            } else {
+                unsafe { read_text_ptr(nm.text, $wide) }.unwrap_or_default()
+            };
+            (text, nm.flags)
+        }};
+    }
+    let (text, flags) = if tool.wide {
+        ask!(TtDispInfoW, TTN_GETDISPINFOW, true)
+    } else {
+        ask!(TtDispInfoA, TTN_GETDISPINFOA, false)
+    };
+    if flags & TTF_DI_SETITEM != 0 {
+        let keep = text.clone();
+        with_common(hwnd, |s| {
+            if let Some(t) = s
+                .tt_tools
+                .iter_mut()
+                .find(|t| (t.hwnd, t.id) == (tool.hwnd, tool.id))
+            {
+                t.text = keep;
+                t.callback = false;
+            }
+        });
+    }
+    text
+}
+
+/// Fenêtres dont les messages de souris vont à une infobulle (outils
+/// TTF_SUBCLASS) : (fenêtre de l'outil, infobulle).
+fn hover_windows() -> &'static Mutex<Vec<(usize, usize)>> {
+    static S: OnceLock<Mutex<Vec<(usize, usize)>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Fenêtre dont l'outil couvre la zone : uId avec TTF_IDISHWND, sinon hwnd.
+fn tool_window(t: &TtTool) -> usize {
+    if t.flags & TTF_IDISHWND != 0 {
+        t.id
+    } else {
+        t.hwnd
+    }
+}
+
+/// Zone de l'outil dans les coordonnées client de sa fenêtre.
+fn tool_rect(t: &TtTool) -> Rect {
+    if t.flags & TTF_IDISHWND != 0 {
+        let mut r = Rect::default();
+        unsafe { user32::get_client_rect(t.id, &mut r) };
+        r
+    } else {
+        t.rect
+    }
+}
+
+/// Tient à jour la liste des fenêtres suivies pour l'infobulle `hwnd`.
+fn sync_hover_windows(hwnd: usize) {
+    let wins: Vec<usize> = common_snapshot(hwnd)
+        .tt_tools
+        .iter()
+        .filter(|t| t.flags & TTF_SUBCLASS != 0)
+        .map(tool_window)
+        .collect();
+    let mut list = lock(hover_windows());
+    list.retain(|&(_, t)| t != hwnd);
+    for w in wins {
+        if w != 0 && !list.contains(&(w, hwnd)) {
+            list.push((w, hwnd));
+        }
+    }
+}
+
+/// Message de souris d'une fenêtre, vu au passage de DispatchMessage : les
+/// infobulles qui ont un outil TTF_SUBCLASS sur elle le reçoivent.
+pub(super) fn relay_mouse(win: usize, msg: u32, lp: isize) {
+    if !(0x0200..=0x020E).contains(&msg) {
+        return;
+    }
+    let tips: Vec<usize> = lock(hover_windows())
+        .iter()
+        .filter(|&&(w, _)| w == win)
+        .map(|&(_, t)| t)
+        .collect();
+    for tip in tips {
+        hover_relay(tip, win, msg, lp);
+    }
+}
+
+fn point_in(r: &Rect, x: i32, y: i32) -> bool {
+    x >= r.left && x < r.right && y >= r.top && y < r.bottom
+}
+
+/// Cache la bulle affichée au survol (pas une bulle suivie).
+fn hide_hover(hwnd: usize) {
+    user32::kill_timer(hwnd, TT_TIMER_SHOW);
+    let s = common_snapshot(hwnd);
+    if let Some(key) = s.tt_tracked {
+        if find_tool(hwnd, key).is_some_and(|t| t.flags & TTF_TRACK == 0) {
+            hide_tooltip(hwnd);
+        }
+    }
+}
+
+/// Un message de souris de la fenêtre `win` (TTM_RELAYEVENT, ou TTF_SUBCLASS),
+/// lParam en coordonnées client de `win`.
+fn hover_relay(hwnd: usize, win: usize, msg: u32, lp: isize) {
+    let s = common_snapshot(hwnd);
+    if s.tt_inactive {
+        return;
+    }
+    // Une bulle suivie (TTF_TRACK) montrée par le programme ne bouge pas.
+    if let Some(key) = s.tt_tracked {
+        if find_tool(hwnd, key).is_some_and(|t| t.flags & TTF_TRACK != 0) {
+            return;
+        }
+    }
+    if msg != 0x0200 {
+        // Clic ou molette : la bulle se cache, et ne revient qu'une fois le
+        // pointeur sorti de l'outil.
+        hide_hover(hwnd);
+        return;
+    }
+    let (x, y) = (
+        lp as u32 as u16 as i16 as i32,
+        (lp as u32 >> 16) as u16 as i16 as i32,
+    );
+    let hit = s
+        .tt_tools
+        .iter()
+        .find(|t| {
+            t.flags & TTF_TRACK == 0 && tool_window(t) == win && point_in(&tool_rect(t), x, y)
+        })
+        .map(|t| (t.hwnd, t.id));
+    if hit == s.tt_hover {
+        return;
+    }
+    let shown = s.tt_tracked.is_some() && gui::is_window_visible(hwnd);
+    hide_hover(hwnd);
+    with_common(hwnd, |s| s.tt_hover = hit);
+    if hit.is_some() {
+        let delay = tooltip_delay(hwnd, if shown { TTDT_RESHOW } else { TTDT_INITIAL });
+        user32::set_timer(hwnd, TT_TIMER_SHOW, delay.max(1) as u32, 0);
+    }
+}
+
+/// Le pointeur est-il encore sur l'outil `key` ?
+fn cursor_on_tool(hwnd: usize, key: (usize, usize)) -> Option<(TtTool, gui::Point)> {
+    let tool = find_tool(hwnd, key)?;
+    let mut pt = gui::Point::default();
+    unsafe { user32::get_cursor_pos(&mut pt) };
+    let screen = pt;
+    unsafe { user32::screen_to_client(tool_window(&tool), &mut pt) };
+    point_in(&tool_rect(&tool), pt.x, pt.y).then_some((tool, screen))
+}
+
+/// Minuteurs de l'infobulle au survol.
+fn hover_timer(hwnd: usize, id: usize) {
+    match id {
+        TT_TIMER_SHOW => {
+            user32::kill_timer(hwnd, TT_TIMER_SHOW);
+            let Some(key) = common_snapshot(hwnd).tt_hover else {
+                return;
+            };
+            let Some((tool, at)) = cursor_on_tool(hwnd, key) else {
+                with_common(hwnd, |s| s.tt_hover = None);
+                return;
+            };
+            let text = if tool.callback {
+                Some(dispinfo_text(hwnd, &tool))
+            } else {
+                None
+            };
+            with_common(hwnd, |s| {
+                s.tt_text = text;
+                s.tt_tracked = Some(key);
+                s.tt_pos = (at.x, at.y + TT_CURSOR_OFFSET);
+            });
+            show_tracked(hwnd);
+            if gui::is_window_visible(hwnd) {
+                let pop = tooltip_delay(hwnd, TTDT_AUTOPOP).max(1) as u32;
+                user32::set_timer(hwnd, TT_TIMER_POP, pop, 0);
+                user32::set_timer(hwnd, TT_TIMER_LEAVE, 100, 0);
+            } else {
+                with_common(hwnd, |s| {
+                    s.tt_tracked = None;
+                    s.tt_text = None;
+                });
+            }
+        }
+        TT_TIMER_POP => hide_hover(hwnd),
+        TT_TIMER_LEAVE => {
+            let gone = common_snapshot(hwnd)
+                .tt_hover
+                .is_none_or(|k| cursor_on_tool(hwnd, k).is_none());
+            if gone {
+                hide_hover(hwnd);
+                with_common(hwnd, |s| s.tt_hover = None);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn paint_tooltip(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
     let s = common_snapshot(hwnd);
     let bk = s.tt_colors[0].unwrap_or_else(|| user32::get_sys_color(24)); // COLOR_INFOBK
@@ -525,7 +824,7 @@ fn paint_tooltip(hwnd: usize, c: &Ctl, p: &Painter, r: Rect) {
     let Some(tool) = s.tt_tracked.and_then(|k| find_tool(hwnd, k)) else {
         return;
     };
-    let (lines, _, _) = tooltip_layout(hwnd, &tool_text(&tool));
+    let (lines, _, _) = tooltip_layout(hwnd, &shown_text(hwnd, &tool));
     let lh = line_height(font_of(c));
     for (i, line) in lines.iter().enumerate() {
         p.raw_text(
@@ -556,6 +855,7 @@ fn tooltip_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
                     .retain(|t| (t.hwnd, t.id) != (tool.hwnd, tool.id));
                 s.tt_tools.push(tool);
             });
+            sync_hover_windows(hwnd);
             1
         }
         // TTM_DELTOOLA/W
@@ -564,7 +864,13 @@ fn tooltip_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
                 if common_snapshot(hwnd).tt_tracked == Some(key) {
                     hide_tooltip(hwnd);
                 }
-                with_common(hwnd, |s| s.tt_tools.retain(|t| (t.hwnd, t.id) != key));
+                with_common(hwnd, |s| {
+                    s.tt_tools.retain(|t| (t.hwnd, t.id) != key);
+                    if s.tt_hover == Some(key) {
+                        s.tt_hover = None;
+                    }
+                });
+                sync_hover_windows(hwnd);
             }
             0
         }
@@ -600,6 +906,7 @@ fn tooltip_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
                         *t = tool;
                     }
                 });
+                sync_hover_windows(hwnd);
                 refresh_tracked(hwnd, key);
             }
             0
@@ -670,6 +977,20 @@ fn tooltip_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
             if let Some(key) = tracked {
                 refresh_tracked(hwnd, key);
             }
+            0
+        }
+        // TTM_RELAYEVENT : lParam = MSG du programme, pour un outil sans
+        // TTF_SUBCLASS (ou pour compléter ce qu'il voit).
+        0x0407 => {
+            if lp != 0 {
+                let m = unsafe { (lp as *const gui::Msg).read_unaligned() };
+                hover_relay(hwnd, m.hwnd, m.message, m.lparam);
+            }
+            0
+        }
+        // WM_TIMER : minuteurs du survol.
+        0x0113 if (TT_TIMER_SHOW..=TT_TIMER_LEAVE).contains(&wp) => {
+            hover_timer(hwnd, wp);
             0
         }
         // TTM_POP

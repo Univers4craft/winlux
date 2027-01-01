@@ -1160,6 +1160,7 @@ pub unsafe extern "win64" fn dispatch_message_a(msg: *const Msg) -> isize {
         return 0;
     }
     recheck_own_frame();
+    super::controls::relay_mouse(m.hwnd, m.message, m.lparam);
     if m.l_private == gui::BACKEND_GEOMETRY {
         geometry_changed(m.hwnd, m.message);
     }
