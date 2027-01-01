@@ -2536,3 +2536,58 @@ fn barre_liste_sans_trait_boutons_au_bord_et_hauteur_windows_617() {
     assert_eq!(r.top, 0, "{r:?}");
     assert!(r.height() <= 22, "{r:?}");
 }
+
+/// #1117 : licence d'IExpress, champ multiligne en lecture seule qui passe
+/// à la ligne tout seul. Le dialogue sélectionne tout le texte du champ qui
+/// reçoit le focus (EM_SETSEL 0, -1) : la vue reste sur la première ligne,
+/// et le défilement compte les rangées affichées, pas les paragraphes.
+#[test]
+fn licence_coupee_reste_en_haut_et_defile_en_rangees_1117() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    // ES_MULTILINE | ES_READONLY | WS_VSCROLL, sans ES_AUTOHSCROLL.
+    let e = child(
+        p,
+        "EDIT",
+        "",
+        0x4 | 0x800 | 0x0020_0000,
+        13,
+        (10, 10, 200, 90),
+    );
+    let para = "licence terms ".repeat(30);
+    let text: Vec<String> = (0..12).map(|i| format!("{i}. {para}")).collect();
+    let text = text.join("\r\n");
+    let t = w(&text);
+    unsafe { user32::set_window_text_w(e, t.as_ptr()) };
+    let c = snapshot(e).unwrap();
+    let area = edit_area(e, client(e));
+    let rows = edit_rows(e, font_of(&c), &chars(&text), area.width()).len();
+    assert!(
+        rows > 12 * 3,
+        "le texte doit être coupé en rangées : {rows}"
+    );
+    let visible = (area.height() / line_height(font_of(&c))).max(1) as usize;
+    assert_eq!(sendw(e, 0x00CE, 0, 0), 0);
+    // Focus donné par le dialogue : tout le texte sélectionné, vue en haut.
+    sendw(e, 0x00B1, 0, -1);
+    assert_eq!(sendw(e, 0x00CE, 0, 0), 0, "EM_SETSEL ne fait pas défiler");
+    // EM_SCROLLCARET : la dernière rangée (celle du curseur) devient visible.
+    sendw(e, 0x00B7, 0, 0);
+    let top = sendw(e, 0x00CE, 0, 0) as usize;
+    assert_eq!(
+        top,
+        rows - visible,
+        "dernière rangée en bas ({rows} rangées)"
+    );
+    // Retour au début, puis EM_LINESCROLL jusqu'au bout : la dernière rangée
+    // peut monter tout en haut, pas seulement le dernier paragraphe.
+    sendw(e, 0x00B1, 0, 0);
+    sendw(e, 0x00B7, 0, 0);
+    assert_eq!(sendw(e, 0x00CE, 0, 0), 0);
+    sendw(e, 0x00B6, 0, 10_000);
+    assert_eq!(sendw(e, 0x00CE, 0, 0) as usize, rows - 1);
+    unsafe {
+        user32::destroy_window(e);
+        user32::destroy_window(p);
+    }
+}
