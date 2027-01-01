@@ -693,7 +693,10 @@ unsafe extern "win64" fn CertGetValidUsages(
     count: u32,
     certs: *const usize,
     num: *mut i32,
-    oids: *mut usize,
+    // Tampon : tableau de LPSTR suivi des chaînes. `*mut u8`, pour que le
+    // pont x86 passe l'adresse du programme au lieu d'une seule case, et
+    // pointeurs à la taille de ceux du programme (#1755).
+    oids: *mut u8,
     size: *mut u32,
 ) -> i32 {
     if num.is_null() || size.is_null() || (count > 0 && certs.is_null()) {
@@ -714,7 +717,8 @@ unsafe extern "win64" fn CertGetValidUsages(
         *size = 0;
         return 1;
     };
-    let ptrs = list.len() * 8;
+    let ps = crate::dlls::legacy_com::ptr_size();
+    let ptrs = list.len() * ps;
     let total = ptrs + list.iter().map(|s| s.len() + 1).sum::<usize>();
     *num = list.len() as i32;
     if oids.is_null() {
@@ -726,13 +730,13 @@ unsafe extern "win64" fn CertGetValidUsages(
         set_last_error(ERROR_MORE_DATA);
         return 0;
     }
-    let base = oids as *mut u8;
+    let base = oids;
     let mut at = ptrs;
     for (i, s) in list.iter().enumerate() {
         let p = base.add(at);
         std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len());
         *p.add(s.len()) = 0;
-        *oids.add(i) = p as usize;
+        crate::dlls::legacy_com::put_ptr(base as usize + i * ps, p as usize);
         at += s.len() + 1;
     }
     *size = total as u32;

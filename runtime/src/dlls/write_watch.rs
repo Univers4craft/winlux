@@ -197,7 +197,9 @@ pub unsafe extern "win64" fn get_write_watch(
     flags: u32,
     base: usize,
     size: usize,
-    addresses: *mut usize,
+    // Tableau de PVOID : `*mut c_void` et non `*mut usize`, pour que le pont
+    // x86 passe l'adresse du programme au lieu d'une seule case (#1755).
+    addresses: *mut std::ffi::c_void,
     count: *mut usize,
     granularity: *mut u32,
 ) -> u32 {
@@ -217,7 +219,8 @@ pub unsafe extern "win64" fn get_write_watch(
     let pages = written(region, first, end);
     let n = pages.len().min(capacity);
     for (i, &p) in pages.iter().take(n).enumerate() {
-        *addresses.add(i) = region + p * PAGE;
+        let at = addresses as usize + i * crate::dlls::legacy_com::ptr_size();
+        crate::dlls::legacy_com::put_ptr(at, region + p * PAGE);
     }
     *count = n;
     *granularity = PAGE as u32;
@@ -287,7 +290,7 @@ mod tests {
             let mut n = out.len();
             let mut g = 0u32;
             assert_eq!(
-                get_write_watch(0, p, size, out.as_mut_ptr(), &mut n, &mut g),
+                get_write_watch(0, p, size, out.as_mut_ptr().cast(), &mut n, &mut g),
                 0
             );
             assert_eq!(g, 4096);
@@ -309,15 +312,15 @@ mod tests {
                     *((p + 3 * PAGE) as *mut u8) = 2;
                     *((p + 5 * PAGE) as *mut u8) = 2;
                     let mut n = out.len();
-                    get_write_watch(0, p, size, out.as_mut_ptr(), &mut n, &mut g);
+                    get_write_watch(0, p, size, out.as_mut_ptr().cast(), &mut n, &mut g);
                     vu = out[..n].to_vec();
                     if vu != [p + 3 * PAGE, p + 5 * PAGE] {
                         continue;
                     }
                     let mut n = out.len();
-                    get_write_watch(1, p, size, out.as_mut_ptr(), &mut n, &mut g);
+                    get_write_watch(1, p, size, out.as_mut_ptr().cast(), &mut n, &mut g);
                     let mut n = out.len();
-                    get_write_watch(0, p, size, out.as_mut_ptr(), &mut n, &mut g);
+                    get_write_watch(0, p, size, out.as_mut_ptr().cast(), &mut n, &mut g);
                     reste = n;
                     if reste == 0 {
                         break;
@@ -328,7 +331,7 @@ mod tests {
             }
             let mut n = 0usize;
             assert_eq!(
-                get_write_watch(0, p + size, PAGE, out.as_mut_ptr(), &mut n, &mut g),
+                get_write_watch(0, p + size, PAGE, out.as_mut_ptr().cast(), &mut n, &mut g),
                 1
             );
             crate::dlls::kernel32::virtual_free(p as *mut _, 0, 0x8000);

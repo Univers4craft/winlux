@@ -224,10 +224,13 @@ unsafe extern "win64" fn GetProcessHandleCount(_process: usize, count: *mut u32)
     1
 }
 
-/// Un seul tas : celui du processus.
-unsafe extern "win64" fn GetProcessHeaps(n: u32, heaps: *mut usize) -> u32 {
+/// Un seul tas : celui du processus. `heaps` est un tableau de HANDLE :
+/// `*mut c_void`, pour que le pont x86 passe l'adresse du programme au lieu
+/// d'une seule case (#1755).
+unsafe extern "win64" fn GetProcessHeaps(n: u32, heaps: *mut c_void) -> u32 {
     if n >= 1 && !heaps.is_null() {
-        *heaps = api!("kernel32", "GetProcessHeap", fn() -> usize).unwrap_or(0);
+        let heap = api!("kernel32", "GetProcessHeap", fn() -> usize).unwrap_or(0);
+        crate::dlls::legacy_com::put_ptr(heaps as usize, heap);
     }
     1
 }
@@ -246,14 +249,18 @@ unsafe extern "win64" fn HeapWalk(_heap: usize, _entry: *mut c_void) -> i32 {
     0
 }
 
-/// MODULEINFO { lpBaseOfDll, SizeOfImage (u32), EntryPoint }.
+/// MODULEINFO { lpBaseOfDll, SizeOfImage (u32), EntryPoint } : 24 octets en
+/// x64, 12 en x86 (champs de la taille d'un pointeur). `info` est
+/// `*mut c_void` : en `*mut usize`, le pont x86 en faisait une seule case et
+/// ne recopiait que lpBaseOfDll (#1755).
 unsafe extern "win64" fn K32GetModuleInformation(
     process: usize,
     module: usize,
-    info: *mut usize,
+    info: *mut c_void,
     cb: u32,
 ) -> i32 {
-    if info.is_null() || (cb as usize) < 24 {
+    let ps = crate::dlls::legacy_com::ptr_size();
+    if info.is_null() || (cb as usize) < 3 * ps {
         set_last_error(ERROR_INSUFFICIENT_BUFFER);
         return 0;
     }
@@ -270,13 +277,15 @@ unsafe extern "win64" fn K32GetModuleInformation(
         set_last_error(ERROR_INVALID_HANDLE);
         return 0;
     };
-    *info = m.base;
-    *(info.add(1) as *mut u32) = m.size as u32;
-    *info.add(2) = if m.pe.entry_rva == 0 {
+    let at = info as usize;
+    crate::dlls::legacy_com::put_ptr(at, m.base);
+    (info.add(ps) as *mut u32).write_unaligned(m.size as u32);
+    let entry = if m.pe.entry_rva == 0 {
         0
     } else {
         m.base + m.pe.entry_rva as usize
     };
+    crate::dlls::legacy_com::put_ptr(at + 2 * ps, entry);
     1
 }
 

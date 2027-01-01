@@ -13,6 +13,7 @@ test -x "$runtime" || { echo "runtime absent : $runtime" >&2; exit 1; }
 # cadre_tardif : sous xvfb-run, openbox lancé pendant sa pause, par test-cadre-gestionnaire-tardif.sh (Forgejo #1724).
 # loadlib_search : lancé depuis un Bureau factice par test-loadlibrary-personal-cwd.sh (#1019).
 # souris_apparition : sous xvfb-run, sans gestionnaire de fenêtres, par test-souris-apparition.sh.
+# legende_sdl : sous xvfb-run et openbox, par test-legende-sdl.sh (Forgejo #1056).
 # clavier_putty : sous xvfb-run, sans gestionnaire de fenêtres, par test-clavier-putty.sh (#928).
 # taskdialog_texte : boîte TaskDialog à regarder sous un gestionnaire de fenêtres (Forgejo #53), lancée à la main.
 

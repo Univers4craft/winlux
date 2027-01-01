@@ -535,6 +535,48 @@ fn alloc_low(size: usize, exec: bool) -> usize {
     p as usize
 }
 
+/// Bloc de tas lu par le code x86 (texte d'une exception, copie d'un
+/// objet levé…), donc sous 4 Go ; 0 si la mémoire manque. Rendu par
+/// `free32`. En marche, le tas de glibc est déjà sous 4 Go : tout l'espace
+/// au-dessus est réservé avant le premier malloc (`reserve_high`). Un test
+/// unitaire n'a pas cette réservation : il prend un bloc bas à part, pour
+/// tester le même code que le runtime (#1736).
+pub(crate) fn malloc32(size: usize) -> u32 {
+    #[cfg(not(test))]
+    {
+        let p = unsafe { libc::calloc(1, size.max(1)) };
+        if p.is_null() || p as usize >= 1 << 32 {
+            unsafe { libc::free(p) };
+            return 0;
+        }
+        p as usize as u32
+    }
+    #[cfg(test)]
+    {
+        // En-tête de 16 octets : la taille de la projection, pour free32.
+        let total = size.max(1) + 16;
+        let b = alloc_low(total, false);
+        unsafe { (b as *mut usize).write(total) };
+        (b + 16) as u32
+    }
+}
+
+/// Rend un bloc de `malloc32` (0 : rien).
+pub(crate) fn free32(p: u32) {
+    if p == 0 {
+        return;
+    }
+    #[cfg(not(test))]
+    unsafe {
+        libc::free(p as usize as *mut libc::c_void)
+    };
+    #[cfg(test)]
+    unsafe {
+        let b = p as usize - 16;
+        libc::munmap(b as *mut libc::c_void, (b as *const usize).read());
+    }
+}
+
 /// Petits morceaux de code x86 (passerelles), sous 2 Go.
 pub(super) fn alloc_code(code: &[u8]) -> u32 {
     let mut p = CODE_POOL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1826,6 +1868,16 @@ pub fn x86_only_candidates() -> Vec<(&'static str, String)> {
             "?what@exception@@UBEPBDXZ",
             "??0bad_cast@@QAE@ABV0@@Z",
             "??1bad_cast@@UAE@XZ",
+            "??0exception@std@@QAE@XZ",
+            "??0exception@std@@QAE@ABQBD@Z",
+            "??0exception@std@@QAE@ABQBDH@Z",
+            "??0exception@std@@QAE@ABV01@@Z",
+            "??1exception@std@@UAE@XZ",
+            "?what@exception@std@@UBEPBDXZ",
+            "??4exception@std@@QAEAAV01@ABV01@@Z",
+            "??0bad_cast@std@@QAE@ABV01@@Z",
+            "??0bad_cast@std@@QAE@PBD@Z",
+            "??1bad_cast@std@@UAE@XZ",
             "??2@YAPAXI@Z",
             "??_U@YAPAXI@Z",
             "??3@YAXPAX@Z",
