@@ -748,6 +748,19 @@ pub(crate) fn process_os_pid(h: usize) -> Option<i32> {
         _ => None,
     }
 }
+/// PID d'un handle de processus, vivant ou terminé (GetProcessId). Chromium
+/// reconnaît par ce PID le processus de service qui vient de finir : un 0
+/// pour un enfant terminé désignait tous les enfants encore en lancement,
+/// déclarés morts avant d'avoir un PID (ptyHost de VSCodium, #650).
+pub(crate) fn process_id_of(h: usize) -> Option<i32> {
+    if h == get_current_process() {
+        return Some(std::process::id() as i32);
+    }
+    match lookup_sync(h)? {
+        SyncHandle::Process(p) => Some(lock(&p.state).pid),
+        _ => None,
+    }
+}
 /// Appelle `f` avec le PID d'un enfant encore suspendu (CREATE_SUSPENDED),
 /// son état verrouillé : personne ne l'attend ni ne le relance pendant
 /// l'opération (`remote_vm`, #767).
@@ -771,6 +784,10 @@ pub(crate) fn valid_page_prot(p: u32) -> bool {
     valid_win_prot(p)
 }
 struct ProcessState {
+    /// PID du processus, gardé après sa fin : Windows rend toujours le PID
+    /// d'un handle de processus terminé (GetProcessId), alors que `child` et
+    /// `foreign` sont vidés quand il se termine (#650).
+    pid: i32,
     child: Option<Child>,
     /// Processus ouvert par `OpenProcess` sans en être le parent (Gestionnaire
     /// des tâches, outils de diagnostic) : seul son PID Linux est connu.
@@ -1087,6 +1104,7 @@ pub(crate) fn inheritable_process_pid(h: usize) -> Option<i32> {
 pub(crate) fn foreign_process(pid: i32) -> SyncHandle {
     SyncHandle::Process(Arc::new(ProcessObject {
         state: Mutex::new(ProcessState {
+            pid,
             child: None,
             foreign: Some(pid),
             exit_code: 259,
@@ -8172,6 +8190,7 @@ fn stdio_for_handle(h: usize, _which: i32) -> Option<std::process::Stdio> {
 pub(crate) fn add_child_process(child: Child) -> usize {
     let object = Arc::new(ProcessObject {
         state: Mutex::new(ProcessState {
+            pid: child.id() as i32,
             child: Some(child),
             foreign: None,
             exit_code: 259,
@@ -8671,6 +8690,7 @@ unsafe fn create_process_common(
     }
     let object = Arc::new(ProcessObject {
         state: Mutex::new(ProcessState {
+            pid: child.id() as i32,
             child: Some(child),
             foreign: None,
             exit_code: 259,
@@ -8849,6 +8869,7 @@ pub unsafe extern "win64" fn open_process(_access: u32, inherit: i32, pid: u32) 
     }
     let object = Arc::new(ProcessObject {
         state: Mutex::new(ProcessState {
+            pid: pid as i32,
             child: None,
             foreign: Some(pid as i32),
             exit_code: 259,
@@ -14013,7 +14034,13 @@ pub unsafe extern "win64" fn create_mutex_w(_sa: usize, owner: i32, name: *const
 }
 
 pub extern "win64" fn get_process_id(process: usize) -> u32 {
-    process_os_pid(process).map_or(0, |pid| pid as u32)
+    match process_id_of(process) {
+        Some(pid) => pid as u32,
+        None => {
+            crate::process::set_last_error(6);
+            0
+        }
+    }
 }
 
 pub unsafe extern "win64" fn get_module_handle_ex_w(
@@ -18301,5 +18328,40 @@ mod tests_cache_pilotes_1683 {
         set_env_value(name, None).unwrap();
         assert!(std::env::var_os(name).is_none());
         assert!(env_value(name).is_none());
+    }
+}
+
+#[cfg(test)]
+mod tests_pid_apres_fin_650 {
+    use super::*;
+
+    #[test]
+    fn get_process_id_rend_le_pid_d_un_enfant_termine_650() {
+        let child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        let h = add_child_process(child);
+        assert_eq!(get_process_id(h), pid);
+        // Fin de l'enfant : le handle est signalé, son PID reste lisible.
+        assert_eq!(wait_for_single_object(h, 5000), 0);
+        assert_eq!(
+            get_process_id(h),
+            pid,
+            "PID perdu après la fin de l'enfant (#650)"
+        );
+        // Un processus ouvert par son PID, terminé ensuite, aussi.
+        let mut other = std::process::Command::new("sleep")
+            .arg("0.2")
+            .spawn()
+            .unwrap();
+        let other_pid = other.id();
+        let o = unsafe { open_process(0x0010_0000, 0, other_pid) };
+        assert_ne!(o, 0);
+        other.wait().unwrap();
+        assert_eq!(wait_for_single_object(o, 5000), 0);
+        assert_eq!(get_process_id(o), other_pid);
+        // Un handle qui n'est pas un processus : 0.
+        assert_eq!(get_process_id(0x7fff_0000), 0);
+        close_handle(h);
+        close_handle(o);
     }
 }

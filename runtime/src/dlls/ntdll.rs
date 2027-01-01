@@ -1871,7 +1871,8 @@ pub unsafe extern "win64" fn nt_query_information_process(
             // Un autre processus Windows de Winlux : son PEB est à l'adresse
             // fixe (crashpad, bac à sable de Chromium le lisent ensuite par
             // ReadProcessMemory).
-            let other = crate::dlls::kernel32::process_os_pid(handle)
+            // PID gardé après la fin de l'enfant, comme GetProcessId (#650).
+            let other = crate::dlls::kernel32::process_id_of(handle)
                 .filter(|&pid| pid != std::process::id() as i32);
             let (peb, pid) = match other {
                 Some(pid) => (crate::process::PEB_FIXED, pid as u32),
