@@ -1922,9 +1922,9 @@ pub unsafe extern "win64" fn set_window_pos(
     // Boîte d'après un modèle que le programme redimensionne lui-même : son
     // rectangle n'est plus celui du modèle entouré du cadre supposé, c'est
     // celui que le programme a voulu. Le cadre appris à l'affichage est alors
-    // pris dans ce rectangle, comme sous Windows, au lieu de remettre la
-    // zone client du modèle : la boîte de WinDirStat (450x132, cadre 4x46)
-    // recevait 446x86 puis de nouveau 450x132 (#1094).
+    // pris dans ce rectangle (la zone client en est l'intérieur), au lieu
+    // de remettre la zone client du modèle : la boîte de WinDirStat
+    // (450x132, cadre 4x46) recevait 446x86 puis de nouveau 450x132 (#1094).
     if flags & SWP_NOSIZE == 0 && (cx, cy) != (old.width(), old.height()) {
         super::dialogs::forget_assumed_frame(hwnd);
     }
