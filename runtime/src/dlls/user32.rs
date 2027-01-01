@@ -2732,8 +2732,14 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
     let _ = theme::ACCENT; // thème présent et lié
     match index {
         // SM_CXSCREEN/SM_CYSCREEN : écran principal, comme Windows.
-        0 | 16 => crate::dlls::monitors::list()[0].rect.width(),
-        1 | 17 => crate::dlls::monitors::list()[0].rect.height(),
+        0 => crate::dlls::monitors::list()[0].rect.width(),
+        1 => crate::dlls::monitors::list()[0].rect.height(),
+        // SM_CXFULLSCREEN / SM_CYFULLSCREEN : zone client d'une fenêtre
+        // plein écran (Learn, GetSystemMetrics), soit la zone de travail
+        // (SPI_GETWORKAREA) moins la barre de titre. Retrancher la barre de
+        // titre est une déduction (#1651).
+        16 => gui::work_area().width(),
+        17 => (gui::work_area().height() - get_system_metrics(4)).max(0),
         // Écran virtuel (tous les écrans) et nombre d'écrans.
         76 => crate::dlls::monitors::virtual_rect().left,
         77 => crate::dlls::monitors::virtual_rect().top,
@@ -2745,6 +2751,16 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         // SM_CXHSCROLL (21) : l'épaisseur des barres de défilement que Winlux
         // dessine (nc_scroll, #1660 ; Refs #1651).
         2 | 3 | 20 | 21 => crate::dlls::nc_scroll::BAR,
+        // SM_CYVTHUMB / SM_CXHTHUMB : pouce d'une barre sans page, que
+        // nc_scroll dessine aussi long que la barre est épaisse (#1651).
+        9 | 10 => crate::dlls::nc_scroll::BAR,
+        // SM_CXCURSOR / SM_CYCURSOR : taille nominale d'un curseur, 32 à
+        // 96 ppp. La valeur est une déduction, Learn ne la chiffre pas
+        // (#1651).
+        13 | 14 => 32,
+        // SM_CXFOCUSBORDER / SM_CYFOCUSBORDER : DrawFocusRect trace un
+        // trait d'un pixel (win32_basics::draw_focus_rect, #1651).
+        83 | 84 => 1,
         5 | 6 => 1, // SM_CXBORDER / SM_CYBORDER (#1076)
         19 => 1,    // SM_MOUSEPRESENT
         23 => i32::from(crate::dlls::mouse::current().swap_buttons), // SM_SWAPBUTTON
@@ -2792,13 +2808,22 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         32 => frame_metric(gui::FRAME_NORMAL, FrameMetric::Side),   // SM_CXFRAME
         33 => frame_metric(gui::FRAME_NORMAL, FrameMetric::Bottom), // SM_CYFRAME
         51 => frame_metric(gui::FRAME_TOOL, FrameMetric::Caption),  // SM_CYSMCAPTION
+        // SM_CXSIZE / SM_CYSIZE et SM_CXSMSIZE / SM_CYSMSIZE : boutons de la
+        // barre de titre, normale et petite. Pris carrés, de la hauteur de
+        // la barre : déduction, le gestionnaire ne donne pas leur taille
+        // (#1651).
+        30 | 31 => frame_metric(gui::FRAME_NORMAL, FrameMetric::Caption),
+        52 | 53 => frame_metric(gui::FRAME_TOOL, FrameMetric::Caption),
         // SM_CXPADDEDBORDER : compris dans SM_CXFRAME ci-dessus.
         92 => 0,
         // SM_CXEDGE / SM_CYEDGE : bord 3D de 2 pixels à 96 ppp (Learn,
         // GetSystemMetrics).
         45 | 46 => 2,
-        90 => 96, // LOGPIXELSX
-        91 => 96, // LOGPIXELSY
+        // SM_MOUSEHORIZONTALWHEELPRESENT : non nul, Winlux envoie
+        // WM_MOUSEHWHEEL. 90 n'est pas un indice documenté : 0, comme les
+        // autres (ce n'était pas LOGPIXELSX, qui est un indice de
+        // GetDeviceCaps, #1651).
+        91 => 1,
         _ => 0,
     }
 }
@@ -6878,6 +6903,38 @@ mod tests {
         unsafe { screen_to_client(hwnd, &mut back) };
         assert_eq!((back.x, back.y), (0, 0));
         unsafe { destroy_window(hwnd) };
+    }
+
+    #[test]
+    fn mesures_systeme_restantes_1651() {
+        let bar = crate::dlls::nc_scroll::BAR;
+        assert_eq!(get_system_metrics(9), bar, "SM_CYVTHUMB");
+        assert_eq!(get_system_metrics(10), bar, "SM_CXHTHUMB");
+        assert_eq!(get_system_metrics(13), 32, "SM_CXCURSOR");
+        assert_eq!(get_system_metrics(14), 32, "SM_CYCURSOR");
+        assert_eq!(get_system_metrics(83), 1, "SM_CXFOCUSBORDER");
+        assert_eq!(get_system_metrics(84), 1, "SM_CYFOCUSBORDER");
+        let work = gui::work_area();
+        assert_eq!(get_system_metrics(16), work.width(), "SM_CXFULLSCREEN");
+        assert_eq!(
+            get_system_metrics(17),
+            (work.height() - get_system_metrics(4)).max(0),
+            "SM_CYFULLSCREEN"
+        );
+        assert_eq!(get_system_metrics(30), get_system_metrics(4), "SM_CXSIZE");
+        assert_eq!(get_system_metrics(31), get_system_metrics(4), "SM_CYSIZE");
+        assert_eq!(
+            get_system_metrics(52),
+            get_system_metrics(51),
+            "SM_CXSMSIZE"
+        );
+        assert_eq!(
+            get_system_metrics(53),
+            get_system_metrics(51),
+            "SM_CYSMSIZE"
+        );
+        assert_eq!(get_system_metrics(90), 0, "indice non documenté");
+        assert_eq!(get_system_metrics(91), 1, "SM_MOUSEHORIZONTALWHEELPRESENT");
     }
 
     #[test]
