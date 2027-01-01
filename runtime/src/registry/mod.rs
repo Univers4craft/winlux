@@ -1433,12 +1433,17 @@ pub fn grant_users_write(path: &str) -> std::io::Result<()> {
 /// registre (#1715).
 const GRANTS_MIGRATED: &str = "# existing vendor keys granted once (#1715)";
 
-/// Clés de `hklm\Software` qui ne sont pas celles d'un éditeur : elles
-/// restent refusées aux programmes non élevés, même après la migration.
+/// Clés de `hklm\Software` qui ne sont pas celles d'un éditeur, ou que
+/// plusieurs programmes partagent (couches Vulkan de Khronos, sources ODBC,
+/// OpenSSH) : elles restent refusées aux programmes non élevés, même après
+/// la migration.
 const NOT_VENDOR: &[&str] = &[
     "classes",
     "clients",
+    "khronos",
     "microsoft",
+    "odbc",
+    "openssh",
     "policies",
     "registeredapplications",
     "winlux",
@@ -1454,7 +1459,14 @@ fn vendor_keys(d: &Data) -> Vec<String> {
             let g = grant_key(k)?;
             let mut parts = g.splitn(4, '\\');
             let (_, sw, vendor) = (parts.next()?, parts.next()?, parts.next()?);
-            (sw == "software" && !vendor.is_empty() && !NOT_VENDOR.contains(&vendor))
+            // Un nom qui porte un caractère de contrôle (un saut de ligne
+            // écrirait une seconde ligne, pour une autre clé, dans le
+            // fichier des droits) ou des blancs aux bords (comparé après
+            // trim) n'est pas migré.
+            let clean = !vendor.is_empty()
+                && vendor.trim() == vendor
+                && !vendor.chars().any(char::is_control);
+            (sw == "software" && clean && !NOT_VENDOR.contains(&vendor))
                 .then(|| format!("hklm\\software\\{vendor}"))
         })
         .collect();
