@@ -86,7 +86,8 @@ def parent_case():
             environment.update(XDG_CONFIG_HOME=str(config), HOME=str(temp / case), XDG_DATA_HOME=str(temp / "share"),
                                XDG_DATA_DIRS="/usr/share", WINLUX_LANG="fr", NO_AT_BRIDGE="1", GTK_A11Y="none",
                                XDG_STATE_HOME=str(temp / case / "state"), WINLUX_TODAY="2026-11-01", TZ="UTC",
-                               WINLUX_POWER_ROOT=str(temp / "sysfs"))
+                               WINLUX_POWER_ROOT=str(temp / "sysfs"), CONTRAST_GTK_THEME=theme,
+                               CONTRAST_PREFER_DARK="1" if dark and not case.endswith("-user") else "0")
             result = subprocess.run([sys.executable, "-B", __file__, case], env=environment)
             failed |= result.returncode != 0
         raise SystemExit(1 if failed else 0)
@@ -96,6 +97,16 @@ def child_case(case):
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, GLib
+
+    # Le thème et les animations du cas, même sous une vraie session : un
+    # gestionnaire XSETTINGS (xfsettingsd) l'emporte sur settings.ini, donnait
+    # à tous les cas le thème de la session et animait le passage du jour
+    # « aujourd'hui » à la couleur d'accent, mesuré à mi-chemin (#367).
+    # Une valeur posée par l'application l'emporte sur XSETTINGS.
+    settings = Gtk.Settings.get_default()
+    settings.set_property("gtk-enable-animations", False)
+    settings.set_property("gtk-theme-name", os.environ["CONTRAST_GTK_THEME"])
+    settings.set_property("gtk-application-prefer-dark-theme", os.environ["CONTRAST_PREFER_DARK"] == "1")
 
     def luminance(rgba):
         def channel(value):
