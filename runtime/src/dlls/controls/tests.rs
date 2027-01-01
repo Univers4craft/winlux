@@ -2421,6 +2421,76 @@ fn infobulle_suivie_affichee_a_sa_position_938() {
     gui::destroy_window(p);
 }
 
+/// #1714 : WinForms crée son infobulle avec le seul style TTS_ALWAYSTIP
+/// (| TTS_NOPREFIX) et ExStyle 0, sans WS_POPUP (ToolTip.CreateParams).
+/// Une infobulle a toujours WS_POPUP et WS_EX_TOOLWINDOW, qu'on les donne
+/// ou non (Learn, « Tooltip Styles ») : sinon la fenêtre est une fenêtre
+/// à recouvrement, avec barre de titre et bouton dans la barre des tâches,
+/// et son cadre mange la bulle, dont le texte n'est plus dessiné (Paint.NET).
+#[test]
+fn infobulle_de_winforms_sans_ws_popup_reste_une_bulle_1714() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    const TTM_ADDTOOLW: u32 = 0x0432;
+    const TTM_TRACKACTIVATE: u32 = 0x0411;
+    const TTM_TRACKPOSITION: u32 = 0x0412;
+    let p = parent_window();
+    let class = w("tooltips_class32");
+    let tip = unsafe {
+        user32::create_window_ex_w(
+            0,
+            class.as_ptr(),
+            std::ptr::null(),
+            0x01 | 0x02, // TTS_ALWAYSTIP | TTS_NOPREFIX
+            0,
+            0,
+            0,
+            0,
+            p,
+            0,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(tip, 0);
+    let st = unsafe { user32::get_window_long_w(tip, -16) } as u32;
+    let ex = unsafe { user32::get_window_long_w(tip, -20) } as u32;
+    assert_ne!(st & 0x8000_0000, 0, "WS_POPUP absent : {st:#x}");
+    assert_eq!(st & 0x00C0_0000, 0, "WS_CAPTION : {st:#x}");
+    assert_ne!(ex & 0x80, 0, "WS_EX_TOOLWINDOW absent : {ex:#x}");
+    let texte = w("Rectangle");
+    let mut ti = ToolInfoW {
+        cb_size: 64,
+        flags: 0x0020 | 0x0080 | 0x0001 | 0x0010, // TRACK | ABSOLUTE | IDISHWND | SUBCLASS
+        hwnd: p,
+        id: p,
+        rect: Rect::default(),
+        hinst: 0,
+        text: texte.as_ptr(),
+        param: 0,
+        reserved: 0,
+    };
+    let lp = &mut ti as *mut ToolInfoW as isize;
+    assert_eq!(sendw(tip, TTM_ADDTOOLW, 0, lp), 1);
+    sendw(tip, TTM_TRACKPOSITION, 0, (200 << 16) | 150);
+    sendw(tip, TTM_TRACKACTIVATE, 1, lp);
+    assert!(gui::is_window_visible(tip));
+    // Pas de cadre : la zone client est toute la bulle.
+    let (mut r, mut c) = (Rect::default(), Rect::default());
+    unsafe {
+        user32::get_window_rect(tip, &mut r);
+        user32::get_client_rect(tip, &mut c);
+    }
+    assert_eq!(
+        (c.width(), c.height()),
+        (r.width(), r.height()),
+        "{r:?} {c:?}"
+    );
+    assert_eq!((r.left, r.top), (150, 200));
+    sendw(tip, TTM_TRACKACTIVATE, 0, lp);
+    gui::destroy_window(tip);
+    gui::destroy_window(p);
+}
+
 /// Verrou mort entre deux fils d'interface (#3041) : un fil tape dans un
 /// champ (WM_CHAR, mesure du texte) pendant qu'un autre crée des fenêtres
 /// enfants (backend, puis nature des voisines). Le champ ne doit jamais
