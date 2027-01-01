@@ -1108,6 +1108,9 @@ pub unsafe extern "win64" fn translate_message(msg: *const Msg) -> i32 {
     // disposition US non modifiée.
     // Une frappe système (Alt tenu) donne WM_SYSCHAR au lieu de WM_CHAR
     // (Learn : TranslateMessage ; #3054).
+    if matches!(m.message, gui::WM_KEYDOWN | gui::WM_SYSKEYDOWN) {
+        gui::note_key_down(m.wparam, m.lparam);
+    }
     let char_message = match m.message {
         gui::WM_KEYDOWN => gui::WM_CHAR,
         gui::WM_SYSKEYDOWN => gui::WM_SYSCHAR,

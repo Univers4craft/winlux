@@ -766,48 +766,199 @@ pub fn bar_hit(hwnd: usize, screen_x: i32, screen_y: i32) -> Option<usize> {
         .position(|it| x >= it.left && x < it.right)
 }
 
-/// Clic dans la barre (WM_NCLBUTTONDOWN, HTMENU) : ouvre le sous-menu sous
-/// son titre ; le choix arrive en WM_COMMAND comme sous Windows.
-pub fn open_bar_menu(hwnd: usize, index: usize) {
-    use crate::dlls::gui;
+/// Titres de la barre (sans séparateurs), dans l'ordre affiché.
+fn bar_entries(hwnd: usize) -> (usize, Vec<Item>) {
     let menu = lock(menus()).window_menu.get(&hwnd).copied().unwrap_or(0);
-    let entries: Vec<Item> = items(menu)
+    let entries = items(menu)
         .unwrap_or_default()
         .into_iter()
         .filter(|it| it.flags & MF_SEPARATOR == 0)
         .collect();
-    let Some(entry) = entries.get(index).cloned() else {
-        return;
-    };
-    if entry.flags & (MF_GRAYED | MF_DISABLED) != 0 {
-        return;
+    (menu, entries)
+}
+
+/// Titre de la barre dont la lettre soulignée est `ch` (Alt+lettre, #1760).
+pub fn bar_mnemonic(hwnd: usize, ch: char) -> Option<usize> {
+    let want = ch.to_lowercase().next()?;
+    bar_entries(hwnd)
+        .1
+        .iter()
+        .position(|it| crate::dlls::controls::popup::mnemonic(&it.text) == Some(want))
+}
+
+/// Clic dans la barre (WM_NCLBUTTONDOWN, HTMENU) : ouvre le sous-menu sous
+/// son titre ; le choix arrive en WM_COMMAND comme sous Windows.
+pub fn open_bar_menu(hwnd: usize, index: usize) {
+    if let Some(back) = open_bar_menus(hwnd, index, false) {
+        bar_keyboard_loop(hwnd, back);
     }
-    let Some(slot) = lock(bars()).get(&hwnd).and_then(|b| b.get(index).cloned()) else {
-        return;
-    };
-    let Some((ox, oy)) = gui::content_origin(hwnd) else {
-        return;
-    };
+}
+
+/// Ouvre le menu `index` de la barre, puis ses voisins tant que Gauche ou
+/// Droite y mènent. Rend le titre où revenir quand Échap ferme un menu
+/// ouvert au clavier, None quand la boucle des menus est finie.
+fn open_bar_menus(hwnd: usize, mut index: usize, mut keyboard: bool) -> Option<usize> {
+    use crate::dlls::controls::popup::BarExit;
+    use crate::dlls::gui;
+    let (menu, entries) = bar_entries(hwnd);
+    let n = entries.len();
+    if n == 0 {
+        return None;
+    }
     unsafe {
         crate::dlls::user32::send_message_w(hwnd, WM_INITMENU, menu, 0);
     }
-    if entry.flags & MF_POPUP == 0 {
-        // Commande directement dans la barre (« Aide » sans sous-menu).
-        gui::post_to_window(hwnd, gui::Msg::new(hwnd, 0x0111, entry.id as usize, 0));
+    loop {
+        let entry = entries.get(index)?.clone();
+        let exit = if entry.flags & (MF_GRAYED | MF_DISABLED) != 0 {
+            // Titre grisé : rien ne s'ouvre ; au clavier, il reste choisi.
+            if keyboard {
+                BarExit::Back
+            } else {
+                BarExit::Done
+            }
+        } else if entry.flags & MF_POPUP == 0 {
+            // Commande directement dans la barre (« Aide » sans sous-menu).
+            gui::post_to_window(hwnd, gui::Msg::new(hwnd, 0x0111, entry.id as usize, 0));
+            BarExit::Done
+        } else {
+            let slot = lock(bars())
+                .get(&hwnd)
+                .and_then(|b| b.get(index).cloned())?;
+            let (ox, oy) = gui::content_origin(hwnd)?;
+            sync_bar(hwnd, Some(index));
+            let exit = unsafe {
+                crate::dlls::controls::popup::track_bar(
+                    entry.submenu,
+                    ox + slot.left,
+                    oy + gui::menu_bar_height(hwnd),
+                    hwnd,
+                    keyboard,
+                )
+            };
+            sync_bar(hwnd, None);
+            exit
+        };
+        match exit {
+            BarExit::Done => return None,
+            BarExit::Back => return Some(index),
+            BarExit::Move(d) => {
+                index = (index as i32 + d).rem_euclid(n as i32) as usize;
+                keyboard = true;
+            }
+        }
+    }
+}
+
+/// WM_SYSCOMMAND SC_KEYMENU (#1760) : `ch` est la lettre d'Alt+lettre, ou 0
+/// pour Alt seul ou F10. Une lettre ouvre le menu de la barre qui la
+/// souligne ; 0 choisit le premier titre de la barre, au clavier.
+pub fn key_menu(hwnd: usize, ch: u32) {
+    let (_, entries) = bar_entries(hwnd);
+    if entries.is_empty() || lock(bars()).get(&hwnd).is_none() {
         return;
     }
-    sync_bar(hwnd, Some(index));
+    if ch == 0 {
+        bar_keyboard_loop(hwnd, 0);
+        return;
+    }
+    // Alt+Espace : menu système, qui n'est pas encore affiché.
+    let Some(index) = char::from_u32(ch).and_then(|c| bar_mnemonic(hwnd, c)) else {
+        return;
+    };
+    if let Some(back) = open_bar_menus(hwnd, index, true) {
+        bar_keyboard_loop(hwnd, back);
+    }
+}
+
+/// Barre active au clavier, aucun menu ouvert (Alt seul, F10, Échap depuis
+/// un menu) : Gauche et Droite changent de titre, Bas, Haut et Entrée
+/// ouvrent son menu, une lettre soulignée ouvre le sien, Échap, Alt ou F10
+/// quittent. Les touches sont lues dans l'ordre de la file, et le caractère
+/// que TranslateMessage tire d'une touche passe avant les touches suivantes
+/// (#3072).
+fn bar_keyboard_loop(hwnd: usize, start: usize) {
+    use crate::dlls::gui;
+    use crate::dlls::user32;
+    const WM_ENTERMENULOOP: u32 = 0x0211;
+    const WM_EXITMENULOOP: u32 = 0x0212;
+    let (menu, entries) = bar_entries(hwnd);
+    let n = entries.len();
+    if n == 0 {
+        return;
+    }
+    gui::reset_menu_key();
+    let mut index = start.min(n - 1);
     unsafe {
-        crate::dlls::controls::popup::track(
-            entry.submenu,
-            0,
-            ox + slot.left,
-            oy + gui::menu_bar_height(hwnd),
-            hwnd,
-        );
+        user32::send_message_w(hwnd, WM_ENTERMENULOOP, 0, 0);
+        user32::send_message_w(hwnd, WM_INITMENU, menu, 0);
+    }
+    sync_bar(hwnd, Some(index));
+    let interactive = gui::backend_is_interactive();
+    loop {
+        let mut m: gui::Msg = unsafe { std::mem::zeroed() };
+        if interactive {
+            if unsafe { user32::get_message_w(&mut m, 0, 0, 0) } <= 0 {
+                break;
+            }
+        } else if unsafe { user32::peek_message_w(&mut m, 0, 0, 0, 1) } == 0 {
+            // Sans affichage (tests), la file vide termine la boucle.
+            break;
+        }
+        let open = match m.message {
+            gui::WM_KEYDOWN | gui::WM_SYSKEYDOWN => match m.wparam as u32 {
+                0x25 => {
+                    index = (index + n - 1) % n;
+                    sync_bar(hwnd, Some(index));
+                    None
+                }
+                0x27 => {
+                    index = (index + 1) % n;
+                    sync_bar(hwnd, Some(index));
+                    None
+                }
+                0x26 | 0x28 | 0x0D => Some(index),
+                // Échap, Alt, F10 : la barre n'est plus active.
+                0x1B | 0x12 | 0x79 => break,
+                _ => {
+                    unsafe { user32::translate_message(&m) };
+                    None
+                }
+            },
+            gui::WM_CHAR | gui::WM_SYSCHAR => {
+                char::from_u32(m.wparam as u32).and_then(|c| bar_mnemonic(hwnd, c))
+            }
+            0x0101 | 0x0105 => None,
+            // Un clic referme la barre, puis va où il était destiné.
+            0x0201 | 0x0204 | 0x0207 | 0x00A1 | 0x00A4 | 0x00A7 => {
+                sync_bar(hwnd, None);
+                unsafe { user32::dispatch_message_w(&m) };
+                break;
+            }
+            _ => {
+                unsafe {
+                    user32::translate_message(&m);
+                    user32::dispatch_message_w(&m);
+                }
+                None
+            }
+        };
+        if let Some(i) = open {
+            match open_bar_menus(hwnd, i, true) {
+                Some(back) => {
+                    index = back;
+                    sync_bar(hwnd, Some(index));
+                }
+                None => break,
+            }
+        }
     }
     sync_bar(hwnd, None);
+    unsafe {
+        user32::send_message_w(hwnd, WM_EXITMENULOOP, 0, 0);
+    }
 }
+
 /// Menu système d'une fenêtre (Restaurer, Déplacer… Fermer), créé à la
 /// demande ; les programmes y ajoutent leurs propres commandes.
 extern "win64" fn get_system_menu(hwnd: usize, revert: i32) -> usize {
@@ -905,6 +1056,209 @@ pub fn user32_overrides() -> Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---------- Barre de menus au clavier (#1760) ----------
+
+    static REC: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+    static KEYS: Mutex<()> = Mutex::new(());
+
+    extern "win64" fn recorder(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
+        if matches!(
+            msg,
+            0x0111 | 0x0112 | 0x0116 | 0x0117 | 0x0211 | 0x0212 | 0x0401
+        ) {
+            lock(&REC).push((msg, wp));
+        }
+        if msg == 0x0401 {
+            return 0;
+        }
+        crate::dlls::gui::def_window_proc(hwnd, msg, wp, lp)
+    }
+
+    /// Fenêtre à barre : &Fichier, &Edition, &Outils (sous-menus), A&ide
+    /// (commande 102). Rend la fenêtre et les trois sous-menus.
+    fn keyboard_window() -> (usize, [usize; 3]) {
+        use crate::dlls::gui;
+        gui::register_class(
+            "WinluxTestMenuClavier1760",
+            gui::ClassInfo {
+                wnd_proc: recorder as *const () as usize,
+                background: 0,
+                instance: 0,
+            },
+        );
+        let bar = create();
+        let subs = [create(), create(), create()];
+        for (i, name) in ["&Fichier", "&Edition", "&Outils"].iter().enumerate() {
+            append(subs[i], 0, 200 + i, Some(format!("Commande {i}")));
+            append(bar, MF_POPUP, subs[i], Some(name.to_string()));
+        }
+        append(bar, 0, 102, Some("A&ide".into()));
+        let class: Vec<u16> = "WinluxTestMenuClavier1760\0".encode_utf16().collect();
+        let hwnd = unsafe {
+            crate::dlls::user32::create_window_ex_w(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0x00CF_0000,
+                100,
+                100,
+                400,
+                300,
+                0,
+                bar,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(hwnd, 0);
+        drain(hwnd);
+        lock(&REC).clear();
+        (hwnd, subs)
+    }
+
+    fn drain(hwnd: usize) {
+        let mut m: crate::dlls::gui::Msg = unsafe { std::mem::zeroed() };
+        while unsafe { crate::dlls::user32::peek_message_w(&mut m, hwnd, 0, 0, 1) } != 0 {}
+    }
+
+    fn post(hwnd: usize, msg: u32, wp: usize) {
+        unsafe { crate::dlls::user32::post_message_w(hwnd, msg, wp, 1) };
+    }
+
+    fn popups_opened() -> Vec<usize> {
+        lock(&REC)
+            .iter()
+            .filter(|(m, _)| *m == 0x0117)
+            .map(|&(_, w)| w)
+            .collect()
+    }
+
+    fn dwp(hwnd: usize, msg: u32, wp: usize, lp: isize) {
+        crate::dlls::gui::def_window_proc(hwnd, msg, wp, lp);
+    }
+
+    /// Alt+lettre : WM_SYSCHAR (Alt tenu) → WM_SYSCOMMAND SC_KEYMENU avec la
+    /// lettre → le menu qui la souligne s'ouvre, majuscule ou minuscule. Une
+    /// lettre qu'aucun titre ne souligne n'ouvre rien ; sans Alt, rien.
+    #[test]
+    fn alt_lettre_ouvre_le_menu_qui_la_souligne_1760() {
+        let _k = lock(&KEYS);
+        let (hwnd, subs) = keyboard_window();
+        let alt = 1isize << 29;
+        dwp(hwnd, 0x0106, 'o' as usize, alt | 1);
+        assert_eq!(popups_opened(), vec![subs[2]]);
+        {
+            let rec = lock(&REC);
+            assert_eq!(rec[0], (0x0112, 0xF100), "SC_KEYMENU d'abord");
+            let init = rec.iter().position(|r| r.0 == 0x0116).expect("WM_INITMENU");
+            let popup = rec.iter().position(|r| r.0 == 0x0117).unwrap();
+            assert!(init < popup, "WM_INITMENU avant WM_INITMENUPOPUP : {rec:?}");
+        }
+        lock(&REC).clear();
+        dwp(hwnd, 0x0106, 'E' as usize, alt | 1);
+        assert_eq!(popups_opened(), vec![subs[1]]);
+        lock(&REC).clear();
+        dwp(hwnd, 0x0106, 'z' as usize, alt | 1);
+        dwp(hwnd, 0x0106, 'f' as usize, 1); // pas d'Alt : un caractère ordinaire
+        assert!(popups_opened().is_empty());
+        // Titre sans sous-menu : sa commande, en WM_COMMAND.
+        dwp(hwnd, 0x0106, 'i' as usize, alt | 1);
+        let mut m: crate::dlls::gui::Msg = unsafe { std::mem::zeroed() };
+        while unsafe { crate::dlls::user32::peek_message_w(&mut m, hwnd, 0, 0, 1) } != 0 {
+            unsafe { crate::dlls::user32::dispatch_message_w(&m) };
+        }
+        assert!(lock(&REC).contains(&(0x0111, 102)));
+        unsafe { crate::dlls::user32::destroy_window(hwnd) };
+    }
+
+    /// Alt pressé puis relâché seul active la barre. Les touches en file
+    /// sont lues dans leur ordre : Droite, Droite, Bas ouvrent le troisième
+    /// menu ; Gauche depuis le premier passe au dernier. Un message posté
+    /// avant les touches est distribué avant que le menu s'ouvre.
+    #[test]
+    fn alt_seul_puis_fleches_dans_l_ordre_de_la_file_1760() {
+        let _k = lock(&KEYS);
+        let (hwnd, subs) = keyboard_window();
+        post(hwnd, 0x0401, 7);
+        post(hwnd, 0x0100, 0x27);
+        post(hwnd, 0x0100, 0x27);
+        post(hwnd, 0x0100, 0x28);
+        dwp(hwnd, 0x0104, 0x12, 1);
+        dwp(hwnd, 0x0105, 0x12, 1 | (3 << 30));
+        {
+            let rec = lock(&REC).clone();
+            let pos = |m: (u32, usize)| rec.iter().position(|r| *r == m);
+            let keymenu = pos((0x0112, 0xF100)).expect("SC_KEYMENU");
+            let enter = pos((0x0211, 0)).expect("WM_ENTERMENULOOP de la barre");
+            let user = pos((0x0401, 7)).expect("message posté distribué");
+            let popup = rec.iter().position(|r| r.0 == 0x0117).expect("menu ouvert");
+            let exit = pos((0x0212, 0)).expect("WM_EXITMENULOOP de la barre");
+            assert!(
+                keymenu < enter && enter < user && user < popup && popup < exit,
+                "{rec:?}"
+            );
+        }
+        assert_eq!(popups_opened(), vec![subs[2]]);
+        lock(&REC).clear();
+        drain(hwnd);
+        // Gauche, Gauche depuis le premier titre : A&ide puis Outils.
+        post(hwnd, 0x0100, 0x25);
+        post(hwnd, 0x0100, 0x25);
+        post(hwnd, 0x0100, 0x0D);
+        dwp(hwnd, 0x0104, 0x12, 1);
+        dwp(hwnd, 0x0105, 0x12, 1 | (3 << 30));
+        assert_eq!(popups_opened(), vec![subs[2]], "Gauche, Gauche : Outils");
+        unsafe { crate::dlls::user32::destroy_window(hwnd) };
+    }
+
+    /// Une lettre tapée dans la barre active ouvre son menu avant que les
+    /// touches suivantes, déjà en file, soient lues : le caractère de
+    /// TranslateMessage passe devant elles (#3072).
+    #[test]
+    fn lettre_dans_la_barre_avant_les_touches_suivantes_1760() {
+        let _k = lock(&KEYS);
+        let (hwnd, subs) = keyboard_window();
+        post(hwnd, 0x0100, 0x45); // E
+        post(hwnd, 0x0100, 0x27);
+        post(hwnd, 0x0100, 0x28);
+        dwp(hwnd, 0x0104, 0x79, 1); // F10
+        dwp(hwnd, 0x0105, 0x79, 1 | (3 << 30));
+        assert_eq!(popups_opened(), vec![subs[1]], "Edition, pas Outils");
+        drain(hwnd);
+        unsafe { crate::dlls::user32::destroy_window(hwnd) };
+    }
+
+    /// Alt tenu pendant une autre touche (Alt+F, Alt+Tab…) ne laisse pas la
+    /// barre s'activer au relâchement ; Échap, Alt ou F10 la quittent sans
+    /// rien ouvrir.
+    #[test]
+    fn alt_avec_une_autre_touche_puis_echap_1760() {
+        let _k = lock(&KEYS);
+        let (hwnd, _) = keyboard_window();
+        dwp(hwnd, 0x0104, 0x12, 1);
+        dwp(hwnd, 0x0104, 0x46, 1 | (1 << 29));
+        dwp(hwnd, 0x0105, 0x12, 1 | (3 << 30));
+        assert!(!lock(&REC).contains(&(0x0112, 0xF100)));
+        for quit in [0x1B, 0x12, 0x79] {
+            lock(&REC).clear();
+            post(hwnd, 0x0100, quit);
+            post(hwnd, 0x0100, 0x28);
+            dwp(hwnd, 0x0104, 0x12, 1);
+            dwp(hwnd, 0x0105, 0x12, 1 | (3 << 30));
+            let rec = lock(&REC).clone();
+            assert!(
+                rec.contains(&(0x0211, 0)) && rec.contains(&(0x0212, 0)),
+                "{rec:?}"
+            );
+            assert!(
+                popups_opened().is_empty(),
+                "touche {quit:#x} : rien d'ouvert"
+            );
+            drain(hwnd);
+        }
+        unsafe { crate::dlls::user32::destroy_window(hwnd) };
+    }
 
     #[test]
     fn rectangle_d_un_element_de_la_barre_de_menus_1680() {

@@ -3163,6 +3163,11 @@ impl X11Backend {
                         e.detail
                     );
                 }
+                // Alt+Tab et les raccourcis du gestionnaire de fenêtres
+                // saisissent le clavier : la touche du milieu ne nous arrive
+                // pas, et le relâchement d'Alt ne doit pas activer la barre
+                // de menus (#1760).
+                gui::reset_menu_key();
                 if focus_is_grab(e.mode) {
                     return None;
                 }
