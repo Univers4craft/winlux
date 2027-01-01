@@ -1198,7 +1198,14 @@ pub fn cli(args: &[String]) -> i32 {
                 // Bundle WiX Burn (vc_redist, Python…) : déroulé par le
                 // runtime quand on le lance, dossier choisi par le bundle.
                 if let Some((name, version, publisher)) = burn::info(&host) {
-                    println!("burn\t{name}\t{version}\t{publisher}\t");
+                    // Sixième colonne : « installed » pour un bundle déjà
+                    // installé, que l'assistant propose de modifier (#1118).
+                    let state = if burn::installed(&host) {
+                        "installed"
+                    } else {
+                        ""
+                    };
+                    println!("burn\t{name}\t{version}\t{publisher}\t\t{state}");
                     return 0;
                 }
                 return match info(&host) {
@@ -1645,6 +1652,13 @@ pub fn launch(exe: &Path, args: &[String]) -> Option<i32> {
     // s'ouvre et fait l'installation (#1127).
     if matches!(detected, Some(Kind::Nsis | Kind::Inno)) {
         if let Some(code) = license::full_wizard(exe, args) {
+            return Some(code);
+        }
+    }
+    // Bundle déjà installé, lancé sans action : page « Modifier » plutôt
+    // que le contrat et une nouvelle installation (#1118).
+    if bundle {
+        if let Some(code) = burn::maintain(exe, args) {
             return Some(code);
         }
     }
