@@ -1708,6 +1708,291 @@ fn new_dev_enum() -> usize {
     })) as usize
 }
 
+// ---------- Répertoire des filtres (FilterMapper2, #916) ----------
+
+const CLSID_FILTER_MAPPER2: Guid = guid(
+    0xCDA4_2200,
+    0xBD88,
+    0x11D0,
+    [0xBD, 0x4E, 0x00, 0xA0, 0xC9, 0x11, 0xCE, 0x86],
+);
+const IID_IFILTER_MAPPER2: Guid = guid(
+    0xB79B_B0B0,
+    0x33C1,
+    0x11D1,
+    [0xAB, 0xE1, 0x00, 0xA0, 0xC9, 0x05, 0xF3, 0x75],
+);
+/// Catégorie par défaut de RegisterFilter. Learn la nomme
+/// CLSID_ActiveMovieFilters, qu'aucun en-tête public ne définit : c'est
+/// une inférence d'y voir « DirectShow Filters »,
+/// CLSID_LegacyAmFilterCategory (page « Filter Categories »).
+const CLSID_LEGACY_AM_FILTER_CATEGORY: Guid = guid(
+    0x0838_63F1,
+    0x70DE,
+    0x11D0,
+    [0xBD, 0x40, 0x00, 0xA0, 0xC9, 0x11, 0xCE, 0x86],
+);
+/// Liste des catégories de filtres, où CreateCategory les inscrit.
+const CLSID_ACTIVE_MOVIE_CATEGORIES: Guid = guid(
+    0xDA4E_3DA0,
+    0xD07D,
+    0x11D0,
+    [0xBD, 0x50, 0x00, 0xA0, 0xC9, 0x11, 0xCE, 0x86],
+);
+
+const HKEY_CLASSES_ROOT: usize = 0x8000_0000;
+const KEY_ALL_ACCESS: u32 = 0xF003F;
+const REG_SZ: u32 = 1;
+const REG_BINARY: u32 = 3;
+const REG_DWORD: u32 = 4;
+
+/// HRESULT_FROM_WIN32.
+fn hr_win32(e: i32) -> i32 {
+    if e == 0 {
+        S_OK
+    } else {
+        (0x8007_0000u32 | (e as u32 & 0xFFFF)) as i32
+    }
+}
+
+fn wz(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+unsafe fn read_wz(p: *const u16) -> Option<String> {
+    if p.is_null() {
+        return None;
+    }
+    let mut n = 0;
+    while *p.add(n) != 0 {
+        n += 1;
+    }
+    Some(String::from_utf16_lossy(std::slice::from_raw_parts(p, n)))
+}
+
+/// Écrit une clé de HKCR et ses valeurs, par les entrées du registre des
+/// programmes : un programme non élevé y est refusé comme pour
+/// RegCreateKeyEx (#1679).
+unsafe fn write_hkcr(key: &str, values: &[(&str, u32, Vec<u8>)]) -> i32 {
+    use super::advapi32 as reg;
+    let k = wz(key);
+    let mut h = 0usize;
+    let e = reg::reg_create_key_ex_w(
+        HKEY_CLASSES_ROOT,
+        k.as_ptr(),
+        0,
+        std::ptr::null(),
+        0,
+        KEY_ALL_ACCESS,
+        0,
+        &mut h,
+        std::ptr::null_mut(),
+    );
+    if e != 0 {
+        return hr_win32(e);
+    }
+    for (name, kind, data) in values {
+        let n = wz(name);
+        let e = reg::reg_set_value_ex_w(h, n.as_ptr(), 0, *kind, data.as_ptr(), data.len() as u32);
+        if e != 0 {
+            reg::reg_close_key(h);
+            return hr_win32(e);
+        }
+    }
+    reg::reg_close_key(h);
+    S_OK
+}
+
+fn sz(s: &str) -> Vec<u8> {
+    wz(s).iter().flat_map(|u| u.to_le_bytes()).collect()
+}
+
+/// Clé d'une inscription : HKCR\CLSID\{catégorie}\Instance\{instance}
+/// (Learn, « Layout of the Registry Keys »).
+fn instance_key(category: &Guid, instance: &str) -> String {
+    format!(
+        "CLSID\\{}\\Instance\\{instance}",
+        super::comobj::guid_str(category)
+    )
+}
+
+#[repr(C)]
+struct FilterMapper {
+    vtbl: usize,
+    refs: AtomicU32,
+}
+
+unsafe extern "win64" fn fm_qi(this: usize, iid: *const Guid, out: usize) -> i32 {
+    if out == 0 {
+        return E_POINTER;
+    }
+    put_ptr(out, 0);
+    if iid.is_null() {
+        return E_INVALIDARG;
+    }
+    if *iid != IID_IUNKNOWN && *iid != IID_IFILTER_MAPPER2 {
+        return E_NOINTERFACE;
+    }
+    fm_addref(this);
+    put_ptr(out, this);
+    S_OK
+}
+unsafe extern "win64" fn fm_addref(this: usize) -> u32 {
+    (*(this as *const FilterMapper))
+        .refs
+        .fetch_add(1, Ordering::Relaxed)
+        + 1
+}
+unsafe extern "win64" fn fm_release(this: usize) -> u32 {
+    let n = (*(this as *const FilterMapper))
+        .refs
+        .fetch_sub(1, Ordering::AcqRel)
+        - 1;
+    if n == 0 {
+        drop(Box::from_raw(this as *mut FilterMapper));
+    }
+    n
+}
+
+/// IFilterMapper2::CreateCategory : la catégorie entre dans la liste
+/// CLSID_ActiveMovieCategories avec son nom, son CLSID et son mérite.
+unsafe extern "win64" fn fm_create_category(
+    _this: usize,
+    category: *const Guid,
+    merit: u32,
+    description: *const u16,
+) -> i32 {
+    if category.is_null() {
+        return E_POINTER;
+    }
+    let cat = super::comobj::guid_str(&*category);
+    let name = read_wz(description).unwrap_or_default();
+    write_hkcr(
+        &instance_key(&CLSID_ACTIVE_MOVIE_CATEGORIES, &cat),
+        &[
+            ("CLSID", REG_SZ, sz(&cat)),
+            ("FriendlyName", REG_SZ, sz(&name)),
+            ("Merit", REG_DWORD, merit.to_le_bytes().to_vec()),
+        ],
+    )
+}
+
+/// IFilterMapper2::UnregisterFilter : retire la clé d'instance. Sans nom
+/// d'instance, c'est le CLSID du filtre (Learn).
+unsafe extern "win64" fn fm_unregister_filter(
+    _this: usize,
+    category: *const Guid,
+    instance: *const u16,
+    filter: *const Guid,
+) -> i32 {
+    if filter.is_null() {
+        return E_POINTER;
+    }
+    let cat = if category.is_null() {
+        CLSID_LEGACY_AM_FILTER_CATEGORY
+    } else {
+        *category
+    };
+    let inst = read_wz(instance).unwrap_or_else(|| super::comobj::guid_str(&*filter));
+    let k = wz(&instance_key(&cat, &inst));
+    hr_win32(super::advapi32::reg_delete_tree_w(
+        HKEY_CLASSES_ROOT,
+        k.as_ptr(),
+    ))
+}
+
+/// IFilterMapper2::RegisterFilter : clé d'instance sous la catégorie (par
+/// défaut CLSID_LegacyAmFilterCategory), avec CLSID, FriendlyName et
+/// FilterData (Learn). Learn dit seulement que FilterData est « packed
+/// into a binary format » : Winlux n'essaie pas de le reproduire et y range ses
+/// propres champs, lus dans les trois premiers DWORD de REGFILTER2
+/// (dwVersion, dwMerit, nombre de broches ; même place en x86 et x64),
+/// trois DWORD petit-boutistes précédés de la marque « WLXF ». Les
+/// broches et types de médias ne sont pas conservés.
+unsafe extern "win64" fn fm_register_filter(
+    _this: usize,
+    filter: *const Guid,
+    name: *const u16,
+    moniker: usize,
+    category: *const Guid,
+    instance: *const u16,
+    rf2: *const u32,
+) -> i32 {
+    if filter.is_null() || name.is_null() || rf2.is_null() {
+        return E_POINTER;
+    }
+    // Un moniker donné en entrée choisirait un autre emplacement
+    // d'inscription : pas servi.
+    if moniker != 0 {
+        let given = if super::legacy_com::x86() {
+            (moniker as *const u32).read_unaligned() as usize
+        } else {
+            (moniker as *const usize).read_unaligned()
+        };
+        if given != 0 {
+            return E_NOTIMPL;
+        }
+    }
+    let cat = if category.is_null() {
+        CLSID_LEGACY_AM_FILTER_CATEGORY
+    } else {
+        *category
+    };
+    let clsid = super::comobj::guid_str(&*filter);
+    let inst = read_wz(instance).unwrap_or_else(|| clsid.clone());
+    let friendly = read_wz(name).unwrap_or_default();
+    let mut data = b"WLXF".to_vec();
+    for i in 0..3 {
+        data.extend_from_slice(&rf2.add(i).read_unaligned().to_le_bytes());
+    }
+    let hr = write_hkcr(
+        &instance_key(&cat, &inst),
+        &[
+            ("CLSID", REG_SZ, sz(&clsid)),
+            ("FriendlyName", REG_SZ, sz(&friendly)),
+            ("FilterData", REG_BINARY, data),
+        ],
+    );
+    crate::trace!("IFilterMapper2::RegisterFilter({friendly:?}, {inst}) = {hr:#x}");
+    // Windows rendrait ici un moniker neuf (Learn) ; Winlux n'en a pas
+    // encore et rend NULL.
+    put_ptr(moniker, 0);
+    hr
+}
+
+/// IFilterMapper2::EnumMatchingFilters : la recherche par types de médias
+/// n'est pas servie (Winlux ne garde pas les broches).
+unsafe extern "win64" fn fm_enum_matching_filters(this: usize, out: usize) -> i32 {
+    let _ = this;
+    if out == 0 {
+        return E_POINTER;
+    }
+    put_ptr(out, 0);
+    E_NOTIMPL
+}
+
+fn filter_mapper_vtable() -> usize {
+    vtable_sig(
+        "IFilterMapper2",
+        &[
+            (f(fm_qi as *const ()), "ip"),
+            (f(fm_addref as *const ()), ""),
+            (f(fm_release as *const ()), ""),
+            (f(fm_create_category as *const ()), "pip"),
+            (f(fm_unregister_filter as *const ()), "ppp"),
+            (f(fm_register_filter as *const ()), "pppppp"),
+            (f(fm_enum_matching_filters as *const ()), "piiiiipppiiippp"),
+        ],
+    )
+}
+
+fn new_filter_mapper() -> usize {
+    Box::into_raw(Box::new(FilterMapper {
+        vtbl: filter_mapper_vtable(),
+        refs: AtomicU32::new(1),
+    })) as usize
+}
+
 /// Classes DirectShow intégrées (appelé par CoCreateInstance).
 ///
 /// # Safety
@@ -1719,6 +2004,14 @@ pub unsafe fn create_builtin(
 ) -> Option<i32> {
     let clsid: &Guid = &*(clsid as *const super::ole32::Guid as *const Guid);
     let iid: &Guid = &*(iid as *const super::ole32::Guid as *const Guid);
+    if *clsid == CLSID_FILTER_MAPPER2 {
+        let m = new_filter_mapper();
+        let mut p: usize = 0;
+        let hr = fm_qi(m, iid, &mut p as *mut usize as usize);
+        fm_release(m);
+        *out = p as *mut std::ffi::c_void;
+        return Some(hr);
+    }
     if *clsid == CLSID_SYSTEM_DEVICE_ENUM {
         let e = new_dev_enum();
         let mut p: usize = 0;
@@ -1804,6 +2097,95 @@ mod tests {
             let release: unsafe extern "win64" fn(usize) -> u32 = std::mem::transmute(*vt.add(2));
             assert_eq!(release(p as usize), 0);
         }
+    }
+
+    /// #916 : le module de caméra virtuelle d'OBS inscrit son filtre par
+    /// CoCreateInstance(CLSID_FilterMapper2, IID_IFilterMapper2) puis
+    /// RegisterFilter ; Winlux rendait REGDB_E_CLASSNOTREG et
+    /// DllRegisterServer échouait (regsvr32 code 5).
+    #[test]
+    fn repertoire_des_filtres_inscrit_et_retire_916() {
+        let _guard = crate::dlls::advapi32::REGISTRY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("winlux-fm2-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let old = std::env::var_os("WINLUX_REGISTRY_PATH");
+        std::env::set_var("WINLUX_REGISTRY_PATH", dir.join("registry.tsv"));
+        // CLSID_VideoInputDeviceCategory et un CLSID de filtre d'essai.
+        let video = guid(
+            0x860B_B310,
+            0x5D01,
+            0x11D0,
+            [0xBD, 0x3B, 0x00, 0xA0, 0xC9, 0x11, 0xCE, 0x86],
+        );
+        let filtre = guid(0x776C_0916, 1, 2, [3, 4, 5, 6, 7, 8, 9, 10]);
+        let key = format!(
+            "HKEY_CLASSES_ROOT\\CLSID\\{}\\Instance\\{}",
+            super::super::comobj::guid_str(&video),
+            super::super::comobj::guid_str(&filtre)
+        );
+        let lire = |name: &str| crate::dlls::advapi32::read_registry_value_internal(&key, name);
+        unsafe {
+            let mut p: *mut std::ffi::c_void = std::ptr::null_mut();
+            let clsid =
+                &*(&CLSID_FILTER_MAPPER2 as *const Guid as *const super::super::ole32::Guid);
+            let iid = &*(&IID_IFILTER_MAPPER2 as *const Guid as *const super::super::ole32::Guid);
+            assert_eq!(create_builtin(clsid, iid, &mut p), Some(S_OK));
+            assert!(!p.is_null());
+            let vt = *(p as *const *const usize);
+            type Register = unsafe extern "win64" fn(
+                usize,
+                *const Guid,
+                *const u16,
+                usize,
+                *const Guid,
+                *const u16,
+                *const u32,
+            ) -> i32;
+            type Unregister =
+                unsafe extern "win64" fn(usize, *const Guid, *const u16, *const Guid) -> i32;
+            let register: Register = std::mem::transmute(*vt.add(5));
+            let unregister: Unregister = std::mem::transmute(*vt.add(4));
+            let name = wz("Winlux Virtual Camera");
+            // REGFILTER2 version 2, MERIT_DO_NOT_USE, aucune broche.
+            let rf2 = [2u32, 0x0020_0000, 0, 0, 0, 0];
+            let mut moniker: usize = 0;
+            assert_eq!(
+                register(
+                    p as usize,
+                    &filtre,
+                    name.as_ptr(),
+                    &mut moniker as *mut usize as usize,
+                    &video,
+                    std::ptr::null(),
+                    rf2.as_ptr()
+                ),
+                S_OK
+            );
+            assert_eq!(moniker, 0);
+            assert_eq!(lire("FriendlyName"), Some(sz("Winlux Virtual Camera")));
+            assert_eq!(
+                lire("CLSID"),
+                Some(sz(&super::super::comobj::guid_str(&filtre)))
+            );
+            let data = lire("FilterData").expect("FilterData");
+            assert_eq!(&data[..4], b"WLXF");
+            assert_eq!(&data[4..8], &2u32.to_le_bytes());
+            assert_eq!(&data[8..12], &0x0020_0000u32.to_le_bytes());
+            assert_eq!(
+                unregister(p as usize, &video, std::ptr::null(), &filtre),
+                S_OK
+            );
+            assert_eq!(lire("FriendlyName"), None);
+            let release: unsafe extern "win64" fn(usize) -> u32 = std::mem::transmute(*vt.add(2));
+            assert_eq!(release(p as usize), 0);
+        }
+        match old {
+            Some(v) => std::env::set_var("WINLUX_REGISTRY_PATH", v),
+            None => std::env::remove_var("WINLUX_REGISTRY_PATH"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
