@@ -42,6 +42,7 @@ mod crt;
 mod cxx;
 mod dispcall;
 mod dpapi;
+mod eptr;
 mod fiber;
 mod jobs;
 mod kernel;
@@ -1657,6 +1658,12 @@ fn override_for(dll: &str, func: &str) -> Option<(usize, &'static str)> {
             return Some(f);
         }
     }
+    // exception_ptr x86 de msvcr100 à msvcr120 (#1738).
+    if crt {
+        if let Some(f) = eptr::override_for(func) {
+            return Some(f);
+        }
+    }
     if kernel {
         if let Some(f) = fiber::override_for(func) {
             return Some(f);
@@ -1834,6 +1841,9 @@ pub fn x86_only_candidates() -> Vec<(&'static str, String)> {
             "__CxxFrameHandler",
             "__CxxFrameHandler2",
         ] {
+            v.push((crt, f.to_string()));
+        }
+        for f in eptr::NAMES {
             v.push((crt, f.to_string()));
         }
     }
