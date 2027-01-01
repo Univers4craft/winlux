@@ -1114,6 +1114,11 @@ pub unsafe fn draw(g: &mut Gfx, f: &Frame) {
                 b"An installation is already running: wait for it to finish.",
             ));
         } else {
+            // Le nom de l'application visée d'abord : « Opération en
+            // cours… » seul ne disait pas laquelle (#99).
+            if let Some(k) = (0..APP_COUNT).find(|&k| app_field(k, F_KEY) == OP_TARGET.get()) {
+                line.push(app_field(k, F_NAME)).push(t(b" : ", b": "));
+            }
             line.push(OP_MESSAGE.get());
         }
         text_fit(
@@ -1264,7 +1269,7 @@ unsafe fn draw_rail(g: &mut Gfx, f: &Frame) {
         Glyph::Download,
         t(b"Biblioth\xE8que", b"Library"),
         lib,
-        UPDATES > 0,
+        UPDATES + SYSTEM_UPDATES > 0,
         Action::Nav(4),
     );
     item(
@@ -1529,9 +1534,17 @@ unsafe fn draw_hero(g: &mut Gfx, body: &Rect, y: i32, featured: &[usize]) -> i32
         2,
         hr.bottom,
     );
+    // Application en cours d'installation : sa barre de progression à la
+    // place du bouton, comme sur les cartes (#99).
+    let installing = OP_ACTIVE && OP_TARGET.get() == app_field(i, F_KEY);
     let (label, _, action) = state_action(i);
     let probe = rect(tx, hr.bottom - 62, tx + 160, hr.bottom - 30);
-    let br = button(g, tx, hr.bottom - 62, label, true, hot(&probe));
+    let br = if installing {
+        progress_bar(g, tx, hr.bottom - 48, 160, OP_PERCENT);
+        rect(tx, hr.bottom - 62, tx + 160, hr.bottom - 30)
+    } else {
+        button(g, tx, hr.bottom - 62, label, true, hot(&probe))
+    };
     let mut info: Buf<80> = Buf::new();
     info.push(t(b"Gratuit", b"Free"))
         .push(b" \x95 ")
@@ -1545,7 +1558,9 @@ unsafe fn draw_hero(g: &mut Gfx, body: &Rect, y: i32, featured: &[usize]) -> i32
         info.get(),
     );
     hit(hr, Action::Open(i as u16));
-    hit(br, action);
+    if !installing {
+        hit(br, action);
+    }
     // Côté droit : grande icône, puis vignettes des autres sélections.
     if w > 640 {
         let big = 112;
@@ -1999,7 +2014,9 @@ unsafe fn draw_library(g: &mut Gfx, body: &Rect) {
     let mut y = body.top - SCROLL;
     let mut title: Buf<64> = Buf::new();
     title.push(t(b"Mises \xE0 jour", b"Updates"));
-    title.push(b" (").num(UPDATES).push(b")");
+    // Les mises à jour du système comptent aussi : « Mises à jour (0) »
+    // au-dessus de « 17 mises à jour du système » se contredisait (#100).
+    title.push(b" (").num(UPDATES + SYSTEM_UPDATES).push(b")");
     heading(g, body.left, y, title.get(), body);
     if y >= body.top {
         let label = t(b"Tout mettre \xE0 jour", b"Update all");
@@ -2011,10 +2028,17 @@ unsafe fn draw_library(g: &mut Gfx, body: &Rect) {
     y += 40;
     if SYSTEM_UPDATES > 0 && y >= body.top && y + 20 <= body.bottom {
         let mut s: Buf<120> = Buf::new();
-        s.num(SYSTEM_UPDATES).push(t(
-            b" mise(s) \xE0 jour du syst\xE8me Linux (apt) incluse(s) dans \xAB Tout mettre \xE0 jour \xBB.",
-            b" Linux system update(s) (apt) included in \"Update all\".",
-        ));
+        s.num(SYSTEM_UPDATES).push(if SYSTEM_UPDATES == 1 {
+            t(
+                b" mise \xE0 jour du syst\xE8me Linux (apt) incluse dans \xAB Tout mettre \xE0 jour \xBB.",
+                b" Linux system update (apt) included in \"Update all\".",
+            )
+        } else {
+            t(
+                b" mises \xE0 jour du syst\xE8me Linux (apt) incluses dans \xAB Tout mettre \xE0 jour \xBB.",
+                b" Linux system updates (apt) included in \"Update all\".",
+            )
+        });
         text(g.hdc, g.f.caption, p.text2, body.left, y, s.get());
     }
     y += 28;
@@ -2026,7 +2050,9 @@ unsafe fn draw_library(g: &mut Gfx, body: &Rect) {
             any = true;
         }
     }
-    if !any {
+    // « Tout est à jour » seulement quand il ne reste rien, système compris
+    // (#100).
+    if !any && SYSTEM_UPDATES == 0 {
         if y >= body.top && y + 20 <= body.bottom {
             text(
                 g.hdc,
@@ -2778,6 +2804,12 @@ pub unsafe fn tick(_f: &Frame) -> bool {
         load_detail();
         repaint |= (DETAIL_READY, DETAIL_PARTIAL) != was;
     }
+    // Pendant une opération, le bandeau reste sur ce qu'il montrait : il
+    // passait à une autre application, et l'on croyait installer celle-là
+    // (#99).
+    if OP_ACTIVE {
+        HERO_TICK = now;
+    }
     if VIEW == View::Home && SEARCH.n == 0 && now.wrapping_sub(HERO_TICK) > 7000 {
         HERO = (HERO + 1) % 12;
         HERO_TICK = now;
@@ -3020,10 +3052,16 @@ const STORE_TRANSLATIONS: &[(&[u8], &[u8], &[u8], &[u8])] = &[
         b"Alle aktualisieren",
     ),
     (
-        b" mise(s) \xE0 jour du syst\xE8me Linux (apt) incluse(s) dans \xAB Tout mettre \xE0 jour \xBB.",
-        b" Linux system update(s) (apt) included in \"Update all\".",
-        b" actualizaci\xF3n(es) del sistema Linux (apt) incluida(s) en \xABActualizar todo\xBB.",
-        b" Linux-Systemupdate(s) (apt) in \x84Alle aktualisieren\x93 enthalten.",
+        b" mise \xE0 jour du syst\xE8me Linux (apt) incluse dans \xAB Tout mettre \xE0 jour \xBB.",
+        b" Linux system update (apt) included in \"Update all\".",
+        b" actualizaci\xF3n del sistema Linux (apt) incluida en \xABActualizar todo\xBB.",
+        b" Linux-Systemupdate (apt) in \x84Alle aktualisieren\x93 enthalten.",
+    ),
+    (
+        b" mises \xE0 jour du syst\xE8me Linux (apt) incluses dans \xAB Tout mettre \xE0 jour \xBB.",
+        b" Linux system updates (apt) included in \"Update all\".",
+        b" actualizaciones del sistema Linux (apt) incluidas en \xABActualizar todo\xBB.",
+        b" Linux-Systemupdates (apt) in \x84Alle aktualisieren\x93 enthalten.",
     ),
     (
         b"Tout est \xE0 jour.",

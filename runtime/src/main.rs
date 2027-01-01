@@ -445,7 +445,7 @@ fn main() {
     // WINLUX_THREAD_DUMP (#2147) : rien sans la variable.
     dlls::thread_ctl::install_dump();
     dlls::inherit::adopt();
-    dlls::handle_broker::adopt();
+    dlls::handle_broker::start();
     process::init_process(&image, &launch::windows_args(&rest));
     process::stop_if_suspended();
     process::run(image);
