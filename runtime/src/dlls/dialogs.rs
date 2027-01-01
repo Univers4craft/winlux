@@ -96,6 +96,14 @@ pub(crate) fn assumed_frame(hwnd: usize) -> Option<[i32; 4]> {
     lock(dialogs()).get(&hwnd).and_then(|d| d.frame)
 }
 
+/// Le programme a donné lui-même une autre taille à la boîte : la zone
+/// client du modèle n'est plus à garder (#1094).
+pub(crate) fn forget_assumed_frame(hwnd: usize) {
+    if let Some(d) = lock(dialogs()).get_mut(&hwnd) {
+        d.frame = None;
+    }
+}
+
 // ---------- Lecture des modèles ----------
 
 #[derive(Debug, Clone, PartialEq)]
