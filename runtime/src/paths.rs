@@ -1282,6 +1282,12 @@ pub fn setup_work_dir(tag: &str) -> PathBuf {
 /// supprimer comme sous Windows, et ses enfants en héritent.
 pub fn install_windows_env() {
     ensure_system_folders();
+    for name in DRIVER_CACHE_VARS {
+        if let Some(value) = std::env::var_os(name) {
+            let value = value.to_string_lossy().into_owned();
+            set_driver_cache_var(name, &value);
+        }
+    }
     let present: Vec<String> = std::env::vars_os()
         .map(|(k, _)| k.to_string_lossy().to_ascii_uppercase())
         .collect();
@@ -1290,6 +1296,72 @@ pub fn install_windows_env() {
             std::env::set_var(k, v);
         }
     }
+}
+
+/// Variables de cache des pilotes graphiques, lues par les pilotes Linux
+/// chargés dans le processus (Mesa, NVIDIA, DXVK, vkd3d). Une valeur
+/// Windows (`C:\\…\\steamapps\\shadercache\\827920`) donnée telle quelle au
+/// pilote devenait un dossier de ce nom dans le dossier courant du jeu
+/// (#1683).
+pub const DRIVER_CACHE_VARS: &[&str] = &[
+    "__GL_SHADER_DISK_CACHE_PATH",
+    "MESA_SHADER_CACHE_DIR",
+    "MESA_GLSL_CACHE_DIR",
+    "DXVK_STATE_CACHE_PATH",
+    "VKD3D_SHADER_CACHE_PATH",
+];
+
+/// Valeur Windows d'une variable de cache traduite pour les pilotes, gardée
+/// pour que le programme la relise telle qu'il l'a écrite.
+fn driver_cache_shadow() -> std::sync::MutexGuard<'static, Vec<(String, String, String)>> {
+    static V: std::sync::Mutex<Vec<(String, String, String)>> = std::sync::Mutex::new(Vec::new());
+    V.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn is_driver_cache_var(name: &str) -> bool {
+    DRIVER_CACHE_VARS
+        .iter()
+        .any(|v| v.eq_ignore_ascii_case(name))
+}
+
+/// Chemin Windows absolu : `X:\\…`, `X:/…` ou `\\\\serveur\\…`.
+fn windows_absolute(value: &str) -> bool {
+    let b = value.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/'))
+        || value.starts_with("\\\\")
+}
+
+/// Pose une variable de cache des pilotes : un chemin Windows est donné
+/// traduit aux pilotes Linux (environnement du processus), sa forme
+/// Windows restant celle que relit GetEnvironmentVariable. `false` si
+/// `name` n'est pas une de ces variables ou si la valeur n'est pas un
+/// chemin Windows : l'appelant la pose alors telle quelle.
+pub fn set_driver_cache_var(name: &str, value: &str) -> bool {
+    if !is_driver_cache_var(name) {
+        return false;
+    }
+    let mut shadow = driver_cache_shadow();
+    shadow.retain(|(k, _, _)| !k.eq_ignore_ascii_case(name));
+    if !windows_absolute(value) {
+        return false;
+    }
+    let linux = to_linux(value).to_string_lossy().into_owned();
+    std::env::set_var(name, &linux);
+    shadow.push((name.to_string(), value.to_string(), linux));
+    true
+}
+
+/// Forme Windows d'une variable de cache traduite par
+/// `set_driver_cache_var`, tant que sa valeur Linux n'a pas changé.
+pub fn driver_cache_windows_value(name: &str) -> Option<String> {
+    if !is_driver_cache_var(name) {
+        return None;
+    }
+    let current = std::env::var(name).ok()?;
+    driver_cache_shadow()
+        .iter()
+        .find(|(k, _, linux)| k.eq_ignore_ascii_case(name) && *linux == current)
+        .map(|(_, win, _)| win.clone())
 }
 
 /// Dossiers que toute installation de Windows contient, et que les
