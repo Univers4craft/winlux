@@ -4222,9 +4222,30 @@ pub unsafe extern "win64" fn get_module_handle_a(name: *const u8) -> usize {
     }
     get_module_handle_str(&crate::dlls::cstr(name))
 }
+/// Redistribuable dont la vraie DLL passe avant la nôtre (`prefers_real_file` :
+/// msvcp110 à msvcp140…), présente sur le disque mais pas encore chargée :
+/// GetModuleHandle doit rendre NULL, comme Windows, et non notre DLL
+/// intégrée. LoadLibrary chargera ensuite la vraie ; un GetProcAddress sur
+/// notre handle ne trouvait pas ses exports propres (erreur 127, #1729).
+fn real_file_not_loaded(name: &str) -> bool {
+    if name.is_empty() || !crate::dlls::prefers_real_file(&crate::dlls::normalize(name)) {
+        return false;
+    }
+    if crate::loader::find_module_by_name(name).is_some() {
+        return false;
+    }
+    let importer = crate::loader::main_module()
+        .map(|m| m.path)
+        .unwrap_or_else(|| crate::paths::to_linux("C:\\Windows\\System32\\winlux.exe"));
+    crate::loader::find_dll_file(name, &importer).is_some()
+}
 /// Corps commun de `get_module_handle_a` et `get_module_handle_w` : le chemin est déjà décodé
 /// (ANSI pour « A », UTF-16 pour « W »), sans repasser par la page de code.
 unsafe fn get_module_handle_str(name: &str) -> usize {
+    if real_file_not_loaded(name) {
+        crate::process::set_last_error(126);
+        return 0;
+    }
     match crate::dlls::module_handle(name) {
         Some(h) => h,
         None => {
@@ -14075,7 +14096,7 @@ pub unsafe extern "win64" fn get_module_handle_ex_w(
             return 1;
         }
     }
-    if let Some(h) = crate::dlls::module_handle(&name) {
+    if let Some(h) = crate::dlls::module_handle(&name).filter(|_| !real_file_not_loaded(&name)) {
         module_handle_ex_ref(flags, h);
         *handle = h;
         return 1;
@@ -15028,6 +15049,36 @@ mod tests {
         w32(&mut f, sec + 36, 0x4000_0040);
         f[0x200..0x200 + rsrc.len()].copy_from_slice(&rsrc);
         f
+    }
+
+    /// GetModuleHandle d'un redistribuable dont la vraie DLL est sur le
+    /// disque mais pas encore chargée : NULL et 126, pas notre msvcp140
+    /// intégrée ; sans fichier, notre DLL intégrée reste servie (#1729).
+    #[test]
+    fn get_module_handle_redistribuable_present_mais_non_charge() {
+        let _teb = crate::process::test_teb();
+        let dir = std::env::temp_dir().join(format!("wlx-gmh-{}", std::process::id()));
+        let empty = dir.join("vide");
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(dir.join("msvcp110.dll"), b"MZ").unwrap();
+        let name = b"msvcp110.dll\0";
+        let wide: Vec<u16> = "msvcp110.dll\0".encode_utf16().collect();
+        unsafe {
+            crate::loader::with_dll_search(vec![dir.clone()], || {
+                crate::process::set_last_error(0);
+                assert_eq!(get_module_handle_a(name.as_ptr()), 0);
+                assert_eq!(crate::process::last_error(), 126);
+                let mut h = 1usize;
+                assert_eq!(get_module_handle_ex_w(2, wide.as_ptr(), &mut h), 0);
+                assert_eq!(h, 0);
+            });
+            crate::loader::with_dll_search(vec![empty.clone()], || {
+                let h = get_module_handle_a(name.as_ptr());
+                assert_ne!(h, 0);
+                assert_eq!(crate::dlls::builtin_by_handle(h), Some("msvcp140"));
+            });
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
