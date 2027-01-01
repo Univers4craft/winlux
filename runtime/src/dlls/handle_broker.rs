@@ -439,6 +439,16 @@ pub(crate) fn adopt() {
     serve(listener);
 }
 
+/// Démarrage d'un programme Windows : le guichet hérité du parent, sinon le
+/// sien. Un programme lancé par le bureau, un terminal ou un lanceur Linux
+/// n'en héritait pas : un autre processus ne pouvait pas lui donner de
+/// handles (DuplicateHandle en erreur 5 ; le client Steam d'un jeu lancé
+/// hors de Steam recevait des handles nuls, #1720).
+pub(crate) fn start() {
+    adopt();
+    ensure_listening();
+}
+
 /// Guichet préparé par le parent pour un enfant pas encore lancé.
 pub(crate) struct ChildDesk {
     path: PathBuf,
@@ -617,6 +627,26 @@ pub(crate) fn close_remote(pid: i32, h: usize) -> Result<(), u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1720 : un programme sans guichet hérité ouvre le sien au démarrage,
+    /// et un handle peut alors lui être donné par DuplicateHandle.
+    #[test]
+    fn programme_sans_parent_winlux_recoit_des_handles() {
+        let _teb = crate::process::test_teb();
+        std::env::remove_var(ENV);
+        start();
+        let me = std::process::id() as i32;
+        assert!(connect(me).is_ok(), "guichet injoignable après start()");
+        let ev = unsafe { crate::dlls::kernel32::create_event_a(0, 1, 0, std::ptr::null()) };
+        assert_ne!(ev, 0);
+        // Même chemin que DuplicateHandle vers un autre processus : le
+        // handle part par le guichet du destinataire (ici nous-mêmes).
+        let got = put(me, ev, false, false).expect("handle donné par le guichet");
+        assert_ne!(got, 0);
+        assert!(crate::dlls::kernel32::is_event_handle(got));
+        crate::dlls::kernel32::close_handle(got);
+        crate::dlls::kernel32::close_handle(ev);
+    }
 
     #[test]
     fn numero_de_l_expediteur_efface() {
