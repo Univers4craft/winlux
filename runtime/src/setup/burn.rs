@@ -1139,6 +1139,110 @@ pub fn per_machine(path: &Path) -> Option<bool> {
     Some(parse_manifest(&xml?).per_machine)
 }
 
+/// Bundle déjà inscrit comme installé (#1118) : son entrée Uninstall
+/// (celle que pose `register`) porte `Installed` = 1.
+fn is_installed(m: &Manifest) -> bool {
+    bundle_key(m)
+        .and_then(|k| crate::dlls::advapi32::read_registry_value_internal(&k, "Installed"))
+        .is_some_and(|b| b.len() >= 4 && u32::from_le_bytes([b[0], b[1], b[2], b[3]]) == 1)
+}
+
+/// Le bundle de ce fichier est-il déjà installé (#1118) ?
+pub fn installed(path: &Path) -> bool {
+    if !is_bundle_file(path) {
+        return false;
+    }
+    let Ok(data) = crate::loader::ImageFile::open(path) else {
+        return false;
+    };
+    open(&data).is_ok_and(|b| is_installed(&b.manifest))
+}
+
+/// Codes de la page « Modifier » de l'assistant
+/// (`winlux-setup-wizard FICHIER --modification-seulement`, #1118).
+pub const CHOICE_REPAIR: i32 = 10;
+pub const CHOICE_UNINSTALL: i32 = 11;
+
+/// Réponse de l'utilisateur à la page « Modifier ».
+enum Choice {
+    Repair,
+    Uninstall,
+    Close,
+    NoDisplay,
+}
+
+fn ask_maintenance(path: &Path) -> Choice {
+    let display = ["DISPLAY", "WAYLAND_DISPLAY"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some_and(|d| !d.is_empty()));
+    if !display {
+        return Choice::NoDisplay;
+    }
+    let wizard = std::env::var_os("WINLUX_SETUP_WIZARD")
+        .filter(|w| !w.is_empty())
+        .unwrap_or_else(|| "winlux-setup-wizard".into());
+    let mut cmd = std::process::Command::new(wizard);
+    cmd.arg(path).arg("--modification-seulement");
+    if let Ok(me) = std::env::current_exe() {
+        cmd.env("WINLUX_BIN", me);
+    }
+    match cmd.status().map(|s| s.code()) {
+        Ok(Some(CHOICE_REPAIR)) => Choice::Repair,
+        Ok(Some(CHOICE_UNINSTALL)) => Choice::Uninstall,
+        Ok(Some(c)) if c == super::license::REFUSED || c == super::license::REFUSED % 256 => {
+            Choice::Close
+        }
+        _ => Choice::NoDisplay,
+    }
+}
+
+/// Bundle déjà installé, lancé avec interface sans action (double-clic,
+/// ou `/modify` de son entrée « Programmes installés ») : comme l'interface
+/// standard de Burn, la page « Modifier » s'ouvre (Réparer, Désinstaller,
+/// Fermer) à la place du contrat de licence et de l'installation (#1118).
+/// Fermer rend 1602, comme une annulation. Rend le code à renvoyer, `None`
+/// quand le lancement suit son cours normal (bundle pas encore installé,
+/// action ou option silencieuse données, sous-installateur).
+pub fn maintain(exe: &Path, args: &[String]) -> Option<i32> {
+    let has = |w: &str| {
+        args.iter()
+            .any(|a| a.trim_start_matches(['/', '-']).eq_ignore_ascii_case(w))
+    };
+    if ["install", "repair", "uninstall", "layout"]
+        .iter()
+        .any(|w| has(w))
+        || super::license::silent_flag(args)
+        || std::env::var("WINLUX_SETUP_DEPTH")
+            .ok()
+            .and_then(|d| d.parse::<u32>().ok())
+            .is_some_and(|d| d > 0)
+        || !installed(exe)
+    {
+        return None;
+    }
+    let log = log_path(exe, args, false);
+    let over = overrides(args);
+    match ask_maintenance(exe) {
+        Choice::Repair => Some(run(exe, false, true, false, log.as_deref(), &over)),
+        Choice::Uninstall => Some(run(exe, true, false, false, log.as_deref(), &over)),
+        Choice::Close => Some(super::license::REFUSED),
+        Choice::NoDisplay => {
+            let name = exe
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            eprintln!(
+                "winlux : « {name} » est déjà installé, et aucun affichage ne permet de \
+                 proposer de le réparer ou de le désinstaller ici. Relancez-le avec /repair \
+                 ou /uninstall (et /quiet pour se passer de fenêtre). Rien n'a changé \
+                 (code {}).",
+                super::license::REFUSED
+            );
+            Some(super::license::REFUSED)
+        }
+    }
+}
+
 /// Lancement direct d'un bundle (double-clic, ou par un autre installeur).
 /// Options reconnues : /install, /repair, /uninstall, /quiet, /passive, /norestart.
 pub fn launch(exe: &Path, args: &[String]) -> Option<i32> {
@@ -1656,6 +1760,161 @@ pub mod tests {
         );
         assert_eq!(cached, Some(true), "copie dans le cache des paquets");
         assert!(entry_gone, "/uninstall retire l'entrée du bundle");
+    }
+
+    const REDIST_MANIFEST_LICENCE: &str = r#"<BurnManifest>
+  <UX>
+    <Payload Id="ba" FilePath="BootstrapperApplicationData.xml" SourcePath="u0" />
+    <Payload Id="l" FilePath="licence.rtf" SourcePath="u1" />
+  </UX>
+  <Registration Id="{B1180000-1118-4118-8118-000000001118}" Version="12.0.40664"><Arp DisplayName="Winlux Redistribuable 1118" DisplayVersion="12.0.40664.0" Publisher="Winlux" /></Registration>
+  <Container Id="WixAttachedContainer" AttachedIndex="1" />
+  <Payload Id="msi" FilePath="packages\redist.msi" SourcePath="a0" Container="WixAttachedContainer" />
+  <Chain>
+    <MsiPackage Id="redist" ProductCode="{7B2C6D1F-2222-4333-8444-A55566667777}"><PayloadRef Id="msi" /></MsiPackage>
+  </Chain>
+</BurnManifest>"#;
+
+    /// #1118 : un bundle déjà installé, relancé avec interface et sans
+    /// action, ouvre la page « Modifier » (Réparer, Désinstaller, Fermer)
+    /// au lieu du contrat de licence ; le choix est fait par le runtime.
+    /// `/install` ou une option silencieuse gardent le déroulé habituel.
+    #[test]
+    fn bundle_installe_propose_de_modifier_1118() {
+        let _a = crate::mounts::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _b = crate::dlls::advapi32::REGISTRY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("winlux-burn-1118-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("c")).unwrap();
+        let calls = root.join("appels.txt");
+        let answer = root.join("reponse.txt");
+        let wizard = root.join("assistant.sh");
+        std::fs::write(
+            &wizard,
+            format!(
+                "#!/bin/sh\necho \"$2\" >> '{}'\nexit $(cat '{}')\n",
+                calls.display(),
+                answer.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&wizard, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let vars = [
+            ("WINLUX_DRIVE_C", Some(root.join("c"))),
+            ("XDG_DATA_HOME", Some(root.join("data"))),
+            ("XDG_CONFIG_HOME", Some(root.join("config"))),
+            ("WINLUX_REGISTRY_PATH", Some(root.join("registry.tsv"))),
+            ("DISPLAY", Some(":99".into())),
+            ("WAYLAND_DISPLAY", None),
+            ("WINLUX_SETUP_DEPTH", None),
+            ("WINLUX_SETUP_WIZARD", Some(wizard.clone())),
+        ];
+        let saved: Vec<_> = vars
+            .iter()
+            .map(|(k, _)| (*k, std::env::var_os(k)))
+            .collect();
+        for (k, v) in &vars {
+            match v {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
+            }
+        }
+        let ba = br#"<BootstrapperApplicationData><WixStdbaInformation LicenseFile="licence.rtf" /></BootstrapperApplicationData>"#;
+        let msi: &[u8] = include_bytes!("../msi/testdata/redist.msi");
+        let exe = root.join("vcredist_x64.exe");
+        std::fs::write(
+            &exe,
+            build_bundle_ux(
+                REDIST_MANIFEST_LICENCE,
+                &[("u0", &ba[..]), ("u1", b"Licence du redistribuable")],
+                &[("a0", msi)],
+            ),
+        )
+        .unwrap();
+        let calls_seen = || {
+            let t = std::fs::read_to_string(&calls).unwrap_or_default();
+            let _ = std::fs::remove_file(&calls);
+            t.lines().map(str::to_string).collect::<Vec<_>>()
+        };
+        let dll_path =
+            || crate::loader::find_dll_file("WINLUX_REDIST_TEST.dll", &root.join("app/app.exe"));
+        // Première installation avec interface : le contrat, accepté.
+        std::fs::write(&answer, "0").unwrap();
+        let first = crate::setup::launch(&exe, &[]);
+        let first_calls = calls_seen();
+        let was_installed = installed(&exe);
+        let dll = dll_path();
+        if let Some(d) = &dll {
+            std::fs::write(d, b"abime").unwrap();
+        }
+        // Relancé : la page « Modifier », Fermer ne change rien.
+        std::fs::write(&answer, "1602").unwrap();
+        let closed = crate::setup::launch(&exe, &[]);
+        let closed_calls = calls_seen();
+        let untouched = dll.as_ref().map(|d| std::fs::read(d).unwrap());
+        // Réparer : les fichiers reviennent.
+        std::fs::write(&answer, CHOICE_REPAIR.to_string()).unwrap();
+        let repaired = crate::setup::launch(&exe, &[]);
+        let repair_calls = calls_seen();
+        let after_repair = dll.as_ref().map(|d| std::fs::read(d).unwrap());
+        // `/modify` (entrée « Programmes installés ») : la même page.
+        std::fs::write(&answer, "1602").unwrap();
+        let modify = crate::setup::launch(&exe, &["/modify".into()]);
+        let modify_calls = calls_seen();
+        // `/install` garde le contrat ; `/quiet` ne demande rien.
+        std::fs::write(&answer, "1602").unwrap();
+        let explicit = crate::setup::launch(&exe, &["/install".into()]);
+        let explicit_calls = calls_seen();
+        let quiet = crate::setup::launch(&exe, &["/quiet".into()]);
+        let quiet_calls = calls_seen();
+        // Désinstaller.
+        std::fs::write(&answer, CHOICE_UNINSTALL.to_string()).unwrap();
+        let removed = crate::setup::launch(&exe, &[]);
+        let remove_calls = calls_seen();
+        let gone = dll_path().is_none() && !installed(&exe);
+        for (k, v) in saved {
+            match v {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(first, Some(0));
+        assert_eq!(first_calls, ["--contrat-seulement"]);
+        assert!(was_installed, "inscrit comme installé");
+        assert!(dll.is_some(), "DLL posée");
+        assert_eq!(closed, Some(1602), "Fermer");
+        assert_eq!(
+            closed_calls,
+            ["--modification-seulement"],
+            "page Modifier, pas le contrat"
+        );
+        assert_eq!(
+            untouched.as_deref(),
+            Some(&b"abime"[..]),
+            "Fermer : rien de réinstallé"
+        );
+        assert_eq!(repaired, Some(0));
+        assert_eq!(repair_calls, ["--modification-seulement"]);
+        assert_eq!(
+            after_repair.as_deref(),
+            Some(&b"MZ-winlux-redist"[..]),
+            "Réparer"
+        );
+        assert_eq!(modify, Some(1602));
+        assert_eq!(modify_calls, ["--modification-seulement"], "/modify");
+        assert_eq!(explicit, Some(1602), "/install : contrat refusé");
+        assert_eq!(explicit_calls, ["--contrat-seulement"], "/install");
+        assert_eq!(quiet, Some(0));
+        assert!(quiet_calls.is_empty(), "/quiet : aucune page");
+        assert_eq!(removed, Some(0));
+        assert_eq!(remove_calls, ["--modification-seulement"]);
+        assert!(gone, "Désinstaller");
     }
 
     /// #1115 : un bundle par machine s'inscrit dans la vue 32 bits de HKLM,
