@@ -397,6 +397,20 @@ unsafe fn create_window_inner(
         crate::process::set_last_error(1407); // ERROR_CLASS_DOES_NOT_EXIST
         return 0;
     };
+    // Une infobulle a toujours WS_POPUP et WS_EX_TOOLWINDOW, qu'on les donne
+    // ou non (Learn, « Tooltip Styles ») : WinForms la crée avec le seul
+    // style TTS_ALWAYSTIP, ce qui en faisait une fenêtre à recouvrement,
+    // décorée, avec un bouton dans la barre des tâches, et dont le cadre
+    // mangeait la bulle et son texte (Paint.NET, #1714). Une infobulle
+    // créée en WS_CHILD (hors documentation) garde ce style.
+    let (style, ex_style) = if class.eq_ignore_ascii_case("tooltips_class32") {
+        const WS_POPUP: u32 = 0x8000_0000;
+        const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+        let popup = if style & WS_CHILD == 0 { WS_POPUP } else { 0 };
+        (style | popup, ex_style | WS_EX_TOOLWINDOW)
+    } else {
+        (style, ex_style)
+    };
     let message_root = parent == HWND_MESSAGE;
     // Comme Windows : une fenêtre WS_CHILD sans parent est refusée, au lieu
     // de devenir une fenêtre isolée sans titre dans la barre des tâches.
