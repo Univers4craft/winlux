@@ -111,13 +111,13 @@ thread_local! {
     static WIDE: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
-/// Exécute `f` avec le jeu de caractères des chaînes de message fixé.
 /// Message de souris vu par DispatchMessage : les infobulles qui ont un
 /// outil TTF_SUBCLASS sur cette fenêtre le reçoivent (#1708).
 pub fn relay_mouse(hwnd: usize, msg: u32, lp: isize) {
     comctl::relay_mouse(hwnd, msg, lp);
 }
 
+/// Exécute `f` avec le jeu de caractères des chaînes de message fixé.
 pub fn with_charset<R>(wide: bool, f: impl FnOnce() -> R) -> R {
     let old = WIDE.with(|w| w.replace(Some(wide)));
     let r = f();
