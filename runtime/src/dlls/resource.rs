@@ -183,8 +183,9 @@ fn lookup_resource(
 /// l'offset de l'IMAGE_RESOURCE_DATA_ENTRY, ou le code d'erreur du niveau
 /// où la recherche s'arrête.
 ///
-/// `lang` (#2396) : `None` pour FindResource, qui prend la première langue ;
-/// `Some(l)` pour FindResourceEx, voir `choose_language`.
+/// `lang` (#2396) : `None` pour FindResource, LoadString et les modèles de
+/// dialogue, qui sont FindResourceEx avec la langue neutre (#1099) ;
+/// `Some(l)` pour FindResourceEx ; voir `choose_language`.
 fn walk_resource_tree(
     rsrc: &[u8],
     type_id: usize,
@@ -223,11 +224,12 @@ fn walk_resource_tree(
             Some((rd32(rsrc, off)? as u16, off))
         })
         .collect();
-    let off = match lang {
-        None => first,
-        Some(l) => choose_language(&ids, l, crate::intl::api::get_thread_ui_language())
-            .ok_or(lang_missing)?,
-    };
+    let off = choose_language(
+        &ids,
+        lang.unwrap_or(0),
+        crate::intl::api::get_thread_ui_language(),
+    )
+    .ok_or(lang_missing)?;
     let data_entry_off = rd32(rsrc, off + 4).ok_or(lang_missing)? as usize;
     if data_entry_off & 0x8000_0000 != 0 {
         return Err(lang_missing);
@@ -245,16 +247,34 @@ fn walk_resource_tree(
 /// aucun repli ; choix retenus :
 /// - langue précise : cette langue seule, sinon aucune (1815, dont c'est
 ///   le libellé) ;
-/// - langue neutre (0) : celle du thread, sinon l'entrée neutre, sinon la
-///   première, comme FindResource, pour ne pas refuser une ressource qui
-///   n'existe que dans une autre langue.
+/// - langue neutre (0, aussi FindResource et LoadString, #1099) : celle du
+///   thread ; sinon la même langue principale dans une autre variante
+///   (fr-CA pour fr-FR) ; sinon une entrée neutre (langue principale 0,
+///   0x0000 d'abord) ; sinon en-US, puis un autre anglais ; sinon la
+///   première, pour ne pas refuser une ressource qui n'existe que dans une
+///   autre langue. Les entrées sont rangées par LANGID : prendre la
+///   première donnait du chinois de Taïwan (0x0404) à tout programme
+///   traduit.
 fn choose_language(ids: &[(u16, usize)], lang: u16, thread_lang: u16) -> Option<usize> {
     let find = |l: u16| ids.iter().find(|(id, _)| *id == l).map(|(_, off)| *off);
+    let primary = |p: u16| {
+        ids.iter()
+            .find(|(id, _)| id & 0x3ff == p)
+            .map(|(_, off)| *off)
+    };
     if lang != 0 {
         return find(lang);
     }
     find(thread_lang)
+        .or_else(|| {
+            (thread_lang & 0x3ff != 0)
+                .then(|| primary(thread_lang & 0x3ff))
+                .flatten()
+        })
         .or_else(|| find(0))
+        .or_else(|| primary(0))
+        .or_else(|| find(0x409))
+        .or_else(|| primary(0x09))
         .or_else(|| ids.first().map(|(_, off)| *off))
 }
 
@@ -1016,11 +1036,22 @@ mod tests {
     }
 
     /// #2396 : FindResourceEx rend la langue demandée, 1815 si elle manque ;
-    /// la langue neutre suit celle du thread. FindResource garde la première.
+    /// la langue neutre suit celle du thread, et FindResource aussi (#1099).
     #[test]
     fn find_resource_ex_langue_demandee() {
         let r = section_rsrc_deux_langues();
+        let before = crate::intl::api::get_thread_ui_language();
+        crate::intl::api::set_thread_ui_language(0x40c);
+        assert_eq!(walk_resource_tree(&r, 10, 5, false, false, None), Ok(0x60));
+        crate::intl::api::set_thread_ui_language(0x407);
         assert_eq!(walk_resource_tree(&r, 10, 5, false, false, None), Ok(0x50));
+        crate::intl::api::set_thread_ui_language(0);
+        if before != 0x40c {
+            assert_eq!(
+                walk_resource_tree(&r, 10, 5, false, false, None),
+                walk_resource_tree(&r, 10, 5, false, false, Some(0))
+            );
+        }
         assert_eq!(
             walk_resource_tree(&r, 10, 5, false, false, Some(0x40c)),
             Ok(0x60)
@@ -1052,6 +1083,38 @@ mod tests {
         let de = unsafe { find_resource_ex_w(h, 10 as *const u16, 5 as *const u16, 0x407) };
         assert_eq!(de, 0);
         assert_eq!(crate::process::last_error(), ERROR_RESOURCE_LANG_NOT_FOUND);
+    }
+
+    /// #1099 : FindResource / LoadString d'un programme traduit (DXSETUP)
+    /// prennent la langue de la session, pas la plus petite LANGID.
+    #[test]
+    fn langue_neutre_suit_la_session_1099() {
+        // zh-TW, de-DE, en-US, fr-CA, comme les rangerait la section.
+        let ids = [(0x404u16, 1usize), (0x407, 2), (0x409, 3), (0xc0c, 4)];
+        assert_eq!(choose_language(&ids, 0, 0x407), Some(2), "langue du thread");
+        assert_eq!(choose_language(&ids, 0, 0x40c), Some(4), "fr-FR → fr-CA");
+        assert_eq!(choose_language(&ids, 0, 0x410), Some(3), "it-IT → en-US");
+        let sans_us = [(0x404u16, 1usize), (0x809, 2)];
+        assert_eq!(
+            choose_language(&sans_us, 0, 0x410),
+            Some(2),
+            "autre anglais"
+        );
+        let neutre = [(0x404u16, 1usize), (0x400, 2), (0x409, 3)];
+        assert_eq!(
+            choose_language(&neutre, 0, 0x410),
+            Some(2),
+            "neutre avant en-US"
+        );
+        assert_eq!(
+            choose_language(&[(0x404, 1), (0x804, 2)], 0, 0x410),
+            Some(1)
+        );
+        assert_eq!(
+            choose_language(&ids, 0x407, 0x40c),
+            Some(2),
+            "langue précise"
+        );
     }
 
     /// #2394 : un module sans section de ressources rend 1812, et
