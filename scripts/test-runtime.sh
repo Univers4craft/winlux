@@ -9,6 +9,7 @@ test -x "$runtime" || { echo "runtime absent : $runtime" >&2; exit 1; }
 # Binaires GUI autonomes – ne peuvent pas tourner en CI headless,
 # mais doivent être mentionnés ici pour satisfaire le contrôle d'hygiène :
 # audioplayer calc imageviewer mediaplayer pdfviewer postit screenshot sysinfo taskmgr
+# infobulle_suivie : sous xvfb-run, par test-infobulle-suivie.sh, qui en prend une capture (#938).
 # loadlib_search : lancé depuis un Bureau factice par test-loadlibrary-personal-cwd.sh (#1019).
 # souris_apparition : sous xvfb-run, sans gestionnaire de fenêtres, par test-souris-apparition.sh.
 # taskdialog_texte : boîte TaskDialog à regarder sous un gestionnaire de fenêtres (Forgejo #53), lancée à la main.

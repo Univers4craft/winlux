@@ -608,8 +608,11 @@ pub(super) fn convert_message(
             0x408 | 0x435 | 0x40E | 0x43A | 0x40F | 0x43B if lparam != 0 => {
                 Some(struct_in(&TOOLINFO, lparam, rd(lparam) as usize, wp, true))
             }
-            // ADDTOOL, DELTOOL, NEWTOOLRECT, SETTOOLINFO, UPDATETIPTEXT (A/W).
+            // ADDTOOL, DELTOOL, NEWTOOLRECT, SETTOOLINFO, UPDATETIPTEXT,
+            // GETTEXT (A/W, le texte va dans le tampon lpszText du programme),
+            // TRACKACTIVATE et GETBUBBLESIZE (#938).
             0x404 | 0x432 | 0x405 | 0x433 | 0x406 | 0x434 | 0x409 | 0x436 | 0x40C | 0x439
+            | 0x40B | 0x438 | 0x411 | 0x41E
                 if lparam != 0 =>
             {
                 Some(struct_in(&TOOLINFO, lparam, rd(lparam) as usize, wp, false))
