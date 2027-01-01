@@ -1099,3 +1099,49 @@ fn runtime_visual_cpp_declare() {
     assert!(old.get(x64, "Major").is_none());
     assert!(old.get(x86, "Installed").is_some());
 }
+
+/// #1715 : la migration ne retient que des noms d'éditeur propres, hors
+/// des arbres partagés. Un saut de ligne dans un nom de clé aurait écrit
+/// une seconde ligne, pour Microsoft, dans le fichier des droits.
+#[test]
+fn migration_1715_ignore_noms_douteux_et_arbres_partages() {
+    let mut d = Data::empty();
+    for k in [
+        "hklm\\Software\\Wow6432Node\\Valve\\Steam",
+        "hklm\\Software\\Editeur",
+        "hklm\\Software\\x\nhklm\\software\\microsoft",
+        "hklm\\Software\\ blanc",
+        "hklm\\Software\\Khronos\\Vulkan\\ImplicitLayers",
+        "hklm\\Software\\ODBC\\ODBC.INI",
+        "hklm\\Software\\OpenSSH",
+        "hklm\\Software\\Classes\\Vim.Application",
+        "hkcu\\Software\\Perso",
+    ] {
+        d.raw_set(k, "V", REG_DWORD, 1u32.to_le_bytes().to_vec());
+    }
+    assert_eq!(
+        vendor_keys(&d),
+        vec![
+            "hklm\\software\\editeur".to_string(),
+            "hklm\\software\\valve".to_string(),
+        ]
+    );
+}
+
+/// #1718 : un droit noté pour une clé dont le nom porte un saut de ligne
+/// (ou des blancs aux bords) ne donne rien à une autre clé.
+#[test]
+fn droit_d_une_cle_au_nom_douteux_ne_vaut_pas_pour_une_autre_1718() {
+    let s = Sandbox::new("1718");
+    let _ = std::fs::remove_file(s.path.with_extension("grants"));
+    grant_users_write("hklm\\Software\\x\nhklm\\software\\microsoft").unwrap();
+    grant_users_write("hklm\\Software\\ Editeur1718").unwrap();
+    assert!(!users_may_write("hklm\\Software\\Microsoft\\Windows"));
+    assert!(!users_may_write("hklm\\Software\\Editeur1718"));
+    assert!(!users_may_write(
+        "hklm\\Software\\x\nhklm\\software\\microsoft"
+    ));
+    grant_users_write("hklm\\Software\\Valve1718").unwrap();
+    assert!(users_may_write("hklm\\Software\\Valve1718\\Steam"));
+    let _ = std::fs::remove_file(s.path.with_extension("grants"));
+}
