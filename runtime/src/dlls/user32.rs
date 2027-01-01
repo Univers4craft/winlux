@@ -678,7 +678,10 @@ unsafe fn create_window_inner(
         }
     });
     if shown && !empty_top_level(hwnd) {
-        sync_frame(hwnd);
+        // Le WM_SIZE de la création suit, avec la taille du moment.
+        if gui::window_style(hwnd).is_some_and(|s| s & WS_CHILD == 0) {
+            learn_frame(hwnd);
+        }
     }
     let visible = shown;
     // WM_SIZE donne la zone client : sans la barre de menus ni le cadre du
@@ -1507,6 +1510,37 @@ fn sync_frame(hwnd: usize) {
     if gui::window_style(hwnd).is_some_and(|s| s & WS_CHILD != 0) {
         return;
     }
+    let before = gui::window_client_rect(hwnd).map(|c| (c.width(), c.height()));
+    learn_frame(hwnd);
+    let after = gui::window_client_rect(hwnd).map(|c| (c.width(), c.height()));
+    // Cadre appris à l'affichage alors que le gestionnaire n'avait pas
+    // répondu à la création (machine chargée) : la zone client a changé,
+    // et le programme doit le savoir. Sans ce WM_SIZE, la boîte de
+    // WinDirStat gardait la mise en page de la taille du rectangle entier
+    // et ses boutons tombaient sous le bas de sa zone client (#1094). Il
+    // relit la taille au moment où il sort de la file.
+    if before.is_some() && after.is_some() && before != after {
+        if window_diag() {
+            eprintln!(
+                "winlux[fenetre] cadre {hwnd:#x} appris à l'affichage : zone client {before:?} -> {after:?}, WM_SIZE (#1094)"
+            );
+        }
+        gui::post_to_window(
+            hwnd,
+            Msg {
+                hwnd,
+                message: gui::WM_SIZE,
+                wparam: size_wparam(hwnd),
+                lparam: 0,
+                time: now_tick(),
+                pt: Point::default(),
+                l_private: gui::CREATION_SIZE,
+            },
+        );
+    }
+}
+
+fn learn_frame(hwnd: usize) {
     let mut frame = None;
     with_backend(|b| frame = b.frame_extents(hwnd));
     let Some(frame) = frame.filter(|f| *f != gui::frame_of(hwnd)) else {
@@ -8830,6 +8864,67 @@ mod tests_messages {
             assert_eq!((client.width(), client.height()), (420, 340));
             assert!(!gui::is_window_visible(hwnd));
             gui::destroy_window(hwnd);
+        }
+    }
+
+    /// #1094 : le gestionnaire n'a pas répondu à la création d'une boîte
+    /// possédée (machine chargée) ; son cadre n'est appris qu'à
+    /// l'affichage, et sa zone client rétrécit. Le programme reçoit alors
+    /// un WM_SIZE avec la nouvelle zone client : WinDirStat gardait sinon la
+    /// mise en page faite pour le rectangle entier, boutons sous le bas.
+    #[test]
+    fn cadre_appris_a_l_affichage_annonce_par_wm_size_1094() {
+        unsafe {
+            gui::TEST_FRAME.with(|f| f.set(None));
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            let owner = create_window_ex_w(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0x00CF_0000,
+                0,
+                0,
+                600,
+                400,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(owner, 0);
+            // WS_POPUP | WS_CAPTION | WS_SYSMENU, possédée, cachée.
+            let style = 0x80C8_0000;
+            let hwnd = create_window_ex_w(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                style,
+                10,
+                10,
+                450,
+                132,
+                owner,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+            assert_ne!(hwnd, 0);
+            let mut m = Msg::new(0, 0, 0, 0);
+            while peek_message_w(&mut m, hwnd, gui::WM_SIZE, gui::WM_SIZE, 1) != 0 {}
+            // Le gestionnaire répond à l'affichage.
+            gui::TEST_FRAME.with(|f| f.set(Some([2, 2, 44, 2])));
+            show_window(hwnd, gui::SW_SHOW);
+            let mut client = Rect::default();
+            assert_eq!(get_client_rect(hwnd, &mut client), 1);
+            let mut sizes = Vec::new();
+            while peek_message_w(&mut m, hwnd, gui::WM_SIZE, gui::WM_SIZE, 1) != 0 {
+                sizes.push(m.lparam);
+            }
+            gui::TEST_FRAME.with(|f| f.set(None));
+            gui::destroy_window(hwnd);
+            gui::destroy_window(owner);
+            assert_eq!((client.width(), client.height()), (446, 86));
+            assert_eq!(sizes, [pack_i16_pair(446, 86)], "{sizes:x?}");
         }
     }
 
