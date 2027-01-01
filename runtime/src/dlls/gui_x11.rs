@@ -4054,6 +4054,7 @@ impl X11Backend {
             return None;
         }
         let window = if frame != 0 { frame } else { window };
+        let e = configure_geometry(e, old_w, old_h, if frame != 0 { bar } else { 0 });
         // Avec une barre de menus, la zone client prend la hauteur restante.
         let client_h = e.height.saturating_sub(bar).max(1);
         if frame != 0 && (e.width != old_w || client_h != old_h) {
@@ -4532,9 +4533,57 @@ fn give_up_extents(declared: bool) -> bool {
     !declared
 }
 
+/// Un ConfigureNotify synthétique (envoyé par le gestionnaire avec
+/// SendEvent, ICCCM 4.1.5) ne donne que la position de la fenêtre sur la
+/// racine : sa taille est celle que le gestionnaire connaît, qui peut
+/// précéder un redimensionnement encore en route chez lui. À la prise en
+/// charge par openbox, il rendait la taille d'avant le retrait du cadre, et
+/// la fenêtre recevait un WM_SIZE à sa taille extérieure entre deux tailles
+/// justes (#1725). Tout vrai changement de taille est annoncé par le
+/// serveur lui-même : la taille connue est gardée. `bar` : hauteur de la
+/// barre de menus comprise dans le cadre X, absente de la taille connue.
+fn configure_geometry(
+    e: ConfigureNotifyEvent,
+    known_w: u16,
+    known_h: u16,
+    bar: u16,
+) -> ConfigureNotifyEvent {
+    if e.response_type & 0x80 == 0 {
+        return e;
+    }
+    ConfigureNotifyEvent {
+        width: known_w,
+        height: known_h.saturating_add(bar),
+        ..e
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::give_up_extents;
+    use super::{configure_geometry, give_up_extents};
+    use x11rb::protocol::xproto::ConfigureNotifyEvent;
+
+    #[test]
+    fn configure_synthetique_garde_la_taille_connue_1725() {
+        let event = |response_type: u8, width: u16, height: u16| ConfigureNotifyEvent {
+            response_type,
+            width,
+            height,
+            x: 101,
+            y: 120,
+            ..Default::default()
+        };
+        // Synthétique (bit 0x80) : taille extérieure d'avant le retrait du
+        // cadre, la position seule est retenue.
+        let e = configure_geometry(event(22 | 0x80, 400, 300), 398, 275, 0);
+        assert_eq!((e.width, e.height, e.x, e.y), (398, 275, 101, 120));
+        // Avec une barre de menus de 19 px dans le cadre X.
+        let e = configure_geometry(event(22 | 0x80, 400, 300), 398, 256, 19);
+        assert_eq!((e.width, e.height), (398, 275));
+        // Événement du serveur : sa taille fait foi.
+        let e = configure_geometry(event(22, 600, 400), 398, 275, 0);
+        assert_eq!((e.width, e.height), (600, 400));
+    }
 
     #[test]
     fn cadre_sans_reponse_redemande_si_le_gestionnaire_le_gere() {
