@@ -10,6 +10,7 @@ test -x "$runtime" || { echo "runtime absent : $runtime" >&2; exit 1; }
 # mais doivent être mentionnés ici pour satisfaire le contrôle d'hygiène :
 # audioplayer calc imageviewer mediaplayer pdfviewer postit screenshot sysinfo taskmgr
 # infobulle_suivie : sous xvfb-run, par test-infobulle-suivie.sh, qui en prend une capture (#938).
+# cadre_tardif : sous xvfb-run, openbox lancé pendant sa pause, par test-cadre-gestionnaire-tardif.sh (Forgejo #1724).
 # loadlib_search : lancé depuis un Bureau factice par test-loadlibrary-personal-cwd.sh (#1019).
 # taille_affichage : sous xvfb-run et openbox, par test-taille-affichage.sh (Forgejo #1725).
 # souris_apparition : sous xvfb-run, sans gestionnaire de fenêtres, par test-souris-apparition.sh.
