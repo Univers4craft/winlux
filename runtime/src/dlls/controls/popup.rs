@@ -69,6 +69,53 @@ struct Level {
 
 thread_local! {
     static STACK: RefCell<Vec<Level>> = const { RefCell::new(Vec::new()) };
+    /// Menu ouvert depuis la barre de menus (#1760) : Gauche et Droite
+    /// passent au menu voisin de la barre.
+    static BAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Ouvert au clavier : le premier élément est déjà sélectionné, et Échap
+    /// rend la main à la barre au lieu de tout fermer.
+    static KEYBOARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Sortie demandée vers la barre : -1 ou +1 (menu voisin), 0 (Échap).
+    static BAR_EXIT: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Comment un menu de la barre a été refermé (#1760).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BarExit {
+    /// Commande choisie ou menu annulé : la boucle des menus se termine.
+    Done,
+    /// Gauche (-1) ou Droite (+1) : ouvrir le menu voisin de la barre.
+    Move(i32),
+    /// Échap d'un menu ouvert au clavier : revenir au titre dans la barre.
+    Back,
+}
+
+/// Ouvre un menu de la barre sous son titre. `keyboard` : ouvert par
+/// Alt+lettre, F10 ou les flèches, avec le premier élément sélectionné.
+pub(crate) unsafe fn track_bar(
+    menu: usize,
+    x: i32,
+    y: i32,
+    owner: usize,
+    keyboard: bool,
+) -> BarExit {
+    BAR.with(|b| b.set(true));
+    KEYBOARD.with(|k| k.set(keyboard));
+    BAR_EXIT.with(|e| e.set(None));
+    track(menu, 0, x, y, owner);
+    BAR.with(|b| b.set(false));
+    KEYBOARD.with(|k| k.set(false));
+    match BAR_EXIT.with(|e| e.take()) {
+        Some(0) => BarExit::Back,
+        Some(d) => BarExit::Move(d),
+        None => BarExit::Done,
+    }
+}
+
+/// Menu ouvert depuis la barre : sortie vers la barre, menu fermé.
+fn leave_to_bar(dir: i32) -> Outcome {
+    BAR_EXIT.with(|e| e.set(Some(dir)));
+    Outcome::Cancel
 }
 
 fn font() -> usize {
@@ -92,7 +139,7 @@ fn split_label(text: &str) -> (String, String) {
 }
 
 /// Lettre soulignée (« &Fermer » → 'f').
-fn mnemonic(text: &str) -> Option<char> {
+pub(crate) fn mnemonic(text: &str) -> Option<char> {
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '&' {
@@ -433,8 +480,12 @@ unsafe fn handle(m: &gui::Msg, owner: usize, flags: u32, armed: &mut bool) -> Ou
             let d = depth().saturating_sub(1);
             match m.wparam as u32 {
                 0x1B => {
-                    // Échap : referme le dernier niveau.
+                    // Échap : referme le dernier niveau ; le premier, ouvert
+                    // au clavier depuis la barre, rend la main à la barre.
                     if d == 0 {
+                        if BAR.with(|b| b.get()) && KEYBOARD.with(|k| k.get()) {
+                            return leave_to_bar(0);
+                        }
                         return Outcome::Cancel;
                     }
                     close_from(d);
@@ -446,11 +497,16 @@ unsafe fn handle(m: &gui::Msg, owner: usize, flags: u32, armed: &mut bool) -> Ou
                     if item_at(d, sel).is_some_and(|(it, ..)| it.flags & MF_POPUP != 0) {
                         open_submenu(d, owner, flags);
                         step(d + 1, 1);
+                    } else if BAR.with(|b| b.get()) {
+                        // Pas de sous-menu à ouvrir : menu suivant de la barre.
+                        return leave_to_bar(1);
                     }
                 }
                 0x25 => {
                     if d > 0 {
                         close_from(d);
+                    } else if BAR.with(|b| b.get()) {
+                        return leave_to_bar(-1);
                     }
                 }
                 0x0D | 0x20 => {
@@ -561,6 +617,9 @@ unsafe fn track_menu(menu: usize, flags: u32, x: i32, y: i32, owner: usize) -> u
         headless_pick(menu)
     } else {
         open_level(menu, x, y, flags, None, owner);
+        if KEYBOARD.with(|k| k.get()) {
+            step(0, 1);
+        }
         let first = STACK.with(|s| s.borrow().first().map_or(0, |l| l.hwnd));
         gui::with_backend_public(|b| b.grab_pointer(first, true));
         let mut armed = false;
