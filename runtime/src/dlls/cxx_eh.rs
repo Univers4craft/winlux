@@ -463,16 +463,39 @@ unsafe fn abandon_below(frame: u64, keep_obj: usize) {
 }
 
 thread_local! {
-    /// Objets des `catch` abandonnés par une capture, par record de
-    /// consolidation : détruits seulement quand le déroulement a fini de
-    /// passer par les funclets de ces `catch` (Forgejo #1774).
-    static ABANDONED: RefCell<Vec<(usize, Vec<(usize, usize, usize)>)>> =
-        const { RefCell::new(Vec::new()) };
+    /// Captures en attente, par record de consolidation : cadre qui capture
+    /// et objet relancé. Les `catch` qu'elles abandonnent restent dans la
+    /// liste jusqu'à la fin du déroulement (Forgejo #1774).
+    static ABANDONED: RefCell<Vec<(usize, u64, usize)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Abandon d'une capture C++ : les `catch` sortent de la liste tout de
-/// suite, leurs objets seront détruits par `call_catch` après le déroulement.
+/// Abandon d'une capture C++, fait par `call_catch` une fois le déroulement
+/// fini. Jusque-là, les `catch` abandonnés restent engagés : le déroulement
+/// traverse les cadres parents de ces `catch`, et sans case `UnwindHelp`
+/// (FH4), seul leur état engagé dit que ces cadres sont déjà sortis de leur
+/// `try`. Les retirer avant faisait détruire une seconde fois les objets
+/// locaux du `try` (LibreOffice : `free(): invalid pointer` depuis
+/// libcurl, #1774). Leurs objets sont détruits au même moment.
 fn abandon_below_later(frame: u64, keep_obj: usize, cr: *const ExceptionRecord) {
+    ABANDONED.with(|a| {
+        let mut a = a.borrow_mut();
+        a.retain(|(k, _, _)| *k != cr as usize);
+        a.push((cr as usize, frame, keep_obj));
+    });
+}
+
+/// Fait l'abandon en attente pour le record `cr` : retire de la liste les
+/// `catch` abandonnés et détruit leurs objets.
+unsafe fn destroy_abandoned(cr: *const ExceptionRecord) {
+    let pending = ABANDONED.with(|a| {
+        let mut a = a.borrow_mut();
+        a.iter()
+            .position(|(k, _, _)| *k == cr as usize)
+            .map(|i| a.remove(i))
+    });
+    let Some((_, frame, keep_obj)) = pending else {
+        return;
+    };
     let objs = leave_below(frame, keep_obj);
     if !objs.is_empty() {
         eh_trace(format_args!(
@@ -480,24 +503,6 @@ fn abandon_below_later(frame: u64, keep_obj: usize, cr: *const ExceptionRecord) 
             objs.iter().map(|o| o.0).collect::<Vec<_>>()
         ));
     }
-    ABANDONED.with(|a| {
-        let mut a = a.borrow_mut();
-        a.retain(|(k, _)| *k != cr as usize);
-        if !objs.is_empty() {
-            a.push((cr as usize, objs));
-        }
-    });
-}
-
-/// Détruit les objets abandonnés en attente pour le record `cr`.
-unsafe fn destroy_abandoned(cr: *const ExceptionRecord) {
-    let objs = ABANDONED.with(|a| {
-        let mut a = a.borrow_mut();
-        match a.iter().position(|(k, _)| *k == cr as usize) {
-            Some(i) => a.remove(i).1,
-            None => Vec::new(),
-        }
-    });
     for (obj, ti, base) in objs {
         destroy_object(obj, ti, base);
     }
@@ -1392,7 +1397,10 @@ mod tests {
             frame_disp: 0,
         };
         let mut cr = ExceptionRecord::new(STATUS_UNWIND_CONSOLIDATE, EXCEPTION_NONCONTINUABLE, 0);
+        let engages = ACTIVE.with(|a| a.borrow().len());
         abandon_below_later(u64::MAX, x.info[1], &cr);
+        // Les `catch` abandonnés restent engagés pendant le déroulement.
+        assert_eq!(ACTIVE.with(|a| a.borrow().len()), engages);
         // Le déroulement (destructeur de la variable locale du `try`) passe
         // ici : rien ne doit encore être écrit dans la case, ni détruit.
         assert_eq!(
@@ -1441,6 +1449,39 @@ mod tests {
         assert_eq!(case as usize, x.info[1]);
         assert_eq!(tout, vec![x.info[1]]);
         assert_eq!(ACTIVE.with(|a| a.borrow().len()), 0);
+    }
+
+    #[test]
+    fn cadre_parent_d_un_catch_abandonne_reste_hors_du_try_pendant_le_deroulement_1774() {
+        // LibreOffice : catch (DAVException&) { appel qui lève
+        // InteractiveNetworkConnectException }, rattrapée plus haut. Le
+        // déroulement repasse par le cadre parent du catch quitté (FH4, sans
+        // case UnwindHelp) : son état doit rester celui d'avant le `try`,
+        // sinon les objets locaux du `try`, déjà détruits, le sont deux fois.
+        ACTIVE.with(|a| a.borrow_mut().clear());
+        let ti = [0u32, 0, 0, 0];
+        let z_obj = [3u64];
+        let mut z = record_cxx(z_obj.as_ptr() as usize, ti.as_ptr() as usize);
+        z.info[3] = 0x1000;
+        ACTIVE.with(|a| {
+            a.borrow_mut().push(Active {
+                rec: Box::new(z),
+                ctx: Box::new(Context::zeroed()),
+                mark: 1,
+                frame: 0x7000,
+                state: 2,
+            })
+        });
+        let cr = ExceptionRecord::new(STATUS_UNWIND_CONSOLIDATE, EXCEPTION_NONCONTINUABLE, 0);
+        abandon_below_later(0x9000, 0, &cr);
+        unsafe {
+            // L'adresse dans le cadre est encore celle du `try` (état 7).
+            assert_eq!(current_level(None, 0x7000, 7), 2);
+            destroy_abandoned(&cr);
+            assert_eq!(current_level(None, 0x7000, 7), 7);
+        }
+        assert_eq!(ACTIVE.with(|a| a.borrow().len()), 0);
+        assert!(ABANDONED.with(|a| a.borrow().is_empty()));
     }
 
     #[test]
