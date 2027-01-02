@@ -729,6 +729,8 @@ extern "system" {
     pub fn GetSystemTimeAsFileTime(out: *mut u64);
     pub fn GetLocalTime(out: *mut SystemTime);
     pub fn GetEnvironmentVariableA(name: *const c_char, buf: *mut c_char, size: u32) -> u32;
+    pub fn GetEnvironmentStringsA() -> *mut c_char;
+    pub fn FreeEnvironmentStringsA(block: *mut c_char) -> i32;
     pub fn GetEnvironmentVariableW(name: *const u16, buf: *mut u16, size: u32) -> u32;
     pub fn SetEnvironmentVariableW(name: *const u16, value: *const u16) -> i32;
     pub fn SetEnvironmentVariableA(name: *const c_char, value: *const c_char) -> i32;
@@ -1440,6 +1442,7 @@ extern "C" {
     pub fn strchr(s: *const c_char, c: i32) -> *mut c_char;
     pub fn strrchr(s: *const c_char, c: i32) -> *mut c_char;
     pub fn strstr(h: *const c_char, n: *const c_char) -> *mut c_char;
+    pub fn getenv(name: *const c_char) -> *mut c_char;
     pub fn strdup(s: *const c_char) -> *mut c_char;
     pub fn stricmp(a: *const c_char, b: *const c_char) -> i32;
     pub fn strlwr(s: *mut c_char) -> *mut c_char;

@@ -433,6 +433,11 @@ fn spawn(
     // Comme CreateProcess : ni le nom de service (#3385) ni le mode de
     // l'application intégrée (#89) ne passent au programme lancé.
     crate::dlls::kernel32::forget_parent_identity(&mut cmd);
+    if std::env::current_exe().ok().as_deref() != Some(program) {
+        // xdg-open ou appli Linux : le thème Qt de la session lui revient
+        // (#1773) ; un runtime enfant le retirerait de toute façon.
+        crate::session_env::restore_for_linux(&mut cmd);
+    }
     if hidden {
         // SW_HIDE, SEE_MASK_NO_CONSOLE ou appelant sans bureau (service) :
         // un programme console ne reçoit pas de terminal visible (#1923).

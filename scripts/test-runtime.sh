@@ -86,7 +86,8 @@ for name in hello exitcode p1_suite dll_import dll_deps ntdll_exports register_w
         WINLUX_HOME="$paths_home" WINLUX_DRIVE_C="$paths_home" XDG_CONFIG_HOME="$paths_home/.config" WINLUX_WINPATHS_KEEP=1 \
             WINLUX_GUI=headless "$runtime" "$exe"
     else
-        WINLUX_UAC=allow WINLUX_AUDIO=null WINLUX_TEST=salut WINLUX_GUI=headless WINLUX_POWER_ROOT="$power_root" \
+        # QT_QPA_PLATFORMTHEME : comme la session, que p1_suite ne doit pas voir (#1773).
+        QT_QPA_PLATFORMTHEME=gtk3 WINLUX_UAC=allow WINLUX_AUDIO=null WINLUX_TEST=salut WINLUX_GUI=headless WINLUX_POWER_ROOT="$power_root" \
             WINLUX_NOTIFY_ICON_HELPER="$notify_helper" "$runtime" "$exe"
     fi
     actual=$?

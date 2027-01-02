@@ -58,7 +58,10 @@ v0.2.21 that match `XFCE_REMOVABLE` in `winlux-update-apt.py`):
 4. Sessions and the live init start `winlux-taskbar` and
    `winlux-desktop-shell` only (no Thunar daemon, no xfconf defaults);
    `XDG_CURRENT_DESKTOP=Winlux`, `QT_QPA_PLATFORMTHEME=gtk3` so Qt programs
-   keep the GTK theme and dialogs; OnlyShowIn/NotShowIn follow the session.
+   keep the GTK theme and dialogs; OnlyShowIn/NotShowIn follow the session. Windows programs never
+   see those Qt variables: the runtime takes them out at start and gives them
+   back only to the Linux programs it starts (`runtime/src/session_env.rs`,
+   #1773).
 5. Removed: `integration/native/config/xfce4`, `config/Thunar`,
    `integration/native/helpers` (exo), the xfce4-panel migrations of
    `winlux-native-config`, the `xfce-mimeapps.list` writes.
