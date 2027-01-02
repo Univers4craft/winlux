@@ -466,6 +466,16 @@ unsafe fn create_from_template(
         );
         return 0;
     }
+    crate::trace!(
+        "boîte de dialogue {hwnd:#x} : style {:#x}, ex {:#x}, parent {parent:#x}, titre {:?}, {}x{} en ({}, {}) (#1798)",
+        t.style,
+        t.ex_style,
+        t.title,
+        rect.width(),
+        rect.height(),
+        rect.left,
+        rect.top
+    );
     lock(dialogs()).insert(
         hwnd,
         Dialog {
@@ -512,6 +522,13 @@ unsafe fn create_from_template(
                 param,
             )
         });
+        crate::trace!(
+            "boîte de dialogue {hwnd:#x} : contrôle {} {cls:?} {text:?}, style {:#x}, {}x{} = {ctl:#x} (#1798)",
+            item.id,
+            item.style,
+            r.width(),
+            r.height()
+        );
         if ctl != 0 {
             user32::send_message_w(ctl, WM_SETFONT, font, 0);
         } else {
@@ -538,6 +555,15 @@ unsafe fn create_from_template(
     if t.style & WS_VISIBLE != 0 {
         user32::show_window(hwnd, 5);
     }
+    crate::trace!(
+        "boîte de dialogue {hwnd:#x} : après WM_INITDIALOG, style {:#x}, parent {:#x}, {} enfant(s) visible(s) (#1798)",
+        gui::window_style(hwnd).unwrap_or(0),
+        gui::window_parent(hwnd).unwrap_or(0),
+        gui::child_windows(hwnd)
+            .into_iter()
+            .filter(|&c| gui::window_style(c).unwrap_or(0) & WS_VISIBLE != 0)
+            .count()
+    );
     hwnd
 }
 
