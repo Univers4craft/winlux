@@ -101,6 +101,12 @@ pub(super) fn with_db<T>(h: u32, f: impl FnOnce(&mut Database) -> T) -> Option<T
     db.as_mut().map(f)
 }
 
+/// Oublie la base de la session : un paquet neuf vient d'être ouvert par
+/// `MsiOpenPackage` (#1796), elle sera relue depuis `OriginalDatabase`.
+pub(super) fn forget_package() {
+    *DB.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Poignée de base valide ?
 pub(super) fn is_db(h: u32) -> bool {
     h == DB_HANDLE || opened(|o| o.contains_key(&h))
