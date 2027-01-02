@@ -2910,3 +2910,73 @@ fn licence_coupee_reste_en_haut_et_defile_en_rangees_1117() {
         user32::destroy_window(p);
     }
 }
+
+/// Champ qui passe à la ligne : EM_GETLINECOUNT, EM_LINEINDEX,
+/// EM_LINEFROMCHAR, EM_LINELENGTH et EM_GETLINE comptent les rangées
+/// affichées (Learn, EM_GETLINECOUNT : « If the Wordwrap feature is enabled,
+/// the number of lines can change »), les EM_FILE* les lignes du texte
+/// (EM_GETFILELINECOUNT : « Word-wrap does not change the number of lines »).
+#[test]
+fn lignes_d_un_champ_coupe_comptent_les_rangees() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = parent_window();
+    let e = child(
+        p,
+        "EDIT",
+        "",
+        0x4 | 0x800 | 0x0020_0000,
+        13,
+        (10, 10, 200, 90),
+    );
+    let para = "licence terms ".repeat(30);
+    let text = format!("{para}\r\nfin");
+    let t = w(&text);
+    unsafe { user32::set_window_text_w(e, t.as_ptr()) };
+    let c = snapshot(e).unwrap();
+    let area = edit_area(e, client(e));
+    let all = chars(&text);
+    let rows = edit_rows(e, font_of(&c), &all, area.width());
+    assert!(rows.len() > 3, "texte coupé : {}", rows.len());
+    let n = rows.len();
+    assert_eq!(sendw(e, 0x00BA, 0, 0) as usize, n, "EM_GETLINECOUNT");
+    assert_eq!(sendw(e, 5399, 0, 0), 2, "EM_GETFILELINECOUNT");
+    let (s1, r1) = &rows[1];
+    assert_eq!(sendw(e, 0x00BB, 1, 0) as usize, *s1, "EM_LINEINDEX 1");
+    assert_eq!(
+        sendw(e, 5396, 1, 0) as usize,
+        para.len() + 2,
+        "EM_FILELINEINDEX 1"
+    );
+    assert_eq!(sendw(e, 0x00C9, *s1, 0), 1, "EM_LINEFROMCHAR");
+    assert_eq!(sendw(e, 5395, *s1, 0), 0, "EM_FILELINEFROMCHAR");
+    assert_eq!(
+        sendw(e, 0x00C1, *s1, 0) as usize,
+        r1.chars().count(),
+        "EM_LINELENGTH"
+    );
+    assert_eq!(
+        sendw(e, 5397, *s1, 0) as usize,
+        para.len(),
+        "EM_FILELINELENGTH"
+    );
+    let mut buf = [0u16; 600];
+    buf[0] = 600;
+    let got = sendw(e, 0x00C4, 1, buf.as_mut_ptr() as isize) as usize;
+    assert_eq!(String::from_utf16_lossy(&buf[..got]), *r1, "EM_GETLINE");
+    buf[0] = 600;
+    let got = sendw(e, 5398, n.min(1), buf.as_mut_ptr() as isize) as usize;
+    assert_eq!(
+        String::from_utf16_lossy(&buf[..got]),
+        "fin",
+        "EM_GETFILELINE"
+    );
+    assert_eq!(
+        sendw(e, 0x00BB, n - 1, 0) as usize,
+        para.len() + 2,
+        "dernière rangée"
+    );
+    unsafe {
+        user32::destroy_window(e);
+        user32::destroy_window(p);
+    }
+}
