@@ -763,7 +763,8 @@ fn open_package_at(file: &std::path::Path, win: &str) -> u32 {
     let mut props: HashMap<String, String> = db
         .rows("Property")
         .map(|r| (r.str("Property"), r.str("Value")))
-        .filter(|(k, _)| !k.is_empty())
+        // Les clés internes du fichier de session commencent par \u{1}.
+        .filter(|(k, _)| !k.is_empty() && !k.chars().any(char::is_control))
         .collect();
     props.insert("OriginalDatabase".into(), win.to_string());
     props.insert("DATABASE".into(), win.to_string());
@@ -777,6 +778,12 @@ fn open_package(path: usize, out: usize, wide: bool) -> u32 {
         return ERROR_INVALID_PARAMETER;
     }
     unsafe { *(out as *mut u32) = 0 };
+    // Dans le processus d'une action personnalisée, la session est celle
+    // de l'installation en cours, réécrite dans son fichier après l'action :
+    // un autre paquet n'y entre pas.
+    if std::env::var_os("WINLUX_MSI_SESSION").is_some() {
+        return ERROR_INSTALL_PACKAGE_OPEN_FAILED;
+    }
     let win = unsafe { text(path, wide) };
     // « #nnn » : poignée d'une base déjà ouverte, non servie.
     if win.starts_with('#') {
