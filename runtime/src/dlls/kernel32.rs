@@ -4370,6 +4370,10 @@ unsafe fn load_library_str(name: &str) -> usize {
     }
     note_renders_itself(n);
     if super::atlthunk::hidden_for_x86(n) {
+        crate::log_info!(
+            "loader",
+            "LoadLibrary {n} : cachée aux programmes x86 (126)"
+        );
         crate::process::set_last_error(126);
         return 0;
     }
@@ -4400,6 +4404,10 @@ unsafe fn load_library_str(name: &str) -> usize {
         return 0;
     };
     let Some(path) = crate::loader::find_dll_file(n, &importer.path) else {
+        // Nommée sous WINLUX_TRACE : la trace d'API x86 ne montre que le
+        // pointeur, et la CRT de l'install.exe de VC 2008 en charge une
+        // qui manque avant de s'arrêter sur R6009 (#1111).
+        crate::log_info!("loader", "LoadLibrary {n} : introuvable (126)");
         crate::process::set_last_error(126);
         return 0;
     };
