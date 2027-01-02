@@ -918,8 +918,10 @@ fn message_from_table(data: &[u8], code: u32) -> Option<String> {
         let text = data.get(off + 4..off + len.max(4))?;
         let s = if rd16(off + 2)? & 1 != 0 {
             let units: Vec<u16> = text
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             String::from_utf16_lossy(&units)
         } else {
