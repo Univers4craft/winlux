@@ -1975,6 +1975,15 @@ pub fn normalize(dll: &str) -> String {
     if base == "sspicli" {
         return "secur32".into();
     }
+    // Microsoft Layer for Unicode (unicows.dll) : couche des anciens systèmes
+    // 9x ; sur un système NT, elle appelle directement les fonctions Unicode
+    // du système. Le chargeur lié dans l'install.exe de Visual C++ 2008 SP1
+    // la charge dès la lecture de l'environnement et s'arrête sur R6009
+    // quand elle manque (#1111) : elle est servie par kernel32, où vivent les
+    // fonctions qu'une CRT demande au démarrage.
+    if base == "unicows" {
+        return "kernel32".into();
+    }
     // imagehlp : sous-ensemble historique de dbghelp (#26, #1392).
     if base == "imagehlp" {
         return "dbghelp".into();
@@ -3056,6 +3065,7 @@ mod tests {
     #[test]
     fn normalise_les_alias_de_dll() {
         assert_eq!(normalize("KERNELBASE.dll"), "kernel32");
+        assert_eq!(normalize("unicows.dll"), "kernel32");
         assert_eq!(normalize("api-ms-win-crt-runtime-l1-1-0.dll"), "ucrtbase");
         assert_eq!(normalize("C:\\Windows\\System32\\MSVCR120.DLL"), "msvcrt");
         // #447 : contrat des dossiers connus (Windows Terminal).
