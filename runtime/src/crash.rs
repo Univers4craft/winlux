@@ -1201,7 +1201,67 @@ pub fn thread_limits_report() -> String {
     )
 }
 
+unsafe extern "C" {
+    fn backtrace(buf: *mut *mut libc::c_void, size: libc::c_int) -> libc::c_int;
+    fn backtrace_symbols_fd(buf: *const *mut libc::c_void, size: libc::c_int, fd: libc::c_int);
+}
+
+const ABORT_FRAMES: usize = 48;
+static mut ABORT_BUF: [*mut libc::c_void; ABORT_FRAMES] = [std::ptr::null_mut(); ABORT_FRAMES];
+
+/// `WINLUX_ABORT_STACK=1` (#1774) : un abandon de la glibc (`free(): invalid
+/// pointer`, `double free…`) écrit sur stderr la pile de l'appelant, ce que
+/// ni gdb ni ptrace ne donnent dans l'invité. D'abord les adresses brutes
+/// avec les symboles du runtime (sans allocation : le tas est abîmé), puis,
+/// pour chacune, le module invité qui la contient s'il y en a un.
+extern "C" fn on_abort(_sig: libc::c_int) {
+    unsafe {
+        let buf = &raw mut ABORT_BUF;
+        let n = backtrace((*buf).as_mut_ptr(), ABORT_FRAMES as libc::c_int);
+        let head = b"winlux: abandon (SIGABRT), pile de l'appelant :\n";
+        libc::write(2, head.as_ptr().cast(), head.len());
+        backtrace_symbols_fd((*buf).as_ptr(), n, 2);
+        // Peut allouer : après la partie sûre, et le signal est remis à
+        // son action par défaut (SA_RESETHAND) si cela abandonne à nouveau.
+        let Ok(mods) = crate::loader::MODULES.try_lock() else {
+            libc::signal(libc::SIGABRT, libc::SIG_DFL);
+            libc::raise(libc::SIGABRT);
+            return;
+        };
+        for i in 0..n.max(0) as usize {
+            let a = (*buf)[i] as usize;
+            if let Some(m) = mods.iter().find(|m| m.contains(a)) {
+                let line = format!(
+                    "winlux: abandon, cadre {i} : {}+{:#x}\n",
+                    m.name,
+                    a - m.base
+                );
+                libc::write(2, line.as_ptr().cast(), line.len());
+            }
+        }
+        drop(mods);
+        libc::signal(libc::SIGABRT, libc::SIG_DFL);
+        libc::raise(libc::SIGABRT);
+    }
+}
+
+fn install_abort_stack() {
+    if std::env::var_os("WINLUX_ABORT_STACK").is_none_or(|v| v == "0") {
+        return;
+    }
+    unsafe {
+        // Premier appel hors signal : charge le dérouleur (libgcc_s).
+        let buf = &raw mut ABORT_BUF;
+        backtrace((*buf).as_mut_ptr(), 1);
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = on_abort as *const () as usize;
+        sa.sa_flags = libc::SA_ONSTACK | libc::SA_RESETHAND;
+        libc::sigaction(libc::SIGABRT, &sa, std::ptr::null_mut());
+    }
+}
+
 pub fn install() {
+    install_abort_stack();
     crate::dlls::seh_hw::init();
     crate::journal::prepare_signal_paths();
     unsafe {
