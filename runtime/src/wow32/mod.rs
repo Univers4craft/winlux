@@ -121,6 +121,9 @@ const PEB32_LDR_DATA_AT: usize = 0x500;
 const PEB32_LOADER_LOCK_AT: usize = 0x540;
 const PEB32_PARAMS_AT: usize = 0x600;
 const PEB32_PARAMS_SIZE: usize = 0x2a0;
+/// ProcessParameters->Environment d'un processus 32 bits : décalage mesuré
+/// sous Windows 11 par testc/wow32/peb32.c, notre propre programme (#1111).
+const PARAMS32_ENVIRONMENT: usize = 0x48;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static PEB32: AtomicU32 = AtomicU32::new(0);
@@ -1015,6 +1018,22 @@ unsafe fn fill_peb32_tables(peb: usize) {
         w(params + off + 4, at as u32);
         at += s.len() * 2 + 2;
     }
+    // Environment : le bloc « NOM=valeur\0…\0\0 » en UTF-16, sous 4 Go. La
+    // CRT Microsoft liée en statique de l'install.exe de Visual C++ 2008 le
+    // lit là, sans appeler GetEnvironmentStringsW ; nul, elle s'arrêtait
+    // sur R6009 « not enough space for environment » (#1111).
+    let mut block: Vec<u16> = Vec::new();
+    for var in crate::dlls::kernel32_misc::environment_block() {
+        block.extend(var.encode_utf16());
+        block.push(0);
+    }
+    if block.is_empty() {
+        block.push(0);
+    }
+    block.push(0);
+    let env = alloc_low((block.len() * 2).next_multiple_of(0x1000), false);
+    std::ptr::copy_nonoverlapping(block.as_ptr(), env as *mut u16, block.len());
+    w(params + PARAMS32_ENVIRONMENT, env as u32);
     w(peb + PEB32_PROCESS_PARAMETERS, params as u32);
 }
 

@@ -1879,6 +1879,29 @@ fn import_names(m: &Module, lookup_rva: usize) -> Vec<String> {
     names
 }
 
+/// Diagnostic `WINLUX_TRACE_IMPORTS=1` : une ligne par import relié (module
+/// qui importe, DLL, nom ou ordinal, adresse rendue), pour savoir ce qu'un
+/// programme demande à Winlux quand la trace d'API ne montre pas l'appel
+/// attendu (#1111). Seuls les noms de la table d'imports sont écrits.
+fn trace_import(m: &Module, dll: &str, want: &Want, addr: usize) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| {
+        std::env::var_os("WINLUX_TRACE_IMPORTS").is_some_and(|v| !v.is_empty() && v != "0")
+    }) {
+        return;
+    }
+    let me = m
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let what = match want {
+        Want::Name(n) => n.clone(),
+        Want::Ordinal(o) => format!("#{o}"),
+    };
+    eprintln!("winlux: import {me} : {dll}!{what} = {addr:#x}");
+}
+
 fn fill_thunks(m: &Module, dll: &str, lookup_rva: usize, iat_rva: usize) -> Result<(), String> {
     let b = m.bytes();
     // Entrées de 4 octets en PE32, ordinal signalé par le bit 31.
@@ -1911,7 +1934,10 @@ fn fill_thunks(m: &Module, dll: &str, lookup_rva: usize, iat_rva: usize) -> Resu
             )
         };
         let addr = match resolve_one(dll, &want, m) {
-            Ok(a) => a,
+            Ok(a) => {
+                trace_import(m, dll, &want, a);
+                a
+            }
             // DLL absente : le message nomme le module qui l'importe et les
             // fonctions qu'il en attend, pour qu'un seul passage au banc
             // dise tout ce qu'il faut fournir (#1792).
