@@ -249,14 +249,22 @@ unsafe fn adjust(obj: usize, ct: usize) -> usize {
     (p + mdisp) as usize
 }
 
-/// Copie l'objet lancé dans la variable du `catch`.
-unsafe fn copy_object(obj: usize, ct: usize, base: usize, h: &Handler, frame: u64) {
-    if h.catch_obj == 0 || h.type_desc == 0 {
+/// Copie l'objet lancé dans la variable du `catch` (case `catch_obj` du
+/// cadre `frame`) ; `by_ref` pour un `catch (T&)`, qui n'y met qu'un pointeur.
+unsafe fn copy_object(
+    obj: usize,
+    ct: usize,
+    base: usize,
+    catch_obj: i32,
+    by_ref: bool,
+    frame: u64,
+) {
+    if catch_obj == 0 || ct == 0 {
         return;
     }
-    let dest = (frame as i64 + h.catch_obj as i64) as usize;
+    let dest = (frame as i64 + catch_obj as i64) as usize;
     let src = adjust(obj, ct);
-    if h.adjectives & HT_REFERENCE != 0 {
+    if by_ref {
         (dest as *mut usize).write_unaligned(src);
         return;
     }
@@ -388,24 +396,80 @@ fn refresh_current() {
 }
 
 /// Les `catch` actifs appelés sous le cadre `frame`, qui capture une
-/// nouvelle exception, sont abandonnés : leur objet est détruit, sauf s'il
-/// est celui qui est relancé.
-unsafe fn abandon_below(frame: u64, keep_obj: usize) {
-    let gone: Vec<Active> = ACTIVE.with(|a| {
+/// nouvelle exception, sont abandonnés : ils sortent de la liste, et leurs
+/// objets à détruire sont rendus (du plus profond au moins profond), sauf
+/// celui qui est relancé, un objet encore tenu par un `catch` qui reste, et
+/// les doublons (un objet relancé tenu par deux `catch` abandonnés ensemble).
+fn leave_below(frame: u64, keep_obj: usize) -> Vec<(usize, usize, usize)> {
+    let (gone, left): (Vec<Active>, Vec<usize>) = ACTIVE.with(|a| {
         let mut a = a.borrow_mut();
         let k = a.iter().position(|e| e.mark < frame).unwrap_or(a.len());
-        a.split_off(k)
+        let gone = a.split_off(k);
+        (gone, a.iter().map(|e| e.rec.info[1]).collect())
     });
-    for e in gone.iter().rev() {
-        if let Some((obj, ti, base)) = cxx_params(&e.rec) {
-            if obj != keep_obj {
-                destroy_object(obj, ti, base);
-            }
-        }
-    }
     if !gone.is_empty() {
         refresh_current();
     }
+    let mut out: Vec<(usize, usize, usize)> = Vec::new();
+    for e in gone.iter().rev() {
+        if let Some((obj, ti, base)) = unsafe { cxx_params(&e.rec) } {
+            if obj != keep_obj && !left.contains(&obj) && !out.iter().any(|o| o.0 == obj) {
+                out.push((obj, ti, base));
+            }
+        }
+    }
+    out
+}
+
+/// Abandon immédiat (un `__except` qui prend l'exception : pas de rappel
+/// de consolidation où le reporter).
+unsafe fn abandon_below(frame: u64, keep_obj: usize) {
+    for (obj, ti, base) in leave_below(frame, keep_obj) {
+        destroy_object(obj, ti, base);
+    }
+}
+
+thread_local! {
+    /// Objets des `catch` abandonnés par une capture, par record de
+    /// consolidation : détruits seulement quand le déroulement a fini de
+    /// passer par les funclets de ces `catch` (Forgejo #1774).
+    static ABANDONED: RefCell<Vec<(usize, Vec<(usize, usize, usize)>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Abandon d'une capture C++ : les `catch` sortent de la liste tout de
+/// suite, leurs objets seront détruits par `call_catch` après le déroulement.
+fn abandon_below_later(frame: u64, keep_obj: usize, cr: *const ExceptionRecord) {
+    let objs = leave_below(frame, keep_obj);
+    ABANDONED.with(|a| {
+        let mut a = a.borrow_mut();
+        a.retain(|(k, _)| *k != cr as usize);
+        if !objs.is_empty() {
+            a.push((cr as usize, objs));
+        }
+    });
+}
+
+/// Détruit les objets abandonnés en attente pour le record `cr`.
+unsafe fn destroy_abandoned(cr: *const ExceptionRecord) {
+    let objs = ABANDONED.with(|a| {
+        let mut a = a.borrow_mut();
+        match a.iter().position(|(k, _)| *k == cr as usize) {
+            Some(i) => a.remove(i).1,
+            None => Vec::new(),
+        }
+    });
+    for (obj, ti, base) in objs {
+        destroy_object(obj, ti, base);
+    }
+}
+
+/// `info[11]` du record de consolidation : nombre d'adresses de reprise FH4
+/// (bits 0-7), `catch` par référence (bit 8), `catch_obj` (bits 32-63).
+fn pack_catch(conts: usize, h: &Handler) -> usize {
+    conts.min(3)
+        | (((h.adjectives & HT_REFERENCE != 0) as usize) << 8)
+        | ((h.catch_obj as u32 as usize) << 32)
 }
 
 // --- Lancer --------------------------------------------------------------------
@@ -458,13 +522,27 @@ pub unsafe extern "win64" fn cxx_throw_exception(_obj: usize, _ti: usize) {
 /// info : [1] cadre parent, [2] funclet, [3] état cible, [4] record d'origine,
 /// [5] CONTEXT d'origine, [6] type capturable, [7] FuncInfo (adresse),
 /// [8] base de l'image, [9] 1 si le `try` est dans un funclet de `catch`,
-/// [10] cadre établi du `try`, [11] nombre d'adresses de reprise FH4 et
-/// [12..15] ces adresses (le funclet renvoie alors un indice).
+/// [10] cadre établi du `try`, [11] `pack_catch` (nombre d'adresses de
+/// reprise FH4, variable du `catch`) et [12..15] ces adresses (le funclet
+/// renvoie alors un indice).
+///
+/// Le déroulement est fini quand ce rappel s'exécute : les objets locaux du
+/// `try` et des cadres traversés sont détruits. C'est seulement maintenant
+/// que les objets des `catch` abandonnés sont détruits et que la variable du
+/// `catch` est construite, comme le fait Windows : le compilateur peut
+/// donner à cette variable la case d'un objet local du `try`, et une copie
+/// faite avant le déroulement était écrasée par son destructeur (#1774).
 unsafe extern "win64" fn call_catch(rec: *mut ExceptionRecord) -> u64 {
     let r = &*rec;
     let frame = r.info[1] as u64;
     let funclet = r.info[2];
     let orig = *(r.info[4] as *const ExceptionRecord);
+    destroy_abandoned(rec);
+    if let Some((obj, _, tbase)) = cxx_params(&orig) {
+        let packed = r.info[11];
+        let catch_obj = (packed >> 32) as u32 as i32;
+        copy_object(obj, r.info[6], tbase, catch_obj, packed & 0x100 != 0, frame);
+    }
     let mut octx = Context::zeroed();
     std::ptr::copy_nonoverlapping(r.info[5] as *const u8, octx.ptr(), seh::CONTEXT_SIZE);
     let target = seh::consolidate_target().unwrap_or(octx);
@@ -482,7 +560,7 @@ unsafe extern "win64" fn call_catch(rec: *mut ExceptionRecord) -> u64 {
     refresh_current();
     let ret = seh::call_funclet(funclet, frame, target);
     // FH4 : le funclet renvoie l'indice de l'adresse de reprise.
-    let conts = &r.info[12..12 + r.info[11].min(3)];
+    let conts = &r.info[12..12 + (r.info[11] & 0xff).min(3)];
     let cont = conts.get(ret as usize).map_or(ret, |&c| c as u64);
     // Fin normale du `catch` : l'objet n'est plus utilisé.
     let done = ACTIVE.with(|a| a.borrow_mut().pop());
@@ -578,12 +656,9 @@ pub unsafe extern "win64" fn cxx_frame_handler3(
                 find_catchable(ti, tbase, &h)
             };
             let Some(ct) = ct else { continue };
-            if ct != 0 {
-                copy_object(obj, ct, tbase, &h, orig_frame);
-            }
-            abandon_below(frame, obj);
             let mut cr =
                 ExceptionRecord::new(STATUS_UNWIND_CONSOLIDATE, EXCEPTION_NONCONTINUABLE, 0);
+            abandon_below_later(frame, obj, &cr);
             cr.nparams = 12;
             cr.info[0] = call_catch as *const () as usize;
             cr.info[1] = orig_frame as usize;
@@ -596,6 +671,7 @@ pub unsafe extern "win64" fn cxx_frame_handler3(
             cr.info[8] = base;
             cr.info[9] = funclet.is_some() as usize;
             cr.info[10] = frame as usize;
+            cr.info[11] = pack_catch(0, &h);
             // Le cadre cible est celui qui capture (un funclet pour un `try`
             // imbriqué dans un `catch`) ; le funclet reçoit le cadre parent.
             seh::unwind_from(frame, d.control_pc, &mut cr, 0, ctx);
@@ -938,12 +1014,9 @@ pub unsafe extern "win64" fn cxx_frame_handler4(
                 find_catchable(ti, tbase, h)
             };
             let Some(ct) = ct else { continue };
-            if ct != 0 {
-                copy_object(obj, ct, tbase, h, orig_frame);
-            }
-            abandon_below(frame, obj);
             let mut cr =
                 ExceptionRecord::new(STATUS_UNWIND_CONSOLIDATE, EXCEPTION_NONCONTINUABLE, 0);
+            abandon_below_later(frame, obj, &cr);
             cr.nparams = 15;
             cr.info[0] = call_catch as *const () as usize;
             cr.info[1] = orig_frame as usize;
@@ -956,7 +1029,7 @@ pub unsafe extern "win64" fn cxx_frame_handler4(
             cr.info[8] = base;
             cr.info[9] = fi.disp_frame.is_some() as usize;
             cr.info[10] = frame as usize;
-            cr.info[11] = h4.conts.len().min(3);
+            cr.info[11] = pack_catch(h4.conts.len(), h);
             for (i, &c) in h4.conts.iter().take(3).enumerate() {
                 cr.info[12 + i] = c;
             }
@@ -1187,6 +1260,154 @@ mod tests {
         r.code = CXX_EXCEPTION;
         c.info[4] = &r as *const ExceptionRecord as usize;
         assert!(unsafe { unwinding_cxx(&c) });
+    }
+
+    // --- #1774 : variable du `catch` et objets abandonnés après le déroulement ---
+
+    thread_local! {
+        static DETRUITS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+        static VU: RefCell<Option<(u64, Vec<usize>)>> = const { RefCell::new(None) };
+    }
+
+    /// Destructeur du faux ThrowInfo : note l'objet détruit.
+    unsafe extern "win64" fn faux_destructeur(obj: usize) {
+        DETRUITS.with(|d| d.borrow_mut().push(obj));
+    }
+
+    /// Faux funclet de `catch` : note la case du `catch` (cadre + 8) et les
+    /// objets déjà détruits au moment où il s'exécute.
+    unsafe extern "win64" fn faux_funclet(frame: u64, _: u64) -> u64 {
+        let case = ((frame + 8) as *const u64).read();
+        VU.with(|v| *v.borrow_mut() = Some((case, DETRUITS.with(|d| d.borrow().clone()))));
+        0x1234
+    }
+
+    /// Record C++ de l'objet `obj`, lancé avec le faux ThrowInfo `ti`.
+    fn record_cxx(obj: usize, ti: usize) -> ExceptionRecord {
+        let mut r = ExceptionRecord::new(CXX_EXCEPTION, 1, 0);
+        r.nparams = 4;
+        r.info[0] = CXX_MAGIC;
+        r.info[1] = obj;
+        r.info[2] = ti;
+        // Le destructeur est au RVA 0x10 (ThrowInfo + 4).
+        r.info[3] = (faux_destructeur as *const () as usize).wrapping_sub(0x10);
+        r
+    }
+
+    fn engage_obj(rec: &ExceptionRecord, mark: u64) {
+        ACTIVE.with(|a| {
+            a.borrow_mut().push(Active {
+                rec: Box::new(*rec),
+                ctx: Box::new(Context::zeroed()),
+                mark,
+                frame: 0,
+                state: -1,
+            })
+        });
+    }
+
+    /// Joue une capture comme le font les gestionnaires : abandon des
+    /// `catch` sous le cadre, puis (le déroulement fait) rappel de
+    /// consolidation. Rend la case du `catch` vue par le funclet, les objets
+    /// détruits avant le funclet, et ceux détruits en tout.
+    fn capture(
+        x: &ExceptionRecord,
+        by_ref: bool,
+        slot_local: u64,
+    ) -> (u64, Vec<usize>, Vec<usize>) {
+        // Cadre qui capture : la case du `catch` (+8) est aussi celle d'une
+        // variable locale du `try`, qui vaut encore `slot_local`.
+        let mut cadre = [0u64; 4];
+        cadre[1] = slot_local;
+        let frame = cadre.as_mut_ptr() as u64;
+        // Type capturable simple de 8 octets, sans constructeur de copie.
+        let ct: [u32; 7] = [CT_SIMPLE, 0, 0, u32::MAX, 0, 8, 0];
+        let ctx = vec![0u8; seh::CONTEXT_SIZE];
+        let h = Handler {
+            adjectives: if by_ref { HT_REFERENCE } else { 0 },
+            type_desc: 1,
+            catch_obj: 8,
+            funclet: faux_funclet as *const () as usize,
+            frame_disp: 0,
+        };
+        let mut cr = ExceptionRecord::new(STATUS_UNWIND_CONSOLIDATE, EXCEPTION_NONCONTINUABLE, 0);
+        abandon_below_later(u64::MAX, x.info[1], &cr);
+        // Le déroulement (destructeur de la variable locale du `try`) passe
+        // ici : rien ne doit encore être écrit dans la case, ni détruit.
+        assert_eq!(
+            cadre[1], slot_local,
+            "variable du catch construite avant le déroulement"
+        );
+        assert!(
+            DETRUITS.with(|d| d.borrow().is_empty()),
+            "objet abandonné détruit avant le déroulement"
+        );
+        cr.nparams = 12;
+        cr.info[0] = call_catch as *const () as usize;
+        cr.info[1] = frame as usize;
+        cr.info[2] = h.funclet;
+        cr.info[3] = usize::MAX;
+        cr.info[4] = x as *const ExceptionRecord as usize;
+        cr.info[5] = ctx.as_ptr() as usize;
+        cr.info[6] = ct.as_ptr() as usize;
+        cr.info[9] = 1;
+        cr.info[10] = frame as usize;
+        cr.info[11] = pack_catch(0, &h);
+        let cont = unsafe { call_catch(&mut cr) };
+        assert_eq!(cont, 0x1234);
+        let (case, avant) = VU.with(|v| v.borrow_mut().take()).expect("funclet appelé");
+        let tout = DETRUITS.with(|d| std::mem::take(&mut *d.borrow_mut()));
+        (case, avant, tout)
+    }
+
+    #[test]
+    fn variable_du_catch_construite_apres_le_deroulement_1774() {
+        let ti = [0u32, 0x10, 0, 0];
+        let ti = ti.as_ptr() as usize;
+        let x_obj = [0x5858_5858_5858_5858u64];
+        let x = record_cxx(x_obj.as_ptr() as usize, ti);
+        ACTIVE.with(|a| a.borrow_mut().clear());
+
+        // Par valeur : le funclet voit la copie de l'objet, faite après le
+        // déroulement ; l'objet lancé est détruit une fois, à la fin du catch.
+        let (case, avant, tout) = capture(&x, false, 0xAAAA);
+        assert_eq!(case, 0x5858_5858_5858_5858);
+        assert!(avant.is_empty());
+        assert_eq!(tout, vec![x.info[1]]);
+
+        // Par référence : la case reçoit l'adresse de l'objet.
+        let (case, _, tout) = capture(&x, true, 0xAAAA);
+        assert_eq!(case as usize, x.info[1]);
+        assert_eq!(tout, vec![x.info[1]]);
+        assert_eq!(ACTIVE.with(|a| a.borrow().len()), 0);
+    }
+
+    #[test]
+    fn catch_abandonne_detruit_apres_le_deroulement_et_une_fois_1774() {
+        let ti = [0u32, 0x10, 0, 0];
+        let ti = ti.as_ptr() as usize;
+        let (x_obj, z_obj) = ([1u64], [2u64]);
+        let x = record_cxx(x_obj.as_ptr() as usize, ti);
+        let z = record_cxx(z_obj.as_ptr() as usize, ti);
+        ACTIVE.with(|a| a.borrow_mut().clear());
+        // Deux `catch` imbriqués tiennent Z (un `throw;` rattrapé dans un
+        // `catch`), et le `catch` de l'un d'eux est quitté par une nouvelle
+        // exception X : Z est détruit une seule fois, après le déroulement
+        // (vérifié dans `capture`) et avant le funclet qui capture X.
+        engage_obj(&z, 1);
+        engage_obj(&z, 2);
+        let (_, avant, tout) = capture(&x, false, 0);
+        assert_eq!(avant, vec![z.info[1]]);
+        assert_eq!(tout, vec![z.info[1], x.info[1]]);
+
+        // L'objet relancé (`throw;`) n'est pas détruit par l'abandon du
+        // `catch` qui le tenait, seulement à la fin du `catch` qui le reprend.
+        engage_obj(&x, 1);
+        let (_, avant, tout) = capture(&x, false, 0);
+        assert!(avant.is_empty());
+        assert_eq!(tout, vec![x.info[1]]);
+        assert_eq!(ACTIVE.with(|a| a.borrow().len()), 0);
+        assert!(ABANDONED.with(|a| a.borrow().is_empty()));
     }
 
     fn engage(frame: u64, state: i32) {
