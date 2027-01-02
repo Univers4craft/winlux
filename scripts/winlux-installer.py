@@ -2754,6 +2754,8 @@ def detect_disks():
             name = dev["name"]
             if name == live_disk:
                 continue  # la clé USB d'installation elle-même
+            if name.startswith("zram"):
+                continue  # swap compressé en mémoire, jamais un disque (#1787)
             path = f"/dev/{name}"
             size = dev.get("size", 0) or 0
             if size < 2 * 1024**3:
