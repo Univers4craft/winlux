@@ -2087,6 +2087,8 @@ extern "win64" fn get_proc_address32(module: u32, name: u32) -> u32 {
     } else {
         unsafe { crate::dlls::cstr(name as usize as *const u8) }
     };
+    // Nom demandé, que la trace d'API x86 ne montre pas (#1111).
+    crate::trace!("wow32 : GetProcAddress {dll}!{symbol}");
     static STUBS: Mutex<Option<HashMap<(String, String), usize>>> = Mutex::new(None);
     let key = (dll.to_string(), symbol.clone());
     if let Some(&s) = STUBS
