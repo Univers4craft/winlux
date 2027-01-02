@@ -253,7 +253,7 @@ pub extern "win64" fn is_dbcs_lead_byte_ex(cp: u32, b: u8) -> i32 {
 }
 // ---------- Environnement en un bloc ----------
 
-fn environment_block() -> Vec<String> {
+pub(crate) fn environment_block() -> Vec<String> {
     let mut vars: Vec<String> = std::env::vars_os()
         .map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.to_string_lossy()))
         .collect();

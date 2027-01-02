@@ -59,7 +59,7 @@ out=${WINLUX_MINGW_DIR:-$root/target/mingw}
 test -x "$runtime" || { echo "runtime absent ($runtime) : test sauté"; exit 0; }
 stale=0
 names="hello32 seh32 wow64 cxx32 gui32 jeux32 d3d1132 d3d1032 wasapi32 audioact32 xaudio32 mf32 mfread32 dwrite32"
-command -v i686-w64-mingw32-gcc >/dev/null 2>&1 && names="$names crt32 net32 thread32 load32 fiber32 com32 dlg32 tube32"
+command -v i686-w64-mingw32-gcc >/dev/null 2>&1 && names="$names crt32 net32 thread32 load32 fiber32 com32 dlg32 tube32 peb32"
 for name in $names; do
     if ! test -f "$out/$name.exe" || test "$root/testc/wow32/$name.c" -nt "$out/$name.exe" \
         || test "$root/testc/wow32/build.sh" -nt "$out/$name.exe"; then
@@ -173,6 +173,12 @@ check() {
 if test -f "$out/tube32.exe"; then
     check tube32 'diagnostic hors du tube, tout est correct'
     echo "tube32 : enfant x86 sur un tube (STARTF_USESTDHANDLES) qui faute : aucune ligne de Winlux dans le tube"
+fi
+if test -f "$out/peb32.exe"; then
+    # ProcessParameters->Environment à +0x48, comme mesuré sous Windows 11
+    # avec ce même programme (#1111).
+    check peb32 'PEB 32 bits : environnement à +0x48'
+    echo "peb32 : ProcessParameters x86 pointe vers le bloc d'environnement (+0x48)"
 fi
 if test -f "$out/net32.exe"; then
     check net32 'Réseau 32 bits : tout est correct'
