@@ -749,8 +749,109 @@ pub extern "win64" fn msi_get_last_error_record() -> u32 {
     0
 }
 
+// ---------- hors action : paquet ouvert par un programme (#1796) ----------
+
+const ERROR_INSTALL_PACKAGE_OPEN_FAILED: u32 = 1619;
+
+/// Ouvre le paquet `file` (chemin Windows `win`) comme session : ses
+/// propriétés sont celles de la table Property, plus `OriginalDatabase`,
+/// et sa base est servie par MsiGetActiveDatabase.
+fn open_package_at(file: &std::path::Path, win: &str) -> u32 {
+    let Ok(db) = super::db::Database::open_tables(file) else {
+        return ERROR_INSTALL_PACKAGE_OPEN_FAILED;
+    };
+    let mut props: HashMap<String, String> = db
+        .rows("Property")
+        .map(|r| (r.str("Property"), r.str("Value")))
+        // Les clés internes du fichier de session commencent par \u{1}.
+        .filter(|(k, _)| !k.is_empty() && !k.chars().any(char::is_control))
+        .collect();
+    props.insert("OriginalDatabase".into(), win.to_string());
+    props.insert("DATABASE".into(), win.to_string());
+    with(|s| s.props.extend(props));
+    super::session_db::forget_package();
+    ERROR_SUCCESS
+}
+
+fn open_package(path: usize, out: usize, wide: bool) -> u32 {
+    if path == 0 || out == 0 {
+        return ERROR_INVALID_PARAMETER;
+    }
+    unsafe { *(out as *mut u32) = 0 };
+    // Dans le processus d'une action personnalisée, la session est celle
+    // de l'installation en cours, réécrite dans son fichier après l'action :
+    // un autre paquet n'y entre pas.
+    if std::env::var_os("WINLUX_MSI_SESSION").is_some() {
+        return ERROR_INSTALL_PACKAGE_OPEN_FAILED;
+    }
+    let win = unsafe { text(path, wide) };
+    // « #nnn » : poignée d'une base déjà ouverte, non servie.
+    if win.starts_with('#') {
+        return ERROR_INSTALL_PACKAGE_OPEN_FAILED;
+    }
+    let r = open_package_at(&crate::paths::to_linux(&win), &win);
+    crate::trace!("msi : MsiOpenPackage({win}) = {r}");
+    if r == ERROR_SUCCESS {
+        unsafe { *(out as *mut u32) = SESSION_HANDLE };
+    }
+    r
+}
+
+/// MsiOpenPackageW(szPackagePath, hProduct*) (Learn).
+pub extern "win64" fn msi_open_package_w(path: usize, out: usize) -> u32 {
+    open_package(path, out, true)
+}
+pub extern "win64" fn msi_open_package_a(path: usize, out: usize) -> u32 {
+    open_package(path, out, false)
+}
+/// MsiOpenPackageExW : `dwOptions` (MSIOPENPACKAGEFLAGS_IGNOREMACHINESTATE)
+/// ne change rien ici, l'état de la machine n'étant pas lu à l'ouverture.
+pub extern "win64" fn msi_open_package_ex_w(path: usize, _options: u32, out: usize) -> u32 {
+    open_package(path, out, true)
+}
+pub extern "win64" fn msi_open_package_ex_a(path: usize, _options: u32, out: usize) -> u32 {
+    open_package(path, out, false)
+}
+
+static EXTERNAL_UI: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// MsiSetExternalUIW(puiHandler, dwMessageFilter, pvContext) : rend le
+/// gestionnaire précédent. Retenu seulement : l'installation passe par le
+/// msiexec de Winlux, qui a sa propre fenêtre.
+pub extern "win64" fn msi_set_external_ui(handler: usize, _filter: u32, _context: usize) -> usize {
+    EXTERNAL_UI.swap(handler, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// MsiSetExternalUIRecord(puiHandler, dwMessageFilter, pvContext, ppuiPrevHandler).
+pub extern "win64" fn msi_set_external_ui_record(
+    _handler: usize,
+    _filter: u32,
+    _context: usize,
+    previous: usize,
+) -> u32 {
+    if previous != 0 {
+        unsafe { *(previous as *mut usize) = 0 };
+    }
+    ERROR_SUCCESS
+}
+
+/// MsiEnableLogW(dwLogMode, szLogFile, dwLogAttributes) : accepté ; le
+/// journal de l'installation est celui du msiexec de Winlux.
+pub extern "win64" fn msi_enable_log(_mode: u32, _file: usize, _attributes: u32) -> u32 {
+    ERROR_SUCCESS
+}
+
 pub fn exports() -> crate::dlls::Exports {
     crate::exports! {
+        "MsiOpenPackageW" => fn msi_open_package_w,
+        "MsiOpenPackageA" => fn msi_open_package_a,
+        "MsiOpenPackageExW" => fn msi_open_package_ex_w,
+        "MsiOpenPackageExA" => fn msi_open_package_ex_a,
+        "MsiSetExternalUIW" => fn msi_set_external_ui,
+        "MsiSetExternalUIA" => fn msi_set_external_ui,
+        "MsiSetExternalUIRecord" => fn msi_set_external_ui_record,
+        "MsiEnableLogW" => fn msi_enable_log,
+        "MsiEnableLogA" => fn msi_enable_log,
         "MsiGetPropertyW" => fn msi_get_property_w,
         "MsiGetPropertyA" => fn msi_get_property_a,
         "MsiSetPropertyW" => fn msi_set_property_w,
@@ -804,6 +905,34 @@ pub fn exports() -> crate::dlls::Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MsiOpenPackage (#1796) : propriétés de la table Property, plus
+    /// OriginalDatabase ; un fichier illisible rend 1619.
+    #[test]
+    fn paquet_ouvert_par_un_programme_1796() {
+        let dir = std::env::temp_dir().join(format!("wlx-openpkg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sample.msi");
+        std::fs::write(&file, include_bytes!("testdata/sample.msi")).unwrap();
+        assert_eq!(open_package_at(&file, "C:\\x\\sample.msi"), ERROR_SUCCESS);
+        assert_eq!(property("ALLUSERS").as_deref(), Some("1"));
+        assert_eq!(
+            property("OriginalDatabase").as_deref(),
+            Some("C:\\x\\sample.msi")
+        );
+        assert_eq!(
+            open_package_at(&dir.join("absent.msi"), "C:\\absent.msi"),
+            ERROR_INSTALL_PACKAGE_OPEN_FAILED
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(msi_set_external_ui(0x1234, 0, 0), 0);
+        assert_eq!(msi_set_external_ui(0, 0, 0), 0x1234);
+        assert_eq!(msi_enable_log(0, 0, 0), ERROR_SUCCESS);
+        let e = exports();
+        for n in ["MsiOpenPackageW", "MsiSetExternalUIW", "MsiEnableLogW"] {
+            assert!(e.contains_key(n), "{n}");
+        }
+    }
 
     #[test]
     fn session_file_round_trip() {

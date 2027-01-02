@@ -233,12 +233,21 @@ pub extern "win64" fn msi_source_list_get_info() -> u32 {
 }
 const ERROR_UNKNOWN_PROPERTY: u32 = 1608;
 
+/// DllGetVersion de msi.dll : Windows Installer 5.0, la version de
+/// Windows 7 et suivants (Learn, « Windows Installer »). L'install.exe des
+/// redistribuables Visual C++ 2008 la demande avant d'installer, et
+/// s'arrêtait sur une boîte vide quand GetProcAddress rendait NULL (#1793).
+pub unsafe extern "win64" fn msi_dll_get_version(info: *mut u32) -> i32 {
+    super::comctl32::fill_dll_version(info, 5, 0, 19041)
+}
+
 pub fn msi_exports() -> super::Exports {
     // Fonctions de session des actions personnalisées DLL (#833).
     let mut all = crate::msi::session::exports();
     all.extend(crate::msi::session_db::exports());
     all.extend(crate::msi::summary::exports());
     all.extend(crate::exports! {
+        "DllGetVersion" => fn msi_dll_get_version,
         "MsiGetComponentPathW" => fn msi_get_component_path,
         "MsiGetComponentPathA" => fn msi_get_component_path,
         "MsiGetShortcutTargetW" => fn msi_get_shortcut_target,
@@ -485,6 +494,17 @@ mod tests {
             ),
             ERROR_UNKNOWN_COMPONENT
         );
+    }
+
+    /// msi!DllGetVersion (#1793) : Windows Installer 5.0, DLLVER_PLATFORM_NT.
+    #[test]
+    fn msi_dll_get_version_5_0() {
+        let mut info = [20u32, 0, 0, 0, 0];
+        assert_eq!(unsafe { msi_dll_get_version(info.as_mut_ptr()) }, 0);
+        assert_eq!(&info[1..], &[5, 0, 19041, 2]);
+        let mut bad = [8u32, 0, 0, 0, 0];
+        assert_ne!(unsafe { msi_dll_get_version(bad.as_mut_ptr()) }, 0);
+        assert!(msi_exports().contains_key("DllGetVersion"));
     }
 
     #[test]

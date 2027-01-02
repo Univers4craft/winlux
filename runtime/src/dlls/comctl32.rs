@@ -407,6 +407,12 @@ pub extern "win64" fn uninit_flat_sb(_hwnd: usize) -> i32 {
 /// crée sa barre d'adresse (ComboBoxEx dans une ReBar) qu'à partir de la
 /// 4.71 ; sans cette fonction il croyait avoir la version 0 (#755).
 pub unsafe extern "win64" fn dll_get_version(info: *mut u32) -> i32 {
+    fill_dll_version(info, 6, 10, 19041)
+}
+
+/// Remplit un DLLVERSIONINFO (20 octets) ou DLLVERSIONINFO2 (32 octets),
+/// réponse de DllGetVersion (shlwapi.h) ; E_INVALIDARG pour une autre taille.
+pub(crate) unsafe fn fill_dll_version(info: *mut u32, major: u32, minor: u32, build: u32) -> i32 {
     const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
     if info.is_null() {
         return E_INVALIDARG;
@@ -415,7 +421,6 @@ pub unsafe extern "win64" fn dll_get_version(info: *mut u32) -> i32 {
     if size != 20 && size != 32 {
         return E_INVALIDARG;
     }
-    let (major, minor, build) = (6u32, 10u32, 19041u32);
     *info.add(1) = major;
     *info.add(2) = minor;
     *info.add(3) = build;
