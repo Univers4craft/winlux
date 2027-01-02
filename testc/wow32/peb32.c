@@ -9,8 +9,9 @@
  * Sortie : une ligne « PEB 32 bits : environnement à +0x… » ou « PEB 32 bits :
  * environnement absent de ProcessParameters », puis « mesure faite ». Code 0
  * dans les deux cas (c'est une mesure, pas un contrôle), 1 si le bloc de
- * GetEnvironmentStringsW lui-même manque. Lancé par scripts/test-wow32.sh ;
- * le même .exe peut être lancé ailleurs pour comparer. */
+ * GetEnvironmentStringsW lui-même manque. Lancé sous Windows 11 le
+ * 02/01/2027, il a trouvé l'environnement à +0x48 ; scripts/test-wow32.sh
+ * exige le même résultat sous Winlux. */
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>

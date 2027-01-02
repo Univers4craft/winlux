@@ -175,10 +175,10 @@ if test -f "$out/tube32.exe"; then
     echo "tube32 : enfant x86 sur un tube (STARTF_USESTDHANDLES) qui faute : aucune ligne de Winlux dans le tube"
 fi
 if test -f "$out/peb32.exe"; then
-    check peb32 'PEB 32 bits : mesure faite'
-    # Mesure, pas contrôle : où (et si) ProcessParameters pointe vers
-    # l'environnement (#1111).
-    grep 'PEB 32 bits' "$work/peb32.txt"
+    # ProcessParameters->Environment à +0x48, comme mesuré sous Windows 11
+    # avec ce même programme (#1111).
+    check peb32 'PEB 32 bits : environnement à +0x48'
+    echo "peb32 : ProcessParameters x86 pointe vers le bloc d'environnement (+0x48)"
 fi
 if test -f "$out/net32.exe"; then
     check net32 'Réseau 32 bits : tout est correct'
