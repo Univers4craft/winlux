@@ -2541,6 +2541,12 @@ fn max_top_line(hwnd: usize, area: Rect) -> usize {
     rows.saturating_sub(visible)
 }
 
+const EM_FILELINEFROMCHAR: u32 = 0x1513;
+const EM_FILELINEINDEX: u32 = 0x1514;
+const EM_FILELINELENGTH: u32 = 0x1515;
+const EM_GETFILELINE: u32 = 0x1516;
+const EM_GETFILELINECOUNT: u32 = 0x1517;
+
 unsafe fn edit_proc_impl(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     let s = style(hwnd);
     let multiline = s & ES_MULTILINE != 0;
@@ -2614,62 +2620,64 @@ unsafe fn edit_proc_impl(hwnd: usize, msg: u32, wp: usize, lp: isize) -> Option<
             invalidate(hwnd);
             Some(1)
         }
-        0x00BA => Some(title(hwnd).matches('\n').count() as isize + 1), // EM_GETLINECOUNT
-        0x00BB => {
-            // EM_LINEINDEX
+        // EM_GETLINECOUNT, EM_LINEINDEX, EM_LINELENGTH, EM_GETLINE,
+        // EM_LINEFROMCHAR comptent les rangées affichées d'un champ qui passe
+        // à la ligne ; les EM_FILE* (EM_GETFILELINECOUNT…) les lignes du
+        // texte, « independently of how lines are displayed » (Learn).
+        0x00BA | 0x00BB | 0x00C1 | 0x00C4 | 0x00C9 | EM_FILELINEFROMCHAR | EM_FILELINEINDEX
+        | EM_FILELINELENGTH | EM_GETFILELINE | EM_GETFILELINECOUNT => {
             let all = chars(&title(hwnd));
-            let starts = line_starts(&all);
-            let line = if wp as isize == -1 {
-                line_col(&all, with_ctl(hwnd, |c| c.edit.caret).unwrap_or(0)).0
+            let file = msg >= EM_FILELINEFROMCHAR;
+            let rows = if file {
+                let starts = line_starts(&all);
+                (0..starts.len())
+                    .map(|l| (starts[l], line_text(&all, &starts, l)))
+                    .collect()
             } else {
-                wp
+                let font = snapshot(hwnd).map_or(0, |c| font_of(&c));
+                edit_rows(hwnd, font, &all, area.width())
             };
-            Some(starts.get(line).map_or(-1, |&s| s as isize))
-        }
-        0x00C1 => {
-            // EM_LINELENGTH (wp = position d'un caractère de la ligne)
-            let all = chars(&title(hwnd));
-            let starts = line_starts(&all);
-            let pos = if wp as isize == -1 {
-                with_ctl(hwnd, |c| c.edit.caret).unwrap_or(0)
-            } else {
-                wp
-            };
-            let (line, _) = line_col(&all, pos);
-            Some(line_text(&all, &starts, line).chars().count() as isize)
-        }
-        0x00C4 => {
-            // EM_GETLINE : le premier WORD du tampon donne sa taille.
-            if lp == 0 {
-                return Some(0);
-            }
-            let all = chars(&title(hwnd));
-            let starts = line_starts(&all);
-            if wp >= starts.len() {
-                return Some(0);
-            }
-            let line = line_text(&all, &starts, wp);
-            let wide = wide_for(hwnd);
-            let cap = *(lp as *const u16) as usize;
-            if wide {
-                let units: Vec<u16> = line.encode_utf16().take(cap).collect();
-                std::ptr::copy_nonoverlapping(units.as_ptr(), lp as *mut u16, units.len());
-                Some(units.len() as isize)
-            } else {
-                let bytes: Vec<u8> = super::encode_ansi(&line).into_iter().take(cap).collect();
-                std::ptr::copy_nonoverlapping(bytes.as_ptr(), lp as *mut u8, bytes.len());
-                Some(bytes.len() as isize)
-            }
-        }
-        0x00C9 => {
-            // EM_LINEFROMCHAR
-            let all = chars(&title(hwnd));
-            let pos = if wp as isize == -1 {
-                with_ctl(hwnd, |c| c.edit.caret).unwrap_or(0)
-            } else {
-                wp
-            };
-            Some(line_col(&all, pos).0 as isize)
+            let caret = || with_ctl(hwnd, |c| c.edit.caret).unwrap_or(0);
+            let pos = |wp: usize| if wp as isize == -1 { caret() } else { wp };
+            Some(match msg {
+                0x00BA | EM_GETFILELINECOUNT => rows.len() as isize,
+                0x00BB | EM_FILELINEINDEX => {
+                    let line = if wp as isize == -1 {
+                        row_of(&rows, caret())
+                    } else {
+                        wp
+                    };
+                    rows.get(line).map_or(-1, |r| r.0 as isize)
+                }
+                0x00C1 | EM_FILELINELENGTH => {
+                    let p = pos(wp);
+                    if p > all.len() {
+                        0
+                    } else {
+                        rows[row_of(&rows, p)].1.chars().count() as isize
+                    }
+                }
+                0x00C9 | EM_FILELINEFROMCHAR => row_of(&rows, pos(wp).min(all.len())) as isize,
+                _ => {
+                    // EM_GETLINE / EM_GETFILELINE : le premier WORD du tampon
+                    // donne sa taille.
+                    if lp == 0 || wp >= rows.len() {
+                        return Some(0);
+                    }
+                    let line = &rows[wp].1;
+                    let cap = *(lp as *const u16) as usize;
+                    if wide_for(hwnd) {
+                        let units: Vec<u16> = line.encode_utf16().take(cap).collect();
+                        std::ptr::copy_nonoverlapping(units.as_ptr(), lp as *mut u16, units.len());
+                        units.len() as isize
+                    } else {
+                        let bytes: Vec<u8> =
+                            super::encode_ansi(line).into_iter().take(cap).collect();
+                        std::ptr::copy_nonoverlapping(bytes.as_ptr(), lp as *mut u8, bytes.len());
+                        bytes.len() as isize
+                    }
+                }
+            })
         }
         0x00CE => Some(with_ctl(hwnd, |c| c.edit.top_line as isize).unwrap_or(0)), // EM_GETFIRSTVISIBLELINE
         0x00B6 => {
