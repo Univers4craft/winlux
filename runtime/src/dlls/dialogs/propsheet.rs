@@ -29,6 +29,7 @@ use super::{create_from_template, parse_template, resource_template, template_by
 // Drapeaux de PROPSHEETHEADER.
 const PSH_PROPTITLE: u32 = 0x1;
 const PSH_PROPSHEETPAGE: u32 = 0x8;
+const PSH_WIZARDHASFINISH: u32 = 0x10;
 const PSH_WIZARD: u32 = 0x20;
 const PSH_USEPSTARTPAGE: u32 = 0x40;
 const PSH_NOAPPLYNOW: u32 = 0x80;
@@ -39,6 +40,8 @@ const PSH_WIZARD97: u32 = 0x2000;
 const PSH_AEROWIZARD: u32 = 0x4000;
 const PSH_WIZARD_LITE: u32 = 0x40_0000;
 const PSH_NOCONTEXTHELP: u32 = 0x0200_0000;
+const PSH_HEADER: u32 = 0x8_0000;
+const WIZARD_FLAGS: u32 = PSH_WIZARD | PSH_WIZARD97 | PSH_AEROWIZARD | PSH_WIZARD_LITE;
 
 // Drapeaux de PROPSHEETPAGE.
 const PSP_DLGINDIRECT: u32 = 0x1;
@@ -46,6 +49,9 @@ const PSP_USETITLE: u32 = 0x8;
 const PSP_HASHELP: u32 = 0x20;
 const PSP_USEREFPARENT: u32 = 0x40;
 const PSP_USECALLBACK: u32 = 0x80;
+const PSP_HIDEHEADER: u32 = 0x800;
+const PSP_USEHEADERTITLE: u32 = 0x1000;
+const PSP_USEHEADERSUBTITLE: u32 = 0x2000;
 
 // Rappels.
 const PSPCB_ADDREF: u32 = 0;
@@ -60,6 +66,9 @@ const PSN_KILLACTIVE: i32 = -201;
 const PSN_APPLY: i32 = -202;
 const PSN_RESET: i32 = -203;
 const PSN_HELP: i32 = -205;
+const PSN_WIZBACK: i32 = -206;
+const PSN_WIZNEXT: i32 = -207;
+const PSN_WIZFINISH: i32 = -208;
 const PSN_QUERYCANCEL: i32 = -209;
 const PSNRET_INVALID: isize = 1;
 const PSNRET_INVALID_NOCHANGEPAGE: isize = 2;
@@ -91,7 +100,25 @@ const PSM_IDTOINDEX: u32 = 1157;
 const PSM_INDEXTOID: u32 = 1158;
 const PSM_GETRESULT: u32 = 1159;
 const PSM_RECALCPAGESIZES: u32 = 1160;
+const PSM_SETWIZBUTTONS: u32 = 1136;
+const PSM_SETFINISHTEXTA: u32 = 1139;
+const PSM_SETFINISHTEXTW: u32 = 1145;
+const PSM_SETHEADERTITLEA: u32 = 1149;
+const PSM_SETHEADERTITLEW: u32 = 1150;
+const PSM_SETHEADERSUBTITLEA: u32 = 1151;
+const PSM_SETHEADERSUBTITLEW: u32 = 1152;
+const PSM_SHOWWIZBUTTONS: u32 = 1162;
+const PSM_ENABLEWIZBUTTONS: u32 = 1163;
+const PSM_SETBUTTONTEXTW: u32 = 1164;
+const PSWIZB_BACK: u32 = 1;
+const PSWIZB_NEXT: u32 = 2;
+const PSWIZB_FINISH: u32 = 4;
+const PSWIZB_DISABLEDFINISH: u32 = 8;
+const PSWIZB_CANCEL: u32 = 16;
 
+const PSBTN_BACK: usize = 0;
+const PSBTN_NEXT: usize = 1;
+const PSBTN_FINISH: usize = 2;
 const PSBTN_OK: usize = 3;
 const PSBTN_APPLYNOW: usize = 4;
 const PSBTN_CANCEL: usize = 5;
@@ -106,6 +133,13 @@ const IDHELP: usize = 9;
 /// Bouton Appliquer et contrôle d'onglets (identifiants de commctrl).
 pub(crate) const ID_APPLY_NOW: usize = 0x3021;
 pub(crate) const ID_TAB: usize = 0x3020;
+/// Boutons d'un assistant et textes de son en-tête (identifiants choisis
+/// par Winlux).
+pub(crate) const ID_WIZBACK: usize = 0x3023;
+pub(crate) const ID_WIZNEXT: usize = 0x3024;
+pub(crate) const ID_WIZFINISH: usize = 0x3025;
+const ID_HEADER_TITLE: usize = 0x3027;
+const ID_HEADER_SUBTITLE: usize = 0x3028;
 
 const WM_INITDIALOG: u32 = 0x0110;
 const WM_COMMAND: u32 = 0x0111;
@@ -113,6 +147,7 @@ const WM_NOTIFY: u32 = 0x004E;
 const WM_DESTROY: u32 = 0x0002;
 const WM_SETFONT: u32 = 0x0030;
 const WM_GETFONT: u32 = 0x0031;
+const DM_SETDEFID: u32 = 0x0401;
 const TCM_INSERTITEMW: u32 = 0x133E;
 const TCM_DELETEITEM: u32 = 0x1308;
 const TCM_GETCURSEL: u32 = 0x130B;
@@ -140,6 +175,7 @@ const DS_3DLOOK: u32 = 0x4;
 const DS_CONTROL: u32 = 0x400;
 const DS_CONTEXTHELP: u32 = 0x2000;
 const BS_DEFPUSHBUTTON: u32 = 0x1;
+const SS_NOPREFIX: u32 = 0x80;
 
 /// Une page de la feuille : sa description (copie tenue par la feuille ou
 /// HPROPSHEETPAGE donné par le programme) et sa fenêtre, une fois créée.
@@ -173,6 +209,14 @@ struct Sheet {
     /// Taille commune des pages, en unités de dialogue.
     page_du: (i16, i16),
     instance: usize,
+    /// Assistant (PSH_WIZARD*) : Précédent / Suivant / Terminer, sans
+    /// onglets.
+    wizard: bool,
+    /// En-tête d'assistant (PSH_WIZARD97 | PSH_HEADER) : titre et
+    /// sous-titre de la page.
+    header: bool,
+    /// Dernier PSM_SETWIZBUTTONS (PSWIZB_*).
+    wiz_buttons: u32,
 }
 
 fn sheets() -> &'static Mutex<HashMap<usize, Sheet>> {
@@ -201,6 +245,8 @@ const PAGE_TITLE: usize = 3;
 const PAGE_DLGPROC: usize = 4;
 const PAGE_CALLBACK: usize = 6;
 const PAGE_REFPARENT: usize = 7;
+const PAGE_HEADERTITLE: usize = 8;
+const PAGE_HEADERSUBTITLE: usize = 9;
 
 // PROPSHEETHEADER : hwndParent, hInstance, hIcon/pszIcon, pszCaption,
 // nPages (DWORD aligné), nStartPage/pStartPage, ppsp/phpage, pfnCallback.
@@ -283,7 +329,7 @@ pub(crate) unsafe fn copy_page(psp: usize) -> usize {
     }
     let size = ((psp as *const u32).read_unaligned() as usize).clamp(4, 0x1000);
     // Au moins la taille de la structure de base, pour lire ses champs.
-    let min = 8 + 8 * ptr_size();
+    let min = 8 + 10 * ptr_size();
     let mut copy = vec![0u8; size.max(min)].into_boxed_slice();
     std::ptr::copy_nonoverlapping(psp as *const u8, copy.as_mut_ptr(), size);
     let desc = Box::into_raw(copy) as *mut u8 as usize;
@@ -300,7 +346,7 @@ pub(crate) unsafe fn free_page(desc: usize) {
     page_callback(desc, PSPCB_RELEASE);
     ref_parent(desc, -1);
     let size = ((desc as *const u32).read_unaligned() as usize).clamp(4, 0x1000);
-    let min = 8 + 8 * ptr_size();
+    let min = 8 + 10 * ptr_size();
     drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(
         desc as *mut u8,
         size.max(min),
@@ -423,6 +469,15 @@ fn cancel_label() -> &'static str {
 fn apply_label() -> &'static str {
     tr("Appliquer", "Apply", "Übernehmen", "Aplicar")
 }
+fn back_label() -> &'static str {
+    tr("< &Précédent", "< &Back", "< &Zurück", "< &Atrás")
+}
+fn next_label() -> &'static str {
+    tr("&Suivant >", "&Next >", "&Weiter >", "&Siguiente >")
+}
+fn finish_label() -> &'static str {
+    tr("Terminer", "Finish", "Fertig stellen", "Finalizar")
+}
 fn help_label() -> &'static str {
     tr("Aide", "Help", "Hilfe", "Ayuda")
 }
@@ -453,6 +508,22 @@ const GAP: i16 = 4;
 
 /// Boutons de la feuille, de gauche à droite.
 fn buttons(flags: u32) -> Vec<(usize, &'static str, u32)> {
+    if flags & WIZARD_FLAGS != 0 {
+        // Terminer prend la place de Suivant, sauf PSH_WIZARDHASFINISH où
+        // il est toujours là (Learn, « PROPSHEETHEADER »).
+        // (Terminer caché ou grisé par wiz_buttons() à l'ouverture.)
+        let finish = WS_TABSTOP | WS_DISABLED;
+        let mut v = vec![
+            (ID_WIZBACK, back_label(), WS_TABSTOP | WS_GROUP),
+            (ID_WIZNEXT, next_label(), BS_DEFPUSHBUTTON | WS_TABSTOP),
+            (ID_WIZFINISH, finish_label(), finish),
+            (IDCANCEL, cancel_label(), WS_TABSTOP),
+        ];
+        if flags & PSH_HASHELP != 0 {
+            v.push((IDHELP, help_label(), WS_TABSTOP));
+        }
+        return v;
+    }
     let mut v = vec![
         (IDOK, ok_label(), BS_DEFPUSHBUTTON | WS_TABSTOP | WS_GROUP),
         (IDCANCEL, cancel_label(), WS_TABSTOP),
@@ -483,15 +554,8 @@ pub(crate) unsafe fn property_sheet(header: usize, wide: bool) -> isize {
         return -1;
     }
     let flags = ((header + 4) as *const u32).read_unaligned();
-    if flags & (PSH_WIZARD | PSH_WIZARD97 | PSH_AEROWIZARD | PSH_WIZARD_LITE) != 0 {
-        // Les assistants (Précédent / Suivant / Terminer, PSN_WIZ*) ne sont
-        // pas servis : mieux vaut une erreur qu'une boîte qui ne fait pas
-        // le travail (#1684).
-        crate::trace!("PropertySheet : assistant (PSH_WIZARD*) non pris en charge");
-        crate::thunks::log_missing("comctl32.dll!PropertySheet(PSH_WIZARD)", true);
-        crate::process::set_last_error(50); // ERROR_NOT_SUPPORTED
-        return -1;
-    }
+    let wizard = flags & WIZARD_FLAGS != 0;
+    let with_header = wizard && flags & PSH_HEADER != 0 && flags & PSH_WIZARD97 != 0;
     let parent = field(header, HDR_PARENT);
     let instance = field(header, HDR_INSTANCE);
     let caption = text_or_id(instance, field(header, HDR_CAPTION), wide);
@@ -551,16 +615,33 @@ pub(crate) unsafe fn property_sheet(header: usize, wide: bool) -> isize {
     let row = btns.len() as i16 * (BUTTON_W + GAP) - GAP;
     let cx = (tab_w + 2 * MARGIN).max(row + 2 * MARGIN);
     let cy = MARGIN + tab_h + MARGIN + BUTTON_H + MARGIN;
-    let mut items = vec![Item {
-        style: WS_TABSTOP | WS_CLIPSIBLINGS,
-        x: MARGIN,
-        y: MARGIN,
-        cx: tab_w,
-        cy: tab_h,
-        id: ID_TAB as u16,
-        class: "SysTabControl32",
-        text: "",
-    }];
+    let mut items = Vec::new();
+    if !wizard {
+        items.push(Item {
+            style: WS_TABSTOP | WS_CLIPSIBLINGS,
+            x: MARGIN,
+            y: MARGIN,
+            cx: tab_w,
+            cy: tab_h,
+            id: ID_TAB as u16,
+            class: "SysTabControl32",
+            text: "",
+        });
+    }
+    if with_header {
+        for (id, y) in [(ID_HEADER_TITLE, MARGIN), (ID_HEADER_SUBTITLE, MARGIN + 10)] {
+            items.push(Item {
+                style: SS_NOPREFIX,
+                x: MARGIN,
+                y,
+                cx: tab_w,
+                cy: 8,
+                id: id as u16,
+                class: "Static",
+                text: "",
+            });
+        }
+    }
     let mut bx = cx - MARGIN - row;
     for (id, label, style) in &btns {
         items.push(Item {
@@ -581,7 +662,7 @@ pub(crate) unsafe fn property_sheet(header: usize, wide: bool) -> isize {
         style |= DS_CONTEXTHELP;
     }
     let ex_style = WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT;
-    let title = sheet_title(&caption, flags & PSH_PROPTITLE != 0);
+    let title = sheet_title(&caption, !wizard && flags & PSH_PROPTITLE != 0);
     let mut bytes = frame_template(style, ex_style, (cx, cy), &title, (font.0, &font.1), &items);
     let callback = if flags & PSH_USECALLBACK != 0 {
         callback64(field(header, HDR_CALLBACK))
@@ -616,6 +697,9 @@ pub(crate) unsafe fn property_sheet(header: usize, wide: bool) -> isize {
             page_rect: Rect::default(),
             page_du: size,
             instance,
+            wizard,
+            header: with_header,
+            wiz_buttons: PSWIZB_BACK | PSWIZB_NEXT,
         },
         start,
         callback,
@@ -788,7 +872,148 @@ unsafe fn activate(frame: usize, i: usize) -> bool {
         user32::send_message_w(tab, TCM_SETCURSEL, i, 0);
     }
     user32::show_window(hwnd, 5);
+    update_header(frame, i);
     true
+}
+
+/// En-tête d'assistant : titre et sous-titre de la page `i`
+/// (PSP_USEHEADERTITLE / PSP_USEHEADERSUBTITLE) ; caché pour une page
+/// PSP_HIDEHEADER.
+unsafe fn update_header(frame: usize, i: usize) {
+    let Some((header, desc, wide)) = with_sheet(frame, |s| {
+        (s.header, s.pages.get(i).map_or(0, |p| p.desc), s.wide)
+    }) else {
+        return;
+    };
+    if !header || desc == 0 {
+        return;
+    }
+    let flags = page_flags(desc);
+    let instance = field(desc, PAGE_INSTANCE);
+    let show = flags & PSP_HIDEHEADER == 0;
+    for (id, flag, k) in [
+        (ID_HEADER_TITLE, PSP_USEHEADERTITLE, PAGE_HEADERTITLE),
+        (
+            ID_HEADER_SUBTITLE,
+            PSP_USEHEADERSUBTITLE,
+            PAGE_HEADERSUBTITLE,
+        ),
+    ] {
+        let st = user32::get_dlg_item(frame, id as i32);
+        if st == 0 {
+            continue;
+        }
+        let text = if flags & flag != 0 {
+            text_or_id(instance, field(desc, k), wide)
+        } else {
+            String::new()
+        };
+        set_text(st, &text);
+        user32::show_window(st, if show { 5 } else { 0 });
+    }
+}
+
+unsafe fn set_text(hwnd: usize, text: &str) {
+    let w: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    user32::set_window_text_w(hwnd, w.as_ptr());
+}
+
+/// État des boutons d'un assistant (PSM_SETWIZBUTTONS, Learn) : Précédent
+/// et Suivant actifs selon PSWIZB_BACK / PSWIZB_NEXT ; PSWIZB_FINISH montre
+/// Terminer à la place de Suivant, PSWIZB_DISABLEDFINISH le montre grisé.
+/// Avec PSH_WIZARDHASFINISH, Suivant et Terminer restent tous deux là.
+unsafe fn wiz_buttons(frame: usize, set: u32) {
+    let Some(flags) = with_sheet(frame, |s| {
+        s.wiz_buttons = set;
+        s.flags
+    }) else {
+        return;
+    };
+    let item = |id: usize| user32::get_dlg_item(frame, id as i32);
+    let (back, next, finish) = (item(ID_WIZBACK), item(ID_WIZNEXT), item(ID_WIZFINISH));
+    let finish_shown = set & (PSWIZB_FINISH | PSWIZB_DISABLEDFINISH) != 0;
+    let has_finish = flags & PSH_WIZARDHASFINISH != 0;
+    user32::enable_window(back, (set & PSWIZB_BACK != 0) as i32);
+    user32::enable_window(next, (set & PSWIZB_NEXT != 0) as i32);
+    user32::enable_window(finish, (set & PSWIZB_FINISH != 0) as i32);
+    if has_finish {
+        user32::show_window(next, 5);
+        user32::show_window(finish, 5);
+    } else {
+        user32::show_window(next, if finish_shown { 0 } else { 5 });
+        user32::show_window(finish, if finish_shown { 5 } else { 0 });
+    }
+    // Bouton par défaut (Entrée) : Terminer s'il est montré et actif.
+    let def = if set & PSWIZB_FINISH != 0 && (finish_shown || has_finish) {
+        ID_WIZFINISH
+    } else {
+        ID_WIZNEXT
+    };
+    user32::send_message_w(frame, DM_SETDEFID, def, 0);
+}
+
+/// Suivant (`forward`) ou Précédent : PSN_WIZNEXT / PSN_WIZBACK à la page
+/// courante. Learn : -1 garde la page, 0 passe à la voisine, une autre
+/// valeur est l'identifiant de ressource de la page où aller. Une page qui
+/// refuse PSN_SETACTIVE (-1) est sautée dans le même sens.
+unsafe fn wiz_step(frame: usize, forward: bool) {
+    let page = current_hwnd(frame);
+    let code = if forward { PSN_WIZNEXT } else { PSN_WIZBACK };
+    let r = if page != 0 {
+        notify(frame, page, code, 0)
+    } else {
+        0
+    };
+    if r == -1 {
+        return;
+    }
+    let Some((cur, n)) = with_sheet(frame, |s| (s.current, s.pages.len())) else {
+        return;
+    };
+    let cur = cur.unwrap_or(0);
+    let target = if r != 0 {
+        with_sheet(frame, |s| {
+            s.pages
+                .iter()
+                .position(|p| page_resource_id(p.desc) == r as usize)
+        })
+        .flatten()
+    } else if forward {
+        (cur + 1 < n).then_some(cur + 1)
+    } else {
+        cur.checked_sub(1)
+    };
+    let Some(mut i) = target else {
+        return;
+    };
+    loop {
+        if activate(frame, i) {
+            return;
+        }
+        let next = if forward {
+            (i + 1 < n).then_some(i + 1)
+        } else {
+            i.checked_sub(1)
+        };
+        match next {
+            Some(j) if j != cur => i = j,
+            _ => {
+                // Aucune page n'accepte : la page courante reste affichée.
+                activate(frame, cur);
+                return;
+            }
+        }
+    }
+}
+
+/// Terminer : PSN_WIZFINISH à la page courante ; 0 ferme l'assistant
+/// (Learn, « PSN_WIZFINISH » : une valeur non nulle l'empêche).
+unsafe fn wiz_finish(frame: usize) {
+    let page = current_hwnd(frame);
+    if page != 0 && notify(frame, page, PSN_WIZFINISH, 0) != 0 {
+        return;
+    }
+    close(frame, true);
 }
 
 /// PSN_KILLACTIVE à la page courante : faux si elle refuse de partir.
@@ -881,7 +1106,9 @@ unsafe fn cancel(frame: usize) {
 
 /// Mise en place, en pixels : onglets, zone des pages, boutons, taille.
 unsafe fn layout(frame: usize) {
-    let Some((tab, du)) = with_sheet(frame, |s| (s.tab, s.page_du)) else {
+    let Some((tab, du, wizard, header, flags)) =
+        with_sheet(frame, |s| (s.tab, s.page_du, s.wizard, s.header, s.flags))
+    else {
         return;
     };
     let du_rect = |x: i32, y: i32, w: i32, h: i32| {
@@ -899,6 +1126,10 @@ unsafe fn layout(frame: usize) {
     let button = du_rect(0, 0, BUTTON_W as i32, BUTTON_H as i32);
     let gap = du_rect(0, 0, GAP as i32, GAP as i32).width();
     let (mx, my) = (margin.width(), margin.height());
+    if wizard {
+        layout_wizard(frame, page, (mx, my), button, gap, header, flags);
+        return;
+    }
     // Rectangle du contrôle d'onglets qui donne cette zone d'affichage.
     let mut outer = Rect {
         left: 0,
@@ -933,7 +1164,86 @@ unsafe fn layout(frame: usize) {
         user32::set_window_pos(b, 0, x, ch - my - bh, bw, bh, 0x0014);
         x += bw + gap;
     }
-    // Taille extérieure de la feuille pour cette zone client, même centre.
+    resize_frame(frame, cw, ch, page_rect);
+}
+
+/// Disposition d'un assistant : en-tête éventuel (titre et sous-titre de la
+/// page), zone des pages, puis la rangée Précédent / Suivant (ou Terminer)
+/// / Annuler / Aide. Déduction : hauteur d'en-tête de 30 unités, Précédent
+/// et Suivant accolés ; ce sont nos choix.
+unsafe fn layout_wizard(
+    frame: usize,
+    page: Rect,
+    (mx, my): (i32, i32),
+    button: Rect,
+    gap: i32,
+    header: bool,
+    flags: u32,
+) {
+    let header_h = if header {
+        let mut r = Rect {
+            left: 0,
+            top: 0,
+            right: 30,
+            bottom: 30,
+        };
+        super::map_dialog_rect(frame, &mut r);
+        r.height()
+    } else {
+        0
+    };
+    let page_rect = Rect {
+        left: mx,
+        top: header_h + my,
+        right: mx + page.width(),
+        bottom: header_h + my + page.height(),
+    };
+    let (bw, bh) = (button.width(), button.height());
+    let has_finish = flags & PSH_WIZARDHASFINISH != 0;
+    let mut slots: Vec<Vec<usize>> = vec![vec![ID_WIZBACK]];
+    if has_finish {
+        slots.push(vec![ID_WIZNEXT]);
+        slots.push(vec![ID_WIZFINISH]);
+    } else {
+        slots.push(vec![ID_WIZNEXT, ID_WIZFINISH]);
+    }
+    slots.push(vec![IDCANCEL]);
+    if user32::get_dlg_item(frame, IDHELP as i32) != 0 {
+        slots.push(vec![IDHELP]);
+    }
+    let row = slots.len() as i32 * (bw + gap) - gap;
+    let cw = (mx + page.width() + mx).max(row + 2 * mx);
+    let ch = page_rect.bottom + my + bh + my;
+    let mut x = cw - mx - row;
+    for (k, slot) in slots.iter().enumerate() {
+        for &id in slot {
+            let b = user32::get_dlg_item(frame, id as i32);
+            if b != 0 {
+                user32::set_window_pos(b, 0, x, ch - my - bh, bw, bh, 0x0014);
+            }
+        }
+        // Précédent et Suivant accolés ; un écart entre les autres.
+        x += bw + if k == 0 { 0 } else { gap };
+    }
+    if header {
+        let text_h = bh;
+        for (k, id) in [ID_HEADER_TITLE, ID_HEADER_SUBTITLE]
+            .into_iter()
+            .enumerate()
+        {
+            let s = user32::get_dlg_item(frame, id as i32);
+            if s != 0 {
+                let y = my / 2 + k as i32 * text_h;
+                user32::set_window_pos(s, 0, mx, y, cw - 2 * mx, text_h, 0x0014);
+            }
+        }
+    }
+    resize_frame(frame, cw, ch, page_rect);
+}
+
+/// Taille extérieure de la feuille pour cette zone client (même centre),
+/// puis les pages créées à leur place.
+unsafe fn resize_frame(frame: usize, cw: i32, ch: i32, page_rect: Rect) {
     let style = crate::dlls::gui::window_style(frame).unwrap_or(0);
     let ex = crate::dlls::gui::window_ex_style(frame).unwrap_or(0);
     let mut want = Rect {
@@ -1091,7 +1401,17 @@ unsafe extern "win64" fn sheet_proc(frame: usize, msg: u32, wp: usize, lp: isize
                     insert_tab(tab, i, t);
                 }
             }
+            let font = user32::send_message_w(frame, WM_GETFONT, 0, 0);
+            for id in [ID_HEADER_TITLE, ID_HEADER_SUBTITLE] {
+                let st = user32::get_dlg_item(frame, id as i32);
+                if st != 0 {
+                    user32::send_message_w(st, WM_SETFONT, font as usize, 0);
+                }
+            }
             layout(frame);
+            if with_sheet(frame, |s| s.wizard).unwrap_or(false) {
+                wiz_buttons(frame, PSWIZB_BACK | PSWIZB_NEXT);
+            }
             if n > 0 {
                 let first = if start < n { start } else { 0 };
                 if !activate(frame, first) {
@@ -1125,6 +1445,17 @@ unsafe extern "win64" fn sheet_proc(frame: usize, msg: u32, wp: usize, lp: isize
                 return 0;
             }
             match id {
+                IDOK if with_sheet(frame, |s| s.wizard).unwrap_or(false) => {
+                    // Entrée dans un assistant : le bouton par défaut
+                    // (déduction : Terminer s'il est actif, sinon Suivant).
+                    let set = with_sheet(frame, |s| s.wiz_buttons).unwrap_or(0);
+                    if set & PSWIZB_FINISH != 0 {
+                        wiz_finish(frame);
+                    } else if set & PSWIZB_NEXT != 0 {
+                        wiz_step(frame, true);
+                    }
+                    1
+                }
                 IDOK => {
                     if apply(frame, true) {
                         close(frame, true);
@@ -1141,6 +1472,18 @@ unsafe extern "win64" fn sheet_proc(frame: usize, msg: u32, wp: usize, lp: isize
                 }
                 IDHELP => {
                     notify(frame, current_hwnd(frame), PSN_HELP, 0);
+                    1
+                }
+                ID_WIZBACK => {
+                    wiz_step(frame, false);
+                    1
+                }
+                ID_WIZNEXT => {
+                    wiz_step(frame, true);
+                    1
+                }
+                ID_WIZFINISH => {
+                    wiz_finish(frame);
                     1
                 }
                 _ => 0,
@@ -1268,6 +1611,9 @@ unsafe extern "win64" fn sheet_proc(frame: usize, msg: u32, wp: usize, lp: isize
         }
         PSM_PRESSBUTTON => {
             let id = match wp {
+                PSBTN_BACK => ID_WIZBACK,
+                PSBTN_NEXT => ID_WIZNEXT,
+                PSBTN_FINISH => ID_WIZFINISH,
                 PSBTN_OK => IDOK,
                 PSBTN_CANCEL => IDCANCEL,
                 PSBTN_APPLYNOW => ID_APPLY_NOW,
@@ -1338,6 +1684,86 @@ unsafe extern "win64" fn sheet_proc(frame: usize, msg: u32, wp: usize, lp: isize
         PSM_GETRESULT => {
             let r = with_sheet(frame, |s| if s.closed { s.result } else { -1 }).unwrap_or(-1);
             reply(frame, r)
+        }
+        PSM_SETWIZBUTTONS => {
+            wiz_buttons(frame, lp as u32);
+            reply(frame, 0)
+        }
+        PSM_SETFINISHTEXTW | PSM_SETFINISHTEXTA => {
+            // Learn : le texte va sur Terminer, qui est montré et actif ;
+            // Précédent et Suivant sont cachés.
+            let instance = with_sheet(frame, |s| s.instance).unwrap_or(0);
+            let text = text_or_id(instance, lp as usize, msg == PSM_SETFINISHTEXTW);
+            let item = |id: usize| user32::get_dlg_item(frame, id as i32);
+            let finish = item(ID_WIZFINISH);
+            if finish != 0 {
+                set_text(finish, &text);
+                user32::enable_window(finish, 1);
+                user32::show_window(finish, 5);
+                user32::show_window(item(ID_WIZBACK), 0);
+                user32::show_window(item(ID_WIZNEXT), 0);
+                user32::send_message_w(frame, DM_SETDEFID, ID_WIZFINISH, 0);
+            }
+            reply(frame, 0)
+        }
+        PSM_SETHEADERTITLEW
+        | PSM_SETHEADERTITLEA
+        | PSM_SETHEADERSUBTITLEW
+        | PSM_SETHEADERSUBTITLEA => {
+            let (cur, instance) =
+                with_sheet(frame, |s| (s.current, s.instance)).unwrap_or((None, 0));
+            let wide = matches!(msg, PSM_SETHEADERTITLEW | PSM_SETHEADERSUBTITLEW);
+            let id = if matches!(msg, PSM_SETHEADERTITLEW | PSM_SETHEADERTITLEA) {
+                ID_HEADER_TITLE
+            } else {
+                ID_HEADER_SUBTITLE
+            };
+            let st = user32::get_dlg_item(frame, id as i32);
+            if st != 0 && cur == Some(wp) {
+                set_text(st, &text_or_id(instance, lp as usize, wide));
+            }
+            reply(frame, 0)
+        }
+        PSM_SHOWWIZBUTTONS | PSM_ENABLEWIZBUTTONS => {
+            // wParam : boutons à montrer (activer), lParam : boutons
+            // concernés (Learn, « PSM_SHOWWIZBUTTONS »).
+            let (set, mask) = (wp as u32, lp as u32);
+            for (bit, id) in [
+                (PSWIZB_BACK, ID_WIZBACK),
+                (PSWIZB_NEXT, ID_WIZNEXT),
+                (PSWIZB_FINISH, ID_WIZFINISH),
+                (PSWIZB_CANCEL, IDCANCEL),
+            ] {
+                if mask & bit == 0 {
+                    continue;
+                }
+                let b = user32::get_dlg_item(frame, id as i32);
+                if b == 0 {
+                    continue;
+                }
+                let on = set & bit != 0;
+                if msg == PSM_SHOWWIZBUTTONS {
+                    user32::show_window(b, if on { 5 } else { 0 });
+                } else {
+                    user32::enable_window(b, on as i32);
+                }
+            }
+            reply(frame, 0)
+        }
+        PSM_SETBUTTONTEXTW => {
+            // wParam : PSWIZB_* du bouton, lParam : texte.
+            let id = match wp as u32 {
+                PSWIZB_BACK => ID_WIZBACK,
+                PSWIZB_NEXT => ID_WIZNEXT,
+                PSWIZB_FINISH => ID_WIZFINISH,
+                PSWIZB_CANCEL => IDCANCEL,
+                _ => return reply(frame, 0),
+            };
+            let b = user32::get_dlg_item(frame, id as i32);
+            if b != 0 && lp != 0 {
+                set_text(b, &crate::dlls::wstr(lp as *const u16));
+            }
+            reply(frame, 0)
         }
         PSM_RECALCPAGESIZES => {
             layout(frame);
@@ -1508,6 +1934,70 @@ mod tests {
         );
         unsafe { user32::send_message_w(sheet, WM_COMMAND, IDCANCEL, 0) };
         codes();
+        super::super::super::gui::destroy_window(sheet);
+    }
+
+    /// Assistant : Suivant / Précédent / Terminer, PSN_WIZ* et
+    /// PSM_SETWIZBUTTONS.
+    #[test]
+    fn assistant_suivant_precedent_terminer() {
+        let _g = super::super::tests::SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        codes();
+        let t = vec![
+            test_frame_template("Bienvenue"),
+            test_frame_template("Options"),
+        ];
+        let mut pages = Vec::new();
+        let h = sheet_header(PSH_WIZARD97 | PSH_MODELESS, &t, &mut pages);
+        let sheet = unsafe { property_sheet(h.as_ptr() as usize, true) };
+        assert!(sheet > 0, "un assistant s'ouvre (PropertySheet rendait -1)");
+        let sheet = sheet as usize;
+        let send = |m: u32, w: usize, l: isize| unsafe { user32::send_message_w(sheet, m, w, l) };
+        let item = |id: usize| user32::get_dlg_item(sheet, id as i32);
+        let visible = |id: usize| crate::dlls::gui::is_window_visible(item(id));
+        let enabled = |id: usize| unsafe { user32::is_window_enabled(item(id)) } != 0;
+        assert_eq!(send(PSM_GETTABCONTROL, 0, 0), 0, "pas d'onglets");
+        assert!(item(ID_WIZBACK) != 0 && item(ID_WIZNEXT) != 0 && item(ID_WIZFINISH) != 0);
+        assert!(
+            visible(ID_WIZNEXT) && !visible(ID_WIZFINISH),
+            "Terminer caché au départ"
+        );
+        let first = send(PSM_GETCURRENTPAGEHWND, 0, 0) as usize;
+        send(WM_COMMAND, ID_WIZNEXT, 0);
+        let second = send(PSM_GETCURRENTPAGEHWND, 0, 0) as usize;
+        assert!(second != 0 && second != first, "Suivant passe à la page 2");
+        send(PSM_SETWIZBUTTONS, 0, (PSWIZB_BACK | PSWIZB_FINISH) as isize);
+        assert!(!visible(ID_WIZNEXT) && visible(ID_WIZFINISH) && enabled(ID_WIZFINISH));
+        assert!(enabled(ID_WIZBACK));
+        send(PSM_SETWIZBUTTONS, 0, PSWIZB_DISABLEDFINISH as isize);
+        assert!(visible(ID_WIZFINISH) && !enabled(ID_WIZFINISH) && !enabled(ID_WIZBACK));
+        send(PSM_SETWIZBUTTONS, 0, (PSWIZB_BACK | PSWIZB_FINISH) as isize);
+        send(WM_COMMAND, ID_WIZBACK, 0);
+        assert_eq!(
+            send(PSM_GETCURRENTPAGEHWND, 0, 0) as usize,
+            first,
+            "Précédent revient"
+        );
+        send(WM_COMMAND, ID_WIZFINISH, 0);
+        assert_eq!(
+            send(PSM_GETCURRENTPAGEHWND, 0, 0),
+            0,
+            "Terminer ferme l'assistant"
+        );
+        assert_eq!(send(PSM_GETRESULT, 0, 0), 1);
+        assert_eq!(
+            codes(),
+            vec![
+                (1, PSN_SETACTIVE),
+                (1, PSN_WIZNEXT),
+                (2, PSN_SETACTIVE),
+                (2, PSN_WIZBACK),
+                (1, PSN_SETACTIVE),
+                (1, PSN_WIZFINISH),
+            ]
+        );
         super::super::super::gui::destroy_window(sheet);
     }
 
