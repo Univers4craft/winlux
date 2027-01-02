@@ -15,6 +15,8 @@ pub const ERROR_INSTALL_FAILURE: i32 = 1603;
 pub const ERROR_UNKNOWN_PRODUCT: i32 = 1605;
 pub const ERROR_INSTALL_PACKAGE_OPEN_FAILED: i32 = 1619;
 pub const ERROR_INSTALL_PACKAGE_INVALID: i32 = 1620;
+/// « Another version of this product is already installed » (#1114).
+pub const ERROR_PRODUCT_VERSION: i32 = 1638;
 
 #[derive(Default)]
 pub struct Options {
@@ -902,6 +904,15 @@ pub fn install(msi: &Path, opts: &Options, log: &mut Logger) -> i32 {
             return ERROR_INSTALL_PACKAGE_INVALID;
         }
     };
+    if !opts.admin {
+        if let Some(m) = newer_installed(&db) {
+            log.log(&format!(
+                "Une version plus récente est déjà installée ({} {}) : rien n'est remplacé.",
+                m.name, m.version
+            ));
+            return ERROR_PRODUCT_VERSION;
+        }
+    }
     match install_db(&db, msi, opts, log) {
         Ok(()) => 0,
         Err(e) => {
@@ -909,6 +920,34 @@ pub fn install(msi: &Path, opts: &Options, log: &mut Logger) -> i32 {
             ERROR_INSTALL_FAILURE
         }
     }
+}
+
+/// Version de produit `a.b.c` : Windows Installer ne compare que les trois
+/// premiers champs (Learn, « ProductVersion property »).
+fn product_version(s: &str) -> [u32; 3] {
+    let mut v = [0; 3];
+    for (slot, part) in v.iter_mut().zip(s.trim().split('.')) {
+        *slot = part.trim().parse().unwrap_or(0);
+    }
+    v
+}
+
+/// Produit installé de la même famille (même UpgradeCode, autre
+/// ProductCode) et de version plus récente que le paquet : le paquet ne le
+/// remplace pas (#1114). Un redistribuable Visual C++ 2015 lancé par
+/// l'installeur d'un jeu ne doit pas ramener msvcp140.dll de 14.52 à 14.0.
+fn newer_installed(db: &Database) -> Option<Manifest> {
+    let get = |p: &str| clean(&db.property(p).unwrap_or_default());
+    let (code, upgrade) = (get("ProductCode"), get("UpgradeCode"));
+    if upgrade.is_empty() {
+        return None;
+    }
+    let ours = product_version(&get("ProductVersion"));
+    Manifest::all().into_iter().find(|m| {
+        m.upgrade.eq_ignore_ascii_case(&upgrade)
+            && !m.product.eq_ignore_ascii_case(&code)
+            && product_version(&m.version) > ours
+    })
 }
 
 pub(super) fn install_db(
@@ -1653,6 +1692,16 @@ mod relais_tests {
 
 #[cfg(test)]
 mod tests_vue_32_bits {
+    /// #1114 : trois champs comparés, en nombres.
+    #[test]
+    fn version_de_produit_1114() {
+        let v = super::product_version;
+        assert!(v("14.52.37025") > v("14.0.23026"));
+        assert!(v("14.10.0") > v("14.9.99999"));
+        assert_eq!(v("14.0.23026.7"), v("14.0.23026"));
+        assert_eq!(v(""), [0, 0, 0]);
+    }
+
     /// #1115 : seule `HKLM\Software` passe dans la vue 32 bits.
     #[test]
     fn cles_d_un_composant_32_bits_1115() {
