@@ -884,7 +884,54 @@ fn wants_english(lang: u32) -> bool {
 const FORMAT_MESSAGE_ALLOCATE_BUFFER: u32 = 0x100;
 const FORMAT_MESSAGE_IGNORE_INSERTS: u32 = 0x200;
 const FORMAT_MESSAGE_FROM_STRING: u32 = 0x400;
+const FORMAT_MESSAGE_FROM_HMODULE: u32 = 0x800;
 const FORMAT_MESSAGE_FROM_SYSTEM: u32 = 0x1000;
+/// Type de ressource des tables de messages (RT_MESSAGETABLE).
+const RT_MESSAGETABLE: usize = 11;
+/// ERROR_MR_MID_NOT_FOUND : le numéro manque dans la table du module.
+const ERROR_MR_MID_NOT_FOUND: u32 = 317;
+
+/// Texte du message `code` dans une table de messages, telle que la décrit
+/// winnt.h : MESSAGE_RESOURCE_DATA (nombre de blocs, puis des blocs
+/// LowId, HighId, OffsetToEntries), chaque bloc menant à des
+/// MESSAGE_RESOURCE_ENTRY (Length, Flags, Text) mis bout à bout ; Flags vaut
+/// 1 pour un texte UTF-16, 0 pour un texte ANSI.
+fn message_from_table(data: &[u8], code: u32) -> Option<String> {
+    let rd16 = |o: usize| Some(u16::from_le_bytes(data.get(o..o + 2)?.try_into().ok()?));
+    let rd32 = |o: usize| Some(u32::from_le_bytes(data.get(o..o + 4)?.try_into().ok()?));
+    let blocks = rd32(0)? as usize;
+    for i in 0..blocks.min(data.len() / 12) {
+        let at = 4 + i * 12;
+        let (low, high) = (rd32(at)?, rd32(at + 4)?);
+        if code < low || code > high {
+            continue;
+        }
+        let mut off = rd32(at + 8)? as usize;
+        for _ in low..code {
+            let len = rd16(off)? as usize;
+            if len == 0 {
+                return None;
+            }
+            off += len;
+        }
+        let len = rd16(off)? as usize;
+        let text = data.get(off + 4..off + len.max(4))?;
+        let s = if rd16(off + 2)? & 1 != 0 {
+            let units: Vec<u16> = text
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect();
+            String::from_utf16_lossy(&units)
+        } else {
+            crate::dlls::decode_ansi(text)
+        };
+        // L'entrée est complétée par des zéros jusqu'à un multiple de 4.
+        return Some(s.trim_end_matches('\0').to_string());
+    }
+    None
+}
 
 /// `FormatMessage` : messages système (`FROM_SYSTEM`) ou chaîne de format
 /// applicative (`FROM_STRING`) dont les insertions `%1`…`%99` (avec un
@@ -899,23 +946,37 @@ unsafe fn format_message(
     lang: u32,
     args: usize,
     wide: bool,
-) -> Option<String> {
+) -> Result<String, u32> {
     if flags & FORMAT_MESSAGE_FROM_STRING != 0 {
         if source == 0 {
-            return None;
+            return Err(87);
         }
         let template = if wide {
             crate::dlls::wstr(source as *const u16)
         } else {
             crate::dlls::cstr(source as *const u8)
         };
-        return Some(expand_inserts(&template, flags, args, wide));
+        return Ok(expand_inserts(&template, flags, args, wide));
+    }
+    // Table de messages d'un module (#1798) : les assistants des
+    // redistribuables VC++ 2008 y lisent tous leurs textes, dans la DLL de
+    // ressources de la langue (install.res.1036.dll). Module nul : le
+    // programme lui-même. Absent de la table, le message est cherché parmi
+    // ceux du système si FROM_SYSTEM est aussi demandé.
+    if flags & FORMAT_MESSAGE_FROM_HMODULE != 0 {
+        let table = super::resource::resource_bytes(source, 1, RT_MESSAGETABLE);
+        if let Some(text) = table.and_then(|t| message_from_table(t, code)) {
+            return Ok(expand_inserts(&text, flags, args, wide));
+        }
+        if flags & FORMAT_MESSAGE_FROM_SYSTEM == 0 {
+            return Err(ERROR_MR_MID_NOT_FOUND);
+        }
     }
     if flags & FORMAT_MESSAGE_FROM_SYSTEM == 0 {
-        return None;
+        return Err(87);
     }
     if wants_english(lang) {
-        return Some(format!(
+        return Ok(format!(
             "{}\r\n",
             system_message_english(code)
                 .map(str::to_string)
@@ -926,7 +987,7 @@ unsafe fn format_message(
                 })
         ));
     }
-    Some(format!(
+    Ok(format!(
         "{}\r\n",
         system_message(code)
             .map(str::to_string)
@@ -1116,9 +1177,12 @@ pub unsafe extern "win64" fn format_message_a(
     size: u32,
     args: usize,
 ) -> u32 {
-    let Some(text) = format_message(flags, src, code, lang, args, false) else {
-        crate::process::set_last_error(87);
-        return 0;
+    let text = match format_message(flags, src, code, lang, args, false) {
+        Ok(text) => text,
+        Err(e) => {
+            crate::process::set_last_error(e);
+            return 0;
+        }
     };
     let mut bytes = crate::dlls::encode_ansi(&text);
     let n = bytes.len() as u32;
@@ -1148,9 +1212,12 @@ pub unsafe extern "win64" fn format_message_w(
     size: u32,
     args: usize,
 ) -> u32 {
-    let Some(text) = format_message(flags, src, code, lang, args, true) else {
-        crate::process::set_last_error(87);
-        return 0;
+    let text = match format_message(flags, src, code, lang, args, true) {
+        Ok(text) => text,
+        Err(e) => {
+            crate::process::set_last_error(e);
+            return 0;
+        }
     };
     let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
     let n = w.len() as u32 - 1;
@@ -2462,6 +2529,68 @@ mod tests {
             let text = crate::dlls::cstr(ansi.as_ptr());
             assert!(text.starts_with("Library (DLL) not found"), "{text}");
             assert!(ansi[..n as usize].is_ascii());
+        }
+    }
+
+    /// #1798 : table de messages d'un module (RT_MESSAGETABLE), en deux
+    /// blocs, un texte UTF-16 et un texte ANSI, complétés par des zéros.
+    #[test]
+    fn table_de_messages() {
+        fn entry(text: &str, unicode: bool) -> Vec<u8> {
+            let mut body: Vec<u8> = if unicode {
+                text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+            } else {
+                text.as_bytes().to_vec()
+            };
+            while (body.len() + 4) % 4 != 0 || body.last() != Some(&0) {
+                body.push(0);
+            }
+            let mut e = ((body.len() + 4) as u16).to_le_bytes().to_vec();
+            e.extend_from_slice(&(unicode as u16).to_le_bytes());
+            e.extend(body);
+            e
+        }
+        let mut entries = entry("Bienvenue %1\r\n", true);
+        entries.extend(entry("Suivant", true));
+        let third = entries.len();
+        entries.extend(entry("Annuler", false));
+        let head = 4 + 2 * 12;
+        let mut t = 2u32.to_le_bytes().to_vec();
+        for (low, high, off) in [(0x1270u32, 0x1271u32, 0usize), (0x12c8, 0x12c8, third)] {
+            t.extend_from_slice(&low.to_le_bytes());
+            t.extend_from_slice(&high.to_le_bytes());
+            t.extend_from_slice(&((head + off) as u32).to_le_bytes());
+        }
+        t.extend(entries);
+        assert_eq!(
+            super::message_from_table(&t, 0x1270).as_deref(),
+            Some("Bienvenue %1\r\n")
+        );
+        assert_eq!(
+            super::message_from_table(&t, 0x1271).as_deref(),
+            Some("Suivant")
+        );
+        assert_eq!(
+            super::message_from_table(&t, 0x12c8).as_deref(),
+            Some("Annuler")
+        );
+        assert_eq!(super::message_from_table(&t, 0x1272), None);
+        assert_eq!(super::message_from_table(&t[..10], 0x1270), None);
+        // Module sans table, sans FROM_SYSTEM : ERROR_MR_MID_NOT_FOUND.
+        let _teb = crate::process::test_teb();
+        unsafe {
+            let mut out = 0usize;
+            let n = format_message_w(
+                0x800 | FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_IGNORE_INSERTS,
+                0,
+                0x1270,
+                0,
+                (&mut out as *mut usize).cast(),
+                0,
+                0,
+            );
+            assert_eq!(n, 0);
+            assert_eq!(crate::process::last_error(), 317);
         }
     }
 
