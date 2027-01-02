@@ -894,6 +894,18 @@ impl FuncInfo4 {
         })
     }
 
+    /// État du cadre hors du `try` `t`, pendant son `catch` et après : le
+    /// parent de `t.low` dans l'arbre des états. FH4 ne numérote pas les
+    /// états à la suite comme FH3 : `t.low - 1` peut être un état d'une
+    /// autre branche, par exemple une région `noexcept` dont l'action appelle
+    /// std::terminate (LibreOffice hors ligne, Forgejo #1774).
+    fn state_before(&self, t: &Try4) -> i32 {
+        usize::try_from(t.low)
+            .ok()
+            .and_then(|i| self.unwind.get(i))
+            .map_or(t.low - 1, |e| e.next)
+    }
+
     fn state_at(&self, pc: u64) -> i32 {
         let off = (pc as usize).wrapping_sub(self.begin) as u32;
         let mut state = -1;
@@ -1087,7 +1099,7 @@ pub unsafe extern "win64" fn cxx_frame_handler4(
             cr.info[0] = call_catch as *const () as usize;
             cr.info[1] = orig_frame as usize;
             cr.info[2] = h.funclet;
-            cr.info[3] = (t.low - 1) as usize;
+            cr.info[3] = fi.state_before(t) as usize;
             cr.info[4] = rec as usize;
             cr.info[5] = ctx as usize;
             cr.info[6] = ct;
@@ -1659,5 +1671,73 @@ mod tests {
         assert_eq!(fi.state_at((base + 0x20 + 0x10) as u64), -1);
         assert_eq!(fi.state_at((base + 0x20 + 0x30) as u64), 1);
         assert_eq!(fi.state_at((base + 0x20 + 0x40) as u64), 0);
+        assert_eq!(fi.state_before(t), 0);
+    }
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static DEROULES_1774: AtomicUsize = AtomicUsize::new(0);
+    static TERMINATE_1774: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "win64" fn etat_1774(_: u64, _: u64) {
+        DEROULES_1774.fetch_add(1, Ordering::SeqCst);
+    }
+
+    unsafe extern "win64" fn noexcept_1774(_: u64, _: u64) {
+        TERMINATE_1774.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn fh4_etat_hors_du_try_suit_l_arbre_des_etats_1774() {
+        // Forme relevée dans mergedlo.dll (LibreOffice 26.8.4) : l'état 2
+        // est une région `noexcept` (son action appelle std::terminate), le
+        // try couvre 3-4 et son parent est l'état 1. Le cadre dont le catch
+        // est engagé doit se dérouler depuis 1, jamais depuis 2 (= low - 1).
+        let e = |next: i32, f: unsafe extern "win64" fn(u64, u64)| Unwind4 {
+            next,
+            kind: 3,
+            action: f as *const () as usize,
+            offset: 0,
+        };
+        let fi = FuncInfo4 {
+            begin: 0,
+            disp_frame: None,
+            unwind: vec![
+                e(-1, etat_1774),
+                e(0, etat_1774),
+                e(1, noexcept_1774),
+                e(1, etat_1774),
+                e(3, etat_1774),
+            ],
+            tries: vec![Try4 {
+                low: 3,
+                high: 4,
+                handlers: Vec::new(),
+            }],
+            ips: Vec::new(),
+        };
+        let t = &fi.tries[0];
+        let leave = fi.state_before(t);
+        assert_eq!(leave, 1);
+        // Consolidation vers le catch : le try (4 puis 3) est déroulé.
+        unsafe { local_unwind4(&fi, 0, 4, leave) };
+        assert_eq!(DEROULES_1774.swap(0, Ordering::SeqCst), 2);
+        // Puis le `throw;` du catch sort du cadre : depuis l'état engagé,
+        // 1 puis 0, sans passer par la région noexcept.
+        unsafe { local_unwind4(&fi, 0, leave, -1) };
+        assert_eq!(DEROULES_1774.swap(0, Ordering::SeqCst), 2);
+        assert_eq!(TERMINATE_1774.load(Ordering::SeqCst), 0);
+        // L'ancien calcul (low - 1 = 2) passait par elle.
+        unsafe { local_unwind4(&fi, 0, t.low - 1, -1) };
+        assert_eq!(TERMINATE_1774.load(Ordering::SeqCst), 1);
+        // Sans table d'états, l'ancien calcul reste.
+        let vide = FuncInfo4 {
+            begin: 0,
+            disp_frame: None,
+            unwind: Vec::new(),
+            tries: Vec::new(),
+            ips: Vec::new(),
+        };
+        assert_eq!(vide.state_before(t), 2);
     }
 }
