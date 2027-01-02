@@ -44,6 +44,7 @@ pub unsafe extern "win64" fn malloc(n: usize) -> *mut c_void {
     libc::malloc(n)
 }
 pub unsafe extern "win64" fn free(p: *mut c_void) {
+    crate::crash::note_free(p as usize, "free");
     libc::free(p)
 }
 pub unsafe extern "win64" fn strlen(p: *const u8) -> usize {
