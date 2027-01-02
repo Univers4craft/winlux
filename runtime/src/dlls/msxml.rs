@@ -640,6 +640,25 @@ unsafe extern "win64" fn query_interface(
             What::Attrs(_) => iid == IID_IXMLDOMNAMEDNODEMAP,
             What::Error(_) => iid == IID_IXMLDOMPARSEERROR,
         };
+    // IID demandée, nœud visé et réponse : quelle interface le Setup 32 bits
+    // de Visual C++ 2010 attend de l'opérande « Operation » (#1112).
+    if crate::log::enabled(crate::log::Level::Trace) {
+        let node = match &o.what {
+            What::Node(id) => lock(&o.doc).node_name(*id),
+            _ => String::from("(liste)"),
+        };
+        crate::trace!(
+            "msxml : QueryInterface {{{:08x}-{:04x}-{:04x}-{}}} sur <{node}> : {} (#1112)",
+            iid.data1,
+            iid.data2,
+            iid.data3,
+            iid.data4
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
+            if ok { "S_OK" } else { "E_NOINTERFACE" }
+        );
+    }
     if !ok {
         return E_NOINTERFACE;
     }
