@@ -2040,6 +2040,13 @@ fn version_x86_sans_pont_de_trace_par_defaut() {
     assert!(override_stub("kernel32.dll", "IsWow64Process2").is_some());
 }
 
+/// Passerelle x86 de `kernel32!func` pour une table d'exports lue par le
+/// programme lui-même (image unicows, #1111) : celle que GetProcAddress
+/// rendrait, sous 4 Go.
+pub fn kernel32_gateway(func: &str) -> Option<u32> {
+    kernel32_stub(func).map(|a| a as u32)
+}
+
 /// Passerelle x86 de `kernel32!func`, comme à l'import (#2367).
 pub(super) fn kernel32_stub(func: &str) -> Option<usize> {
     override_stub("kernel32.dll", func).or_else(|| {

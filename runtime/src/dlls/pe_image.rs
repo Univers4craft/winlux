@@ -266,7 +266,26 @@ fn layout(exports: &super::Exports) -> (Vec<(&'static str, usize)>, Vec<u16>, Sl
 /// Construit l'image de `dll` (nom sans « .dll ») et renvoie son adresse.
 /// `slot` : rang de la DLL parmi les DLL intégrées (case d'adresse fixe).
 pub fn build(dll: &str, exports: &super::Exports, slot: usize) -> usize {
-    build_for(dll, exports, slot, crate::wow32::active())
+    build_for(dll, exports, slot, crate::wow32::active(), None)
+}
+
+/// Passerelle x86 d'un export, d'après son nom (ou `#n`) et son adresse
+/// 64 bits : `None` laisse le relais 64 bits.
+pub type X86Target<'a> = &'a dyn Fn(&str, usize) -> Option<u32>;
+
+/// Image PE32 dont chaque relais de la table d'exports est du code x86 :
+/// `jmp dword ptr [case]`, la case portant la passerelle rendue par
+/// `target`. Pour un programme 32 bits qui lit lui-même les exports d'un
+/// module au lieu d'appeler GetProcAddress (le chargeur de la couche
+/// Unicode lié dans l'install.exe de Visual C++ 2008, #1111) : un relais
+/// 64 bits exécuté en x86 faute aussitôt.
+pub fn build_x86_jumps(
+    dll: &str,
+    exports: &super::Exports,
+    slot: usize,
+    target: X86Target,
+) -> usize {
+    build_for(dll, exports, slot, true, Some(target))
 }
 
 /// En-têtes PE de l'image : PE32+ pour un programme 64 bits, PE32 (x86)
@@ -277,7 +296,13 @@ pub fn build(dll: &str, exports: &super::Exports, slot: usize) -> usize {
 /// et finissait sur un NOTREACHED au démarrage de son service réseau.
 /// Les relais de la table d'exports restent du code 64 bits : un programme
 /// x86 obtient ses passerelles par GetProcAddress.
-fn build_for(dll: &str, exports: &super::Exports, slot: usize, x86: bool) -> usize {
+fn build_for(
+    dll: &str,
+    exports: &super::Exports,
+    slot: usize,
+    x86: bool,
+    target: Option<X86Target>,
+) -> usize {
     let (names, name_slots, slots) = layout(exports);
     let n = names.len();
     // Base des ordinaux 1 : la case k de AddressOfFunctions est l'ordinal k + 1.
@@ -406,6 +431,16 @@ fn build_for(dll: &str, exports: &super::Exports, slot: usize, x86: bool) -> usi
             }
             services[i] = addr;
             img[stub..stub + STUB].copy_from_slice(&service_stub(i as u32));
+            continue;
+        }
+        let name = rank.map_or_else(|| format!("#{ord}"), |i| names[i].0.to_string());
+        if let Some(t) = target.and_then(|f| f(&name, addr)) {
+            // jmp dword ptr [base+stub+8] ; ud2 ; .long passerelle x86
+            let case = (base as usize + stub + 8) as u32;
+            img[stub..stub + 2].copy_from_slice(&[0xFF, 0x25]);
+            img[stub + 2..stub + 6].copy_from_slice(&case.to_le_bytes());
+            img[stub + 6..stub + 8].copy_from_slice(&[0x0F, 0x0B]);
+            put32(img, stub + 8, t);
             continue;
         }
         // jmp qword ptr [rip+2] ; ud2 ; .quad addr
@@ -731,7 +766,7 @@ mod tests {
     fn image_x86_en_tetes_pe32() {
         let mut e: super::super::Exports = std::collections::HashMap::new();
         e.insert("WinluxAdd", add as *const () as usize);
-        let base = super::build_for("winluxx86", &e, usize::MAX, true);
+        let base = super::build_for("winluxx86", &e, usize::MAX, true, None);
         let rd32 = |a: usize| unsafe { (a as *const u32).read_unaligned() } as usize;
         let rd16 = |a: usize| unsafe { (a as *const u16).read_unaligned() } as usize;
         assert_eq!(rd16(base), 0x5A4D);
@@ -751,6 +786,45 @@ mod tests {
             &unsafe { std::slice::from_raw_parts((pe + 24 + 0xE0) as *const u8, 5) },
             b".text"
         );
+    }
+
+    /// Relais x86 d'une image dont le programme lit lui-même les exports
+    /// (unicows, #1111) : `jmp dword ptr [case]`, la case juste après
+    /// portant la passerelle donnée.
+    #[test]
+    fn relais_x86_sautent_a_la_passerelle_1111() {
+        let mut e: super::super::Exports = std::collections::HashMap::new();
+        e.insert("WinluxAdd", add as *const () as usize);
+        let t = |name: &str, _a: usize| (name == "WinluxAdd").then_some(0x1234_5678u32);
+        let base = super::build_x86_jumps("winluxjmp", &e, usize::MAX, &t);
+        let rd32 = |a: usize| unsafe { (a as *const u32).read_unaligned() } as usize;
+        let pe = base + rd32(base + 0x3c);
+        let dir = base + rd32(pe + 24 + 96);
+        let stub = base + rd32(base + rd32(dir + 28));
+        let code = unsafe { std::slice::from_raw_parts(stub as *const u8, 12) };
+        assert_eq!(&code[..2], &[0xFF, 0x25]);
+        assert_eq!(rd32(stub + 2), (stub + 8) as u32 as usize);
+        assert_eq!(&code[6..8], &[0x0F, 0x0B]);
+        assert_eq!(rd32(stub + 8), 0x1234_5678);
+    }
+
+    /// unicows.dll (#1111) : un HMODULE à part, reconnu comme kernel32 par
+    /// GetProcAddress, et une table d'exports qui porte les fonctions
+    /// qu'une CRT demande au démarrage.
+    #[test]
+    fn unicows_servie_par_kernel32_1111() {
+        let h = super::super::module_handle("UNICOWS.DLL").expect("HMODULE");
+        assert_eq!(h, super::super::unicows_handle());
+        assert_ne!(Some(h), super::super::module_handle("kernel32"));
+        assert_eq!(super::super::builtin_by_handle(h), Some("kernel32"));
+        let names = unsafe { names_of(h) };
+        for want in [
+            "GetEnvironmentStringsW",
+            "GetModuleFileNameW",
+            "GetCommandLineW",
+        ] {
+            assert!(names.iter().any(|n| n == want), "{want}");
+        }
     }
 
     #[test]

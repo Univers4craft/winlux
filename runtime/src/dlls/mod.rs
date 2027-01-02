@@ -2593,6 +2593,42 @@ pub fn kernelbase_handle() -> usize {
     *H.get_or_init(|| pe_image::build("kernelbase", &kernelbase_exports(), KERNELBASE_SLOT))
 }
 
+fn is_unicows_name(dll: &str) -> bool {
+    let l = dll.to_ascii_lowercase();
+    let l = l.rsplit(['\\', '/']).next().unwrap_or(&l).to_string();
+    l.strip_suffix(".dll").unwrap_or(&l) == "unicows"
+}
+
+static UNICOWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+/// Microsoft Layer for Unicode (unicows.dll) : couche des anciens systèmes
+/// 9x ; sur un système NT, elle appelle directement les fonctions Unicode
+/// du système. Le chargeur lié dans l'install.exe de Visual C++ 2008 SP1 la
+/// charge dès la lecture de l'environnement, puis lit lui-même ses exports
+/// au lieu d'appeler GetProcAddress ; absente, il s'arrêtait sur R6009
+/// (#1111). Servie par les fonctions de kernel32, dans une image à part
+/// dont les relais sont, pour un programme x86, du code x86 qui saute à la
+/// passerelle de chaque fonction.
+pub fn unicows_handle() -> usize {
+    *UNICOWS.get_or_init(|| {
+        let mut e = Exports::new();
+        for name in kernel32_surface() {
+            if let Some(a) = kernel32_proc(name, false) {
+                e.insert(name, a);
+            }
+        }
+        if crate::wow32::active() {
+            let t = |name: &str, _addr: usize| crate::wow32::kernel32_gateway(name);
+            pe_image::build_x86_jumps("unicows", &e, UNICOWS_SLOT, &t)
+        } else {
+            pe_image::build("unicows", &e, UNICOWS_SLOT)
+        }
+    })
+}
+
+/// Case d'adresse fixe de l'image unicows : l'avant-dernière.
+const UNICOWS_SLOT: usize = 0xFFE;
+
 /// Case d'adresse fixe de l'image KernelBase : la dernière, jamais prise par
 /// une DLL intégrée (bien moins de `SLOTS`).
 const KERNELBASE_SLOT: usize = 0xFFF;
@@ -2632,6 +2668,9 @@ pub fn module_handle(dll: &str) -> Option<usize> {
     if is_kernelbase_name(dll) {
         return Some(kernelbase_handle());
     }
+    if is_unicows_name(dll) {
+        return Some(unicows_handle());
+    }
     let n = normalize(dll);
     if prefers_real_file(&n) {
         if let Some(m) = crate::loader::find_module_by_name(dll) {
@@ -2661,7 +2700,7 @@ pub fn builtin_exports() -> Vec<(&'static str, Vec<&'static str>)> {
 
 /// Si `h` est le HMODULE d'une DLL intégrée, renvoie son nom normalisé.
 pub fn builtin_by_handle(h: usize) -> Option<&'static str> {
-    if h == kernelbase_handle() {
+    if h == kernelbase_handle() || UNICOWS.get() == Some(&h) {
         return Some("kernel32");
     }
     builtin_index_by_handle(h).map(|i| builtins()[i].name)
