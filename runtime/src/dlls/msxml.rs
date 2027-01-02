@@ -163,8 +163,15 @@ struct Tables {
 }
 static TABLES: OnceLock<Tables> = OnceLock::new();
 
+/// Avec `WINLUX_APITRACE` (filtre « msxml » par exemple), chaque méthode
+/// COM de nos objets DOM est notée au journal d'API sous
+/// `msxml!<fonction>`, et sa valeur rendue avec `WINLUX_APITRACE_RET` :
+/// un programme qui passe par la vtable n'apparaît sinon que par
+/// CoCreateInstance (#1112). Sans ces variables, la table est inchangée.
 macro_rules! table {
-    ($($f:expr),* $(,)?) => { vec![$($f as *const () as usize),*] };
+    ($($f:expr),* $(,)?) => {
+        vec![$(crate::thunks::api_trace("msxml", stringify!($f), $f as *const () as usize)),*]
+    };
 }
 
 fn tables() -> &'static Tables {
@@ -657,6 +664,7 @@ unsafe extern "win64" fn type_info(_this: *mut Obj, _i: u32, _lcid: u32, out: *m
     if !out.is_null() {
         *out = 0;
     }
+    crate::trace!("msxml : type_info non servi (E_NOTIMPL, #1112)");
     E_NOTIMPL
 }
 unsafe extern "win64" fn ids_of_names(
@@ -992,6 +1000,7 @@ unsafe extern "win64" fn n_transform_node(
         *out = std::ptr::null_mut();
     }
     crate::log_warn!("com", "MSXML : transformNode (XSLT) non pris en charge");
+    crate::trace!("msxml : n_transform_node non servi (E_NOTIMPL, #1112)");
     E_NOTIMPL
 }
 unsafe extern "win64" fn n_transform_node_to_object(
@@ -1003,6 +1012,7 @@ unsafe extern "win64" fn n_transform_node_to_object(
         "com",
         "MSXML : transformNodeToObject (XSLT) non pris en charge"
     );
+    crate::trace!("msxml : n_transform_node_to_object non servi (E_NOTIMPL, #1112)");
     E_NOTIMPL
 }
 unsafe fn select(this: *mut Obj, expr: *const u16) -> Result<Vec<usize>, i32> {
@@ -1170,6 +1180,7 @@ unsafe extern "win64" fn d_create_entity_reference(
     if !out.is_null() {
         *out = std::ptr::null_mut();
     }
+    crate::trace!("msxml : d_create_entity_reference non servi (E_NOTIMPL, #1112)");
     E_NOTIMPL
 }
 unsafe extern "win64" fn d_get_elements_by_tag_name(
@@ -1788,6 +1799,7 @@ unsafe extern "win64" fn l_new_enum(_this: *mut Obj, out: *mut usize) -> i32 {
     if !out.is_null() {
         *out = 0;
     }
+    crate::trace!("msxml : l_new_enum non servi (E_NOTIMPL, #1112)");
     E_NOTIMPL
 }
 fn map_element(o: &Obj) -> usize {
