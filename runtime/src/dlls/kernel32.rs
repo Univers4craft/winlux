@@ -8572,6 +8572,10 @@ unsafe fn create_process_common(
     cmd.env_remove(crate::process::SUSPENDED_ENV);
     cmd.env_remove(crate::loader::SAME_BASE_ENV);
     forget_parent_identity(&mut cmd);
+    if !is_pe {
+        // Programme Linux : il retrouve le thème Qt de la session (#1773).
+        crate::session_env::restore_for_linux(&mut cmd);
+    }
     if let Some(b) = same_base.as_ref() {
         cmd.env(crate::loader::SAME_BASE_ENV, b);
     }

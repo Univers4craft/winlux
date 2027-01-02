@@ -49,6 +49,7 @@ mod regsvr32;
 mod robustesse;
 mod sandbox_fallback;
 mod search;
+mod session_env;
 mod setup;
 mod tasks;
 mod thunks;
@@ -90,6 +91,9 @@ mod version_tests {
 }
 
 fn main() {
+    // Avant tout fil : les variables Qt de la session Linux ne passent pas
+    // au programme Windows (#1773).
+    session_env::hide_session_vars();
     // Journal du compte (#633), fixé tant qu'il n'y a qu'un fil.
     journal::init();
     // Où vont nos lignes de diagnostic, si un parent Winlux l'a dit (#2515).

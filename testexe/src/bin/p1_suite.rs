@@ -1106,6 +1106,24 @@ pub extern "C" fn mainCRTStartup() -> ! {
         );
         let n = GetEnvironmentVariableA(c"WINLUX_TEST".as_ptr(), b, 256);
         check!(n == 5 && cstr_eq(b, b"salut"), "GetEnvironmentVariableA");
+        // #1773 : le thème Qt de la session Linux (posé par test-runtime.sh)
+        // ne passe ni par kernel32, ni par la CRT, ni par le bloc complet.
+        let block = GetEnvironmentStringsA();
+        let mut in_block = false;
+        let mut at = block;
+        while !at.is_null() && *at != 0 {
+            if strncmp(at, c"QT_QPA_PLATFORMTHEME=".as_ptr(), 21) == 0 {
+                in_block = true;
+            }
+            at = at.add(strlen(at) + 1);
+        }
+        FreeEnvironmentStringsA(block);
+        check!(
+            GetEnvironmentVariableA(c"QT_QPA_PLATFORMTHEME".as_ptr(), b, 256) == 0
+                && getenv(c"QT_QPA_PLATFORMTHEME".as_ptr()).is_null()
+                && !in_block,
+            "variables Qt de la session Linux invisibles"
+        );
         let env_name_w = [
             b'W' as u16,
             b'I' as u16,
