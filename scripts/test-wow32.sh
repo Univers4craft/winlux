@@ -183,7 +183,10 @@ if test -f "$out/peb32.exe"; then
     for want in 'blocs identiques' 'à +0x290' '+0x8 = 0x4001'; do
         grep -qF "$want" "$work/peb32.txt" || { cat "$work/peb32.txt"; echo "peb32 : « $want » absent" >&2; exit 1; }
     done
-    echo "peb32 : ProcessParameters x86 : environnement (+0x48), sa taille (+0x290) et Flags 0x4001"
+    # Même mesure dans un processus x86 lancé par un autre, comme
+    # l'install.exe de VC 2008 par son extracteur : hérité puis bloc explicite.
+    test "$(grep -cF '(enfant) : blocs identiques' "$work/peb32.txt")" = 2 || { cat "$work/peb32.txt"; echo "peb32 : mesure de l'enfant incomplète" >&2; exit 1; }
+    echo "peb32 : ProcessParameters x86 : environnement (+0x48), sa taille (+0x290) et Flags 0x4001, aussi dans un enfant"
 fi
 if test -f "$out/net32.exe"; then
     check net32 'Réseau 32 bits : tout est correct'
