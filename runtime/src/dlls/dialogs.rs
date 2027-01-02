@@ -45,6 +45,7 @@ const WS_VISIBLE: u32 = 0x1000_0000;
 const WS_DISABLED: u32 = 0x0800_0000;
 const WS_GROUP: u32 = 0x0002_0000;
 const WS_TABSTOP: u32 = 0x0001_0000;
+const WS_EX_CONTROLPARENT: u32 = 0x0001_0000;
 const DS_SETFONT: u32 = 0x40;
 const DS_CENTER: u32 = 0x800;
 const DS_CONTROL: u32 = 0x400;
@@ -438,7 +439,13 @@ unsafe fn create_from_template(
     let style = t.style & !WS_VISIBLE;
     let hwnd = controls::with_charset(wide, || {
         user32::create_window_ex_w(
-            t.ex_style,
+            // DS_CONTROL : boîte enfant dont les contrôles sont parcourus
+            // par Tab depuis la boîte parente (Learn, « Dialog Box Styles »).
+            if t.style & DS_CONTROL != 0 {
+                t.ex_style | WS_EX_CONTROLPARENT
+            } else {
+                t.ex_style
+            },
             class_w.as_ptr(),
             title_w.as_ptr(),
             style,
@@ -720,8 +727,36 @@ fn usable(hwnd: usize) -> bool {
 }
 
 /// Contrôles d'une boîte, dans l'ordre de création (ordre de tabulation).
+/// Un enfant WS_EX_CONTROLPARENT (page d'une feuille de propriétés, boîte
+/// imbriquée avec DS_CONTROL) est remplacé par ses propres contrôles, pris
+/// récursivement : Learn, GetNextDlgTabItem / GetNextDlgGroupItem.
 fn items(dlg: usize) -> Vec<usize> {
-    gui::child_windows(dlg)
+    fn walk(parent: usize, depth: u32, out: &mut Vec<usize>) {
+        for h in gui::child_windows(parent) {
+            let container = gui::window_ex_style(h).unwrap_or(0) & WS_EX_CONTROLPARENT != 0;
+            if container && depth < 16 {
+                walk(h, depth + 1, out);
+            } else {
+                out.push(h);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dlg, 0, &mut out);
+    out
+}
+
+/// Position de `from` dans `list`, ou de celui de ses parents qui y figure.
+fn position_in(list: &[usize], mut from: usize) -> Option<usize> {
+    let mut guard = 0;
+    while from != 0 && guard < 64 {
+        if let Some(i) = list.iter().position(|&h| h == from) {
+            return Some(i);
+        }
+        from = gui::window_parent(from).unwrap_or(0);
+        guard += 1;
+    }
+    None
 }
 
 /// Contrôle suivant (ou précédent) portant WS_TABSTOP ; `from` = 0 donne le
@@ -732,7 +767,7 @@ pub fn next_tab_item(dlg: usize, from: usize, previous: bool) -> usize {
     if n == 0 {
         return 0;
     }
-    let start = list.iter().position(|&h| h == from);
+    let start = position_in(&list, from);
     for k in 1..=n {
         let i = match (start, previous) {
             (None, false) => (k - 1) % n,
@@ -751,7 +786,7 @@ pub fn next_tab_item(dlg: usize, from: usize, previous: bool) -> usize {
 /// Contrôle suivant (ou précédent) du même groupe (entre deux WS_GROUP).
 pub fn next_group_item(dlg: usize, from: usize, previous: bool) -> usize {
     let list = items(dlg);
-    let Some(me) = list.iter().position(|&h| h == from) else {
+    let Some(me) = position_in(&list, from) else {
         return 0;
     };
     let group = |h: usize| gui::window_style(h).unwrap_or(0) & WS_GROUP != 0;
@@ -876,7 +911,7 @@ pub unsafe fn is_dialog_message(dlg: usize, m: &Msg) -> bool {
         WM_KEYDOWN if code & DLGC_WANTMESSAGE == 0 => match m.wparam {
             0x09 if code & DLGC_WANTTAB == 0 => {
                 let shift = gui::get_key_state(0x10) < 0;
-                let next = next_tab_item(dlg, current, shift);
+                let next = next_tab_item(dlg, if current != 0 { focus } else { 0 }, shift);
                 if next != 0 {
                     set_dlg_focus(dlg, next);
                 }
