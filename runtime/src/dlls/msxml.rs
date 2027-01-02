@@ -702,6 +702,7 @@ unsafe extern "win64" fn invoke(
 unsafe extern "win64" fn n_get_node_name(this: *mut Obj, out: *mut *mut u16) -> i32 {
     let o = obj(this);
     let name = lock(&o.doc).node_name(this_node(o));
+    crate::trace!("msxml : nodeName {name:?} (#1112)");
     put_bstr(out, &name)
 }
 unsafe extern "win64" fn n_get_node_value(this: *mut Obj, out: *mut u8) -> i32 {
@@ -1562,9 +1563,16 @@ unsafe extern "win64" fn d_import_node(
 unsafe extern "win64" fn e_get_attribute(this: *mut Obj, name: *const u16, out: *mut u8) -> i32 {
     let o = obj(this);
     let d = lock(&o.doc);
+    let n = read_bstr(name);
     let v = d
-        .attribute(this_node(o), &read_bstr(name))
+        .attribute(this_node(o), &n)
         .map(|a| d.node(a).value.clone());
+    // Nom demandé et réponse, pour voir quel opérande d'une condition de
+    // ParameterInfo.xml le Setup de Visual C++ 2010 refuse (#1112).
+    crate::trace!(
+        "msxml : getAttribute({n:?}) sur <{}> = {v:?} (#1112)",
+        d.node_name(this_node(o))
+    );
     put_variant_str(out, v.as_deref())
 }
 unsafe extern "win64" fn e_set_attribute(
