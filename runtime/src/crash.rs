@@ -1300,9 +1300,6 @@ fn parse_hex(b: &[u8]) -> usize {
     v
 }
 
-static mut MAPS_BUF: [u8; 8192] = [0; 8192];
-static mut MAPS_LINE: [u8; 512] = [0; 512];
-
 /// Ligne de /proc/self/maps qui contient `p` (sans allocation) : écrite
 /// sur stderr ; rend (début, fin, lisible).
 unsafe fn maps_line(p: usize) -> Option<(usize, usize, bool)> {
@@ -1310,8 +1307,9 @@ unsafe fn maps_line(p: usize) -> Option<(usize, usize, bool)> {
     if fd < 0 {
         return None;
     }
-    let buf = &mut *(&raw mut MAPS_BUF);
-    let line = &mut *(&raw mut MAPS_LINE);
+    // Sur la pile de signal (64 Kio) : pas de statique mutable.
+    let mut buf = [0u8; 4096];
+    let mut line = [0u8; 512];
     let mut len = 0usize;
     let mut found = None;
     'lire: loop {
