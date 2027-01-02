@@ -11,11 +11,18 @@
  * dans les deux cas (c'est une mesure, pas un contrôle), 1 si le bloc de
  * GetEnvironmentStringsW lui-même manque. Lancé sous Windows 11 le
  * 02/01/2027, il a trouvé l'environnement à +0x48 ; scripts/test-wow32.sh
- * exige le même résultat sous Winlux. */
+ * exige le même résultat sous Winlux. Il se relance ensuite deux fois
+ * (« enfant ») pour refaire la mesure dans un processus x86 lancé par un
+ * autre. */
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
+
+/* « PEB 32 bits » pour le premier processus, « PEB 32 bits (enfant) » pour
+ * la copie qu'il lance : install.exe de Visual C++ 2008 est lui aussi lancé
+ * par un autre programme x86, son extracteur (#1111). */
+static const char *who = "PEB 32 bits";
 
 static int readable(const void *p, size_t n)
 {
@@ -51,31 +58,57 @@ static void describe(const wchar_t *p, const wchar_t *env, const unsigned char *
 {
     unsigned sp, se;
     size_t np = block_chars(p, &sp), ne = block_chars(env, &se);
-    printf("PEB 32 bits : bloc de ProcessParameters : %u chaînes, %u caractères ; GetEnvironmentStringsW : %u chaînes, %u caractères\n",
+    printf("%s : bloc de ProcessParameters : %u chaînes, %u caractères ; GetEnvironmentStringsW : %u chaînes, %u caractères\n", who,
            sp, (unsigned)np, se, (unsigned)ne);
     if (np && np == ne && !memcmp(p, env, np * sizeof(wchar_t)))
-        printf("PEB 32 bits : blocs identiques\n");
+        printf("%s : blocs identiques\n", who);
     else {
         size_t i = 0;
         while (i < np && i < ne && p[i] == env[i])
             ++i;
-        printf("PEB 32 bits : blocs différents à partir du caractère %u\n", (unsigned)i);
+        printf("%s : blocs différents à partir du caractère %u\n", who, (unsigned)i);
     }
-    printf("PEB 32 bits : ProcessParameters+0x0 = 0x%lx, +0x4 = 0x%lx, +0x8 = 0x%lx\n",
+    printf("%s : ProcessParameters+0x0 = 0x%lx, +0x4 = 0x%lx, +0x8 = 0x%lx\n", who,
            *(const unsigned long *)params, *(const unsigned long *)(params + 4),
            *(const unsigned long *)(params + 8));
     for (unsigned off = 0; off + 4 <= 0x400; off += 4) {
         unsigned long v = *(const unsigned long *)(params + off);
         if (np && (v == np * sizeof(wchar_t) || v == np))
-            printf("PEB 32 bits : taille du bloc (%lu) à +0x%x\n", v, off);
+            printf("%s : taille du bloc (%lu) à +0x%x\n", who, v, off);
     }
 }
 
-int main(void)
+/* Relance ce programme avec « enfant », par CreateProcessW, avec
+ * l'environnement hérité (env nul) puis avec un bloc explicite. */
+static void spawn_child(const wchar_t *env)
 {
+    wchar_t self[MAX_PATH], line[MAX_PATH + 16];
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    DWORD code = 0xffffffff;
+    GetModuleFileNameW(NULL, self, MAX_PATH);
+    swprintf(line, MAX_PATH + 16, L"\"%ls\" enfant", self);
+    fflush(stdout);
+    if (!CreateProcessW(self, line, NULL, NULL, TRUE, env ? CREATE_UNICODE_ENVIRONMENT : 0,
+                        (LPVOID)env, NULL, &si, &pi)) {
+        printf("%s : CreateProcessW a échoué (%lu)\n", who, GetLastError());
+        return;
+    }
+    WaitForSingleObject(pi.hProcess, 60000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    printf("%s : enfant (%s) terminé, code %lu\n", who, env ? "bloc explicite" : "hérité", code);
+}
+
+int main(int argc, char **argv)
+{
+    int child = argc > 1 && !strcmp(argv[1], "enfant");
+    if (child)
+        who = "PEB 32 bits (enfant)";
     wchar_t *env = GetEnvironmentStringsW();
     if (!env || !wcschr(env, L'=')) {
-        printf("PEB 32 bits : GetEnvironmentStringsW sans bloc\n");
+        printf("%s : GetEnvironmentStringsW sans bloc\n", who);
         return 1;
     }
     /* Premier élément du bloc, « NOM=valeur ». */
@@ -83,7 +116,7 @@ int main(void)
     unsigned char *peb;
     __asm__ volatile("movl %%fs:0x30, %0" : "=r"(peb));
     unsigned char *params = *(unsigned char **)(peb + 0x10);
-    printf("PEB 32 bits : ProcessParameters %s\n", params ? "présent" : "nul");
+    printf("%s : ProcessParameters %s\n", who, params ? "présent" : "nul");
     int found = 0;
     if (params && readable(params, 0x400)) {
         for (unsigned off = 0; off + 4 <= 0x400; off += 4) {
@@ -91,15 +124,19 @@ int main(void)
             if ((ULONG_PTR)p < 0x10000 || !readable(p, (first + 1) * sizeof(wchar_t)))
                 continue;
             if (!memcmp(p, env, (first + 1) * sizeof(wchar_t))) {
-                printf("PEB 32 bits : environnement à +0x%x\n", off);
+                printf("%s : environnement à +0x%x\n", who, off);
                 found = 1;
                 describe(p, env, params);
             }
         }
     }
     if (!found)
-        printf("PEB 32 bits : environnement absent de ProcessParameters\n");
+        printf("%s : environnement absent de ProcessParameters\n", who);
+    if (!child) {
+        spawn_child(NULL);
+        spawn_child(env);
+    }
     FreeEnvironmentStringsW(env);
-    printf("PEB 32 bits : mesure faite\n");
+    printf("%s : mesure faite\n", who);
     return 0;
 }

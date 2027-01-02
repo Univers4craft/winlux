@@ -21,6 +21,7 @@ os.environ["WINLUX_OSK_ROOT"] = tempfile.mkdtemp(prefix="winlux-disk-root-")
 spec = importlib.util.spec_from_file_location("installer", os.path.join(HERE, "winlux-installer.py"))
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
+real_detect_disks = installer.detect_disks
 installer.detect_disks = lambda: []
 
 fails = 0
@@ -33,6 +34,17 @@ def ok(cond, msg):
 
 
 installer.TRANSLATIONS  # noqa: B018
+
+# 0. The compressed swap (zram) is never offered as a disk (#1787).
+lsblk_vm = ('{"blockdevices":[{"name":"zram0","size":2576351232,"model":null,"tran":null,"type":"disk",'
+            '"ro":false,"serial":null,"rota":false},{"name":"vda","size":17179869184,"model":null,'
+            '"tran":"virtio","type":"disk","ro":false,"serial":null,"rota":true}]}')
+with mock.patch.object(installer, "live_medium_disk", return_value=None), \
+        mock.patch("subprocess.check_output", return_value=lsblk_vm):
+    found = real_detect_disks()
+ok([d["path"] for d in found] == ["/dev/vda"], f"zram0 écarté, seul /dev/vda proposé ({[d['path'] for d in found]})")
+import winlux_autoinstall  # noqa: E402
+ok(winlux_autoinstall.resolve_disk("auto", found) == found[0], "disk: auto choisit /dev/vda")
 os.environ.pop("LANG", None)
 
 # 1. Timeout: long enough for an old disk, then a French message with dmesg lines.
