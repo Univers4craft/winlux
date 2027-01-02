@@ -289,6 +289,7 @@ Au 02/11/2026 : #262 (v0.2.14 : version, notes, README, wiki), #263 (campagne de
 
 ## DÉJÀ FAIT
 
+- [x] Installer: the compressed swap device (zram) is no longer offered as a target disk, so `disk: auto` picks the only real disk (Fixes #1787, found on the 302 bench, 02/01/2027).
 - [x] Loader: a thread that starts or ends keeps each DLL mapped while it calls its TLS callbacks and DllMain (DLL_THREAD_ATTACH/DETACH), and reads the module list again just before each call. A FreeLibrary from another thread in between no longer leaves the new thread calling unmapped code; the last call unmaps it. Steam crashed now and then at startup (#1722).
 - [x] Menu bar from the keyboard: Alt+letter opens the menu whose title underlines that letter; Alt or F10 pressed and released alone selects the first title; Left and Right change title (also from an open menu), Down, Up and Enter open it, a letter opens its menu, Esc, Alt or F10 leave, and Esc in a menu opened from the keyboard goes back to its title. DefWindowProc sends WM_SYSCOMMAND SC_KEYMENU as on Windows (#1760).
 - [x] Window scroll bars: a top-level window with WS_VSCROLL / WS_HSCROLL gets its bars drawn beside the client area, which shrinks accordingly; arrows, track and thumb send WM_VSCROLL / WM_HSCROLL (SB_LINE*, SB_PAGE*, SB_THUMBTRACK/POSITION, SB_ENDSCROLL), SIF_TRACKPOS follows the thumb, GetSystemMetrics gives 17 for the four scroll bar sizes. PuTTY's history scrolls with the mouse (#1660, Refs #1651).
