@@ -131,6 +131,8 @@ dataobject.rs	EnumFormat	a-verifier
 dataobject.rs	FormatEtc	a-verifier	
 dataobject.rs	StgMedium	a-verifier	
 ddraw.rs	Face	x86	objet COM : le programme ne lit que sa table ; jeux32.c n° 1-36
+dialogs/propsheet.rs	PshNotify	x86	PSN_* vers une page x86 : PSHNOTIFY converti par wow32/comctl.rs notify_layout (16 octets en x86), test pshnotify_converti_pour_une_page_x86_1684
+dialogs/propsheet.rs	TcItemW	interne	envoyée au contrôle d'onglets du runtime (TCM_INSERTITEMW), jamais à un programme
 dinput8.rs	DevObj	a-verifier	
 dinput8.rs	DiObj	a-verifier	
 dpapi.rs	DataBlob	a-verifier	
