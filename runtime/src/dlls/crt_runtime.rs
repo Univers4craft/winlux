@@ -572,6 +572,7 @@ pub unsafe extern "win64" fn calloc(n: usize, size: usize) -> *mut c_void {
     libc::calloc(n, size)
 }
 pub unsafe extern "win64" fn realloc(p: *mut c_void, size: usize) -> *mut c_void {
+    crate::crash::note_free(p as usize, "realloc");
     libc::realloc(p, size)
 }
 pub unsafe extern "win64" fn msize(p: *mut c_void) -> usize {
