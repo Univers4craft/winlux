@@ -18,7 +18,7 @@ use std::sync::Mutex;
 
 /// Journal détaillé de la répartition (`WINLUX_SEH_TRACE=1`) : un cadre
 /// par ligne, pour suivre les exceptions imbriquées et relancées.
-fn seh_trace() -> bool {
+pub(crate) fn seh_trace() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("WINLUX_SEH_TRACE").is_some_and(|v| v != "0"))
 }

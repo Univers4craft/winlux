@@ -950,9 +950,11 @@ unsafe extern "win64" fn calloc_base(n: usize, size: usize) -> *mut c_void {
     libc::calloc(n.max(1), size.max(1))
 }
 unsafe extern "win64" fn realloc_base(p: *mut c_void, n: usize) -> *mut c_void {
+    crate::crash::note_free(p as usize, "_realloc_base");
     libc::realloc(p, n)
 }
 unsafe extern "win64" fn free_base(p: *mut c_void) {
+    crate::crash::note_free(p as usize, "_free_base");
     libc::free(p)
 }
 
