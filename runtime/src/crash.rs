@@ -1201,7 +1201,213 @@ pub fn thread_limits_report() -> String {
     )
 }
 
+unsafe extern "C" {
+    fn backtrace(buf: *mut *mut libc::c_void, size: libc::c_int) -> libc::c_int;
+    fn backtrace_symbols_fd(buf: *const *mut libc::c_void, size: libc::c_int, fd: libc::c_int);
+}
+
+const ABORT_FRAMES: usize = 48;
+static mut ABORT_BUF: [*mut libc::c_void; ABORT_FRAMES] = [std::ptr::null_mut(); ABORT_FRAMES];
+
+/// `WINLUX_ABORT_STACK=1` (#1774) : un abandon de la glibc (`free(): invalid
+/// pointer`, `double free…`) écrit sur stderr la pile de l'appelant, ce que
+/// ni gdb ni ptrace ne donnent dans l'invité. D'abord les adresses brutes
+/// avec les symboles du runtime (sans allocation : le tas est abîmé), puis,
+/// pour chacune, le module invité qui la contient s'il y en a un.
+extern "C" fn on_abort(_sig: libc::c_int) {
+    unsafe {
+        let buf = &raw mut ABORT_BUF;
+        let n = backtrace((*buf).as_mut_ptr(), ABORT_FRAMES as libc::c_int);
+        let head = b"winlux: abandon (SIGABRT), pile de l'appelant :\n";
+        libc::write(2, head.as_ptr().cast(), head.len());
+        backtrace_symbols_fd((*buf).as_ptr(), n, 2);
+        report_last_free();
+        // Peut allouer : après la partie sûre, et le signal est remis à
+        // son action par défaut (SA_RESETHAND) si cela abandonne à nouveau.
+        let Ok(mods) = crate::loader::MODULES.try_lock() else {
+            libc::signal(libc::SIGABRT, libc::SIG_DFL);
+            libc::raise(libc::SIGABRT);
+            return;
+        };
+        for i in 0..n.max(0) as usize {
+            let a = (*buf)[i] as usize;
+            if let Some(m) = mods.iter().find(|m| m.contains(a)) {
+                let line = format!(
+                    "winlux: abandon, cadre {i} : {}+{:#x}\n",
+                    m.name,
+                    a - m.base
+                );
+                libc::write(2, line.as_ptr().cast(), line.len());
+            }
+        }
+        if let Ok((p, _)) = LAST_FREE.try_with(|c| c.get()) {
+            if let Some(m) = mods.iter().find(|m| m.contains(p)) {
+                let line = format!(
+                    "winlux: abandon, le pointeur est dans l'image {}+{:#x}\n",
+                    m.name,
+                    p - m.base
+                );
+                libc::write(2, line.as_ptr().cast(), line.len());
+            }
+        }
+        drop(mods);
+        libc::signal(libc::SIGABRT, libc::SIG_DFL);
+        libc::raise(libc::SIGABRT);
+    }
+}
+
+static ABORT_STACK_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+thread_local! {
+    /// Dernier pointeur rendu à `free`/`realloc` par l'invité sur ce fil.
+    static LAST_FREE: std::cell::Cell<(usize, &'static str)> = const { std::cell::Cell::new((0, "")) };
+}
+
+/// Sous `WINLUX_ABORT_STACK` : note le pointeur que l'invité rend au tas,
+/// pour que l'abandon de la glibc qui suit dise lequel (#1774).
+#[inline]
+pub fn note_free(p: usize, what: &'static str) {
+    if ABORT_STACK_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        LAST_FREE.with(|c| c.set((p, what)));
+    }
+}
+
+unsafe fn write_raw(b: &[u8]) {
+    libc::write(2, b.as_ptr().cast(), b.len());
+}
+
+/// Écrit `v` en hexadécimal dans `out`, rend la partie écrite.
+fn hex(v: usize, out: &mut [u8; 18]) -> &[u8] {
+    out[0] = b'0';
+    out[1] = b'x';
+    for i in 0..16 {
+        let d = ((v >> ((15 - i) * 4)) & 0xf) as u8;
+        out[2 + i] = if d < 10 { b'0' + d } else { b'a' + d - 10 };
+    }
+    &out[..]
+}
+
+fn parse_hex(b: &[u8]) -> usize {
+    let mut v = 0usize;
+    for &c in b {
+        let d = match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'f' => c - b'a' + 10,
+            _ => break,
+        };
+        v = (v << 4) | d as usize;
+    }
+    v
+}
+
+static mut MAPS_BUF: [u8; 8192] = [0; 8192];
+static mut MAPS_LINE: [u8; 512] = [0; 512];
+
+/// Ligne de /proc/self/maps qui contient `p` (sans allocation) : écrite
+/// sur stderr ; rend (début, fin, lisible).
+unsafe fn maps_line(p: usize) -> Option<(usize, usize, bool)> {
+    let fd = libc::open(c"/proc/self/maps".as_ptr(), libc::O_RDONLY);
+    if fd < 0 {
+        return None;
+    }
+    let buf = &mut *(&raw mut MAPS_BUF);
+    let line = &mut *(&raw mut MAPS_LINE);
+    let mut len = 0usize;
+    let mut found = None;
+    'lire: loop {
+        let n = libc::read(fd, buf.as_mut_ptr().cast(), buf.len());
+        if n <= 0 {
+            break;
+        }
+        for &c in &buf[..n as usize] {
+            if c != b'\n' {
+                if len < line.len() {
+                    line[len] = c;
+                    len += 1;
+                }
+                continue;
+            }
+            let l = &line[..len];
+            if let Some(dash) = l.iter().position(|&c| c == b'-') {
+                let start = parse_hex(&l[..dash]);
+                let end = parse_hex(&l[dash + 1..]);
+                if p >= start && p < end {
+                    write_raw(b"winlux: abandon, zone du pointeur : ");
+                    write_raw(l);
+                    write_raw(b"\n");
+                    let sp = l.iter().position(|&c| c == b' ').unwrap_or(0);
+                    found = Some((start, end, l.get(sp + 1) == Some(&b'r')));
+                    break 'lire;
+                }
+            }
+            len = 0;
+        }
+    }
+    libc::close(fd);
+    if found.is_none() {
+        write_raw(b"winlux: abandon, pointeur hors de toute zone de /proc/self/maps\n");
+    }
+    found
+}
+
+/// Dernier pointeur rendu au tas par ce fil : valeur, zone, module invité
+/// et 64 octets autour (en-tête de bloc de la glibc compris).
+unsafe fn report_last_free() {
+    let Ok((p, what)) = LAST_FREE.try_with(|c| c.get()) else {
+        return;
+    };
+    let mut h = [0u8; 18];
+    write_raw(b"winlux: abandon, dernier pointeur rendu par ce fil (");
+    write_raw(what.as_bytes());
+    write_raw(b") : ");
+    write_raw(hex(p, &mut h));
+    write_raw(b"\n");
+    if p == 0 {
+        return;
+    }
+    let Some((start, end, readable)) = maps_line(p) else {
+        return;
+    };
+    if !readable {
+        return;
+    }
+    let from = p.saturating_sub(32).max(start) & !7;
+    let to = (p + 32).min(end);
+    let mut a = from;
+    while a + 8 <= to {
+        let v = (a as *const usize).read_volatile();
+        write_raw(b"winlux: abandon,   ");
+        write_raw(hex(a, &mut h));
+        write_raw(b" : ");
+        write_raw(hex(v, &mut h));
+        // Texte lisible éventuel (chaîne libérée à tort ?).
+        write_raw(b"  ");
+        let bytes = v.to_le_bytes();
+        let txt: [u8; 8] = bytes.map(|c| if (0x20..0x7f).contains(&c) { c } else { b'.' });
+        write_raw(&txt);
+        write_raw(b"\n");
+        a += 8;
+    }
+}
+
+fn install_abort_stack() {
+    if std::env::var_os("WINLUX_ABORT_STACK").is_none_or(|v| v == "0") {
+        return;
+    }
+    unsafe {
+        // Premier appel hors signal : charge le dérouleur (libgcc_s).
+        let buf = &raw mut ABORT_BUF;
+        backtrace((*buf).as_mut_ptr(), 1);
+        ABORT_STACK_ON.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = on_abort as *const () as usize;
+        sa.sa_flags = libc::SA_ONSTACK | libc::SA_RESETHAND;
+        libc::sigaction(libc::SIGABRT, &sa, std::ptr::null_mut());
+    }
+}
+
 pub fn install() {
+    install_abort_stack();
     crate::dlls::seh_hw::init();
     crate::journal::prepare_signal_paths();
     unsafe {
