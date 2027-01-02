@@ -178,7 +178,12 @@ if test -f "$out/peb32.exe"; then
     # ProcessParameters->Environment à +0x48, comme mesuré sous Windows 11
     # avec ce même programme (#1111).
     check peb32 'PEB 32 bits : environnement à +0x48'
-    echo "peb32 : ProcessParameters x86 pointe vers le bloc d'environnement (+0x48)"
+    # Comme sous Windows 11 : blocs identiques, EnvironmentSize à +0x290 et
+    # Flags 0x4001 ; sans la taille, la CRT de VC 2008 s'arrête sur R6009.
+    for want in 'blocs identiques' 'à +0x290' '+0x8 = 0x4001'; do
+        grep -qF "$want" "$work/peb32.txt" || { cat "$work/peb32.txt"; echo "peb32 : « $want » absent" >&2; exit 1; }
+    done
+    echo "peb32 : ProcessParameters x86 : environnement (+0x48), sa taille (+0x290) et Flags 0x4001"
 fi
 if test -f "$out/net32.exe"; then
     check net32 'Réseau 32 bits : tout est correct'

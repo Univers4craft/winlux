@@ -115,15 +115,17 @@ const PEB32_NUMBER_OF_PROCESSORS: usize = 0x64;
 const PEB32_LDR: usize = 0x0c;
 const PEB32_PROCESS_PARAMETERS: usize = 0x10;
 const PEB32_LOADER_LOCK: usize = 0xa0;
-/// Dans la page du PEB 32 bits, après lui : PEB_LDR_DATA, LoaderLock et
-/// RTL_USER_PROCESS_PARAMETERS (#1440).
+/// Dans la page du PEB 32 bits, après lui : PEB_LDR_DATA et LoaderLock
+/// (#1440). RTL_USER_PROCESS_PARAMETERS a sa propre zone (#1111).
 const PEB32_LDR_DATA_AT: usize = 0x500;
 const PEB32_LOADER_LOCK_AT: usize = 0x540;
-const PEB32_PARAMS_AT: usize = 0x600;
 const PEB32_PARAMS_SIZE: usize = 0x2a0;
 /// ProcessParameters->Environment d'un processus 32 bits : décalage mesuré
 /// sous Windows 11 par testc/wow32/peb32.c, notre propre programme (#1111).
 const PARAMS32_ENVIRONMENT: usize = 0x48;
+/// EnvironmentSize (taille du bloc en octets) et Flags, mesurés de même.
+const PARAMS32_ENVIRONMENT_SIZE: usize = 0x290;
+const PARAMS32_FLAGS: u32 = 0x4001;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static PEB32: AtomicU32 = AtomicU32::new(0);
@@ -970,13 +972,6 @@ unsafe fn fill_peb32_tables(peb: usize) {
     w(lock + 4, u32::MAX);
     w(peb + PEB32_LOADER_LOCK, lock as u32);
 
-    let params = peb + PEB32_PARAMS_AT;
-    w(params, PEB32_PARAMS_SIZE as u32);
-    w(params + 4, PEB32_PARAMS_SIZE as u32);
-    w(params + 8, 1); // RTL_USER_PROC_PARAMS_NORMALIZED
-    w(params + 0x18, crate::dlls::kernel32::STD_INPUT_REAL as u32);
-    w(params + 0x1c, crate::dlls::kernel32::STD_OUTPUT_REAL as u32);
-    w(params + 0x20, crate::dlls::kernel32::STD_ERROR_REAL as u32);
     let p64 = match crate::process::peb() {
         0 => 0,
         p => *((p + crate::process::PEB_PROCESS_PARAMETERS) as *const usize),
@@ -1008,20 +1003,10 @@ unsafe fn fill_peb32_tables(peb: usize) {
         (0x38, read64(0x60)),
         (0x40, read64(0x70)),
     ];
-    let bytes: usize = strings.iter().map(|(_, s)| s.len() * 2 + 2).sum();
-    let mut at = alloc_low(bytes.next_multiple_of(0x1000), false);
-    for (off, s) in strings {
-        std::ptr::copy_nonoverlapping(s.as_ptr(), at as *mut u16, s.len());
-        *((at + s.len() * 2) as *mut u16) = 0;
-        *((params + off) as *mut u16) = (s.len() * 2) as u16;
-        *((params + off + 2) as *mut u16) = (s.len() * 2 + 2) as u16;
-        w(params + off + 4, at as u32);
-        at += s.len() * 2 + 2;
-    }
-    // Environment : le bloc « NOM=valeur\0…\0\0 » en UTF-16, sous 4 Go. La
-    // CRT Microsoft liée en statique de l'install.exe de Visual C++ 2008 le
-    // lit là, sans appeler GetEnvironmentStringsW ; nul, elle s'arrêtait
-    // sur R6009 « not enough space for environment » (#1111).
+    // Environment : le bloc « NOM=valeur\0…\0\0 » en UTF-16. La CRT
+    // Microsoft liée en statique de l'install.exe de Visual C++ 2008 le lit
+    // là, sans appeler GetEnvironmentStringsW ; nul, elle s'arrêtait sur
+    // R6009 « not enough space for environment » (#1111).
     let mut block: Vec<u16> = Vec::new();
     for var in crate::dlls::kernel32_misc::environment_block() {
         block.extend(var.encode_utf16());
@@ -1031,9 +1016,31 @@ unsafe fn fill_peb32_tables(peb: usize) {
         block.push(0);
     }
     block.push(0);
-    let env = alloc_low((block.len() * 2).next_multiple_of(0x1000), false);
-    std::ptr::copy_nonoverlapping(block.as_ptr(), env as *mut u16, block.len());
-    w(params + PARAMS32_ENVIRONMENT, env as u32);
+    // Une seule zone sous 4 Go, comme mesuré sous Windows 11 par
+    // testc/wow32/peb32.c : la structure, ses chaînes puis l'environnement ;
+    // MaximumLength et Length (0x0, 0x4) couvrent le tout, Flags (0x8) vaut
+    // 0x4001 et EnvironmentSize (0x290) la taille du bloc en octets.
+    let text: usize = strings.iter().map(|(_, s)| s.len() * 2 + 2).sum();
+    let total = PEB32_PARAMS_SIZE + text + block.len() * 2;
+    let params = alloc_low(total.next_multiple_of(0x1000), false);
+    w(params, total as u32);
+    w(params + 4, total as u32);
+    w(params + 8, PARAMS32_FLAGS);
+    w(params + 0x18, crate::dlls::kernel32::STD_INPUT_REAL as u32);
+    w(params + 0x1c, crate::dlls::kernel32::STD_OUTPUT_REAL as u32);
+    w(params + 0x20, crate::dlls::kernel32::STD_ERROR_REAL as u32);
+    let mut at = params + PEB32_PARAMS_SIZE;
+    for (off, s) in strings {
+        std::ptr::copy_nonoverlapping(s.as_ptr(), at as *mut u16, s.len());
+        *((at + s.len() * 2) as *mut u16) = 0;
+        *((params + off) as *mut u16) = (s.len() * 2) as u16;
+        *((params + off + 2) as *mut u16) = (s.len() * 2 + 2) as u16;
+        w(params + off + 4, at as u32);
+        at += s.len() * 2 + 2;
+    }
+    std::ptr::copy_nonoverlapping(block.as_ptr(), at as *mut u16, block.len());
+    w(params + PARAMS32_ENVIRONMENT, at as u32);
+    w(params + PARAMS32_ENVIRONMENT_SIZE, (block.len() * 2) as u32);
     w(peb + PEB32_PROCESS_PARAMETERS, params as u32);
 }
 

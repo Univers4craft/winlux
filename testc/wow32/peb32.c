@@ -27,6 +27,50 @@ static int readable(const void *p, size_t n)
     return (const char *)p + n <= (const char *)mbi.BaseAddress + mbi.RegionSize;
 }
 
+/* Caractères d'un bloc « A=1\0B=2\0\0 », double zéro compris, et nombre de
+ * chaînes ; 0 si la fin n'est pas lisible dans les 256 Kio. */
+static size_t block_chars(const wchar_t *b, unsigned *strings)
+{
+    size_t n = 0;
+    *strings = 0;
+    while (n < 131072 && readable(b + n, 2 * sizeof(wchar_t))) {
+        if (b[n] == 0) {
+            if (b[n + 1] == 0)
+                return n + 2;
+            ++*strings;
+        }
+        ++n;
+    }
+    return 0;
+}
+
+/* Compare le bloc trouvé dans ProcessParameters à celui de
+ * GetEnvironmentStringsW, puis cherche une valeur de 32 bits égale à sa
+ * taille en octets (ou en caractères) dans ProcessParameters. */
+static void describe(const wchar_t *p, const wchar_t *env, const unsigned char *params)
+{
+    unsigned sp, se;
+    size_t np = block_chars(p, &sp), ne = block_chars(env, &se);
+    printf("PEB 32 bits : bloc de ProcessParameters : %u chaînes, %u caractères ; GetEnvironmentStringsW : %u chaînes, %u caractères\n",
+           sp, (unsigned)np, se, (unsigned)ne);
+    if (np && np == ne && !memcmp(p, env, np * sizeof(wchar_t)))
+        printf("PEB 32 bits : blocs identiques\n");
+    else {
+        size_t i = 0;
+        while (i < np && i < ne && p[i] == env[i])
+            ++i;
+        printf("PEB 32 bits : blocs différents à partir du caractère %u\n", (unsigned)i);
+    }
+    printf("PEB 32 bits : ProcessParameters+0x0 = 0x%lx, +0x4 = 0x%lx, +0x8 = 0x%lx\n",
+           *(const unsigned long *)params, *(const unsigned long *)(params + 4),
+           *(const unsigned long *)(params + 8));
+    for (unsigned off = 0; off + 4 <= 0x400; off += 4) {
+        unsigned long v = *(const unsigned long *)(params + off);
+        if (np && (v == np * sizeof(wchar_t) || v == np))
+            printf("PEB 32 bits : taille du bloc (%lu) à +0x%x\n", v, off);
+    }
+}
+
 int main(void)
 {
     wchar_t *env = GetEnvironmentStringsW();
@@ -49,6 +93,7 @@ int main(void)
             if (!memcmp(p, env, (first + 1) * sizeof(wchar_t))) {
                 printf("PEB 32 bits : environnement à +0x%x\n", off);
                 found = 1;
+                describe(p, env, params);
             }
         }
     }
