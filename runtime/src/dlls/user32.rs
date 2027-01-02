@@ -367,6 +367,10 @@ pub fn is_message_only(hwnd: usize) -> bool {
     hwnd != 0 && lock(message_only_windows()).contains(&hwnd)
 }
 
+/// SM_CXMIN et SM_CYMIN (GetSystemMetrics).
+const MIN_WINDOW_WIDTH: i32 = 136;
+const MIN_WINDOW_HEIGHT: i32 = 39;
+
 /// Taille d'une fenêtre de premier niveau créée en CW_USEDEFAULT : les
 /// trois quarts de la zone de travail, au moins 800 × 600 sans dépasser
 /// l'écran. Un 800 × 600 fixe faisait passer le ruban de l'Éditeur de
@@ -453,6 +457,21 @@ unsafe fn create_window_inner(
                     cy.max(0)
                 },
             )
+        };
+        // Fenêtre à recouvrement avec barre de titre (ni WS_POPUP ni
+        // WS_CHILD) : jamais plus petite que SM_CXMIN × SM_CYMIN, « la
+        // taille minimale d'une fenêtre ». Créée en 0×0, elle a ainsi un
+        // cadre que GetWindowRect et GetClientRect distinguent : l'assistant
+        // du redistribuable VC++ 2008 agrandit son cadre de cet écart pour
+        // loger ses pages, et sans lui leurs boutons tombaient sous le bas
+        // de la fenêtre (#1798). La fenêtre cachée de TApplication (VCL) est
+        // WS_POPUP et garde ses 0×0 (#1276).
+        const WS_POPUP: u32 = 0x8000_0000;
+        const WS_CAPTION: u32 = 0x00C0_0000;
+        let (w, h) = if style & (WS_POPUP | WS_CHILD) == 0 && style & WS_CAPTION == WS_CAPTION {
+            (w.max(MIN_WINDOW_WIDTH), h.max(MIN_WINDOW_HEIGHT))
+        } else {
+            (w, h)
         };
         (
             w,
@@ -2787,8 +2806,8 @@ pub extern "win64" fn get_system_metrics(index: i32) -> i32 {
         11 | 12 => 32, // SM_CXICON / SM_CYICON
         49 | 50 => 16, // SM_CXSMICON / SM_CYSMICON
         // Taille minimale d'une fenêtre et de son suivi au redimensionnement.
-        28 | 34 => 136, // SM_CXMIN / SM_CXMINTRACK
-        29 | 35 => 39,  // SM_CYMIN / SM_CYMINTRACK
+        28 | 34 => MIN_WINDOW_WIDTH,  // SM_CXMIN / SM_CXMINTRACK
+        29 | 35 => MIN_WINDOW_HEIGHT, // SM_CYMIN / SM_CYMINTRACK
         // Taille maximale de suivi (bureau virtuel + cadre) et fenêtre
         // agrandie. WinForms borne la taille d'un Form par SM_CXMAXTRACK :
         // à 0, chaque Form était créé en 0×0 (#666).
@@ -6862,6 +6881,51 @@ mod tests {
             unsafe { adjust_window_rect_ex(&mut c, style, 0, 0x200) };
             assert_eq!(c, Rect::from_size(0, 0, 10, 10), "{style:#x}");
         }
+    }
+
+    /// #1798 : une fenêtre à recouvrement avec barre de titre créée en 0×0
+    /// a la taille minimale (SM_CXMIN × SM_CYMIN) : l'écart entre
+    /// GetWindowRect et GetClientRect est son cadre, que l'assistant des
+    /// redistribuables VC++ 2008 ajoute à la taille de ses pages. Une
+    /// fenêtre WS_POPUP (TApplication de la VCL, #1276) reste en 0×0.
+    #[test]
+    fn fenetre_a_titre_creee_en_zero_a_la_taille_minimale() {
+        let frame = [2, 2, 24, 2];
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let make = |style: u32| {
+            gui::TEST_FRAME.with(|f| f.set(Some(frame)));
+            let h = unsafe {
+                create_window_ex_w(
+                    0,
+                    class.as_ptr(),
+                    std::ptr::null(),
+                    style,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    std::ptr::null_mut(),
+                )
+            };
+            gui::TEST_FRAME.with(|f| f.set(None));
+            assert_ne!(h, 0);
+            let (mut w, mut c) = (Rect::default(), Rect::default());
+            unsafe {
+                get_window_rect(h, &mut w);
+                get_client_rect(h, &mut c);
+            }
+            (w, c)
+        };
+        // WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, le cadre de l'assistant.
+        let (w, c) = make(0x00CA_0000);
+        assert_eq!((w.width(), w.height()), (136, 39));
+        assert_eq!((w.width() - c.width(), w.height() - c.height()), (4, 26));
+        // WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX : TApplication.
+        let (w, _) = make(0x80CA_0000);
+        assert_eq!((w.width(), w.height()), (0, 0));
     }
 
     /// #627 : une fenêtre de premier niveau à barre de menus, encore
