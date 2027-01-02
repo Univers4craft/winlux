@@ -265,12 +265,23 @@ unsafe fn copy_object(
     let dest = (frame as i64 + catch_obj as i64) as usize;
     let src = adjust(obj, ct);
     if by_ref {
+        eh_trace(format_args!(
+            "catch par référence : objet {obj:#x} (ajusté {src:#x}) rangé en {dest:#x}"
+        ));
         (dest as *mut usize).write_unaligned(src);
         return;
     }
     let props = rd32(ct);
     let size = rdi(ct + 20).max(0) as usize;
     let copy = rd32(ct + 24);
+    eh_trace(format_args!(
+        "catch par valeur : objet {obj:#x} (ajusté {src:#x}) copié en {dest:#x}, {size} octets, {}",
+        if props & CT_SIMPLE != 0 || copy == 0 {
+            "octet par octet".to_string()
+        } else {
+            format!("constructeur {}", site(base + copy as usize))
+        }
+    ));
     if props & CT_SIMPLE != 0 || copy == 0 {
         std::ptr::copy_nonoverlapping(src as *const u8, dest as *mut u8, size);
     } else if props & CT_VIRTUAL_BASE != 0 {
@@ -283,6 +294,23 @@ unsafe fn copy_object(
     }
 }
 
+/// Ligne de diagnostic des exceptions C++ (`WINLUX_SEH_TRACE=1`, #1774).
+fn eh_trace(line: std::fmt::Arguments) {
+    if seh::seh_trace() {
+        let line = format!("c++ : {line}");
+        eprintln!("winlux[seh] {line}");
+        crate::log::copy_to_file(crate::log::Level::Debug, "seh", &line);
+    }
+}
+
+fn site(addr: usize) -> String {
+    if addr == 0 {
+        "-".into()
+    } else {
+        crate::thunks::describe_site(addr)
+    }
+}
+
 unsafe fn destroy_object(obj: usize, ti: usize, base: usize) {
     destroy_thrown(obj, ti, base);
     // Une copie levée par std::rethrow_exception est rendue avec son objet.
@@ -292,6 +320,11 @@ unsafe fn destroy_object(obj: usize, ti: usize, base: usize) {
 /// Destructeur du ThrowInfo appliqué à `obj` (aussi pour `exception_ptr`).
 pub(crate) unsafe fn destroy_thrown(obj: usize, ti: usize, base: usize) {
     let dtor = rd32(ti + 4);
+    eh_trace(format_args!(
+        "détruit l'objet {obj:#x} (ThrowInfo {}, destructeur {})",
+        site(ti),
+        site(if dtor == 0 { 0 } else { base + dtor as usize })
+    ));
     if obj != 0 && dtor != 0 {
         let f: unsafe extern "win64" fn(usize) = std::mem::transmute(base + dtor as usize);
         f(obj);
@@ -441,6 +474,12 @@ thread_local! {
 /// suite, leurs objets seront détruits par `call_catch` après le déroulement.
 fn abandon_below_later(frame: u64, keep_obj: usize, cr: *const ExceptionRecord) {
     let objs = leave_below(frame, keep_obj);
+    if !objs.is_empty() {
+        eh_trace(format_args!(
+            "catch abandonnés sous le cadre {frame:#x} : objets {:x?} détruits après le déroulement",
+            objs.iter().map(|o| o.0).collect::<Vec<_>>()
+        ));
+    }
     ABANDONED.with(|a| {
         let mut a = a.borrow_mut();
         a.retain(|(k, _)| *k != cr as usize);
@@ -482,13 +521,19 @@ thread_local! {
 /// en cours de traitement.
 unsafe extern "win64" fn prepare_throw(obj: usize, ti: usize) -> *const usize {
     let args = if obj == 0 && ti == 0 {
-        ACTIVE
+        let a = ACTIVE
             .with(|a| {
                 a.borrow()
                     .last()
                     .map(|e| [e.rec.info[0], e.rec.info[1], e.rec.info[2], e.rec.info[3]])
             })
-            .unwrap_or([CXX_MAGIC, 0, 0, 0])
+            .unwrap_or([CXX_MAGIC, 0, 0, 0]);
+        eh_trace(format_args!(
+            "throw; reprend l'objet {:#x} ({} catch en cours)",
+            a[1],
+            ACTIVE.with(|x| x.borrow().len())
+        ));
+        a
     } else {
         [CXX_MAGIC, obj, ti, seh::module_base(ti).unwrap_or(0)]
     };
@@ -537,6 +582,12 @@ unsafe extern "win64" fn call_catch(rec: *mut ExceptionRecord) -> u64 {
     let frame = r.info[1] as u64;
     let funclet = r.info[2];
     let orig = *(r.info[4] as *const ExceptionRecord);
+    eh_trace(format_args!(
+        "catch engagé : objet {:#x}, funclet {}, cadre {frame:#x}, {} catch déjà en cours",
+        orig.info[1],
+        site(funclet),
+        ACTIVE.with(|a| a.borrow().len())
+    ));
     destroy_abandoned(rec);
     if let Some((obj, _, tbase)) = cxx_params(&orig) {
         let packed = r.info[11];
@@ -568,6 +619,16 @@ unsafe extern "win64" fn call_catch(rec: *mut ExceptionRecord) -> u64 {
     if let Some(e) = done {
         if let Some((obj, ti, base)) = cxx_params(&e.rec) {
             let still_used = ACTIVE.with(|a| a.borrow().iter().any(|x| x.rec.info[1] == obj));
+            eh_trace(format_args!(
+                "fin du catch de l'objet {obj:#x} (funclet {}, reprise {}){}",
+                site(funclet),
+                site(cont as usize),
+                if still_used {
+                    ", objet encore tenu"
+                } else {
+                    ""
+                }
+            ));
             if !still_used {
                 destroy_object(obj, ti, base);
             }
