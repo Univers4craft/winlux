@@ -3094,6 +3094,10 @@ unsafe fn create_file_opened(
             o.create(true).truncate(true);
         }
         3 => {}
+        // OPEN_ALWAYS en lecture seule sur un fichier présent : simple
+        // ouverture. Rust refuse `create` sans écriture (InvalidInput, rendu
+        // 87) ; le bandeau de l'assistant Visual C++ 2008 s'ouvre ainsi.
+        4 if existed && !want_write && !append_only => {}
         4 => {
             o.create(true);
         }
@@ -15196,6 +15200,13 @@ mod tests {
             );
             unsafe { close_handle(h) };
         }
+        // GENERIC_READ + OPEN_ALWAYS sur un fichier présent : ouvert, 183
+        // (bandeau de l'assistant Visual C++ 2008).
+        crate::process::set_last_error(0);
+        let h = unsafe { create_file_a(p, 0x8000_0000, 1, 0, 4, 0x80, 0) };
+        assert_ne!(h, usize::MAX, "OPEN_ALWAYS en lecture seule");
+        assert_eq!(crate::process::last_error(), 183);
+        unsafe { close_handle(h) };
         let dir = CString::new("Z:\\tmp").unwrap();
         crate::process::set_last_error(50);
         let h = unsafe { create_file_a(dir.as_ptr() as *const u8, 0x80, 7, 0, 3, 0x0200_0000, 0) };
