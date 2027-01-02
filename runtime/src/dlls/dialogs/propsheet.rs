@@ -1468,6 +1468,49 @@ mod tests {
         );
     }
 
+    /// Tab parcourt aussi les contrôles de la page affichée (enfant
+    /// WS_EX_CONTROLPARENT), puis revient aux boutons de la feuille.
+    #[test]
+    fn tab_entre_dans_la_page_affichee() {
+        let _g = super::super::tests::SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        codes();
+        let t = vec![
+            test_frame_template("Général"),
+            test_frame_template("Avancé"),
+        ];
+        let mut pages = Vec::new();
+        let h = sheet_header(PSH_MODELESS, &t, &mut pages);
+        let sheet = unsafe { property_sheet(h.as_ptr() as usize, true) } as usize;
+        assert_ne!(sheet, 0);
+        let page = unsafe { user32::send_message_w(sheet, PSM_GETCURRENTPAGEHWND, 0, 0) } as usize;
+        let in_page = user32::get_dlg_item(page, 1);
+        let ok = user32::get_dlg_item(sheet, IDOK as i32);
+        assert!(in_page != 0 && ok != 0);
+        let order: Vec<usize> = (0..8)
+            .scan(0usize, |at, _| {
+                *at = super::super::next_tab_item(sheet, *at, false);
+                Some(*at)
+            })
+            .collect();
+        assert!(
+            order.contains(&in_page),
+            "le bouton de la page est dans l'ordre de tabulation"
+        );
+        assert!(order.contains(&ok));
+        let back = super::super::next_tab_item(sheet, in_page, true);
+        assert_ne!(back, in_page, "Maj+Tab quitte la page");
+        let pos = |x: usize| order.iter().position(|&h| h == x).unwrap();
+        assert_eq!(
+            super::super::next_tab_item(sheet, in_page, false),
+            order[(pos(in_page) + 1) % order.len()]
+        );
+        unsafe { user32::send_message_w(sheet, WM_COMMAND, IDCANCEL, 0) };
+        codes();
+        super::super::super::gui::destroy_window(sheet);
+    }
+
     #[test]
     fn feuille_non_modale_messages_psm_et_annuler_1684() {
         let _g = super::super::tests::SERIAL
