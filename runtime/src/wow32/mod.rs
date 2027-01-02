@@ -1993,7 +1993,9 @@ pub fn override_stub(dll: &str, func: &str) -> Option<usize> {
     };
     let (args, ret) = sig.split_once('>')?;
     // WINLUX_APITRACE : la version x86 propre est notée comme un import
-    // ordinaire, sous le même nom de DLL et de fonction.
+    // ordinaire, sous le même nom de DLL et de fonction, et sa valeur rendue
+    // avec WINLUX_APITRACE_RET (#1112).
+    let target = crate::thunks::api_ret(dll, func, target);
     let target = crate::thunks::api_trace_entry(dll, func, target);
     let slots: usize = args
         .bytes()

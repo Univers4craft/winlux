@@ -843,9 +843,12 @@ extern "win64" fn ret_traced(
 
 /// Diagnostic `WINLUX_APITRACE_RET` (#2167) : avec `1` ou une liste de
 /// fragments de noms (« kernel32,user32 »), chaque fonction intégrée visée,
-/// importée par une image x64, passe par un pont qui l'appelle puis note
-/// sa valeur rendue et la dernière erreur dans le journal d'API. Jamais
-/// actif par défaut : sans la variable, `target` est rendue telle quelle.
+/// importée par une image x64 ou x86, passe par un pont qui l'appelle puis
+/// note sa valeur rendue et la dernière erreur dans le journal d'API. Pour
+/// un programme 32 bits, le pont enveloppe la fonction 64 bits appelée par
+/// la passerelle wow32 : c'est elle qui rend la valeur (le Setup 32 bits de
+/// Visual C++ 2010 n'en montrait aucune, #1112). Jamais actif par défaut :
+/// sans la variable, `target` est rendue telle quelle.
 pub fn api_ret(dll: &str, func: &str, target: usize) -> usize {
     let Some(filter) = api_ret_filter() else {
         return target;
@@ -854,7 +857,7 @@ pub fn api_ret(dll: &str, func: &str, target: usize) -> usize {
 }
 fn api_ret_with(filter: &[String], dll: &str, func: &str, target: usize) -> usize {
     let label = format!("{}!{}", dll.to_ascii_lowercase(), func);
-    if crate::wow32::active() || !stack_scrub_wanted(filter, &label) || !is_executable(target) {
+    if !stack_scrub_wanted(filter, &label) || !is_executable(target) {
         return target;
     }
     static CACHE: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
